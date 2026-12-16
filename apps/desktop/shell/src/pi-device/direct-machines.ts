@@ -19,6 +19,7 @@ import type {
   MachineDirection,
 } from '../../../../../packages/types/src/dev-runtime'
 import {
+  isDirectPairAddress,
   parseDirectPairInvite,
   type DirectPairInvite,
 } from '../../../../../packages/types/src/direct-pair'
@@ -33,6 +34,7 @@ import {
   type PeerDevRequest,
 } from '../../../../../packages/types/src/peer-dev'
 import {
+  DIRECT_ROUTE_LIMIT,
   DirectPairError,
   DirectPairSessionRevokedError,
   openDirectMachineSession,
@@ -302,7 +304,7 @@ export function createDirectMachines(options: {
           const latest = machines.find((machine) => machine.id === current.id)
           if (
             !latest ||
-            !sameSession(latest.record, current.record) ||
+            latest.record.signingSeed !== current.record.signingSeed ||
             latest.record.revision >= revision
           )
             return
@@ -484,13 +486,22 @@ export function createDirectMachines(options: {
     },
 
     /** Reads the machine's signed keyring: reachable, unreachable, or revoked for good. */
-    async check(id: string): Promise<DirectMachine> {
+    async check(
+      id: string,
+      discover?: (machineCode: string) => readonly string[]
+    ): Promise<DirectMachine> {
       const current = find(read(), id)
       if (current.state === 'revoked') return summarize(current)
       let state: DirectMachineState
+      let checkedAddress: string | undefined
       try {
         const session = await sessionFor(current)
-        await session.keyring({ refresh: true })
+        const hints = [...new Set(discover?.(current.machineCode) ?? [])]
+          .filter(options.dialable ?? isDirectPairAddress)
+          .filter((address) => !current.record.addresses.includes(address))
+          .slice(0, DIRECT_ROUTE_LIMIT)
+        if (hints.length) checkedAddress = await session.checkDiscoveredRoutes(hints)
+        else await session.keyring({ refresh: true })
         state = 'reachable'
       } catch (error) {
         state = error instanceof DirectPairSessionRevokedError ? 'revoked' : 'unreachable'
@@ -500,12 +511,25 @@ export function createDirectMachines(options: {
         const latest = find(machines, id)
         if (!sameSession(latest.record, current.record) || latest.state === 'revoked')
           return summarize(latest)
+        const record =
+          checkedAddress && !latest.record.addresses.includes(checkedAddress)
+            ? {
+                ...latest.record,
+                addresses: [checkedAddress, ...latest.record.addresses].slice(
+                  0,
+                  DIRECT_ROUTE_LIMIT
+                ),
+              }
+            : latest.record
         const next: Stored = {
           ...latest,
           state,
           checkedAt: now().toISOString(),
+          record,
         }
         write(replace(machines, next))
+        const cached = devSessions.get(id)
+        if (cached && sameSession(latest.record, cached.record)) cached.record = record
         return summarize(next)
       })
     },

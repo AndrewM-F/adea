@@ -62,6 +62,7 @@ const KEYRING_REFRESH_MS = 30_000
 const ROUTE_PROBE_TIMEOUT_MS = 1_500
 const ROUTE_INITIAL_BACKOFF_MS = 500
 const ROUTE_MAX_BACKOFF_MS = 30_000
+export const DIRECT_ROUTE_LIMIT = 8
 
 /** What Adea keeps for one directly paired machine. The secrets belong in the shell's secret store. */
 export type DirectMachineRecord = Readonly<{
@@ -417,6 +418,22 @@ export async function openDirectMachineSession(
   const keyring = async (request?: { refresh?: boolean }): Promise<AuthorizedSenderKeyring> =>
     (await route(request?.refresh)).keyring
 
+  async function checkDiscoveredRoutes(discovered: readonly string[]): Promise<string> {
+    // Let an existing probe finish before checking the extra addresses. In particular, a signed
+    // revocation from the existing probe must take effect before the new address can be accepted.
+    await probing?.catch(() => undefined)
+    if (revoked) throw revoked
+    const verified = await probeRoutes([...new Set([...addresses, ...discovered])])
+    if (!addresses.includes(verified.address))
+      addresses.splice(
+        0,
+        addresses.length,
+        verified.address,
+        ...addresses.slice(0, DIRECT_ROUTE_LIMIT - 1)
+      )
+    return verified.address
+  }
+
   async function postOnce(path: string, envelope: unknown): Promise<Response> {
     const { address } = await route()
     let response: Response
@@ -540,6 +557,7 @@ export async function openDirectMachineSession(
     keyring,
     /** Dev requests for the machine's own Dev Runtime (packages/types/src/peer-dev.ts). */
     dev,
+    checkDiscoveredRoutes,
     routes: () =>
       selected
         ? [selected.address, ...addresses.filter((address) => address !== selected?.address)]
