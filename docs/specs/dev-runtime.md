@@ -5238,7 +5238,10 @@ address for the same host.
 Settings shows the most recently verified direct address, the verification
 round-trip time, and any recent connection error. A route whose verification
 expired is labelled as the last verified route. Reconnect checks the routes for
-that machine again.
+that machine again. When a single nearby advert carries the pairing's code,
+Reconnect can also check the advertised addresses. It saves a new address only
+after verifying a keyring against the same pinned primary key and keeps the
+existing pairing and session keys.
 
 A machine this app paired directly (above) runs Dev work for it when its grant allows (adea#315,
 `dev-runtime/machines/peer-register.ts`). The work, its folders, sessions and terminals stay on that

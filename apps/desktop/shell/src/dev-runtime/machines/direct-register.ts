@@ -114,7 +114,15 @@ export function registerDirectMachinesRuntime(input: {
     'dev.machine.directCheck': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.directCheck'].request(command.body)
-      return guarded(async () => described(await input.direct.check(body.id as string)))
+      return guarded(async () =>
+        described(
+          await input.direct.check(body.id as string, (machineCode) => {
+            const matches =
+              input.lan?.snapshot().items.filter((item) => item.machineCode === machineCode) ?? []
+            return matches.length === 1 ? matches[0]!.addresses : []
+          })
+        )
+      )
     },
     'dev.machine.directUse': async (command) => {
       requireScope(command)

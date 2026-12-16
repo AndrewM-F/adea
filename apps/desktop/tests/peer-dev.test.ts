@@ -348,6 +348,55 @@ describe('Dev work on a directly paired machine', () => {
     expect(b.seen).toHaveLength(0)
   })
 
+  test('reconnect learns a new address only after it proves the paired identity', async () => {
+    const server = await machine(53)
+    const substitute = await machine(54)
+    const paired = await server.pairApp()
+    const other = await substitute.pairApp()
+    const primary = paired.record.addresses[0]!
+    const moved = '127.0.0.1:41754'
+    const fetchRoute = (async (input, init) => {
+      const url = new URL(String(input))
+      if (url.host === primary) throw new TypeError('Old address is offline')
+      if (url.host === moved) url.host = primary
+      return fetch(url, init)
+    }) as typeof fetch
+    const createStore = () =>
+      createDirectMachines({
+        path: join(server.dataDir, 'fixture-paired-machines.json'),
+        key: () => Buffer.alloc(32, 7),
+        pair: async () => paired,
+        dialable: loopback,
+        fetchImpl: fetchRoute,
+      })
+    const direct = createStore()
+    const original = await direct.pair({
+      invite: {
+        addresses: [...paired.record.addresses],
+        code: 'JKFHH-PZ6VS',
+      },
+      name: 'server',
+    })
+    expect(await direct.check(original.id, () => other.record.addresses)).toMatchObject({
+      id: original.id,
+      state: 'unreachable',
+      addresses: [primary],
+      connection: { lastError: 'identity' },
+    })
+    expect(await direct.check(original.id, () => [moved, ...other.record.addresses])).toMatchObject(
+      {
+        id: original.id,
+        state: 'reachable',
+        addresses: [moved, primary],
+        connection: { route: { address: moved, current: true } },
+      }
+    )
+    expect(
+      await createStore().peerDev(original.id, { v: 1, operation: 'peer.hello', body: {} })
+    ).toMatchObject({ kind: 'answered', status: 200 })
+    expect(substitute.seen).toHaveLength(0)
+  })
+
   test('uses another verified route for the next command after an ambiguous write', async () => {
     const host = await machine(49)
     const substitute = await machine(50)
