@@ -17,6 +17,12 @@ test.use({ headless: true })
 type BrowserMenu = 'Site settings' | 'More browser actions'
 
 /** Opens one of the toolbar's menus; its items render outside the pane. */
+// Failures and outcomes are toasts, so the pane keeps its layout while they come and go.
+const toasts = (page: import('@playwright/test').Page) =>
+  page.getByRole('region', { name: 'Notifications' })
+const errorToasts = (page: import('@playwright/test').Page) =>
+  toasts(page).locator('[data-type="error"]')
+
 async function openBrowserMenu(pane: import('@playwright/test').Locator, menu: BrowserMenu) {
   await pane.getByRole('button', { name: menu, exact: true }).click()
   const content = pane.page().getByRole('menu')
@@ -474,7 +480,7 @@ test('BrowserPane refreshes before surfacing a stale viewport generation error',
 
   await devTool(pane, 'Lanes and ports')
   await expect(pane).toContainText('gen 8')
-  await expect(pane.getByRole('alert')).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
 })
 
 test('BrowserPane preserves a newer command error while refreshing a stale viewport lane', async ({
@@ -517,10 +523,10 @@ test('BrowserPane preserves a newer command error while refreshing a stale viewp
   )
   await devTool(pane, 'Lanes and ports')
   await pane.getByRole('button', { name: 'Release capture (Esc)' }).click()
-  await expect(pane.getByRole('alert')).toContainText('newer lane control failure')
+  await expect(toasts(page)).toContainText('newer lane control failure')
 
   await page.evaluate(() => window.browserPaneHarness.resolvePendingLaneList())
-  await expect(pane.getByRole('alert')).toContainText('newer lane control failure')
+  await expect(toasts(page)).toContainText('newer lane control failure')
 })
 
 test('DevicesPane shows host-reported capability guidance and omits unapplied preset controls', async ({
@@ -851,7 +857,7 @@ test('BrowserPane ignores a late screenshot error after lane generation changes'
       message: 'capture belongs to the previous lane generation',
     },
   })
-  await expect(pane.getByRole('alert')).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
 
   await captureScreenshot(pane)
   await expect(pane.getByRole('status', { name: 'Screenshot result' })).toContainText(
@@ -893,12 +899,12 @@ test('BrowserPane recovers from a typed screenshot host error', async ({ page })
     })
   )
   await captureScreenshot(pane)
-  await expect(pane.getByRole('alert')).toContainText(
+  await expect(toasts(page)).toContainText(
     'capability_unavailable: screenshot capture is unavailable on this lane'
   )
 
   await captureScreenshot(pane)
-  await expect(pane.getByRole('alert')).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
   await expect(pane.getByRole('status', { name: 'Screenshot result' })).toContainText(
     'Reference: 00000000-0000-4000-8000-000000000001'
   )
@@ -1089,7 +1095,7 @@ test('BrowserPane ignores a cancelled annotation failure and accepts a new draft
   )
 
   await dragRegion(page, surface, { x: 0.1, y: 0.1 }, { x: 0.4, y: 0.4 })
-  await expect(annotate.getByRole('alert', { name: 'Annotation error' })).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
   await expect(annotate.getByRole('button', { name: 'Submit annotation' })).toBeEnabled()
   await annotate.getByRole('button', { name: 'Submit annotation' }).click()
   await expect.poll(async () => (await annotateCommands(page)).length).toBe(2)
@@ -1180,7 +1186,7 @@ test('BrowserPane reports a typed annotate failure without clearing the draft', 
       }),
     deferredId
   )
-  const alert = annotate.getByRole('alert', { name: 'Annotation error' })
+  const alert = toasts(page)
   await expect(alert).toContainText('stale_generation')
   await expect(annotate.getByRole('status').filter({ hasText: /Region at/ })).toBeVisible()
 })
@@ -1215,7 +1221,7 @@ test('BrowserPane discards a late annotation completion after the canonical sess
   )
 
   await expect(pane.getByRole('status', { name: 'Annotation result' })).toHaveCount(0)
-  await expect(pane.getByRole('alert', { name: 'Annotation error' })).toHaveCount(0)
+  await expect(errorToasts(page)).toHaveCount(0)
 })
 
 // ── Cookie import (#646): sources → preview → confirm ──────────────────────
@@ -1350,7 +1356,7 @@ test('BrowserPane cookie import renders typed sources, previews the value-free p
   // While the lane engine owns the profile the commit is a typed refusal, and
   // the plan stays on screen so the reader can retry after stopping the lane.
   await pane.getByRole('button', { name: 'Import to this lane' }).click()
-  await expect(pane.getByRole('alert')).toContainText(
+  await expect(toasts(page)).toContainText(
     'close the browser lane before importing cookies (lane is ready)'
   )
   await expect(preview).toContainText('12 cookies to import')
@@ -1358,7 +1364,7 @@ test('BrowserPane cookie import renders typed sources, previews the value-free p
   // Stop the lane; the same plan digest then commits.
   await page.evaluate(() => window.browserPaneHarness.closeFixtureLane())
   await pane.getByRole('button', { name: 'Import to this lane' }).click()
-  await expect(pane.getByText('12 cookies imported · 3 skipped.')).toBeVisible()
+  await expect(toasts(page)).toContainText('12 cookies imported · 3 skipped.')
   await expect(preview).toHaveCount(0)
 
   // The plan binds the lane in its resource; the commit body is exactly the
@@ -1405,7 +1411,7 @@ test('BrowserPane cookie import surfaces a denied Keychain as typed guidance, ne
   await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
   await previewChromeImport(pane)
 
-  await expect(pane.getByRole('alert')).toContainText(
+  await expect(toasts(page)).toContainText(
     'Keychain item could not be read; cookies are never written unencrypted'
   )
   // A refusal produces no plan and no commit affordance to pretend with.
@@ -1425,9 +1431,7 @@ test('BrowserPane cookie import reports a stale plan instead of guessing what mo
 
   await page.evaluate(() => window.browserPaneHarness.closeFixtureLane())
   await pane.getByRole('button', { name: 'Import to this lane' }).click()
-  await expect(pane.getByRole('alert')).toContainText(
-    'lane generation moved to 8; preview the import again'
-  )
+  await expect(toasts(page)).toContainText('lane generation moved to 8; preview the import again')
   // The refused plan stays readable for the re-preview the guidance asks for.
   await expect(preview).toContainText('12 cookies to import')
 })
@@ -1438,7 +1442,7 @@ test('BrowserPane cookie import renders a failed source read as typed guidance, 
   const pane = await mountBrowserPane(page, '?cookies=sources-unavailable')
   await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
 
-  await expect(pane.getByRole('alert')).toContainText('fixture cookie source read failed')
+  await expect(toasts(page)).toContainText('fixture cookie source read failed')
   await expect(pane.getByText('No browser profiles found.')).toHaveCount(0)
 })
 
@@ -1449,7 +1453,8 @@ test('BrowserPane cookie import refuses the commit while the plan carries a bloc
   await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
   await previewChromeImport(pane)
 
-  await expect(pane.getByRole('alert')).toContainText(
+  // A blocker is part of the preview it explains, beside the disabled import.
+  await expect(pane.locator('.dev-browser__cookies-preview')).toContainText(
     'the lane engine still owns this profile; close the lane before importing'
   )
   await expect(pane.getByRole('button', { name: 'Import to this lane' })).toBeDisabled()

@@ -15,7 +15,7 @@ import {
 } from '@lucide/solid'
 import { createMemo, For, Match, Show, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
-import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { Text } from '@adea-ai/ui/components/ui/typography'
 import { CodeBlock, InlineCode } from '@adea-ai/ui/components/ui/code-block'
 import { DiffBlock } from '@adea-ai/ui/components/ui/diff-block'
 import { Trace, TraceDetail, TraceLine, type TraceStatus } from '@adea-ai/ui/components/ui/trace'
@@ -197,21 +197,28 @@ function CallLines(props: {
   )
 }
 
-/** A failed call as an alert on its own, where the turn's work is folded away. */
+/**
+ * A failed call on its own line, where the turn's work is folded away. It is part of the
+ * transcript's record, not news, so it reads as the turn's text rather than a banner.
+ */
 export function CallAlert(props: { entry: () => ChatTurnCall }): JSX.Element {
   const step = createMemo(() => workStep(props.entry(), false)!)
   return (
-    <Alert
-      variant="destructive"
+    <div
+      class="flex flex-col gap-0.5"
       data-entry-id={props.entry().id}
       data-event-id={props.entry().id}
       data-call-failure=""
     >
-      <AlertTitle>{workTitle(step().facts, 'failed').text}</AlertTitle>
+      <Text variant="strong">{workTitle(step().facts, 'failed').text}</Text>
       <Show when={firstLine(callOutputText(inlineText(props.entry().call.output)))}>
-        {(line) => <AlertDescription>{line()}</AlertDescription>}
+        {(line) => (
+          <Text variant="caption" tone="muted">
+            {line()}
+          </Text>
+        )}
       </Show>
-    </Alert>
+    </div>
   )
 }
 

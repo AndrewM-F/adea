@@ -177,16 +177,6 @@
 
 /* A sentence-case status or error line in the git pane; section titles draw
    through the shared overline rung. */
-.dev-sc__notice {
-  flex: none;
-  margin: 0;
-  padding: 0.25rem 0.625rem;
-  color: var(--muted-foreground);
-  font-family: var(--font-content, var(--font-sans));
-  font-size: var(--text-xs);
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
 
 .dev-sc__actions {
   display: flex;

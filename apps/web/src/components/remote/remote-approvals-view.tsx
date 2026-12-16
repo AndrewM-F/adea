@@ -1,7 +1,8 @@
 import { createAsyncResource } from '../../lib/async-resource'
-import { createSignal, For, Match, Show, Switch } from 'solid-js'
+import { createSignal, For, Match, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { ShieldCheck } from '@lucide/solid'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { ItemDescription, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/item'
@@ -29,6 +30,7 @@ export function useRemoteApprovals() {
 export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => void }) {
   const [busy, setBusy] = createSignal<'approve' | 'deny'>()
   const [failure, setFailure] = createSignal<string>()
+  createNoticeToast(failure, { key: `remote-approval-${props.approval.approvalId}` })
   const decide = async (decision: 'approve' | 'deny') => {
     if (busy()) return
     setBusy(decision)
@@ -75,13 +77,6 @@ export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => 
       <ItemDescription>
         {props.approval.channelTitle} · {props.approval.workspaceName}
       </ItemDescription>
-      <Show when={failure()}>
-        {(message) => (
-          <p role="alert" class="text-destructive text-xs">
-            {message()}
-          </p>
-        )}
-      </Show>
     </ItemGroupEntry>
   )
 }

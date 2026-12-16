@@ -4,6 +4,7 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { SignInForm } from '../../../components/sign-in-form'
 import { normalizeDesktopAuthorizationReturnTo } from '../../../lib/desktop-auth-navigation'
 import { OCTY_HOME } from '../../http-policy.ts'
+import { PageToaster } from '../../../components/page-toaster'
 
 export const Route = createFileRoute('/auth/sign-in')({
   head: () => ({ meta: [{ title: 'Sign in | Octy' }] }),
@@ -43,6 +44,7 @@ function SignInPage() {
         <p class="auth-introduction">{copy().intro}</p>
         <SignInForm returnTo={returnTo() ?? OCTY_HOME} />
       </section>
+      <PageToaster />
     </main>
   )
 }

@@ -441,6 +441,10 @@ function currentDraftUpdates(
  * writes a different key afterward (and is not pruned). No read/modify/write
  * operation shares a mutable key across tabs.
  */
+function candidateVersionKey(version: DraftVersion): string {
+  return `${version.writerId}\u0000${version.clock}`
+}
+
 export function createWorkspacePersistenceWriter(
   storage: PersistedStorage | undefined,
   owner: WorkspacePersistenceOwner,
@@ -451,6 +455,20 @@ export function createWorkspacePersistenceWriter(
   const now = options.now ?? Date.now
   const maxRecords = options.maxRecords ?? MAX_WORKSPACE_PERSISTENCE_RECORDS
   let previousDrafts = { ...initialDrafts }
+  // Every candidate stored when this writer starts is a draft its session restored and showed (the
+  // newest one wins). Editing that draft replaces them: they are this tab's past, not another tab's
+  // edit. Without this, each launch is a new writer, and the draft a closed window left behind
+  // stayed a "conflict" with every later edit of the same channel, forever.
+  // Only a channel whose stored newest draft is the one this writer was given counts.
+  const restored = new Set<string>()
+  if (storage) {
+    const stored = readWorkspacePersistenceSnapshot(storage, owner)
+    for (const [channelId, candidates] of Object.entries(stored.draftCandidates)) {
+      if (initialDrafts[channelId] === undefined) continue
+      if (stored.state.drafts[channelId] !== initialDrafts[channelId]) continue
+      for (const { version } of candidates) restored.add(candidateVersionKey(version))
+    }
+  }
   let revision = 0
   let logicalClock = 0
   let cleanupFailed = false
@@ -490,7 +508,10 @@ export function createWorkspacePersistenceWriter(
     for (const [channelId, value] of Object.entries(updates)) {
       logicalClock = Math.max(logicalClock + 1, current.maxDraftClock + 1, Math.trunc(now()))
       nextCandidates[channelId] = [
-        ...(nextCandidates[channelId] ?? []).filter(({ version }) => version.writerId !== writerId),
+        ...(nextCandidates[channelId] ?? []).filter(
+          ({ version }) =>
+            version.writerId !== writerId && !restored.has(candidateVersionKey(version))
+        ),
         { value, version: { clock: logicalClock, writerId } },
       ]
     }

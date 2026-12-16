@@ -5,7 +5,6 @@
  */
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { ChatNotice } from '@adea-ai/ui/components/composites/chat'
 import { createMemo, createSignal, lazy, Loading, onCleanup, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -81,57 +80,63 @@ export function createAgentActions(input: {
   const open = (conversation: ChatConversation) => input.host().onOpenConversation?.(conversation)
 
   const header = (): JSX.Element => (
-    <Show when={available()}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        data-chat-switch-agent=""
-        onClick={() => setDialog({ kind: 'switch' })}
-      >
-        Switch agent
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        data-chat-compare=""
-        onClick={() => setDialog({ kind: 'compare' })}
-      >
-        Compare
-      </Button>
-    </Show>
+    <>
+      {openOriginal()}
+      <Show when={available()}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-chat-switch-agent=""
+          onClick={() => setDialog({ kind: 'switch' })}
+        >
+          Switch agent
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-chat-compare=""
+          onClick={() => setDialog({ kind: 'compare' })}
+        >
+          Compare
+        </Button>
+      </Show>
+    </>
   )
 
-  const notice = (): JSX.Element => (
+  // Where this session came from is a fact about the conversation, not news: it is the header's
+  // subtitle, and the way back to the original is a header action.
+  const subtitle = (): JSX.Element => (
     <Show when={origin()}>
       {(entry) => (
-        <ChatNotice
+        <span
           data-chat-continuity={entry().continuity}
-          tone="info"
-          live="polite"
-          title={
-            entry().mode === 'fork'
-              ? `Forked from “${entry().sourceTitle}”${entry().forkTurnNumber ? ` at turn ${entry().forkTurnNumber}` : ''}`
-              : `Continued from “${entry().sourceTitle}”`
-          }
-          description={continuityDescription(entry())}
-          action={
-            <Show when={input.model()?.attach && input.host().onOpenConversation}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  const attach = input.model()?.attach
-                  if (attach) void attach(entry().sourceSessionId).then(open, () => undefined)
-                }}
-              >
-                Open original
-              </Button>
-            </Show>
-          }
-        />
+          title={`${lineageWords(entry())}. ${continuityDescription(entry())}`}
+        >
+          {lineageWords(entry())} · {continuityDescription(entry())}
+        </span>
+      )}
+    </Show>
+  )
+  const openOriginal = (): JSX.Element => (
+    <Show
+      when={
+        origin() && input.model()?.attach && input.host().onOpenConversation ? origin() : undefined
+      }
+    >
+      {(entry) => (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            const attach = input.model()?.attach
+            if (attach) void attach(entry().sourceSessionId).then(open, () => undefined)
+          }}
+        >
+          Open original
+        </Button>
       )}
     </Show>
   )
@@ -182,10 +187,16 @@ export function createAgentActions(input: {
   return {
     available,
     header,
-    notice,
+    subtitle,
     dialogs,
     forkFromTurn: (turnId: string) => setDialog({ kind: 'fork', turnId }),
   }
+}
+
+function lineageWords(entry: LineageTransition): string {
+  return entry.mode === 'fork'
+    ? `Forked from “${entry.sourceTitle}”${entry.forkTurnNumber ? ` at turn ${entry.forkTurnNumber}` : ''}`
+    : `Continued from “${entry.sourceTitle}”`
 }
 
 function continuityDescription(entry: LineageTransition): string {

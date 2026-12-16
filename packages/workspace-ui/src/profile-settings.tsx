@@ -4,6 +4,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { UserRound } from '@lucide/solid'
 import { createSignal, onCleanup, Show } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import {
   localProfile,
@@ -20,6 +21,9 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
   const [fileInput, setFileInput] = createSignal<HTMLInputElement>()
   const [photoFailed, setPhotoFailed] = createSignal(false)
   const [nameDraft, setNameDraft] = createSignal<string>()
+  createNoticeToast(() => photoFailed() && 'Couldn’t use that image', {
+    key: 'profile-photo-error',
+  })
 
   // Only the latest choice may land: a newer pick, Remove or closing Settings makes a decode still
   // in flight stale, so it neither saves nor reports.
@@ -52,11 +56,6 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
     <>
       <SettingsRow label="Photo">
         <div class="flex items-center gap-2" data-slot="profile-photo-setting">
-          <Show when={photoFailed()}>
-            <span role="alert" class="text-xs text-destructive">
-              Couldn’t use that image
-            </span>
-          </Show>
           <Avatar size="md" aria-hidden="true">
             <Show when={localProfile().photo} keyed>
               {(photo) => <AvatarImage src={photo} data-testid="profile-photo-preview" />}

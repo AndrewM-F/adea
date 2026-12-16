@@ -1111,7 +1111,9 @@ test('Sign in runs the harness sign-in and lists the subscription as signed in',
   await expect(signIn.getByText('OpenAI', { exact: true })).toBeVisible()
   await signIn.getByRole('button', { name: 'Sign in to Anthropic' }).click()
   await expect(
-    panel.getByRole('status').filter({ hasText: 'Signed in to Anthropic.' })
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Signed in to Anthropic.', { exact: true })
   ).toBeVisible()
   await expect(panel.getByText('Runs Claude Code sessions. Octy needs an API key.')).toBeVisible()
 })
@@ -1136,33 +1138,24 @@ function parseColor(value: string): number[] {
   return (value.match(/\d+(\.\d+)?/g) ?? []).map(Number).slice(0, 3)
 }
 
-test('settings notes keep the shared palette and sized marks', async ({ page }) => {
+test('settings notes are plain copy and the palette resolves in the portaled panel', async ({
+  page,
+}) => {
   await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
-  // The Input & notifications section ships a note with a leading mark. It is
-  // the library Alert in a non-urgent `note` role, so it must not add to the
-  // page's `alert` count.
+  // The Input & notifications section's note is always shown, so it is plain copy, never an
+  // Alert bar, and it adds nothing to the page's `alert` count.
   const panelLocator = settingsPanel(page, 'Input & notifications')
-  const noteLocator = panelLocator.getByRole('note').filter({
-    hasText: 'Applies to Adea Desktop',
-  })
-  await expect(noteLocator).toBeVisible()
-  await expect(noteLocator).toHaveAttribute('data-slot', 'alert')
+  await expect(panelLocator.getByText('Applies to Adea Desktop.', { exact: true })).toBeVisible()
+  await expect(panelLocator.locator('[data-slot="alert"]')).toHaveCount(0)
   await expect(panelLocator.getByRole('alert')).toHaveCount(0)
-  const iconLocator = noteLocator.locator('[data-slot="alert-icon"] svg')
-  await expect(iconLocator).toBeVisible()
   const probe = await page.evaluate(() => {
     const panel = document.querySelector('[role="dialog"] [role="tabpanel"]')
-    const noteIcon = panel?.querySelector(
-      '[data-slot="alert"][role="note"] [data-slot="alert-icon"] svg'
-    )
     const root = getComputedStyle(document.documentElement)
     return {
       primaryToken: root.getPropertyValue('--primary').trim(),
       accentAlias: panel ? getComputedStyle(panel).getPropertyValue('--cw-accent-strong') : null,
-      noteIconWidth: noteIcon ? getComputedStyle(noteIcon).width : null,
-      noteIconHeight: noteIcon ? getComputedStyle(noteIcon).height : null,
     }
   })
   // The settings dialogs portal beside the workspace frame, so the palette
@@ -1171,11 +1164,6 @@ test('settings notes keep the shared palette and sized marks', async ({ page }) 
   // portaled panel leaves its accent marks foreground-toned.
   expect(probe.accentAlias?.trim()).toBeTruthy()
   expect(parseColor(probe.accentAlias!)).toEqual(parseColor(probe.primaryToken))
-  // The note's mark is sized by the Alert, not lucide's 24px default.
-  const noteIconWidth = Number.parseFloat(probe.noteIconWidth!)
-  expect(noteIconWidth).toBeGreaterThan(0)
-  expect(noteIconWidth).toBeLessThan(24)
-  expect(Number.parseFloat(probe.noteIconHeight!)).toBeCloseTo(noteIconWidth, 1)
 })
 
 test('opening another workspace settings section resets its panel scroll position', async ({

@@ -1,6 +1,7 @@
 import './harness.css'
 import { createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import {
   ChatView,
   buildComposerDecisionRequest,
@@ -172,35 +173,38 @@ if (!root) throw new Error('Chat decision harness root is missing.')
 let disposeChatView: (() => void) | undefined
 disposeChatView = render(
   () => (
-    <ChatView
-      conversation={activeConversation()}
-      connected
-      autoAttach={false}
-      onSend={(text) => {
-        sends.push(text)
-        if (failNextSend) {
-          failNextSend = false
-          throw new Error('immediate send failed')
+    <>
+      <ChatView
+        conversation={activeConversation()}
+        connected
+        autoAttach={false}
+        onSend={(text) => {
+          sends.push(text)
+          if (failNextSend) {
+            failNextSend = false
+            throw new Error('immediate send failed')
+          }
+          if (!deferNextSend) return
+          deferNextSend = false
+          return new Promise<void>((resolve, reject) => pendingSends.push({ resolve, reject }))
+        }}
+        onSteer={(text) => {
+          steers.push(text)
+        }}
+        decisionRequest={
+          readiness() === 'ready' || readiness() === 'request-only' || readiness() === 'deferred'
+            ? decisionRequest
+            : undefined
         }
-        if (!deferNextSend) return
-        deferNextSend = false
-        return new Promise<void>((resolve, reject) => pendingSends.push({ resolve, reject }))
-      }}
-      onSteer={(text) => {
-        steers.push(text)
-      }}
-      decisionRequest={
-        readiness() === 'ready' || readiness() === 'request-only' || readiness() === 'deferred'
-          ? decisionRequest
-          : undefined
-      }
-      decisionConsumer={
-        readiness() === 'ready' || readiness() === 'consumer-only' || readiness() === 'deferred'
-          ? decisionConsumer
-          : undefined
-      }
-      customization={customization()}
-    />
+        decisionConsumer={
+          readiness() === 'ready' || readiness() === 'consumer-only' || readiness() === 'deferred'
+            ? decisionConsumer
+            : undefined
+        }
+        customization={customization()}
+      />
+      <Toaster position="bottom-right" />
+    </>
   ),
   root
 )

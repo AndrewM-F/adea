@@ -15,7 +15,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from '@adea-ai/ui/components/ui/accordion'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import {
   AlertDialog,
   AlertDialogContent,
@@ -192,6 +192,8 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
   // The props are the state when the card opened; the card follows the runtime from there.
   const [state, setState] = createSignal<GitButlerState>(untrack(() => props.state))
   const [failure, setFailure] = createSignal<string>()
+  // The failure is a toast; the dialog keeps its place and offers the ways on.
+  createNoticeToast(failure, { key: 'gitbutler-install-failure' })
   const [busy, setBusy] = createSignal(false)
   let stopTracking: (() => void) | undefined
   let closed = false
@@ -410,27 +412,20 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
             </Show>
 
             <Show when={failure()}>
-              {(message) => (
-                <>
-                  <Alert variant="destructive">
-                    <AlertDescription>{message()}</AlertDescription>
-                  </Alert>
-                  <div class="dev-gitbutler-consent__actions">
-                    <Button
-                      size="xl"
-                      variant="outline"
-                      class="flex-1"
-                      disabled={busy()}
-                      onClick={() => void skip()}
-                    >
-                      Use worktrees
-                    </Button>
-                    <Button size="xl" disabled={busy()} onClick={() => void install()}>
-                      Try again
-                    </Button>
-                  </div>
-                </>
-              )}
+              <div class="dev-gitbutler-consent__actions">
+                <Button
+                  size="xl"
+                  variant="outline"
+                  class="flex-1"
+                  disabled={busy()}
+                  onClick={() => void skip()}
+                >
+                  Use worktrees
+                </Button>
+                <Button size="xl" disabled={busy()} onClick={() => void install()}>
+                  Try again
+                </Button>
+              </div>
             </Show>
           </div>
         </div>

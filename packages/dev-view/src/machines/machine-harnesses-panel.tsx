@@ -12,11 +12,11 @@ import { harnessInstallable } from '@adea-ai/types/harness-catalog'
 import type { MachineHarnessEntry } from '@adea-ai/types/machine-harness'
 import type { FolderHostId } from '@adea-ai/types/machine-host'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Empty, EmptyContent, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { preferredHarnesses } from '../harness-install'
@@ -129,6 +129,9 @@ function InstallAction(props: {
 }): JSX.Element {
   const installer = () => props.controller.installer()
   const state = () => installer()?.view(props.entry.harnessId)?.state
+  createNoticeToast(() => installer()?.view(props.entry.harnessId)?.error, {
+    key: `machine-harness-install:${untrack(() => props.entry.harnessId)}`,
+  })
   // The browser's platform is this computer's; another machine's own installer decides there.
   const oneClick = () =>
     props.entry.install === 'one_click' &&
@@ -215,14 +218,14 @@ function MachineHarnessesBody(
   const available = () => host()?.entries.filter((entry) => entry.state === 'available') ?? []
   const preferred = () => available().filter((entry) => isPreferred(entry.harnessId))
   const more = () => available().filter((entry) => !isPreferred(entry.harnessId))
-  const installErrors = () => {
-    const installer = controller.installer()
-    if (!installer) return []
-    return available().flatMap((entry) => {
-      const error = installer.view(entry.harnessId)?.error
-      return error ? [error] : []
-    })
-  }
+  // Outcomes are toasts, so the sections never move. A read that failed with nothing listed
+  // keeps its Try again in the Harnesses section instead.
+  createNoticeToast(() => (ready() && host() ? view().readError : undefined), {
+    key: 'machine-harnesses-read',
+  })
+  createNoticeToast(() => (ready() ? view().actionError : undefined), {
+    key: 'machine-harnesses-action',
+  })
 
   const rescanButton = (
     <Show when={ready()?.access === 'full'}>
@@ -242,42 +245,6 @@ function MachineHarnessesBody(
 
   return (
     <div class="flex flex-col gap-6" data-machine-harnesses={props.machineId}>
-      {/* Above the sections, where an update or install outcome is seen without scrolling. */}
-      <Show when={ready()}>
-        <Show when={view().readError}>
-          {(error) => (
-            <Alert variant="destructive" role="alert" data-machine-harnesses-notice="read">
-              <AlertDescription>{error()}</AlertDescription>
-              <AlertAction>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void controller.refresh()}
-                >
-                  Try again
-                </Button>
-              </AlertAction>
-            </Alert>
-          )}
-        </Show>
-        <Show when={view().actionError}>
-          {(error) => (
-            <Alert variant="destructive" role="alert" data-machine-harnesses-notice="action">
-              <AlertDescription>{error()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
-        <Show when={host()}>
-          <For each={installErrors()}>
-            {(error) => (
-              <Alert variant="destructive" role="alert" data-machine-harnesses-notice="install">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-          </For>
-        </Show>
-      </Show>
       <SettingsSection
         title="Harnesses"
         action={rescanButton}
@@ -303,7 +270,28 @@ function MachineHarnessesBody(
               <Show
                 when={host()?.scanned}
                 fallback={
-                  <Show when={host()}>
+                  <Show
+                    when={host()}
+                    fallback={
+                      <Show when={view().readError}>
+                        {(error) => (
+                          <Empty data-machine-harnesses-read-error>
+                            <EmptyDescription>{error()}</EmptyDescription>
+                            <EmptyContent>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void controller.refresh()}
+                              >
+                                Try again
+                              </Button>
+                            </EmptyContent>
+                          </Empty>
+                        )}
+                      </Show>
+                    }
+                  >
                     <EmptyDescription role="status">Not scanned yet.</EmptyDescription>
                   </Show>
                 }

@@ -1,4 +1,5 @@
 import './harness.css'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import type { HarnessRun, RuntimeEvent, RuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import { createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
@@ -233,6 +234,7 @@ function Harness() {
       </div>
       <p data-testid="jumps">{jumps().join(',')}</p>
       <p data-testid="attempts">{attempts()}</p>
+      <Toaster position="bottom-right" />
     </>
   )
 }

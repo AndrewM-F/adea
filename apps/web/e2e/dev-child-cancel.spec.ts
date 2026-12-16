@@ -38,7 +38,7 @@ test('Dev view cancels one child job by its own control and never asks twice', a
   await researcher.click({ force: true })
   await page.evaluate(() => window.devChildCancel.answer())
 
-  await expect(children).toContainText(
+  await expect(page.getByRole('region', { name: 'Notifications' })).toContainText(
     'Cancellation of researcher is requested. It stays pending until the runtime confirms it.'
   )
   await expect(researcher).toBeDisabled()

@@ -3,6 +3,7 @@
  * (new pull request). */
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Empty, EmptyContent, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { Check, Settings2 } from '@lucide/solid'
@@ -84,18 +85,20 @@ export function Picker(props: {
                 the loading indicator is only for the first load — swapping the
                 menu for it on every keystroke read as the menu flickering. */}
             <Show when={options.error}>
-              <span class="dev-scm-caption" role="alert">
-                {errorText(options.error)}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={props.disabled || options.loading}
-                onClick={() => void refetch()}
-              >
-                Try again
-              </Button>
+              <Empty data-scm-picker-error="">
+                <EmptyDescription>{errorText(options.error)}</EmptyDescription>
+                <EmptyContent>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={props.disabled || options.loading}
+                    onClick={() => void refetch()}
+                  >
+                    Try again
+                  </Button>
+                </EmptyContent>
+              </Empty>
             </Show>
             <Show
               when={!options.error && options() !== undefined}

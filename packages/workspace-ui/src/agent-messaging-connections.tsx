@@ -6,7 +6,7 @@ import type {
 import type { AgentSummary } from '@adea-ai/types'
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -59,6 +59,10 @@ export function AgentMessagingConnections(
   const [error, setError] = createSignal<string>()
   const [state, setState] = createSignal<MessagingConnections>()
   const [loadFailed, setLoadFailed] = createSignal(false)
+  createNoticeToast(() => loadFailed() && 'Messaging connections could not be loaded.', {
+    key: 'messaging-connections-load',
+  })
+  createNoticeToast(error, { key: 'messaging-connections-error' })
   let loadRevision = 0
   async function refetch() {
     const revision = ++loadRevision
@@ -120,11 +124,6 @@ export function AgentMessagingConnections(
           />
         </FormField>
         <p>Slack and Discord are unavailable.</p>
-        <Show when={loadFailed()}>
-          <Alert variant="destructive">
-            <AlertDescription>Messaging connections could not be loaded.</AlertDescription>
-          </Alert>
-        </Show>
         <Show when={!loadFailed() && state()} keyed>
           {(latest) => (
             <Show
@@ -234,11 +233,6 @@ export function AgentMessagingConnections(
               </For>
             </Show>
           )}
-        </Show>
-        <Show when={error()}>
-          <Alert variant="destructive">
-            <AlertDescription>{error()}</AlertDescription>
-          </Alert>
         </Show>
       </div>
     </ModalDialog>

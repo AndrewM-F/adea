@@ -34,7 +34,8 @@ mock.module('@adea-ai/ui/components/ui/toast', () => ({
     warning: record('warning'),
     info: record('info'),
     success: record('success'),
-    show: record('show'),
+    show: (options: { tone?: string; title: string; description?: string }) =>
+      record(options.tone ?? 'default')(options.title, options),
     dismiss: () => undefined,
   },
   Toaster: () => null,

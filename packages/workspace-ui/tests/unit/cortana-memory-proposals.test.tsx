@@ -3,6 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { CortanaMemoryProposals } = await import('../../src/cortana-memory-proposals')
 type View = import('../../src/cortana-add-on').CortanaProposalView
@@ -11,6 +12,7 @@ let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -98,7 +100,10 @@ test('members see the queue read-only and failures say nothing changed', async (
   })
   button('Save memory: Fact p4')!.click()
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Nothing changed')
+  expect(recordedToasts).toContainEqual({
+    tone: 'error',
+    title: 'That did not work. Nothing changed. Try again.',
+  })
 })
 
 test('nothing renders when no proposal needs the owner', () => {

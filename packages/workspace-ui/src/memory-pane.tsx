@@ -9,7 +9,6 @@ import type { WorkspaceMemoryEntry } from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@adea-ai/ui/components/ui/empty'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -65,6 +64,17 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
   const [busy, setBusy] = createSignal(false)
   const [notice, setNotice] = createSignal<string | null>(null)
   createNoticeToast(notice, { key: 'memory-pane' })
+  createNoticeToast(
+    () => {
+      const current = state()
+      const unreadable = current.kind === 'ready' ? current.view.unreadable : 0
+      return (
+        unreadable > 0 &&
+        `${String(unreadable)} memory ${unreadable === 1 ? 'note' : 'notes'} could not be read on this computer and ${unreadable === 1 ? 'is' : 'are'} not used.`
+      )
+    },
+    { key: 'memory-pane-unreadable', tone: 'warning' }
+  )
   const [editing, setEditing] = createSignal<{ id: string; text: string } | null>(null)
   let disposed = false
   let request = 0
@@ -220,14 +230,6 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                   </div>
                 </div>
               </SettingsSection>
-
-              <Show when={view().unreadable > 0}>
-                <Alert role="status">
-                  <AlertDescription>
-                    {`${String(view().unreadable)} memory ${view().unreadable === 1 ? 'note' : 'notes'} could not be read on this computer and ${view().unreadable === 1 ? 'is' : 'are'} not used.`}
-                  </AlertDescription>
-                </Alert>
-              </Show>
 
               <Show when={view().pending.length > 0}>
                 <ItemGroup label="Proposed by agents" listLabel="Pending memory proposals">

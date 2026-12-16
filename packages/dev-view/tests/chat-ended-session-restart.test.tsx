@@ -4,11 +4,41 @@
 // terminal's to show, so chat offered no Start again either. Chat is a view of the session, not of
 // one run: it now says the harness ended, offers Start again and Show terminal, and keeps the
 // composer open; a message starts the same harness again in the session with that message.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
+
+// The chat's standing conditions are toasts; record the ones on screen instead of mounting a
+// toaster. Bun's module mocks last for the whole process, so the mock keeps every real export and
+// the real module goes back once this file is done. The exports are copied before the mock goes
+// in, because mocking patches the live module namespace in place.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const shownToasts = new Map<number, string>()
+let toastId = 0
+const shown = (title: string, options?: { description?: string }) => {
+  shownToasts.set(++toastId, [title, options?.description].filter(Boolean).join(' '))
+  return toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string; description?: string }) => shown(options.title, options),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: (id: number) => void shownToasts.delete(id),
+  },
+}))
+afterAll(() => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
+})
+/** The words of the toasts on screen now. */
+const toastText = () => [...shownToasts.values()].join('\n')
 
 const { render } = await import('@solidjs/web')
 const { ChatView } = await import('../src/chat/chat-view')
@@ -167,7 +197,7 @@ test('chat for a terminal session whose CLI exited offers Start again and keeps 
     await flush()
     await flush()
     const text = view.host.textContent ?? ''
-    expect(text).toContain("This session's harness has ended.")
+    expect(toastText()).toContain("This session's harness has ended.")
     expect(text).not.toContain('Chat is unavailable while the runtime is completed.')
     expect(view.host.querySelector('textarea')?.disabled).toBe(false)
 

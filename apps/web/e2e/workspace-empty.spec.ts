@@ -45,7 +45,13 @@ test('empty screen creation failure preserves the name and allows retry', async 
     .getByRole('textbox', { name: 'New workspace name', exact: true })
     .fill('Retry workspace')
   await empty.getByRole('button', { name: 'Create workspace', exact: true }).click()
-  await expect(empty.getByRole('alert')).toHaveText('Workspace could not be created. Try again.')
+  // The failure is a toast, so the empty screen keeps its layout.
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Workspace could not be created. Try again.', { exact: true })
+  ).toBeVisible()
+  await expect(empty.getByRole('alert')).toHaveCount(0)
   await empty.getByRole('button', { name: 'Create workspace', exact: true }).click()
   await expect(page.locator('#harness-root')).toHaveAttribute(
     'data-created-name',

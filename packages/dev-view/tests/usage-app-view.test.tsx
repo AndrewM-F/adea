@@ -2,12 +2,41 @@
 // breaking the view, a new period shows the scanning state instead of the previous report under
 // the new label, and "Usage is unavailable" can be retried. The DOM is registered before the
 // components load because Solid's browser build decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevRuntimeService } from '../src/platform'
 
 GlobalRegistrator.register()
+
+// Notes are toasts; keep the ones on screen instead of mounting a toaster, so a test can read
+// them and press their buttons. The mock keeps every real export, and the real module goes back
+// once this file is done.
+type ShownToast = { title: string; description?: string; action?: () => unknown }
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const liveToasts = new Map<number, ShownToast>()
+let toastId = 0
+const shown = (options: ShownToast) => {
+  liveToasts.set(++toastId, options)
+  return toastId
+}
+const titled = (title: string, options?: Omit<ShownToast, 'title'>) => shown({ ...options, title })
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: shown,
+    error: titled,
+    warning: titled,
+    info: titled,
+    success: titled,
+    dismiss: (id: number) => void liveToasts.delete(id),
+  },
+}))
+/** The text of every toast on screen. */
+const toastText = () =>
+  [...liveToasts.values()].map((entry) => `${entry.title} ${entry.description ?? ''}`).join('\n')
 
 const { render } = await import('@solidjs/web')
 const { Loading } = await import('solid-js')
@@ -107,6 +136,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 afterAll(async () => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -134,6 +164,22 @@ function mount(runtime: DevRuntimeService, saved: typeof storage = storage) {
     select.dispatchEvent(new Event('change', { bubbles: true }))
   }
   return { text, button, pickRange }
+}
+
+/** Presses `label` among the buttons of the toast whose title has `title`. */
+function pressToastButton(title: string, label: string) {
+  const entry = [...liveToasts.values()].find((candidate) => candidate.title.includes(title))
+  if (!entry?.action) throw new Error(`no toast with buttons titled ${title}`)
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const dispose = render(() => entry.action!() as never, host)
+  const target = [...host.querySelectorAll('button')].find((candidate) =>
+    candidate.textContent?.includes(label)
+  )
+  if (!target) throw new Error(`no ${label} button`)
+  target.click()
+  dispose()
+  host.remove()
 }
 
 describe('Usage app view (#251)', () => {
@@ -289,13 +335,14 @@ describe('Usage app view (#251)', () => {
 
   test('unpriced models offer online prices, and the warning clears once they price them', async () => {
     const view = mount(fakeRuntime({ unpriced: ['mimo-v2-flash'] }).runtime)
-    await waitFor(() => view.text().includes('1 model has no bundled price'), 'the warning')
-    view.button('Look up prices')?.click()
-    await waitFor(() => !view.text().includes('no bundled price'), 'the warning to clear')
-    expect(view.text()).not.toContain('no public price')
+    await waitFor(() => toastText().includes('1 model has no bundled price'), 'the warning')
+    expect(view.text()).not.toContain('no bundled price')
+    pressToastButton('no bundled price', 'Look up prices')
+    await waitFor(() => !toastText().includes('no bundled price'), 'the warning to clear')
+    expect(toastText()).not.toContain('no public price')
   })
 
-  test('the unpriced note closes from its corner and stays closed', async () => {
+  test('the unpriced note can be turned off and stays off', async () => {
     const saved = new Map<string, string>()
     const memory = {
       getItem: (key: string) => saved.get(key) ?? null,
@@ -318,11 +365,9 @@ describe('Usage app view (#251)', () => {
       return container
     }
     const first = mountWith()
-    await waitFor(() => (first.textContent ?? '').includes('1 model has no bundled price'), 'note')
-    first
-      .querySelector<HTMLButtonElement>('button[aria-label="Dismiss unpriced models note"]')!
-      .click()
-    await waitFor(() => !(first.textContent ?? '').includes('no bundled price'), 'note closed')
+    await waitFor(() => toastText().includes('1 model has no bundled price'), 'note')
+    pressToastButton('no bundled price', 'Don’t show again')
+    await waitFor(() => !toastText().includes('no bundled price'), 'note closed')
     expect(JSON.parse(saved.get('adea.usage.preferences.v1')!).unpricedNoteDismissed).toBe(true)
     // The Cost tile still counts them.
     expect(first.textContent).toContain('1 unpriced model not counted')
@@ -331,7 +376,7 @@ describe('Usage app view (#251)', () => {
     document.body.innerHTML = ''
     const again = mountWith()
     await waitFor(() => (again.textContent ?? '').includes('By agent'), 'the report')
-    expect(again.textContent).not.toContain('no bundled price')
+    expect(toastText()).not.toContain('no bundled price')
   })
 
   test('the turn-on card says the data stays on this device, and the loading notice does not', async () => {

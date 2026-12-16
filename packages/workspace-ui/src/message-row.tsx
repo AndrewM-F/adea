@@ -156,7 +156,7 @@ function PrivateMessageBody(props: {
       fallback={
         <div
           class="border-border bg-background mt-2 flex items-center gap-2.5 rounded-lg border p-2.5"
-          role={resolutionState() === 'unavailable' ? 'alert' : 'status'}
+          role="status"
         >
           <LockKeyhole aria-hidden="true" />
           <div class="grid min-w-0 gap-0.5">

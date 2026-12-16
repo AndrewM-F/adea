@@ -57,7 +57,7 @@ import {
   CardTitle,
 } from '@adea-ai/ui/components/ui/card'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -252,6 +252,7 @@ function AgentRosterCard(props: {
   const [naming, setNaming] = createSignal(false)
   const [starting, setStarting] = createSignal(false)
   const [startError, setStartError] = createSignal<string | null>(null)
+  createNoticeToast(startError, { key: 'agent-start-conversation-error' })
   let pendingRequestId: string | undefined
   const role = () => agent().roleSummary ?? 'No role summary yet.'
   return (
@@ -380,13 +381,6 @@ function AgentRosterCard(props: {
               aria-label={`Topic for ${agent().name}`}
               placeholder={`Topic for ${agent().name}`}
             />
-            <Show when={startError()}>
-              {(message) => (
-                <p role="alert" class="text-xs text-destructive">
-                  {message()}
-                </p>
-              )}
-            </Show>
             <div class="flex min-w-0 flex-1 items-center gap-1.5">
               <Button type="submit" class="min-w-0 flex-1 basis-0" disabled={starting()}>
                 <Show when={starting()}>
@@ -605,6 +599,8 @@ function AgentCustomizationForm(props: {
   // The picked image is kept on this device when the form is saved; `null` leaves it as it is.
   const [image, setImage] = createSignal<string | null>(null)
   const [imageFailed, setImageFailed] = createSignal(false)
+  createNoticeToast(() => imageFailed() && 'Couldn’t use that image', { key: 'agent-image-error' })
+  createNoticeToast(() => props.error, { key: 'agent-customize-error' })
   const [fileInput, setFileInput] = createSignal<HTMLInputElement>()
   let imageRequest = 0
   onCleanup(() => imageRequest++)
@@ -684,11 +680,6 @@ function AgentCustomizationForm(props: {
               Remove
             </Button>
           </Show>
-          <Show when={imageFailed()}>
-            <span role="alert" class="text-xs text-destructive">
-              Couldn’t use that image
-            </span>
-          </Show>
           <span class="ml-auto">
             <AgentStatusBadge agent={props.agent} />
           </span>
@@ -735,13 +726,6 @@ function AgentCustomizationForm(props: {
         </div>
         <Show when={props.agent.keepsMemory && props.memory}>
           {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
-        </Show>
-        <Show when={props.error}>
-          {(error) => (
-            <Alert variant="destructive">
-              <AlertDescription>{error()}</AlertDescription>
-            </Alert>
-          )}
         </Show>
         <div class="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={props.busy}>
@@ -793,6 +777,7 @@ function AgentCreateDialog(props: {
   onSubmit: Props['onCreate']
 }) {
   const formId = 'agent-create-form'
+  createNoticeToast(() => props.open && props.error, { key: 'agent-create-error' })
   return (
     <ModalDialog
       open={props.open}
@@ -843,13 +828,6 @@ function AgentCreateDialog(props: {
           />
         </FormField>
         <AgentProfileSelect options={props.profiles} selected={OCTY_PROFILE_OPTION} />
-        <Show when={props.error}>
-          {(error) => (
-            <Alert variant="destructive">
-              <AlertDescription>{error()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
       </form>
     </ModalDialog>
   )
@@ -865,7 +843,14 @@ function AgentProfileSelect(props: {
   // The catalog can drop or supersede the chosen version after it was picked.
   const missing = () => !props.options.some((option) => option.value === selected().value)
   return (
-    <FormField label="Profile">
+    <FormField
+      label="Profile"
+      error={
+        missing()
+          ? `${selected().label} is no longer available. Choose another profile.`
+          : undefined
+      }
+    >
       <Input type="hidden" name="profile" value={selected().value} />
       <Select<AgentProfileOption>
         options={[...props.options]}
@@ -903,11 +888,6 @@ function AgentProfileSelect(props: {
         </SelectTrigger>
         <SelectContent />
       </Select>
-      <Show when={missing()}>
-        <p role="alert" class="text-sm text-destructive">
-          {selected().label} is no longer available. Choose another profile.
-        </p>
-      </Show>
     </FormField>
   )
 }

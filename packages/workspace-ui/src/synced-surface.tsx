@@ -9,7 +9,19 @@ import type {
   SyncedLibrary,
   SyncedSnapshot,
 } from '@adea-ai/api-client/synced-library'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import {
+  createNoticeToast,
+  dismissNotice,
+  notify,
+  type NotifyTone,
+} from '@adea-ai/app-ui/lib/notify'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyState,
+} from '@adea-ai/ui/components/ui/empty'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@adea-ai/ui/components/ui/card'
@@ -17,7 +29,7 @@ import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
-import { Download, Info, LockKeyhole, RefreshCw } from '@lucide/solid'
+import { Download, LockKeyhole, RefreshCw } from '@lucide/solid'
 import {
   createEffect,
   createMemo,
@@ -63,6 +75,14 @@ export const SYNCED_REFRESH_MS = 30_000
 const STALE_TICK_MS = 15_000
 
 const PRIVACY_NOTE = 'End-to-end encrypted. ADEA can’t read it.'
+
+/** A condition of the log said in a toast, kept until it clears when `persistent`. */
+type ConditionToast = Readonly<{
+  tone: NotifyTone
+  title: string
+  body: string
+  persistent: boolean
+}>
 
 type Load =
   | Readonly<{ state: 'loading' }>
@@ -148,6 +168,9 @@ function Preview(props: {
   })
   const [downloading, setDownloading] = createSignal(false)
   const [downloadFailed, setDownloadFailed] = createSignal(false)
+  createNoticeToast(() => downloadFailed() && 'Couldn’t download this item. Try again.', {
+    key: 'synced-download-error',
+  })
   const download = async () => {
     setDownloading(true)
     setDownloadFailed(false)
@@ -175,14 +198,16 @@ function Preview(props: {
             if (current.state === 'opening') return <WorkspaceSkeleton label="Opening this item" />
             if (current.state === 'failed')
               return (
-                <Alert variant="destructive">
-                  <AlertDescription>Couldn’t open this item. Try again.</AlertDescription>
-                  <AlertAction>
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyDescription>Couldn’t open this item. Try again.</EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
                     <Button type="button" variant="secondary" size="sm" onClick={open}>
                       Try again
                     </Button>
-                  </AlertAction>
-                </Alert>
+                  </EmptyContent>
+                </Empty>
               )
             const content = current.content
             return (
@@ -220,11 +245,6 @@ function Preview(props: {
                     <Download aria-hidden="true" />
                     Download
                   </Button>
-                  <Show when={downloadFailed()}>
-                    <Text variant="caption" role="alert">
-                      Couldn’t download this item. Try again.
-                    </Text>
-                  </Show>
                 </div>
               </>
             )
@@ -395,9 +415,9 @@ function DevicesCard(props: {
               </div>
             )}
           </Show>
-          <Alert role="note" icon={<LockKeyhole aria-hidden="true" />}>
-            <AlertDescription>{PRIVACY_NOTE}</AlertDescription>
-          </Alert>
+          <Text variant="caption" tone="muted">
+            {PRIVACY_NOTE}
+          </Text>
         </div>
       </CardContent>
     </Card>
@@ -413,6 +433,26 @@ export type SyncedSurfaceProps = Readonly<{
   /** How old a list may get before the header says it is out of date; twice the refresh by default. */
   staleAfterMs?: number
 }>
+
+// Over a list that is still shown, the log's condition is a toast: the list keeps its place,
+// and the header's chip and Refresh say how old it is and read again. Each stays until the
+// condition clears. Keyed by its words, so a poll that finds the same condition says nothing new.
+const conditionToast = (key: string, read: () => ConditionToast | null | undefined) => {
+  const shown = createMemo(() => {
+    const current = read()
+    return current ? JSON.stringify(current) : ''
+  })
+  createEffect(shown, (text) => {
+    if (!text) return dismissNotice(key)
+    const current = JSON.parse(text) as ConditionToast
+    notify(current.tone, current.title, {
+      key,
+      description: current.body,
+      persistent: current.persistent,
+    })
+  })
+  onCleanup(() => dismissNotice(key))
+}
 
 function isOnline(): boolean {
   return typeof navigator === 'undefined' || navigator.onLine !== false
@@ -554,6 +594,24 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     return current ? syncedNotice(current, props.machines) : null
   })
 
+  // Over a list that is still shown, the log's condition is a toast: the list keeps its place,
+  // and the header's chip and Refresh say how old it is and read again.
+  conditionToast('synced-failure', () => {
+    const current = failure()
+    if (!current || !snapshot()) return null
+    // Without the read time: the header's chip already says how old the list is.
+    const copy = syncedFailureCopy(current, undefined)
+    return {
+      ...copy,
+      tone: current.kind === 'error' ? ('error' as const) : copy.tone,
+      persistent: current.kind !== 'error',
+    }
+  })
+  conditionToast('synced-notice', () => {
+    const current = notice()
+    return current ? { ...current, persistent: true } : null
+  })
+
   return (
     <section
       class="conventional-synced grid content-start gap-4 p-4"
@@ -596,10 +654,12 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
       <Show
         when={props.library}
         fallback={
-          <Alert role="note" icon={<LockKeyhole aria-hidden="true" />}>
-            <AlertTitle>Browser not approved yet</AlertTitle>
-            <AlertDescription>Approve this browser on another of your machines.</AlertDescription>
-          </Alert>
+          <EmptyState
+            title="Browser not approved yet"
+            detail="Approve this browser on another of your machines."
+            headingLevel={2}
+            icon={<LockKeyhole aria-hidden="true" />}
+          />
         }
       >
         <Show
@@ -608,61 +668,34 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
             return current.state === 'unavailable' ? current : undefined
           })()}
         >
-          {(current) => {
-            const copy = () => syncedUnavailableCopy(current().reason)
-            // One row: the title, the reason muted and truncated (all of it in the tooltip), and
-            // Try again at the end. Alert has no compact size, so the row is its only child and
-            // carries the tone glyph itself.
-            return (
-              <Alert role="status" variant="info" icon={null} data-synced-unavailable="">
-                <div class="col-span-2 flex min-w-0 items-center gap-2">
-                  <Info aria-hidden="true" class="size-4 shrink-0 text-info" />
-                  <span class="shrink-0 font-medium whitespace-nowrap">{copy().title}</span>
-                  <span
-                    class="min-w-0 flex-1 truncate text-muted-foreground"
-                    title={copy().body}
-                    data-synced-reason=""
-                  >
-                    {copy().body}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    class="shrink-0"
-                    onClick={() => void refresh()}
-                  >
-                    Try again
-                  </Button>
-                </div>
-              </Alert>
-            )
-          }}
+          {(current) => (
+            // Sync is off or starting: nothing to list, so the section says why in place.
+            <EmptyState
+              data-synced-unavailable=""
+              title={syncedUnavailableCopy(current().reason).title}
+              detail={syncedUnavailableCopy(current().reason).body}
+              headingLevel={2}
+              announceAs="status"
+              action={() => void refresh()}
+              actionLabel="Try again"
+            />
+          )}
         </Show>
-        <Show when={failureNotice()}>
+        <Show when={snapshot() ? undefined : failureNotice()}>
           {(note) => (
-            <Alert
-              role={failure()?.kind === 'error' ? 'alert' : 'status'}
-              variant={failure()?.kind === 'error' ? 'destructive' : 'warning'}
+            // A failed read with no list to keep: the section says why in place.
+            <EmptyState
+              title={note().title}
+              detail={note().body}
+              headingLevel={2}
+              announceAs="status"
               {...(failure()?.kind === 'unauthorized'
                 ? { icon: <LockKeyhole aria-hidden="true" /> }
                 : {})}
-            >
-              <AlertTitle>{note().title}</AlertTitle>
-              <AlertDescription>{note().body}</AlertDescription>
-              <Show when={failure()?.kind !== 'offline' && failure()?.kind !== 'unauthorized'}>
-                <AlertAction>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void refresh()}
-                  >
-                    Try again
-                  </Button>
-                </AlertAction>
-              </Show>
-            </Alert>
+              {...(failure()?.kind !== 'offline' && failure()?.kind !== 'unauthorized'
+                ? { action: () => void refresh(), actionLabel: 'Try again' }
+                : {})}
+            />
           )}
         </Show>
         <Show
@@ -678,14 +711,6 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
         >
           {(current) => (
             <>
-              <Show when={notice()}>
-                {(note) => (
-                  <Alert role="status" variant={note().tone === 'warning' ? 'warning' : 'info'}>
-                    <AlertTitle>{note().title}</AlertTitle>
-                    <AlertDescription>{note().body}</AlertDescription>
-                  </Alert>
-                )}
-              </Show>
               <div class="grid items-start gap-4 lg:grid-cols-3">
                 <div class="grid gap-4 lg:col-span-2">
                   <Tabs

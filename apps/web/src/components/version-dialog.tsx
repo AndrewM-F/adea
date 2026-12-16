@@ -1,4 +1,5 @@
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { Accessor } from 'solid-js'
@@ -46,6 +47,19 @@ const RELOAD_DELAY_MS = 1_200
 function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; open?: boolean }) {
   const [busy, setBusy] = createSignal(false)
   const [result, setResult] = createSignal<DevPullResult>()
+  // The pull's outcome floats as a toast rather than a line that pushes the dialog's rows down.
+  createNoticeToast(
+    () => {
+      const answer = result()
+      return answer?.ok
+        ? `Updated to ${(answer.to ?? '').slice(0, 7)} (${answer.commits ?? 0} commits)`
+        : undefined
+    },
+    { key: 'dev-pull-done', tone: 'success' }
+  )
+  createNoticeToast(() => (result()?.ok === false ? result()?.message : undefined), {
+    key: 'dev-pull-failed',
+  })
   // Pull is offered only when origin/main is ahead; the count is read each time the dialog opens.
   const [status, setStatus] = createSignal<DevPullStatus | 'checking'>()
   createEffect(
@@ -90,18 +104,6 @@ function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; op
           This app runs from a git worktree of main: it pulls origin/main on every launch, and edits
           reload in this window. There is nothing to build or install here.
         </p>
-        <Show when={result()}>
-          {(answer) => (
-            <p
-              role={answer().ok ? 'status' : 'alert'}
-              class={answer().ok ? 'text-sm' : 'text-sm text-destructive'}
-            >
-              {answer().ok
-                ? `Updated to ${(answer().to ?? '').slice(0, 7)} (${answer().commits ?? 0} commits)`
-                : answer().message}
-            </p>
-          )}
-        </Show>
         <Show when={!result()}>
           <Show
             when={status() !== 'checking' && status() !== undefined}

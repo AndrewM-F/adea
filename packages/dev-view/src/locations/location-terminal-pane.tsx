@@ -10,6 +10,7 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { For, Show, Loading, lazy } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import { DevEmptyView } from '../dev-empty-view'
 import type { DevRuntimeService } from '../platform'
@@ -75,6 +76,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
   // A harness that would exit at once (a partial install) is shown, not offered (adea#349).
   const installed = () => controller.harnesses().filter((harness) => harness.path !== null)
 
+  createNoticeToast(() => controller.error(), { key: 'location-terminal-error' })
   return (
     <section class="dev-location" aria-label={locationFolderLabel(props.location)}>
       <header class="flex flex-wrap items-center gap-2 px-3 py-2">
@@ -149,12 +151,6 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
           {connected()
             ? `Starting on ${machineName()}…`
             : `Waiting for ${machineName()} to reconnect…`}
-        </p>
-      </Show>
-
-      <Show when={controller.error()}>
-        <p role="alert" class="px-3 text-xs">
-          {controller.error()}
         </p>
       </Show>
 

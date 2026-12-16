@@ -56,8 +56,8 @@ import {
 import { harnessInstallCommand } from '@adea-ai/types/harness-catalog'
 import { LOCAL_FOLDER_HOST_ID, sshFolderHostId } from '@adea-ai/types/machine-host'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -87,6 +87,7 @@ import {
 import { type JSX } from '@solidjs/web'
 
 import type { MachineScopedSettingsSection, SettingsSection as Section } from './settings-section'
+import { createStandingToast } from './standing-toast'
 
 // Your machines (#331) and the per-machine harness inventory (#332) are Dev view's; each loads
 // with its page only.
@@ -252,6 +253,12 @@ export function MachineSettings(props: MachineSettingsProps) {
     const current = access()
     return current.writable ? undefined : current.why
   }
+  // Why the selected machine's pages are read-only, for as long as it is selected; a toast, so the
+  // pages keep their place.
+  createStandingToast(() => {
+    const why = props.section !== 'machines' && readOnlyReason()
+    return why ? { tone: 'info', title: why } : undefined
+  })
   return (
     <>
       {/* Your machines lists every machine; the pages after it are about the selected one. */}
@@ -262,13 +269,6 @@ export function MachineSettings(props: MachineSettingsProps) {
           missing={listed() !== undefined && !selected()}
           onSelect={(target) => selectMachineSettingsTarget(target.id)}
         />
-        <Show when={readOnlyReason()}>
-          {(why) => (
-            <Alert variant="warning" data-slot="machine-read-only">
-              <AlertDescription>{why()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
       </Show>
       <Show when={props.section === 'machines'}>
         <Loading fallback={<SectionLoading label="Loading machines" />}>
@@ -513,6 +513,7 @@ function MachineExecution(props: {
   const [readFailed, setReadFailed] = createSignal(false)
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'machine-execution-default-error' })
   /** What each mode can do there, with what the machine still lacks (#330). */
   const withReport = (base: MachineExecutionSnapshot['capabilities']) => {
     const report = props.fleet.state(props.target.id).report
@@ -634,13 +635,6 @@ function MachineExecution(props: {
             )}
           </Show>
         </SettingsRow>
-        <Show when={error()}>
-          {(message) => (
-            <p class="p-4 text-xs text-destructive" role="alert">
-              {message()}
-            </p>
-          )}
-        </Show>
       </SettingsSection>
       <SettingsSection title="Readiness" bodyLayout="content">
         <div class="flex flex-col gap-3" data-slot="machine-readiness">
@@ -755,6 +749,7 @@ function ProjectOverrides(props: {
     return listed && known ? projectOverrideRows(listed, known) : undefined
   })
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'machine-project-override-error' })
   const [saving, setSaving] = createSignal<string>()
   let disposed = false
   onCleanup(() => {
@@ -856,13 +851,6 @@ function ProjectOverrides(props: {
             </p>
           )}
         </For>
-      </Show>
-      <Show when={error()}>
-        {(message) => (
-          <p class="px-4 py-2 text-xs text-destructive" role="alert">
-            {message()}
-          </p>
-        )}
       </Show>
     </SettingsSection>
   )

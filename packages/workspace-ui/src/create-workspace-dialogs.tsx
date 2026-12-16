@@ -1,6 +1,6 @@
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import {
@@ -25,6 +25,7 @@ export function CreateWorkspaceDialog(props: {
 }) {
   const [name, setName] = createSignal('')
   const [error, setError] = createSignal<string | null>(null)
+  createNoticeToast(error, { key: 'create-workspace-error' })
   return (
     <ModalDialog
       modal={false}
@@ -59,13 +60,6 @@ export function CreateWorkspaceDialog(props: {
             onInput={(event) => setName(event.currentTarget.value)}
           />
         </div>
-        <Show when={error()}>
-          {(message) => (
-            <Alert variant="destructive">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
         <Button type="submit" disabled={props.busy || name().trim() === ''}>
           <Show when={props.busy}>
             <Spinner size="inline" label={false} />
@@ -85,6 +79,7 @@ export function RenameConversationDialog(props: {
   open: boolean
 }) {
   const [error, setError] = createSignal<string | null>(null)
+  createNoticeToast(error, { key: 'rename-conversation-error' })
   return (
     <ModalDialog
       modal={false}
@@ -117,13 +112,6 @@ export function RenameConversationDialog(props: {
             value={props.initialTitle}
           />
         </div>
-        <Show when={error()}>
-          {(message) => (
-            <Alert variant="destructive">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
         <Button type="submit" disabled={props.busy}>
           <Show when={props.busy}>
             <Spinner size="inline" label={false} />

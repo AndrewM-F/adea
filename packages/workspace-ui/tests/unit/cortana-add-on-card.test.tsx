@@ -3,6 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 await import('../fixtures/built-in-apps')
+const { recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { CortanaAddOnCard } = await import('../../src/cortana-add-on-card')
@@ -16,10 +17,15 @@ let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
+
+/** The words of the latest toast of `tone`: failures and outcomes are toasts, not card lines. */
+const lastToast = (tone: 'error' | 'success') =>
+  recordedToasts.filter((entry) => entry.tone === tone).at(-1)?.title
 
 const settle = async () => {
   for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
@@ -136,7 +142,7 @@ test('a refused release is explained, and nothing is installed', async () => {
     await mount(service)
     installButton()!.click()
     await settle()
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe(copy)
+    expect(lastToast('error')).toBe(copy)
     expect(button('Allow and install')).toBeUndefined()
     expect(calls).toEqual([])
     dispose?.()
@@ -204,9 +210,7 @@ test('a refused activation is explained and leaves the add-on as it was', async 
   await mount(service)
   button('Activate')!.click()
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
-    "Cortana didn't start. Nothing changed. Try again."
-  )
+  expect(lastToast('error')).toBe("Cortana didn't start. Nothing changed. Try again.")
   expect(text()).toContain('Installed')
 })
 
@@ -223,7 +227,7 @@ test('Uninstall offers the memory export first, into the folder the owner picks'
   button('Export and uninstall')!.click()
   await settle()
   expect(calls).toEqual([['pick'], ['uninstall', '/Users/me/Backups']])
-  expect(document.querySelector('[role="status"]')?.textContent).toBe(
+  expect(lastToast('success')).toBe(
     'Cortana was removed. Its memory is saved in /Users/me/Backups/cortana-memory-20261031T120000Z.json.'
   )
   expect(text()).toContain('Not installed')
@@ -237,7 +241,7 @@ test('the owner can uninstall without an export; a failed export removes nothing
   button('Uninstall without export')!.click()
   await settle()
   expect(declined.calls).toEqual([['uninstall', null]])
-  expect(document.querySelector('[role="status"]')?.textContent).toBe('Cortana was removed.')
+  expect(lastToast('success')).toBe('Cortana was removed.')
   dispose?.()
   document.body.innerHTML = ''
 
@@ -256,9 +260,7 @@ test('the owner can uninstall without an export; a failed export removes nothing
   await settle()
   button('Export and uninstall')!.click()
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
-    "Cortana's memory couldn't be exported. Nothing was removed."
-  )
+  expect(lastToast('error')).toBe("Cortana's memory couldn't be exported. Nothing was removed.")
   expect(text()).toContain('Installed')
 })
 
@@ -297,7 +299,7 @@ test('Check for update offers a newer release with its permissions, then updates
   button('Allow and update')!.click()
   await settle()
   expect(calls).toEqual([['review'], ['update', 'v1.2.3', PERMISSIONS]])
-  expect(document.querySelector('[role="status"]')?.textContent).toBe(
+  expect(lastToast('success')).toBe(
     'Cortana was updated to 1.2.3. Its memory and projects were kept.'
   )
   expect(text()).toContain('Active')
@@ -313,9 +315,7 @@ test('Check for update says so when the installed release is the newest; Cancel 
   await mount(current.service)
   button('Check for update')!.click()
   await settle()
-  expect(document.querySelector('[role="status"]')?.textContent).toBe(
-    'Cortana 1.2.3 is the newest version.'
-  )
+  expect(lastToast('success')).toBe('Cortana 1.2.3 is the newest version.')
   expect(document.querySelector('[data-step="update"]')).toBeNull()
   expect(current.calls).toEqual([['review']])
   dispose?.()
@@ -354,7 +354,7 @@ test('a refused or rolled-back update is explained', async () => {
     await settle()
     button('Allow and update')!.click()
     await settle()
-    expect(document.querySelector('[role="alert"]')?.textContent).toBe(copy)
+    expect(lastToast('error')).toBe(copy)
     expect(text()).toContain('Active')
     dispose?.()
     document.body.innerHTML = ''

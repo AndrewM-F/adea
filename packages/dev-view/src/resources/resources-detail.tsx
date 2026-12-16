@@ -5,8 +5,8 @@
  * it and why it is or is not stoppable.
  */
 import { ChevronLeft, ExternalLink, RotateCcw, Square, SquareTerminal } from '@lucide/solid'
-import { Show } from 'solid-js'
-import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { Show, createEffect, createMemo, onCleanup, untrack } from 'solid-js'
+import { dismissNotice, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -30,6 +30,8 @@ const PROTECTION_TEXT = {
   other_user: 'Owned by another user',
 } as const
 
+const LEAK_NOTICE = 'resources-detail-leak'
+
 export function ServerDetail(props: {
   row: ServerRow
   busy: boolean
@@ -52,6 +54,30 @@ export function ServerDetail(props: {
     const value = Number(props.alerts.residentBytesAbove)
     return Number.isFinite(value) && value > 0 ? value : undefined
   }
+  // A leak is a toast, raised once each time the row's leak state changes, so the detail's
+  // layout stays put while the figures keep updating.
+  const leakKind = createMemo(() => row().leak.kind)
+  createEffect(leakKind, (kind) => {
+    if (kind === 'normal') {
+      dismissNotice(LEAK_NOTICE)
+      return
+    }
+    untrack(() =>
+      notifyWarning(
+        kind === 'growing'
+          ? `Memory grew ${formatSize(row().leak.growthBytes)} in ${formatDuration(row().leak.windowSeconds ?? props.alerts.growthWindowSeconds)}`
+          : `Memory is over your ${formatSize(limit())} limit`,
+        {
+          key: LEAK_NOTICE,
+          description:
+            row().kind === 'owned'
+              ? 'Restarting usually releases it.'
+              : 'ADEA didn’t start this. It asks first.',
+        }
+      )
+    )
+  })
+  onCleanup(() => dismissNotice(LEAK_NOTICE))
   const ports = () =>
     row().kind === 'owned'
       ? (owned()?.ports ?? []).map((port) => `${port.host}:${port.port}`)
@@ -142,21 +168,6 @@ export function ServerDetail(props: {
           </Button>
         </Show>
       </div>
-
-      <Show when={row().leak.kind !== 'normal'}>
-        <Alert variant="warning">
-          <AlertTitle>
-            {row().leak.kind === 'growing'
-              ? `Memory grew ${formatSize(row().leak.growthBytes)} in ${formatDuration(row().leak.windowSeconds ?? props.alerts.growthWindowSeconds)}`
-              : `Memory is over your ${formatSize(limit())} limit`}
-          </AlertTitle>
-          <AlertDescription>
-            {row().kind === 'owned'
-              ? 'Restarting usually releases it.'
-              : 'ADEA didn’t start this. It asks first.'}
-          </AlertDescription>
-        </Alert>
-      </Show>
 
       <div class="dev-resources__tiles">
         <div class="dev-resources__tile">

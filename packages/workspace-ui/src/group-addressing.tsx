@@ -20,7 +20,6 @@ import {
   type AddressedTurnReplay,
 } from '@adea-ai/data'
 import type { AgentSummary, ChannelSummary, WorkspaceMemberSummary } from '@adea-ai/types'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
@@ -68,6 +67,7 @@ import type {
 import { GroupLeadTurnRun } from './group-lead-turn-run'
 import { NO_OWN_MACHINE_COPY, needsOwnMachine } from './machine-selection'
 import { settingsSectionHash } from './settings-section'
+import { createStandingToast, type StandingToast } from './standing-toast'
 
 // The manage dialog loads from the module that holds every group dialog, only once someone opens it.
 const GroupManageDialog = lazy(() =>
@@ -580,6 +580,51 @@ function openOwnMachines() {
 /** Chooses who the next message addresses. Nothing is addressed unless an Agent is chosen here. */
 export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
   const addressing = () => props.addressing
+  // A problem reading the addressed turns is a toast for as long as it lasts, so the composer
+  // keeps its place; the way to read them again is a button on the picker's own row.
+  const readProblem = (): (StandingToast & { retry: string }) | undefined => {
+    const current = addressing()
+    if (current.failed())
+      return {
+        tone: 'error',
+        title: 'Addressed turns could not be read, so their status is not shown.',
+        retry: 'Retry',
+      }
+    if (current.unavailable())
+      return {
+        tone: 'info',
+        title: 'Addressed turns are no longer available to you, so none are shown.',
+        retry: 'Read again',
+      }
+    if (current.stale())
+      return {
+        tone: 'error',
+        title:
+          'Addressed turns could not be refreshed. What is shown is from the last read and may be out of date.',
+        retry: 'Retry',
+      }
+    if (current.loaded() && !current.complete())
+      return {
+        tone: 'info',
+        title:
+          'The addressed turn list may be incomplete or out of order. Read it again to refresh it.',
+        retry: 'Read again',
+      }
+    return undefined
+  }
+  createStandingToast(() => {
+    const problem = readProblem()
+    return problem && { tone: problem.tone, title: problem.title }
+  })
+  const readAgain = () => (
+    <Show when={readProblem()}>
+      {(problem) => (
+        <Button size="xs" variant="outline" onClick={() => addressing().refresh()}>
+          {problem().retry}
+        </Button>
+      )}
+    </Show>
+  )
   return (
     <section aria-label="Address Agents" class="flex flex-col gap-1.5 px-1 pt-3">
       <Show
@@ -592,11 +637,14 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
           <Show
             when={addressing().roster().length && addressing().needsOwnMachine()}
             fallback={
-              <Text variant="caption" tone="muted" role="status">
-                {addressing().roster().length
-                  ? `${LEAD_RUN_NOT_PERMITTED_COPY} Your messages still reach everyone in the conversation.`
-                  : 'No Agents are enlisted in this conversation, so nothing can be addressed.'}
-              </Text>
+              <div class="flex flex-wrap items-center gap-2">
+                <Text variant="caption" tone="muted" role="status">
+                  {addressing().roster().length
+                    ? `${LEAD_RUN_NOT_PERMITTED_COPY} Your messages still reach everyone in the conversation.`
+                    : 'No Agents are enlisted in this conversation, so nothing can be addressed.'}
+                </Text>
+                {readAgain()}
+              </div>
             }
           >
             <div class="flex flex-wrap items-center gap-2">
@@ -606,6 +654,7 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
               <Button size="xs" variant="outline" onClick={openOwnMachines}>
                 Connect your computer
               </Button>
+              {readAgain()}
             </div>
           </Show>
         }
@@ -627,6 +676,7 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
               )}
             </For>
           </ToggleGroup>
+          {readAgain()}
         </div>
         <Text variant="caption" tone="muted" role="status">
           {addressing().mode().label}.{' '}
@@ -636,47 +686,6 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
               ? 'Each addressed Agent answers once, as itself.'
               : 'Only the group’s lead runs turns today; other Agents are recorded as addressed and nothing starts for them.'}
         </Text>
-      </Show>
-      <Show when={addressing().failed()}>
-        <Alert variant="destructive">
-          <AlertDescription>
-            Addressed turns could not be read, so their status is not shown.{' '}
-            <Button size="xs" variant="outline" onClick={() => addressing().refresh()}>
-              Retry
-            </Button>
-          </AlertDescription>
-        </Alert>
-      </Show>
-      <Show when={addressing().unavailable()}>
-        <Alert>
-          <AlertDescription>
-            Addressed turns are no longer available to you, so none are shown.{' '}
-            <Button size="xs" variant="outline" onClick={() => addressing().refresh()}>
-              Read again
-            </Button>
-          </AlertDescription>
-        </Alert>
-      </Show>
-      <Show when={addressing().stale()}>
-        <Alert variant="destructive">
-          <AlertDescription>
-            Addressed turns could not be refreshed. What is shown is from the last read and may be
-            out of date.{' '}
-            <Button size="xs" variant="outline" onClick={() => addressing().refresh()}>
-              Retry
-            </Button>
-          </AlertDescription>
-        </Alert>
-      </Show>
-      <Show when={addressing().loaded() && !addressing().complete()}>
-        <Alert>
-          <AlertDescription>
-            The addressed turn list may be incomplete or out of order. Read it again to refresh it.{' '}
-            <Button size="xs" variant="outline" onClick={() => addressing().refresh()}>
-              Read again
-            </Button>
-          </AlertDescription>
-        </Alert>
       </Show>
     </section>
   )

@@ -3,7 +3,8 @@
 // `deviceSync` service; on the web, which has no local folder, it says where
 // sync runs. The copy stays plain: no key, cipher or keyring vocabulary.
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
-import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -19,6 +20,7 @@ import { visibleInterval } from '@adea-ai/state/visible-interval'
 
 import { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
 import type { DeviceSyncService, DeviceSyncStatus } from './platform'
+import { createStandingToast, type StandingToast } from './standing-toast'
 
 export { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
 
@@ -87,9 +89,10 @@ const privacyNote = "End-to-end encrypted. ADEA can't read it."
 
 function PrivacyNote() {
   return (
-    <Alert role="note" icon={<LockKeyhole aria-hidden="true" />}>
-      <AlertDescription>{privacyNote}</AlertDescription>
-    </Alert>
+    <p class="flex items-center gap-2 text-sm text-muted-foreground">
+      <LockKeyhole class="size-4 shrink-0" aria-hidden="true" />
+      {privacyNote}
+    </p>
   )
 }
 
@@ -121,6 +124,7 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
   const [loadFailed, setLoadFailed] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [actionError, setActionError] = createSignal<string | null>(null)
+  createNoticeToast(actionError, { key: 'device-sync-action-error' })
   const [now, setNow] = createSignal(Date.now())
   let disposed = false
 
@@ -170,24 +174,28 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
   const reveal = () => act(() => props.service.revealFolder?.(), "Couldn't open the synced folder.")
   const retry = () => act(() => props.service.syncNow?.(), "Couldn't sync right now.")
 
-  const revealAction = (): JSX.Element => (
-    <Show when={props.service.revealFolder}>
-      <AlertAction>
-        <Button type="button" variant="outline" size="xs" disabled={busy()} onClick={reveal}>
-          Show in Finder
-        </Button>
-      </AlertAction>
-    </Show>
+  const revealButton = (): JSX.Element => (
+    <Button type="button" variant="outline" size="xs" disabled={busy()} onClick={reveal}>
+      Show in Finder
+    </Button>
   )
-  const retryAction = (): JSX.Element => (
-    <Show when={props.service.syncNow}>
-      <AlertAction>
-        <Button type="button" variant="outline" size="xs" disabled={busy()} onClick={retry}>
-          Try again
-        </Button>
-      </AlertAction>
-    </Show>
+  const retryButton = (): JSX.Element => (
+    <Button type="button" variant="outline" size="xs" disabled={busy()} onClick={retry}>
+      Try again
+    </Button>
   )
+  // The one state that needs the person's attention is a toast for as long as it lasts, so the
+  // sections keep their place. Its buttons are shortcuts: Show in Finder sits on the folder row
+  // and Try again on the switch's row.
+  createStandingToast(() => {
+    const current = status()
+    return current?.enabled
+      ? deviceSyncStateToast(current, {
+          ...(props.service.revealFolder ? { revealAction: revealButton } : {}),
+          ...(props.service.syncNow ? { retryAction: retryButton } : {}),
+        })
+      : undefined
+  })
 
   return (
     <Show
@@ -197,9 +205,11 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
           when={loadFailed()}
           fallback={<LoadingIndicator label="Checking sync on this computer" />}
         >
-          <Alert variant="destructive">
-            <AlertDescription>Sync status isn't available right now.</AlertDescription>
-          </Alert>
+          <EmptyState
+            title="Sync status isn't available right now."
+            detail="It's read again on its own."
+            announceAs="alert"
+          />
         </Show>
       }
     >
@@ -220,6 +230,17 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
                     </Show>
                     {badge().label}
                   </Badge>
+                  <Show when={props.service.syncNow && retryable(current())}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy()}
+                      onClick={() => void retry()}
+                    >
+                      Try again
+                    </Button>
+                  </Show>
                   <Switch
                     checked={on()}
                     disabled={busy()}
@@ -310,20 +331,6 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
                 )}
               </Show>
             </SettingsSection>
-            <Show when={on()}>
-              <DeviceSyncStateAlert
-                status={current()}
-                revealAction={revealAction}
-                retryAction={retryAction}
-              />
-            </Show>
-            <Show when={actionError()}>
-              {(message) => (
-                <Alert variant="destructive">
-                  <AlertDescription>{message()}</AlertDescription>
-                </Alert>
-              )}
-            </Show>
             <PrivacyNote />
           </div>
         )
@@ -332,64 +339,60 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
   )
 }
 
-/** The one state that needs the person's attention, if any. */
-function DeviceSyncStateAlert(props: {
-  status: DeviceSyncStatus
-  revealAction: () => JSX.Element
-  retryAction: () => JSX.Element
-}) {
-  return (
-    <>
-      <Show when={props.status.state === 'unavailable'}>
-        <Alert role="note">
-          <AlertDescription>Sign in to start syncing.</AlertDescription>
-        </Alert>
-      </Show>
-      <Show when={props.status.state === 'waiting_for_key'}>
-        <Alert role="note" variant="warning">
-          <AlertDescription>
-            Waiting for the newest key. Open ADEA on a machine that manages this workspace.
-          </AlertDescription>
-        </Alert>
-      </Show>
-      <Show when={props.status.state === 'waiting_for_approval'}>
-        <Alert role="note" variant="warning">
-          <AlertDescription>
-            Approve this computer on another of your machines to start syncing. Open ADEA there and
-            check that the request shows <strong>{props.status.approval?.fingerprint}</strong>.
-          </AlertDescription>
-        </Alert>
-      </Show>
-      <Show when={props.status.state === 'synced' && props.status.conflicts > 0}>
-        <Alert role="note">
-          <AlertDescription>
-            {props.status.conflicts === 1
-              ? 'Edited on two devices. Both copies kept (“conflict”).'
-              : 'Some files were edited on two devices. Both copies kept (“conflict”).'}
-          </AlertDescription>
-          {props.revealAction()}
-        </Alert>
-      </Show>
-      <Show when={props.status.state === 'storage_full'}>
-        <Alert role="note" variant="destructive">
-          <AlertDescription>
-            Storage full. Changes stay local until space frees up.
-          </AlertDescription>
-          {props.revealAction()}
-        </Alert>
-      </Show>
-      <Show when={props.status.state === 'offline'}>
-        <Alert role="note">
-          <AlertDescription>Offline. Changes sync when you're back.</AlertDescription>
-          {props.retryAction()}
-        </Alert>
-      </Show>
-      <Show when={props.status.state === 'failed'}>
-        <Alert role="note" variant="destructive">
-          <AlertDescription>Sync hit a problem. It retries on its own.</AlertDescription>
-          {props.retryAction()}
-        </Alert>
-      </Show>
-    </>
-  )
+/** A device whose sync is stopped by the network or a problem, which Try again can restart. */
+const retryable = (current: DeviceSyncStatus) =>
+  current.enabled && (current.state === 'offline' || current.state === 'failed')
+
+const withAction = (toast: StandingToast, action: (() => JSX.Element) | undefined) =>
+  action ? { ...toast, action } : toast
+
+/** The one state that needs the person's attention, if any, as a standing toast. */
+function deviceSyncStateToast(
+  status: DeviceSyncStatus,
+  actions: Readonly<{ revealAction?: () => JSX.Element; retryAction?: () => JSX.Element }>
+): StandingToast | undefined {
+  switch (status.state) {
+    case 'unavailable':
+      return { tone: 'info', title: 'Sign in to start syncing.' }
+    case 'waiting_for_key':
+      return {
+        tone: 'warning',
+        title: 'Waiting for the newest key. Open ADEA on a machine that manages this workspace.',
+      }
+    case 'waiting_for_approval':
+      return {
+        tone: 'warning',
+        title: `Approve this computer on another of your machines to start syncing. Open ADEA there and check that the request shows ${status.approval?.fingerprint ?? ''}.`,
+      }
+    case 'synced':
+      return status.conflicts > 0
+        ? withAction(
+            {
+              tone: 'info',
+              title:
+                status.conflicts === 1
+                  ? 'Edited on two devices. Both copies kept (“conflict”).'
+                  : 'Some files were edited on two devices. Both copies kept (“conflict”).',
+            },
+            actions.revealAction
+          )
+        : undefined
+    case 'storage_full':
+      return withAction(
+        { tone: 'error', title: 'Storage full. Changes stay local until space frees up.' },
+        actions.revealAction
+      )
+    case 'offline':
+      return withAction(
+        { tone: 'info', title: "Offline. Changes sync when you're back." },
+        actions.retryAction
+      )
+    case 'failed':
+      return withAction(
+        { tone: 'error', title: 'Sync hit a problem. It retries on its own.' },
+        actions.retryAction
+      )
+    default:
+      return undefined
+  }
 }

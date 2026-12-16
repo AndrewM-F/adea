@@ -221,10 +221,11 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
     releaseResponse()
   }
 
+  // The resend's outcome is a toast, so the check-email view keeps its layout.
   await expect(
     page
-      .getByRole('status')
-      .filter({ hasText: 'Too many attempts. Wait a moment, then try again.' })
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Too many attempts. Wait a moment, then try again.', { exact: true })
   ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Send again' })).toBeEnabled()
   expect(mocks.unexpectedRoutes).toEqual([])
@@ -268,9 +269,11 @@ test('generic resend errors do not reveal account state; edit and return reset t
 
   await resend.click()
   const genericStatus = 'Check your inbox for a verification link.'
-  // The page's introduction already says it; the resend's own status repeating it word for word is
-  // the generic answer, so both read the same once the refused resend lands.
-  await expect(page.getByRole('status').filter({ hasText: genericStatus })).toHaveCount(2)
+  // The page's introduction already says it; the resend's toast repeating it word for word is the
+  // generic answer, so both read the same once the refused resend lands.
+  const notifications = page.getByRole('region', { name: /^Notifications/ })
+  await expect(notifications.getByText(genericStatus, { exact: true })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: genericStatus })).toHaveCount(1)
   await expect(page.getByText('Synthetic private provider detail')).toHaveCount(0)
   expect(mocks.resendBodies).toEqual([{ email: 'QA.Resend@Example.Test', callbackURL: '/today' }])
   await expectNoHorizontalOverflow(page)
@@ -281,7 +284,7 @@ test('generic resend errors do not reveal account state; edit and return reset t
   await expect(page.getByLabel('Email')).toHaveValue('QA.Resend@Example.Test')
   await expect(page.getByLabel('Display name')).toHaveValue('Adea QA')
   await expect(page.getByLabel('Password')).toHaveValue('')
-  await expect(page.getByRole('status').filter({ hasText: genericStatus })).toHaveCount(0)
+  await expect(notifications.getByText(genericStatus, { exact: true })).toHaveCount(0)
   await expectNoHorizontalOverflow(page)
 
   await page.getByLabel('Password').fill('synthetic-password-123')

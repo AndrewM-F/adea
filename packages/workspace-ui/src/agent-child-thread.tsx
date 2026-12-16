@@ -7,6 +7,7 @@ import {
 import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { createMemo, createSignal, Show } from 'solid-js'
 
 import { leadChildStateLabel } from './lead-child-jobs-state'
@@ -116,6 +117,7 @@ export function AgentChildThread(props: {
   const thread = useLeadTurnEvents({ dispatchId: stream, source })
   const [draft, setDraft] = createSignal('')
   const [error, setError] = createSignal<string | null>(null)
+  createNoticeToast(error, { key: 'agent-child-reply-error' })
   let attempt: Readonly<{ text: string; requestId: string }> | undefined
   const replyable = () => REPLYABLE.has(props.child.state)
   const send = async () => {
@@ -199,7 +201,6 @@ export function AgentChildThread(props: {
           placeholder={`Reply to ${role()}…`}
           submitLabel="Reply"
           inputLabel={`Reply to ${role()}`}
-          status={<Show when={error()}>{(message) => <p role="alert">{message()}</p>}</Show>}
         />
       </Show>
     </section>

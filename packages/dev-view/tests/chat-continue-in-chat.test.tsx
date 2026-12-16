@@ -1,11 +1,41 @@
 // A session's agent moves between its CLI and chat without losing the conversation: a live terminal
 // run offers Continue in chat (the model stops it and reopens its conversation here), and Start
 // again on an ended run reopens that run's conversation through the model's `relaunch`.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
+
+// The chat's standing conditions are toasts; record the ones on screen instead of mounting a
+// toaster. Bun's module mocks last for the whole process, so the mock keeps every real export and
+// the real module goes back once this file is done. The exports are copied before the mock goes
+// in, because mocking patches the live module namespace in place.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const shownToasts = new Map<number, string>()
+let toastId = 0
+const shown = (title: string, options?: { description?: string }) => {
+  shownToasts.set(++toastId, [title, options?.description].filter(Boolean).join(' '))
+  return toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string; description?: string }) => shown(options.title, options),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: (id: number) => void shownToasts.delete(id),
+  },
+}))
+afterAll(() => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
+})
+/** The words of the toasts on screen now. */
+const toastText = () => [...shownToasts.values()].join('\n')
 
 const { render } = await import('@solidjs/web')
 const { ChatView } = await import('../src/chat/chat-view')
@@ -172,7 +202,7 @@ test('a live terminal run offers Continue in chat, which hands the run to the mo
   }
 })
 
-test('a handoff that fails says why on the notice', async () => {
+test('a handoff that fails says why in a toast', async () => {
   const view = mount(terminalLaunch, {
     runState: async () => 'working' as const,
     handoffToChat: async () => {
@@ -187,7 +217,8 @@ test('a handoff that fails says why on the notice', async () => {
     view.button('Continue in chat')!.click()
     await flush()
     await flush()
-    expect(view.host.textContent).toContain(
+    expect(toastText()).toContain('This session runs in the terminal.')
+    expect(toastText()).toContain(
       'The terminal is still running, so the conversation stayed there.'
     )
   } finally {

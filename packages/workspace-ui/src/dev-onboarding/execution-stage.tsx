@@ -34,6 +34,7 @@ import {
   type ExecutionModeCapability,
 } from '@adea-ai/types/execution-mode'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -214,6 +215,24 @@ export function ExecutionStage(props: {
   }
   const failedOn = (id: string) =>
     outcomes().some((outcome) => outcome.machineId === id && outcome.result === 'failed')
+  // Failures are toasts, so the machine rows keep their place; a failed row keeps its
+  // prerequisites list, where Retry is.
+  createNoticeToast(
+    () =>
+      props.targets
+        .filter((target) => failedOn(target.id))
+        .map((target) => `Setup did not finish on ${target.title}.`)
+        .join(' '),
+    { key: 'execution-setup-failed' }
+  )
+  createNoticeToast(
+    () =>
+      props.targets
+        .filter((target) => errors()[target.id])
+        .map((target) => `${target.title}: ${errors()[target.id]}`)
+        .join(' '),
+    { key: 'execution-save-failed' }
+  )
 
   const choose = (next: ExecutionMode) => props.onChange(next, props.overrides)
   const override = (id: string, next: ExecutionMode) => {
@@ -329,18 +348,6 @@ export function ExecutionStage(props: {
                   <Text variant="caption" tone="muted">
                     {hint()}
                   </Text>
-                )}
-              </Show>
-              <Show when={failedOn(target.id)}>
-                <p class="text-xs text-destructive" role="alert">
-                  Setup did not finish on {target.title}. Retry below.
-                </p>
-              </Show>
-              <Show when={errors()[target.id]}>
-                {(message) => (
-                  <p class="text-xs text-destructive" role="alert">
-                    {message()}
-                  </p>
                 )}
               </Show>
               <Show

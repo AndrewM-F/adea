@@ -106,9 +106,7 @@ export function DesktopAuthComplete() {
         <Heading as="h1" size="display" data-auth-title id="desktop-auth-complete-title">
           Return link expired
         </Heading>
-        <p class="auth-introduction" role="alert">
-          Start sign-in again from Adea Desktop.
-        </p>
+        <p class="auth-introduction">Start sign-in again from Adea Desktop.</p>
       </Match>
       <Match when={status() === 'ready' || status() === 'opened'}>
         <span class="browser-auth-success-mark" aria-hidden="true">

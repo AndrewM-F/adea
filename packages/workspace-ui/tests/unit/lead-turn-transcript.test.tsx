@@ -2,6 +2,7 @@
 // chat model and transcript, loading them on demand. The stream here has the shape the
 // lead-turn events contract pins: `pi-lead:<dispatchId>` at generation 1, native events.
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { clearRecordedToasts, recordedTitles } from './toast-recorder'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -289,12 +290,11 @@ describe('LeadTurnTranscript questions', () => {
     })
     await drawn(host)
     type(host, 'x'.repeat(16_385))
+    clearRecordedToasts()
     submitButton(host).click()
     await flush()
     expect(calls).toEqual([])
-    expect(host.querySelector('[data-slot="questionnaire"] [role="alert"]')?.textContent).toBe(
-      'Shorten your answer to 16,384 characters or fewer.'
-    )
+    expect(recordedTitles()).toContain('Shorten your answer to 16,384 characters or fewer.')
     type(host, 'x'.repeat(16_384))
     submitButton(host).click()
     await flush()
@@ -397,11 +397,10 @@ describe('LeadTurnTranscript questions', () => {
     submitButton(host).click()
     await flush()
     expect(calls).toBe(1)
+    clearRecordedToasts()
     release?.(new Error('Check your answer and try again.'))
     await flush()
-    expect(host.querySelector('[data-slot="questionnaire"] [role="alert"]')?.textContent).toBe(
-      'Check your answer and try again.'
-    )
+    expect(recordedTitles()).toContain('Check your answer and try again.')
     // A refusal reopens the form for another try.
     expect(submitButton(host).disabled).toBe(false)
   })

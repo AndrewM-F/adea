@@ -1,6 +1,5 @@
 import { For, Show } from 'solid-js'
 import { CircleCheck } from '@lucide/solid'
-import { Callout, CalloutTitle } from '@adea-ai/ui/components/ui/callout'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { ItemGroup } from '@adea-ai/ui/components/ui/item'
 import { RelaySessionPanel } from '@adea-ai/workspace-ui/relay-session-panel'
@@ -50,10 +49,10 @@ export function ApprovalsPage() {
                 />
               </Show>
               <Show when={!connected() && waiting().length === 0}>
-                <Callout variant="warning" size="sm" class="mb-6">
-                  <CalloutTitle>No machine is online</CalloutTitle>
-                  Requests show here when one wakes.
-                </Callout>
+                <EmptyState
+                  title="No machine is online"
+                  detail="Requests show here when one wakes."
+                />
               </Show>
               <For each={waiting()}>
                 {(workspace) => (

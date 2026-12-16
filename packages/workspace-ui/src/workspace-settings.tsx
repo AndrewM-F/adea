@@ -17,7 +17,6 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { SettingsRow, SettingsSection as Section } from '@adea-ai/ui/components/composites/settings'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
-import { Bell } from '@lucide/solid'
 import { createSignal, For, lazy, Loading, onCleanup, onSettled, Show } from 'solid-js'
 
 import { CapabilityList } from './capability-card'
@@ -58,7 +57,6 @@ import {
   thisInstall,
   WorkspaceSettingsSectionBody,
 } from './workspace-settings-panels'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
@@ -640,9 +638,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           />
         </Section>
         <Show when={props.services?.app?.platform !== 'desktop'}>
-          <Alert role="note" icon={<Bell aria-hidden="true" />}>
-            <AlertDescription>Applies to Adea Desktop.</AlertDescription>
-          </Alert>
+          <p class="text-sm text-muted-foreground">Applies to Adea Desktop.</p>
         </Show>
         <Section title="Sound">
           <SettingsRow

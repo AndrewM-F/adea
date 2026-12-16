@@ -9,6 +9,7 @@
  */
 import type { DevError, DevOperation, MutationPlan } from '@adea-ai/types/dev-runtime'
 import { createSignal, For, Show } from 'solid-js'
+import { createNoticeToast, notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 
 import { createShownResource } from '../shown-resource'
 import {
@@ -63,7 +64,6 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
     kind: 'browser_lane',
   })
   const [preview, setPreview] = createSignal<CookieImportPreview | undefined>(undefined)
-  const [outcome, setOutcome] = createSignal<string | undefined>(undefined)
   const [failure, setFailure] = createSignal<string | undefined>(undefined)
   const [busy, setBusy] = createSignal(false)
 
@@ -127,6 +127,16 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
   const listed = () => (domains()?.sourceProfileId === chosen()?.id ? (domains()?.items ?? []) : [])
   const shown = () => filterCookieDomains(listed(), query())
 
+  createNoticeToast(failure, { key: 'cookie-import-error' })
+  createNoticeToast(() => (chosen() ? undefined : sources()?.failure), {
+    key: 'cookie-import-sources-error',
+  })
+  createNoticeToast(
+    () =>
+      chosen() && domains()?.sourceProfileId === chosen()?.id ? domains()?.failure : undefined,
+    { key: 'cookie-import-domains-error' }
+  )
+
   function choose(source: CookieSource): void {
     setChosen(source)
     setSelected(new Set<string>())
@@ -135,7 +145,6 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
     setTyped('')
     setTypedInvalid(false)
     setFailure(undefined)
-    setOutcome(undefined)
   }
 
   function toggle(domain: string, on: boolean): void {
@@ -161,7 +170,6 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
   async function planFor(source: CookieSource, chosenDomains: readonly string[]): Promise<void> {
     setBusy(true)
     setFailure(undefined)
-    setOutcome(undefined)
     try {
       const plan = (await props.run(
         'dev.browser.cookieImportPlan',
@@ -195,7 +203,9 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
         lane()
       )) as CookieImportResult
       setPreview(undefined)
-      setOutcome(importOutcomeMessage(result))
+      const message = importOutcomeMessage(result)
+      if (result.rolledBack) notifyError(message, { key: 'cookie-import-outcome' })
+      else notifySuccess(message, { key: 'cookie-import-outcome' })
     } catch (error) {
       if (isDevUtilityContextChanged(error)) return
       // A refused commit (expired digest, moved generation) leaves the plan on
@@ -221,15 +231,6 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
           </Button>
         </div>
       </div>
-
-      <Show when={failure()}>
-        {(message) => (
-          <p class="dev-browser__row" role="alert">
-            {message()}
-          </p>
-        )}
-      </Show>
-      <Show when={outcome()}>{(message) => <p class="dev-browser__row">{message()}</p>}</Show>
 
       <Show
         when={!preview()}
@@ -265,13 +266,6 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
                 value={query()}
                 onInput={(event) => setQuery(event.currentTarget.value)}
               />
-              <Show when={domains()?.failure}>
-                {(message) => (
-                  <p class="dev-browser__row" role="alert">
-                    {message()}
-                  </p>
-                )}
-              </Show>
               <Show when={domains.loading}>
                 <Spinner size="inline" label="Reading domains" />
               </Show>
@@ -354,13 +348,6 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
           )}
         </Show>
         <Show when={!chosen()}>
-          <Show when={sources()?.failure}>
-            {(message) => (
-              <p class="dev-browser__row" role="alert">
-                {message()}
-              </p>
-            )}
-          </Show>
           <Show when={sources.loading}>
             <Spinner size="inline" label="Reading browser profiles" />
           </Show>
@@ -420,11 +407,7 @@ function Preview(props: {
       <p>{previewSummary(props.preview)}</p>
       <p class="dev-browser__row-meta">{props.preview.domains.join(', ')}</p>
       <For each={props.preview.blockers}>
-        {(blocker) => (
-          <p class="dev-browser__row" role="alert">
-            {blocker}
-          </p>
-        )}
+        {(blocker) => <p class="dev-browser__row">{blocker}</p>}
       </For>
       <div class="dev-browser__actions">
         <Button

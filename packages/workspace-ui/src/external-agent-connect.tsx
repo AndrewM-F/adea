@@ -9,8 +9,8 @@ import type { ApiExternalAgentConnected, ApiExternalAgentLink } from '@adea-ai/a
 import { Check, Copy } from '@lucide/solid'
 import { createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -98,6 +98,7 @@ export function ExternalAgentConnectDialog(props: {
   )
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
+  createNoticeToast(error, { key: 'external-agent-connect-error' })
   let timer: ReturnType<typeof setInterval> | undefined
   const stopPolling = () => {
     if (timer) clearInterval(timer)
@@ -358,13 +359,6 @@ export function ExternalAgentConnectDialog(props: {
             }}
           </Match>
         </Switch>
-        <Show when={error()}>
-          {(message) => (
-            <Alert variant="destructive">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
       </div>
     </ModalDialog>
   )

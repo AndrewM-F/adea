@@ -31,7 +31,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@adea-ai/ui/components/ui/alert-dialog'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -287,6 +287,13 @@ export function JanitorTab(props: {
   const [confirming, setConfirming] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<DevError>()
+  createNoticeToast(
+    () => {
+      const failure = error()
+      return failure ? `${failure.message} (${failure.code})` : undefined
+    },
+    { key: 'resources-janitor' }
+  )
 
   const sections = createMemo(() => janitorSections(props.items))
 
@@ -518,16 +525,6 @@ export function JanitorTab(props: {
         </p>
       </div>
 
-      <Show when={error()}>
-        {(failure) => (
-          <Alert variant="destructive">
-            <AlertDescription>
-              {failure().message} <span class="dev-resources__code">({failure().code})</span>
-            </AlertDescription>
-          </Alert>
-        )}
-      </Show>
-
       <div class="dev-resources__adea-usage dev-resources__janitor-review">
         <Collapsible>
           <CollapsibleTrigger aria-label="Review everything found">
@@ -740,14 +737,12 @@ export function JanitorTab(props: {
             </For>
           </ul>
           <Show when={atRisk() > 0}>
-            <Alert variant="warning" data-janitor-risk>
-              <AlertDescription>
-                {atRisk()} {atRisk() === 1 ? 'worktree has' : 'worktrees have'} uncommitted changes
-                or commits no remote has. {atRisk() === 1 ? 'It moves' : 'They move'} to the Trash
-                intact and the branches stay in their repositories, so nothing is lost until the
-                Trash is emptied.
-              </AlertDescription>
-            </Alert>
+            <p class="dev-resources__note" data-janitor-risk>
+              {atRisk()} {atRisk() === 1 ? 'worktree has' : 'worktrees have'} uncommitted changes or
+              commits no remote has. {atRisk() === 1 ? 'It moves' : 'They move'} to the Trash intact
+              and the branches stay in their repositories, so nothing is lost until the Trash is
+              emptied.
+            </p>
           </Show>
           <p class="dev-resources__note">
             <Show
@@ -758,15 +753,6 @@ export function JanitorTab(props: {
             </Show>
             . The plan is checked again right before anything moves.
           </p>
-          <Show when={error()}>
-            {(failure) => (
-              <Alert variant="destructive">
-                <AlertDescription>
-                  {failure().message} <span class="dev-resources__code">({failure().code})</span>
-                </AlertDescription>
-              </Alert>
-            )}
-          </Show>
           <AlertDialogFooter>
             <AlertDialogCancel as={Button} type="button" variant="outline" disabled={busy()}>
               Cancel

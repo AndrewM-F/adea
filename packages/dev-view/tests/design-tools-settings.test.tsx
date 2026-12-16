@@ -2,12 +2,40 @@
 // server for agents, a custom server can be removed, and a refused save says why and keeps the
 // saved state. The DOM is registered before the components load because Solid's browser build
 // decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevRuntimeService } from '../src/platform'
 
 GlobalRegistrator.register()
+
+// Outcomes are toasts; record their titles instead of mounting a toaster. Bun's module mocks last
+// for the whole process, so the mock keeps every real export and the real module goes back once
+// this file is done. The exports are copied before the mock goes in, because mocking patches the
+// live module namespace in place.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const toasts: string[] = []
+let toastId = 0
+const shown = (title: string) => {
+  toasts.push(title)
+  return ++toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string }) => shown(options.title),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: () => undefined,
+  },
+}))
+afterAll(() => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
+})
 
 const { render } = await import('@solidjs/web')
 const { DesignToolsSettings } = await import('../src/design-app/design-tools-settings')
@@ -116,7 +144,8 @@ describe('Design tools settings', () => {
     const view = mount(fakeRuntime({ refuseSave: true }).runtime)
     await waitFor(() => view.text().includes('penpot'), 'the saved server')
     view.byLabel('Remove penpot')?.click()
-    await waitFor(() => view.text().includes('The disk is full.'), 'the error')
+    await waitFor(() => toasts.includes('The disk is full.'), 'the error toast')
+    expect(view.text()).not.toContain('The disk is full.')
     expect(view.text()).toContain('penpot')
   })
 

@@ -6,6 +6,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { createSignal, onSettled, Show } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { RelayApprovalService, RelayRecoveryKeyStatus } from './platform'
 import { deviceChangeNotice } from './runtime-inventory-model'
 
@@ -45,6 +46,7 @@ export function RecoveryKeySection(props: {
   const [confirmingReplace, setConfirmingReplace] = createSignal(false)
   const [working, setWorking] = createSignal(false)
   const [notice, setNotice] = createSignal<string | null>(null)
+  createNoticeToast(notice, { key: 'recovery-key-error' })
   const [copied, setCopied] = createSignal(false)
   async function refresh() {
     setStatus(await props.status(props.workspaceId).catch(() => null))
@@ -155,9 +157,6 @@ export function RecoveryKeySection(props: {
         <Show when={confirmingReplace()}>
           <EmptyDescription role="status">The old key stops working.</EmptyDescription>
         </Show>
-        <Show when={notice()}>
-          {(text) => <EmptyDescription role="alert">{text()}</EmptyDescription>}
-        </Show>
       </SettingsSection>
     </Show>
   )
@@ -175,6 +174,7 @@ export function UseRecoveryKey(props: {
   const [draft, setDraft] = createSignal('')
   const [working, setWorking] = createSignal(false)
   const [notice, setNotice] = createSignal<string | null>(null)
+  createNoticeToast(notice, { key: 'recovery-key-use-error' })
   async function submit() {
     if (working() || !draft().trim()) return
     setWorking(true)
@@ -225,9 +225,6 @@ export function UseRecoveryKey(props: {
           Approve this computer
         </Button>
       </form>
-      <Show when={notice()}>
-        {(text) => <EmptyDescription role="alert">{text()}</EmptyDescription>}
-      </Show>
     </Show>
   )
 }

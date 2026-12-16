@@ -844,3 +844,33 @@ function createWorkspaceStatePersisterForTest(write: (state: PersistedWorkspaceS
   // provider owns, while keeping the test's storage writer injectable.
   return createWorkspaceStatePersister(write)
 }
+
+test('a draft left by an earlier session is replaced when this session edits it, not kept as a conflict', () => {
+  const storage = new MemoryStorage()
+  const owner: WorkspacePersistenceOwner = { kind: 'principal', id: 'principal-relaunch' }
+  const earlier = createWorkspacePersistenceWriter(
+    storage,
+    owner,
+    'launch-1',
+    {},
+    { now: () => 100 }
+  )
+  expect(earlier(recordState({ drafts: { channel: 'left from yesterday' } })).saved).toBe(true)
+
+  // The app relaunches: a new writer restores the stored draft and the user edits it.
+  const restored = readWorkspacePersistenceSnapshot(storage, owner)
+  const later = createWorkspacePersistenceWriter(
+    storage,
+    owner,
+    'launch-2',
+    restored.state.drafts,
+    { now: () => 200 }
+  )
+  const result = later(recordState({ drafts: { channel: 'hi' } }))
+
+  expect(result.saved).toBe(true)
+  expect(result.conflicts).toEqual({})
+  const snapshot = readWorkspacePersistenceSnapshot(storage, owner)
+  expect(snapshot.conflicts).toEqual({})
+  expect(snapshot.state.drafts.channel).toBe('hi')
+})

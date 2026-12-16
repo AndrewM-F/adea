@@ -4,8 +4,8 @@
 // here writes on its own. Without a desktop runtime (the web app on its own) the view says so
 // instead of showing an empty list.
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Empty, EmptyDescription, EmptyHeader } from '@adea-ai/ui/components/ui/empty'
+import { FieldError } from '@adea-ai/ui/components/ui/field'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { PathPicker, type PathBrowse } from '@adea-ai/dev-view/path-picker'
 import type { SkillsClient } from '@adea-ai/dev-view/skills-client'
@@ -82,9 +82,11 @@ export default function SkillsPane(props: {
       <Show
         when={client()}
         fallback={
-          <Alert variant="info" data-skills-state="needs-desktop">
-            <AlertDescription>{skillsErrorCopy('unavailable')}</AlertDescription>
-          </Alert>
+          <Empty data-skills-state="needs-desktop">
+            <EmptyHeader>
+              <EmptyDescription>{skillsErrorCopy('unavailable')}</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         }
       >
         {(current) => (
@@ -129,9 +131,7 @@ export default function SkillsPane(props: {
                     {...(props.paths?.pickFolder ? { pick: props.paths.pickFolder } : {})}
                   />
                   <Show when={folderInvalid()}>
-                    <p class="text-xs text-destructive" role="alert">
-                      Use the full path to the folder.
-                    </p>
+                    <FieldError match>Use the full path to the folder.</FieldError>
                   </Show>
                 </div>
               </Show>

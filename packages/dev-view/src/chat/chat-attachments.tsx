@@ -1,4 +1,13 @@
-import { createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  Show,
+  type Accessor,
+} from 'solid-js'
+import { dismissNotice, notify, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { type JSX } from '@solidjs/web'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -56,11 +65,15 @@ export function createAttachmentsBinding(input: {
     async pick(files) {
       const refusal = await stageSelection(tray, files)
       setNotice(refusal)
+      if (refusal) notifyError(refusal, { key: 'chat-attach-refusal' })
       return refusal
     },
     retry: tray.retry,
     remove: tray.remove,
-    dismissNotice: () => setNotice(undefined),
+    dismissNotice: () => {
+      setNotice(undefined)
+      dismissNotice('chat-attach-refusal')
+    },
     stored: tray.stored,
     sent: tray.sent,
   }
@@ -83,9 +96,7 @@ export function pastedImage(file: File, index: number): AttachmentFile {
 
 /** Whether the tray has anything to show above the composer. */
 export function attachmentsVisible(binding: AttachmentsBinding | undefined): boolean {
-  return (
-    binding !== undefined && (binding.view().items.length > 0 || binding.notice() !== undefined)
-  )
+  return binding !== undefined && binding.view().items.length > 0
 }
 
 const LIMITS_ID = 'dev-chat-attach-limits'
@@ -149,6 +160,33 @@ export function ChatAttachButton(props: {
  */
 export function ChatAttachments(props: { binding: AttachmentsBinding }): JSX.Element {
   const view = props.binding.view
+  // Each file's own words are a toast, one per file, so the tray keeps its layout.
+  const itemNotices = createMemo(() =>
+    view()
+      .items.filter(
+        (item) => item.message && item.state !== 'uploading' && item.state !== 'removing'
+      )
+      .map((item) => ({
+        key: `chat-attachment-${item.id}`,
+        message: item.message!,
+        tone: item.state === 'failed' ? ('error' as const) : ('warning' as const),
+      }))
+  )
+  const shown = new Map<string, string>()
+  createEffect(itemNotices, (notices) => {
+    const current = new Set<string>()
+    for (const notice of notices) {
+      current.add(notice.key)
+      if (shown.get(notice.key) === notice.message) continue
+      shown.set(notice.key, notice.message)
+      notify(notice.tone, notice.message, { key: notice.key })
+    }
+    for (const key of shown.keys())
+      if (!current.has(key)) {
+        shown.delete(key)
+        dismissNotice(key)
+      }
+  })
   return (
     <div class="flex flex-col gap-1" data-chat-attachments="">
       <Show when={view().items.length > 0}>
@@ -190,19 +228,6 @@ export function ChatAttachments(props: { binding: AttachmentsBinding }): JSX.Ele
                     ? { onRemove: () => void props.binding.remove(item.id) }
                     : {})}
                 />
-                <Show
-                  when={
-                    (item.state === 'failed' ||
-                      item.state === 'unconfirmed' ||
-                      item.state === 'removalUnconfirmed' ||
-                      item.state === 'unreconciled') &&
-                    item.message
-                  }
-                >
-                  <p class="m-0 px-1 text-xs text-muted-foreground" role="alert">
-                    {item.message}
-                  </p>
-                </Show>
                 <Show when={item.state === 'unconfirmed' && item.retryable}>
                   <Button
                     type="button"
@@ -212,11 +237,6 @@ export function ChatAttachments(props: { binding: AttachmentsBinding }): JSX.Ele
                   >
                     Try again
                   </Button>
-                </Show>
-                <Show when={item.state === 'stored' && item.message}>
-                  <p class="m-0 px-1 text-xs text-muted-foreground" role="alert">
-                    {item.message}
-                  </p>
                 </Show>
               </li>
             )}
@@ -231,17 +251,6 @@ export function ChatAttachments(props: { binding: AttachmentsBinding }): JSX.Ele
             {ATTACHMENT_STORED_TEXT}
           </p>
         </Show>
-      </Show>
-      <Show when={props.binding.notice()}>
-        {(notice) => (
-          <p
-            class="m-0 px-1 text-xs text-muted-foreground"
-            role="alert"
-            data-chat-attach-refusal=""
-          >
-            {notice()}
-          </p>
-        )}
       </Show>
     </div>
   )

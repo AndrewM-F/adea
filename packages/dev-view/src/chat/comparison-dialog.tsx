@@ -5,7 +5,8 @@
  * opened, stopped, preferred or cleaned up on its own.
  */
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { Empty, EmptyDescription, EmptyHeader } from '@adea-ai/ui/components/ui/empty'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
@@ -194,6 +195,7 @@ function NewComparison(
   const [candidates, setCandidates] = createSignal<readonly AgentTarget[]>([])
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'comparison-start-error' })
   // One id per reviewed comparison; a retry after a partial launch resumes the same one.
   const [comparisonId, setComparisonId] = createSignal(crypto.randomUUID())
 
@@ -269,13 +271,6 @@ function NewComparison(
 
   return (
     <div class="flex flex-col gap-4" data-comparison-new="">
-      <Show when={loadError()}>
-        {(message) => (
-          <Alert variant="destructive">
-            <AlertDescription>{message()}</AlertDescription>
-          </Alert>
-        )}
-      </Show>
       <div class="flex flex-col gap-2">
         <Label for={briefId}>Task</Label>
         <Textarea
@@ -293,8 +288,17 @@ function NewComparison(
       <Show
         when={choices()}
         fallback={
-          <Show when={!loadError()}>
-            <Spinner label="Reading the agents on this machine" />
+          <Show
+            when={loadError()}
+            fallback={<Spinner label="Reading the agents on this machine" />}
+          >
+            {(message) => (
+              <Empty>
+                <EmptyHeader>
+                  <EmptyDescription>{message()}</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            )}
           </Show>
         }
       >
@@ -420,13 +424,6 @@ function NewComparison(
           </section>
         )}
       </Show>
-      <Show when={error()}>
-        {(message) => (
-          <Alert variant="destructive">
-            <AlertDescription>{message()}</AlertDescription>
-          </Alert>
-        )}
-      </Show>
       <div class="flex justify-end gap-2">
         <Button type="button" variant="outline" onClick={props.onCancel}>
           Cancel
@@ -518,6 +515,7 @@ function ComparisonView(props: {
   const [evidence, setEvidence] = createSignal<readonly CandidateEvidence[]>()
   const [reading, setReading] = createSignal(false)
   const [notice, setNotice] = createSignal<string>()
+  createNoticeToast(notice, { key: 'comparison-action-error' })
   const [cleanup, setCleanup] = createSignal<number>()
   const [discard, setDiscard] = createSignal(false)
   const [pending, setPending] = createSignal<string>()
@@ -610,13 +608,6 @@ function ComparisonView(props: {
               </Button>
             </div>
           </div>
-          <Show when={notice()}>
-            {(message) => (
-              <Alert variant="destructive">
-                <AlertDescription>{message()}</AlertDescription>
-              </Alert>
-            )}
-          </Show>
           <Show when={evidence()} fallback={<Spinner label="Reading the candidates" />}>
             {(items) => (
               <Table data-comparison-table="">
@@ -779,9 +770,13 @@ function ComparisonView(props: {
             })()}
           >
             {(item) => (
-              <Alert data-comparison-cleanup-preview="">
-                <AlertTitle>{`Clean up ${item().candidate.agent.harness}`}</AlertTitle>
-                <AlertDescription>
+              <section
+                class="flex flex-col gap-1"
+                aria-label={`Clean up ${item().candidate.agent.harness}`}
+                data-comparison-cleanup-preview=""
+              >
+                <Text variant="label">{`Clean up ${item().candidate.agent.harness}`}</Text>
+                <div>
                   <div class="flex flex-col gap-2">
                     <Text variant="caption">
                       {`Archives its session, then removes its worktree${item().candidate.branchName ? ` (${item().candidate.branchName})` : ''}. Other candidates are not touched.`}
@@ -822,8 +817,8 @@ function ComparisonView(props: {
                       </Button>
                     </div>
                   </div>
-                </AlertDescription>
-              </Alert>
+                </div>
+              </section>
             )}
           </Show>
         </div>

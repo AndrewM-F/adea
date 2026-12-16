@@ -18,6 +18,7 @@ const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
 const { SyncedSurface } = await import('../../src/synced-surface')
 const { SyncedUnavailableError } = await import('../../src/synced-bridge')
+const { recordedToasts } = await import('./toast-recorder')
 
 const disposers: Array<() => void> = []
 
@@ -39,6 +40,9 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
 }
 
 const text = () => document.body.textContent ?? ''
+/** The log's conditions over a shown list are toasts, never a bar above the list. */
+const toasted = (title: string, tone?: string) =>
+  recordedToasts.find((entry) => entry.title === title && (!tone || entry.tone === tone))
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find((node) => node.textContent?.includes(label))
 
@@ -274,7 +278,10 @@ describe('Synced section', () => {
     expect(text()).toContain('MacBook Pro')
     expect(text()).toContain('This browser')
     expect(text()).toContain('Conflict copy')
-    expect(text()).toContain('All machines offline. Items still open.')
+    expect(toasted('Every machine is offline', 'info')?.description).toBe(
+      'All machines offline. Items still open.'
+    )
+    expect(text()).not.toContain('All machines offline. Items still open.')
     expect(text()).toContain('2.4 GB of 10 GB used')
     expect(text()).toContain('End-to-end encrypted. ADEA can’t read it.')
   })
@@ -364,8 +371,8 @@ describe('Synced section', () => {
 
   test('waiting for a key pauses newer items and keeps the older ones', async () => {
     mount(fakeLibrary(async () => snapshot({ waitingForKey: true })).library, [])
-    await waitFor(() => text().includes('Waiting for the newest key'), 'the note')
-    expect(text()).toContain(
+    await waitFor(() => toasted('Waiting for the newest key', 'warning') !== undefined, 'the note')
+    expect(toasted('Waiting for the newest key')?.description).toBe(
       'Paused until a machine that manages this workspace shares the newest key.'
     )
     expect(text()).toContain('plan.md')
@@ -378,7 +385,7 @@ describe('Synced section', () => {
     expect(button('Refresh')).toBeUndefined()
   })
 
-  test('a failed read says so, offers Try again, and keeps what the last read showed', async () => {
+  test('a failed read says so in a toast, keeps what the last read showed, and Refresh reads again', async () => {
     let fail = false
     const fake = fakeLibrary(async () => {
       if (fail) throw new Error('network')
@@ -387,13 +394,16 @@ describe('Synced section', () => {
     mount(fake.library)
     await waitFor(() => text().includes('plan.md'), 'the first read')
     fail = true
+    recordedToasts.length = 0
     button('Refresh')!.click()
-    await waitFor(() => text().includes('Could not read the log'), 'the failure')
+    await waitFor(() => recordedToasts.some((entry) => entry.tone === 'error'), 'the failure')
+    expect(text()).not.toContain('Could not read the log')
     // The items from the last good read are still there to open.
     expect(text()).toContain('plan.md')
     fail = false
-    button('Try again')!.click()
-    await waitFor(() => !text().includes('Could not read the log'), 'the recovery')
+    await waitFor(() => button('Refresh')?.disabled === false, 'Refresh ready')
+    button('Refresh')!.click()
+    await waitFor(() => text().includes('Up to date'), 'the recovery')
   })
 
   test('a machine with Sync off says how to turn it on, and starting says to try again', async () => {
@@ -406,19 +416,10 @@ describe('Synced section', () => {
     await waitFor(() => text().includes('Sync is off'), 'the off note')
     expect(text()).toContain('Turn on Sync in Settings')
     expect(text()).not.toContain('Could not read the log')
-    // One compact row: the reason sits inline and truncates, with its full text in the tooltip,
-    // and Try again is part of the same row.
+    // Nothing to list, so the section's own empty state says why and offers Try again.
     const note = document.querySelector<HTMLElement>('[data-synced-unavailable]')!
-    const row = note.querySelector<HTMLElement>(':scope > div')!
-    expect(note.children).toHaveLength(1)
-    expect(row.className).toContain('flex')
-    expect(row.className).toContain('items-center')
-    const detail = row.querySelector<HTMLElement>('[data-synced-reason]')!
-    expect(detail.className).toContain('truncate')
-    expect(detail.title).toBe('Turn on Sync in Settings.')
-    expect(row.querySelector('button')?.textContent).toBe('Try again')
-    // The surface fills the pane; its rows pack at the top so the note keeps its own height.
-    expect(note.closest('section')!.className).toContain('content-start')
+    expect(note.getAttribute('data-slot')).toBe('empty')
+    expect(note.querySelector('button')?.textContent).toBe('Try again')
     reason = 'starting'
     button('Try again')!.click()
     await waitFor(() => text().includes('Sync is starting'), 'the starting note')
@@ -445,7 +446,7 @@ describe('Synced section', () => {
     await waitFor(() => text().includes('Up to date'), 'the first read')
     try {
       setOnline(false)
-      await waitFor(() => text().includes('You’re offline'), 'the offline note')
+      await waitFor(() => toasted('You’re offline', 'warning') !== undefined, 'the offline note')
       expect(text()).toContain('plan.md')
       expect(text()).not.toContain('Up to date')
       expect(button('Refresh')?.disabled).toBe(true)

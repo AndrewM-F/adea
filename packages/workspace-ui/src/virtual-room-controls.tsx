@@ -15,8 +15,8 @@ import {
 } from '@adea-ai/data'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import { createEffect, createMemo } from 'solid-js'
+import { createNoticeToast, dismissNotice } from '@adea-ai/app-ui/lib/notify'
+import { createEffect, createMemo, onCleanup } from 'solid-js'
 
 import {
   captureWorkspaceSelectionAuthority,
@@ -188,22 +188,28 @@ export function VirtualRoomControls(props: {
       return { message: 'Unread state could not be loaded.', retry: () => void readState.refetch() }
     return null
   }
+  // Stays until the data loads, so its toast does too.
+  createNoticeToast(() => queryIssue()?.message, {
+    key: 'virtual-room-load-error',
+    persistent: true,
+  })
+  onCleanup(() => dismissNotice('virtual-room-load-error'))
   const sidebarStatus = () => {
     const issue = queryIssue()
     if (issue) {
       return (
-        <Alert variant="destructive" class="mx-2 mb-2 w-auto">
-          <AlertDescription>
-            {issue.message}{' '}
-            <ActionButton
-              type="button"
-              tooltip="Retry loading workspace data"
-              onClick={() => issue.retry()}
-            >
-              Retry
-            </ActionButton>
-          </AlertDescription>
-        </Alert>
+        // The reason is a toast; the sidebar's status slot keeps only the way forward.
+        <div class="px-3">
+          <ActionButton
+            type="button"
+            variant="outline"
+            size="sm"
+            tooltip="Retry loading workspace data"
+            onClick={() => issue.retry()}
+          >
+            Retry
+          </ActionButton>
+        </div>
       )
     }
     if (bootstrap.isPending)

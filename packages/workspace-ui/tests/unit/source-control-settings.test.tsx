@@ -273,7 +273,7 @@ describe('source control settings', () => {
     expect(container.querySelector('[data-slot="gitbutler-install"]')).toBeNull()
   })
 
-  test('cancel stops an install, and a failed install offers Try again', async () => {
+  test('cancel stops an install, and a failed install toasts and offers Try again on its row', async () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
     const { container } = panel(gitbutler)
     await waitFor(() => button(container, 'Install') !== undefined, 'Install')
@@ -289,9 +289,10 @@ describe('source control settings', () => {
     })
     const second = panel(failed.gitbutler).container
     await waitFor(
-      () => text(second).includes('The download was interrupted.'),
-      'the install failure'
+      () => recordedTitles().includes('The download was interrupted.'),
+      'the install failure toast'
     )
+    expect(text(second)).not.toContain('The download was interrupted.')
     button(second, 'Try again')!.click()
     await waitFor(() => failed.calls.includes('install'), 'a retried install')
   })

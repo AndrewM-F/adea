@@ -1,11 +1,41 @@
 // Continue in CLI: a session whose agent runs in chat (a structured run, live or ended) moves back
 // to the harness CLI in a terminal on the same conversation. Chat hands the run to the model's
 // `handoffToTerminal`, then the host shows the new terminal in the agent's pane, flipped to CLI.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { PaneLeaf, RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
+
+// The chat's standing conditions are toasts; record the ones on screen instead of mounting a
+// toaster. Bun's module mocks last for the whole process, so the mock keeps every real export and
+// the real module goes back once this file is done. The exports are copied before the mock goes
+// in, because mocking patches the live module namespace in place.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const shownToasts = new Map<number, string>()
+let toastId = 0
+const shown = (title: string, options?: { description?: string }) => {
+  shownToasts.set(++toastId, [title, options?.description].filter(Boolean).join(' '))
+  return toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string; description?: string }) => shown(options.title, options),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: (id: number) => void shownToasts.delete(id),
+  },
+}))
+afterAll(() => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
+})
+/** The words of the toasts on screen now. */
+const toastText = () => [...shownToasts.values()].join('\n')
 
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
@@ -224,8 +254,8 @@ test('a handoff that fails says why, and nothing moves', async () => {
     await flush()
     view.button('Continue in CLI')!.click()
     await flush()
-    expect(view.host.textContent).toContain('The conversation stayed in chat.')
-    expect(view.host.textContent).toContain('The chat run is still going')
+    expect(toastText()).toContain('The conversation stayed in chat.')
+    expect(toastText()).toContain('The chat run is still going')
     expect(continued).toEqual([])
   } finally {
     view.dispose()

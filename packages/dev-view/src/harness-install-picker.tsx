@@ -23,6 +23,7 @@ import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ChevronDown } from '@lucide/solid'
 import { For, Show } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { type JSX } from '@solidjs/web'
 
 import { HarnessMark } from './harness-mark'
@@ -113,6 +114,7 @@ export function HarnessInstallPicker(props: HarnessInstallPickerProps): JSX.Elem
       const error = props.controller.view(entry.id)?.error
       return error ? [error] : []
     })
+  createNoticeToast(() => errors().join(' '), { key: 'harness-install-error' })
   return (
     // min-w-0: the dialog lays its body out on a grid, where a wide row would otherwise widen the
     // dialog itself and scroll it sideways.
@@ -162,11 +164,6 @@ export function HarnessInstallPicker(props: HarnessInstallPickerProps): JSX.Elem
           </ScrollArea>
         </CollapsibleContent>
       </Collapsible>
-      <Show when={errors().length > 0}>
-        <p class="text-sm text-destructive" role="alert">
-          {errors().join(' ')}
-        </p>
-      </Show>
     </div>
   )
 }

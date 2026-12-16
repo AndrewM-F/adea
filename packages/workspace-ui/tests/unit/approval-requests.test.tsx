@@ -3,7 +3,10 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { recordedToasts, recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
+const { toast } = await import('@adea-ai/ui/components/ui/toast')
 const { render } = await import('@solidjs/web')
+type JSX = import('@solidjs/web').JSX.Element
 const {
   ApprovalPending,
   ApprovalRequests,
@@ -17,12 +20,44 @@ let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+/**
+ * Catches the action of the latest toast of `tone` shown while `run` runs, since the shared
+ * recorder keeps only the words; `showAction` renders it as the toast would. The toast method
+ * is put back afterwards.
+ */
+async function withToastActions(
+  tone: 'info' | 'warning',
+  run: (showAction: () => HTMLElement) => Promise<void> | void
+) {
+  const recorded = toast[tone]
+  let latest: (() => JSX) | undefined
+  const disposers: Array<() => void> = []
+  toast[tone] = (title, options) => {
+    latest = options?.action
+    return recorded(title, options)
+  }
+  const showAction = () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    if (latest) disposers.push(render(latest, host))
+    return host
+  }
+  try {
+    await run(showAction)
+  } finally {
+    toast[tone] = recorded
+    for (const disposeAction of disposers) disposeAction()
+  }
+}
+
 const button = (label: string) =>
   document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
 
@@ -65,7 +100,7 @@ test('each request names who asks, shows the code to compare, and decides once',
   expect(decided).toEqual(['approve:r2', 'deny:r1'])
 })
 
-test('a failed decision keeps the row and says so', async () => {
+test('a failed decision keeps the row and says so in a toast', async () => {
   mount({
     requests: [requests[0]],
     onApprove: async () => {
@@ -75,9 +110,8 @@ test('a failed decision keeps the row and says so', async () => {
   })
   button('Approve Pixel 9')!.click()
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
-    'That did not work. Try again.'
-  )
+  expect(recordedToasts).toContainEqual({ tone: 'error', title: 'That did not work. Try again.' })
+  expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(button('Approve Pixel 9')).not.toBeNull()
 })
 
@@ -158,19 +192,28 @@ test('a browser waiting on approval says history opens once one of the owner’s
   let reviewed = 0
   const root = document.createElement('div')
   document.body.append(root)
-  dispose = render(() => <ApprovalPending state="pending" onReview={() => (reviewed += 1)} />, root)
-  expect(document.querySelector('[aria-label="History access"]')?.textContent).toContain(
-    "History opens here once one of the owner's machines approves this browser."
-  )
-  document.querySelector<HTMLButtonElement>('button')?.click()
-  expect(reviewed).toBe(1)
-  dispose()
-  dispose = render(
-    () => <ApprovalPending state="confirm_primary" onReview={() => undefined} />,
-    root
-  )
-  expect(button('Compare codes') ?? document.querySelector('button')?.textContent).toBeTruthy()
-  expect(document.body.textContent).toContain('Compare codes')
+  await withToastActions('info', async (showAction) => {
+    dispose = render(
+      () => <ApprovalPending state="pending" onReview={() => (reviewed += 1)} />,
+      root
+    )
+    await settle()
+    expect(recordedToasts).toContainEqual({
+      tone: 'info',
+      title: "History opens here once one of the owner's machines approves this browser.",
+    })
+    expect(root.textContent).toBe('')
+    showAction().querySelector<HTMLButtonElement>('button')?.click()
+    expect(reviewed).toBe(1)
+    dispose()
+    dispose = render(
+      () => <ApprovalPending state="confirm_primary" onReview={() => undefined} />,
+      root
+    )
+    await settle()
+    expect(recordedTitles()).toContain('Approved. Confirm the code in Settings.')
+    expect(showAction().textContent).toContain('Compare codes')
+  })
 })
 
 const spend = {
@@ -190,19 +233,23 @@ test('the spend alert names what was spent apart from what is only set aside, an
   )
 })
 
-test('the spend alert banner can be dismissed', () => {
+test('the spend alert is a toast that can be dismissed', async () => {
   const root = document.createElement('div')
   document.body.append(root)
   let dismissed = 0
-  dispose = render(
-    () => <SpendAlertBanner notice={spend} onDismiss={() => (dismissed += 1)} />,
-    root
-  )
-  expect(document.body.textContent).toContain('$25.00 limit')
-  Array.from(document.querySelectorAll('button'))
-    .find((candidate) => candidate.textContent === 'Dismiss')!
-    .click()
-  expect(dismissed).toBe(1)
+  await withToastActions('warning', async (showAction) => {
+    dispose = render(
+      () => <SpendAlertBanner notice={spend} onDismiss={() => (dismissed += 1)} />,
+      root
+    )
+    await settle()
+    expect(recordedToasts).toContainEqual({ tone: 'warning', title: spendAlertMessage(spend) })
+    expect(root.textContent).toBe('')
+    Array.from(showAction().querySelectorAll('button'))
+      .find((candidate) => candidate.textContent === 'Dismiss')!
+      .click()
+    expect(dismissed).toBe(1)
+  })
 })
 
 test('a new machine request opens a prompt with the comparison code and explicit decision', async () => {

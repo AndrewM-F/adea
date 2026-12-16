@@ -1,12 +1,12 @@
-// Shown over a sleeping session's panes (adea#394): while its agent wakes, that it is asleep (a
-// session put to sleep while on screen wakes only when asked), or why the conversation could not
-// reopen, with the person's choices: try again, or start a new conversation in the same session.
-// Nothing is started without the person's choice after a failure; the session's history, worktree
-// and other terminals are kept either way. Loaded on first use.
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+// A sleeping session's state (adea#394) as a toast over its panes, so the panes never move: while
+// its agent wakes, that it is asleep (a session put to sleep while on screen wakes only when
+// asked), or why the conversation could not reopen, with the person's choices: try again, or
+// start a new conversation in the same session. Wake and Try again are also the session's Wake in
+// the sidebar and its tab menu. Nothing is started without the person's choice after a failure;
+// the session's history, worktree and other terminals are kept either way. Loaded on first use.
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { Match, Switch } from 'solid-js'
+import { toast } from '@adea-ai/ui/components/ui/toast'
+import { createEffect, createMemo, onCleanup, untrack } from 'solid-js'
 
 export type SessionWakeState =
   | Readonly<{ kind: 'asleep' }>
@@ -27,49 +27,53 @@ export function SessionWakeNotice(props: {
   onWake: () => void
   onStartFresh: () => void
 }) {
-  return (
-    <div class="p-3" data-dev-session-wake={props.state.kind}>
-      <Switch>
-        <Match when={props.state.kind === 'waking'}>
-          <Alert role="status" variant="info" icon={<Spinner size="inline" label={false} />}>
-            <AlertTitle>{sessionWakeCopy.waking}</AlertTitle>
-          </Alert>
-        </Match>
-        <Match when={props.state.kind === 'asleep'}>
-          <Alert role="status" variant="info">
-            <AlertTitle>{sessionWakeCopy.asleep}</AlertTitle>
-            <AlertDescription>{sessionWakeCopy.asleepDetail}</AlertDescription>
-            <AlertAction>
-              <Button type="button" size="xs" variant="outline" onClick={() => props.onWake()}>
-                Wake
-              </Button>
-            </AlertAction>
-          </Alert>
-        </Match>
-        <Match when={props.state.kind === 'failed' ? props.state : undefined}>
-          {(failed) => (
-            <Alert role="alert" variant="destructive">
-              <AlertTitle>{sessionWakeCopy.failed}</AlertTitle>
-              <AlertDescription>
-                {failed().message} {sessionWakeCopy.failedDetail}
-              </AlertDescription>
-              <AlertAction>
-                <Button type="button" size="xs" variant="outline" onClick={() => props.onWake()}>
-                  Try again
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => props.onStartFresh()}
-                >
-                  Start a new conversation
-                </Button>
-              </AlertAction>
-            </Alert>
-          )}
-        </Match>
-      </Switch>
-    </div>
+  let shown: number | undefined
+  const take = () => {
+    if (shown !== undefined) toast.dismiss(shown)
+    shown = undefined
+  }
+  // One toast per state; a new state replaces the one shown before.
+  const key = createMemo(() =>
+    props.state.kind === 'failed' ? `failed:${props.state.message}` : props.state.kind
   )
+  createEffect(key, () => {
+    take()
+    const state = untrack(() => props.state)
+    if (state.kind === 'waking') {
+      shown = toast.info(sessionWakeCopy.waking)
+      return
+    }
+    if (state.kind === 'asleep') {
+      shown = toast.show({
+        title: sessionWakeCopy.asleep,
+        description: sessionWakeCopy.asleepDetail,
+        tone: 'info',
+        persistent: true,
+        action: () => (
+          <Button type="button" size="sm" variant="outline" onClick={() => props.onWake()}>
+            Wake
+          </Button>
+        ),
+      })
+      return
+    }
+    shown = toast.show({
+      title: sessionWakeCopy.failed,
+      description: `${state.message} ${sessionWakeCopy.failedDetail}`,
+      tone: 'destructive',
+      persistent: true,
+      action: () => (
+        <>
+          <Button type="button" size="sm" variant="outline" onClick={() => props.onWake()}>
+            Try again
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => props.onStartFresh()}>
+            Start a new conversation
+          </Button>
+        </>
+      ),
+    })
+  })
+  onCleanup(take)
+  return null
 }

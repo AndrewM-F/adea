@@ -8,6 +8,7 @@ import {
 } from '../../../../packages/workspace-ui/src/create-workspace-dialogs'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 
 function Harness() {
   const [kind, setKind] = createSignal('')
@@ -54,6 +55,7 @@ function Harness() {
       <Button id="allow-success" onClick={() => setFail(false)}>
         Allow success
       </Button>
+      <Toaster />
     </>
   )
 }

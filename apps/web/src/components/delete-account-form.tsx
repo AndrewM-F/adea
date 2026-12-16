@@ -1,6 +1,6 @@
 import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import type * as AuthClient from '@adea-ai/auth/client'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -50,8 +50,10 @@ export function DeleteAccountForm(props: {
   const [phase, setPhase] = createSignal<'loading' | 'signed-out' | 'confirm' | 'done'>('loading')
   const [email, setEmail] = createSignal('')
   const [error, setError] = createSignal('')
+  const [mismatch, setMismatch] = createSignal('')
   const [pending, setPending] = createSignal(false)
   const loadAuthClient = () => (props.loadAuthClient ?? loadDefaultAuthClient)()
+  createNoticeToast(error, { key: 'delete-account-error' })
   let isMounted = true
   onCleanup(() => (isMounted = false))
   onSettled(() => {
@@ -77,11 +79,12 @@ export function DeleteAccountForm(props: {
     const password = String(data.get('password') ?? '')
     const typed = String(data.get('confirm-email') ?? '')
     setError('')
+    setMismatch('')
     let auth: AuthClientModule | undefined
     try {
       auth = await loadAuthClient()
       if (email() && !sameAddress(typed, email())) {
-        setError(MISMATCH_MESSAGE)
+        setMismatch(MISMATCH_MESSAGE)
         return
       }
       setPending(true)
@@ -110,11 +113,6 @@ export function DeleteAccountForm(props: {
   return (
     <div class="mt-5 grid gap-4">
       <Show when={phase() === 'signed-out'}>
-        <Show when={error()}>
-          <Alert variant="destructive">
-            <AlertDescription>{error()}</AlertDescription>
-          </Alert>
-        </Show>
         <p class="auth-introduction">Sign in to the account you want to delete first.</p>
         <p class="text-center text-sm">
           <TextLink href={SIGN_IN_HREF}>Sign in</TextLink>
@@ -136,7 +134,11 @@ export function DeleteAccountForm(props: {
               size="lg"
             />
           </FormField>
-          <FormField label="Type the account email to confirm" controlId="confirm-email">
+          <FormField
+            label="Type the account email to confirm"
+            controlId="confirm-email"
+            error={mismatch() || undefined}
+          >
             <Input
               name="confirm-email"
               type="email"
@@ -147,13 +149,6 @@ export function DeleteAccountForm(props: {
               size="lg"
             />
           </FormField>
-          <div role="alert" aria-live="assertive">
-            <Show when={error()}>
-              <Alert variant="destructive" role="presentation">
-                <AlertDescription>{error()}</AlertDescription>
-              </Alert>
-            </Show>
-          </div>
           <Button type="submit" size="lg" variant="destructive" disabled={pending()}>
             <Show when={pending()}>
               <Spinner size="inline" label={false} />

@@ -17,6 +17,7 @@ import type { MachineTarget } from '@adea-ai/dev-view/machine-execution'
 
 GlobalRegistrator.register()
 
+const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
 const model = await import('../../src/dev-onboarding/model')
@@ -33,6 +34,7 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -483,9 +485,9 @@ describe('How do you want to work? (per-machine failures)', () => {
         row('direct:box')?.dataset.readiness === 'ready',
       'both machines read'
     )
-    // Approved installs run per machine; This computer's fails and says so on its own row.
+    // Approved installs run per machine; This computer's fails, and a toast names it.
     click(container, "Install what's needed")
-    await waitFor(() => row('local').textContent?.includes('Setup did not finish') ?? false, 'fail')
+    await waitFor(() => recordedTitles().includes('Setup did not finish on This computer.'), 'fail')
     expect(calls).toEqual(['install:local'])
     expect(row('direct:box').dataset.readiness).toBe('ready')
     // Continue works with the one ready machine.

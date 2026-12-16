@@ -6,6 +6,8 @@ import type { Scope } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '@adea-ai/ui/components/ui/empty'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { LeadTurnTranscript } from '@adea-ai/workspace-ui/lead-turn-transcript'
 import { readAgentSession, type AgentSessionRead } from '../lib/agent-session-read'
 
@@ -76,6 +78,11 @@ export function AgentSessionDevView(
     return value !== undefined && LIVE.has(value.session.lifecycle)
   })
   createEffect(live, (isLive) => (isLive ? visibleInterval(load, LIVE_REFRESH_MS) : undefined))
+  // A refresh that fails over a transcript already shown keeps the transcript in place.
+  createNoticeToast(
+    () => (failed() && read() ? 'This session could not be read right now.' : undefined),
+    { key: 'agent-session-read-error' }
+  )
   onCleanup(() => {
     epoch++
   })
@@ -101,13 +108,17 @@ export function AgentSessionDevView(
       <Show when={busy() && !read()}>
         <Spinner size="inline" label="Reading the session" />
       </Show>
-      <Show when={failed()}>
-        <p role="alert" class="text-sm">
-          This session could not be read right now.
-        </p>
-        <Button variant="outline" size="sm" disabled={busy()} onClick={() => void load()}>
-          Try again
-        </Button>
+      <Show when={failed() && !read()}>
+        <Empty class="flex-1">
+          <EmptyHeader>
+            <EmptyTitle>This session could not be read right now.</EmptyTitle>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" size="sm" disabled={busy()} onClick={() => void load()}>
+              Try again
+            </Button>
+          </EmptyContent>
+        </Empty>
       </Show>
       <Show when={read()}>
         {(value) => (

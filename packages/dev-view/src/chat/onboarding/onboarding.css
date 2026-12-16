@@ -33,8 +33,7 @@
   gap: calc(var(--spacing) * 3);
 }
 
-.dev-onboarding__message,
-.dev-onboarding__notice {
+.dev-onboarding__message {
   margin: 0;
   text-align: center;
 }
@@ -51,10 +50,4 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.5rem;
-}
-
-.dev-onboarding__notice {
-  color: var(--destructive);
-  font-family: var(--font-content, var(--font-sans));
-  font-size: var(--text-content);
 }

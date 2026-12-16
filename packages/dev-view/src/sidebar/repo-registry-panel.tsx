@@ -80,7 +80,6 @@ import {
   type RepoRegistryState,
 } from './repo-registry-model'
 import { dismissNotice, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
-import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge, type BadgeProps } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -515,38 +514,36 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                                 </div>
                               }
                             >
-                              <Alert
-                                variant="warning"
-                                role="alert"
+                              <div
+                                class="flex flex-wrap items-center gap-1.5"
+                                role="group"
                                 aria-label={`Confirm removing ${repoBaseName(row.canonicalRoot)}`}
                               >
-                                <AlertDescription>
+                                <Text variant="caption">
                                   {removeConfirmLine(row.canonicalRoot)}
-                                </AlertDescription>
-                                <AlertAction>
-                                  <Button
-                                    type="button"
-                                    variant="destructive"
-                                    size="sm"
-                                    disabled={busy() !== ''}
-                                    onClick={() => {
-                                      const commit = confirmPendingRemove(state())
-                                      setState(commit.state)
-                                      if (commit.repoId !== undefined) void remove(row)
-                                    }}
-                                  >
-                                    Remove
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => setState(cancelPendingRemove(state()))}
-                                  >
-                                    Keep
-                                  </Button>
-                                </AlertAction>
-                              </Alert>
+                                </Text>
+                                <Button
+                                  type="button"
+                                  variant="destructive"
+                                  size="sm"
+                                  disabled={busy() !== ''}
+                                  onClick={() => {
+                                    const commit = confirmPendingRemove(state())
+                                    setState(commit.state)
+                                    if (commit.repoId !== undefined) void remove(row)
+                                  }}
+                                >
+                                  Remove
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setState(cancelPendingRemove(state()))}
+                                >
+                                  Keep
+                                </Button>
+                              </div>
                             </Show>
                           }
                         >
@@ -646,7 +643,37 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                         variant="outline"
                         data-project-id={project.id}
                         trailing={
-                          <Show when={!pending()}>
+                          <Show
+                            when={!pending()}
+                            fallback={
+                              <div
+                                class="flex flex-wrap items-center gap-1.5"
+                                role="group"
+                                aria-label={`Confirm archiving ${name()}`}
+                              >
+                                <Text variant="caption">
+                                  {archived() ? 'Unarchive this project?' : 'Archive this project?'}
+                                </Text>
+                                <Button
+                                  type="button"
+                                  variant={archived() ? 'outline' : 'destructive'}
+                                  size="sm"
+                                  disabled={busy() !== ''}
+                                  onClick={() => confirmArchive(project.id)}
+                                >
+                                  {archived() ? 'Unarchive' : 'Archive'}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setState(cancelPendingArchive(state()))}
+                                >
+                                  Keep
+                                </Button>
+                              </div>
+                            }
+                          >
                             <Button
                               type="button"
                               variant="outline"
@@ -660,36 +687,6 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                         }
                       >
                         <ItemTitle>{name()}</ItemTitle>
-                        <Show when={pending()}>
-                          <Alert
-                            variant="warning"
-                            role="alert"
-                            aria-label={`Confirm archiving ${name()}`}
-                          >
-                            <AlertDescription>
-                              {archived() ? 'Unarchive this project?' : 'Archive this project?'}
-                            </AlertDescription>
-                            <AlertAction>
-                              <Button
-                                type="button"
-                                variant={archived() ? 'outline' : 'destructive'}
-                                size="sm"
-                                disabled={busy() !== ''}
-                                onClick={() => confirmArchive(project.id)}
-                              >
-                                {archived() ? 'Unarchive' : 'Archive'}
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setState(cancelPendingArchive(state()))}
-                              >
-                                Keep
-                              </Button>
-                            </AlertAction>
-                          </Alert>
-                        </Show>
                       </ItemGroupEntry>
                     )
                   }}

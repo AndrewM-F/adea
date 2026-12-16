@@ -1,3 +1,4 @@
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Brain, Download } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -86,6 +87,11 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
   const [busy, setBusy] = createSignal(false)
   const [failure, setFailure] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
+  createNoticeToast(() => unreadable() && "Couldn't check Cortana on this computer.", {
+    key: 'cortana-add-on-unreadable',
+  })
+  createNoticeToast(failure, { key: 'cortana-add-on-failure' })
+  createNoticeToast(notice, { key: 'cortana-add-on-notice', tone: 'success' })
 
   /** This workspace's mapping, and the project the owner is typing for it. */
   const [mapping, setMapping] = createSignal<CortanaAddOnMapping>()
@@ -223,26 +229,6 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
           </span>
         </div>
       </div>
-
-      <Show when={unreadable()}>
-        <Text variant="caption" role="alert">
-          Couldn't check Cortana on this computer.
-        </Text>
-      </Show>
-      <Show when={failure()}>
-        {(message) => (
-          <Text variant="caption" role="alert">
-            {message()}
-          </Text>
-        )}
-      </Show>
-      <Show when={notice()}>
-        {(message) => (
-          <Text variant="caption" role="status">
-            {message()}
-          </Text>
-        )}
-      </Show>
 
       <Switch>
         <Match when={consent()} keyed>

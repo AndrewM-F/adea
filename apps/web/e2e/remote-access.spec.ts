@@ -577,8 +577,10 @@ test.describe('chat', () => {
     await list.getByRole('link', { name: 'Octy' }).click()
     await expect(page.getByRole('heading', { name: 'Octy' })).toBeVisible()
     // A browser the main machine has not approved is sent to ask, rather than shown sealed text.
-    await expect(page.getByText('Approve this browser to read and send')).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Ask your devices' })).toHaveAttribute(
+    // It is a toast, so the conversation keeps its layout.
+    const notifications = page.getByRole('region', { name: /^Notifications/ })
+    await expect(notifications.getByText('Approve this browser to read and send')).toBeVisible()
+    await expect(notifications.getByRole('link', { name: 'Ask your devices' })).toHaveAttribute(
       'href',
       '/approvals'
     )

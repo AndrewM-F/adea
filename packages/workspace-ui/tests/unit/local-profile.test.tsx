@@ -19,6 +19,7 @@ const {
   writeLocalProfile,
 } = await import('../../src/local-profile')
 const { ProfileSettings } = await import('../../src/profile-settings')
+const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 
 const PHOTO = 'data:image/webp;base64,UklGRg=='
 const disposers: Array<() => void> = []
@@ -118,8 +119,11 @@ describe('ProfileSettings', () => {
     const host = mount(async () => {
       throw new Error('decode')
     })
+    clearRecordedToasts()
     await choose(host)
-    expect(host.querySelector('[role="alert"]')).not.toBeNull()
+    flush()
+    expect(recordedToasts).toContainEqual({ tone: 'error', title: 'Couldn’t use that image' })
+    expect(host.querySelector('[role="alert"]')).toBeNull()
     expect(localProfile().photo).toBe(PHOTO)
   })
 

@@ -1,6 +1,7 @@
 import type { HarnessInstallStatus } from '@adea-ai/types/dev-runtime'
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js'
 import { type JSX } from '@solidjs/web'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import type {
   FirstRunActionKind,
@@ -70,6 +71,7 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
   const [authRequired, setAuthRequired] = createSignal(false)
   const [pending, setPending] = createSignal(false)
   const [notice, setNotice] = createSignal<string>()
+  createNoticeToast(notice, { key: 'first-run-onboarding-error' })
   const facts = createMemo<FirstRunFacts>(() => ({
     ...props.facts,
     authRequired: authRequired() || props.facts.authRequired === true,
@@ -176,11 +178,6 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
                 disabled={pending()}
               />
             </div>
-          </Show>
-          <Show when={notice()}>
-            <p class="dev-onboarding__notice" role="alert">
-              {notice()}
-            </p>
           </Show>
         </section>
       </Show>

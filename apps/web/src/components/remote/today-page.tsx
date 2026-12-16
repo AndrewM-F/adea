@@ -1,6 +1,6 @@
 import { For, Show } from 'solid-js'
 import { Link } from '@tanstack/solid-router'
-import { Callout, CalloutTitle } from '@adea-ai/ui/components/ui/callout'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ItemGroup } from '@adea-ai/ui/components/ui/item'
 
 import { ApprovalRow, useRemoteApprovals } from './remote-approvals-view'
@@ -49,14 +49,13 @@ export function TodayPage() {
       <MachinesState machines={machines} refetch={() => void refetch()}>
         {(list) => {
           const online = () => list().filter((machine) => machine.state === 'online')
+          createNoticeToast(() => (online().length === 0 ? 'No machine is online' : undefined), {
+            key: 'remote-no-machine-online',
+            tone: 'warning',
+            description: 'Agents pick up when one wakes.',
+          })
           return (
             <>
-              <Show when={online().length === 0}>
-                <Callout variant="warning" size="sm" class="mb-6">
-                  <CalloutTitle>No machine is online</CalloutTitle>
-                  Agents pick up when one wakes.
-                </Callout>
-              </Show>
               <RemoteSection title="Machines" count={list().length}>
                 <ItemGroup listLabel="Machines">
                   <For each={list().slice(0, 3)}>

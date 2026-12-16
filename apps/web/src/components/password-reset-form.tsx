@@ -1,6 +1,6 @@
 import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import type * as AuthClient from '@adea-ai/auth/client'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -52,6 +52,10 @@ export function PasswordResetForm(props: {
   const [error, setError] = createSignal(
     props.token ? '' : props.invalidLink ? INVALID_LINK_MESSAGE : ''
   )
+  // Validation that belongs to one password field shows beside it; everything else is a toast.
+  const [newPasswordError, setNewPasswordError] = createSignal('')
+  const [confirmError, setConfirmError] = createSignal('')
+  createNoticeToast(error, { key: 'password-reset-error' })
   const [notice, setNotice] = createSignal('')
   const [pending, setPending] = createSignal(false)
   const [interactiveReady, setInteractiveReady] = createSignal(false)
@@ -69,6 +73,8 @@ export function PasswordResetForm(props: {
   ) {
     if (pending()) return
     setError('')
+    setNewPasswordError('')
+    setConfirmError('')
     setPending(true)
     let auth: AuthClientModule | undefined
     try {
@@ -109,7 +115,9 @@ export function PasswordResetForm(props: {
     const data = new FormData(event.currentTarget)
     const newPassword = String(data.get('new-password') ?? '')
     if (newPassword !== String(data.get('confirm-password') ?? '')) {
-      setError('The two passwords do not match. Type the same password in both fields.')
+      setError('')
+      setNewPasswordError('')
+      setConfirmError('The two passwords do not match. Type the same password in both fields.')
       return
     }
     const token = props.token
@@ -126,22 +134,12 @@ export function PasswordResetForm(props: {
           setError(INVALID_LINK_MESSAGE)
           setPhase('request')
         } else if (code === 'password_too_short' || code === 'weak_password') {
-          setError('Use at least 8 characters.')
+          setNewPasswordError('Use at least 8 characters.')
         } else if (isRateLimit(code)) setError(RATE_LIMIT_MESSAGE)
         else setError('ADEA could not change the password. Try again, or ask for a new link.')
       }
     )
   }
-
-  const errorRegion = () => (
-    <div role="alert" aria-live="assertive">
-      <Show when={error()}>
-        <Alert variant="destructive" role="presentation">
-          <AlertDescription>{error()}</AlertDescription>
-        </Alert>
-      </Show>
-    </div>
-  )
 
   return (
     <div class="mt-5 grid gap-4">
@@ -158,7 +156,6 @@ export function PasswordResetForm(props: {
               size="lg"
             />
           </FormField>
-          {errorRegion()}
           <Button type="submit" size="lg" disabled={!interactiveReady() || pending()}>
             <Show when={pending()}>
               <Spinner size="inline" label={false} />
@@ -170,7 +167,11 @@ export function PasswordResetForm(props: {
 
       <Show when={phase() === 'choose'}>
         <form class="grid gap-4" onSubmit={choosePassword} aria-label="Choose a new password">
-          <FormField label="New password" controlId="new-password">
+          <FormField
+            label="New password"
+            controlId="new-password"
+            error={newPasswordError() || undefined}
+          >
             <Input
               name="new-password"
               type="password"
@@ -181,7 +182,11 @@ export function PasswordResetForm(props: {
               size="lg"
             />
           </FormField>
-          <FormField label="Type it again" controlId="confirm-password">
+          <FormField
+            label="Type it again"
+            controlId="confirm-password"
+            error={confirmError() || undefined}
+          >
             <Input
               name="confirm-password"
               type="password"
@@ -192,7 +197,6 @@ export function PasswordResetForm(props: {
               size="lg"
             />
           </FormField>
-          {errorRegion()}
           <Button type="submit" size="lg" disabled={!interactiveReady() || pending()}>
             <Show when={pending()}>
               <Spinner size="inline" label={false} />

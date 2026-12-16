@@ -13,6 +13,7 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { MonitorSmartphone, Play, Smartphone, Square } from '@lucide/solid'
 import { For, Show, createSignal, onCleanup } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import { createShownResource } from '../shown-resource'
 import { findResponsiveInventoryItem, groupDeviceInventory } from './device-model'
@@ -49,6 +50,9 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
   const sessionKey = () => (hasDevUtilitySession(context()) ? contextKey() : undefined)
 
   const serviceReady = () => runtime().state().status === 'ready'
+  createNoticeToast(() => (context().scope && serviceReady() ? error() : undefined), {
+    key: 'devices-error',
+  })
   const [inventory] = createShownResource(contextKey, async (key) => {
     const fence = fences.capture('scope')
     if (!key || !fence || devUtilityContextKey(fence.context) !== key) return { items: [] }
@@ -219,14 +223,6 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
           fallback={<p class="dev-empty-state">Device sessions are unavailable.</p>}
         >
           <div class="dev-devices__list">
-            <Show when={error()}>
-              {(shown) => (
-                <p class="dev-terminal-muted" role="alert">
-                  {shown()}
-                </p>
-              )}
-            </Show>
-
             <Text variant="overline" class="mt-1.5 mx-2 block">
               Responsive
             </Text>
@@ -272,7 +268,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
                   when={capabilities.state === 'errored'}
                   fallback={<LoadingIndicator label="Checking simulator toolchains" />}
                 >
-                  <p class="dev-terminal-muted" role="status">
+                  <p class="dev-terminal-muted">
                     Simulator toolchain availability could not be checked.
                   </p>
                 </Show>
@@ -286,9 +282,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
                       when={inventory.state === 'errored'}
                       fallback={<LoadingIndicator label="Loading device inventory" />}
                     >
-                      <p class="dev-terminal-muted" role="alert">
-                        Device inventory could not be loaded.
-                      </p>
+                      <p class="dev-terminal-muted">Device inventory could not be loaded.</p>
                     </Show>
                   }
                 >

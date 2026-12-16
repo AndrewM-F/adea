@@ -4,11 +4,12 @@
  * confirms stopping an agent that is still working, and only then does anything change.
  */
 import type { HarnessRun, RuntimeEvent } from '@adea-ai/types/dev-runtime'
-import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
+import { Empty, EmptyDescription, EmptyHeader } from '@adea-ai/ui/components/ui/empty'
 import {
   Collapsible,
   CollapsibleContent,
@@ -78,6 +79,11 @@ export function AgentSwitchDialog(props: AgentSwitchDialogProps): JSX.Element {
   const [confirmStop, setConfirmStop] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, {
+    key: 'agent-switch-error',
+    description:
+      'Nothing was lost. Try again to finish the same switch without starting a second one.',
+  })
   // One key per reviewed transition: a retry of the same review reuses it, so the host replays what
   // the first attempt made; any change to the review starts a new one.
   const [key, setKey] = createSignal(crypto.randomUUID())
@@ -212,18 +218,20 @@ export function AgentSwitchDialog(props: AgentSwitchDialogProps): JSX.Element {
       }
     >
       <div class="flex flex-col gap-4">
-        <Show when={loadError()}>
-          {(message) => (
-            <Alert variant="destructive">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
         <Show
           when={choices()}
           fallback={
-            <Show when={!loadError()}>
-              <Spinner label="Reading the agents on this machine" />
+            <Show
+              when={loadError()}
+              fallback={<Spinner label="Reading the agents on this machine" />}
+            >
+              {(message) => (
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyDescription>{message()}</EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
             </Show>
           }
         >
@@ -320,16 +328,6 @@ export function AgentSwitchDialog(props: AgentSwitchDialogProps): JSX.Element {
             </>
           )}
         </Show>
-        <Show when={error()}>
-          {(message) => (
-            <Alert variant="destructive" data-agent-switch-error="">
-              <AlertTitle>Nothing was lost</AlertTitle>
-              <AlertDescription>
-                {message()} Try again to finish the same switch without starting a second one.
-              </AlertDescription>
-            </Alert>
-          )}
-        </Show>
       </div>
     </ModalDialog>
   )
@@ -344,9 +342,9 @@ function SwitchPreview(props: { plan: ReturnType<typeof planAgentSwitch> }): JSX
     >
       <Show when={props.plan.kind === 'refused' ? props.plan : undefined}>
         {(refused) => (
-          <Alert variant="destructive" data-agent-switch-refused={refused().reason}>
-            <AlertDescription>{refused().message}</AlertDescription>
-          </Alert>
+          <Text variant="label" data-agent-switch-refused={refused().reason}>
+            {refused().message}
+          </Text>
         )}
       </Show>
       <Show when={props.plan.kind === 'native_resume' ? props.plan : undefined}>

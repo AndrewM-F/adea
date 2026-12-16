@@ -1,13 +1,41 @@
 // Setting Adea up on an SSH machine: the two choices make the steps, each step shows its state,
-// a failure shows its own words with Retry, Adea Connect waits for the pasted return link, and the
+// a failure toasts its own words and offers Retry, Adea Connect waits for the pasted return link, and the
 // Add machine picker offers Set up Adea for an SSH machine just added. The DOM is registered
 // before Solid loads because its browser build decides what it is when imported.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { MachineAdeaStep } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
+
+// Outcomes are toasts; record their titles instead of mounting a toaster. Bun's module mocks last
+// for the whole process, so the mock keeps every real export and the real module goes back once
+// this file is done. The exports are copied before the mock goes in, because mocking patches the
+// live module namespace in place.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const toasts: string[] = []
+let toastId = 0
+const shown = (title: string) => {
+  toasts.push(title)
+  return ++toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string }) => shown(options.title),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: () => undefined,
+  },
+}))
+afterAll(() => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
+})
 
 const { render } = await import('@solidjs/web')
 const { createRoot, createSignal } = await import('solid-js')
@@ -182,9 +210,9 @@ test('the dialog: two choices, then the steps with their state and the error wit
     'Start as a serviceDone',
     'Pair directlyFailed',
   ])
-  expect(dialog.querySelector('[data-adea-setup-error]')?.textContent).toBe(
-    'adea pair did not give a code'
-  )
+  // The failure's own words are a toast; the dialog keeps its rows and Retry in place.
+  expect(toasts).toContain('adea pair did not give a code')
+  expect(dialog.textContent).not.toContain('adea pair did not give a code')
   expect([...dialog.querySelectorAll('button')].some((b) => b.textContent === 'Retry')).toBe(true)
   expect(bodies.find((body) => body.step === 'service')).toEqual({
     machine: 'box',

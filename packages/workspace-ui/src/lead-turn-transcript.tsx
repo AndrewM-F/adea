@@ -1,5 +1,7 @@
 import { createSignal, Match, onCleanup, Switch } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import {
   outputDetail,
@@ -65,6 +67,14 @@ export function LeadTurnTranscript(props: LeadTurnTranscriptProps) {
     onLoad: (component) => setTranscript(() => component),
     onError: () => setFailed(true),
   })
+  // Inside a message there is no pane to fill, so the failure is a toast and the chat keeps its place.
+  createNoticeToast(
+    () =>
+      failed() &&
+      props.inline &&
+      "This turn's progress could not be loaded. Check your connection, then reload to try again.",
+    { key: 'lead-turn-transcript-load' }
+  )
 
   return (
     <Switch>
@@ -73,10 +83,13 @@ export function LeadTurnTranscript(props: LeadTurnTranscriptProps) {
           Live progress isn't available for this turn.
         </p>
       </Match>
-      <Match when={failed()}>
-        <p class="m-0 px-4 py-3 text-sm text-muted-foreground" role="alert">
-          This turn's progress could not be loaded. Check your connection, then reload to try again.
-        </p>
+      <Match when={failed() && !props.inline}>
+        <EmptyState
+          announceAs="alert"
+          headingLevel={3}
+          title="This turn's progress could not be loaded."
+          detail="Check your connection, then reload to try again."
+        />
       </Match>
       <Match when={props.state !== 'loading' && transcript()}>
         {(Transcript) => (

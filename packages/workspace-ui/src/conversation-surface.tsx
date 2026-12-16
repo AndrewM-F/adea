@@ -37,13 +37,13 @@ import { type JSX } from '@solidjs/web'
 
 import type { ConversationReadingPosition } from '@adea-ai/ui/components/conversation'
 import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import {
   ConversationPane,
   MessageDayDivider,
   ThreadPanel as SharedThreadPanel,
 } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { createClientRequestId, leadRequestedChoicesKey } from './request-id'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { octyDefaultPayer } from './octy-payer'
@@ -288,6 +288,12 @@ export function ConversationSurface(props: {
   )
   const [requestedChoices, setRequestedChoices] = createSignal<LeadRequestedChoices>({})
   const [groupAddressWarning, setGroupAddressWarning] = createSignal(false)
+  createNoticeToast(
+    () =>
+      groupAddressWarning() &&
+      'The message was posted, but addressing was not confirmed. Check its status before retrying.',
+    { key: 'conversation-group-address-warning', tone: 'warning' }
+  )
   // Why a new conversation's opening message failed, for the conversation it was sent to. It was
   // sent before this composer existed, so the composer shows it until the person sends again.
   const [openingFailure, setOpeningFailure] =
@@ -1080,14 +1086,6 @@ export function ConversationSurface(props: {
                   })}
                   onRetry={() => void messageQuery.refetch()}
                 />
-                <Show when={groupAddressWarning()}>
-                  <Alert variant="destructive">
-                    <AlertDescription>
-                      The message was posted, but addressing was not confirmed. Check its status
-                      before retrying.
-                    </AlertDescription>
-                  </Alert>
-                </Show>
                 <Show
                   when={
                     isWorkspaceLeadConversation(channel(), directAgent()) &&

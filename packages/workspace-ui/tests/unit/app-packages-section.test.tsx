@@ -3,6 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { AppPackagesSection } = await import('../../src/app-packages-section')
 const { appPackageFailureCopy, appPermissionCopy, formatAppSize } =
@@ -15,6 +16,7 @@ let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -146,7 +148,7 @@ test('Install shows what the app asks for, installs with those grants, then load
   expect(calls).toContainEqual(['install', 'adea', 'dev.example.notes', NOTES.permissions])
   expect(calls).toContainEqual(['load'])
   expect(installed).toEqual(['dev.example.notes'])
-  expect(text()).toContain('Notes was installed.')
+  expect(recordedTitles()).toContain('Notes was installed.')
   expect(text()).toContain('Installed 1.0.0')
 })
 
@@ -170,10 +172,10 @@ test('Uninstall keeps data unless the owner deletes it, and unloads the app', as
   expect(calls).toContainEqual(['uninstall', 'dev.example.notes', true])
   expect(calls).toContainEqual(['unload', 'dev.example.notes'])
   expect(removed).toEqual(['dev.example.notes'])
-  expect(text()).toContain('Its data was kept.')
+  expect(recordedTitles().join(' ')).toContain('Its data was kept.')
 })
 
-test('a refusal shows plain copy and changes nothing', async () => {
+test('a refusal toasts plain copy and changes nothing', async () => {
   const { service } = fakeService(READY, {
     install: async () => {
       throw new Error('archive_mismatch')
@@ -185,7 +187,7 @@ test('a refusal shows plain copy and changes nothing', async () => {
   await settle()
   button('Install')!.click()
   await settle()
-  expect(text()).toContain("The download didn't match the app list.")
+  expect(recordedTitles().join(' ')).toContain("The download didn't match the app list.")
 })
 
 test('sources that are not ready, revocations and search are shown', async () => {
@@ -354,7 +356,7 @@ test('a pasted package link is staged, warned about and installed with its grant
   await settle()
   expect(calls).toContainEqual(['installStaged', 'tok-1', ['clipboard-write']])
   expect(installed).toEqual(['dev.me.scratch'])
-  expect(text()).toContain('Scratch was installed.')
+  expect(recordedTitles()).toContain('Scratch was installed.')
 })
 
 test('a picked folder is staged, and Cancel drops what was staged', async () => {
@@ -387,7 +389,7 @@ test('a catalog link is added as a source', async () => {
   await settle()
   button('Add')!.click()
   await settle()
-  expect(text()).toContain('The catalog was added.')
+  expect(recordedTitles()).toContain('The catalog was added.')
 })
 
 test('an installed app that is loaded leaves the lists; the grid uninstalls it through controls', async () => {

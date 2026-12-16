@@ -7,6 +7,7 @@
 import { matchShortcut } from '../../shortcuts'
 import type { GitHubChangedFile, GitHubTimelineItem } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Badge, DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -470,6 +471,10 @@ export function FilesChanged(props: {
     return chosen === 'request_changes' && !props.canRequestChanges ? 'comment' : chosen
   }
   const draftStale = () => draft().comments.length > 0 && draft().headSha !== props.pr.headSha
+  createNoticeToast(
+    () => (reviewOpen() && draftStale() ? 'Branch moved. Check comment lines.' : undefined),
+    { key: 'scm-review-stale', tone: 'warning' }
+  )
 
   const submit = async () => {
     const current = draft()
@@ -546,11 +551,6 @@ export function FilesChanged(props: {
                   Finish your review
                 </Heading>
                 <p class="dev-scm-caption">{copy().status}</p>
-                <Show when={draftStale()}>
-                  <p class="dev-scm-caption" role="alert">
-                    Branch moved. Check comment lines.
-                  </p>
-                </Show>
                 <Textarea
                   rows={3}
                   aria-label="Review summary"

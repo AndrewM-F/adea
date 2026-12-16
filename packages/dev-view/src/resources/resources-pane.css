@@ -744,10 +744,6 @@
   background-color: var(--card);
 }
 
-.dev-resources__failure {
-  display: block;
-}
-
 .dev-resources__setting-line,
 .dev-resources__footer {
   display: flex;

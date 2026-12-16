@@ -6,6 +6,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
 const { MessageComposer } = await import('../../src/message-composer')
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { conversationConnection, ConversationConnectionNotice } =
   await import('../../src/conversation-connection')
 type ComposerSubmission = import('../../src/message-composer').ComposerSubmission
@@ -26,7 +27,7 @@ afterAll(async () => {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const field = () => document.querySelector<HTMLTextAreaElement>('textarea')
-const notice = () => document.querySelector<HTMLElement>('[data-conversation-connection]')
+const reconnectToasts = () => recordedTitles().filter((title) => title === 'Reconnecting')
 const send = (root: HTMLElement) =>
   root
     .querySelector('form')!
@@ -79,15 +80,14 @@ function mount(options: Readonly<{ retained?: ComposerSubmission; failure?: stri
 }
 
 async function dropAndRestore(view: ReturnType<typeof mount>) {
+  const before = reconnectToasts().length
   view.setStream('reconnecting')
   await wait(30)
-  expect(notice()?.querySelector('[data-slot="spinner"]')?.getAttribute('aria-label')).toBe(
-    'Reconnecting'
-  )
-  expect(notice()?.textContent).not.toContain('…')
+  // The drop is told in a toast; the composer keeps its place and its draft.
+  expect(reconnectToasts()).toHaveLength(before + 1)
   view.setStream('live')
   await wait(30)
-  expect(notice()).toBeNull()
+  expect(reconnectToasts()).toHaveLength(before + 1)
 }
 
 test('an unsent draft stays in the composer across a reconnect and is never sent by it', async () => {
@@ -108,11 +108,15 @@ test('an unsent draft stays in the composer across a reconnect and is never sent
 })
 
 test('a message refused while offline waits through the reconnect and is retried only on send, with its key', async () => {
-  const view = mount({
-    retained: unsent,
-    failure: 'Not sent. Connect one of your machines to send messages. Your draft is kept.',
-  })
+  const refusal = 'Not sent. Connect one of your machines to send messages. Your draft is kept.'
+  clearRecordedToasts()
+  const view = mount({ retained: unsent, failure: refusal })
   await wait(0)
+  // The refusal is a toast, not a row above the composer.
+  expect(recordedTitles()).toEqual([refusal])
+  expect(document.querySelector('[data-slot="composer-notices"]')?.textContent ?? '').not.toContain(
+    refusal
+  )
 
   view.setStream('reconnecting')
   await wait(30)

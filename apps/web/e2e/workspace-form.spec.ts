@@ -89,7 +89,13 @@ test('workspace form keeps native validation, submitted data, retry and async cl
   await expect(page.getByLabel('Requests')).toHaveText('[]')
   await dialog.getByLabel('Workspace name', { exact: true }).fill('New workspace')
   await dialog.getByRole('button', { name: 'Create workspace', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toHaveText('Workspace could not be created. Try again.')
+  // The failure is a toast, so the dialog keeps its layout.
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Workspace could not be created. Try again.', { exact: true })
+  ).toBeVisible()
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
   await expect(page.getByLabel('Requests')).toHaveText('["New workspace"]')
   await expect(dialog.getByLabel('Workspace name', { exact: true })).toHaveValue('New workspace')
   // Change the scripted service result without interacting with inert background UI.

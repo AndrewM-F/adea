@@ -17,6 +17,7 @@ import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { HostKindIcon, HostRow } from '@adea-ai/workspace-nav/host-mark'
 import { AppWindow, Bot } from '@lucide/solid'
 import { For, Show, createSignal, onCleanup } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import { createCurrentSignal } from '../current-signal'
 import { createShownResource, sameKey } from '../shown-resource'
@@ -144,6 +145,7 @@ export function ControlLinksPane(props: {
   onRevoke: (id: string) => void
 }) {
   const live = () => props.grants.filter((grant) => grant.revokedAt === undefined)
+  createNoticeToast(() => props.error, { key: 'control-links-error' })
   return (
     <>
       <SettingsSection
@@ -193,9 +195,6 @@ export function ControlLinksPane(props: {
               )}
             </For>
           </ul>
-        </Show>
-        <Show when={props.error}>
-          {(message) => <EmptyDescription role="alert">{message()}</EmptyDescription>}
         </Show>
       </SettingsSection>
       <Show when={props.links.length > 0}>
@@ -342,6 +341,7 @@ export function SshMachineGrantsPane(props: {
   error?: string | undefined
   onSetAccess: (controller: MachineControlGrant, access: SshMachineAccess) => void
 }) {
+  createNoticeToast(() => props.error, { key: `ssh-machine-grants-error-${props.machine}` })
   return (
     <SettingsSection title="Who can use it" help={SSH_GRANTS_HELP} aria-label="Who can use it">
       <Show
@@ -382,9 +382,6 @@ export function SshMachineGrantsPane(props: {
             )}
           </For>
         </ul>
-      </Show>
-      <Show when={props.error}>
-        {(message) => <EmptyDescription role="alert">{message()}</EmptyDescription>}
       </Show>
     </SettingsSection>
   )

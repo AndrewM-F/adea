@@ -1,20 +1,23 @@
-// Settings › Machines › Harnesses: an update's outcome is shown above the Harnesses title and its
-// table, where it is seen, not under the list.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+// Settings › Machines › Harnesses: an update's outcome is a toast, so the Harnesses title and its
+// table keep their place.
+import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { WorkspaceConnectionsSnapshot } from '../../src/platform'
 
 GlobalRegistrator.register()
 
+const { recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { ConnectionsPane } = await import('../../src/connections-pane')
 
 let dispose: (() => void) | undefined
+beforeEach(() => clearRecordedToasts())
 afterEach(() => {
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -60,22 +63,13 @@ const mount = (updateHarness: () => Promise<never>) => {
   return container
 }
 
-const precedes = (first: Element, second: Element) =>
-  (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
-
-test('a failed update is announced above the Harnesses title and table', async () => {
+test('a failed update is a toast, and nothing is added above the Harnesses title and table', async () => {
   const container = mount(() => Promise.reject(new Error('npm exited with 1')))
   await settle()
   container.querySelector<HTMLButtonElement>('[data-harness-update="cursor"]')!.click()
   await settle()
-  const alert = container.querySelector('[role="alert"]')
-  expect(alert?.textContent).toContain('Cursor')
-  const title = [...container.querySelectorAll('*')].find(
-    (element) => element.children.length === 0 && element.textContent === 'Harnesses'
-  )
-  const table = container.querySelector('[data-slot="harness-accounts"]')
-  expect(title).toBeDefined()
-  expect(table).not.toBeNull()
-  expect(precedes(alert!, title!)).toBe(true)
-  expect(precedes(alert!, table!)).toBe(true)
+  const failure = recordedToasts.find((entry) => entry.tone === 'error')
+  expect(failure?.title).toContain('Cursor')
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+  expect(container.querySelector('[data-slot="harness-accounts"]')).not.toBeNull()
 })

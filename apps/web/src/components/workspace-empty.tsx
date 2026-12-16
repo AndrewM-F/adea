@@ -1,4 +1,5 @@
 import { createSignal, Show } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -26,6 +27,7 @@ export function WorkspaceEmpty(props: {
   const [name, setName] = createSignal('')
   const [pending, setPending] = createSignal(false)
   const [error, setError] = createSignal('')
+  createNoticeToast(error, { key: 'workspace-create-error' })
   const create = async () => {
     if (!name().trim() || name().trim().length > 80 || pending()) return
     setPending(true)
@@ -70,11 +72,6 @@ export function WorkspaceEmpty(props: {
               maxlength={80}
               onInput={(event) => setName(event.currentTarget.value)}
             />
-            <Show when={error()}>
-              <p role="alert" class="text-sm text-destructive">
-                {error()}
-              </p>
-            </Show>
             <Button type="submit" disabled={pending() || !name().trim()}>
               <Show when={pending()}>
                 <Spinner size="inline" label={false} />

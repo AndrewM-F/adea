@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { ComponentProps } from '@solidjs/web'
 
@@ -6,6 +6,7 @@ GlobalRegistrator.register()
 afterAll(() => GlobalRegistrator.unregister())
 
 const { render } = await import('@solidjs/web')
+const { toast } = await import('@adea-ai/ui/components/ui/toast')
 const { workspaceStore } = await import('@adea-ai/state')
 const { ChecksView } =
   await import('../../../packages/dev-view/src/source-control-app/components/checks')
@@ -187,6 +188,14 @@ test('sidebar copy path announces success, failure, and fallback', async () => {
 })
 
 test('check log copy reports success, failure, and the WebView fallback', async () => {
+  // The outcome is a toast; the spy records its titles instead of mounting a toaster.
+  const toastTitles: string[] = []
+  const showToast = spyOn(toast, 'show').mockImplementation((options) => {
+    toastTitles.push(options.title)
+    return toastTitles.length
+  })
+  const dismissToast = spyOn(toast, 'dismiss').mockImplementation(() => undefined)
+  const lastToast = () => toastTitles.at(-1)
   const calls: string[] = []
   let fail = false
   Object.defineProperty(navigator, 'clipboard', {
@@ -226,11 +235,11 @@ test('check log copy reports success, failure, and the WebView fallback', async 
     full.click()
     await waitFor(() => !button.disabled)
     button.click()
-    await waitFor(() => root.textContent?.includes('Log copied.') === true)
+    await waitFor(() => lastToast() === 'Log copied.')
     expect(calls).toEqual(['build completed'])
     fail = true
     button.click()
-    await waitFor(() => root.textContent?.includes('Log could not be copied.') === true)
+    await waitFor(() => lastToast() === 'Log could not be copied.')
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
     Object.defineProperty(document, 'execCommand', {
       configurable: true,
@@ -239,8 +248,9 @@ test('check log copy reports success, failure, and the WebView fallback', async 
         return true
       },
     })
+    toastTitles.length = 0
     button.click()
-    await waitFor(() => root.textContent?.includes('Log copied.') === true)
+    await waitFor(() => lastToast() === 'Log copied.')
     expect(calls).toEqual(['build completed', 'build completed'])
     let finishCopy!: () => void
     Object.defineProperty(navigator, 'clipboard', {
@@ -258,10 +268,13 @@ test('check log copy reports success, failure, and the WebView fallback', async 
     )!
     failures.click()
     await waitFor(() => button.disabled)
+    toastTitles.length = 0
     finishCopy()
     await tick()
-    expect(root.textContent).not.toContain('Log copied.')
+    expect(toastTitles).not.toContain('Log copied.')
   } finally {
+    showToast.mockRestore()
+    dismissToast.mockRestore()
     dispose()
     root.remove()
     Reflect.deleteProperty(navigator, 'clipboard')

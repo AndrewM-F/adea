@@ -4,8 +4,8 @@ import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createSignal, onSettled, Show } from 'solid-js'
+import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
+import { createNoticeToast, dismissNotice } from '@adea-ai/app-ui/lib/notify'
 import { piRelayApproversLine, type PiRelayApprover } from '@adea-ai/types/pi-device-relay'
 import { machineRelaySession, relayApprovalCopy, type MachineRelaySession } from './machine-relay'
 
@@ -36,6 +36,9 @@ export function RelaySessionPanel(props: {
   const [fingerprint, setFingerprint] = createSignal<string>()
   const [asked, setAsked] = createSignal(false)
   const [notice, setNotice] = createSignal<string | null>(null)
+  // The relay's trouble stays true until it is fixed, so its toast stays until then too.
+  createNoticeToast(notice, { key: 'relay-session-error', persistent: true })
+  onCleanup(() => dismissNotice('relay-session-error'))
   const [busy, setBusy] = createSignal(false)
   const [unreachable, setUnreachable] = createSignal(false)
   const [approvers, setApprovers] = createSignal<readonly PiRelayApprover[]>([])
@@ -126,9 +129,6 @@ export function RelaySessionPanel(props: {
             )}
           </Show>
         </SettingsRow>
-        <Show when={notice()}>
-          {(text) => <EmptyDescription role="alert">{text()}</EmptyDescription>}
-        </Show>
         <Show when={fingerprint()}>
           {(code) => (
             <SettingsRow

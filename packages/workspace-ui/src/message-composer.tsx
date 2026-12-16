@@ -30,6 +30,7 @@ import { createVoiceModeFence } from './voice-mode-fence'
 import { createVoiceDictation } from './voice-dictation'
 import { createComposerSubmissionIdentity } from './composer-submission-identity'
 import { parseAgentMentions } from './workspace-text-match'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 export type ComposerSubmission = Readonly<{
   artifactIds: readonly string[]
@@ -107,6 +108,11 @@ export function MessageComposer(props: {
   const [attachmentsOpen, setAttachmentsOpen] = createSignal(false)
   const [sending, setSending] = createSignal(false)
   const [submissionError, setSubmissionError] = createSignal<string>()
+  // Why the last send failed, as a toast keyed to this conversation: a row above the field would
+  // push the composer up. It shows until the person sends again.
+  createNoticeToast(() => (sending() ? undefined : (submissionError() ?? props.retainedFailure)), {
+    key: `composer-not-sent:${untrack(() => props.channelId)}`,
+  })
   let textarea: HTMLTextAreaElement | undefined
   let composerRegion: HTMLElement | undefined
   let disposed = false
@@ -349,6 +355,19 @@ export function MessageComposer(props: {
   })
   const conversing = () => (conversation()?.state() ?? 'off') !== 'off'
 
+  // A dictation failure is a toast; the composer's status line keeps only "Listening…".
+  createNoticeToast(() => dictation().error(), {
+    key: `composer-dictation-error:${untrack(() => props.channelId)}`,
+  })
+  // An older page of artifacts that would not load, beside the picker's own Load older button.
+  createNoticeToast(
+    () =>
+      props.artifactPager?.hasOlder && props.artifactPager.failed
+        ? 'Couldn’t load older artifacts. Try again.'
+        : undefined,
+    { key: 'composer-older-artifacts-error' }
+  )
+
   const dictationStatus = (
     <Show
       when={
@@ -356,14 +375,9 @@ export function MessageComposer(props: {
       }
       keyed
       fallback={
-        <>
-          <Show when={dictation().error()}>
-            {(message) => <p class="text-destructive px-2 text-xs">{message()}</p>}
-          </Show>
-          <Show when={!dictation().error() && !sending() && dictation().state() === 'listening'}>
-            <p class="text-muted-foreground px-2 text-xs">Listening…</p>
-          </Show>
-        </>
+        <Show when={!dictation().error() && !sending() && dictation().state() === 'listening'}>
+          <p class="text-muted-foreground px-2 text-xs">Listening…</p>
+        </Show>
       }
     >
       {(current) => <VoiceConversationStatus conversation={current} />}
@@ -402,11 +416,6 @@ export function MessageComposer(props: {
       disabled={props.disabled || sending()}
       replyTo={props.replyTo}
       status={dictationStatus}
-      notices={
-        <Show when={sending() ? undefined : (submissionError() ?? props.retainedFailure)}>
-          {(message) => <p role="status">{message()}</p>}
-        </Show>
-      }
       attachments={
         attachmentIds().length ? (
           <AttachmentList aria-label="Selected attachments">
@@ -507,11 +516,6 @@ export function MessageComposer(props: {
                 <Show when={props.artifactPager?.hasOlder ? props.artifactPager : undefined}>
                   {(pager) => (
                     <div class="shrink-0">
-                      <Show when={pager().failed}>
-                        <p role="status" class="text-muted-foreground px-2 py-1 text-2xs">
-                          Couldn’t load older artifacts. Try again.
-                        </p>
-                      </Show>
                       <ComposerMenuItem
                         type="button"
                         aria-busy={pager().loading}

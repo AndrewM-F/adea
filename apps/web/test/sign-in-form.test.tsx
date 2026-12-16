@@ -2,11 +2,12 @@
 // loads the auth client on demand. These cases pin the behaviours the acceptance
 // flow depends on: submitted values reach the provider, verification-pending
 // responses replace the form with an accessible check-email state, and actual
-// auth failures remain visible without hiding the form. The client is injected
+// auth failures are toasted without hiding the form. The client is injected
 // through the `loadAuthClient` prop, so no module mock is registered and other
-// test files in the same process are unaffected.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+// test files in the same process are unaffected; toasts are recorded with a spy.
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 import { normalizeEmail as normalizeEmailWithProductionRules } from '@adea-ai/auth/client'
 import { createSignal } from 'solid-js'
 
@@ -67,6 +68,18 @@ const loadFake: Loader = () => Promise.resolve(fakeClient as never)
 const loadRejected: Loader = () => Promise.reject(new Error('chunk load failed'))
 
 const disposers: Array<() => void> = []
+type RecordedToast = { id: number; tone: string; title: string }
+const toasts: RecordedToast[] = []
+let nextToastId = 0
+const showToast = spyOn(toast, 'show').mockImplementation((options) => {
+  const id = ++nextToastId
+  toasts.push({ id, tone: options.tone ?? 'default', title: options.title })
+  return id
+})
+const dismissToast = spyOn(toast, 'dismiss').mockImplementation((id) => {
+  const index = toasts.findIndex((entry) => entry.id === id)
+  if (index >= 0) toasts.splice(index, 1)
+})
 
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
@@ -77,9 +90,12 @@ afterEach(() => {
   normalizeFails = false
   signInBehavior = async () => undefined
   resendBehavior = async () => undefined
+  toasts.length = 0
 })
 
 afterAll(async () => {
+  showToast.mockRestore()
+  dismissToast.mockRestore()
   await GlobalRegistrator.unregister()
 })
 
@@ -110,8 +126,9 @@ function statusText(container: HTMLElement) {
   return container.querySelector('[role="status"]')?.textContent?.trim() ?? ''
 }
 
-function resendStatusText(container: HTMLElement) {
-  return container.querySelectorAll('[role="status"]')[1]?.textContent?.trim() ?? ''
+/** The newest toast still showing: failures and resend outcomes are toasts, not form lines. */
+function toastText() {
+  return toasts.at(-1)?.title ?? ''
 }
 
 function actionButton(container: HTMLElement, label: string) {
@@ -215,10 +232,10 @@ describe('sign-in form submit', () => {
     expect(attempts).toEqual([])
     expect(submitButton(container).disabled).toBe(false)
     expect(field(container, 'email').disabled).toBe(false)
-    expect(statusText(container).length).toBeGreaterThan(0)
+    expect(toastText().length).toBeGreaterThan(0)
   })
 
-  test('a provider rejection is announced in the form status region', async () => {
+  test('a provider rejection is announced in a toast', async () => {
     const container = mount()
     typeInto(field(container, 'email'), 'person@example.test')
     typeInto(field(container, 'password'), 'wrong-password-1234')
@@ -227,7 +244,7 @@ describe('sign-in form submit', () => {
     submitButton(container).click()
     await settle()
 
-    expect(statusText(container)).toContain('Email or password is wrong')
+    expect(toastText()).toContain('Email or password is wrong')
     expect(submitButton(container).disabled).toBe(false)
   })
 
@@ -324,7 +341,7 @@ describe('sign-in form submit', () => {
 
     expect(container.querySelector('form')).not.toBeNull()
     expect(container.querySelector('h2')).toBeNull()
-    expect(statusText(container)).toContain('Couldn’t create the account')
+    expect(toastText()).toContain('Couldn’t create the account')
     expect(submitButton(container).disabled).toBe(false)
   })
 
@@ -341,8 +358,8 @@ describe('sign-in form submit', () => {
 
     expect(resendAttempts).toEqual([{ email: 'Person@Example.test', callbackURL: '/' }])
     expect(Object.keys(resendAttempts[0]).toSorted()).toEqual(['callbackURL', 'email'])
-    expect(resendStatusText(container)).toBe('Check your inbox for a verification link.')
-    expect(resendStatusText(container)).not.toMatch(/sent|not found|does not exist/i)
+    expect(toastText()).toBe('Check your inbox for a verification link.')
+    expect(toastText()).not.toMatch(/sent|not found|does not exist/i)
   })
 
   test('resend provider failures use the same anti-enumeration response', async () => {
@@ -359,8 +376,8 @@ describe('sign-in form submit', () => {
     actionButton(container, 'Send again').click()
     await settle()
 
-    expect(resendStatusText(container)).toBe('Check your inbox for a verification link.')
-    expect(resendStatusText(container)).not.toContain('private provider detail')
+    expect(toastText()).toBe('Check your inbox for a verification link.')
+    expect(toastText()).not.toContain('private provider detail')
   })
 
   test('resend says so when the email could not be sent, so the person retries (#247)', async () => {
@@ -377,9 +394,7 @@ describe('sign-in form submit', () => {
     actionButton(container, 'Send again').click()
     await settle()
 
-    expect(resendStatusText(container)).toBe(
-      "We couldn't send the email right now. Try again in a few minutes."
-    )
+    expect(toastText()).toBe("We couldn't send the email right now. Try again in a few minutes.")
   })
 
   test('resend explains provider rate limits without exposing account state', async () => {
@@ -396,7 +411,7 @@ describe('sign-in form submit', () => {
     actionButton(container, 'Send again').click()
     await settle()
 
-    expect(resendStatusText(container)).toBe('Too many attempts. Wait a moment, then try again.')
+    expect(toastText()).toBe('Too many attempts. Wait a moment, then try again.')
   })
 
   test('a resend is single-flight and its completion cannot overwrite the edit-email flow', async () => {
@@ -431,7 +446,7 @@ describe('sign-in form submit', () => {
     expect(field(container, 'email').value).toBe('Person@Example.test')
     expect(field(container, 'password').value).toBe('')
     expect(document.activeElement).toBe(field(container, 'email'))
-    expect(resendStatusText(container)).toBe('')
+    expect(toastText()).toBe('')
   })
 
   test('changing auth mode invalidates an older credential completion', async () => {
@@ -536,7 +551,7 @@ describe('sign-in form submit', () => {
 
     expect(resendAttempts).toEqual([{ email: 'person@example.test', callbackURL: '/' }])
     expect(container.querySelector('h2')?.textContent).toBe('Check your email')
-    expect(resendStatusText(container)).toBe('')
+    expect(toastText()).toBe('')
     expect(actionButton(container, 'Send again').disabled).toBe(false)
   })
 
@@ -551,7 +566,7 @@ describe('sign-in form submit', () => {
     await settle()
 
     expect(attempts).toEqual([])
-    expect(statusText(container)).toBe('Couldn’t load sign-in. Check your connection.')
+    expect(toastText()).toBe('Couldn’t load sign-in. Check your connection.')
     expect(submitButton(container).disabled).toBe(false)
     expect(field(container, 'email').disabled).toBe(false)
   })

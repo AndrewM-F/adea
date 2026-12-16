@@ -34,6 +34,8 @@ async function openHarness(page: Page, attributes: Record<string, string> = {}):
 }
 
 const root = (page: Page) => page.locator('#harness-root')
+/** Outcomes are toasts, so the settings rows keep their layout. */
+const toasts = (page: Page) => page.getByRole('region', { name: /^Notifications/ })
 const exportButton = (page: Page) => page.getByRole('button', { name: 'Export…', exact: true })
 const downloadButton = (page: Page) =>
   page.getByRole('button', { name: 'Download export', exact: true })
@@ -79,7 +81,7 @@ test('export says what the file holds and downloads it for the open workspace', 
     downloadButton(page).click(),
   ])
   expect(download.suggestedFilename()).toBe('workspace-workspace-settings-e2e.portable.json')
-  await expect(page.getByRole('status').filter({ hasText: 'Downloaded workspace-' })).toBeVisible()
+  await expect(toasts(page).getByText('Downloaded workspace-', { exact: false })).toBeVisible()
   await expect(root(page)).toHaveAttribute('data-export-calls', '1')
   await expect(root(page)).toHaveAttribute('data-export-target', 'workspace-settings-e2e')
   await expect(page.getByRole('button', { name: 'Export again', exact: true })).toBeVisible()
@@ -99,7 +101,7 @@ test('an export over the limit explains itself and can be tried again', async ({
   await exportButton(page).click()
   await downloadButton(page).click()
   await expect(
-    page.getByText('Over the 10,000 record / 8 MB limit', { exact: false })
+    toasts(page).getByText('Over the 10,000 record / 8 MB limit', { exact: false })
   ).toBeVisible()
   await expect(exportButton(page)).toBeEnabled()
 })
@@ -108,7 +110,7 @@ test('an unavailable workspace cannot be exported again', async ({ page }) => {
   await openHarness(page, { 'data-export-mode': 'unavailable' })
   await exportButton(page).click()
   await downloadButton(page).click()
-  await expect(page.getByText('Workspace unavailable.', { exact: false })).toBeVisible()
+  await expect(toasts(page).getByText('Workspace unavailable.', { exact: false })).toBeVisible()
   await expect(exportButton(page)).toBeDisabled()
 })
 
@@ -147,7 +149,7 @@ test('a file that is not an Adea export is refused without calling the server', 
 }) => {
   await openHarness(page)
   await chooseFile(page, 'not json', 'notes.json')
-  await expect(page.getByText('Not an ADEA export', { exact: false })).toBeVisible()
+  await expect(toasts(page).getByText('Not an ADEA export', { exact: false })).toBeVisible()
   await expect(chooseButton(page)).toBeVisible()
   await expect(root(page)).not.toHaveAttribute('data-import-calls', /.*/)
 })
@@ -156,7 +158,7 @@ test('a server refusal keeps the file chosen, names the reason, and retries', as
   await openHarness(page, { 'data-import-refusal': 'target_exists' })
   await chooseFile(page, exportFile())
   await restoreButton(page).click()
-  await expect(page.getByText('already exists here', { exact: false })).toBeVisible()
+  await expect(toasts(page).getByText('already exists here', { exact: false })).toBeVisible()
   await expect(page.getByText('workspace-8f3c.portable.json')).toBeVisible()
   await restoreButton(page).click()
   await expect(page.getByText('is restored and you own it.', { exact: false })).toBeVisible()
@@ -232,7 +234,7 @@ test('a file the browser cannot read is reported and can be replaced', async ({ 
   await openHarness(page)
   await stageReads(page)
   await chooseFile(page, exportFile(), 'broken.json')
-  await expect(page.getByText('Couldn’t read the file.', { exact: false })).toBeVisible()
+  await expect(toasts(page).getByText('Couldn’t read the file.', { exact: false })).toBeVisible()
   await expect(chooseButton(page)).toBeVisible()
   await chooseFile(page, exportFile('Recovered'), 'fine.json')
   await expect(page.getByText('Recovered', { exact: true })).toBeVisible()
@@ -246,7 +248,7 @@ test('Open workspace says so when the restored workspace cannot be opened yet, a
   await restoreButton(page).click()
   const open = page.getByRole('button', { name: 'Open workspace', exact: true })
   await open.click()
-  await expect(page.getByText('couldn’t open yet', { exact: false })).toBeVisible()
+  await expect(toasts(page).getByText('couldn’t open yet', { exact: false })).toBeVisible()
   await expect(root(page)).not.toHaveAttribute('data-opened-workspace', /.*/)
   await expect(open).toBeEnabled()
   await open.click()

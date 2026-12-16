@@ -2,6 +2,7 @@ import { createSignal, onCleanup, Show, type Accessor } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { QueueFollowUps } from '@adea-ai/ui/components/composites/queue'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import {
   canDeliverNext,
@@ -64,6 +65,14 @@ export function followUpsReady(binding: FollowUpsBinding | undefined): boolean {
  */
 export function ChatFollowUps(props: { binding: FollowUpsBinding }): JSX.Element {
   const view = props.binding.view
+  // The host's word on the queue floats as a toast instead of a line growing the composer.
+  createNoticeToast(() => (view().notice?.tone === 'error' ? view().notice?.message : undefined), {
+    key: 'chat-follow-ups-error',
+  })
+  createNoticeToast(
+    () => (view().notice && view().notice?.tone !== 'error' ? view().notice?.message : undefined),
+    { key: 'chat-follow-ups-status', tone: 'info' }
+  )
   return (
     <Show when={view().status === 'ready' ? view().snapshot : undefined}>
       {(snapshot) => {
@@ -100,16 +109,6 @@ export function ChatFollowUps(props: { binding: FollowUpsBinding }): JSX.Element
               {(text) => (
                 <p class="m-0 px-1 text-xs text-muted-foreground" data-chat-follow-up-last="">
                   {text()}
-                </p>
-              )}
-            </Show>
-            <Show when={view().notice}>
-              {(notice) => (
-                <p
-                  class="m-0 px-1 text-xs text-muted-foreground"
-                  role={notice().tone === 'error' ? 'alert' : 'status'}
-                >
-                  {notice().message}
                 </p>
               )}
             </Show>

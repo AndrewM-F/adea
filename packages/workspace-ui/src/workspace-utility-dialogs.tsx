@@ -27,6 +27,7 @@ import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { keyedRows } from './keyed-rows'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { staticIcon } from './static-icon'
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -166,6 +167,20 @@ export function WorkspaceSearchDialog(props: {
     () => props.workspaceId,
     debouncedQuery,
     () => !props.scopeChannelId
+  )
+  // Why the search cannot answer is a toast: the results list keeps its place.
+  const searching = () => props.open && debouncedQuery().length >= 2
+  createNoticeToast(
+    () =>
+      searching() && !props.online ? 'Offline. Search resumes when you reconnect.' : undefined,
+    { key: 'workspace-search-offline', tone: 'warning' }
+  )
+  createNoticeToast(
+    () =>
+      props.open && remote.isError && !(searching() && !props.online)
+        ? 'Search is temporarily unavailable. Your query was not lost.'
+        : undefined,
+    { key: 'workspace-search-unavailable' }
   )
   const queryClient = useQueryClient()
   // Message bodies are searched here, over the history this client has opened.
@@ -474,18 +489,6 @@ export function WorkspaceSearchDialog(props: {
       </Show>
       <Show when={debouncedQuery().length >= 2}>
         <CommandStatus role="status">Searches messages you've opened on this device.</CommandStatus>
-      </Show>
-      <Show
-        when={!props.online && debouncedQuery().length >= 2}
-        fallback={
-          <Show when={remote.isError}>
-            <CommandStatus role="alert">
-              Search is temporarily unavailable. Your query was not lost.
-            </CommandStatus>
-          </Show>
-        }
-      >
-        <CommandStatus role="status">Offline. Search resumes when you reconnect.</CommandStatus>
       </Show>
       {/* Nothing typed is not a miss: an empty scoped search has no results yet. */}
       <Show when={query().trim() && !remote.isFetching && !localSearching() && !results().length}>

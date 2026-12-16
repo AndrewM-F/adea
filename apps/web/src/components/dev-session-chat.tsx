@@ -43,6 +43,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Empty, EmptyContent, EmptyDescription, EmptyMedia } from '@adea-ai/ui/components/ui/empty'
 import '@adea-ai/app-ui/dev-view.css'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import {
   createDesktopChatLifecycleFence,
@@ -126,6 +127,7 @@ export function DevSessionChat(
   const [remoteOpening, setRemoteOpening] = createSignal(false)
   const [openableChildIds, setOpenableChildIds] = createSignal<readonly string[]>([])
   const [remoteError, setRemoteError] = createSignal('')
+  createNoticeToast(remoteError, { key: 'dev-session-remote-child-error' })
   let remoteRequest = 0
 
   // Resolve & launch (#558): the machine's harnesses, the workspace agent and the stored model are
@@ -739,9 +741,6 @@ export function DevSessionChat(
                   </section>
                 }
               >
-                <Show when={remoteError()}>
-                  <p role="alert">{remoteError()}</p>
-                </Show>
                 <ChatView
                   conversation={active()}
                   // A pane's own agent (launched alongside the session's run): only its run.

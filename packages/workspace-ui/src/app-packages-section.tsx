@@ -1,5 +1,5 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -147,6 +147,11 @@ export function AppPackagesSection(props: {
   const [removing, setRemoving] = createSignal<AppPackage>()
   const [failure, setFailure] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
+  createNoticeToast(() => unreadable() && "Couldn't read your app sources.", {
+    key: 'app-packages-unreadable',
+  })
+  createNoticeToast(failure, { key: 'app-packages-failure' })
+  createNoticeToast(notice, { key: 'app-packages-notice', tone: 'success' })
   let poll: ReturnType<typeof setInterval> | undefined
   const stopPolling = () => {
     if (poll !== undefined) clearInterval(poll)
@@ -453,9 +458,6 @@ export function AppPackagesSection(props: {
     <div class="flex flex-col gap-8" data-app-packages="">
       <Show
         when={
-          unreadable() ||
-          failure() ||
-          notice() ||
           (state()?.revoked.length ?? 0) > 0 ||
           unavailableSources().length > 0 ||
           (listed() && state() && apps().length === 0 && query()) ||
@@ -463,25 +465,6 @@ export function AppPackagesSection(props: {
         }
       >
         <div class="flex flex-col gap-1" data-app-packages-messages="">
-          <Show when={unreadable()}>
-            <Text variant="caption" role="alert">
-              Couldn't read your app sources.
-            </Text>
-          </Show>
-          <Show when={failure()}>
-            {(message) => (
-              <Text variant="caption" role="alert">
-                {message()}
-              </Text>
-            )}
-          </Show>
-          <Show when={notice()}>
-            {(message) => (
-              <Text variant="caption" role="status">
-                {message()}
-              </Text>
-            )}
-          </Show>
           <For each={state()?.revoked ?? []}>
             {(entry) => (
               <Text variant="caption" role="status">
@@ -585,14 +568,14 @@ export function AppPackagesSection(props: {
                 </Show>
               </div>
               <Show when={!app.verified}>
-                <Alert variant="warning" role="alert" data-unverified-warning="">
-                  <AlertTitle>Unverified app</AlertTitle>
-                  <AlertDescription>
+                <div class="flex flex-col gap-1" data-unverified-warning="">
+                  <Text variant="label">Unverified app</Text>
+                  <Text variant="caption">
                     It runs inside Adea with your access: it can read your files, run commands and
                     use the network. What it lists below is what it says it needs, not a limit.
                     Install it only if you trust where it came from.
-                  </AlertDescription>
-                </Alert>
+                  </Text>
+                </div>
               </Show>
               <Show
                 when={app.permissions.length > 0}

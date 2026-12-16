@@ -4,7 +4,6 @@
 // secret ever enters this view. Without the service (web-only) the pane
 // renders the typed unavailable state instead of dead controls.
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
@@ -32,6 +31,7 @@ import {
 } from './connections-model'
 import type { WorkspaceConnectionsService, WorkspaceConnectionsSnapshot } from './platform'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 type PaneState =
   | Readonly<{ kind: 'loading' }>
@@ -176,6 +176,18 @@ export function ConnectionsPane(props: {
       const error = installer.view(entry.id)?.error
       return error ? [error] : []
     })
+  // An update's outcome and an install failure are toasts, so the sections keep their place.
+  createNoticeToast(() => notice()?.tone === 'alert' && notice()?.text, {
+    key: 'connections-pane-error',
+  })
+  createNoticeToast(() => notice()?.tone === 'status' && notice()?.text, {
+    key: 'connections-pane-status',
+    tone: 'success',
+  })
+  createNoticeToast(
+    () => showHarnesses() && props.service?.installHarness && installErrors().join(' '),
+    { key: 'connections-pane-install-error' }
+  )
   return (
     <Show
       when={
@@ -212,26 +224,6 @@ export function ConnectionsPane(props: {
     >
       {(ready) => (
         <>
-          {/* Above the sections, where an update's outcome or an install failure is seen. */}
-          <Show when={notice()}>
-            {(current) => (
-              <Alert
-                variant={current().tone === 'alert' ? 'destructive' : 'default'}
-                role={current().tone === 'alert' ? 'alert' : 'status'}
-              >
-                <AlertDescription>{current().text}</AlertDescription>
-              </Alert>
-            )}
-          </Show>
-          <Show when={showHarnesses() && props.service?.installHarness}>
-            <For each={installErrors()}>
-              {(error) => (
-                <Alert variant="destructive" role="alert" data-slot="harness-install-error">
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              )}
-            </For>
-          </Show>
           <Show when={showGit()}>
             <SettingsSection title="Git hosting" help="Used for clone, push and pull requests.">
               <For each={gitHostingRows(ready().snapshot)}>

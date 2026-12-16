@@ -8,6 +8,7 @@
  */
 import type { ComputerUseCapabilityReport, ComputerUseLane } from '@adea-ai/types/dev-runtime'
 import { For, Show, createSignal } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import { createShownResource } from '../shown-resource'
 import type { DevRuntimeService } from '../platform'
@@ -114,6 +115,10 @@ export function ComputerUsePane(props: { runtime: DevRuntimeService; runtimeSess
       )
   }
 
+  createNoticeToast(() => (props.runtime.state().status === 'ready' ? error() : undefined), {
+    key: 'computer-use-error',
+  })
+
   return (
     <section class="dev-browser" aria-label="Computer use">
       <div class="dev-browser__identity" role="status">
@@ -128,14 +133,6 @@ export function ComputerUsePane(props: { runtime: DevRuntimeService; runtimeSess
         fallback={<p class="dev-empty-state">Computer-use lanes are unavailable.</p>}
       >
         <div class="dev-devices__list">
-          <Show when={error()}>
-            {(shown) => (
-              <p class="dev-terminal-muted" role="alert">
-                {shown()}
-              </p>
-            )}
-          </Show>
-
           <Text variant="overline" class="mt-1.5 mx-2 block">
             Capabilities on this host
           </Text>

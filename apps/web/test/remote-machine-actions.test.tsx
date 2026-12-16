@@ -1,5 +1,6 @@
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 
 GlobalRegistrator.register()
 
@@ -24,15 +25,25 @@ const machine = (overrides: Partial<Machine> = {}): Machine => ({
 
 let dispose: (() => void) | undefined
 const restores: (() => void)[] = []
+// Failures are toasts; the spy records their titles instead of mounting a toaster.
+const toastTitles: string[] = []
+const showToast = spyOn(toast, 'show').mockImplementation((options) => {
+  toastTitles.push(options.title)
+  return toastTitles.length
+})
+const dismissToast = spyOn(toast, 'dismiss').mockImplementation(() => undefined)
 
 afterEach(() => {
   dispose?.()
   dispose = undefined
   for (const restore of restores.splice(0)) restore()
   document.body.innerHTML = ''
+  toastTitles.length = 0
 })
 
 afterAll(async () => {
+  showToast.mockRestore()
+  dismissToast.mockRestore()
   await GlobalRegistrator.unregister()
 })
 
@@ -104,8 +115,8 @@ test('revokes only after the confirmation, and says why a refusal failed', async
   expect(calls).toEqual([])
 
   button('Revoke')!.click()
-  const alert = await waitFor(() => document.querySelector('[role="alert"]'), 'no refusal shown')
-  expect(alert.textContent).toBe("You can't change machines in this workspace.")
+  const refusal = await waitFor(() => toastTitles.at(-1), 'no refusal shown')
+  expect(refusal).toBe("You can't change machines in this workspace.")
   expect(changed).toBe(0)
 
   refuse = false

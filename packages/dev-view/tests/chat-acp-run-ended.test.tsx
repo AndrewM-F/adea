@@ -4,11 +4,41 @@
 // offered to start it again. The host now ends the run `disconnected` (run.disconnected and
 // session.disconnected, as an observed PTY exit records); chat follows that end, says the harness
 // ended, and offers to start it again, as an ended terminal offers a new one.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
+
+// The chat's standing conditions are toasts; record the ones on screen instead of mounting a
+// toaster. Bun's module mocks last for the whole process, so the mock keeps every real export and
+// the real module goes back once this file is done. The exports are copied before the mock goes
+// in, because mocking patches the live module namespace in place.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const shownToasts = new Map<number, string>()
+let toastId = 0
+const shown = (title: string, options?: { description?: string }) => {
+  shownToasts.set(++toastId, [title, options?.description].filter(Boolean).join(' '))
+  return toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    show: (options: { title: string; description?: string }) => shown(options.title, options),
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: (id: number) => void shownToasts.delete(id),
+  },
+}))
+afterAll(() => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
+})
+/** The words of the toasts on screen now. */
+const toastText = () => [...shownToasts.values()].join('\n')
 
 const { render } = await import('@solidjs/web')
 const { ChatView } = await import('../src/chat/chat-view')
@@ -201,8 +231,8 @@ test('chat for an ACP session whose harness ended reads Ended, not Live, and off
     await flush()
     const text = view.host.textContent ?? ''
     expect(view.status()).toBe('Ended')
-    expect(text).toContain("This session's harness has ended.")
-    expect(text).toContain('the harness process ended (signal SIGKILL)')
+    expect(toastText()).toContain("This session's harness has ended.")
+    expect(toastText()).toContain('the harness process ended (signal SIGKILL)')
     // The transcript keeps the turn and says the session ended after it was ready.
     expect(text).toContain('Working on it')
     expect(text.lastIndexOf('Session disconnected')).toBeGreaterThan(
@@ -233,12 +263,13 @@ test('chat for an ACP session whose harness ended reads Ended, not Live, and off
 })
 
 test('chat for a live ACP session still reads Live and offers no restart', async () => {
+  shownToasts.clear()
   const view = mount(streamed, 'awaiting_input')
   try {
     await flush()
     await flush()
     expect(view.status()).toBe('Live')
-    expect(view.host.textContent ?? '').not.toContain("This session's harness has ended.")
+    expect(toastText()).not.toContain("This session's harness has ended.")
     expect(view.restartButton()).toBeUndefined()
   } finally {
     view.dispose()

@@ -19,6 +19,7 @@ import type {
 import type { SandboxGitIndexInput } from '@adea-ai/types/sandbox-guest-operations'
 import { chordCaps, matchShortcut } from '../shortcuts'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { createNoticeToast, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import {
   ArrowUp,
   Check,
@@ -258,6 +259,13 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const [historyNow, setHistoryNow] = createSignal(Date.now())
   const [message, setMessage] = createSignal('')
   const [notice, setNotice] = createSignal<string | undefined>()
+  createNoticeToast(
+    () => {
+      const shown = notice()
+      return shown ? sentenceCase(shown) : undefined
+    },
+    { key: 'source-control' }
+  )
   // The row whose Discard is waiting on the confirmation dialog.
   const [discardTarget, setDiscardTarget] = createSignal<ChangeEntry | undefined>()
   // The action in flight ("commit", "fetch", "refresh", "stage"): its control shows as busy and
@@ -317,6 +325,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const [chosenTarget, setChosenTarget] = createSignal<ReviewTarget | undefined>()
   const [reviewSending, setReviewSending] = createSignal(false)
   const [reviewNotice, setReviewNotice] = createSignal<string | undefined>()
+  createNoticeToast(reviewNotice, { key: 'source-control-review', tone: 'info' })
   const [reviewDialog, setReviewDialog] = createSignal<
     Readonly<{ target: ReviewTarget; composed: ComposedReview }> | undefined
   >()
@@ -959,7 +968,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         remoteName: 'origin',
         prune: true,
       })
-      setNotice('Fetched origin.')
+      notifySuccess('Fetched origin.', { key: 'source-control-fetch' })
     } catch (reply) {
       setNotice(describeError(reply))
     }
@@ -1200,13 +1209,6 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         </div>
       </Show>
       <Show when={worktree()} fallback={<p class="dev-empty-state">No worktree ready yet.</p>}>
-        <Show when={notice()}>
-          {(shown) => (
-            <p class="dev-sc__notice" role="alert">
-              {sentenceCase(shown())}
-            </p>
-          )}
-        </Show>
         <div class="dev-sc__scroll">
           {/* VS Code's Source Control order: the Changes header carries Commit, Create pull
               request, Refresh and More actions; the one-line message and Publish sit inside. */}
@@ -1378,7 +1380,6 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                 resolution={reviewResolution()}
                 choices={reviewTargets()}
                 sending={reviewSending()}
-                notice={reviewNotice()}
                 onChoose={(target) => setChosenTarget(target)}
                 onSend={() => void openReviewDialog()}
                 onEdit={(id, body) => setNotes(editNote(notes(), id, body, new Date()))}
@@ -1404,11 +1405,6 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                 }
               />
             </Show>
-          </Show>
-          <Show when={notes().length === 0 && reviewNotice()}>
-            <p class="dev-sc__review-notice" role="status">
-              {reviewNotice()}
-            </p>
           </Show>
           <Show when={remote.available()}>
             <SectionHead
@@ -1868,6 +1864,13 @@ function createRemote(input: {
   const [pushArmed, setPushArmed] = createSignal(false)
   const [updateArmed, setUpdateArmed] = createSignal(false)
   const [remoteNotice, setRemoteNotice] = createSignal<string | undefined>()
+  createNoticeToast(
+    () => {
+      const shown = remoteNotice()
+      return shown ? sentenceCase(shown) : undefined
+    },
+    { key: 'source-control-remote', tone: 'info' }
+  )
 
   // Keyed on the worktree and its repository, not on "a repository exists":
   // switching between two sessions' worktrees re-reads the remote state
@@ -2310,13 +2313,6 @@ function RemoteBody(props: { remote: ReturnType<typeof createRemote> }): JSX.Ele
   const checkSummary = (): CheckSummary => summarizeChecks(remote.checks())
   return (
     <>
-      <Show when={remote.notice()}>
-        {(shown) => (
-          <p class="dev-sc__notice" role="alert">
-            {sentenceCase(shown())}
-          </p>
-        )}
-      </Show>
       <Show
         when={remote.pullRequest()}
         fallback={

@@ -16,7 +16,8 @@ import {
   type ExecutionModeCapability,
 } from '@adea-ai/types/execution-mode'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { FieldError } from '@adea-ai/ui/components/ui/field'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
@@ -71,18 +72,6 @@ const RepoRegistryPanel = lazy(() =>
 /** A failure message, or undefined on success (the dialog then closes). */
 type Outcome = Promise<string | undefined>
 
-function ErrorAlert(props: { message: string | undefined }) {
-  return (
-    <Show when={props.message}>
-      {(message) => (
-        <Alert variant="destructive">
-          <AlertDescription>{message()}</AlertDescription>
-        </Alert>
-      )}
-    </Show>
-  )
-}
-
 /** One required text field: a worktree title, a project name, or a branch name. */
 export function DevNameDialog(props: {
   title: string
@@ -134,7 +123,7 @@ export function DevNameDialog(props: {
             onInput={(event) => setValue(event.currentTarget.value)}
           />
         </div>
-        <ErrorAlert message={error()} />
+        <Show when={error()}>{(message) => <FieldError match>{message()}</FieldError>}</Show>
         <Show when={error() ? props.recovery?.() : undefined} keyed>
           {(recovery) => (
             <Button
@@ -186,6 +175,7 @@ export function DevConfirmDialog(props: {
   onClose: () => void
 }) {
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'dev-confirm' })
   const [busy, setBusy] = createSignal(false)
   const blocked = () => (props.blockers?.length ?? 0) > 0
   return (
@@ -235,11 +225,10 @@ export function DevConfirmDialog(props: {
             )}
           </Show>
           <Show when={blocked()}>
-            <Alert variant="destructive">
-              <AlertDescription>{props.blockers!.join(' ')}</AlertDescription>
-            </Alert>
+            <Text as="p" data-dev-confirm-blockers>
+              {props.blockers!.join(' ')}
+            </Text>
           </Show>
-          <ErrorAlert message={error()} />
         </div>
         <AlertDialogFooter class="shrink-0">
           <AlertDialogCancel as={Button} type="button" variant="outline">
@@ -345,6 +334,7 @@ export function DevProjectSettingsDialog(
   )
   const executionSelectId = `dev-project-execution-${createUniqueId()}`
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'dev-project-settings' })
   const [busy, setBusy] = createSignal(false)
   // Browse is the usual way to pick a directory; typing one is the fallback.
   // The field shows the bound directory until the member types a different one.
@@ -603,7 +593,6 @@ export function DevProjectSettingsDialog(
             </Show>
           </section>
         </Show>
-        <ErrorAlert message={error()} />
         <Button
           type="submit"
           class="self-start"
