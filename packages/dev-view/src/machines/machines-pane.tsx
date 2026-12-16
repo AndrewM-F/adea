@@ -241,7 +241,11 @@ const hasAdea = (entry: DirectoryEntry) =>
   entry.routes.some((route) => route.via === 'direct' || route.via === 'account')
 
 /** What Settings › Machines › Your machines is drawn from: its Add machine button and its rows. */
-export type MachinesSectionParts = Readonly<{ action: JSX.Element; rows: JSX.Element }>
+export type MachinesSectionParts = Readonly<{
+  action: JSX.Element
+  rows: JSX.Element
+  clientOnly: () => boolean
+}>
 
 /**
  * The Your machines section: one padded table, like every Settings table, with Add machine (and
@@ -916,7 +920,13 @@ export function MachinesPane(props: {
         when={props.frame}
         fallback={<MachinesSection action={addButton()}>{body()}</MachinesSection>}
       >
-        {(frame) => frame()({ action: addButton(), rows: body() })}
+        {(frame) =>
+          frame()({
+            action: addButton(),
+            rows: body(),
+            clientOnly: () => props.clientOnly === true,
+          })
+        }
       </Show>
     </Show>
   )

@@ -785,6 +785,11 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               localConnections={() => <MachineConnectionsBody services={props.services} />}
               pairedMachines={(parts) => (
                 <PairedMachinesBody
+                  accountInventory={
+                    props.services?.app?.platform !== 'desktop' ||
+                    (props.accountAuthenticated && props.hosted !== false) ||
+                    !parts.clientOnly()
+                  }
                   client={props.client}
                   services={props.services}
                   workspace={props.workspace}
