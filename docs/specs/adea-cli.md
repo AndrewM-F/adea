@@ -630,6 +630,8 @@ exact staged archive (`--version`, `status`, a short `serve` stopped by SIGTERM,
 with the file store), and signs `cli-<channel>-<platform>.json` descriptors under the
 `dev.adea.cli` identity with the desktop release key. `ADEA_INSTALL=server` (or `cli`, its old
 name) makes `install.sh` and `install.ps1` install it and put `adea` on PATH ([releasing](https://adea.dev/docs/reference/adea/releasing/#terminal-install)).
+On Windows, `adea.cmd` resolves the installed launcher directory for both absolute paths and
+quoted names found on PATH. It passes arguments to the bundled Bun runtime and returns its exit code.
 
 ## Update
 
