@@ -407,7 +407,7 @@ function NewConversationMenu(props: {
         class="w-4"
         touchTarget={props.touchTarget}
         tooltip={props.tooltips === false ? undefined : 'Start with another Agent'}
-        aria-label="New conversation with…"
+        aria-label="Start with another Agent"
         disabled={props.disabled}
         data-new-conversation-menu=""
       >
