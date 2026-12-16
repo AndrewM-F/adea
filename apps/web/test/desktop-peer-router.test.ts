@@ -70,6 +70,45 @@ const machine = (grant: PeerMachine['grant']): PeerMachine => ({
   ...(grant === 'live' ? { access: 'full' as const, scope: PEER, label: 'Studio' } : {}),
 })
 
+async function readFromPeer(
+  answer: (from: string) => Record<string, unknown>,
+  sleep: (ms: number) => Promise<void> = async () => {}
+) {
+  const host = shell(() => [machine('live')])
+  const router = createPeerRouter({
+    self: () => SELF,
+    sleep,
+    execute: async (command) => {
+      const wrapped = command.body as {
+        peerOperation?: string
+        body?: { fromSequence: string }
+      }
+      if (command.operation === 'dev.peer.exec' && wrapped.peerOperation === 'peer.terminal.read')
+        return ok(command, answer(wrapped.body!.fromSequence))
+      return host.execute(command)
+    },
+  })
+  const terminalId = 'lost-viewer'
+  const resource = { kind: 'terminal', id: terminalId, generation: 2 }
+  const reply = await router.execute(
+    buildDevCommand({
+      operation: 'dev.terminal.attach',
+      scope: PEER,
+      resource,
+      body: { terminalId, expectedGeneration: 2, direction: 'read', fromSequence: '0' },
+    })
+  )
+  if (!reply.ok) throw new Error('grant refused')
+  const frames: DevStreamFrame[] = []
+  await new Promise<void>((resolve) => {
+    router.streams(undefined).connect(reply.value as DevStreamGrant, {
+      onFrame: (frame) => frames.push(frame),
+      onClose: () => resolve(),
+    })
+  })
+  return frames
+}
+
 describe('commands for machines this app controls', () => {
   test('this app’s own scope goes to the shell as it is', async () => {
     const host = shell(() => [machine('live')])
@@ -258,8 +297,18 @@ describe('commands for machines this app controls', () => {
 
   test('a terminal on the machine streams through reads and writes there', async () => {
     const host = shell(() => [machine('live')])
+    let loseWriteReply = false
     const router = createPeerRouter({
-      execute: host.execute,
+      execute: async (command) => {
+        const reply = await host.execute(command)
+        if (
+          loseWriteReply &&
+          command.operation === 'dev.peer.exec' &&
+          (command.body as { peerOperation?: string }).peerOperation === 'peer.terminal.write'
+        )
+          throw new Error('connection closed after dispatch')
+        return reply
+      },
       self: () => SELF,
       sleep: async () => undefined,
     })
@@ -306,9 +355,11 @@ describe('commands for machines this app controls', () => {
         .map((frame) => (frame as { sequence: string }).sequence)
     ).toEqual(['0', '2'])
 
+    const writeFrames: DevStreamFrame[] = []
+    const writeClosed = Promise.withResolvers<void>()
     const socket = router.streams(undefined).connect(writeGrant, {
-      onFrame: () => undefined,
-      onClose: () => undefined,
+      onFrame: (frame) => writeFrames.push(frame),
+      onClose: () => writeClosed.resolve(),
     })
     socket.send({
       type: 'input',
@@ -320,7 +371,87 @@ describe('commands for machines this app controls', () => {
     while (socket.bufferedAmount > 0) await Bun.sleep(1)
     const write = host.peerCalls.find((call) => call.peerOperation === 'peer.terminal.write')!
     expect(write.body).toMatchObject({ terminalId: 't1', generation: 2, data: btoa('ls\r') })
+
+    loseWriteReply = true
+    socket.send({
+      type: 'input',
+      sequence: '1',
+      generation: 2,
+      bytes: new TextEncoder().encode('pwd\r'),
+    })
+    await writeClosed.promise
+    expect(writeFrames.at(-1)).toMatchObject({
+      type: 'error',
+      error: {
+        code: 'remote_unavailable',
+        retryable: false,
+        message: 'Adea could not confirm whether the keystrokes reached the terminal.',
+      },
+    })
+    expect(
+      host.peerCalls
+        .filter((call) => call.peerOperation === 'peer.terminal.write')
+        .map((call) => call.body.data)
+    ).toEqual([btoa('ls\r'), btoa('pwd\r')])
   })
+  test('retries a lost viewer at the same cursor and blanks its unfinished escapes', async () => {
+    const cursors: string[] = []
+    const delays: number[] = []
+    const frames = await readFromPeer(
+      (sequence) => {
+        cursors.push(sequence)
+        if (cursors.length === 1) return { sequence, nextSequence: '3', data: btoa('a\x1b]') }
+        if (cursors.length === 2)
+          return { sequence, nextSequence: sequence, data: '', closed: 'lost' }
+        if (cursors.length === 3) return { sequence, nextSequence: '9', data: btoa('screen') }
+        return { sequence, nextSequence: sequence, data: '', closed: 'exited' }
+      },
+      async (delay) => void delays.push(delay)
+    )
+    expect(cursors).toEqual(['0', '3', '3', '9'])
+    expect(delays).toEqual([500])
+    expect(
+      frames
+        .filter((frame) => frame.type === 'data')
+        .map((frame) => [frame.sequence, new TextDecoder().decode(frame.bytes)])
+    ).toEqual([
+      ['0', 'a'],
+      ['1', '\0\0'],
+      ['3', 'screen'],
+    ])
+    expect(frames.at(-1)).toMatchObject({ type: 'close', reason: 'exited' })
+  })
+
+  test('reports unavailable output if a lost viewer cannot recover within the read budget', async () => {
+    const delays: number[] = []
+    const frames = await readFromPeer(
+      (sequence) => ({ sequence, nextSequence: sequence, data: '', closed: 'lost' }),
+      async (delay) => void delays.push(delay)
+    )
+    expect(delays).toEqual([500, 1000, 1500])
+    expect(frames.at(-1)).toMatchObject({
+      type: 'error',
+      error: { code: 'remote_unavailable', retryable: true },
+    })
+  })
+
+  test.each([
+    { name: 'invalid base64', data: 'a', end: '1' },
+    { name: 'incorrect byte span', data: 'YQ==', end: '2' },
+  ])('refuses terminal output with $name before emitting bytes', async ({ data, end }) => {
+    const frames = await readFromPeer((sequence) => ({
+      sequence,
+      nextSequence: end,
+      data,
+      closed: 'exited',
+    }))
+    expect(frames.some((frame) => frame.type === 'data')).toBe(false)
+    expect(frames.at(-1)).toMatchObject({
+      type: 'error',
+      error: { code: 'sequence_gap', retryable: true },
+    })
+  })
+
   test('escape sequences that would act on this machine never reach the pane (round-2 N6)', async () => {
     const host = shell(() => [machine('live')])
     // OSC 52 (clipboard), cut across two reads, between ordinary output.

@@ -5483,7 +5483,10 @@ own scope, `channel_unauthorized` otherwise).
   kept; every other OSC (52 clipboard, 8 hyperlinks, 7 cwd, notifications, private ones) and every
   DCS, APC, PM and SOS string, in ESC or UTF-8 C1 form, is replaced byte for byte with NUL, so
   frame sequences still count the machine's bytes. A sequence cut across reads is held until it
-  can be decided, and frames stay contiguous.
+  can be decided, and frames stay contiguous. A lost desktop viewer is polled again from its last
+  cursor with bounded backoff so the host can repaint. Its unfinished escape sequence is blanked
+  before the repaint. Exited terminals close normally. The desktop verifies each reply's byte span
+  before it advances its cursor and reports unconfirmed input without resending it.
 - **Account machines.** The person's other machines on their Adea account are reached through the
   relay instead of a direct pairing. The window publishes its relay route per workspace while it
   drives the workspace's machines over the relay (`workspace-ui/src/account-peer-link.ts`), and its

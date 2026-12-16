@@ -102,11 +102,18 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function fromBase64(data: string): Uint8Array {
-  const binary = atob(data)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-  return bytes
+function terminalOutput(value: unknown, cursor: string) {
+  const chunk = parsePeerTerminalChunk(value)
+  if (!chunk || chunk.sequence !== cursor) return undefined
+  try {
+    const bytes = chunk.data
+      ? decodeDevStreamRelayBase64(chunk.data, PEER_TERMINAL_MAX_READ_BYTES)
+      : new Uint8Array()
+    if (BigInt(chunk.nextSequence) - BigInt(cursor) !== BigInt(bytes.byteLength)) return undefined
+    return { chunk, bytes }
+  } catch {
+    return undefined
+  }
 }
 
 type Known = { machine: PeerMachine; scope: Scope }
@@ -617,6 +624,15 @@ export function createPeerRouter(input: {
           emitted += BigInt(bytes.byteLength)
         }
         let failures = 0
+        const recover = async (error: DevError) => {
+          failures += 1
+          if (!error.retryable || failures > PEER_READ_RETRIES) {
+            fail(error)
+            return false
+          }
+          await sleep(500 * failures)
+          return open
+        }
         // `open` changes when the socket closes, between reads.
         for (;;) {
           if (!open) return
@@ -632,28 +648,40 @@ export function createPeerRouter(input: {
           }))
           if (!open) return
           if (!reply.ok) {
-            failures += 1
-            if (!reply.error.retryable || failures > PEER_READ_RETRIES) return fail(reply.error)
-            await sleep(500 * failures)
+            if (!(await recover(reply.error))) return
             continue
           }
-          failures = 0
-          const chunk = parsePeerTerminalChunk(reply.value)
-          if (!chunk || chunk.sequence !== cursor)
+          const output = terminalOutput(reply.value, cursor)
+          if (!output)
             return fail({
               code: 'sequence_gap',
               retryable: true,
               message: 'terminal output skipped',
             })
-          const bytes = fromBase64(chunk.data)
+          const { chunk, bytes } = output
           // Escape sequences that would act on this machine (its clipboard, links, the app) are
           // blanked before the pane sees them (round-2 N6).
           show(filter.push(bytes))
           cursor = chunk.nextSequence
-          if (chunk.closed && bytes.byteLength === 0) {
+          if (bytes.byteLength === 0 && chunk.closed === 'lost') {
+            // A new Core viewer repaints at this cursor. Its output cannot complete an
+            // unfinished escape sequence from the viewer that was lost.
             show(filter.flush())
-            handlers.onFrame({ type: 'close', code: 'normal', reason: chunk.closed })
-            return close(1000, chunk.closed)
+            if (
+              !(await recover({
+                code: 'remote_unavailable',
+                retryable: true,
+                message: 'Terminal output stopped arriving from the machine.',
+              }))
+            )
+              return
+            continue
+          }
+          failures = 0
+          if (bytes.byteLength === 0 && chunk.closed === 'exited') {
+            show(filter.flush())
+            handlers.onFrame({ type: 'close', code: 'normal', reason: 'exited' })
+            return close(1000, 'exited')
           }
         }
       })()
@@ -680,8 +708,8 @@ export function createPeerRouter(input: {
           } catch {
             fail({
               code: 'remote_unavailable',
-              retryable: true,
-              message: 'keystrokes were not sent',
+              retryable: false,
+              message: 'Adea could not confirm whether the keystrokes reached the terminal.',
             })
           } finally {
             pending -= bytes.byteLength
