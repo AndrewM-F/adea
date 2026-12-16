@@ -5326,12 +5326,16 @@ for it. The SSH machine is kept: once Adea runs there, it is the same machine's 
 and the directory joins the routes on one row.
 
 - `dev.machine.adeaSetup` (`{ machine, step, install?, connect?, listen?, returnLink? }`) runs one
-  step on an SSH machine this computer added and answers `MachineAdeaStep`. Each step is one
-  `machine.exec` with a fixed argv; the install kind and listen scope come from fixed lists, and
-  `adea` is run with its arguments as separate words after a constant script, never parsed by a
-  shell. `check` reads the OS (`uname -s`) and any installed `adea`; only Linux and macOS are set
-  up (`capability_unavailable` otherwise). `install` downloads the official installer to a temporary
-  file and runs it with `ADEA_INSTALL=server|desktop` (`ADEA_NO_LAUNCH=1`). `signIn` runs
+  step on an SSH machine this computer added and answers `MachineAdeaStep`. The shell uses Herdr
+  Core's `machine.exec` with an argument array. `check` reads OS, architecture and any installed
+  `adea`, using `uname` on Linux and macOS and native PowerShell when the POSIX shell is absent.
+  After explicit approval, Linux and macOS setup run the official installer with
+  `ADEA_INSTALL=server|desktop` and `ADEA_NO_LAUNCH=1`. Windows uses the official PowerShell installer
+  with `ADEA_INSTALL=server` on x64, then manages the installation through its stable `adea.cmd`
+  shim. The installer checks for a qualified Windows x64 archive on the requested release channel
+  and needs the Windows `tar.exe`. Install Herdr Core on the Windows machine before adding its SSH
+  route. For Windows Desktop, start the installer at the Windows machine. The Windows service runs
+  as the signed-in Windows user. `signIn` runs
   `adea login --begin` and answers its authorize URL (only an `https` `/api/auth/desktop/authorize`
   URL is passed on), which the window opens on this computer; `signInFinish` sends the pasted
   `adea://auth/callback?…` link to `adea login --finish` on stdin, then `adea workspace use` with

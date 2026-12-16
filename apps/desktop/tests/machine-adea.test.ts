@@ -15,6 +15,7 @@ import {
   parseCheck,
   parseStatus,
 } from '../shell/src/herdr-core/machine-adea'
+import { CoreError } from '../shell/src/herdr-core/connection'
 import { registerMachineAdeaRuntime } from '../shell/src/dev-runtime/machines/adea-register'
 import { formatDirectPairInvite } from '../../../packages/types/src/direct-pair'
 import type { DevCommand, DirectMachine } from '../../../packages/types/src/dev-runtime'
@@ -244,11 +245,11 @@ describe('setting Adea up on an SSH machine', () => {
     expect(fake.runs.some((run) => run.argv.includes('--finish'))).toBe(false)
   })
 
-  test('a machine without a POSIX shell is unsupported, and an old adea asks for an update', async () => {
-    const windows = createMachineAdea({
+  test('a machine without a supported shell is unsupported, and an old adea asks for an update', async () => {
+    const unsupported = createMachineAdea({
       machines: fakeMachines(() => ({ code: 127, stderr: 'not found' })).machines,
     })
-    await expect(windows.setup({ machine: 'box', step: 'check' })).rejects.toMatchObject({
+    await expect(unsupported.setup({ machine: 'box', step: 'check' })).rejects.toMatchObject({
       code: 'unsupported',
     })
     const old = createMachineAdea({
@@ -261,6 +262,86 @@ describe('setting Adea up on an SSH machine', () => {
     await expect(old.setup({ machine: 'box', step: 'signIn' })).rejects.toMatchObject({
       code: 'needs_update',
     })
+  })
+
+  test('Windows x64 uses Core, the official server installer and the stable CLI shim', async () => {
+    const fake = fakeMachines((run) => {
+      if (run.argv[2] === CHECK_SCRIPT)
+        throw new CoreError('spawn_failed', 'cannot start /bin/sh: file not found')
+      expect(run.argv.slice(0, 4)).toEqual([
+        'powershell.exe',
+        '-NoProfile',
+        '-NonInteractive',
+        '-EncodedCommand',
+      ])
+      const script = Buffer.from(run.argv[4]!, 'base64').toString('utf16le')
+      if (script.includes('OS Windows'))
+        return {
+          stdout: 'OS Windows\r\nARCH AMD64\r\nADEA C:\\Adea\\adea.cmd\r\nVERSION 0.158.0\r\n',
+        }
+      if (script.includes("'status'")) return { stdout: '{"serve":"running"}\r\n' }
+      if (script.includes("'--finish'")) return { code: 1, stderr: run.input ?? '' }
+      return {}
+    })
+    const setup = createMachineAdea({ machines: fake.machines })
+    const script = (run: Run) => Buffer.from(run.argv[4] ?? '', 'base64').toString('utf16le')
+    expect(await setup.setup({ machine: 'box', step: 'check' })).toMatchObject({
+      os: 'windows',
+      arch: 'amd64',
+      version: '0.158.0',
+    })
+    expect(fake.runs.some((run) => script(run).includes('install.ps1'))).toBe(false)
+    await expect(
+      setup.setup({ machine: 'box', step: 'install', install: 'desktop' })
+    ).rejects.toMatchObject({ code: 'unsupported' })
+    expect(fake.runs.some((run) => script(run).includes('install.ps1'))).toBe(false)
+    await setup.setup({ machine: 'box', step: 'install', install: 'server' })
+    const install = fake.runs.find((run) => script(run).includes('https://adea.dev/install.ps1'))!
+    expect(install.timeoutSeconds).toBe(600)
+    expect(script(install)).toContain("$env:ADEA_INSTALL = 'server'")
+    const returnLink = 'adea://auth/callback?code=private'
+    await expect(setup.setup({ machine: 'box', step: 'signInFinish', returnLink })).rejects.toThrow(
+      'Adea sign-in did not finish.'
+    )
+    const finish = fake.runs.find((run) => script(run).includes("'--finish'"))!
+    expect(finish.input).toBe(`${returnLink}\n`)
+    expect(script(finish)).toContain('[Console]::In.ReadToEnd() |')
+    expect(script(finish)).not.toContain(returnLink)
+    const service = await setup.setup({
+      machine: 'box',
+      step: 'service',
+      connect: 'direct',
+      listen: 'lan',
+      install: 'server',
+    })
+    expect(service.note).toContain('signed in')
+    const serviceInstall = fake.runs.find((run) => script(run).includes("'--dev-runtime'"))!
+    expect(script(serviceInstall)).toContain(
+      "'service', 'install', '--listen=lan', '--dev-runtime'"
+    )
+    expect(await setup.service('box', 'status')).toMatchObject({ installed: true, running: true })
+  })
+
+  test('Windows ARM64 and unreachable SSH fail before an installer or fallback can run', async () => {
+    const arm = fakeMachines((run) =>
+      run.argv[0] === '/bin/sh' ? { code: 127 } : { stdout: 'OS Windows\nARCH ARM64\n' }
+    )
+    await expect(
+      createMachineAdea({ machines: arm.machines }).setup({
+        machine: 'box',
+        step: 'install',
+        install: 'server',
+      })
+    ).rejects.toMatchObject({ code: 'unsupported' })
+    expect(arm.runs).toHaveLength(2)
+
+    const offline = fakeMachines(() => {
+      throw new CoreError('unavailable', 'lost the line')
+    })
+    await expect(
+      createMachineAdea({ machines: offline.machines }).setup({ machine: 'box', step: 'check' })
+    ).rejects.toThrow('lost the line')
+    expect(offline.runs).toHaveLength(1)
   })
 
   test('an unknown machine is refused', async () => {

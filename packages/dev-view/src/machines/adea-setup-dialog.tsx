@@ -36,10 +36,12 @@ const ROW_STATE: Readonly<Record<AdeaSetupRowState, { label: string; tone: Statu
   failed: { label: 'Failed', tone: 'danger' },
 }
 
+const PLATFORM_LABELS = { linux: 'Linux', macos: 'macOS', windows: 'Windows', other: 'Unknown OS' }
+
 const HELP = {
   setup: 'Runs over this SSH connection. SSH stays, to start, stop and update Adea there.',
   install:
-    'Adea Server runs without a screen and starts with the machine: right for a VM or a Linux box. Adea Desktop is the full app, for a machine you sit at.',
+    'Adea Server runs without a screen. On Windows, SSH setup supports Adea Server on x64 and the service needs a signed-in Windows user. Install Adea Desktop from the Windows machine.',
   connect:
     'Adea Connect goes through your Adea account: phone, web and Octy reach it, and it can be recovered. Direct pair links only this computer, over Tailscale or your network, with no account.',
   signIn:
@@ -87,6 +89,15 @@ export function AdeaSetupDialog(props: {
             <InfoHint label="Set up Adea" help={HELP.setup} />
           </span>
         </DialogHeader>
+        <Show when={setup.platform()}>
+          {(platform) => (
+            <p class="text-sm text-muted-foreground" role="status">
+              {[PLATFORM_LABELS[platform().os ?? 'other'], platform().arch]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
+        </Show>
         <Show when={setup.phase() === 'choose'} fallback={<AdeaSetupSteps setup={setup} />}>
           <AdeaSetupChoices setup={setup} />
         </Show>

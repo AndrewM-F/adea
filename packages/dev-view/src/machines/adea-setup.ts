@@ -83,6 +83,7 @@ export function createAdeaSetup(input: {
   const [error, setError] = createSignal<string | undefined>()
   const [authorizeUrl, setAuthorizeUrl] = createSignal<string | undefined>()
   const [notes, setNotes] = createSignal<readonly string[]>([])
+  const [platform, setPlatform] = createSignal<Pick<MachineAdeaStep, 'os' | 'arch'>>()
   const [version, setVersion] = createSignal<string | undefined>()
 
   const plan = () => adeaSetupPlan(choice())
@@ -117,6 +118,8 @@ export function createAdeaSetup(input: {
         const done = await input.run(
           bodyFor(step, step === 'signInFinish' ? returnLink : undefined)
         )
+        if (step === 'check' && done.os)
+          setPlatform({ os: done.os, ...(done.arch ? { arch: done.arch } : {}) })
         if (done.note) setNotes((current) => [...current, done.note!])
         if (done.version) setVersion(done.version)
         if (step === 'signIn') {
@@ -163,6 +166,7 @@ export function createAdeaSetup(input: {
     error,
     authorizeUrl,
     notes,
+    platform,
     version,
     rows: () => adeaSetupRows(choice()),
     rowState,

@@ -335,12 +335,18 @@ export async function connectCore(options: {
   ): Promise<T> {
     if (closed)
       return Promise.reject(new CoreError('unavailable', 'the Herdr Core connection is closed'))
+    // Core gives machine.exec its execution budget plus the transport and process cleanup.
+    const execSeconds = typeof params.timeout === 'number' ? params.timeout : 60
+    const deadlineMs =
+      method === 'machine.exec' && execSeconds > 0 && execSeconds <= 600
+        ? timeoutMs + (execSeconds + 5) * 1000
+        : timeoutMs
     const id = nextId++
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id)
-        reject(new CoreError('timeout', `Herdr Core did not answer ${method} in ${timeoutMs} ms`))
-      }, timeoutMs)
+        reject(new CoreError('timeout', `Herdr Core did not answer ${method} in ${deadlineMs} ms`))
+      }, deadlineMs)
       pending.set(id, {
         resolve: (value) => {
           clearTimeout(timer)
