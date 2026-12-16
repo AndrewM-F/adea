@@ -8,7 +8,12 @@
 //
 // Hosts from before the capability shipped answer the list route with 404; `available`
 // reports that, and the window then shows no Workflows section at all.
-import { createHash } from 'node:crypto'
+//
+// Webhooks: the shell makes each secret (32 random bytes) and hands it to the window once, in the
+// answer to the call that set it; the host keeps it sealed and never returns it. Step claims and
+// reports (`user-workflow:execute`) are this machine's step worker's (workflow-step-worker.ts), so
+// the window cannot name them.
+import { createHash, randomBytes } from 'node:crypto'
 
 import { PI_DEVICE_PRINCIPAL_ID, piHostAssertionIssuer, signPiDeviceAssertion } from './assertion'
 import {
@@ -27,6 +32,10 @@ const WORKFLOW_ID = /^uwf_[0-9A-HJKMNP-TV-Z]{26}$/
 const RUN_ID = /^uwr_[0-9A-HJKMNP-TV-Z]{26}$/
 const CURSOR = /^cur_[A-Za-z0-9_-]{4,508}$/
 const DIAGNOSTIC = /^[A-Z][A-Z0-9_]{0,63}$/
+const STEP_ID = /^[a-z][a-z0-9-]{0,63}$/
+/** Where a webhook sender posts on this computer's agent host (Control Plane route). */
+const WEBHOOK_DELIVERY_PATH = '/v1/user-workflows/webhooks/deliver'
+const WEBHOOK_SIGNATURE_HEADER = 'x-user-workflow-signature'
 /** A capability probe is repeated after this long when the host said no, as it may be updated. */
 const PROBE_RETRY_MS = 5 * 60_000
 
@@ -43,6 +52,31 @@ export type UserWorkflowsHost = Readonly<{
   call(workspaceId: string, operation: string, input: unknown): Promise<unknown>
 }>
 
+/** What the step worker reports for one claimed attempt (`user-workflow.step.report`). */
+export type UserWorkflowStepReport = Readonly<{
+  runId: string
+  stepId: string
+  attempt: number
+  outcome: 'succeeded' | 'failed'
+  summary?: string
+  outputReference?: string
+  failureCode?: string
+}>
+
+/** The step worker's own lane to the host: never reachable from the window. */
+export type UserWorkflowStepLane = Readonly<{
+  /** The next agent step for this machine to run, or undefined when none waits. */
+  claim(workspaceId: string): Promise<Record<string, unknown> | undefined>
+  report(workspaceId: string, report: UserWorkflowStepReport): Promise<void>
+}>
+
+/** The window's controls for this machine's step worker (workflow-step-worker.ts). */
+export type UserWorkflowWorkerControl = Readonly<{
+  status(workspaceId: string): Promise<Record<string, unknown>>
+  configure(workspaceId: string, input: Record<string, unknown>): Promise<Record<string, unknown>>
+  checkouts(workspaceId: string): Promise<Record<string, unknown>>
+}>
+
 type Route = Readonly<{
   path: string
   operation: string
@@ -51,6 +85,9 @@ type Route = Readonly<{
   /** The operation's parameters or payload from the window's input, or undefined when refused. */
   shape: (input: Record<string, unknown>) => Record<string, unknown> | undefined
 }>
+
+const runOnly = (input: Record<string, unknown>) =>
+  typeof input.runId === 'string' && RUN_ID.test(input.runId) ? { runId: input.runId } : undefined
 
 const version = (value: unknown) =>
   typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : undefined
@@ -145,11 +182,82 @@ const ROUTES: Readonly<Record<string, Route>> = {
     operation: 'user-workflow.run.cancel',
     scope: 'user-workflow:run',
     kind: 'command',
+    shape: runOnly,
+  },
+  pause: {
+    path: '/v1/user-workflows/runs/pause',
+    operation: 'user-workflow.run.pause',
+    scope: 'user-workflow:run',
+    kind: 'command',
+    shape: runOnly,
+  },
+  resume: {
+    path: '/v1/user-workflows/runs/resume',
+    operation: 'user-workflow.run.resume',
+    scope: 'user-workflow:run',
+    kind: 'command',
+    shape: runOnly,
+  },
+  decide: {
+    path: '/v1/user-workflows/runs/steps/decide',
+    operation: 'user-workflow.run.step.decide',
+    scope: 'user-workflow:approve',
+    kind: 'command',
+    shape: (input) => {
+      const run = runOnly(input)
+      const note = typeof input.note === 'string' ? input.note.trim() : ''
+      return run &&
+        typeof input.stepId === 'string' &&
+        STEP_ID.test(input.stepId) &&
+        (input.decision === 'approve' || input.decision === 'reject') &&
+        note.length <= 2000
+        ? {
+            ...run,
+            stepId: input.stepId,
+            decision: input.decision,
+            ...(note ? { note } : {}),
+          }
+        : undefined
+    },
+  },
+  // The window names the workflow and on or off; the secret is the shell's own (`call` below).
+  webhook: {
+    path: '/v1/user-workflows/webhook',
+    operation: 'user-workflow.webhook.configure',
+    scope: 'user-workflow:approve',
+    kind: 'command',
     shape: (input) =>
-      typeof input.runId === 'string' && RUN_ID.test(input.runId)
-        ? { runId: input.runId }
+      typeof input.workflowId === 'string' &&
+      WORKFLOW_ID.test(input.workflowId) &&
+      typeof input.enabled === 'boolean'
+        ? { workflowId: input.workflowId, enabled: input.enabled }
         : undefined,
   },
+}
+
+/** The step worker's routes: the shell's own, never a window operation. */
+const CLAIM: Route = {
+  path: '/v1/user-workflows/steps/claim',
+  operation: 'user-workflow.step.claim',
+  scope: 'user-workflow:execute',
+  kind: 'command',
+  shape: () => ({}),
+}
+const REPORT: Route = {
+  path: '/v1/user-workflows/steps/report',
+  operation: 'user-workflow.step.report',
+  scope: 'user-workflow:execute',
+  kind: 'command',
+  shape: (input) => input,
+}
+
+/** Where and how a sender delivers to a workflow's webhook on this computer. */
+function webhookEndpoint(host: PiDeviceLocalHost) {
+  return {
+    url: new URL(WEBHOOK_DELIVERY_PATH, host.hostOrigin).href,
+    workspaceId: host.pairing.controlPlaneWorkspaceId,
+    signatureHeader: WEBHOOK_SIGNATURE_HEADER,
+  }
 }
 
 /** Canonical JSON as the Control Plane hashes a payload: keys in code-point order. */
@@ -166,9 +274,14 @@ function canonicalJson(value: unknown): string {
 
 export function createUserWorkflowsHost(options: {
   host: () => PiDeviceLocalHost | undefined
+  /** This machine's step worker, once it exists; absent, its operations are refused. */
+  worker?: () => UserWorkflowWorkerControl | undefined
   fetchImpl?: typeof fetch
   now?: () => number
-}): UserWorkflowsHost {
+  /** A new webhook secret: 32 random bytes, base64url. */
+  webhookSecret?: () => string
+}): UserWorkflowsHost & UserWorkflowStepLane {
+  const newSecret = options.webhookSecret ?? (() => randomBytes(32).toString('base64url'))
   const doFetch = options.fetchImpl ?? fetch
   const now = () => options.now?.() ?? Date.now()
   // Per running host: whether it serves the capability, and when that was last asked.
@@ -261,17 +374,58 @@ export function createUserWorkflowsHost(options: {
     return served && answer.status < 500
   }
 
+  const send = async (host: PiDeviceLocalHost, route: Route, fields: Record<string, unknown>) => {
+    if (!(await available(host))) throw new UserWorkflowRefusal('user_workflows_unsupported')
+    const answer = await post(host, route, fields)
+    if (answer.status >= 200 && answer.status < 300 && isRecord(answer.data)) return answer.data
+    // A host from before step runs, pause or webhooks has no such route.
+    if (answer.status === 404 && !answer.code)
+      throw new UserWorkflowRefusal('user_workflows_outdated')
+    throw new UserWorkflowRefusal(answer.code ?? 'pi_device_unavailable')
+  }
+
+  const WORKER_OPERATIONS: Readonly<
+    Record<
+      string,
+      (
+        control: UserWorkflowWorkerControl,
+        workspaceId: string,
+        input: Record<string, unknown>
+      ) => Promise<Record<string, unknown>>
+    >
+  > = {
+    worker: (control, workspaceId) => control.status(workspaceId),
+    workerSet: (control, workspaceId, input) => control.configure(workspaceId, input),
+    checkouts: (control, workspaceId) => control.checkouts(workspaceId),
+  }
+
   return {
     async call(workspaceId, operation, input) {
       const host = runningHost(workspaceId)
       if (operation === 'available') return { available: await available(host) }
+      if (Object.hasOwn(WORKER_OPERATIONS, operation)) {
+        const control = options.worker?.()
+        if (!control || !isRecord(input)) throw new UserWorkflowRefusal('invalid_request')
+        return WORKER_OPERATIONS[operation]!(control, workspaceId, input)
+      }
+      if (operation === 'endpoint') return webhookEndpoint(host)
       const route = Object.hasOwn(ROUTES, operation) ? ROUTES[operation] : undefined
       const fields = route && isRecord(input) ? route.shape(input) : undefined
       if (!route || !fields) throw new UserWorkflowRefusal('invalid_request')
-      if (!(await available(host))) throw new UserWorkflowRefusal('user_workflows_unsupported')
-      const answer = await post(host, route, fields)
-      if (answer.status >= 200 && answer.status < 300 && isRecord(answer.data)) return answer.data
-      throw new UserWorkflowRefusal(answer.code ?? 'pi_device_unavailable')
+      if (route === ROUTES.webhook && fields.enabled === true) {
+        // Turning on and rotating both set a fresh secret; the window sees it in this answer only.
+        const secret = newSecret()
+        const data = await send(host, route, { ...fields, secret })
+        return { ...data, secret, endpoint: webhookEndpoint(host) }
+      }
+      return send(host, route, fields)
+    },
+    async claim(workspaceId) {
+      const data = await send(runningHost(workspaceId), CLAIM, {})
+      return isRecord(data.claim) ? data.claim : undefined
+    },
+    async report(workspaceId, report) {
+      await send(runningHost(workspaceId), REPORT, { ...report })
     },
   }
 }

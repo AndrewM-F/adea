@@ -10,6 +10,8 @@ import type {
   UserWorkflowRunState,
   UserWorkflowSpec,
   UserWorkflowStep,
+  UserWorkflowStepRun,
+  UserWorkflowStepRunState,
 } from './platform'
 
 export type StepDraft = {
@@ -214,9 +216,12 @@ export function specFromDraft(draft: WorkflowDraft): UserWorkflowSpec {
   }
 }
 
-/** Whether a scheduled workflow may run unattended: only the exact version that was approved. */
+/**
+ * Whether a workflow may run unattended (on its schedule or from its webhook): only the exact
+ * version that was approved.
+ */
 export function workflowTrust(workflow: UserWorkflow): 'manual' | 'approved' | 'needs-approval' {
-  if (!workflow.spec.schedule) return 'manual'
+  if (!workflow.spec.schedule && !workflow.webhook) return 'manual'
   return workflow.approval?.version === workflow.version &&
     workflow.approval.specDigest === workflow.specDigest
     ? 'approved'
@@ -253,6 +258,14 @@ export function workflowErrorMessage(error: unknown): string {
       return 'That run no longer exists.'
     case 'USER_WORKFLOW_RUN_SETTLED':
       return 'That run has already finished.'
+    case 'USER_WORKFLOW_STEP_NOT_WAITING':
+      return 'That step is no longer waiting for a decision.'
+    case 'USER_WORKFLOW_NOT_APPROVED':
+      return 'Approve this version before a webhook can start it.'
+    case 'USER_WORKFLOW_WEBHOOK_UNAVAILABLE':
+      return 'The agent host on this computer cannot keep webhook secrets.'
+    case 'user_workflows_outdated':
+      return 'Update ADEA to use this: the agent host on this computer is older.'
     case 'VALIDATION_ERROR':
     case 'invalid_request':
       return 'The agent host refused the workflow as written. Check each field.'
@@ -265,8 +278,93 @@ export function workflowErrorMessage(error: unknown): string {
   }
 }
 
+const TRIGGER_LABELS: Readonly<Record<UserWorkflowRun['trigger'], string>> = {
+  manual: 'Run now',
+  schedule: 'On schedule',
+  webhook: 'By webhook',
+}
+
 /** The run's line in history: when, how it started, and which version ran. */
 export function runSummary(run: UserWorkflowRun, format: (iso: string) => string): string {
-  const started = run.trigger === 'schedule' ? 'On schedule' : 'Run now'
-  return `${started} · v${run.version} · ${format(run.scheduledFor ?? run.createdAt)}`
+  return `${TRIGGER_LABELS[run.trigger]} · v${run.version} · ${format(run.scheduledFor ?? run.createdAt)}`
+}
+
+export const STEP_STATE_LABELS: Readonly<Record<UserWorkflowStepRunState, string>> = {
+  pending: 'Not started',
+  waiting: 'Waiting',
+  running: 'Running',
+  succeeded: 'Done',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+}
+
+/** What a step's state means for this step: who it waits for, or how it ended. */
+export function stepDetail(step: UserWorkflowStepRun, format: (iso: string) => string): string {
+  const parts: string[] = []
+  if (step.state === 'waiting')
+    parts.push(step.kind === 'approval' ? 'Waiting for your decision' : 'Waiting for a step worker')
+  else if (step.state === 'running') parts.push('An agent is working on it')
+  if (step.kind === 'agent' && step.attempts > 1) parts.push(`attempt ${step.attempts}`)
+  if (step.failureCode) parts.push(failureText(step.failureCode))
+  const at = step.finishedAt ?? step.startedAt ?? step.waitingSince
+  if (at) parts.push(format(at))
+  return parts.join(' · ')
+}
+
+/** Plain words for a step or run failure code; an unknown code is shown as it is. */
+export function failureText(code: string): string {
+  switch (code) {
+    case 'STEP_REJECTED':
+      return 'Rejected'
+    case 'STEP_FAILED':
+      return 'The step failed'
+    case 'STEP_LEASE_EXPIRED':
+      return 'The step worker stopped answering'
+    case 'STEP_WORKER_UNAVAILABLE':
+      return 'No step worker took it within an hour'
+    case 'STEP_TIMED_OUT':
+      return 'The agent ran out of time'
+    case 'STEP_CHECKOUT_MISSING':
+      return 'The chosen checkout is gone'
+    case 'STEP_LAUNCH_REFUSED':
+    case 'STEP_DEV_UNAVAILABLE':
+      return 'The agent could not start'
+    case 'STEP_AGENT_FAILED':
+      return 'The agent failed'
+    case 'STEP_AGENT_CANCELLED':
+      return 'The agent was stopped'
+    case 'STEP_AGENT_DISCONNECTED':
+      return 'The agent disconnected'
+    default:
+      return code
+  }
+}
+
+/** The Dev session a step ran in, from its output reference, when it names one. */
+export function stepSessionId(step: UserWorkflowStepRun): string | undefined {
+  const match = /^dev-session:(.{1,256})$/.exec(step.outputReference ?? '')
+  return match?.[1]
+}
+
+/** The approval step that waits for a person in this run, if any. */
+export function waitingApproval(run: UserWorkflowRun): UserWorkflowStepRun | undefined {
+  return run.steps?.find((step) => step.kind === 'approval' && step.state === 'waiting')
+}
+
+/**
+ * How a sender delivers: the JSON body it signs and the header it sends, for the setup panel.
+ * Placeholders only; the person fills in their own values.
+ */
+export function webhookExample(workflowId: string, workspaceId: string): string {
+  return JSON.stringify(
+    {
+      workspaceId,
+      workflowId,
+      deliveryId: '<unique id, 16 to 128 characters>',
+      sentAt: '<now, ISO 8601 UTC>',
+      inputs: {},
+    },
+    null,
+    2
+  )
 }

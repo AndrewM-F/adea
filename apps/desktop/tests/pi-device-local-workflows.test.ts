@@ -30,6 +30,7 @@ function harness(
     ready?: boolean
     running?: boolean
     answer?: (call: HostCall) => { status: number; body?: unknown }
+    worker?: Parameters<typeof createUserWorkflowsHost>[0]['worker']
   } = {}
 ) {
   const calls: HostCall[] = []
@@ -54,9 +55,13 @@ function harness(
     }
     return Response.json(answer.body ?? {}, { status: answer.status })
   }) as typeof fetch
+  let secrets = 0
   const host = createUserWorkflowsHost({
     host: () => (options.running === false ? undefined : local),
     fetchImpl,
+    // A fixed fake per call, built by concatenation so no fixture looks like a real secret.
+    webhookSecret: () => `${'s'.repeat(40)}-${'n'.repeat(2)}${(secrets += 1)}`,
+    ...(options.worker ? { worker: options.worker } : {}),
   })
   return { host, calls, rechecks }
 }
@@ -175,5 +180,163 @@ describe('user workflows on this machine’s Pi host', () => {
     body = () => ({ requestId: 'req_someone-else' })
     expect(await refusal(host.call(WORKSPACE, 'save', { spec }))).toBe('pi_device_unavailable')
     expect(rechecks).toEqual(['recheck'])
+  })
+
+  test('pause, resume and a step decision carry their own scopes and fields only', async () => {
+    const { host, calls } = harness()
+    await host.call(WORKSPACE, 'pause', { runId: RUN })
+    await host.call(WORKSPACE, 'resume', { runId: RUN })
+    await host.call(WORKSPACE, 'decide', {
+      runId: RUN,
+      stepId: 'review',
+      decision: 'reject',
+      note: '  not today  ',
+      decidedBy: 'svc_someone-else',
+    })
+    expect(calls.slice(1).map((call) => [call.path, call.scopes.join()])).toEqual([
+      ['/v1/user-workflows/runs/pause', 'user-workflow:run'],
+      ['/v1/user-workflows/runs/resume', 'user-workflow:run'],
+      ['/v1/user-workflows/runs/steps/decide', 'user-workflow:approve'],
+    ])
+    expect(calls[3]!.body.payload).toEqual({
+      runId: RUN,
+      stepId: 'review',
+      decision: 'reject',
+      note: 'not today',
+    })
+    expect(
+      await refusal(
+        host.call(WORKSPACE, 'decide', { runId: RUN, stepId: 'Bad Id', decision: 'approve' })
+      )
+    ).toBe('invalid_request')
+    expect(
+      await refusal(host.call(WORKSPACE, 'decide', { runId: RUN, stepId: 'a', decision: 'maybe' }))
+    ).toBe('invalid_request')
+  })
+
+  test('a webhook secret is the shell’s own, sent to the host and handed back once', async () => {
+    const { host, calls } = harness({
+      answer: (call) => ({
+        status: 200,
+        body: {
+          requestId: call.body.requestId,
+          data:
+            call.body.operation === 'user-workflow.list'
+              ? { workflows: [] }
+              : { workflow: { workflowId: WORKFLOW } },
+        },
+      }),
+    })
+    const first = (await host.call(WORKSPACE, 'webhook', {
+      workflowId: WORKFLOW,
+      enabled: true,
+      secret: 'chosen-by-the-window',
+    })) as Record<string, any>
+    const sent = calls.at(-1)!
+    expect(sent.path).toBe('/v1/user-workflows/webhook')
+    expect(sent.scopes).toEqual(['user-workflow:approve'])
+    expect(sent.body.payload.secret).toBe(first.secret)
+    expect(first.secret).not.toBe('chosen-by-the-window')
+    expect(first.endpoint).toEqual({
+      url: 'http://127.0.0.1:3210/v1/user-workflows/webhooks/deliver',
+      workspaceId: CP_WORKSPACE,
+      signatureHeader: 'x-user-workflow-signature',
+    })
+    // Rotating is turning it on again: a new secret each time.
+    const second = (await host.call(WORKSPACE, 'webhook', {
+      workflowId: WORKFLOW,
+      enabled: true,
+    })) as Record<string, any>
+    expect(second.secret).not.toBe(first.secret)
+    // Turning it off sends no secret and answers none.
+    const off = (await host.call(WORKSPACE, 'webhook', {
+      workflowId: WORKFLOW,
+      enabled: false,
+    })) as Record<string, any>
+    expect(calls.at(-1)!.body.payload).toEqual({ workflowId: WORKFLOW, enabled: false })
+    expect(off.secret).toBeUndefined()
+    expect(await host.call(WORKSPACE, 'endpoint', {})).toEqual(first.endpoint)
+  })
+
+  test('step claims and reports are the worker’s lane, never a window operation', async () => {
+    const claim = {
+      runId: RUN,
+      stepId: 'build',
+      title: 'Build',
+      prompt: 'Run the build',
+      attempt: 1,
+      inputs: {},
+      leaseExpiresAt: '2026-12-16T12:30:00.000Z',
+      workflowId: WORKFLOW,
+    }
+    const { host, calls } = harness({
+      answer: (call) => ({
+        status: 200,
+        body: {
+          requestId: call.body.requestId,
+          data:
+            call.body.operation === 'user-workflow.step.claim'
+              ? { claim }
+              : call.body.operation === 'user-workflow.list'
+                ? { workflows: [] }
+                : { run: {} },
+        },
+      }),
+    })
+    expect(await refusal(host.call(WORKSPACE, 'claim', {}))).toBe('invalid_request')
+    expect(await refusal(host.call(WORKSPACE, 'report', {}))).toBe('invalid_request')
+    expect(await host.claim(WORKSPACE)).toEqual(claim)
+    await host.report(WORKSPACE, {
+      runId: RUN,
+      stepId: 'build',
+      attempt: 1,
+      outcome: 'succeeded',
+      outputReference: 'dev-session:abc',
+    })
+    expect(calls.slice(1).map((call) => [call.path, call.scopes.join()])).toEqual([
+      ['/v1/user-workflows/steps/claim', 'user-workflow:execute'],
+      ['/v1/user-workflows/steps/report', 'user-workflow:execute'],
+    ])
+    expect(calls[1]!.body.payload).toEqual({})
+    expect(calls[2]!.body.payload.outcome).toBe('succeeded')
+  })
+
+  test('a host from before step runs answers the new routes as outdated', async () => {
+    const { host } = harness({
+      answer: (call) =>
+        call.body.operation === 'user-workflow.list'
+          ? { status: 200, body: { requestId: call.body.requestId, data: { workflows: [] } } }
+          : { status: 404, body: { message: 'Cannot POST' } },
+    })
+    expect(await refusal(host.call(WORKSPACE, 'pause', { runId: RUN }))).toBe(
+      'user_workflows_outdated'
+    )
+  })
+
+  test('the worker’s controls answer only when the shell has a worker', async () => {
+    expect(await refusal(harness().host.call(WORKSPACE, 'worker', {}))).toBe('invalid_request')
+    const asked: unknown[] = []
+    const { host, calls } = harness({
+      worker: () => ({
+        status: async (workspaceId) => (asked.push(['status', workspaceId]), { enabled: false }),
+        configure: async (workspaceId, input) => (
+          asked.push(['configure', workspaceId, input]),
+          { enabled: true }
+        ),
+        checkouts: async (workspaceId) => (
+          asked.push(['checkouts', workspaceId]),
+          { checkouts: [] }
+        ),
+      }),
+    })
+    expect(await host.call(WORKSPACE, 'worker', {})).toEqual({ enabled: false })
+    expect(await host.call(WORKSPACE, 'workerSet', { worktreeId: 'w1' })).toEqual({ enabled: true })
+    expect(await host.call(WORKSPACE, 'checkouts', {})).toEqual({ checkouts: [] })
+    expect(asked).toEqual([
+      ['status', WORKSPACE],
+      ['configure', WORKSPACE, { worktreeId: 'w1' }],
+      ['checkouts', WORKSPACE],
+    ])
+    expect(calls).toEqual([])
   })
 })

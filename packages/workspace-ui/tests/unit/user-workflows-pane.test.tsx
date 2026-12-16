@@ -83,6 +83,46 @@ function service(overrides: Partial<Service> = {}, calls: string[] = []): Servic
       calls.push(`cancel:${runId}`)
       return run({ state: 'cancelled' })
     },
+    pause: async (_workspace, runId) => {
+      calls.push(`pause:${runId}`)
+      return run({ paused: { at: '2026-12-15T10:06:00Z' } })
+    },
+    resume: async (_workspace, runId) => {
+      calls.push(`resume:${runId}`)
+      return run()
+    },
+    decide: async (_workspace, runId, stepId, decision) => {
+      calls.push(`decide:${runId}:${stepId}:${decision}`)
+      return run({ state: decision === 'approve' ? 'succeeded' : 'failed' })
+    },
+    enableWebhook: async (_workspace, workflowId) => {
+      calls.push(`webhook:on:${workflowId}`)
+      return {
+        workflow: workflow({ webhook: { configuredAt: '2026-12-15T10:02:00Z' } }),
+        // A fake built by concatenation, never a real-looking secret in a fixture.
+        secret: `${'q'.repeat(43)}-${calls.length}`,
+        endpoint: {
+          url: 'http://127.0.0.1:3210/v1/user-workflows/webhooks/deliver',
+          workspaceId: 'wsp_01JABCDEF0123456789ABCDEFG',
+          signatureHeader: 'x-user-workflow-signature',
+        },
+      }
+    },
+    disableWebhook: async (_workspace, workflowId) => {
+      calls.push(`webhook:off:${workflowId}`)
+      return workflow()
+    },
+    webhookEndpoint: async () => ({
+      url: 'http://127.0.0.1:3210/v1/user-workflows/webhooks/deliver',
+      workspaceId: 'wsp_01JABCDEF0123456789ABCDEFG',
+      signatureHeader: 'x-user-workflow-signature',
+    }),
+    stepWorker: async () => ({ enabled: false }),
+    setStepWorker: async (_workspace, worktreeId) => {
+      calls.push(`worker:${worktreeId}`)
+      return worktreeId ? { enabled: true, worktreeId } : { enabled: false }
+    },
+    checkouts: async () => [{ worktreeId: 'wt_1', label: 'adea' }],
     ...overrides,
   }
 }
@@ -288,4 +328,130 @@ test('only the exact approved version may run on its schedule', () => {
       workflow({ approval: { version: 2, specDigest: DIGEST, approvedAt: '2026-12-15T10:00:00Z' } })
     )
   ).toBe('approved')
+})
+
+test('history shows each step’s evidence, and a waiting approval is decided here', async () => {
+  const calls: string[] = []
+  const twoSteps = workflow({
+    spec: {
+      ...workflow().spec,
+      steps: [
+        { id: 'triage', title: 'Triage', kind: 'agent', prompt: 'Sort issues', maxAttempts: 2 },
+        { id: 'ship', title: 'Ship it', kind: 'approval', maxAttempts: 1 },
+      ],
+    },
+  })
+  const { container, button } = mount(
+    service(
+      {
+        list: async () => [twoSteps],
+        runs: async () => [
+          run({
+            steps: [
+              {
+                stepId: 'triage',
+                kind: 'agent',
+                state: 'succeeded',
+                attempts: 2,
+                finishedAt: '2026-12-15T10:20:00Z',
+                summary: 'The agent finished its turn in a Dev session on this computer.',
+                outputReference: 'dev-session:ses_1',
+              },
+              { stepId: 'ship', kind: 'approval', state: 'waiting', attempts: 0 },
+            ],
+          }),
+        ],
+      },
+      calls
+    )
+  )
+  await settle()
+  button('History').click()
+  await settle()
+  const steps = [...container.querySelectorAll('[data-slot="user-workflow-step-run"]')]
+  expect(steps.map((step) => step.getAttribute('data-step-id'))).toEqual(['triage', 'ship'])
+  expect(steps[0]!.textContent).toContain('Done')
+  expect(steps[0]!.textContent).toContain('attempt 2')
+  expect(steps[0]!.textContent).toContain('Workflow · Triage')
+  expect(steps[1]!.textContent).toContain('Waiting for your decision')
+  button('Approve', steps[1]!).click()
+  await settle()
+  expect(calls).toEqual(['decide:uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD:ship:approve'])
+})
+
+test('a running run pauses and resumes', async () => {
+  const calls: string[] = []
+  const { container, button } = mount(service({}, calls))
+  await settle()
+  button('History').click()
+  await settle()
+  button('Pause').click()
+  await settle()
+  expect(container.querySelector('[data-slot="user-workflow-run"]')!.textContent).toContain(
+    'Paused'
+  )
+  button('Resume').click()
+  await settle()
+  expect(calls).toEqual([
+    'pause:uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+    'resume:uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+  ])
+})
+
+test('a webhook secret is shown once when set or rotated, and gone after Done', async () => {
+  const calls: string[] = []
+  const { container, button } = mount(
+    service(
+      { list: async () => [workflow({ spec: { ...workflow().spec, schedule: undefined } })] },
+      calls
+    )
+  )
+  await settle()
+  button('Set up webhook').click()
+  await settle()
+  const panel = () => container.querySelector('[data-slot="user-workflow-webhook-setup"]')
+  const secret = () =>
+    [...(panel()?.querySelectorAll('input') ?? [])]
+      .map((input) => input.value)
+      .find((value) => value.startsWith('qqq'))
+  const first = secret()
+  expect(first).toBeDefined()
+  expect(panel()!.textContent).toContain('It is not shown again.')
+  expect(container.textContent).toContain('Webhook')
+  // A webhook runs only an approved version, so the workflow asks for approval.
+  expect(container.textContent).toContain('Needs approval')
+  button('Done', panel()!).click()
+  await settle()
+  expect(panel()).toBeNull()
+  expect(container.innerHTML).not.toContain(first!)
+  button('Rotate secret').click()
+  await settle()
+  expect(secret()).toBeDefined()
+  expect(secret()).not.toBe(first)
+  button('Turn off webhook').click()
+  await settle()
+  expect(panel()).toBeNull()
+  expect(calls).toEqual([
+    'webhook:on:uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+    'webhook:on:uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+    'webhook:off:uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+  ])
+})
+
+test('agent steps run in the checkout picked for this computer', async () => {
+  const calls: string[] = []
+  const { container } = mount(service({}, calls))
+  await settle()
+  const select = container.querySelector<HTMLSelectElement>(
+    'select[aria-label="Checkout for agent steps"]'
+  )!
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    'Not on this computer',
+    'adea',
+  ])
+  select.value = 'wt_1'
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+  expect(calls).toEqual(['worker:wt_1'])
+  expect(select.value).toBe('wt_1')
 })

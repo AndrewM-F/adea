@@ -224,6 +224,7 @@ import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-cr
 import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createUserWorkflowsHost } from '../pi-device/local-workflows'
+import { createWorkflowStepWorker, workflowStepWorkerFile } from '../pi-device/workflow-step-worker'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 import { createSelfRelaySessions } from '../pi-device/self-relay-sessions'
 import { idleUpdateCheckAllowed, nonessentialTrafficDisabled } from '../network-policy'
@@ -1186,6 +1187,29 @@ const promptLinkInbox = createPromptLinkInbox({
   announce: () => announcePromptLink(),
   present: () => presentDesktopShellWindow(),
 })
+// User-authored workflows (adea#400), answered by this machine's Pi host, never the cloud. The
+// step worker runs a workflow's agent steps as Dev sessions here, once a checkout is chosen.
+const userWorkflows = createUserWorkflowsHost({
+  host: () => piDevice.localHost(),
+  worker: () => workflowStepWorker.control,
+})
+const workflowStepWorker = createWorkflowStepWorker({
+  lane: userWorkflows,
+  host: () => piDevice.localHost(),
+  settings: workflowStepWorkerFile(join(DATA_DIR, 'desktop-state', 'workflow-step-worker.json')),
+  dev: {
+    scope: () => {
+      try {
+        return identity.currentScope()
+      } catch {
+        return undefined
+      }
+    },
+    // `authority` exists once the shell has started; the worker's first pass comes after that.
+    dispatch: (command) => authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
+  },
+})
+workflowStepWorker.start()
 const baseInvoke = createCommandSurface(DATA_DIR, {
   promptLinks: { take: () => promptLinkInbox.take() },
   macPermissions,
@@ -1193,8 +1217,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   windowCapture,
   usageLimits,
   providerProfiles,
-  // User-authored workflows (adea#400), answered by this machine's Pi host, never the cloud.
-  userWorkflows: createUserWorkflowsHost({ host: () => piDevice.localHost() }),
+  userWorkflows,
   authStore,
   appVersion: APP_VERSION,
   localAgent,
