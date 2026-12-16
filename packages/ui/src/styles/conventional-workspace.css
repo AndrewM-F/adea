@@ -782,6 +782,26 @@
   max-width: 78rem;
   margin: 0 auto;
 }
+/* A roster card leads with a big logo in a rounded tile, like the app tiles. */
+.conventional-agent-grid [data-agent-logo],
+.conventional-agent-grid [data-agent-logo] > * {
+  border-radius: 1rem;
+}
+.conventional-agent-grid [data-agent-logo] {
+  box-shadow: 0 0 0 1px var(--border);
+}
+/* A provider no agent is linked from yet: dashed, flat and faded so it reads as switched off.
+   Only its Connect button keeps full strength. */
+.conventional-agent-grid > [data-provider-card] {
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
+}
+.conventional-agent-grid > [data-provider-card] > [data-slot='card-header'],
+.conventional-agent-grid > [data-provider-card] > [data-slot='card-content'] {
+  opacity: 0.6;
+  filter: grayscale(1);
+}
 .conventional-dependency-results {
   display: grid;
   gap: 0.125rem;

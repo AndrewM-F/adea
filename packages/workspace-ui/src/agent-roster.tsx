@@ -1,4 +1,4 @@
-import type { MessagingConnectionsService } from '@adea-ai/api-client'
+import type { ApiExternalAgentLink, MessagingConnectionsService } from '@adea-ai/api-client'
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 import { Bot, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
 import {
@@ -27,7 +27,8 @@ import {
 } from './agent-profile-options'
 import { agentProfileIds, agentProfileLabel, agentProfileStateNotice } from './agent-profile-state'
 import type { ExternalAgentService } from './external-agent-connect'
-import { EXTERNAL_PROVIDER_LABELS } from './external-agent-labels'
+import { EXTERNAL_PROVIDER_LABELS, EXTERNAL_PROVIDERS } from './external-agent-labels'
+import { EXTERNAL_PROVIDER_MARKS } from './external-agent-marks'
 import { keyedRows } from './keyed-rows'
 import { profilePhotoFromFile } from './local-profile'
 import { createClientRequestId } from './request-id'
@@ -140,6 +141,87 @@ function AgentAvatar(props: {
   )
 }
 
+type ExternalProvider = ApiExternalAgentLink['provider']
+
+/**
+ * The big logo a roster card leads with: the Agent's picture (Octy for the lead), else the mark of
+ * the provider it lives with, else the bot glyph. A rounded tile, like the app tiles.
+ */
+function AgentLogo(props: { src?: string; provider?: ExternalProvider }) {
+  const mark = () => (props.provider ? EXTERNAL_PROVIDER_MARKS[props.provider] : undefined)
+  return (
+    <Avatar aria-hidden="true" data-agent-logo="" class="size-16 shrink-0">
+      <Show when={props.src} keyed>
+        {(image) => <AvatarImage src={image} alt="" />}
+      </Show>
+      <span class="flex size-full items-center justify-center bg-muted text-foreground">
+        <Show when={mark()} fallback={<Bot class="size-8 text-muted-foreground" />}>
+          {(current) => (
+            <svg viewBox={current().viewBox} class="size-9" fill="currentColor">
+              <path d={current().d} />
+            </svg>
+          )}
+        </Show>
+      </span>
+    </Avatar>
+  )
+}
+
+/**
+ * A provider Adea can link an agent from, with none linked yet. The card reads as switched off
+ * (dashed, faded, "Not connected") so it is never mistaken for an agent, and its one live control
+ * is Connect, which opens the connect sheet on that provider.
+ */
+function ExternalProviderCard(props: {
+  provider: ExternalProvider
+  name: string
+  detail: string
+  onConnect: (provider: ExternalProvider) => void
+}) {
+  const titleId = () => `external-provider-card-${props.provider}`
+  return (
+    <Card
+      role="article"
+      aria-labelledby={titleId()}
+      data-connected="false"
+      data-provider-card=""
+      class="min-w-0"
+    >
+      <CardHeader>
+        <div class="flex min-w-0 flex-col items-center gap-2 text-center">
+          <AgentLogo provider={props.provider} />
+          <CardTitle id={titleId()} role="heading" aria-level="2" class="max-w-full">
+            <span class="block truncate text-muted-foreground" title={props.name}>
+              {props.name}
+            </span>
+          </CardTitle>
+          <Badge variant="outline">Not connected</Badge>
+        </div>
+      </CardHeader>
+      <CardContent>
+        <p
+          class="line-clamp-3 min-h-10 text-center text-sm text-muted-foreground"
+          title={props.detail}
+        >
+          {props.detail}
+        </p>
+      </CardContent>
+      <CardFooter class="mt-auto min-w-0">
+        <Button
+          type="button"
+          variant="outline"
+          class="min-w-0 flex-1"
+          aria-label={`Connect ${props.name}`}
+          onClick={() => props.onConnect(props.provider)}
+        >
+          <Link2 aria-hidden="true" />
+          <span class="truncate">Connect</span>
+        </Button>
+      </CardFooter>
+    </Card>
+  )
+}
+
 /** The short profile problem a card shows; the full remediation is its tooltip. */
 function profileProblem(profile: AgentSummary['profile']): string {
   return profile.state === 'unavailable'
@@ -170,31 +252,34 @@ function AgentRosterCard(props: {
   return (
     <Card role="article" aria-labelledby={`agent-card-${agent().id}`} class="min-w-0">
       <CardHeader>
-        <div class="flex min-w-0 items-center gap-3">
-          <AgentAvatar agent={agent()} />
-          <div class="flex min-w-0 flex-1 flex-col gap-1">
-            <CardTitle id={`agent-card-${agent().id}`} role="heading" aria-level="2">
-              <span class="block truncate" title={agent().name}>
-                {agent().name}
-              </span>
-            </CardTitle>
-            <span class="flex min-w-0 items-center gap-2">
-              <Show when={agent().isWorkspaceLead === true}>
-                <Badge variant="subtle" title="Workspace lead">
-                  Lead
-                </Badge>
-              </Show>
-              <AgentStatusBadge agent={agent()} short />
+        <div class="flex min-w-0 flex-col items-center gap-2 text-center">
+          <AgentLogo src={agentAvatarSrc(agent())} provider={agent().external?.provider} />
+          <CardTitle
+            id={`agent-card-${agent().id}`}
+            role="heading"
+            aria-level="2"
+            class="max-w-full"
+          >
+            <span class="block truncate" title={agent().name}>
+              {agent().name}
             </span>
-          </div>
+          </CardTitle>
+          <span class="flex min-w-0 flex-wrap items-center justify-center gap-2">
+            <Show when={agent().isWorkspaceLead === true}>
+              <Badge variant="subtle" title="Workspace lead">
+                Lead
+              </Badge>
+            </Show>
+            <AgentStatusBadge agent={agent()} short />
+          </span>
         </div>
       </CardHeader>
       <CardContent>
         <div class="flex min-w-0 flex-col gap-3">
-          <p class="line-clamp-2 min-h-10 text-sm" title={role()}>
+          <p class="line-clamp-2 min-h-10 text-center text-sm" title={role()}>
             {role()}
           </p>
-          <dl class="flex min-w-0 flex-col gap-1 text-xs">
+          <dl class="mx-auto flex min-w-0 max-w-full flex-col gap-1 text-xs">
             <div class="flex min-w-0 gap-3">
               <dt class="min-w-14 shrink-0 text-muted-foreground">Project</dt>
               <dd class="min-w-0 truncate" title={project()}>
@@ -345,6 +430,7 @@ function AgentRosterCard(props: {
 export function AgentRoster(props: Props) {
   const [creating, setCreating] = createSignal(false)
   const [connecting, setConnecting] = createSignal(false)
+  const [connectProvider, setConnectProvider] = createSignal<ExternalProvider | undefined>()
   const [messagingOpen, setMessagingOpen] = createSignal(false)
   // Keep the opening revision through refetches; a concurrent edit must conflict.
   const [editingAgent, setEditingAgent] = createSignal<AgentSummary | null>(null)
@@ -354,8 +440,32 @@ export function AgentRoster(props: Props) {
   )
   // Keyed by agent id: an agents refetch updates cards in place instead of
   // remounting the grid on every new object identity.
+  // ADEA's own agents always come first; agents that live with a provider follow them.
+  const orderedAgents = createMemo(() => [
+    ...props.agents.filter((agent) => !agent.external),
+    ...props.agents.filter((agent) => agent.external),
+  ])
+  // Every provider that can be linked from this machine and has no live link yet gets its own
+  // switched-off card after the agents, so the connections Adea supports are in plain sight.
+  const unconnectedProviders = createMemo(() => {
+    if (!props.externalAgents) return []
+    const linked = new Set(
+      props.agents.flatMap((agent) =>
+        agent.external && agent.external.state !== 'revoked' ? [agent.external.provider] : []
+      )
+    )
+    return EXTERNAL_PROVIDERS.flatMap((entry) =>
+      entry.provider && !linked.has(entry.provider)
+        ? [{ provider: entry.provider, name: entry.name, detail: entry.detail }]
+        : []
+    )
+  })
+  const openConnect = (provider?: ExternalProvider) => {
+    setConnectProvider(provider)
+    setConnecting(true)
+  }
   const agentRows = keyedRows(
-    () => props.agents,
+    () => orderedAgents(),
     (agent) => agent.id,
     (previous, next) => previous.updatedAt === next.updatedAt
   )
@@ -388,7 +498,7 @@ export function AgentRoster(props: Props) {
           New Agent
         </Button>
         <Show when={props.externalAgents}>
-          <Button type="button" variant="outline" onClick={() => setConnecting(true)}>
+          <Button type="button" variant="outline" onClick={() => openConnect()}>
             <Link2 aria-hidden="true" />
             Connect agent
           </Button>
@@ -414,6 +524,7 @@ export function AgentRoster(props: Props) {
             <ExternalAgentConnectDialog
               open
               service={service()}
+              initialProvider={connectProvider()}
               onClose={() => {
                 setConnecting(false)
                 props.onExternalAgentsChanged?.()
@@ -473,6 +584,16 @@ export function AgentRoster(props: Props) {
       </Show>
       <div class="conventional-agent-grid">
         <For each={agentRows()}>{(entry) => renderAgent(entry.item)}</For>
+        <For each={unconnectedProviders()}>
+          {(entry) => (
+            <ExternalProviderCard
+              provider={entry.provider}
+              name={entry.name}
+              detail={entry.detail}
+              onConnect={openConnect}
+            />
+          )}
+        </For>
       </div>
       <Show when={!props.agents.length}>
         <WorkspaceEmpty

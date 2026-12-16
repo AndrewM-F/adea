@@ -7,6 +7,37 @@ export const EXTERNAL_PROVIDER_LABELS: Readonly<Record<ApiExternalAgentLink['pro
     openai_dot: 'OpenAI dot',
   }
 
+/** Every provider an agent can live with, and for those that cannot be linked yet, the reason. */
+export const EXTERNAL_PROVIDERS: readonly Readonly<{
+  id: string
+  name: string
+  detail: string
+  provider?: ApiExternalAgentLink['provider']
+}>[] = [
+  {
+    id: 'grok_bot',
+    name: 'Grok Bot',
+    detail: 'Premium, Super or Ultra. Pick the Bot by giving it a webhook routine.',
+    provider: 'grok_bot',
+  },
+  {
+    id: 'openai_dot',
+    name: 'OpenAI dot',
+    detail: 'A dot in ChatGPT. You add Adea as a plugin, then ask the dot to subscribe.',
+    provider: 'openai_dot',
+  },
+  {
+    id: 'meta_muse',
+    name: 'Meta Muse',
+    detail: 'Not available: Muse has no way for an app to message it.',
+  },
+  {
+    id: 'claude_duet',
+    name: 'Claude Duet',
+    detail: 'Not available: Duet has no way for an app to message it.',
+  },
+]
+
 const FAILURES: Readonly<Record<string, string>> = {
   RATE_LIMITED: 'the provider is limiting runs right now',
   WEBHOOK_REFUSED: 'the provider refused it; check the routine webhook',

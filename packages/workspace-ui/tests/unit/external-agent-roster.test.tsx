@@ -55,7 +55,15 @@ const grok: AgentSummary = {
   workspaceId: 'workspace-1',
 }
 
-function mount(withService: boolean) {
+const octy: AgentSummary = {
+  ...grok,
+  id: 'agent-octy',
+  name: 'Octy',
+  external: undefined,
+  isWorkspaceLead: true,
+}
+
+function mount(withService: boolean, agents: readonly AgentSummary[] = [grok]) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const root = document.createElement('div')
   document.body.append(root)
@@ -64,7 +72,7 @@ function mount(withService: boolean) {
       () => (
         <QueryClientProvider client={queryClient}>
           <AgentRoster
-            agents={[grok]}
+            agents={agents}
             busy={false}
             onArchive={noop}
             onCreate={noop}
@@ -118,6 +126,52 @@ describe('an agent that lives with a provider', () => {
       'Not delivered: it could not be sent'
     )
     expect(externalDeliveryText(undefined)).toBeUndefined()
+  })
+})
+
+const cards = (root: HTMLElement) => [
+  ...root.querySelectorAll<HTMLElement>('.conventional-agent-grid > [role="article"]'),
+]
+
+describe('the providers an agent can be linked from', () => {
+  test('each unlinked provider gets a not-connected card after ADEA agents', async () => {
+    const root = mount(true, [octy])
+    await until(() => cards(root).length === 3)
+    const [first, ...rest] = cards(root)
+    expect(first?.textContent).toContain('Octy')
+    expect(rest.map((card) => card.dataset.connected)).toEqual(['false', 'false'])
+    expect(rest.map((card) => card.querySelector('[role="heading"]')?.textContent)).toEqual([
+      'Grok Bot',
+      'OpenAI dot',
+    ])
+    for (const card of rest) expect(card.textContent).toContain('Not connected')
+    expect(root.textContent).not.toContain('Meta Muse')
+  })
+
+  test('a linked provider drops its card and its agent follows ADEA agents', async () => {
+    const root = mount(true, [grok, octy])
+    await until(() => cards(root).length === 3)
+    expect(cards(root).map((card) => card.querySelector('[role="heading"]')?.textContent)).toEqual([
+      'Octy',
+      'Research Bot',
+      'OpenAI dot',
+    ])
+  })
+
+  test('no provider cards where this machine cannot link one', async () => {
+    const root = mount(false, [octy])
+    await until(() => root.textContent?.includes('Octy') ?? false)
+    expect(cards(root)).toHaveLength(1)
+  })
+
+  test('Connect on a card opens the sheet on that provider', async () => {
+    const root = mount(true, [octy])
+    await until(() => cards(root).length === 3)
+    const connect = root.querySelector<HTMLButtonElement>('button[aria-label="Connect OpenAI dot"]')
+    connect?.click()
+    await until(() =>
+      [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Connect dot')
+    )
   })
 })
 

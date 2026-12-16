@@ -7,7 +7,7 @@
 import type { AgentSummary } from '@adea-ai/types'
 import type { ApiExternalAgentConnected, ApiExternalAgentLink } from '@adea-ai/api-client'
 import { Check, Copy } from '@lucide/solid'
-import { createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
@@ -17,6 +17,8 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+
+import { EXTERNAL_PROVIDERS } from './external-agent-labels'
 
 /** What the Agents view hands the sheet: this machine's link routes. */
 export type ExternalAgentService = Readonly<{
@@ -31,37 +33,6 @@ export type ExternalAgentService = Readonly<{
   ping: (agentId: string) => Promise<ApiExternalAgentLink>
   unlink: (agentId: string) => Promise<ApiExternalAgentLink>
 }>
-
-/** Who can be connected, and for those that cannot yet, the one reason. */
-const PROVIDERS: readonly Readonly<{
-  id: string
-  name: string
-  detail: string
-  provider?: ApiExternalAgentLink['provider']
-}>[] = [
-  {
-    id: 'grok_bot',
-    name: 'Grok Bot',
-    detail: 'Premium, Super or Ultra. Pick the Bot by giving it a webhook routine.',
-    provider: 'grok_bot',
-  },
-  {
-    id: 'openai_dot',
-    name: 'OpenAI dot',
-    detail: 'A dot in ChatGPT. You add Adea as a plugin, then ask the dot to subscribe.',
-    provider: 'openai_dot',
-  },
-  {
-    id: 'meta_muse',
-    name: 'Meta Muse',
-    detail: 'Not available: Muse has no way for an app to message it.',
-  },
-  {
-    id: 'claude_duet',
-    name: 'Claude Duet',
-    detail: 'Not available: Duet has no way for an app to message it.',
-  },
-]
 
 const PING_POLL_MS = 3_000
 
@@ -110,6 +81,8 @@ function connectNotice(cause: unknown): string {
 export function ExternalAgentConnectDialog(props: {
   open: boolean
   service: ExternalAgentService
+  /** The provider picked when the sheet opens, as from that provider's card. */
+  initialProvider?: ApiExternalAgentLink['provider']
   onClose: () => void
   /** The agent was made (pending): the roster should show it. */
   onConnected: (agent: AgentSummary) => void
@@ -120,7 +93,9 @@ export function ExternalAgentConnectDialog(props: {
     | Readonly<{ kind: 'setup'; connected: ApiExternalAgentConnected }>
     | Readonly<{ kind: 'checking'; agentId: string; link: ApiExternalAgentLink }>
   const [step, setStep] = createSignal<Step>({ kind: 'pick' })
-  const [provider, setProvider] = createSignal<ApiExternalAgentLink['provider']>('grok_bot')
+  const [provider, setProvider] = createSignal<ApiExternalAgentLink['provider']>(
+    untrack(() => props.initialProvider) ?? 'grok_bot'
+  )
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   let timer: ReturnType<typeof setInterval> | undefined
@@ -186,7 +161,7 @@ export function ExternalAgentConnectDialog(props: {
                 value={provider()}
                 onChange={(value) => setProvider(value as ApiExternalAgentLink['provider'])}
               >
-                <For each={PROVIDERS}>
+                <For each={EXTERNAL_PROVIDERS}>
                   {(entry) => (
                     <RadioGroupItem
                       variant="card"
