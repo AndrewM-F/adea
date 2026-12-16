@@ -859,11 +859,9 @@ export function GroupManageDialog(props: {
           </Show>
           <section class="flex flex-col gap-1" aria-label="Members">
             <div class="flex min-h-6 items-center justify-between gap-2 px-1">
-              <h3>
-                <Text variant="overline" tone="muted">
-                  Members
-                </Text>
-              </h3>
+              <Text as="h3" variant="overline" tone="muted">
+                Members
+              </Text>
               <Show when={stale()}>
                 <Button size="xs" variant="outline" onClick={review} data-group-stale="">
                   Review updated roster

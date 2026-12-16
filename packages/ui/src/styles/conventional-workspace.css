@@ -946,7 +946,6 @@
   }
 }
 
-.conventional-error,
 .conventional-skeleton {
   display: grid;
   max-width: 30rem;
@@ -958,14 +957,6 @@
   padding: 2rem;
   color: var(--cw-muted);
   text-align: center;
-}
-/* The 2rem alert mark is the error surface's own leading icon only. An
-   unscoped descendant selector also resized the icons inside the shared
-   Button — the retry arrow rendered at 2rem instead of the button's own
-   standard size. */
-.conventional-error > svg {
-  width: 2rem;
-  height: 2rem;
 }
 .visually-hidden {
   position: absolute !important;
