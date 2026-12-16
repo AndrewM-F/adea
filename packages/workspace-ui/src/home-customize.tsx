@@ -27,6 +27,7 @@ import {
   homeWidgetShown,
   type HomeClock,
   type HomeColorId,
+  type HomeColumnsChoice,
   type HomeRotation,
   type HomeSettingsV1,
 } from './home-settings'
@@ -350,6 +351,24 @@ export function HomeCustomizeSheet(props: {
             </Show>
 
             <SettingsSection title="Widgets">
+              {/* Auto is three columns on a color, which two would leave empty, and two over an
+                  image, so the scene shows on the right. Narrower windows draw fewer. */}
+              <SettingsRow label="Columns">
+                <ToggleGroup
+                  attached
+                  size="sm"
+                  variant="outline"
+                  aria-label="Columns"
+                  value={props.settings.columns}
+                  onChange={(value: string | null) =>
+                    value && set({ columns: value as HomeColumnsChoice })
+                  }
+                >
+                  <ToggleGroupItem value="auto">Auto</ToggleGroupItem>
+                  <ToggleGroupItem value="2">2</ToggleGroupItem>
+                  <ToggleGroupItem value="3">3</ToggleGroupItem>
+                </ToggleGroup>
+              </SettingsRow>
               <For
                 each={homeLayoutFor(props.settings.layout, props.widgets)
                   .flat()

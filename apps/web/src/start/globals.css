@@ -324,3 +324,36 @@ html[data-window-layers] .bg-popover {
 html[data-window-layers='glass'] .bg-popover {
   backdrop-filter: blur(1rem) saturate(140%);
 }
+
+/* Home on a plain color (`--home-ground`, home-view.tsx) is a full-bleed view, so its color must not
+   close the see-through window. The theme's own background is what the base already paints: Home
+   adds only the focused pane's lift, and drops to the base while the window is not focused, like
+   every pane. Another color tints the window: it paints at the focused level (the base while not
+   focused) over the base, so it keeps its hue and still lets the desktop through. */
+html[data-window-layers] [data-home-ground='theme'] {
+  background-color: color-mix(
+    in srgb,
+    var(--home-ground) calc(var(--window-layer-lift) * 100%),
+    transparent
+  );
+}
+
+html[data-window-layers][data-window-inactive] [data-home-ground='theme'] {
+  background-color: transparent;
+}
+
+html[data-window-layers] [data-home-ground='color'] {
+  background-color: color-mix(
+    in srgb,
+    var(--home-ground) calc(var(--window-layer-focused) * 100%),
+    transparent
+  );
+}
+
+html[data-window-layers][data-window-inactive] [data-home-ground='color'] {
+  background-color: color-mix(
+    in srgb,
+    var(--home-ground) calc(var(--window-layer-base) * 100%),
+    transparent
+  );
+}
