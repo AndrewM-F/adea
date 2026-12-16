@@ -245,9 +245,18 @@ Remote is a location, not a mode. The shared contract is
   It reports OS and architecture, execution provider and native harness
   readiness, active and preparing session counts, and CPU, memory and
   checkout-volume usage. Unavailable measurements are omitted.
-- Observations are bounded, timestamped inputs to placement. The controller
-  must verify equivalent checkout fingerprints and fresh capacity and recheck
-  the selected checkout at dispatch before it can use one to start work.
+- The desktop can request a read-only Direct placement plan for up to eight
+  explicitly selected machine checkouts. Adea checks the reference fingerprint,
+  observation freshness, requested OS, architecture, execution mode, harness
+  readiness and capacity before projecting eligible candidates into the
+  Control Plane Runtime SDK. It returns ranked choices, score reasons and
+  machine exclusions. Unknown metrics and saturated candidates are excluded.
+  A failed explicit choice produces no selected machine.
+- The plan uses the existing encrypted Direct route. The SDK evaluates and
+  ranks a local-to-each-host connection projection without starting a Control
+  Plane connection. The plan does not change host preferences or create a
+  session. Dispatch must recheck the selected checkout. A guest harness is
+  excluded when its readiness cannot be proven.
 
 ### Sandbox sessions (adea#329)
 
