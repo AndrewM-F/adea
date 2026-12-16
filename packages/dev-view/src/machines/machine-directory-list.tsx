@@ -9,6 +9,7 @@
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
+import type { DirectConnection } from '@adea-ai/types/dev-runtime'
 import { HostRow } from '@adea-ai/workspace-nav/host-mark'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -60,6 +61,30 @@ const PAGE_LABEL: Readonly<Record<MachinePage, string>> = {
   agents: 'Agents',
 }
 
+const DIRECT_ERROR: Readonly<Record<NonNullable<DirectConnection['lastError']>, string>> = {
+  unreachable: 'Direct connection unavailable',
+  identity: 'Host identity could not be verified',
+  revoked: 'Direct access revoked',
+  outcome_unknown: 'Last command outcome unknown',
+}
+
+function machineDetail(entry: DirectoryEntry): string | undefined {
+  const direct = entry.routes.find((route) => route.via === 'direct')
+  const connection = direct?.machine.connection
+  const route = connection?.route
+  return (
+    [
+      entry.os,
+      route
+        ? `${route.current ? 'Verified route' : 'Last verified route'} ${route.address} (${route.roundTripMs} ms)`
+        : undefined,
+      connection?.lastError ? DIRECT_ERROR[connection.lastError] : undefined,
+    ]
+      .filter(Boolean)
+      .join(' · ') || undefined
+  )
+}
+
 export type MachineDirectoryListProps = {
   entries: readonly DirectoryEntry[]
   busy: boolean
@@ -107,7 +132,7 @@ export function MachineDirectoryList(props: MachineDirectoryListProps) {
                 icon={<KindIcon kind={entry.kind} />}
                 title={entry.title}
                 muted={entry.status === 'offline' || entry.status === 'revoked'}
-                detail={entry.os}
+                detail={machineDetail(entry)}
                 badges={
                   <>
                     <StatusChip

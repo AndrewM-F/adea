@@ -389,10 +389,18 @@ describe('Dev work on a directly paired machine', () => {
     ).rejects.toMatchObject({ code: 'RELAY_OUTCOME_UNKNOWN', resend: undefined })
     expect(posts).toEqual([primary])
     expect(host.seen.map(({ request }) => request.operation)).toEqual(['dev.session.create'])
+    expect(session.connection()).toMatchObject({
+      route: { address: primary, current: false },
+      lastError: 'outcome_unknown',
+    })
 
     expect((await session.dev(ask('peer.hello'))).status).toBe(200)
     expect(posts).toEqual([primary, secondary])
     expect(substitute.seen).toHaveLength(0)
+    expect(session.connection()).toMatchObject({
+      route: { address: secondary, current: true, roundTripMs: expect.any(Number) },
+      lastError: 'outcome_unknown',
+    })
 
     primaryOffline = false
     time += 1_000

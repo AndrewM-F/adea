@@ -411,11 +411,20 @@ test('Your machines: status, reconnect, revoke and links to a machine’s pages 
                   {
                     id: 'd1',
                     name: 'studio',
-                    addresses: ['192.168.1.20:3290'],
+                    addresses: ['192.168.1.20:3290', '192.168.1.21:3290'],
                     machineCode: '7K2M-9QXA-3HPT-W4DE',
                     sessionCode: 'IJKL-MNOP-QRST-VWXY',
                     pairedAt: '2026-12-01T00:00:00Z',
                     state: directState,
+                    connection: {
+                      route: {
+                        address: '192.168.1.21:3290',
+                        roundTripMs: 12,
+                        observedAt: '2026-12-01T00:01:00Z',
+                        current: true,
+                      },
+                      lastError: 'outcome_unknown',
+                    },
                     direction: 'both',
                   },
                 ],
@@ -467,6 +476,8 @@ test('Your machines: status, reconnect, revoke and links to a machine’s pages 
   ])
   // The direction chosen when it was added is shown.
   expect(rows()[1]!.textContent).toContain('Both ways')
+  expect(rows()[1]!.textContent).toContain('Verified route 192.168.1.21:3290 (12 ms)')
+  expect(rows()[1]!.textContent).toContain('Last command outcome unknown')
   // Offline machines reconnect on their own route.
   expect(rows()[2]!.textContent).toContain('Offline')
   button('Reconnect lab')!.click()
