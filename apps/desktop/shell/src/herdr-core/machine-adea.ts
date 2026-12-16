@@ -382,51 +382,63 @@ export function createMachineAdea(input: {
     },
   }
 
+  async function changeMachine<T>(machine: string, run: () => Promise<T>): Promise<T> {
+    if (busy.has(machine))
+      throw new MachineAdeaError(
+        'busy',
+        `Another Adea setup or service change is running on ${machine}`
+      )
+    busy.add(machine)
+    try {
+      return await run()
+    } finally {
+      busy.delete(machine)
+    }
+  }
+
   return {
-    async setup(setup) {
-      if (busy.has(setup.machine))
-        throw new MachineAdeaError('busy', `Adea is already being set up on ${setup.machine}`)
-      busy.add(setup.machine)
-      try {
+    setup(setup) {
+      return changeMachine(setup.machine, async () => {
         await known(setup.machine)
         const done = await steps[setup.step](setup)
         return { machine: setup.machine, step: setup.step, ...done }
-      } finally {
-        busy.delete(setup.machine)
-      }
+      })
     },
 
     async service(machine, action) {
       if (!(MACHINE_ADEA_ACTIONS as readonly string[]).includes(action))
         throw new MachineAdeaError('invalid', 'unknown action')
-      await known(machine)
-      const store = await storeArgs(machine)
-      let lines: readonly string[] | undefined
-      if (action === 'start' || action === 'stop' || action === 'restart')
-        await must(machine, [...store, 'service', action])
-      else if (action === 'update') {
-        await must(machine, [...store, 'update'], 300)
-        // The unit runs the new release from its next start.
-        const restarted = await adea(machine, [...store, 'service', 'restart'])
-        if (restarted.code !== 0 && !/not installed/.test(restarted.stderr))
-          throw new MachineAdeaError('failed', reasonOf(restarted))
-      } else if (action === 'logs') {
-        const result = await must(machine, [...store, 'service', 'logs', '--lines', '200'])
-        lines = result.stdout
-          .split('\n')
-          .slice(0, 5000)
-          .map((line) => (line.length > 4096 ? line.slice(0, 4096) : line))
-        if (lines.at(-1) === '') lines = lines.slice(0, -1)
+      const operate = async () => {
+        await known(machine)
+        const store = await storeArgs(machine)
+        let lines: readonly string[] | undefined
+        if (action === 'start' || action === 'stop' || action === 'restart')
+          await must(machine, [...store, 'service', action])
+        else if (action === 'update') {
+          await must(machine, [...store, 'update'], 300)
+          // The unit runs the new release from its next start.
+          const restarted = await adea(machine, [...store, 'service', 'restart'])
+          if (restarted.code !== 0 && !/not installed/.test(restarted.stderr))
+            throw new MachineAdeaError('failed', reasonOf(restarted))
+        } else if (action === 'logs') {
+          const result = await must(machine, [...store, 'service', 'logs', '--lines', '200'])
+          lines = result.stdout
+            .split('\n')
+            .slice(0, 5000)
+            .map((line) => (line.length > 4096 ? line.slice(0, 4096) : line))
+          if (lines.at(-1) === '') lines = lines.slice(0, -1)
+        }
+        const now = await status(machine)
+        return {
+          machine,
+          action,
+          installed: now.installed,
+          running: now.running,
+          ...(now.version ? { version: now.version } : {}),
+          ...(lines ? { lines } : {}),
+        }
       }
-      const now = await status(machine)
-      return {
-        machine,
-        action,
-        installed: now.installed,
-        running: now.running,
-        ...(now.version ? { version: now.version } : {}),
-        ...(lines ? { lines } : {}),
-      }
+      return action === 'status' || action === 'logs' ? operate() : changeMachine(machine, operate)
     },
   }
 }

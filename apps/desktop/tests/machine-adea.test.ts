@@ -28,7 +28,7 @@ const INVITE = formatDirectPairInvite({ code: 'ABCDE-FGHJK', addresses: ['100.64
 
 /** A fake Core: answers each exec by the adea subcommand (or the script) it runs. */
 function fakeMachines(
-  answer: (run: Run, adea: readonly string[] | undefined) => Answer,
+  answer: (run: Run, adea: readonly string[] | undefined) => Answer | Promise<Answer>,
   coreId?: () => string
 ) {
   const runs: Run[] = []
@@ -50,7 +50,7 @@ function fakeMachines(
       async exec(_name: string, run: Run) {
         runs.push(run)
         const adea = run.argv[2] === RUN_ADEA_SCRIPT ? run.argv.slice(4) : undefined
-        const reply = answer(run, adea)
+        const reply = await answer(run, adea)
         return {
           code: reply.code ?? 0,
           signal: null,
@@ -272,6 +272,42 @@ describe('setting Adea up on an SSH machine', () => {
 })
 
 describe('managing Adea over SSH', () => {
+  test('a service update excludes setup and service changes until its restart settles', async () => {
+    const entered = Promise.withResolvers<void>()
+    const restart = Promise.withResolvers<Answer>()
+    const fake = fakeMachines((run, args) => {
+      if (args?.includes('restart')) {
+        entered.resolve()
+        return restart.promise
+      }
+      return linux(run, args) ?? {}
+    })
+    const adea = createMachineAdea({ machines: fake.machines })
+    const updating = adea.service('box', 'update').catch((error: unknown) => error)
+
+    try {
+      await Promise.race([
+        entered.promise,
+        updating.then(() => {
+          throw new Error('Expected the update to wait for restart')
+        }),
+      ])
+      await expect(adea.service('box', 'stop')).rejects.toMatchObject({ code: 'busy' })
+      await expect(
+        adea.setup({ machine: 'box', step: 'service', connect: 'direct' })
+      ).rejects.toMatchObject({ code: 'busy' })
+      expect(await adea.service('box', 'status')).toMatchObject({ running: true })
+      expect(fake.runs.some(({ argv }) => argv.includes('stop') || argv.includes('install'))).toBe(
+        false
+      )
+    } finally {
+      restart.resolve({ code: 1, stderr: 'restart failed' })
+    }
+
+    expect(await updating).toMatchObject({ code: 'failed', message: 'restart failed' })
+    expect(await adea.service('box', 'start')).toMatchObject({ running: true })
+  })
+
   test('start runs adea service start and reads the state back', async () => {
     const fake = fakeMachines((run, args) => linux(run, args) ?? {})
     const adea = createMachineAdea({ machines: fake.machines })

@@ -5332,7 +5332,8 @@ and the directory joins the routes on one row.
   `adea update` (then `adea service restart`), or `adea service logs --lines 200` there, then
   `adea status --json`, and answers `MachineAdeaService` (`installed`, `running`, `version`,
   `lines` for logs). `status` only reads.
-- Only one setup runs per machine at a time.
+- Only one setup step or service change runs per machine at a time. Status and
+  logs remain available while setup or a change runs.
 
 #### Dev work on machines this app controls
 
