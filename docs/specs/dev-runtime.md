@@ -5477,8 +5477,11 @@ own scope, `channel_unauthorized` otherwise).
   answered with but whose grant is no longer live is `permission_denied`; any other scope is
   `identity_mismatch`, and nothing is sent for either. `dev.terminal.attach` and
   `dev.terminal.input` for a machine's terminal mint local stream grants in that machine's scope,
-  whose sockets poll `peer.terminal.read` and send `peer.terminal.write`. Output from a machine
-  passes through `apps/web/src/lib/peer-terminal-filter.ts` before the pane sees it: OSC 0, 1, 2
+  whose sockets poll `peer.terminal.read` and send `peer.terminal.write`. A successful write
+  must acknowledge the full input byte count. A missing or mismatched count closes the
+  input stream and discards queued input without replaying the unconfirmed write.
+  Output from a machine passes through `apps/web/src/lib/peer-terminal-filter.ts` before the
+  pane sees it: OSC 0, 1, 2
   (titles), 4, 10, 11, 12 and their resets 104, 110, 111, 112 (colors) and 133 (prompt marks) are
   kept; every other OSC (52 clipboard, 8 hyperlinks, 7 cwd, notifications, private ones) and every
   DCS, APC, PM and SOS string, in ESC or UTF-8 C1 form, is replaced byte for byte with NUL, so
