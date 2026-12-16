@@ -52,6 +52,7 @@ export type StreamProvider = (session: StreamSession) => void
 
 export type SocketData = {
   identity?: ChannelIdentity
+  eventSocket?: { identity: ChannelIdentity; event: string }
   subscriptions: Set<string>
   stream?: StreamSession
 }
@@ -142,7 +143,7 @@ export function createChannelGateway(input: {
 }) {
   const { authority } = input
   type EventSubscriber = {
-    kind: 'sse' | 'mux' | 'ws'
+    kind: 'sse' | 'mux' | 'ws' | 'mux-ws'
     events: Set<string>
     socket?: ChannelSocket
     deliver: (frame: Uint8Array | string) => boolean
@@ -268,6 +269,54 @@ export function createChannelGateway(input: {
     })
   }
 
+  function releaseEventSocket(socket: ChannelSocket): void {
+    const identity = socket.data.eventSocket?.identity
+    if (!identity) return
+    const subscriber = multiplexedStreams.get(identity.channelId)
+    if (subscriber?.socket !== socket) return
+    for (const event of subscriber.events) unsubscribe(event, subscriber)
+    multiplexedStreams.delete(identity.channelId)
+  }
+
+  function openEventSocket(
+    socket: ChannelSocket,
+    { identity, event }: NonNullable<SocketData['eventSocket']>
+  ): void {
+    const queued = () => socket.getBufferedAmount()
+    const close = (code = 1000) => {
+      releaseEventSocket(socket)
+      socket.close(code)
+    }
+    if (!authority.canDeliverEvents(identity)) {
+      close(1008)
+      return
+    }
+    multiplexedStreams.get(identity.channelId)?.close()
+    const subscriber: EventSubscriber = {
+      kind: 'mux-ws',
+      socket,
+      events: new Set(),
+      queued,
+      close,
+      deliver: (frame) => {
+        if (!authority.canDeliverEvents(identity)) {
+          close(1008)
+          return false
+        }
+        if (
+          typeof frame !== 'string' ||
+          queued() + Buffer.byteLength(frame) > MUX_QUEUE_MAX_BYTES
+        ) {
+          close(1013)
+          return false
+        }
+        return socket.send(frame, false) !== 0
+      },
+    }
+    multiplexedStreams.set(identity.channelId, subscriber)
+    subscribe(event, subscriber)
+  }
+
   /** Delivers each authenticated event with one serialization per transport. */
   function publish(event: string, payload: unknown, json?: string): void {
     const subscribers = eventSubscribers.get(event)
@@ -276,6 +325,7 @@ export function createChannelGateway(input: {
     let sseFrame: Uint8Array | undefined
     let muxFrame: Uint8Array | undefined
     let wsFrame: string | undefined
+    let muxSocketFrame: string | undefined
     for (const subscriber of subscribers) {
       if (subscriber.kind === 'sse')
         subscriber.deliver(
@@ -288,6 +338,10 @@ export function createChannelGateway(input: {
           (muxFrame ??= sseEncoder.encode(
             `data: {"event":${JSON.stringify(event)}${encoded === undefined ? '' : `,"payload":${encoded}`}}\n\n`
           ))
+        )
+      else if (subscriber.kind === 'mux-ws')
+        subscriber.deliver(
+          (muxSocketFrame ??= `{"event":${JSON.stringify(event)}${encoded === undefined ? '' : `,"payload":${encoded}`}}`)
         )
       else
         subscriber.deliver(
@@ -567,13 +621,18 @@ export function createChannelGateway(input: {
         const event = url.searchParams.get('event')
         const token = url.searchParams.get('token')
         if (!channel || !credential || !event || !token) return unauthenticated()
-        const ok = authority.consumeEventsToken(
-          { channelId: channel, clientCredentialId: credential },
-          event,
-          token
-        )
-        if (!ok) return unauthenticated()
-        return sseStream(event, url.searchParams.get('mux') === '1' ? channel : undefined)
+        const identity = { channelId: channel, clientCredentialId: credential }
+        if (!authority.consumeEventsToken(identity, event, token)) return unauthenticated()
+        const multiplexed = url.searchParams.get('mux') === '1'
+        if (multiplexed && request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+          const accepted = upgrade(request, {
+            subscriptions: new Set(),
+            eventSocket: { identity, event },
+          })
+          // Bun ignores the fallback response after a successful upgrade.
+          return accepted ? new Response(null) : unauthenticated()
+        }
+        return sseStream(event, multiplexed ? channel : undefined)
       }
       if (path === '/__adea/events-subscribe' && request.method === 'POST') {
         if (!trusted(request)) return untrusted()
@@ -613,8 +672,16 @@ export function createChannelGateway(input: {
   }
 
   const websockets = {
-    open(_socket: ChannelSocket) {},
+    open(socket: ChannelSocket) {
+      if (socket.data.eventSocket) openEventSocket(socket, socket.data.eventSocket)
+    },
     message(socket: ChannelSocket, message: string | Uint8Array) {
+      if (socket.data.eventSocket) {
+        // The event socket is receive-only. Subscriptions still use signed HTTP requests.
+        releaseEventSocket(socket)
+        socket.close(1008)
+        return
+      }
       try {
         if (typeof message === 'string') {
           void handleTextMessage(socket, message)
@@ -626,6 +693,10 @@ export function createChannelGateway(input: {
       }
     },
     close(socket: ChannelSocket) {
+      if (socket.data.eventSocket) {
+        releaseEventSocket(socket)
+        return
+      }
       const data = socket.data
       const closing = data.stream
       data.stream?.inbound.markClosed()

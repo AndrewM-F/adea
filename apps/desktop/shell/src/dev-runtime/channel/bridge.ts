@@ -264,11 +264,8 @@ export function createBridgeScript(options: {
     })
   }
 
-  // Every listener shares ONE event stream. A browser allows about six connections to an origin and
-  // each EventSource holds one for good, so a stream per listener (menu, sign-in, git status, plus
-  // one for every terminal) used them all with two terminals open, and every later invoke waited for
-  // a free connection for good. The stream names the event on each frame; listeners after the first
-  // are added to it with a signed request.
+  // Each renderer shares one event socket across its listeners. WebSocket connections do not
+  // occupy one of WebKit's HTTP slots, so six pop-outs and the main window can still send commands.
   var handlers = {}
   var mux = null
   var listenPending = {}
@@ -350,7 +347,11 @@ export function createBridgeScript(options: {
         // shell to send its first frame right away) would otherwise race the connection and lose
         // frames: a terminal sat on "connecting" because its opened frame went nowhere.
         return new Promise(function (resolve, reject) {
-          var source = new EventSource(SHELL_ORIGIN + '/__adea/events?' + query)
+          var url = SHELL_ORIGIN + '/__adea/events?' + query
+          var usesSocket = typeof window.WebSocket === 'function'
+          var source = usesSocket
+            ? new window.WebSocket(url.replace(/^http/, 'ws'))
+            : new EventSource(url)
           var state = { source: source, events: {} }
           state.events[event] = true
           var settled = false
@@ -377,7 +378,7 @@ export function createBridgeScript(options: {
           source.onopen = function () {
             if (!settled) adopt()
           }
-          source.onerror = function () {
+          function failed() {
             if (settled) {
               if (mux !== state) return
               closeMux()
@@ -390,9 +391,13 @@ export function createBridgeScript(options: {
             source.close()
             reject(new Error('event channel refused'))
           }
-          // A slow connection must not stall the caller for good; it proceeds as before.
+          source.onerror = failed
+          if (usesSocket) source.onclose = failed
           timer = setTimeout(function () {
-            if (!settled) adopt()
+            if (!settled) {
+              if (usesSocket) failed()
+              else adopt()
+            }
           }, 5000)
         })
       })

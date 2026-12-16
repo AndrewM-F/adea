@@ -1250,6 +1250,12 @@ export function createChannelAuthority(options?: {
     capabilitySnapshot,
     mintEventsToken,
     consumeEventsToken,
+    canDeliverEvents(identity: ChannelIdentity): boolean {
+      const channel = channels.get(identity.channelId)
+      return (
+        channel?.clientCredentialId === identity.clientCredentialId && channel.expiresAt > now()
+      )
+    },
     registerCommandProvider,
     unregisterCommandProvider,
     registerStreamProvider,
