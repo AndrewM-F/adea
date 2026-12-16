@@ -25,16 +25,42 @@ import { liveServeProcess, processAlive } from './state'
 import { cliPlatform, installedLauncher, locateCliInstall } from './update'
 
 /** One service manager run; a non-zero status is a failure the operator sees verbatim. */
-type ServiceRun = Readonly<{ status: number | null; stderr: string }>
+type ServiceRun = Readonly<{ status: number | null; stderr: string; stdout?: string }>
 export type ServiceRunner = (argv: readonly string[]) => ServiceRun
 
 function runCommand(argv: readonly string[]): ServiceRun {
   try {
-    const result = Bun.spawnSync([...argv], { stdout: 'ignore', stderr: 'pipe', timeout: 30_000 })
-    return { status: result.exitCode, stderr: result.stderr.toString().trim() }
+    const result = Bun.spawnSync([...argv], { stdout: 'pipe', stderr: 'pipe', timeout: 30_000 })
+    return {
+      status: result.exitCode,
+      stderr: result.stderr.toString().trim(),
+      stdout: result.stdout.toString().trim(),
+    }
   } catch (error) {
     return { status: null, stderr: (error as Error).message }
   }
+}
+
+function windowsSystem32(systemRoot: string | undefined): string {
+  return win32.join(systemRoot || 'C:\\Windows', 'System32')
+}
+
+export function windowsTaskUser(
+  systemRoot: string | undefined,
+  run: ServiceRunner = runCommand
+): string {
+  const result = run([
+    win32.join(windowsSystem32(systemRoot), 'whoami.exe'),
+    '/user',
+    '/fo',
+    'csv',
+    '/nh',
+  ])
+  const sid = result.stdout?.trim().match(/^"[^\r\n]*","(S-1-\d+(?:-\d+)+)"$/)?.[1]
+  if (result.status !== 0 || !sid) {
+    throw new Error('Windows could not identify the current user for Task Scheduler')
+  }
+  return sid
 }
 
 export type ServicePlan = Readonly<{
@@ -159,7 +185,7 @@ export function servicePlan(
     home?: string
     uid?: number
     user?: string
-    /** Windows: the account the task runs as and starts at the logon of, `DOMAIN\\user`. */
+    /** Windows: the account the task runs as and starts at the logon of. */
     windowsUser?: string
     /** Windows: %SystemRoot%, where schtasks.exe is run from. */
     systemRoot?: string
@@ -270,7 +296,7 @@ export function servicePlan(
     const path = unitPath!
     // Beside the script, in this host's own path form, like the data directory itself.
     const taskXml = join(dirname(path), 'service-task.xml')
-    const system32 = win32.join(input.systemRoot || 'C:\\Windows', 'System32')
+    const system32 = windowsSystem32(input.systemRoot)
     const schtasks = win32.join(system32, 'schtasks.exe')
     // Beside the script, like launchd's StandardErrorPath on macOS. A task has no console to keep
     // serve's output, so the script appends both streams here; serve never logs a secret.
