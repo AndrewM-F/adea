@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { coreTarget, stageHerdrCore } from '../../../scripts/herdr-core.ts'
+import { coreTarget, socketSafeTempBase, stageHerdrCore } from '../../../scripts/herdr-core.ts'
 import {
   CoreError,
   connectCore,
@@ -461,7 +461,7 @@ beforeAll(async () => {
     target: coreTarget(),
     directory: join(tmpdir(), `adea-herdr-core-test-${pin.version}-${coreTarget()}`),
   })
-  scratch = mkdtempSync(join(tmpdir(), 'hc-'))
+  scratch = mkdtempSync(join(socketSafeTempBase(), 'hc-'))
   mkdirSync(join(scratch, 'run'), { mode: 0o700 })
 }, 120_000)
 
@@ -672,7 +672,7 @@ describe('real Herdr Core', () => {
       target: coreTarget(),
       directory: mkdtempSync(join(tmpdir(), 'adea-herdr-core-previous-')),
     })
-    const root = mkdtempSync(join(tmpdir(), 'hc-update-'))
+    const root = mkdtempSync(join(socketSafeTempBase(), 'hc-update-'))
     mkdirSync(join(root, 'run'), { mode: 0o700 })
     updateRoots.push(root)
     const env = isolatedEnv(root)
