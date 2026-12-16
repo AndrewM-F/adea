@@ -72,7 +72,7 @@ import {
 import { externalTerminalBundle, installedExternalTerminals } from '../../external-terminals'
 import type { ChannelAuthority } from '../channel/authority'
 import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
-import { analyzeBytes } from './content-analysis'
+import { analyzeBytes, applyEolPolicy } from './content-analysis'
 
 export { analyzeBytes } from './content-analysis'
 
@@ -386,27 +386,6 @@ function toFileEntry(
 }
 
 // ─── Content analysis (EOL / encoding) ──────────────────────────────────────
-
-function hasUtf8Bom(bytes: Uint8Array): boolean {
-  return bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
-}
-
-/** Explicit-policy EOL normalization. The BOM and the body are treated
- *  separately so a normalized write can never silently move the BOM; mixed
- *  files are only ever rewritten when the caller explicitly chose a policy. */
-function applyEolPolicy(bytes: Uint8Array, policy: 'preserve' | 'lf' | 'crlf'): Uint8Array {
-  if (policy === 'preserve') return bytes
-  const bomPrefix = hasUtf8Bom(bytes) ? bytes.slice(0, 3) : undefined
-  const body = bomPrefix ? bytes.slice(3) : bytes
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(body)
-  const normalized = policy === 'lf' ? text.replace(/\r\n/g, '\n') : text.replace(/\r?\n/g, '\r\n')
-  const encoded = new TextEncoder().encode(normalized)
-  if (!bomPrefix) return encoded
-  const merged = new Uint8Array(bomPrefix.length + encoded.length)
-  merged.set(bomPrefix, 0)
-  merged.set(encoded, bomPrefix.length)
-  return merged
-}
 
 // ─── Atomic write machinery ─────────────────────────────────────────────────
 

@@ -67,6 +67,7 @@ import { terminalAppearanceEnv } from '../../terminal/terminal-appearance'
 import { porcelainPaths } from '../worktree-session-environment'
 import { ensureBinding, signInServices } from './credential-binding'
 import { KEYRING_LOCKED_MESSAGE, SBX_KEYRING_LOCKED, type SbxResult, type SbxRun } from './sbx'
+import { saveGuestFile, type SandboxFileSave } from './guest-file-write'
 import type { SandboxRecord, SandboxStore } from './store'
 
 /** The oldest `sbx` the provider runs: the release its device runs proved. */
@@ -592,6 +593,10 @@ export type SandboxExecutionProvider = ExecutionProvider &
       args?: readonly string[],
       timeoutMs?: number
     ): Promise<SbxResult>
+    saveGuestFile(
+      context: SessionExecutionContext,
+      request: SandboxFileSave
+    ): ReturnType<typeof saveGuestFile>
     publishPort(context: SessionExecutionContext, guestPort: number): Promise<SandboxPort>
     unpublishPort(context: SessionExecutionContext, hostPort: number): Promise<void>
     workState(context: SessionExecutionContext): Promise<SessionWorkState | undefined>
@@ -1029,6 +1034,24 @@ export function createSandboxExecutionProvider(
     if (record.guestPath && record.guestPath !== context.resource.guestPath)
       throw new ExecutionError('context_unavailable', 'the session sandbox moved')
     return record
+  }
+
+  async function runningGuest(context: SessionExecutionContext, ownsLifecycle: boolean) {
+    const record = requireRecord(ownsLifecycle ? context : routableExecutionContext(context))
+    if (record.state !== 'running' || !record.guestPath)
+      throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
+    // Exec would start a stopped sandbox, so first confirm this named guest is running.
+    const entry = await listed(record.name)
+    if (entry === 'unknown')
+      throw new ExecutionError('host_offline', 'Docker Sandboxes could not confirm the guest state')
+    if (entry === 'missing' || entry.state !== 'running')
+      throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
+    if (
+      (!ownsLifecycle && inFlight.has(context.sessionId)) ||
+      requireRecord(context).generation !== context.generation
+    )
+      throw new ExecutionError('stale_context', 'The session sandbox changed. Refresh the session.')
+    return { name: record.name, guestPath: record.guestPath }
   }
 
   async function sbx(args: readonly string[], timeoutMs?: number): Promise<SbxResult> {
@@ -1913,24 +1936,39 @@ export function createSandboxExecutionProvider(
     },
 
     async guestRun(context, script, args = [], timeoutMs): Promise<SbxResult> {
-      const record = requireRecord(routableExecutionContext(context))
-      if (record.state !== 'running' || !record.guestPath)
-        throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
-      // Exec would start a stopped sandbox: a guest read never does that behind the person.
-      const entry = await listed(record.name)
-      if (entry === 'unknown')
-        throw new ExecutionError(
-          'host_offline',
-          'Docker Sandboxes could not confirm the guest state'
-        )
-      if (entry === 'missing' || entry.state !== 'running')
-        throw new ExecutionError('context_unavailable', 'the session sandbox is stopped')
-      if (
-        inFlight.has(context.sessionId) ||
-        requireRecord(context).generation !== context.generation
-      )
-        throw new ExecutionError('stale_context', 'the session sandbox changed during the read')
+      const record = await runningGuest(context, false)
       return guest(record.name, script, [record.guestPath, ...args], timeoutMs)
+    },
+
+    saveGuestFile(context, request) {
+      return withLifecycle(context.sessionId, async () => {
+        if (request.expectedGeneration !== context.generation)
+          throw new ExecutionError('stale_context', 'Refresh the sandbox before saving.')
+        const record = await runningGuest(context, true)
+        return saveGuestFile(
+          (script, args, stdin) =>
+            input.sbx(
+              [
+                'exec',
+                '--no-progress',
+                '-i',
+                record.name,
+                'sh',
+                '-c',
+                script,
+                'sh',
+                record.guestPath,
+                ...args,
+              ],
+              {
+                stdin,
+                timeoutMs: 10_000,
+              }
+            ),
+          request,
+          now().toISOString()
+        )
+      })
     },
 
     async publishPort(context, guestPort): Promise<SandboxPort> {

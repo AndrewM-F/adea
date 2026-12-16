@@ -1625,6 +1625,13 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.sandbox.saveFile': {
+    body: "{ runtimeSessionId: string(1..256); expectedGeneration: integer(0..2147483647); worktreeId: string(1..256); path: string(1..4096); expectedIdentity: FileIdentity; contentBase64: string(0..43692); eolPolicy: 'preserve'|'lf'|'crlf' }",
+    capabilities: ['dev.files.write'],
+    reply: 'FileWriteResult',
+    resource: null,
+    stream: null,
+  },
   'dev.sandbox.guest': {
     body: "{ runtimeSessionId: string(1..256); expectedGeneration?: integer(0..2147483647); read: 'dev.files.list'|'dev.files.stat'|'dev.files.read'|'dev.files.search'|'dev.files.find'|'dev.git.status'|'dev.git.diff'|'dev.git.history'; worktreeId: string(1..256); path?: string(1..4096); offset?: uint64-string; length?: integer(1..262144); query?: string(1..4096); mode?: 'worktree'|'staged'|'commit'; ref?: string(1..256); includeHidden?: boolean; cursor?: string(1..512); limit?: integer(1..10000) }",
     capabilities: ['dev.files.read', 'dev.git.read'],

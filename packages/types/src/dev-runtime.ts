@@ -6773,6 +6773,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   // stand for, decoded by that read's own decoder.
   'dev.sandbox.status': (value) => decodeSandboxSessionReport(value),
   'dev.sandbox.restart': (value) => decodeSandboxSessionReport(value),
+  'dev.sandbox.saveFile': (value) => namedType('FileWriteResult', value, 'reply.value'),
   'dev.sandbox.guest': (value) => {
     const item = record(value, 'reply.value')
     exactKeys(item, ['operation', 'value'], [], 'reply.value')

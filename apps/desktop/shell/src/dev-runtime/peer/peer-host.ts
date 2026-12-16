@@ -438,6 +438,8 @@ export function createPeerDevRuntimeHost(input: {
       input.peerGitCheckoutAllowed?.(request.body.worktreeId) === false
     )
       return devRefusal(request, 'path_denied', 'The checkout overlaps private server data.')
+    if (request.operation === 'dev.sandbox.saveFile' && caller.access !== 'full')
+      return devRefusal(request, 'permission_denied', 'Full access is required to save files.')
     if (
       (request.operation === 'dev.sandbox.guest' || request.operation === 'dev.sandbox.restart') &&
       request.body.expectedGeneration === undefined

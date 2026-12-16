@@ -3,6 +3,7 @@
 // the session's own record, never from anything the client sends.
 import type { DevOperation } from '../../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../../packages/types/src/dev-runtime'
+import type { SandboxFileSave } from './guest-file-write'
 import type { SandboxGuestOperation } from '../../../../../../../packages/types/src/sandbox-session'
 import type { ChannelAuthority } from '../../channel/authority'
 import { sandboxDevError, type SandboxSessions } from './sessions'
@@ -21,6 +22,17 @@ export function registerSandboxRuntime(
         decoded.runtimeSessionId as string,
         typeof decoded.expectedGeneration === 'number' ? decoded.expectedGeneration : undefined
       )
+    },
+    'dev.sandbox.saveFile': async (body) => {
+      const decoded = devOperationDecoders['dev.sandbox.saveFile'].request(body)
+      return input.sessions.saveFile(decoded.runtimeSessionId as string, {
+        expectedGeneration: decoded.expectedGeneration as number,
+        worktreeId: decoded.worktreeId as string,
+        path: decoded.path as string,
+        expectedIdentity: decoded.expectedIdentity as SandboxFileSave['expectedIdentity'],
+        contentBase64: decoded.contentBase64 as string,
+        eolPolicy: decoded.eolPolicy as SandboxFileSave['eolPolicy'],
+      })
     },
     'dev.sandbox.guest': async (body) => {
       const decoded = devOperationDecoders['dev.sandbox.guest'].request(body)

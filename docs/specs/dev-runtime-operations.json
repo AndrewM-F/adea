@@ -1431,6 +1431,12 @@
       "body": "{ runtimeSessionId: string(1..256); expectedGeneration?: integer(0..2147483647) }",
       "reply": "SandboxSessionReport"
     },
+    "dev.sandbox.saveFile": {
+      "capabilities": ["dev.files.write"],
+      "resource": null,
+      "body": "{ runtimeSessionId: string(1..256); expectedGeneration: integer(0..2147483647); worktreeId: string(1..256); path: string(1..4096); expectedIdentity: FileIdentity; contentBase64: string(0..43692); eolPolicy: 'preserve'|'lf'|'crlf' }",
+      "reply": "FileWriteResult"
+    },
     "dev.sandbox.guest": {
       "capabilities": ["dev.files.read", "dev.git.read"],
       "resource": null,

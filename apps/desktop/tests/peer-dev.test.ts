@@ -220,6 +220,7 @@ describe('Dev work on a directly paired machine', () => {
       'dev.git.commit',
       'dev.terminal.terminate',
       'dev.sandbox.restart',
+      'dev.sandbox.saveFile',
       'dev.resources.processes',
       'dev.resources.metrics',
       'dev.terminal.create',

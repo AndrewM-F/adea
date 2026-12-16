@@ -300,10 +300,14 @@ Remote is a location, not a mode. The shared contract is
   guest tmux session outlived its terminal (an app or terminal host restart)
   is reattached by the next terminal opened. Harness launches are refused.
 - `dev.sandbox.guest` is the guest bridge (adea#338): `dev.files.list`,
-  `stat`, `search`, `find` and `dev.git.status`, `diff`, `history` answered
-  with `sbx exec` in the guest folder the session's record holds, as the reply
-  of the read they stand for. File bytes, writes, staging, commits, watchers,
-  harnesses and port forwarding stay "Unavailable in Sandbox".
+  `stat`, `read`, `search`, `find` and `dev.git.status`, `diff`, `history`
+  are answered by `sbx exec` in the guest folder the session's record holds.
+  `dev.sandbox.saveFile` saves up to 32 KiB of text to an existing file through
+  that session's guest. It requires the guest generation, checkout and full file
+  identity from a complete read. The guest verifies the original and replacement
+  digests, writes into a temporary file in the same directory and renames it after
+  rechecking the destination. File content travels through standard input. The
+  provider holds the session lifecycle guard during the save.
 
 ### Local and Worktree providers (adea#327, adea#328)
 
@@ -5266,8 +5270,10 @@ own scope, `channel_unauthorized` otherwise).
   pane requests a fresh guest report when the host reports a stale generation.
   File listing and metadata stay within the guest checkout even when a directory is a
   symlink. Paired Files can open a read-only preview from the guest. Each byte window carries at
-  most 96 KiB and binds to the same checkout and guest generation as metadata reads. File editing
-  and staging in the guest require separate provider contracts.
+  most 96 KiB and binds to the same checkout and guest generation as metadata reads. Complete
+  file reads carry a content digest. A peer with full access can edit and save existing text
+  files up to 32 KiB in that guest. The editor binds its saves to the guest it opened and keeps
+  unsaved edits when the file changed. Guest staging still requires a separate provider contract.
 - A full grant can stage and unstage on a paired checkout using its current worktree
   generation. The paired stage and unstage
   replies include up to six status entries and the updated index fingerprint. Controllers can

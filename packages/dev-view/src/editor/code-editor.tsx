@@ -63,6 +63,8 @@ export type CodeEditorProps = Readonly<{
   maxInlineWriteBytes?: number
   /** Forces the bounded preview surface even for a small text file. */
   previewOnlyReason?: string | undefined
+  /** Saving on this provider requires the identity of a complete file read. */
+  requireContentIdentity?: boolean
   /** The paired machine that owns this file. */
   machineLabel?: string
   /** Shows a close button; the tabbed editor closes from its tab instead. */
@@ -297,12 +299,15 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       const readiness = editingReadiness(read)
       const tooLargeToSave =
         props.maxInlineWriteBytes !== undefined && read.bytes.byteLength > props.maxInlineWriteBytes
-      if (!readiness.editable || tooLargeToSave || props.previewOnlyReason) {
-        setReadOnlyReason(
-          readiness.editable
-            ? (props.previewOnlyReason ?? 'file exceeds this machine’s save limit')
-            : readiness.reason
-        )
+      const previewReason =
+        props.previewOnlyReason ??
+        (tooLargeToSave
+          ? 'file exceeds this machine’s save limit'
+          : props.requireContentIdentity && !read.entry.identity.contentSha256
+            ? 'this host cannot save Sandbox files'
+            : undefined)
+      if (!readiness.editable || previewReason) {
+        setReadOnlyReason(readiness.editable ? previewReason : readiness.reason)
         setPreviewText(new TextDecoder('utf-8', { fatal: false }).decode(read.bytes))
         setStatus('ready')
         return
@@ -468,7 +473,10 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   async function overwrite(): Promise<void> {
     if (!props.runtime.preferenceScope?.()) return
     try {
-      setCas(editorCasAfterOverwritePin(await liveIdentity()))
+      const identity = props.requireContentIdentity
+        ? (await onFile<FileReadReply>('dev.files.read')).entry.identity
+        : await liveIdentity()
+      setCas(editorCasAfterOverwritePin(identity))
       await save()
     } catch (reply) {
       setNotice(describeError(reply))
@@ -526,7 +534,13 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
             <ToggleGroupItem value="source">Source</ToggleGroupItem>
           </ToggleGroup>
         </Show>
-        <Show when={!isMediaPreview(previewKind) && !props.previewOnlyReason}>
+        <Show
+          when={
+            !isMediaPreview(previewKind) &&
+            !props.previewOnlyReason &&
+            !(props.requireContentIdentity && readOnlyReason())
+          }
+        >
           <ActionButton
             type="button"
             variant="outline"

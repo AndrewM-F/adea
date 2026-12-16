@@ -10,7 +10,7 @@
 // - A sandbox stopped under the session (a Docker Sandboxes restart) reads as stopped with a
 //   `restart` action; restart starts the same sandbox again.
 // - Files, search and Source control reads go to the guest through the guest bridge.
-import type { DevError } from '../../../../../../../packages/types/src/dev-runtime'
+import type { DevError, FileWriteResult } from '../../../../../../../packages/types/src/dev-runtime'
 import {
   ExecutionError,
   type SessionExecutionContext,
@@ -22,6 +22,7 @@ import type {
 } from '../../../../../../../packages/types/src/sandbox-session'
 import { withTelemetryOptOut } from '../../../telemetry-opt-out'
 import { ProviderExecutionError } from '../common'
+import type { SandboxFileSave } from './guest-file-write'
 import { answerGuestRead, SandboxGuestError, type SandboxGuestRequest } from './guest-bridge'
 import {
   sandboxName,
@@ -97,6 +98,7 @@ export type SandboxSessions = Readonly<{
     wrapper?: GuestShellWrapper
   ): Promise<SandboxTerminalLaunch>
   /** One guest read, answered as the read it stands for. */
+  saveFile(sessionId: string, request: SandboxFileSave): Promise<FileWriteResult>
   guest(sessionId: string, request: SandboxGuestRequest): Promise<unknown>
   isSandboxSession(sessionId: string): boolean
   /**
@@ -346,6 +348,16 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
           ? { cwd: context.resource.guestPath }
           : {}),
       }
+    },
+
+    async saveFile(sessionId, request) {
+      const session = sandboxSession(sessionId)
+      if (request.worktreeId !== session.worktreeId)
+        throw devError('identity_mismatch', 'The checkout does not belong to the Sandbox session.')
+      if (pending.has(sessionId)) throw devError('invalid_state', 'Session starting', true)
+      const context = input.provider.storedContext(sessionId)
+      if (!context) throw devError('invalid_state', 'Session unavailable')
+      return input.provider.saveGuestFile(context, request)
     },
 
     async guest(sessionId, request) {
