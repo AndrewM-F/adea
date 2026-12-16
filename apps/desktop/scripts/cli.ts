@@ -75,7 +75,19 @@ export function cliArtifactName(
 /** The launcher: runs the bundled CLI on the bundled runtime, passing every argument through. */
 export function cliLauncher(platform: string = process.platform): string {
   if (platform === 'win32')
-    return '@echo off\r\n"%~dp0..\\lib\\bun.exe" "%~dp0..\\lib\\adea.js" %*\r\n'
+    return [
+      '@echo off',
+      'setlocal EnableExtensions DisableDelayedExpansion',
+      'set "ERRORLEVEL="',
+      // Entering a subroutine gives cmd the batch file's full path after a quoted PATH invocation.
+      'call :resolveLauncher',
+      '"%adeaBin%..\\lib\\bun.exe" "%adeaBin%..\\lib\\adea.js" %*',
+      'exit /b %ERRORLEVEL%',
+      ':resolveLauncher',
+      'set "adeaBin=%~dp0"',
+      'exit /b 0',
+      '',
+    ].join('\r\n')
   return [
     '#!/bin/sh',
     'set -eu',
