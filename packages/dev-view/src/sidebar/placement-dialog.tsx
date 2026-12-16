@@ -24,6 +24,7 @@ import {
 } from '../browser/command-core'
 import { createCurrentSignal } from '../current-signal'
 import type { DevRuntimeService } from '../platform'
+import type { DevNavPeer } from './dev-nav-model'
 
 export type PlacementMachine = Readonly<{
   id: string
@@ -39,6 +40,56 @@ export type PlacedSession = Readonly<{
   generation: number
   mode: ExecutionMode
 }>
+
+type PlacementPeer = Extract<DevNavPeer, { access: 'full' | 'view' }>
+
+export function PeerPlacementDialog(
+  props: Omit<Parameters<typeof PlacementDialog>[0], 'machines' | 'onPlaced'> & {
+    peers: readonly PlacementPeer[]
+    titleOf: (peer: PlacementPeer) => string
+    currentScope: () => Scope | undefined
+    refresh: () => Promise<unknown>
+    fail: (message: string) => void
+    select: (machineId: string, sessionId: string) => void
+  }
+) {
+  async function onPlaced(placed: PlacedSession) {
+    const owner = props.peers.find((peer) => peer.machineId === placed.machineId)
+    if (!owner) return
+    const { openPeerSessionTerminal } = await import('../peers/peer-session-controller')
+    const opened = await openPeerSessionTerminal(props.runtime, owner.scope, {
+      id: placed.sessionId,
+      worktreeId: placed.worktreeId,
+      generation: placed.generation,
+      executionMode: placed.mode,
+    })
+    if (!opened.ok) props.fail(`The session started on ${props.titleOf(owner)}. ${opened.message}`)
+    await props.refresh().catch(() => undefined)
+    const current = props.currentScope()
+    if (
+      current?.accountId === props.scope.accountId &&
+      current.workspaceId === props.scope.workspaceId &&
+      current.runtimeNodeId === props.scope.runtimeNodeId
+    )
+      props.select(placed.machineId, placed.sessionId)
+  }
+
+  return (
+    <PlacementDialog
+      runtime={props.runtime}
+      scope={props.scope}
+      reference={props.reference}
+      initialMode={props.initialMode}
+      machines={props.peers.map((peer) => ({
+        id: peer.machineId,
+        title: props.titleOf(peer),
+        projects: peer.projects,
+      }))}
+      onPlaced={onPlaced}
+      onClose={props.onClose}
+    />
+  )
+}
 
 const preferences = [
   { value: 'prefer', label: 'Prefer' },

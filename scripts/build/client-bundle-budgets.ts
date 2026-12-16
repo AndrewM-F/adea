@@ -684,22 +684,18 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // pages are lazy chunks; the Dev views grow only by the peer-dev operation table. Startup and
 // every other view stay inside their caps. These caps are set to exactly the measured values.
 //
-// Re-measured Dec 16 2026 for workflow step evidence, pause, approvals, webhooks and the step
-// worker (adea#400), against main d854fc7 with a plain `vite build --config vite.desktop.config.ts`,
-// both builds on the same machine:
-//   total      +13,078 raw / +3,974 gzip / +1 file
-//   Dev View shell gzip +8; Dev terminal gzip +1; Dev editor gzip +6
-// The new history, webhook and step-worker parts ride in the Workflows pane's own lazy chunk; the
-// Dev views move only by renamed chunk references. Startup and every other view stay inside their
-// caps. Each cap grows by exactly its measured delta.
+// Re-measured Dec 16 2026 with workflow step evidence (adea#400) and the remote execution
+// stack (#410) on main 17c96eb4: 8,615,047 raw / 2,917,504 gzip across 705 files.
+// Dev View shell is 511,353 raw / 188,172 gzip. Workflow history and the step worker remain
+// lazy, as do preview and placement. The total gzip cap is rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_617_387, gzipBytes: 2_914_336, fileCount: 702 },
+  total: { rawBytes: 8_617_387, gzipBytes: 2_917_632, fileCount: 705 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
     appLibrary: { rawBytes: 16_528, gzipBytes: 6_112 },
-    devShell: { rawBytes: 511_211, gzipBytes: 188_353 },
+    devShell: { rawBytes: 511_353, gzipBytes: 188_353 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
     devTerminal: { rawBytes: 1_127_000, gzipBytes: 356_493 },
@@ -1074,6 +1070,14 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
     throw new Error(
       'Workspace startup and Dev View shell must keep the runtime decoder contract lazy'
     )
+  }
+  const placementDialog = chunks.find(({ file }) => chunkName(file).startsWith('placement-dialog-'))
+  if (
+    placementDialog &&
+    (startupFiles.has(placementDialog.file) ||
+      staticClosure([devEntry, devLayout], chunksByFile).has(placementDialog.file))
+  ) {
+    throw new Error('Workspace startup and Dev View shell must keep machine placement lazy')
   }
   // The desktop bundler places CodeEditor inside the same lazy deck as its tabs.
   // Accept precisely one entry for the same route, not two independently charged copies.
