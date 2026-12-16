@@ -92,7 +92,7 @@ import {
   buildPortNavigationRequest,
   type BrowserNavigationRequest,
 } from './navigation-model'
-import { isPreviewableRow, mergeServers, type PreviewableServer } from './ports-model'
+import { mergeServers, type PreviewableServer } from './ports-model'
 import { MiniPreview } from './mini-preview'
 import { streamStatsLabel, type StreamStats } from './browser-latency'
 import { BrowserViewport } from './browser-viewport'
@@ -2107,14 +2107,18 @@ export function BrowserPane(props: BrowserPaneProps) {
                     <Badge
                       size="sm"
                       variant={
-                        isPreviewableRow(row)
+                        portNavigationRequest(row)
                           ? 'success'
                           : row.health === 'stale'
                             ? 'destructive'
                             : 'outline'
                       }
                     >
-                      {row.owner === 'adea' ? 'preview' : 'external'}
+                      {portNavigationRequest(row)
+                        ? 'preview'
+                        : row.owner === 'adea'
+                          ? 'observed'
+                          : 'external'}
                     </Badge>
                   </Button>
                 )}

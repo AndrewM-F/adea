@@ -29,7 +29,10 @@ export type DiscoveredLoopbackService = Readonly<{
 }>
 
 /** lsof -F output: `p<pid>`, `c<command>`, `n<name>` lines (t3code). */
-export function parseLsofOutput(raw: string): readonly DiscoveredLoopbackService[] {
+export function parseLsofOutput(
+  raw: string,
+  { distinguishProcesses = false } = {}
+): readonly DiscoveredLoopbackService[] {
   const seen = new Map<string, DiscoveredLoopbackService>()
   let pid: number | null = null
   let processName: string | null = null
@@ -38,8 +41,8 @@ export function parseLsofOutput(raw: string): readonly DiscoveredLoopbackService
     const tag = line.charAt(0)
     const value = line.slice(1)
     if (tag === 'p') {
-      const parsed = Number.parseInt(value, 10)
-      pid = Number.isFinite(parsed) && parsed > 0 ? parsed : null
+      const parsed = /^\d+$/.test(value) ? Number(value) : 0
+      pid = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
       processName = null
       continue
     }
@@ -50,7 +53,7 @@ export function parseLsofOutput(raw: string): readonly DiscoveredLoopbackService
     if (tag === 'n') {
       const port = parsePortFromLsofName(value)
       if (port === null) continue
-      const key = `localhost:${port}`
+      const key = distinguishProcesses ? `${port}:${pid}` : String(port)
       if (seen.has(key)) continue
       seen.set(key, { host: 'localhost', port, processName, pid })
     }
@@ -66,8 +69,8 @@ export function parsePortFromLsofName(name: string): number | null {
   if (lastColon < 0) return null
   const hostPart = trimmed.slice(0, lastColon)
   const portPart = trimmed.slice(lastColon + 1)
-  if (!LSOF_LOCAL_HOST_TOKENS.has(hostPart)) return null
-  const port = Number.parseInt(portPart, 10)
+  if (!LSOF_LOCAL_HOST_TOKENS.has(hostPart) || !/^\d{1,5}$/.test(portPart)) return null
+  const port = Number(portPart)
   if (!Number.isFinite(port) || port <= 0 || port >= 65_536) return null
   return port
 }
