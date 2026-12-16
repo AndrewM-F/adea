@@ -88,6 +88,11 @@ export function peerRefusalError(answer: PeerDevRefused, name: string): DevError
     case 'view':
       return devError('permission_denied', `${name} lets this computer look, not start work`)
     case 'outdated':
+      if (answer.code === 'DIRECT_DEV_UNAVAILABLE')
+        return devError(
+          'capability_unavailable',
+          `Enable Dev Runtime on ${name} or update Adea there.`
+        )
       return devError('capability_unavailable', `Update Adea on ${name}`)
     case 'host_offline':
       return devError('remote_unavailable', `Open Adea on ${name}`, true)

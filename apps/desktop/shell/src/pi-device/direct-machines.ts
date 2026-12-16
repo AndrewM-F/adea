@@ -704,8 +704,12 @@ export function createDirectMachines(options: {
               code: 'DIRECT_SESSION_REVOKED',
             }
           }
-          if (error instanceof RelayDeviceError)
+          if (error instanceof RelayDeviceError) {
+            // A clear 404 is from the Direct endpoint. A missing Dev resource has a sealed reply.
+            if (error.status === 404 && error.code === 'NOT_FOUND')
+              return { kind: 'refused', reason: 'outdated', code: 'DIRECT_DEV_UNAVAILABLE' }
             return peerRefusalFromRelay(error.code, error.status)
+          }
           if (error instanceof DirectPairError)
             return {
               kind: 'refused' as const,
