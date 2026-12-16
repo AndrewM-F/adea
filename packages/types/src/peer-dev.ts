@@ -96,6 +96,7 @@ export const PEER_DEV_OPERATIONS = {
   ...PEER_REPOSITORY_READ_OPERATIONS,
   ...PEER_SESSION_RESOURCE_READ_OPERATIONS,
   'peer.hello': 'read',
+  'peer.placement.inspect': 'operate',
   'peer.terminal.read': 'read',
   'peer.terminal.write': 'operate',
   'peer.preview.open': 'operate',

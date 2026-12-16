@@ -130,6 +130,7 @@ import {
 import { createProcessSampler } from './resources/sample-processes'
 import { createCappedCommandRunner, type CappedCommandRunner } from './resources/capped-command'
 import { observeSessionPorts } from './resources/session-ports'
+import { createPlacementObserver } from './peer/placement-observation'
 import {
   createPeerPreviewStream,
   type PeerPreviewSelection,
@@ -1465,8 +1466,74 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   let resolvePreview: (
     selection: PeerPreviewSelection
   ) => Promise<PeerPreviewTarget | undefined> = async () => undefined
+  const observePlacement =
+    input.scope && terminal && worktreeService
+      ? createPlacementObserver({
+          checkout(worktreeId) {
+            const checkout = lookupWorktree(worktreeId)
+            if (
+              !checkout ||
+              checkout.kind !== 'primary' ||
+              checkout.archived ||
+              checkout.lifecycle !== 'ready'
+            )
+              return undefined
+            const repo = scopedRepos().find((entry) => entry.id === checkout.repoId)
+            if (
+              repo?.kind !== 'git' ||
+              repo.lifecycle !== 'ready' ||
+              repo.canonicalRoot !== checkout.canonicalRoot ||
+              !repo.rootBookmarkId ||
+              !repo.gitCommonDirIdentity ||
+              servePrivateRoots.some(
+                (root) =>
+                  isPathInside(root, checkout.canonicalRoot) ||
+                  isPathInside(checkout.canonicalRoot, root)
+              )
+            )
+              return undefined
+            assertSessionRoot?.(worktreeId)
+            return { ...checkout, gitCommonDirIdentity: repo.gitCommonDirIdentity }
+          },
+          async modes() {
+            if (input.core?.state().status !== 'ready') return []
+            const modes: ('local' | 'worktree' | 'sandbox')[] = ['local']
+            if (worktreeRuntime) modes.push('worktree')
+            if ((await sandboxSessions?.readiness())?.state === 'ready') modes.push('sandbox')
+            return modes
+          },
+          readyHarnesses: () =>
+            harness
+              ?.discoveredFamilies()
+              .filter((entry) => entry.auth === 'ready')
+              .map((entry) => entry.harnessId) ?? [],
+          activity() {
+            let active = 0
+            let preparing = 0
+            for (const entry of projectSession?.localSessions() ?? []) {
+              if (entry.archived || sessionResourceMode(input.scope!, entry.id) === 'external')
+                continue
+              if (entry.lifecycle === 'preparing') preparing += 1
+              if (entry.lifecycle === 'active' || entry.lifecycle === 'ready') active += 1
+            }
+            return { active, preparing }
+          },
+          ...(input.machineStats ? { machineStats: input.machineStats } : {}),
+        })
+      : undefined
   const peerDevHostFor = (scope: Scope, grantsDir: string, direct = false) => {
     const store = createControlGrantStore({ path: controlGrantsPath(grantsDir) })
+    const fullDirectGrant = (peerId: string) =>
+      store
+        .list()
+        .some(
+          (grant) =>
+            grant.peerId === peerId &&
+            grant.via === 'direct' &&
+            grant.access === 'full' &&
+            grant.target === undefined &&
+            grant.revokedAt === undefined
+        )
     return createPeerDevRuntimeHost({
       scope,
       dispatch: (command) => input.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
@@ -1475,19 +1542,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       sandboxSessions: async () => (await sandboxSessions?.readiness())?.state === 'ready',
       ...(direct
         ? {
+            fullDirectGrant,
+            ...(observePlacement ? { observePlacement } : {}),
             preview: createPeerPreviewStream({
               resolve: (selection) => resolvePreview(selection),
-              granted: (peerId) =>
-                store
-                  .list()
-                  .some(
-                    (grant) =>
-                      grant.peerId === peerId &&
-                      grant.via === 'direct' &&
-                      grant.access === 'full' &&
-                      grant.target === undefined &&
-                      grant.revokedAt === undefined
-                  ),
+              granted: fullDirectGrant,
             }),
           }
         : {}),

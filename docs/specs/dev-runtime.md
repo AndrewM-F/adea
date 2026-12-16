@@ -230,6 +230,25 @@ Remote is a location, not a mode. The shared contract is
   environment override. Both modes use the same data directory and preserve
   existing Herdr sessions for full mode.
 
+### Direct placement observations (adea#417)
+
+- A full live Direct grant may request a capacity observation for one registered
+  primary Git checkout on the paired host. The host re-proves the root bookmark
+  and checkout identity before inspecting it and rechecks the registration and
+  grant before returning the observation. It resolves Git's common directory
+  relative to the checkout when Git reports a relative path. The request does
+  not clone, fetch, start a session or admit work through an account relay or a
+  forwarded SSH route.
+- A checkout must have one supported origin, a named branch and a clean
+  worktree. Its fingerprint covers the origin repository identity, branch and
+  exact commit. The observation contains no paths, URLs or credential references.
+  It reports OS and architecture, execution provider and native harness
+  readiness, active and preparing session counts, and CPU, memory and
+  checkout-volume usage. Unavailable measurements are omitted.
+- Observations are bounded, timestamped inputs to placement. The controller
+  must verify equivalent checkout fingerprints and fresh capacity and recheck
+  the selected checkout at dispatch before it can use one to start work.
+
 ### Sandbox sessions (adea#329)
 
 - `dev.session.create` with `executionMode: 'sandbox'` asks the host's Sandbox
