@@ -18,7 +18,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { chmod, copyFile, lstat, mkdtemp, open, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import type {
   DevCommand,
@@ -1388,13 +1388,14 @@ export function registerGitRuntime(input: GitRegistrarInput): {
 
       if (!sameIdentity(directoryIdentity(canonicalRoot).identity, rootIdentity))
         throw devError('unauthorized_root', 'The checkout root changed. Reopen the worktree.')
-      const indexPath = (
-        await runGitChecked(['rev-parse', '--path-format=absolute', '--git-path', 'index'], {
+      const reportedIndex = (
+        await runGitChecked(['rev-parse', '--git-path', 'index'], {
           cwd: canonicalRoot,
         })
       ).stdout.replace(/\r?\n$/, '')
-      if (!isAbsolute(indexPath) || basename(indexPath) !== 'index')
+      if (basename(reportedIndex) !== 'index')
         throw devError('invalid_state', 'Git could not locate the checkout index.')
+      const indexPath = resolve(canonicalRoot, reportedIndex)
       const lockPath = `${indexPath}.lock`
       let locked = false
       let tempDir: string | undefined
