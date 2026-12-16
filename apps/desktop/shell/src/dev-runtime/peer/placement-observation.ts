@@ -1,0 +1,174 @@
+import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+import { canonicalGitRemoteKey } from '../../../../../../packages/types/src/project-folders'
+import { readMachineStats, type MachineStats } from '../resources/machine-inventory'
+import { runGit } from '../worktrees/git-run'
+import { identityOfPath, sameIdentity } from '../worktrees/identity'
+import type { WorktreeRecord } from '../worktrees/service'
+
+type PlacementCheckout = Pick<
+  WorktreeRecord,
+  'canonicalRoot' | 'rootIdentity' | 'version' | 'generation'
+> & { gitCommonDirIdentity: WorktreeRecord['rootIdentity'] }
+
+type PlacementInput = {
+  checkout(worktreeId: string): PlacementCheckout | undefined
+  modes(): Promise<readonly ('local' | 'worktree' | 'sandbox')[]>
+  readyHarnesses(): readonly string[]
+  activity(): Readonly<{ active: number; preparing: number }>
+  machineStats?: (root: string) => MachineStats
+}
+
+const GIT_OPTIONS = { timeoutMs: 2_000, maxOutputBytes: 8192 }
+
+function digest(parts: readonly string[]): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+}
+
+// Reuse Adea's canonical GitHub identity on the public service. On other servers, keep the
+// protocol, port and path case so separate Git endpoints can never alias through normalization.
+function placementOrigin(value: string): string | undefined {
+  if (!value || value.length > 2048 || /[\s\\]/.test(value)) return undefined
+  const scp = /^git@([A-Za-z0-9.-]+):([A-Za-z0-9_./-]+)$/.exec(value)
+  try {
+    const url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : value)
+    if (
+      (url.protocol !== 'ssh:' && url.protocol !== 'https:') ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !/^\/(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\/?$/.test(url.pathname)
+    )
+      return undefined
+    if (
+      url.hostname === 'github.com' &&
+      (url.port === '' || (url.protocol === 'ssh:' && url.port === '22')) &&
+      (url.protocol !== 'ssh:' || url.username === 'git')
+    )
+      return canonicalGitRemoteKey(url.href)
+    // SSH usernames can designate separate repositories on a generic server.
+    // Refuse user-bearing HTTPS URLs so credentials never become identity input.
+    if (url.protocol === 'https:' && url.username) return undefined
+    return `${url.protocol}//${url.username ? `${url.username}@` : ''}${url.host}${url.pathname}`
+  } catch {
+    return undefined
+  }
+}
+
+function usedPermille(total: number | undefined, free: number | undefined): number | undefined {
+  if (!total || free === undefined || !Number.isFinite(total) || !Number.isFinite(free))
+    return undefined
+  if (total < 0 || free < 0 || free > total) return undefined
+  return Math.round((1 - free / total) * 1000)
+}
+
+export function createPlacementObserver(input: PlacementInput) {
+  const readStats = input.machineStats ?? readMachineStats
+  let pending = 0
+  return async (worktreeId: string, granted: () => boolean) => {
+    if (pending >= 4) return { status: 429, body: { code: 'busy' } }
+    pending += 1
+    try {
+      const checkout = input.checkout(worktreeId)
+      if (!checkout || realpathSync(checkout.canonicalRoot) !== checkout.canonicalRoot)
+        return { status: 404, body: { code: 'checkout_unavailable' } }
+      const cwd = checkout.canonicalRoot
+      if (
+        !sameIdentity(identityOfPath(cwd), checkout.rootIdentity) ||
+        !sameIdentity(identityOfPath(join(cwd, '.git')), checkout.gitCommonDirIdentity)
+      )
+        return { status: 404, body: { code: 'checkout_unavailable' } }
+      const observedAt = new Date().toISOString()
+      const statsBefore = readStats(cwd)
+      const opts = { cwd, ...GIT_OPTIONS }
+      const [origin, branch, top, modes] = await Promise.all([
+        runGit(['config', '--local', '--get-all', 'remote.origin.url'], opts),
+        runGit(
+          [
+            '-c',
+            'core.fsmonitor=false',
+            'status',
+            '--porcelain=v2',
+            '--branch',
+            '--untracked-files=normal',
+            '--ignore-submodules=none',
+            '-z',
+          ],
+          opts
+        ),
+        runGit(['rev-parse', '--show-toplevel', '--git-common-dir'], opts),
+        input.modes(),
+        delay(150),
+      ])
+      const status = branch.stdout.split('\0').filter(Boolean)
+      const head = status.find((entry) => entry.startsWith('# branch.head '))?.slice(14)
+      const oid = status.find((entry) => entry.startsWith('# branch.oid '))?.slice(13)
+      const remote = placementOrigin(origin.stdout.trim())
+      const [topLevel, commonDir, ...extraPaths] = top.stdout.replace(/\r?\n$/, '').split(/\r?\n/)
+      if (top.exitCode !== 0 || !topLevel || !commonDir || extraPaths.length !== 0)
+        return { status: 409, body: { code: 'checkout_not_equivalent' } }
+      // Older supported Git releases report a repository-relative common directory.
+      const commonPath = resolve(cwd, commonDir)
+      if (
+        origin.exitCode !== 0 ||
+        branch.exitCode !== 0 ||
+        realpathSync(topLevel) !== cwd ||
+        !sameIdentity(identityOfPath(realpathSync(commonPath)), checkout.gitCommonDirIdentity) ||
+        status.some((entry) => !entry.startsWith('# branch.')) ||
+        !remote ||
+        !head ||
+        head === '(detached)' ||
+        !oid ||
+        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid)
+      )
+        return { status: 409, body: { code: 'checkout_not_equivalent' } }
+
+      const current = input.checkout(worktreeId)
+      if (
+        !current ||
+        current.version !== checkout.version ||
+        current.generation !== checkout.generation ||
+        current.canonicalRoot !== cwd ||
+        !sameIdentity(identityOfPath(cwd), checkout.rootIdentity) ||
+        !sameIdentity(identityOfPath(realpathSync(commonPath)), current.gitCommonDirIdentity)
+      )
+        return { status: 409, body: { code: 'checkout_changed' } }
+      if (!granted()) return { status: 403, body: { code: 'placement_grant_required' } }
+
+      const stats = readStats(cwd)
+      const before = statsBefore.cpuTimes
+      const after = stats.cpuTimes
+      return {
+        status: 200,
+        body: {
+          observedAt,
+          checkout: {
+            id: worktreeId,
+            generation: checkout.generation,
+            fingerprint: digest([remote, head, oid]),
+          },
+          platform: process.platform,
+          arch: process.arch,
+          modes,
+          readyHarnesses: input.readyHarnesses().slice(0, 64),
+          activity: input.activity(),
+          pressure: {
+            cpu:
+              before && after
+                ? usedPermille(after.total - before.total, after.idle - before.idle)
+                : undefined,
+            memory: usedPermille(stats.memoryTotalBytes, stats.memoryFreeBytes),
+            disk: usedPermille(stats.disk?.totalBytes, stats.disk?.freeBytes),
+          },
+        },
+      }
+    } catch {
+      return { status: 503, body: { code: 'placement_unavailable' } }
+    } finally {
+      pending -= 1
+    }
+  }
+}

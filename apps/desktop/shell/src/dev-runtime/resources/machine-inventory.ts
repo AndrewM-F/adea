@@ -387,7 +387,7 @@ export type MachineStats = Readonly<{
   disk?: Readonly<{ freeBytes: number; totalBytes: number }>
 }>
 
-function defaultMachineStats(home: string): MachineStats {
+export function readMachineStats(root: string): MachineStats {
   let idle = 0
   let total = 0
   for (const cpu of cpus()) {
@@ -397,7 +397,7 @@ function defaultMachineStats(home: string): MachineStats {
   }
   let disk: MachineStats['disk']
   try {
-    const stats = statfsSync(home)
+    const stats = statfsSync(root)
     disk = { freeBytes: stats.bavail * stats.bsize, totalBytes: stats.blocks * stats.bsize }
   } catch {
     disk = undefined
@@ -452,7 +452,7 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
   const selfPid = input.selfPid ?? process.pid
   const selfUid = input.selfUid ?? process.getuid?.() ?? -1
   const home = input.home ?? homedir()
-  const machineStats = input.machineStats ?? (() => defaultMachineStats(home))
+  const machineStats = input.machineStats ?? (() => readMachineStats(home))
   const footprint = input.footprint === null ? undefined : (input.footprint ?? macFootprintReader())
 
   let pulls = 0

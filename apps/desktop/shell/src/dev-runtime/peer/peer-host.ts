@@ -43,6 +43,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { PeerDevCaller, PeerDevHost } from '../../pi-device/direct-dev'
 import { createPeerTerminalPump, PeerTerminalError, type OpenViewer } from './terminal-pump'
 import type { createPeerPreviewStream } from './preview-stream'
+import type { createPlacementObserver } from './placement-observation'
 
 const UINT64 = /^(0|[1-9][0-9]{0,19})$/
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
@@ -231,6 +232,8 @@ export function createPeerDevRuntimeHost(input: {
   worktreeSessions?: () => boolean
   sandboxSessions?: () => Promise<boolean>
   preview?: ReturnType<typeof createPeerPreviewStream>
+  observePlacement?: ReturnType<typeof createPlacementObserver>
+  fullDirectGrant?: (peerId: string) => boolean
   sessionResourceMode?: (runtimeSessionId: string) => 'host' | 'sandbox' | 'external' | undefined
   /** The terminal runtime's peer viewer; absent, terminal reads and writes are unavailable. */
   openViewer?: OpenViewer
@@ -475,6 +478,24 @@ export function createPeerDevRuntimeHost(input: {
       }
     if (request.operation === 'peer.terminal.read' || request.operation === 'peer.terminal.write')
       return terminal(request, caller)
+    if (request.operation === 'peer.placement.inspect') {
+      const granted = () =>
+        caller.access === 'full' && input.fullDirectGrant?.(caller.peerId) === true
+      if (!granted())
+        return refused(403, 'placement_grant_required', 'Full Direct access is required.')
+      const { worktreeId } = request.body
+      if (
+        request.resource ||
+        Object.keys(request.body).length !== 1 ||
+        typeof worktreeId !== 'string' ||
+        worktreeId.length < 1 ||
+        worktreeId.length > 256
+      )
+        return refused(400, 'invalid_placement', 'Select one registered checkout.')
+      return input.observePlacement
+        ? input.observePlacement(worktreeId, granted)
+        : refused(503, 'placement_unavailable', 'Placement is unavailable on this machine.')
+    }
     if (request.operation.startsWith('peer.preview.'))
       return input.preview
         ? input.preview.handle(request, caller)
