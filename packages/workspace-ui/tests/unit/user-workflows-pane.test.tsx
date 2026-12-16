@@ -3,6 +3,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
+
 const { render } = await import('@solidjs/web')
 const { UserWorkflowsPane } = await import('../../src/user-workflows-pane')
 const model = await import('../../src/user-workflows-model')
@@ -12,6 +14,7 @@ type Service = import('../../src/platform').UserWorkflowsService
 
 let dispose: (() => void) | undefined
 afterEach(() => {
+  clearRecordedToasts()
   dispose?.()
   document.body.innerHTML = ''
 })
@@ -166,7 +169,7 @@ test('a workflow with inputs asks for them before it runs', async () => {
     .querySelector('form[aria-label="Run Morning triage"]')!
     .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await settle()
-  expect(container.querySelector('[role="alert"]')?.textContent).toBe('branch is required.')
+  expect(recordedTitles()).toContain('branch is required.')
   type('input[aria-label="branch"]', 'main')
   type('input[aria-label="retries"]', '2')
   await settle()
@@ -216,8 +219,8 @@ test('a new workflow is checked before it saves; an edit saves the next version'
   expect(calls.at(-1)).toBe('save:uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD:2')
 })
 
-test('a refusal is shown as a sentence, never the host text', async () => {
-  const { container, button } = mount(
+test('a refusal is toasted as a sentence, never the host text', async () => {
+  const { button } = mount(
     service({
       run: async () => {
         throw new Error('USER_WORKFLOW_CONCURRENCY_LIMIT')
@@ -227,9 +230,7 @@ test('a refusal is shown as a sentence, never the host text', async () => {
   await settle()
   button('Run now').click()
   await settle()
-  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    'This workflow is already running as often as it may at once.'
-  )
+  expect(recordedTitles()).toContain('This workflow is already running as often as it may at once.')
 })
 
 test('draft checks mirror the host rules', () => {

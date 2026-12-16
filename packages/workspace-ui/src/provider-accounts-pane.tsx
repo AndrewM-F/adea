@@ -8,6 +8,7 @@
  * "Same account" is said only when the provider's own account ids match (read on the host), never
  * from a name or an email, so a second sign-in to one account is shown and counted once.
  */
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -44,6 +45,7 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
   const [profiles, setProfiles] = createSignal<readonly ProviderProfile[]>([])
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'provider-account-error' })
   const [adding, setAdding] = createSignal(false)
   const [family, setFamily] = createSignal<ProviderProfileFamily>('claude-code')
   const [label, setLabel] = createSignal('')
@@ -261,13 +263,6 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
               </form>
             </Show>
           </Show>
-        )}
-      </Show>
-      <Show when={error()}>
-        {(message) => (
-          <p role="alert" class="p-4 text-sm text-destructive">
-            {message()}
-          </p>
         )}
       </Show>
     </SettingsSection>

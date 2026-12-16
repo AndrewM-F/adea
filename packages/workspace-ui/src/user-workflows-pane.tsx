@@ -10,6 +10,7 @@
  * Hidden entirely until the host says it serves workflows, so it stays out of sight on a host
  * from before the capability shipped.
  */
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -55,6 +56,7 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
   const [workflows, setWorkflows] = createSignal<readonly UserWorkflow[]>()
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'user-workflow-error' })
   const [editing, setEditing] = createSignal<Editing>()
   const [showProblems, setShowProblems] = createSignal(false)
   const [runForm, setRunForm] = createSignal<RunForm>()
@@ -483,13 +485,6 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
               onSave={() => void save()}
               onCancel={() => setEditing(undefined)}
             />
-          )}
-        </Show>
-        <Show when={error()}>
-          {(message) => (
-            <p role="alert" class="p-4 text-sm text-destructive">
-              {message()}
-            </p>
           )}
         </Show>
       </SettingsSection>

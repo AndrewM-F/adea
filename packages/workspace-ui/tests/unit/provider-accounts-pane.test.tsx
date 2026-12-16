@@ -3,6 +3,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
+
 const { render } = await import('@solidjs/web')
 const { ProviderAccountsPane, providerAccountSummary } =
   await import('../../src/provider-accounts-pane')
@@ -11,6 +13,7 @@ type Service = import('../../src/platform').ProviderProfilesService
 
 let dispose: (() => void) | undefined
 afterEach(() => {
+  clearRecordedToasts()
   dispose?.()
   document.body.innerHTML = ''
 })
@@ -127,7 +130,5 @@ test('a refusal shows the host sentence', async () => {
     .find((button) => button.textContent?.includes('Sign in'))!
     .click()
   await settle()
-  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    'the harness is not installed on this machine'
-  )
+  expect(recordedTitles()).toContain('the harness is not installed on this machine')
 })

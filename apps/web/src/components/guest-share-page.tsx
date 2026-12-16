@@ -4,7 +4,7 @@
 // expired link stops showing.
 import type { GuestLink } from '@adea-ai/api-client/guest-shares'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Callout } from '@adea-ai/ui/components/ui/callout'
+import { notifyError, notifySuccess, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
@@ -19,6 +19,7 @@ import {
   suggestToOwner,
   takeGuestLink,
 } from '../lib/guest-share-open'
+import { PageToaster } from './page-toaster'
 
 const RECHECK_MS = 60_000
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -28,7 +29,6 @@ export function GuestSharePage() {
   const [opened, setOpened] = createSignal<GuestOpened>()
   const [suggestion, setSuggestion] = createSignal('')
   const [sending, setSending] = createSignal(false)
-  const [notice, setNotice] = createSignal('')
   let link: GuestLink | undefined
   let binding = ''
 
@@ -71,13 +71,17 @@ export function GuestSharePage() {
     setSending(false)
     if (outcome === 'sent') {
       setSuggestion('')
-      setNotice('Sent. The person who shared this decides whether to use it.')
+      notifySuccess('Sent. The person who shared this decides whether to use it.', {
+        key: 'guest-suggestion',
+      })
     } else if (outcome === 'too_many') {
-      setNotice('Too many suggestions are waiting. Try again after they’ve been read.')
+      notifyWarning('Too many suggestions are waiting. Try again after they’ve been read.', {
+        key: 'guest-suggestion',
+      })
     } else if (outcome === 'gone') {
       setOpened(undefined)
       setState('gone')
-    } else setNotice('Your suggestion could not be sent. Try again.')
+    } else notifyError('Your suggestion could not be sent. Try again.', { key: 'guest-suggestion' })
   }
 
   return (
@@ -92,7 +96,7 @@ export function GuestSharePage() {
             <Heading as="h1" size="display" id="guest-share-title">
               This link isn’t available
             </Heading>
-            <p class="auth-introduction" role="alert">
+            <p class="auth-introduction">
               It may have expired or been revoked, or it was opened in another browser. Ask the
               person who sent it for a new link.
             </p>
@@ -102,9 +106,7 @@ export function GuestSharePage() {
             <Heading as="h1" size="display" id="guest-share-title">
               This link could not be checked
             </Heading>
-            <p class="auth-introduction" role="alert">
-              Check your connection, then reload the page.
-            </p>
+            <p class="auth-introduction">Check your connection, then reload the page.</p>
           </Match>
           <Match when={state() === 'open' ? opened() : undefined}>
             {(view) => (
@@ -157,9 +159,6 @@ export function GuestSharePage() {
                         Send suggestion
                       </Button>
                     </div>
-                    <Show when={notice()}>
-                      <Callout role="status">{notice()}</Callout>
-                    </Show>
                   </div>
                 </Show>
               </div>
@@ -167,6 +166,7 @@ export function GuestSharePage() {
           </Match>
         </Switch>
       </section>
+      <PageToaster />
     </main>
   )
 }

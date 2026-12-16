@@ -7,7 +7,6 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ApiGuestShare, GuestShareLifetime } from '@adea-ai/api-client/guest-shares'
 import type { AgentSummary, OpenedMessage } from '@adea-ai/types'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Callout } from '@adea-ai/ui/components/ui/callout'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -300,10 +299,10 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
         </Match>
         <Match when={step() === 'created'}>
           <div class="flex flex-col gap-3 text-sm" data-guest-share-created="">
-            <Callout>
+            <Text>
               Copy the link now. ADEA can’t show it again: the relay keeps only a scrambled copy it
               can’t read.
-            </Callout>
+            </Text>
             <Input readonly aria-label="Guest link" value={link()} />
             <Text tone="muted">
               The link opens in the first browser that uses it and nowhere else. Revoke it any time

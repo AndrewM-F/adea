@@ -4,7 +4,6 @@
 // project a reference names is looked up only in this window's own authorized data, and a session
 // the link names opens only if the person can already see it there.
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Callout } from '@adea-ai/ui/components/ui/callout'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
@@ -21,6 +20,7 @@ import { createSignal, Match, onCleanup, onSettled, Show, Switch } from 'solid-j
 
 import { requestNewConversation } from './new-conversation-intent'
 import { NEW_CONVERSATION_DRAFT } from './new-conversation-model'
+import { createStandingToast } from './standing-toast'
 
 const FAILURES: Record<PromptLinkFailure, string> = {
   malformed: 'The link is damaged or was changed after it was made.',
@@ -128,7 +128,14 @@ function Review(props: PromptLinkReviewProps & { link: PromptLink }) {
     const current = projects()
     return current.state === 'ready' ? current.matches : undefined
   }
-  const credential = () => promptLooksLikeCredential(props.link.prompt)
+  createStandingToast(
+    () =>
+      promptLooksLikeCredential(props.link.prompt) && {
+        tone: 'warning',
+        title:
+          'This prompt looks like it holds a token or key. Check it before you send it anywhere.',
+      }
+  )
   const preference = () =>
     [props.link.harness, props.link.model].filter((part): part is string => Boolean(part))
   const existing = () => props.existingDraft ?? currentNewConversationDraft()
@@ -216,16 +223,11 @@ function Review(props: PromptLinkReviewProps & { link: PromptLink }) {
               </p>
             )}
           </Show>
-          <Callout size="sm" aria-label="Prompt">
+          <section aria-label="Prompt" class="rounded-md border border-border p-3 text-sm">
             <p class="max-h-60 overflow-y-auto break-words whitespace-pre-wrap">
               {props.link.prompt}
             </p>
-          </Callout>
-          <Show when={credential()}>
-            <Callout size="sm" variant="warning">
-              This prompt looks like it holds a token or key. Check it before you send it anywhere.
-            </Callout>
-          </Show>
+          </section>
           <Show when={props.link.ref}>
             {(ref) => (
               <Switch>
