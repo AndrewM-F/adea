@@ -14,7 +14,7 @@ test('leaves the startup graph and unrelated chunks untouched', async () => {
   ).toBeNull()
 })
 
-test.each(['terminal-pane', 'dev-session-chat'])(
+test.each(['terminal-pane', 'dev-session-chat', 'chart'])(
   'keeps %s exports, behavior and license text after compression',
   async (name) => {
     const code = `/*! Dev View fixture */

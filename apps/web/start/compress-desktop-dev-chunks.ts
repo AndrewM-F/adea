@@ -1,11 +1,16 @@
 import { minify } from 'terser'
 import type { Plugin } from 'vite'
 
-const scopedChunks = new Set(['dev-workspace-sidebar', 'terminal-pane', 'dev-session-chat'])
+const scopedChunks = new Set([
+  'dev-workspace-sidebar',
+  'terminal-pane',
+  'dev-session-chat',
+  'chart',
+])
 
 export async function compressDevChunk(code: string, name: string, fileName: string) {
   if (!scopedChunks.has(name)) return null
-  // A second safe compression pass on selected heavy Dev View client chunks.
+  // A second safe compression pass on selected heavy lazy desktop client chunks.
   // Leave exports and property names alone, and preserve any legal comments.
   const result = await minify(
     { [fileName]: code },
