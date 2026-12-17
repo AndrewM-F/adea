@@ -6,7 +6,7 @@
  * panel, and a status bar. Everything reaches GitHub through the Dev Runtime
  * channel; the UI never talks to a provider directly.
  */
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { workspaceStore, useWorkspaceState } from '@adea-ai/state'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { StatusBar, StatusBarItem, StatusBarSpacer } from '@adea-ai/ui/components/layout/status-bar'
@@ -53,7 +53,7 @@ import { Portal } from '@solidjs/web'
 import type { DevProjectNames, DevRuntimeService } from '../platform'
 import { createScmClient, errorText } from './client'
 import type { AppActions } from './components/actions'
-import { StateMessage } from './components/bits'
+import { LoadingRows, StateMessage } from './components/bits'
 import { NewPullRequestDialog, ProvidersDialog } from './components/dialogs'
 import {
   pendingPullRequest,
@@ -274,10 +274,10 @@ export function SourceControlApp(props: SourceControlAppProps): JSX.Element {
     <Show
       when={props.runtime.state().status === 'ready' && scope()}
       fallback={
-        <main class="dev-scm" aria-label="Source control">
+        <main class="dev-scm relative" aria-label="Source control">
           <Show
             when={props.runtime.state().status === 'unavailable'}
-            fallback={<LoadingIndicator class="h-full" label="Connecting to the runtime" />}
+            fallback={<LoadingBar label="Connecting to the runtime" />}
           >
             <StateMessage
               title="Source control needs Adea Desktop"
@@ -658,6 +658,10 @@ function ConnectedApp(
                 title="No GitHub or GitLab projects yet"
                 description="Add a GitHub or GitLab project in Dev to see its PRs and MRs."
               />
+            </Match>
+            {/* The catalog is still being read: the inbox's rows, never the empty state. */}
+            <Match when={true}>
+              <LoadingRows label="Loading projects" />
             </Match>
           </Switch>
         </div>

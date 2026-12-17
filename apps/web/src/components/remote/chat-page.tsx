@@ -10,7 +10,7 @@ import {
   ItemGroupEntry,
   ItemTitle,
 } from '@adea-ai/ui/components/ui/item'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
 import { loadRemoteConversations, type RemoteConversation } from '../../lib/remote-chat'
 import { RemoteSignedOutError, seenAgo } from '../../lib/remote-machines'
@@ -85,9 +85,7 @@ export function ChatPage() {
           />
         </Match>
         <Match when={conversations.loading && !conversations.latest}>
-          <div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading conversations">
-            <For each={[0, 1, 2]}>{() => <Skeleton class="h-16 w-full" />}</For>
-          </div>
+          <LoadingSkeleton label="Loading conversations" />
         </Match>
         <Match when={conversations.latest?.length === 0}>
           <EmptyState

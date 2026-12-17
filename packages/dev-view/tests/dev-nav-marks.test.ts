@@ -70,6 +70,8 @@ describe('dev sidebar pins and unread marks', () => {
       pinnedLeaves: ['b'],
       unreadLeaves: ['a', 'c'],
       renamedLeaves: [],
+      closedWorktreeTabs: [],
+      hiddenProjects: [],
     }
     const projects = applyDevNavMarks(tree, marks).workspaces[0]!.projects!
     expect(projects[1]!.pinned).toBe(true)
@@ -77,5 +79,20 @@ describe('dev sidebar pins and unread marks', () => {
     expect(projects[0]!.leaves[1]!.pinned).toBe(true)
     expect(projects[0]!.leaves[0]!.unread).toEqual({ count: 0, marked: true })
     expect(clearDevNavUnread(marks, ['a', 'b']).unreadLeaves).toEqual(['c'])
+  })
+
+  test('a project removed from the sidebar leaves the tree until it is put back', () => {
+    const hidden = setDevNavMark(emptyDevNavMarks, 'hiddenProjects', 'p1', true)
+    expect(applyDevNavMarks(tree, hidden).workspaces[0]!.projects!.map(({ id }) => id)).toEqual([
+      'p2',
+    ])
+    const storage = memoryStorage()
+    writeDevNavMarks('w1', hidden, storage)
+    expect(readDevNavMarks('w1', storage).hiddenProjects).toEqual(['p1'])
+    const back = setDevNavMark(hidden, 'hiddenProjects', 'p1', false)
+    expect(applyDevNavMarks(tree, back).workspaces[0]!.projects!.map(({ id }) => id)).toEqual([
+      'p1',
+      'p2',
+    ])
   })
 })

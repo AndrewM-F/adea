@@ -14,7 +14,7 @@ import { preferredHarnesses } from '@adea-ai/dev-view/harness-install'
 import type { FolderHostId } from '@adea-ai/types/machine-host'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { createSignal, For, lazy, Loading, onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -121,7 +121,7 @@ export function AgentsStage(props: {
           onChange={(id) => setShown(() => id)}
         />
       </Show>
-      <Loading fallback={<Spinner size="inline" label="Loading agents" />}>
+      <Loading fallback={<LoadingSkeleton label="Loading agents" />}>
         <MachineHarnessesPanel
           machineId={shown()}
           controller={props.controller}

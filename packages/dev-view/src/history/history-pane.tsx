@@ -27,7 +27,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
@@ -379,9 +379,7 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
             </Show>
           }
         >
-          <div class="flex flex-col gap-2 p-3" role="status" aria-label="Loading history">
-            <For each={[0, 1, 2]}>{() => <Skeleton class="h-24 w-full" />}</For>
-          </div>
+          <LoadingSkeleton label="Loading history" shape="cards" class="m-3" />
         </Show>
       }
     >

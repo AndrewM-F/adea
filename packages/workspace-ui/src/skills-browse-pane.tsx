@@ -3,6 +3,7 @@
 // Popularity is shown as it is reported and never as trust; license, scripts and digest come from
 // the preview, which pins the source.
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -424,7 +425,7 @@ export default function SkillsBrowsePane(props: {
               >
                 <Show
                   when={!results.loading}
-                  fallback={<Spinner size="inline" label="Searching" />}
+                  fallback={<LoadingSkeleton label="Searching" shape="cards" count={3} />}
                 >
                   <Show
                     when={(results()?.results.length ?? 0) > 0}

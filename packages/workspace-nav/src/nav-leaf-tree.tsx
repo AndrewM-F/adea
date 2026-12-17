@@ -558,8 +558,10 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                 const tooltips = () => props.tooltips !== false
                 // The project's own buttons mount on first use of the row (see row-actions).
                 const actions = createRowActions()
+                // A machine row's menu is the adapter's to give: Dev offers only Remove from
+                // sidebar there, so a machine this computer can no longer reach can be dropped.
                 const menuItems = () =>
-                  group().project.machine || !props.onProjectMenuAction
+                  !props.onProjectMenuAction
                     ? []
                     : (props.adapter.projectRowMenu?.(group().project) ?? [])
                 const [menuOpen, setMenuOpen] = createSignal(false)

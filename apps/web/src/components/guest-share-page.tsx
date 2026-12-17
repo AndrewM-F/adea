@@ -7,6 +7,7 @@ import type { GuestLink } from '@adea-ai/api-client/guest-shares'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { notifyError, notifySuccess, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { FormField } from '@adea-ai/ui/components/ui/field'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
@@ -119,7 +120,7 @@ export function GuestSharePage() {
       <section class="auth-panel" aria-labelledby="guest-share-title">
         <Switch>
           <Match when={state() === 'loading'}>
-            <Spinner label="Opening the shared conversation" />
+            <LoadingBar label="Opening the shared conversation" />
           </Match>
           <Match when={state() === 'ask'}>
             <p class="auth-eyebrow">Shared from ADEA</p>

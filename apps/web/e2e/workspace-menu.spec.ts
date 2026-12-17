@@ -38,6 +38,16 @@ test('the rail product mark opens Home and the global shortcut dispatches once',
     }
   })
   expect(Math.abs(rhythm.mark - rhythm.item)).toBeLessThanOrEqual(1)
+  // Its hover fill is as wide as every rail row's: the button spans the rows' column.
+  const widths = await mark.evaluate((element) => ({
+    mark: element
+      .querySelector<HTMLElement>('[data-slot="rail-home-mark"]')!
+      .getBoundingClientRect().width,
+    item: document
+      .querySelector<HTMLElement>('[aria-label="Search workspace"]')!
+      .getBoundingClientRect().width,
+  }))
+  expect(Math.abs(widths.mark - widths.item)).toBeLessThanOrEqual(1)
 
   for (const [index, view] of ['Virtual view', 'Agent view', 'Dev view', 'App Library'].entries()) {
     await page.getByRole('button', { name: `Use ${view}` }).click()

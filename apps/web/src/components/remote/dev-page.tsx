@@ -20,7 +20,7 @@ import {
   ItemTitle,
 } from '@adea-ai/ui/components/ui/item'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { RelaySessionPanel } from '@adea-ai/workspace-ui/relay-session-panel'
@@ -251,9 +251,7 @@ export function DevPage() {
           />
         </Match>
         <Match when={dev.loading && !dev.latest}>
-          <div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading Dev sessions">
-            <For each={[0, 1]}>{() => <Skeleton class="h-16 w-full" />}</For>
-          </div>
+          <LoadingSkeleton label="Loading Dev sessions" count={2} />
         </Match>
         <Match when={dev.latest}>
           {(read) => (

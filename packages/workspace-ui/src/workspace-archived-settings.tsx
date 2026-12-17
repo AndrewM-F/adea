@@ -1,5 +1,5 @@
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useArchivedWorkspacesQuery, useReopenWorkspaceMutation } from '@adea-ai/data'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
@@ -44,7 +44,7 @@ export function WorkspaceArchivedSettings(props: { client: AgentHqApiClient }) {
       <div class="flex flex-col gap-2">
         <Show
           when={!archived.isPending}
-          fallback={<LoadingIndicator label="Loading archived workspaces" />}
+          fallback={<LoadingSkeleton label="Loading archived workspaces" shape="lines" count={2} />}
         >
           <Show
             when={!archived.isError}

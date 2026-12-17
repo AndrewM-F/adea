@@ -20,7 +20,7 @@
  * and offers the New worktree popover (also on ⌘⇧N). Adding the first git repository offers the
  * GitButler consent card (loaded on demand) when GitButler is missing.
  */
-import { notifyError } from '@adea-ai/app-ui/lib/notify'
+import { dismissNotice, notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { displayBranch } from '../branch-name'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
@@ -584,6 +584,9 @@ const soon = (id: NavMenuItemId, label: string, more: Partial<NavMenuItem> = {})
   hint: 'Soon',
   ...more,
 })
+
+/** Takes a row out of this device's sidebar; nothing is deleted on any machine. */
+const hideItem = (): NavMenuItem => ({ id: 'hide', label: 'Remove from sidebar' })
 
 function marksStorage(): Storage | undefined {
   try {
@@ -1690,8 +1693,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    * its own on the row; it and the checkout folder's actions now share this one list.
    */
   const projectRowMenu = (project: NavProject): readonly NavMenuItem[] => {
-    // A project on a directly controlled machine is that machine's to change.
-    if (source().peerProjects.has(project.id)) return []
+    // A project on a directly controlled machine is that machine's to change: here it can only
+    // leave this sidebar (a machine whose access ended stayed listed with no way to remove it).
+    // A machine's own row (its folders, or a machine waiting on or no longer giving access) has
+    // nothing else to act on here either.
+    if (project.machine || source().peerProjects.has(project.id)) return [hideItem()]
     const other = otherFolderRow(project)
     if (other) return otherFolderRowMenu(project, other)
     const entry = source().projects.get(project.id)
@@ -1742,8 +1748,32 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               destructive: true,
             },
           ]
-        : []),
+        : // A row nothing here can delete (a machine's folders, a project on a machine this
+          // computer can no longer reach, a folder bound only on this device) still leaves the
+          // sidebar when the person wants it gone.
+          [{ ...hideItem(), separatorBefore: true }]),
     ]
+  }
+  /** Hides a row, with Undo on the toast that says so. */
+  const hideRow = (project: NavProject) => {
+    updateMarks((current) => setDevNavMark(current, 'hiddenProjects', project.id, true))
+    notifySuccess(`${project.name} removed from the sidebar`, {
+      key: `dev-sidebar-hide:${project.id}`,
+      action: () => (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            updateMarks((current) => setDevNavMark(current, 'hiddenProjects', project.id, false))
+            dismissNotice(`dev-sidebar-hide:${project.id}`)
+          }}
+        >
+          Undo
+        </Button>
+      ),
+    })
+    props.announce(`${project.name} removed from the sidebar.`)
   }
   /**
    * The menu of a row for another of a project's folders (adea#326): its settings are the
@@ -2218,6 +2248,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   /** The project row's ⋯ and right-click menu. */
   const projectRowAction = (id: NavMenuItemId, project: NavProject, choice?: string) => {
+    if (id === 'hide') {
+      hideRow(project)
+      return
+    }
     const other = otherFolderRow(project)
     if (other) {
       const owner = ownerRowOf(project)

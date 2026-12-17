@@ -18,9 +18,9 @@ import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { For, Show, createSignal, onSettled } from 'solid-js'
@@ -244,17 +244,9 @@ export function UsageLimitsPane(props: {
               <EmptyDescription class="m-4">Usage limits are unavailable.</EmptyDescription>
             }
           >
-            <For each={[0, 1, 2, 3]}>
-              {() => (
-                <div class="flex items-center gap-3 p-4">
-                  <Skeleton class="size-8" />
-                  <div class="flex flex-1 flex-col gap-1.5">
-                    <Skeleton class="h-3.5 w-24" />
-                    <Skeleton class="h-3 w-48" />
-                  </div>
-                </div>
-              )}
-            </For>
+            <div class="p-4">
+              <LoadingSkeleton label="Loading usage limits" count={4} />
+            </div>
           </Show>
         }
       >

@@ -9,6 +9,7 @@ import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { MachineTarget } from '@adea-ai/dev-view/machine-execution'
 import { LOCAL_FOLDER_HOST_ID, type FolderHostId } from '@adea-ai/types/machine-host'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
@@ -49,7 +50,10 @@ export function MachinesStage(props: {
   const remoteOnly = () => !props.selected.includes(LOCAL_FOLDER_HOST_ID)
   return (
     <div class="flex flex-col gap-4" data-onboarding-machines>
-      <Show when={props.targets} fallback={<Spinner size="inline" label="Finding your machines" />}>
+      <Show
+        when={props.targets}
+        fallback={<LoadingSkeleton label="Finding your machines" count={2} />}
+      >
         {(targets) => (
           <ul class="flex flex-col gap-2" aria-label="Machines">
             <For each={targets()}>

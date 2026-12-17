@@ -26,7 +26,7 @@ import type { SharedDevUtilityOwner } from './utility-owner'
 import { defaultRightUtilitySize, utilityItems } from './utility-model'
 import { UtilityResizeHandle } from './utility-resize-handle'
 import type { HistorySessionTarget } from './history/session-history-section'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 
 const BrowserPane = lazy(() =>
   import('./browser/browser-pane').then((module) => ({ default: module.BrowserPane }))
@@ -176,7 +176,7 @@ export function SharedDevUtilityHost(props: {
     if (pane === 'devices') return <DevicesPane context={context} />
     if (pane === 'agents')
       return (
-        <Loading fallback={placeholder(false)}>
+        <Loading fallback={<LoadingBar label={`Loading ${PANE_TITLES[pane]}`} />}>
           {/* One scroller for the three sections: the panel content area clips, so without it the
               Add machine form and the activity list run past the pane with no way to reach them. */}
           <div class="dev-agents-pane">
@@ -187,7 +187,7 @@ export function SharedDevUtilityHost(props: {
         </Loading>
       )
     return (
-      <Loading fallback={placeholder(false)}>
+      <Loading fallback={<LoadingBar label={`Loading ${PANE_TITLES[pane]}`} />}>
         <SessionHistorySection
           context={context}
           {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
@@ -288,10 +288,9 @@ export function SharedDevUtilityHost(props: {
             <X aria-hidden="true" />
           </ActionButton>
         </div>
-        <div class="dev-utility-panel__content">
-          <Loading fallback={<LoadingIndicator label="Loading pane" />}>
-            {paneBody(selected())}
-          </Loading>
+        {/* Positioned, so a pane's loading bar runs along the top of the pane's own area. */}
+        <div class="dev-utility-panel__content relative">
+          <Loading fallback={<LoadingBar label="Loading pane" />}>{paneBody(selected())}</Loading>
         </div>
       </section>
       <Show when={visiblePane() && !visiblePane()?.fullWidth}>

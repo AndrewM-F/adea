@@ -10,6 +10,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Stat } from '@adea-ai/ui/components/composites/stat'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Meter } from '@adea-ai/ui/components/ui/meter'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import {
@@ -150,9 +151,9 @@ export function UsageApp(props: UsageAppProps) {
     <Show
       when={ready()}
       fallback={
-        // The same loading layout as every later step, so nothing jumps while Usage starts.
-        <main class="dev-usage" aria-busy="true" aria-label="Usage">
-          <UsageLoading header />
+        // The whole view is not ready yet: the window's loading bar and nothing else.
+        <main class="dev-usage relative" aria-busy="true" aria-label="Usage">
+          <LoadingBar label="Loading usage" />
         </main>
       }
     >
@@ -327,7 +328,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
 
   return (
     <main
-      class={cn('dev-usage', { 'dev-usage--three': !preferences().showCost })}
+      class={cn('dev-usage relative', { 'dev-usage--three': !preferences().showCost })}
       aria-labelledby="usage-title"
       aria-busy={
         !status() || (status()?.enabled && (!shownReport() || !shownDaily())) ? 'true' : 'false'
@@ -335,7 +336,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     >
       <Branch>
         <Match when={!status() && !statusError()}>
-          <UsageLoading header />
+          <LoadingBar label="Loading usage" />
         </Match>
         <Match when={statusError() && !status()}>
           <div class="dev-usage--center">
@@ -1186,25 +1187,18 @@ function SettingsDialog(props: {
 }
 
 /**
- * The page's shape while Usage loads (header, tiles, the chart with Sources, and the table) with
- * the notice that a scan is slow, for every step before the first report.
+ * The report's shape under the header while a scan runs (tiles, the chart with Sources, and the
+ * table) with the notice that a scan is slow. It mirrors the page's own layout, so it keeps its
+ * bespoke skeleton rather than the generic LoadingSkeleton. Before the header can show at all the
+ * page takes the window's LoadingBar instead.
  */
-function UsageLoading(props: { header?: boolean }) {
+function UsageLoading() {
   return (
     <div
       class="dev-usage__skeleton"
       // A runtime phase, not a style: it lines this sweep up with the one it replaces.
       ref={(element) => element.style.setProperty('--usage-shimmer-phase', shimmerPhase())}
     >
-      <Show when={props.header}>
-        <div class="dev-usage__header" aria-hidden="true">
-          <div class="dev-usage__skeleton-rows">
-            <Skeleton class="h-8 w-28" />
-            <Skeleton class="h-4 w-72" />
-          </div>
-          <Skeleton class="h-8 w-96 max-w-full" />
-        </div>
-      </Show>
       <p class="dev-usage__muted dev-usage__small">
         Reading transcripts from your agents. This can take up to a minute.
       </p>

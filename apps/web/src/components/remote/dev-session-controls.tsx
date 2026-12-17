@@ -15,6 +15,7 @@ import {
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { FOLLOW_UP_TEXT_MAX_BYTES } from '@adea-ai/types/dev-runtime-follow-ups'
 import type { FollowUpQueueSnapshot } from '@adea-ai/types/dev-runtime-follow-ups'
@@ -250,7 +251,7 @@ export function SessionFollowUps(props: {
         fallback={
           <Show
             when={unavailable()}
-            fallback={<Spinner size="inline" label="Reading follow-ups" />}
+            fallback={<LoadingSkeleton label="Reading follow-ups" shape="lines" count={2} />}
           >
             {(why) => <p class="text-muted-foreground">{why()}</p>}
           </Show>

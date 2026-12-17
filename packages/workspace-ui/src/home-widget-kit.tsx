@@ -9,7 +9,7 @@ import { ListRow } from '@adea-ai/ui/components/composites/list-row'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Meter } from '@adea-ai/ui/components/ui/meter'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Eye } from '@lucide/solid'
 import {
   createContext,
@@ -305,13 +305,10 @@ export function useHomeSettings(): HomeSettingsStore | undefined {
   return useContext(HomeSettingsContext)
 }
 
-/** A loading widget's body: two dim rows the height of real ones, so nothing jumps when data lands. */
-export function WidgetPlaceholder() {
+/** A loading widget's body: two dim lines the height of real rows, so nothing jumps when data lands. */
+export function WidgetPlaceholder(props: { label?: string }) {
   return (
-    <div class="flex flex-col gap-1.5 px-2 py-1.5" aria-hidden="true">
-      <Skeleton class="h-4 w-3/4" />
-      <Skeleton class="h-4 w-1/2" />
-    </div>
+    <LoadingSkeleton label={props.label ?? 'Loading'} shape="lines" count={2} class="mx-2 my-1.5" />
   )
 }
 

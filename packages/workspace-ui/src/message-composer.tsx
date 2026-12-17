@@ -22,6 +22,7 @@ import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
 import { SourceDictationButton } from '@adea-ai/dev-view/dictation'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { artifactAttachment } from './artifact-attachment'
 import { keyedRows } from './keyed-rows'
 import { mergeTranscription } from './transcription'
@@ -522,7 +523,10 @@ export function MessageComposer(props: {
                         disabled={pager().loading}
                         onClick={() => void pager().loadOlder()}
                       >
-                        {pager().loading ? 'Loading older…' : 'Load older'}
+                        <Show when={pager().loading}>
+                          <Spinner size="inline" label={false} />
+                        </Show>
+                        Load older
                       </ComposerMenuItem>
                     </div>
                   )}

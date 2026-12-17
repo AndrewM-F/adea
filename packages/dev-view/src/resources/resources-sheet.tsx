@@ -14,7 +14,7 @@
  * composition renders the same SheetContent shape with a loading body, and
  * the loaded pane swaps in its full chrome.
  */
-import { For, Loading, lazy } from 'solid-js'
+import { Loading, lazy } from 'solid-js'
 import {
   Sheet,
   SheetBody,
@@ -25,7 +25,7 @@ import {
 
 import { createUnavailableDevRuntimeService, type DevRuntimeService } from '../platform'
 import './resources-pane.css'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
 // The pane rides its own lazy chunk inside the Dev boundary: mounting code
 // this heavy on the entry chunk would blow the client budget the bundle check
@@ -87,17 +87,8 @@ function ResourcesSheetPending(props: {
         <SheetTitle>Runtime resources</SheetTitle>
       </SheetHeader>
       <SheetBody>
-        <div
-          class="flex flex-col gap-3"
-          role="status"
-          aria-busy="true"
-          aria-label="Loading runtime resources"
-          data-resources-pending=""
-        >
-          <Skeleton class="h-8 w-full" aria-hidden="true" />
-          <For each={[0, 1, 2, 3, 4]}>
-            {() => <Skeleton class="h-10 w-full" aria-hidden="true" />}
-          </For>
+        <div data-resources-pending="">
+          <LoadingSkeleton label="Loading runtime resources" count={6} />
         </div>
       </SheetBody>
     </SheetContent>

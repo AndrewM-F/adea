@@ -295,18 +295,20 @@ describe('Usage app view (#251)', () => {
     expect(container.firstElementChild).toBe(app)
   })
 
-  test('a skeleton holds the page while Usage loads', async () => {
+  test('the loading bar alone holds the page until Usage knows its state', async () => {
     const { runtime, release } = fakeRuntime({ holdStatus: true })
     const container = document.createElement('div')
     document.body.appendChild(container)
     disposers.push(render(() => <UsageApp runtime={runtime} storage={storage} />, container))
     await waitFor(
-      () => container.querySelectorAll('[data-slot="skeleton"]').length > 4,
-      'the skeleton'
+      () => !!container.querySelector('[role="progressbar"][aria-label="Loading usage"]'),
+      'the loading bar'
     )
     expect(container.querySelector('main')!.getAttribute('aria-busy')).toBe('true')
+    expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0)
     release()
     await waitFor(() => (container.textContent ?? '').includes('By agent'), 'the report')
+    expect(container.querySelector('[data-slot="loading-bar"]')).toBeNull()
     expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0)
   })
 
@@ -386,7 +388,9 @@ describe('Usage app view (#251)', () => {
 
     for (const dispose of disposers.splice(0)) dispose()
     document.body.innerHTML = ''
-    const loading = mount(fakeRuntime({ holdStatus: true }).runtime)
+    const loading = mount(fakeRuntime({ holdWeekly: true }).runtime)
+    await waitFor(() => loading.text().includes('By agent'), 'the daily report')
+    loading.button('Week')?.click()
     await waitFor(() => loading.text().includes('Reading transcripts from your agents'), 'loading')
     expect(loading.text()).not.toContain('never collects')
   })

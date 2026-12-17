@@ -101,7 +101,7 @@ import { ProviderMark } from './provider-mark'
 import { createClientRequestId } from './request-id'
 import { UsageLimitsPane, usageConnectedElsewhere } from './usage-limits-pane'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
 /**
  * `leadModel`: the lead model the notice announces. The notice is about that lead only, so it
@@ -689,9 +689,9 @@ function ProvidersContent(props: {
             <Show
               when={!keys.isPending}
               fallback={
-                <EmptyDescription>
-                  <LoadingIndicator label="Loading providers" />
-                </EmptyDescription>
+                <div class="p-4">
+                  <LoadingSkeleton label="Loading providers" count={2} />
+                </div>
               }
             >
               <div data-slot="pi-host-row" class="flex items-center justify-between gap-3 p-4">

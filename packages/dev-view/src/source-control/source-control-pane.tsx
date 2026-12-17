@@ -149,7 +149,7 @@ import {
   AlertDialogTitle,
 } from '@adea-ai/ui/components/ui/alert-dialog'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import {
   ContextMenu,
@@ -1500,9 +1500,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
               <Show
                 when={diffRendered()}
                 fallback={
-                  <div class="dev-sc__diff-line--meta">
-                    <Spinner size="inline" label="Rendering diff" />
-                  </div>
+                  <LoadingSkeleton label="Rendering diff" shape="lines" count={6} class="m-3" />
                 }
               >
                 {(rendered) => (

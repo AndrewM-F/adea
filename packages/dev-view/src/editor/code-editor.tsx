@@ -52,7 +52,7 @@ import {
 import { FilePreview } from './file-preview-view'
 import { joinDocument, type DocumentMembership, type DocumentPeer } from './editor-sync'
 import { baseTextFromHunks, type GutterHunk } from './git-gutter'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
 export type CodeEditorProps = Readonly<{
   runtime: DevRuntimeService
@@ -644,7 +644,10 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
             </div>
           }
         >
-          <Show when={status() !== 'loading'} fallback={<LoadingIndicator label="Loading file" />}>
+          <Show
+            when={status() !== 'loading'}
+            fallback={<LoadingSkeleton label="Loading file" shape="lines" count={8} class="m-4" />}
+          >
             <p class="dev-empty-state">The file could not be opened.</p>
           </Show>
         </Show>

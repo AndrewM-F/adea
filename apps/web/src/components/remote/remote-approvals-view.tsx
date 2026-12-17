@@ -1,12 +1,12 @@
 import { createAsyncResource } from '../../lib/async-resource'
-import { createSignal, For, Match, Switch } from 'solid-js'
+import { createSignal, Match, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { ShieldCheck } from '@lucide/solid'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { ItemDescription, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/item'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { leadApprovalErrorMessage } from '@adea-ai/workspace-ui/lead-approval-decision'
 
 import {
@@ -116,9 +116,7 @@ export function ApprovalsState(props: {
         />
       </Match>
       <Match when={props.approvals.loading && !props.approvals.latest}>
-        <div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading approvals">
-          <For each={[0, 1]}>{() => <Skeleton class="h-20 w-full" />}</For>
-        </div>
+        <LoadingSkeleton label="Loading approvals" shape="cards" count={2} />
       </Match>
       <Match when={props.approvals.latest}>{(read) => props.children(read)}</Match>
     </Switch>

@@ -197,6 +197,21 @@ published primitive or improve the shared library when its contract is missing.
 The configuration regression tests exercise the actual published plugin through
 Oxlint and prevent these six rules from being disabled or exempted.
 
+### Loading states (one rule app-wide)
+
+- A whole view, page, settings page, dialog body or route that cannot draw
+  anything meaningful yet shows `LoadingBar` (`@adea-ai/ui/components/ui/progress`)
+  and nothing else: no centred spinner, no empty state, no placeholder copy.
+- A region of a view that is already on screen, whose shape is known (a list,
+  table, cards, tiles, a block of text), shows `LoadingSkeleton`
+  (`@adea-ai/app-ui/components/loading-skeleton`) in that shape.
+- The `Spinner` / `LoadingIndicator` is only for an action in flight (inside a
+  button, a row's status, a status line) and for a small surface whose shape is
+  unknown, such as a popover's answer.
+- An empty state ("No X yet") shows only after the read has settled.
+- Keep the loading element's accessible label; `LoadingSkeleton` and
+  `LoadingIndicator` are `role="status"`, `LoadingBar` is `role="progressbar"`.
+
 ## Design-system styling (enforced by `@shadcn/lint`)
 
 `@shadcn/lint` runs inside oxlint via `jsPlugins` in the root `.oxlintrc.json`;

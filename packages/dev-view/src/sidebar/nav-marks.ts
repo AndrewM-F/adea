@@ -4,7 +4,9 @@ import type { NavLeaf, NavProject, NavTree } from '@adea-ai/workspace-nav/model'
  * What a person marked in the Dev sidebar on this device: pinned projects, pinned sessions,
  * manual unread marks, sessions they named themselves (whose tab then keeps that name instead
  * of following the focused pane), and worktrees whose session tab they closed (the tab stays,
- * muted, until a click starts a new session there or the worktree is deleted). They are a way of arranging one's own list, so they stay in this browser
+ * muted, until a click starts a new session there or the worktree is deleted), and rows they removed
+ * from the sidebar (a machine or project this computer can no longer reach stays listed otherwise,
+ * with nothing to remove it by). They are a way of arranging one's own list, so they stay in this browser
  * profile (per workspace) and never reach the runtime or the account.
  */
 
@@ -19,6 +21,8 @@ export type DevNavMarks = Readonly<{
   renamedLeaves: readonly string[]
   /** Worktree leaves whose session tab was closed with the worktree kept. */
   closedWorktreeTabs: readonly string[]
+  /** Project rows removed from the sidebar on this device: hidden until the person adds them back. */
+  hiddenProjects: readonly string[]
 }>
 
 export const emptyDevNavMarks: DevNavMarks = Object.freeze({
@@ -27,6 +31,7 @@ export const emptyDevNavMarks: DevNavMarks = Object.freeze({
   unreadLeaves: [],
   renamedLeaves: [],
   closedWorktreeTabs: [],
+  hiddenProjects: [],
 })
 
 type MarkList = keyof DevNavMarks
@@ -48,6 +53,7 @@ export function normalizeDevNavMarks(value: unknown): DevNavMarks {
     unreadLeaves: idList(candidate.unreadLeaves),
     renamedLeaves: idList(candidate.renamedLeaves),
     closedWorktreeTabs: idList(candidate.closedWorktreeTabs),
+    hiddenProjects: idList(candidate.hiddenProjects),
   }
 }
 
@@ -119,14 +125,19 @@ function markLeaf(leaf: NavLeaf, pinned: ReadonlySet<string>, unread: ReadonlySe
   }
 }
 
-/** The tree with this device's pins and unread marks on its projects and leaves. */
+/**
+ * The tree with this device's pins and unread marks on its projects and leaves, less the project
+ * rows removed from the sidebar.
+ */
 export function applyDevNavMarks(tree: NavTree, marks: DevNavMarks): NavTree {
   if (
     marks.pinnedProjects.length === 0 &&
     marks.pinnedLeaves.length === 0 &&
-    marks.unreadLeaves.length === 0
+    marks.unreadLeaves.length === 0 &&
+    marks.hiddenProjects.length === 0
   )
     return tree
+  const hiddenProjects = new Set(marks.hiddenProjects)
   const pinnedProjects = new Set(marks.pinnedProjects)
   const pinnedLeaves = new Set(marks.pinnedLeaves)
   const unreadLeaves = new Set(marks.unreadLeaves)
@@ -136,11 +147,13 @@ export function applyDevNavMarks(tree: NavTree, marks: DevNavMarks): NavTree {
       workspace.projects
         ? {
             ...workspace,
-            projects: workspace.projects.map((project): NavProject => ({
-              ...project,
-              ...(pinnedProjects.has(project.id) ? { pinned: true } : {}),
-              leaves: project.leaves.map((leaf) => markLeaf(leaf, pinnedLeaves, unreadLeaves)),
-            })),
+            projects: workspace.projects
+              .filter((project) => !hiddenProjects.has(project.id))
+              .map((project): NavProject => ({
+                ...project,
+                ...(pinnedProjects.has(project.id) ? { pinned: true } : {}),
+                leaves: project.leaves.map((leaf) => markLeaf(leaf, pinnedLeaves, unreadLeaves)),
+              })),
           }
         : workspace
     ),

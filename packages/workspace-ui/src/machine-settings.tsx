@@ -56,6 +56,7 @@ import {
 import { harnessInstallCommand } from '@adea-ai/types/harness-catalog'
 import { LOCAL_FOLDER_HOST_ID, sshFolderHostId } from '@adea-ai/types/machine-host'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -69,6 +70,7 @@ import {
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
@@ -177,12 +179,12 @@ const errorText = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback
 
 /** The Machines pages over the selected machine. */
-/** A rows body's loading line: padded like its rows, announced while it reads. */
+/** A rows body still reading: skeleton rows padded like its rows, announced while it reads. */
 function SectionLoading(props: { label: string }) {
   return (
-    <EmptyDescription role="status">
-      <Spinner size="inline" label={props.label} />
-    </EmptyDescription>
+    <div class="p-4">
+      <LoadingSkeleton label={props.label} count={2} />
+    </div>
   )
 }
 
@@ -271,7 +273,7 @@ export function MachineSettings(props: MachineSettingsProps) {
         />
       </Show>
       <Show when={props.section === 'machines'}>
-        <Loading fallback={<SectionLoading label="Loading machines" />}>
+        <Loading fallback={<LoadingBar label="Loading machines" />}>
           <Show
             when={props.pairedMachines}
             fallback={

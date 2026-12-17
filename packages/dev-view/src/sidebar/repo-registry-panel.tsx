@@ -30,7 +30,7 @@
  * the panel renders that typed state instead of dead controls. This module
  * rides its own lazy chunk (client budget), so it stays dependency-light.
  */
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import type {
   CredentialRef,
   DevCommand,
@@ -390,7 +390,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
             fallback={
               <Show
                 when={state().status !== 'loading'}
-                fallback={<LoadingIndicator label="Loading repository registry" />}
+                fallback={<LoadingSkeleton label="Loading repository registry" count={2} />}
               >
                 <Text variant="caption" tone="muted" role="status">
                   {state().reason ?? 'Repositories are unavailable.'}

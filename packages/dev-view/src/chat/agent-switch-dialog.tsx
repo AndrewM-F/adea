@@ -19,6 +19,7 @@ import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createMemo, createSignal, createUniqueId, For, Show, untrack } from 'solid-js'
@@ -223,7 +224,7 @@ export function AgentSwitchDialog(props: AgentSwitchDialogProps): JSX.Element {
           fallback={
             <Show
               when={loadError()}
-              fallback={<Spinner label="Reading the agents on this machine" />}
+              fallback={<LoadingSkeleton label="Reading the agents on this machine" />}
             >
               {(message) => (
                 <Empty>

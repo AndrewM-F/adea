@@ -28,7 +28,7 @@ import { projectWorkspaceNavigation, reconcileWorkspaceChannelSelection } from '
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { requestNewConversation } from './new-conversation-intent'
 import { useViewActive } from './view-active'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
 export function VirtualRoomControls(props: {
   client?: AgentHqApiClient
@@ -215,7 +215,7 @@ export function VirtualRoomControls(props: {
     if (bootstrap.isPending)
       return (
         <div class="px-3">
-          <LoadingIndicator label="Loading workspace" />
+          <LoadingSkeleton label="Loading workspace" count={4} />
         </div>
       )
     return undefined

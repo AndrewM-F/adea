@@ -7,7 +7,7 @@ import '@adea-ai/app-ui/dev-view.css'
  * project lives in ./project-picker. Composed only from published primitives; the
  * runtime and cloud calls arrive as callbacks.
  */
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import type { WorkspaceAccent } from '@adea-ai/types'
 import {
   EXECUTION_MODE_LABELS,
@@ -608,7 +608,7 @@ export function DevProjectSettingsDialog(
             <Heading as="h3" size="subsection">
               Repositories
             </Heading>
-            <Loading fallback={<LoadingIndicator label="Loading repositories" />}>
+            <Loading fallback={<LoadingSkeleton label="Loading repositories" count={2} />}>
               <RepoRegistryPanel
                 scope={props.scope!}
                 execute={props.execute!}

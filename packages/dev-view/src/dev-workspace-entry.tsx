@@ -222,6 +222,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Toolbar } from '@adea-ai/ui/components/ui/toolbar'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 
 // Keep the sidebar and runtime controls independent of the central split
 // renderer. Its resize dependency is loaded when the panes actually mount.
@@ -470,6 +471,8 @@ const initialLayout = () =>
 
 /** How long a projection observation stays fresh for selection rendering. */
 const PROJECTION_FRESHNESS_MS = 60_000
+/** How long the center waits on its first reads behind the loading bar before drawing anyway. */
+const CENTER_LOADING_CAP_MS = 10_000
 /** How long a new session's pane says its first terminal is starting before offering the button. */
 const FIRST_TERMINAL_WAIT_MS = 20_000
 /** How long the default harness launch may take before Dev view stops waiting on it. */
@@ -2770,6 +2773,23 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // not a terminal pane with chrome around an empty state. A runtime that is
   // not ready yet keeps the pane layout, whose own state explains why.
   const centerHasNoSession = () => !fixtureMode() && Boolean(activeScope()) && !selectedSession()
+  /**
+   * The Dev view before it knows what to show: the runtime binding or the first projection is
+   * still being read. The center draws the window's loading bar and nothing
+   * else until then, so opening Dev never flashes "This project has no session yet" or "Terminal
+   * unavailable" for the second the projection takes (Andrew, Dec 17). A read that never settles
+   * stops holding the center after CENTER_LOADING_CAP_MS, so a stuck runtime still says why.
+   */
+  const [centerLoadingCapped, setCenterLoadingCapped] = createCurrentSignal(false)
+  {
+    const cap = setTimeout(() => setCenterLoadingCapped(true), CENTER_LOADING_CAP_MS)
+    onCleanup(() => clearTimeout(cap))
+  }
+  const centerLoading = () =>
+    !fixtureMode() &&
+    !centerLoadingCapped() &&
+    runtimeState().status === 'ready' &&
+    ((Boolean(props.runtime.ready) && !runtimeBindingReady()) || !bindingsLoaded())
   /** A terminal link through the host's handoff; a refusal reads as unavailable, never thrown. */
   const openTerminalLink = async (url: string): Promise<ClipboardOutcome> => {
     const open = props.openExternalUrl
@@ -4095,137 +4115,143 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                 <Show
                   when={selectedLocation()}
                   fallback={
-                    <Show when={!centerHasNoSession()} fallback={centerPlaceholder()}>
-                      <>
-                        <div
-                          ref={(element) => {
-                            centerPanes = element
-                          }}
-                          class="dev-center-panes"
-                        >
-                          <Loading
-                            fallback={
-                              <LoadingIndicator class="h-full" label="Loading workspace panes" />
-                            }
+                    <Show when={!centerLoading()} fallback={<LoadingBar label="Loading Dev" />}>
+                      <Show when={!centerHasNoSession()} fallback={centerPlaceholder()}>
+                        <>
+                          <div
+                            ref={(element) => {
+                              centerPanes = element
+                            }}
+                            class="dev-center-panes"
                           >
-                            <DevLayoutView
-                              state={gridLayout()}
-                              floating={floatingLeaf()}
-                              paneActions={paneActionHandlers}
-                              unavailable={runtimeState().status === 'unavailable'}
-                              renderTerminalLeaf={(leaf) => {
-                                if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
+                            <Loading
+                              fallback={
+                                <LoadingIndicator class="h-full" label="Loading workspace panes" />
+                              }
+                            >
+                              <DevLayoutView
+                                state={gridLayout()}
+                                floating={floatingLeaf()}
+                                paneActions={paneActionHandlers}
+                                unavailable={runtimeState().status === 'unavailable'}
+                                renderTerminalLeaf={(leaf) => {
+                                  if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
+                                    return (
+                                      <Loading
+                                        fallback={
+                                          <LoadingIndicator label="Loading test terminal" />
+                                        }
+                                      >
+                                        <FixtureTerminalPane
+                                          connect={createFixtureTerminalConnect()}
+                                          fromSequence="0"
+                                          subscribeToObservations={fixtureTerminalObservations}
+                                          write={() => true}
+                                          worktreeLabel="Example project"
+                                        />
+                                      </Loading>
+                                    )
+
                                   return (
-                                    <Loading
-                                      fallback={<LoadingIndicator label="Loading test terminal" />}
+                                    <AgentPaneSurface
+                                      chat={
+                                        agentLeafId() === leaf.id
+                                          ? chatTarget()
+                                          : paneChatTarget(leaf)
+                                      }
+                                      renderChat={(target) => props.renderSessionChat?.(target)}
+                                      contributions={
+                                        <Show
+                                          when={agentLeafId() === leaf.id && agentPaneTarget()}
+                                          keyed
+                                        >
+                                          {(target) => props.renderAgentPane?.(target)}
+                                        </Show>
+                                      }
                                     >
-                                      <FixtureTerminalPane
-                                        connect={createFixtureTerminalConnect()}
-                                        fromSequence="0"
-                                        subscribeToObservations={fixtureTerminalObservations}
-                                        write={() => true}
-                                        worktreeLabel="Example project"
+                                      {renderRuntimeTerminalLeaf(leaf)}
+                                    </AgentPaneSurface>
+                                  )
+                                }}
+                                renderEditorLeaf={(leaf) => {
+                                  // Only "is anything open here" re-runs this; the deck follows its tabs
+                                  // itself, so a tab change never re-mounts the open editors.
+                                  if (!editorPaneOpen(leaf.id)) return undefined
+                                  const scope = props.runtime.preferenceScope?.()
+                                  if (!scope) return undefined
+                                  const update = (
+                                    change: (tabs: EditorTabsState) => EditorTabsState
+                                  ) =>
+                                    setEditorPanes((state) =>
+                                      updateEditorPane(state, leaf.id, change)
+                                    )
+                                  return (
+                                    <Loading fallback={<LoadingIndicator label="Loading editor" />}>
+                                      <EditorDeck
+                                        runtime={props.runtime}
+                                        state={editorPaneTabs(editorPanes(), leaf.id)}
+                                        onActivate={(key) =>
+                                          update((tabs) => activateEditorTab(tabs, key))
+                                        }
+                                        onPin={(key) => update((tabs) => pinEditorTab(tabs, key))}
+                                        onClose={(key) =>
+                                          update((tabs) => closeEditorTab(tabs, key))
+                                        }
+                                        onDirtyChange={(key, dirty) =>
+                                          update((tabs) => setEditorTabDirty(tabs, key, dirty))
+                                        }
                                       />
                                     </Loading>
                                   )
-
-                                return (
-                                  <AgentPaneSurface
-                                    chat={
-                                      agentLeafId() === leaf.id
-                                        ? chatTarget()
-                                        : paneChatTarget(leaf)
-                                    }
-                                    renderChat={(target) => props.renderSessionChat?.(target)}
-                                    contributions={
-                                      <Show
-                                        when={agentLeafId() === leaf.id && agentPaneTarget()}
-                                        keyed
-                                      >
-                                        {(target) => props.renderAgentPane?.(target)}
-                                      </Show>
-                                    }
-                                  >
-                                    {renderRuntimeTerminalLeaf(leaf)}
-                                  </AgentPaneSurface>
-                                )
-                              }}
-                              renderEditorLeaf={(leaf) => {
-                                // Only "is anything open here" re-runs this; the deck follows its tabs
-                                // itself, so a tab change never re-mounts the open editors.
-                                if (!editorPaneOpen(leaf.id)) return undefined
-                                const scope = props.runtime.preferenceScope?.()
-                                if (!scope) return undefined
-                                const update = (
-                                  change: (tabs: EditorTabsState) => EditorTabsState
-                                ) =>
-                                  setEditorPanes((state) =>
-                                    updateEditorPane(state, leaf.id, change)
+                                }}
+                                onClose={closeLeaf}
+                                onRenamePane={setRenamingPaneId}
+                                // Beside a shell, its name; beside an app, its window title's
+                                // part (the file open in Neovim, an agent's task).
+                                paneDetail={(leaf) => {
+                                  if (leaf.pane !== 'terminal') return undefined
+                                  const terminalId = paneTerminalId(leaf)
+                                  return runningTerminalProgram(terminalId)
+                                    ? runningTerminalDetail(terminalId)
+                                    : terminalShellName(terminalId)
+                                }}
+                                // The pane is named for what runs in it: its agent, else the TUI
+                                // or CLI app (lazygit, btop, Neovim) with that app's mark.
+                                paneAgent={(leaf) =>
+                                  leaf.pane === 'terminal'
+                                    ? runningTerminalProgram(paneTerminalId(leaf))
+                                    : undefined
+                                }
+                                paneNeedsYou={(leaf) => isAgentPane(leaf) && sessionNeedsYou()}
+                                onFocus={(leafId) => {
+                                  updateLayout((state) => focusPane(state, leafId))
+                                  seePane(leafId)
+                                }}
+                                onResize={(splitId, ratio) =>
+                                  updateLayout((state) =>
+                                    resizeSplit(state, splitId, Math.round(ratio * 20) / 20)
                                   )
-                                return (
-                                  <Loading fallback={<LoadingIndicator label="Loading editor" />}>
-                                    <EditorDeck
-                                      runtime={props.runtime}
-                                      state={editorPaneTabs(editorPanes(), leaf.id)}
-                                      onActivate={(key) =>
-                                        update((tabs) => activateEditorTab(tabs, key))
-                                      }
-                                      onPin={(key) => update((tabs) => pinEditorTab(tabs, key))}
-                                      onClose={(key) => update((tabs) => closeEditorTab(tabs, key))}
-                                      onDirtyChange={(key, dirty) =>
-                                        update((tabs) => setEditorTabDirty(tabs, key, dirty))
-                                      }
-                                    />
-                                  </Loading>
-                                )
-                              }}
-                              onClose={closeLeaf}
-                              onRenamePane={setRenamingPaneId}
-                              // Beside a shell, its name; beside an app, its window title's
-                              // part (the file open in Neovim, an agent's task).
-                              paneDetail={(leaf) => {
-                                if (leaf.pane !== 'terminal') return undefined
-                                const terminalId = paneTerminalId(leaf)
-                                return runningTerminalProgram(terminalId)
-                                  ? runningTerminalDetail(terminalId)
-                                  : terminalShellName(terminalId)
-                              }}
-                              // The pane is named for what runs in it: its agent, else the TUI
-                              // or CLI app (lazygit, btop, Neovim) with that app's mark.
-                              paneAgent={(leaf) =>
-                                leaf.pane === 'terminal'
-                                  ? runningTerminalProgram(paneTerminalId(leaf))
-                                  : undefined
-                              }
-                              paneNeedsYou={(leaf) => isAgentPane(leaf) && sessionNeedsYou()}
-                              onFocus={(leafId) => {
-                                updateLayout((state) => focusPane(state, leafId))
-                                seePane(leafId)
-                              }}
-                              onResize={(splitId, ratio) =>
-                                updateLayout((state) =>
-                                  resizeSplit(state, splitId, Math.round(ratio * 20) / 20)
-                                )
-                              }
-                              onMoveTo={(leafId, targetLeafId, placement, direction) => {
-                                const suffix = ++nextPaneId
-                                updateLayout((state) =>
-                                  movePane(
-                                    state,
-                                    leafId,
-                                    targetLeafId,
-                                    placement,
-                                    direction,
-                                    `dev-move-${suffix}`
+                                }
+                                onMoveTo={(leafId, targetLeafId, placement, direction) => {
+                                  const suffix = ++nextPaneId
+                                  updateLayout((state) =>
+                                    movePane(
+                                      state,
+                                      leafId,
+                                      targetLeafId,
+                                      placement,
+                                      direction,
+                                      `dev-move-${suffix}`
+                                    )
                                   )
-                                )
-                                focusPaneElement(leafId)
-                                setAnnouncement('Pane moved')
-                              }}
-                            />
-                          </Loading>
-                        </div>
-                      </>
+                                  focusPaneElement(leafId)
+                                  setAnnouncement('Pane moved')
+                                }}
+                              />
+                            </Loading>
+                          </div>
+                        </>
+                      </Show>
                     </Show>
                   }
                 >

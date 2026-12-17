@@ -4,7 +4,8 @@ import { Dynamic } from '@solidjs/web'
 
 import { createLazyModule } from './lazy-module'
 import type { TaskBoard } from './task-board'
-import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
+import { WorkspaceError } from './workspace-states'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 
 // The board, its cards and (through it) the task panel are off the Chat
 // route's static graph: they load when the Tasks surface opens.
@@ -37,7 +38,7 @@ export function TaskBoardSurface(props: ComponentProps<typeof TaskBoard>) {
     <Show
       when={board()}
       fallback={
-        <Show when={failure()} fallback={<WorkspaceSkeleton label="Loading tasks" />}>
+        <Show when={failure()} fallback={<LoadingBar label="Loading tasks" />}>
           {(failed) => (
             <WorkspaceError error={failed().error} retry={() => window.location.reload()} />
           )}
