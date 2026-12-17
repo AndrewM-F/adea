@@ -1,5 +1,107 @@
 # Changelog
 
+## [0.163.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.162.0...v0.163.0) (2026-12-17)
+
+
+### Features
+
+* **agent-view:** one New conversation entry with a default Agent and a pick of the others ([8646cfe](https://gitlab.com/adea-ai/ade/adea/commit/8646cfe55ab2a8d7b47d17745c733b7ef07fa8c7))
+* **agents:** status and Lead in card corners, bigger logos, no project/profile lines ([0d291e4](https://gitlab.com/adea-ai/ade/adea/commit/0d291e43e6bc65422d45cade0948dda3e9e82661))
+* **desktop:** add a client-only Direct Dev launch ([7de82cd](https://gitlab.com/adea-ai/ade/adea/commit/7de82cd4aa4807dcdb3f5e7e3006c496aaa1b124))
+* **desktop:** expose client-only mode in machine settings ([8ec1ed9](https://gitlab.com/adea-ai/ade/adea/commit/8ec1ed9980a1c390393126b9563c5be33b3ae3c3))
+* **desktop:** prompt links, guest links and remote Dev control, provider accounts and user workflows ([d854fc7](https://gitlab.com/adea-ai/ade/adea/commit/d854fc7cc3608c7c0f30c98ab7c77203bba9a6ac))
+* **dev-runtime:** attribute host ports to verified session terminals ([79cce0f](https://gitlab.com/adea-ai/ade/adea/commit/79cce0f9f4464d59546a553c87184d9c990c8c5f))
+* **dev-runtime:** carry authenticated preview streams over Direct Dev ([6ac61c4](https://gitlab.com/adea-ai/ade/adea/commit/6ac61c4dedf27ee0e5f4eacd162cbf9d6a4153d9))
+* **dev-runtime:** confirm and revalidate Direct placement starts ([ca51201](https://gitlab.com/adea-ai/ade/adea/commit/ca5120184a3fa32df63e02c8c5fe9b188b646cfa))
+* **dev-runtime:** observe eligible Direct placement checkouts ([6b123aa](https://gitlab.com/adea-ai/ade/adea/commit/6b123aab484bc0a7a7fe61ad38c21465481f8df9))
+* **dev-runtime:** open paired session previews in the desktop browser ([55c4383](https://gitlab.com/adea-ai/ade/adea/commit/55c43832632e46f0b5954ca1609e8899a5cf679d))
+* **dev-runtime:** preview Docker Sandbox loopback services ([57ebd2c](https://gitlab.com/adea-ai/ade/adea/commit/57ebd2c3ff7f7c852027be860b3f8de5099eb064))
+* **dev-runtime:** rank Direct session placement with Control Plane ([76152ea](https://gitlab.com/adea-ai/ade/adea/commit/76152ea6df094a07dcf34591bf0e77474f375973))
+* **dev-view:** compare and choose a Direct session host ([f73b957](https://gitlab.com/adea-ai/ade/adea/commit/f73b9576dc69312a9f8abcb303520bfcb2f9d8ab))
+* **dev-view:** session sleep and groups, review notes and attribution, project actions and task folders ([dfc7850](https://gitlab.com/adea-ai/ade/adea/commit/dfc78501c15a39a355cdc5ccd14759edc20329ec))
+* **home:** color ground by default, three widget columns, floating-card drag and drop ([ad622c4](https://gitlab.com/adea-ai/ade/adea/commit/ad622c403c8e73afc61f8ab5818cee71ab7c1d37))
+* **machines:** set up Adea Server over Windows OpenSSH ([3fa5d90](https://gitlab.com/adea-ai/ade/adea/commit/3fa5d907f0589509a8c7c72a001c4b15b494c0ae))
+* **workflows:** run agent steps on this computer, with step evidence, pause, approvals and webhooks ([253c803](https://gitlab.com/adea-ai/ade/adea/commit/253c80318c64180b5a0f4f94963ace7413e7f284))
+* **workspace:** move Telegram setup to Settings › Connections and tidy the Agents header ([1c808d1](https://gitlab.com/adea-ai/ade/adea/commit/1c808d1328cb98f94f530b4b68955de994445d18))
+
+
+### Bug Fixes
+
+* **agent-view:** New conversation chevron name + e2e baselines for !1674/!1677 ([9249620](https://gitlab.com/adea-ai/ade/adea/commit/9249620425f82f65af46b6d90bd45a509ca2f1e2))
+* **chat:** dispose history without publishing during unmount ([da7949e](https://gitlab.com/adea-ai/ade/adea/commit/da7949efe9ecf9645890def308f509325b8bf566))
+* **chat:** keep reconnect notices clear of controls ([bfef996](https://gitlab.com/adea-ai/ade/adea/commit/bfef99629fc884c314526802b480e5e6fab64e90))
+* **chat:** preserve the restored transcript position ([d134d4c](https://gitlab.com/adea-ai/ade/adea/commit/d134d4c6311c2bdb150ba1dc2756c1f25dbc61fc))
+* **cli:** assign new Windows Pi stores to the host account ([17b914e](https://gitlab.com/adea-ai/ade/adea/commit/17b914eff6a8a4c5f61208dfc1ef44b25636d341))
+* **cli:** bound headless Herdr socket paths ([d2f8fe4](https://gitlab.com/adea-ai/ade/adea/commit/d2f8fe424bddb064fd15f0f10f6d79b169cfc806))
+* **cli:** detect missing lsof before Linux service install ([1a039ad](https://gitlab.com/adea-ai/ade/adea/commit/1a039adc3a5d7a1aca5f8582b09184662603d6c7))
+* **cli:** register Windows services for the current token user ([25b0506](https://gitlab.com/adea-ai/ade/adea/commit/25b050625d00b1ea89c7f864c403d5c1647e4774))
+* **cli:** resolve the Windows launcher through PATH ([f5bd25c](https://gitlab.com/adea-ai/ade/adea/commit/f5bd25ce9c9dda6ea2ef154001865ee9f3828020))
+* **cli:** stop Windows serve cleanly before service restart ([9672878](https://gitlab.com/adea-ai/ade/adea/commit/9672878b8949a4e6751b7c97f7dd87d2a0803417))
+* **deps:** adopt UI 0.181.3 within desktop bundle budgets ([589bc08](https://gitlab.com/adea-ai/ade/adea/commit/589bc081df2570ebc090dab569646a6ef6409931))
+* **deps:** update adea-ai design system ([7776348](https://gitlab.com/adea-ai/ade/adea/commit/777634838fb444330f2db9045ffc929629527392))
+* **desktop:** construct paired preview from its loopback listener ([13f203a](https://gitlab.com/adea-ai/ade/adea/commit/13f203ac9583760a316dfa57f8efe929c894526a))
+* **desktop:** fade new pop-out windows and share unsent drafts across windows ([bb61532](https://gitlab.com/adea-ai/ade/adea/commit/bb61532b8ff2a23b6842588e68d4e660af4b6f89))
+* **desktop:** keep HTTP connections available for pop-out windows ([a0a0bef](https://gitlab.com/adea-ai/ade/adea/commit/a0a0bef462fd994217401d54a1a61751af7fedfb))
+* **desktop:** keep window capture cleanup in the component scope ([748f5a1](https://gitlab.com/adea-ai/ade/adea/commit/748f5a1fc19df72cfb5267a5ed128ac6bf92a29a))
+* **desktop:** repair database proof and chat bundle qualification ([ad8b045](https://gitlab.com/adea-ai/ade/adea/commit/ad8b045c8480a7d6c29e745e7c03d16d0b5292c7))
+* **desktop:** stabilize route failover and managed search checks ([75e629c](https://gitlab.com/adea-ai/ade/adea/commit/75e629ccb072d094d568ad570f4a9e8d1df90604))
+* **dev-runtime:** align machine onboarding with client-only mode ([635b260](https://gitlab.com/adea-ai/ade/adea/commit/635b26067a11cf97de3ace8d99a3f685547851c7))
+* **dev-runtime:** back off timed-out device seed access ([bd703d7](https://gitlab.com/adea-ai/ade/adea/commit/bd703d7c65905ca1c7ad2d5a26284cf11b2675cf))
+* **dev-runtime:** close retired preview exchanges ([539de94](https://gitlab.com/adea-ai/ade/adea/commit/539de9493c4c70f029c98e9a7b8328b1a43c8f20))
+* **dev-runtime:** fall back to Linux /proc for port discovery when lsof is absent ([61f748c](https://gitlab.com/adea-ai/ade/adea/commit/61f748c163bcaf9f06f2dea7ef7e6731d134048a))
+* **dev-runtime:** keep paired terminal replay bounded and ordered ([1ae8156](https://gitlab.com/adea-ai/ade/adea/commit/1ae81568126badc6d6fe0b4a115fa5ba9642c2aa))
+* **dev-runtime:** preserve Direct placement refusal details ([3185b23](https://gitlab.com/adea-ai/ade/adea/commit/3185b236cba01684a37f6a73b2317fafe2a349b9))
+* **dev-runtime:** report unavailable Direct Dev endpoints ([c248144](https://gitlab.com/adea-ai/ade/adea/commit/c24814410b501977b9f6135e44eefab3dead4a16))
+* **dev-runtime:** reserve capacity during Direct placement starts ([f858df3](https://gitlab.com/adea-ai/ade/adea/commit/f858df36bd31cbe2d27ba2b92f5b50faae422a95))
+* **dev-runtime:** support Git 2.23 checkout commits ([65abb14](https://gitlab.com/adea-ai/ade/adea/commit/65abb14d0e3a987f6357438a02b436d6f17e92c0))
+* **dev-runtime:** support parallel sandbox preview traffic ([9fc27f7](https://gitlab.com/adea-ai/ade/adea/commit/9fc27f707cc4e74b657558dca5ece670c3a653e4))
+* **dev-runtime:** wait for bounded Direct harness starts ([c3cbc27](https://gitlab.com/adea-ai/ade/adea/commit/c3cbc27b48238bc21bd1c8e0c68f50c2433be424))
+* **dev-view:** complete workspace teardown without reactive errors ([a707436](https://gitlab.com/adea-ai/ade/adea/commit/a707436d5740ceb9079f6cb4f712ab0bf9f36614))
+* **dev-view:** honor explicit placement choices and fence comparisons ([453f7c1](https://gitlab.com/adea-ai/ade/adea/commit/453f7c12e3dbe4291bb217c3f46050d878c87b50))
+* **dev-view:** keep command palette code out of the path picker ([fd5fc9b](https://gitlab.com/adea-ai/ade/adea/commit/fd5fc9b8e521dbf19dd1e5edab14cbacc57a5ee1))
+* **dev-view:** keep Direct pairing available while machine access loads ([bf6d159](https://gitlab.com/adea-ai/ade/adea/commit/bf6d159310b47cbc2229fc10768182d23f531f48))
+* **dev-view:** keep guest client-only machine settings local ([2891bff](https://gitlab.com/adea-ai/ade/adea/commit/2891bffe47da47379640fc56a2795a696971a678))
+* **dev-view:** keep Machines on the narrow runtime import ([29c79c3](https://gitlab.com/adea-ai/ade/adea/commit/29c79c37e70f80ff7c493c8649af8dd75bd9dde1))
+* **dev-view:** recover lost desktop terminal viewers ([5adb0f7](https://gitlab.com/adea-ai/ade/adea/commit/5adb0f7f1ee24582b85a19a9c918d62064b184a6))
+* **dev-view:** refit terminals whose cell size changed after the fit ([bc3c196](https://gitlab.com/adea-ai/ade/adea/commit/bc3c1961efdce3582353388dff70993aadffa045))
+* **dev-view:** release preview leases on session disposal ([6aecb78](https://gitlab.com/adea-ai/ade/adea/commit/6aecb78b1f3d111487e39b39a414ec1cdab7ce13))
+* **dev-view:** verify paired terminal input receipts ([dd87757](https://gitlab.com/adea-ai/ade/adea/commit/dd87757f1db8e9e557876433e5924b5c3fc08df4))
+* feedback is a toast, never an inline alert that shifts the view ([1d22c28](https://gitlab.com/adea-ai/ade/adea/commit/1d22c289bd21d6d87c13b8ee7eb14d44a9d37144))
+* **machines:** expire stale direct route health ([caf3451](https://gitlab.com/adea-ai/ade/adea/commit/caf3451fad59631ab643e5b473e0864ff0666cb4))
+* **machines:** serialize SSH service changes per machine ([17c96eb](https://gitlab.com/adea-ai/ade/adea/commit/17c96eb493c682faacb409b3d018769166784305))
+* **machines:** strip internal SSH_ASKPASS wrapper from Herdr Core error messages ([f2f3f3a](https://gitlab.com/adea-ai/ade/adea/commit/f2f3f3aa3cdce5962d7857c0d2b6dc78f4ffc9e8))
+* **tooling:** regenerate the workspace entry-point map ([f6c2e68](https://gitlab.com/adea-ai/ade/adea/commit/f6c2e6857778af17a0572e61e5f7a078edc46070))
+* **ui:** move remaining alerts to toasts ([f066b8a](https://gitlab.com/adea-ai/ade/adea/commit/f066b8aecfb4e7f2016921d801e9dcac86db66b3))
+* **ui:** retire unused feedback styles and style the members heading ([1e0e8b1](https://gitlab.com/adea-ai/ade/adea/commit/1e0e8b193f48a99df2e2fbcd921c90dc4180ce90))
+* **ui:** use shared spacing tokens for the workspace skeleton ([33708b3](https://gitlab.com/adea-ai/ade/adea/commit/33708b30f2780581e3ee7900933451ac90b6e716))
+* **web:** announce the root error with managed focus ([6f3cc06](https://gitlab.com/adea-ai/ade/adea/commit/6f3cc06dcf4410e4dedd72d506274d2c02be41f0))
+* **web:** guest links security review fixes ([#409](https://gitlab.com/adea-ai/ade/adea/issues/409)) ([31b3032](https://gitlab.com/adea-ai/ade/adea/commit/31b303211af6482e579070d2a2b4c2f451add15e))
+* **workspace:** keep Telegram dialog in its settings bundle ([7c7aa5b](https://gitlab.com/adea-ai/ade/adea/commit/7c7aa5b400b7e42eb24042ddbd8890ccdcc2cd72))
+
+
+### Performance
+
+* **desktop:** compress the optional chart chunk ([c814c8c](https://gitlab.com/adea-ai/ade/adea/commit/c814c8c61b2112abcba35756b47206459f97da8c))
+* **dev-view:** defer paired placement follow-up ([e05e142](https://gitlab.com/adea-ai/ade/adea/commit/e05e142102de600998082172516b129da62ebf79))
+* **machines:** return first verified Direct route and race pairing hello ([c3bcd19](https://gitlab.com/adea-ai/ade/adea/commit/c3bcd190c358d09ba3b4daeb8b1980e29a09a1ca))
+
+
+### Tests
+
+* **desktop:** pin the current native desktop contracts ([dee202b](https://gitlab.com/adea-ai/ade/adea/commit/dee202b7b2322f200a70a150f2ca584bd3b22b2d))
+* **dev-runtime:** follow the shared registration boundary ([95fa06d](https://gitlab.com/adea-ai/ade/adea/commit/95fa06de975b1e5303738437cc5da34472355eec))
+* **e2e:** expect Providers and Agent customization outcomes as toasts ([56524ab](https://gitlab.com/adea-ai/ade/adea/commit/56524ab1f0eda45fe267e01abf968440767a4306))
+* **herdr:** use a socket-safe temp path for Core fixtures ([f084b2d](https://gitlab.com/adea-ai/ade/adea/commit/f084b2d48a2bcb30495e27311bb329b45c4b54ff))
+* **qualification:** repair Adea coverage and browser fixtures ([dbf318b](https://gitlab.com/adea-ai/ade/adea/commit/dbf318b78021ad147273d49828788617dc73ad59))
+* **visual:** reflect the Agents card spacing update ([41f1f6d](https://gitlab.com/adea-ai/ade/adea/commit/41f1f6d4747de8c99cce7ba7eb9baf2a8713510d))
+* **workspace:** assert reorder failures in notifications ([636c0f3](https://gitlab.com/adea-ai/ade/adea/commit/636c0f3f4861aedf2fa5cab691f4a90cb3c7e359))
+* **workspace:** observe toasts without replacing the renderer ([7b505e3](https://gitlab.com/adea-ai/ade/adea/commit/7b505e3e13af6642db9ecf63ca4143678c85e3fe))
+
+
+### Maintenance
+
+* **deps:** update dependency adea-ai/ade/control-plane to v10.10.3 ([762e640](https://gitlab.com/adea-ai/ade/adea/commit/762e6404e0b921cf5a5b5b9d0861ad40bd02f02c))
+
 ## [0.162.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.161.0...v0.162.0) (2026-12-16)
 
 
