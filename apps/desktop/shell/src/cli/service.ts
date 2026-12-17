@@ -20,7 +20,14 @@ import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, posix, win32 } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
-import { LAUNCHD_LABEL, serviceUnitPath, SYSTEMD_UNIT, WINDOWS_TASK } from './service-units'
+import { DIRECT_LISTEN_DEFAULT_PORT } from '../pi-device/direct-listener'
+import {
+  LAUNCHD_LABEL,
+  serviceUnitPath,
+  SYSTEMD_UNIT,
+  WINDOWS_DIRECT_FIREWALL_RULE,
+  WINDOWS_TASK,
+} from './service-units'
 import { liveServeProcess, processAlive, requestServeStop } from './state'
 import { cliPlatform, installedLauncher, locateCliInstall } from './update'
 
@@ -103,6 +110,15 @@ export type ServicePlan = Readonly<{
   control: Readonly<Record<ServiceControl, ReadonlyArray<ServiceStep>>>
   /** Where `adea service logs` reads serve's output: a journal command, or the file it is in. */
   logs: Readonly<{ command: readonly string[] }> | Readonly<{ file: string }>
+  /**
+   * Optional Windows Defender Firewall rule for `--listen` Direct pairing. Applied best-effort on
+   * install (printing `hint` when not elevated) and removed best-effort on uninstall.
+   */
+  firewall?: Readonly<{
+    open: ReadonlyArray<ServiceStep>
+    close: ReadonlyArray<readonly string[]>
+    hint: string
+  }>
 }>
 
 export type ServiceControl = 'start' | 'stop' | 'restart'
@@ -298,6 +314,11 @@ export function servicePlan(
     const taskXml = join(dirname(path), 'service-task.xml')
     const system32 = windowsSystem32(input.systemRoot)
     const schtasks = win32.join(system32, 'schtasks.exe')
+    const netsh = win32.join(system32, 'netsh.exe')
+    const directListen = input.command.some(
+      (argument) => argument === '--listen' || argument.startsWith('--listen=')
+    )
+    const firewallRule = `name=${WINDOWS_DIRECT_FIREWALL_RULE}`
     // Beside the script, like launchd's StandardErrorPath on macOS. A task has no console to keep
     // serve's output, so the script appends both streams here; serve never logs a secret.
     const logPath = join(dirname(path), 'serve.log')
@@ -337,6 +358,34 @@ export function servicePlan(
         ],
       },
       logs: { file: logPath },
+      ...(directListen
+        ? {
+            firewall: {
+              open: [
+                {
+                  argv: [netsh, 'advfirewall', 'firewall', 'delete', 'rule', firewallRule],
+                  tolerate: true,
+                },
+                {
+                  argv: [
+                    netsh,
+                    'advfirewall',
+                    'firewall',
+                    'add',
+                    'rule',
+                    firewallRule,
+                    'dir=in',
+                    'action=allow',
+                    'protocol=TCP',
+                    `localport=${DIRECT_LISTEN_DEFAULT_PORT}`,
+                  ],
+                },
+              ],
+              close: [[netsh, 'advfirewall', 'firewall', 'delete', 'rule', firewallRule]],
+              hint: `Direct pairing on TCP ${DIRECT_LISTEN_DEFAULT_PORT} may be blocked by Windows Firewall; run as Administrator: netsh advfirewall firewall add rule name="${WINDOWS_DIRECT_FIREWALL_RULE}" dir=in action=allow protocol=TCP localport=${DIRECT_LISTEN_DEFAULT_PORT}`,
+            },
+          }
+        : {}),
     }
   }
   throw new Error(`adea service is not supported on ${input.platform}`)
@@ -478,6 +527,14 @@ export async function installService(
       return { ok: false, lines }
     }
   }
+  if (plan.firewall) {
+    let blocked = false
+    for (const step of plan.firewall.open) {
+      const result = run(step.argv)
+      if (result.status !== 0 && !step.tolerate) blocked = true
+    }
+    if (blocked) lines.push(plan.firewall.hint)
+  }
   lines.push(
     replacing
       ? 'The service is reinstalled and restarted.'
@@ -495,6 +552,7 @@ export async function uninstallService(
   await requestGracefulServiceStop(plan, options)
   // A service that is already stopped or was never loaded still gets its file removed.
   for (const argv of plan.stop) run(argv)
+  for (const argv of plan.firewall?.close ?? []) run(argv)
   const stopped = await stopServeProcess(plan, run, 'uninstall', options)
   rmSync(plan.path, { force: true })
   for (const file of plan.files ?? []) rmSync(file.path, { force: true })
