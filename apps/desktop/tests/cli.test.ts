@@ -1838,6 +1838,7 @@ describe('adea service', () => {
   test('adea service install opens the chosen store first and passes serve flags through', async () => {
     const dataDir = scratch()
     const home = scratch()
+    const serviceBin = scratch()
     const runs: string[] = []
     const stdout: string[] = []
     const stderr: string[] = []
@@ -1846,7 +1847,7 @@ describe('adea service', () => {
       err: (line) => stderr.push(line),
       readLine: async () => null,
       readSecret: async () => null,
-      environment: { ADEA_DATA_DIR: dataDir, USER: 'a' },
+      environment: { ADEA_DATA_DIR: dataDir, USER: 'a', PATH: serviceBin },
       entryDir: scratch(),
       platform: 'linux',
       home,
@@ -1856,6 +1857,21 @@ describe('adea service', () => {
         return { status: 0, stderr: '' }
       },
     }
+    let openedStore = false
+    const missingTool = await runCli(['service', 'install'], {
+      ...base,
+      openStore: () => {
+        openedStore = true
+        return createInMemoryVaultKeyStore()
+      },
+    })
+    expect(missingTool).toBe(1)
+    expect(openedStore).toBe(false)
+    expect(runs).toEqual([])
+    expect(stderr.join('\n')).toContain('Linux service setup requires lsof')
+
+    // Resolve the prerequisite locally without installing or invoking a real system tool.
+    writeFileSync(join(serviceBin, 'lsof'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
     // A keychain that cannot answer stops the install before anything is written.
     const refused = await runCli(['service', 'install'], {
       ...base,
@@ -1864,6 +1880,7 @@ describe('adea service', () => {
       },
     })
     expect(refused).toBe(1)
+    expect(stderr.join('\n')).toContain('choose --secret-store file')
     expect(runs).toEqual([])
     const store = createInMemoryVaultKeyStore()
     expect(

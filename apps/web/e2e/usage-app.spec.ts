@@ -3,7 +3,6 @@
 // (tiles, chart, per-agent table with the model breakdown, credit), the session and 5-hour block
 // tabs, settings (hide cost, turn off), the empty state, and an accessibility scan.
 import type { Page } from '@playwright/test'
-import { appAlert } from './support/fixtures'
 
 import { expect, test } from './helpers/app-harness-test'
 import axe from 'axe-core'
@@ -49,7 +48,9 @@ test('nothing is read until Usage is turned on, and the consent names the folder
 test('a failed download shows Try again and succeeds on retry', async ({ page }) => {
   await openHarness(page, 'offline')
   await page.getByRole('button', { name: 'Turn on' }).click()
-  await expect(appAlert(page)).toContainText('could not be downloaded')
+  await expect(
+    page.locator('[data-slot="toast-list"]').getByText(/could not be downloaded/)
+  ).toBeVisible()
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(page.getByRole('heading', { name: 'Usage', level: 1 })).toBeVisible()
 })
@@ -70,8 +71,7 @@ test('the main view shows tiles, the chart, the agent table and the ccusage cred
     'href',
     'https://github.com/ccusage/ccusage'
   )
-  // The unpriced-models note is a toast (this harness mounts no toaster); the Cost tile keeps
-  // the count in the page.
+  // The Cost tile keeps the unpriced-model count in the page.
   await expect(page.getByText('1 unpriced model not counted')).toBeVisible()
 })
 

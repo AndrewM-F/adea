@@ -4249,6 +4249,7 @@ test.describe('touch workspace sidebar actions', () => {
               fits: withinPanel(bounds),
               minWidth: style.minWidth,
               textOverflow: style.textOverflow,
+              name: label.textContent?.trim() ?? '',
               width: bounds.width,
               whiteSpace: style.whiteSpace,
             }
@@ -4309,9 +4310,14 @@ test.describe('touch workspace sidebar actions', () => {
     const virtualLayout = await assertSidebarFits()
     expect(virtualLayout.panel).toEqual(chatLayout.panel)
     expect(virtualLayout.actionBounds.length).toBe(chatLayout.actionBounds.length)
-    expect(virtualLayout.labelBounds.map(({ width }) => width)).toEqual(
-      chatLayout.labelBounds.map(({ width }) => width)
-    )
+    // The views may expose different conversations. Compare the widths of the
+    // same labels while retaining the independent fit and hit checks for every row.
+    const chatWidths = new Map(chatLayout.labelBounds.map(({ name, width }) => [name, width]))
+    const sharedLabels = virtualLayout.labelBounds.filter(({ name }) => chatWidths.has(name))
+    expect(sharedLabels.length).toBeGreaterThan(0)
+    for (const { name, width } of sharedLabels) {
+      expect(width, name).toBe(chatWidths.get(name))
+    }
   })
 
   test('mobile navigation traps focus, closes with Escape, and restores focus', async ({

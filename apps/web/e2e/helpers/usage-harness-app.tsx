@@ -4,6 +4,7 @@
 //   ?scenario=offline  turning on fails to download, then succeeds on retry
 //   ?scenario=empty    turned on, but no agent transcripts on this machine
 //   (none)             turned on with two weeks of sample usage
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import './harness.css'
 import type {
   DevCommand,
@@ -214,16 +215,19 @@ window.usageHarness = { commands: () => commands, turnedOff: () => turnedOff.len
 const storage = new Map<string, string>()
 render(
   () => (
-    <UsageApp
-      runtime={runtime}
-      now={() => now}
-      storage={{
-        getItem: (key) => storage.get(key) ?? null,
-        setItem: (key, value) => void storage.set(key, value),
-      }}
-      openExternal={() => undefined}
-      onTurnedOff={() => turnedOff.push('off')}
-    />
+    <>
+      <UsageApp
+        runtime={runtime}
+        now={() => now}
+        storage={{
+          getItem: (key) => storage.get(key) ?? null,
+          setItem: (key, value) => void storage.set(key, value),
+        }}
+        openExternal={() => undefined}
+        onTurnedOff={() => turnedOff.push('off')}
+      />
+      <Toaster />
+    </>
   ),
   document.getElementById('harness-root')!
 )

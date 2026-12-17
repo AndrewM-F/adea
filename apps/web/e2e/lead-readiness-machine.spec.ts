@@ -82,7 +82,9 @@ async function addKey(page: Page, provider: string, secret: string, notice: stri
   await form.getByLabel('Provider').selectOption(provider)
   await form.getByLabel('API key', { exact: true }).fill(secret)
   await form.getByRole('button', { name: 'Connect' }).click()
-  await expect(page.getByText(notice)).toBeVisible()
+  await expect(
+    page.locator('[data-slot="toast-list"]').getByText(notice, { exact: true })
+  ).toBeVisible()
   await refreshModels(page)
 }
 

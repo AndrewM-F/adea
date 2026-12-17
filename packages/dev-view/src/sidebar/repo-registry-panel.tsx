@@ -649,7 +649,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                               <div
                                 class="flex flex-wrap items-center gap-1.5"
                                 role="group"
-                                aria-label={`Confirm archiving ${name()}`}
+                                aria-label={`Confirm ${archived() ? 'unarchiving' : 'archiving'} ${name()}`}
                               >
                                 <Text variant="caption">
                                   {archived() ? 'Unarchive this project?' : 'Archive this project?'}

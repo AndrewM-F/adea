@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
-import { appAlert } from './support/fixtures'
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
@@ -313,7 +312,7 @@ for (const window of MAC_WINDOWS) {
 
       // Source control without GitHub says so in words; it never shows the CLI's own text.
       await page.getByRole('button', { name: 'Source control', exact: true }).click()
-      const remote = appAlert(page).filter({ hasText: 'GitHub isn’t connected' })
+      const remote = page.locator('[data-slot="toast-list"]').getByText(/GitHub isn’t connected/)
       await expect(remote).toBeVisible()
       await expect(page.locator('body')).not.toContainText('gh auth login Alternatively')
       await expectInsideWindow(page, remote, 0)
@@ -321,8 +320,9 @@ for (const window of MAC_WINDOWS) {
       // The Agents pane keeps its notes on the same left edge as its headings.
       await openUtilitySidebar(page, 'right')
       await page.getByRole('button', { name: 'Agents', exact: true }).click()
-      const heading = page.getByText('Machines', { exact: true })
-      const note = page.getByText('No harness activity for this scope.')
+      const machines = page.getByRole('region', { name: 'Machines', exact: true })
+      const heading = machines.getByText('Machines', { exact: true })
+      const note = machines.getByText('No machines yet.', { exact: true })
       await expect(note).toBeVisible()
       const headingBox = await heading.boundingBox()
       const noteBox = await note.boundingBox()

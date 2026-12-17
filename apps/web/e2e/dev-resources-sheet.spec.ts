@@ -117,7 +117,9 @@ test.describe('machine-wide janitor', () => {
     await expect(region.locator('section[aria-label="Git worktrees"]')).toBeHidden()
 
     await quick.getByRole('button', { name: 'Clean' }).click()
-    await expect(region.getByRole('status')).toContainText(/Freed 1\.\d+ GB/)
+    await expect(
+      page.locator('[data-slot="toast-list"]').getByText(/Freed 1\.\d+ GB/)
+    ).toBeVisible()
     // Worktrees, stale dependencies and the Trash are untouched.
     await review.click()
     await expect(region.locator('section[aria-label="Git worktrees"]')).toBeVisible()
@@ -166,7 +168,9 @@ test.describe('machine-wide janitor', () => {
     await expect(dialog.getByText(/Total: about 50 MB/)).toBeVisible()
 
     await dialog.getByRole('button', { name: 'Clean up 1 item' }).click()
-    await expect(region.getByRole('status')).toContainText('Cleaned 1 of 1 item.')
+    await expect(
+      page.locator('[data-slot="toast-list"]').getByText('Cleaned 1 of 1 item.', { exact: true })
+    ).toBeVisible()
     await expect(dialog).toBeHidden()
   })
 
@@ -246,7 +250,9 @@ test.describe('machine-wide janitor', () => {
     // Confirm: the outcome is reported and the rescan no longer lists them.
     await region.getByRole('button', { name: 'Clean up 3 items…' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Clean up 3 items' }).click()
-    await expect(region.getByRole('status')).toContainText('Cleaned 3 of 3 items.')
+    await expect(
+      page.locator('[data-slot="toast-list"]').getByText('Cleaned 3 of 3 items.', { exact: true })
+    ).toBeVisible()
     await expect(region.locator('section[aria-label="Git worktrees"]')).toHaveCount(0)
     await expect(
       region.locator('section[aria-label="Developer tool caches"]').getByText('npm cache')
@@ -280,7 +286,9 @@ test.describe('machine-wide janitor', () => {
     await expect(dialog.getByText('Moves to Trash')).toBeVisible()
     await expect(dialog.getByText(/Total: about 2.00 GB/)).toBeVisible()
     await dialog.getByRole('button', { name: 'Clean up 1 item' }).click()
-    await expect(region.getByRole('status')).toContainText('Cleaned 1 of 1 item.')
+    await expect(
+      page.locator('[data-slot="toast-list"]').getByText('Cleaned 1 of 1 item.', { exact: true })
+    ).toBeVisible()
     await expect(stale.getByText('Developer/old-proj · node_modules', { exact: true })).toHaveCount(
       0
     )

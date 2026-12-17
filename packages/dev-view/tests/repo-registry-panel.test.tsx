@@ -85,10 +85,9 @@ describe('Repository registry panel', () => {
       [...container.querySelectorAll('button')].find((button) => button.textContent === 'Unarchive')
     await until(() => findUnarchive() !== undefined, 'the archived project')
     findUnarchive()!.click()
-    const findConfirm = () =>
-      container.querySelector('[role="group"][aria-label^="Confirm archiving"]')
-    await until(() => findConfirm() !== null, 'the confirmation')
-    const confirm = findConfirm()
+    const confirmation = '[role="group"][aria-label^="Confirm unarchiving "]'
+    await until(() => container.querySelector(confirmation) !== null, 'the named confirmation')
+    const confirm = container.querySelector(confirmation)
     expect(confirm?.textContent).toContain('Unarchive this project?')
     expect(confirm?.textContent).not.toContain('Archive this project?')
     dispose()
