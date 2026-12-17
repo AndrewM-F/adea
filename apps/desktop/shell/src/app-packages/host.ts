@@ -1102,6 +1102,7 @@ export function createAppPackagesHost(
         origin,
         base: `${APP_ROUTE_PREFIX}${id}/${version}/`,
         grants: app.grants,
+        allowLoopbackFrame: app.manifest.sidecar !== undefined,
       })
     }
     const extension = extname(path).toLowerCase()

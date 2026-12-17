@@ -37,7 +37,7 @@ const NOTES: AppPackage = {
   publisher: 'Example',
   description: 'Quick notes beside your sessions',
   kind: 'module',
-  source: 'adea',
+  source: 'team',
   verified: true,
   permissions: ['project-files', 'network:api.example.dev'],
   available: { version: '1.0.0', bytes: 2_500_000, unpackedBytes: 6_000_000 },
@@ -114,17 +114,34 @@ const MINE: AppPackage = {
 }
 
 const READY: State = {
-  sources: [{ id: 'adea', name: 'ADEA', kind: 'built-in', status: 'ready', needsToken: false }],
+  sources: [{ id: 'team', name: 'Team apps', kind: 'private', status: 'ready', needsToken: false }],
   apps: [NOTES],
   revoked: [],
 }
 
-test('reads the catalogs when it renders, and lists apps with their size', async () => {
-  const { service, calls } = fakeService(READY)
+test('reads the catalogs when it renders, lists apps with their size, and hides the From Adea section', async () => {
+  const { service, calls } = fakeService({
+    ...READY,
+    sources: [
+      { id: 'adea', name: 'Adea', kind: 'adea', status: 'ready', needsToken: false },
+      ...READY.sources,
+    ],
+    apps: [
+      {
+        ...NOTES,
+        id: 'adea.design',
+        name: 'Design',
+        source: 'adea',
+      },
+      NOTES,
+    ],
+  })
   dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
   await settle()
   expect(calls).toEqual([['refresh']])
-  expect(text()).toContain('From Adea')
+  expect(text()).not.toContain('From Adea')
+  expect(document.querySelector('[data-app-package="adea.design"]')).toBeNull()
+  expect(text()).toContain('Added catalogs')
   expect(text()).toContain('Notes')
   expect(text()).toContain('2.4 MB')
 })
@@ -145,7 +162,7 @@ test('Install shows what the app asks for, installs with those grants, then load
   expect(text()).toContain('Connect to api.example.dev')
   button('Install')!.click()
   await settle()
-  expect(calls).toContainEqual(['install', 'adea', 'dev.example.notes', NOTES.permissions])
+  expect(calls).toContainEqual(['install', 'team', 'dev.example.notes', NOTES.permissions])
   expect(calls).toContainEqual(['load'])
   expect(installed).toEqual(['dev.example.notes'])
   expect(recordedTitles()).toContain('Notes was installed.')

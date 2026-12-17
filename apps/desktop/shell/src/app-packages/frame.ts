@@ -45,12 +45,14 @@ function framePolicy(
     base: string
     grants: readonly AppPermissionGrant[]
     nonce: string
+    allowLoopbackFrame?: boolean
   }>
 ): string {
   const own = `${input.origin}${input.base}`
   const hosts = networkHosts(input.grants)
   const web = hosts.map((host) => `https://${host}`)
   const sockets = hosts.map((host) => `wss://${host}`)
+  const frameSources = [...web, ...(input.allowLoopbackFrame ? ['http://127.0.0.1:*'] : [])]
   const directives: Record<string, readonly string[]> = {
     'default-src': ["'none'"],
     'script-src': [`'nonce-${input.nonce}'`, input.origin],
@@ -59,7 +61,7 @@ function framePolicy(
     'img-src': [own, 'data:', 'blob:', ...web],
     'media-src': [own, 'data:', 'blob:', ...web],
     'connect-src': [own, ...web, ...sockets],
-    'frame-src': web.length > 0 ? web : ["'none'"],
+    'frame-src': frameSources.length > 0 ? frameSources : ["'none'"],
     'worker-src': ['blob:'],
     'form-action': ["'none'"],
     'base-uri': ["'none'"],
@@ -107,7 +109,12 @@ addEventListener('message', function boot(event) {
 
 /** A frame document response for one app, with its own policy and a fresh nonce. */
 export function frameResponse(
-  input: Readonly<{ origin: string; base: string; grants: readonly AppPermissionGrant[] }>
+  input: Readonly<{
+    origin: string
+    base: string
+    grants: readonly AppPermissionGrant[]
+    allowLoopbackFrame?: boolean
+  }>
 ): Response {
   const nonce = randomBytes(16).toString('base64')
   return new Response(frameDocument({ origin: input.origin, nonce }), {
