@@ -91,7 +91,8 @@ function observeDocumentAppearance(): void {
 // REACTIVE_WRITE_IN_OWNED_SCOPE on a signal write made during render.
 observeDocumentAppearance()
 
-function useIconAppearance(): () => TileAppearance {
+/** The light/dark appearance icons draw for: the document's, else the theme's. */
+export function useIconAppearance(): () => TileAppearance {
   const theme = useOptionalTheme()
   return () => documentAppearance() ?? theme?.variant().appearance ?? 'dark'
 }

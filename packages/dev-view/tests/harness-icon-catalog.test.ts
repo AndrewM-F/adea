@@ -36,3 +36,23 @@ test('the packed catalog retains its byte savings', () => {
   }
   expect(original - packed).toBeGreaterThan(25_000)
 })
+
+test('every plugin logo retains the pack SVG in both appearances', async () => {
+  const { pluginColorIcon } = await import('../src/plugin-icons-more')
+  const plugins = (await import('../src/app-icons/plugin-icons-subset.json')).default
+  const originals = upstream.icons as Readonly<
+    Record<string, { body: string; width?: number; height?: number; left?: number; top?: number }>
+  >
+  expect(Object.keys(plugins.catalog).length).toBeGreaterThan(100)
+  for (const [productKey, spec] of Object.entries(plugins.catalog)) {
+    for (const appearance of ['light', 'dark'] as const) {
+      const slug = typeof spec === 'string' ? spec : (spec as Record<string, string>)[appearance]!
+      const icon = originals[slug]!
+      expect(pluginColorIcon(productKey, appearance)).toEqual({
+        body: icon.body,
+        viewBox: `${icon.left ?? 0} ${icon.top ?? 0} ${icon.width ?? 24} ${icon.height ?? 24}`,
+      })
+    }
+  }
+  expect(pluginColorIcon('missing-fixture', 'light')).toBeUndefined()
+})

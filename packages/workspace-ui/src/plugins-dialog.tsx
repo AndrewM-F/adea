@@ -341,7 +341,13 @@ function PluginDetail(props: {
       category={props.plugin.category}
       publisher={props.plugin.publisher}
       publishedByLabel={(publisher) => `Published by ${publisher}`}
-      leading={<PluginLogo iconUrl={props.plugin.iconUrl} name={props.plugin.name} />}
+      leading={
+        <PluginLogo
+          iconUrl={props.plugin.iconUrl}
+          name={props.plugin.name}
+          productKey={props.plugin.iconProductKey}
+        />
+      }
       eyebrow={props.plugin.kind === 'connector' ? 'Connector' : 'Skill'}
       badges={<Badge variant="outline">{props.plugin.sourceId ?? props.plugin.source}</Badge>}
       action={
@@ -849,7 +855,13 @@ export function PluginsDialog(props: {
         }}
         showLessLabel="Show less"
         interactionDisabled={filterOpen()}
-        renderIcon={(plugin) => <PluginLogo iconUrl={plugin.iconUrl} name={plugin.name} />}
+        renderIcon={(plugin) => (
+          <PluginLogo
+            iconUrl={plugin.iconUrl}
+            name={plugin.name}
+            productKey={plugin.iconProductKey}
+          />
+        )}
         renderDetail={(plugin) => (
           <PluginDetail
             onUpdate={() => void update(plugin)}
