@@ -170,10 +170,14 @@ describe('the providers an agent can be linked from', () => {
     ])
   })
 
-  test('no provider cards where this machine cannot link one', async () => {
+  test('where this machine cannot link one (signed in), the cards stay and Connect says why', async () => {
     const root = mount(false, [octy])
-    await until(() => root.textContent?.includes('Octy') ?? false)
-    expect(cards(root)).toHaveLength(1)
+    await until(() => cards(root).length === 3)
+    const connect = root.querySelector<HTMLButtonElement>('button[aria-label="Connect Grok Bot"]')
+    expect(connect?.getAttribute('aria-disabled')).toBe('true')
+    connect?.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
 
   test('Connect on a card links that provider at once: no provider picker', async () => {
