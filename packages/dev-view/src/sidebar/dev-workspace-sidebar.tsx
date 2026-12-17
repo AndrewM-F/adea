@@ -191,6 +191,12 @@ import {
   rememberGitButlerState,
 } from '../gitbutler/worktree-mode'
 import { gitButlerUpdateNeeded } from '../gitbutler/update-needed'
+import {
+  EMPTY_FOCUS_HISTORY,
+  focusBackTarget,
+  noteFocus,
+  type FocusHistory,
+} from '../layout/focus-history'
 import type { DevWindowTarget } from '../open-window'
 
 const DevNameDialog = lazy(() =>
@@ -463,6 +469,8 @@ export type DevWorkspaceSidebarProps = Readonly<{
 export type DevSessionTabsApi = Readonly<{
   selectNeighbor(step: 1 | -1): boolean
   selectAt(index: number): boolean
+  /** Selects the tab shown before the selected one, as Hyprland's former workspace does. */
+  selectLast(): boolean
   /** Closes the selected session, as its tab's close button does. */
   closeSelected(): boolean
   /** Opens the rename dialog for the selected session, where sessions can be renamed. */
@@ -3863,6 +3871,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     props.announce(`${label} deleted.`)
     return undefined
   }
+  // The tab shown before this one, per project, for Back to the last tab.
+  let tabHistory: FocusHistory = EMPTY_FOCUS_HISTORY
+  createEffect(
+    () => ({ project: selectedNavProject()?.id, leafId: selectedLeafId() }),
+    ({ project, leafId }) => {
+      tabHistory = noteFocus(tabHistory, project, leafId)
+    }
+  )
   onSettled(() =>
     props.registerSessionTabs?.({
       selectNeighbor: (step) => {
@@ -3879,6 +3895,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         const tab = sessionTabs().filter((entry) => !entry.closed)[index]
         if (!tab) return false
         selectTab(tab.id)
+        return true
+      },
+      selectLast: () => {
+        const target = focusBackTarget(tabHistory, selectedNavProject()?.id, (id) =>
+          sessionTabs().some((tab) => tab.id === id && !tab.closed)
+        )
+        if (!target) return false
+        selectTab(target)
         return true
       },
       closeSelected: () => {

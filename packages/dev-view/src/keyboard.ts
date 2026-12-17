@@ -49,6 +49,10 @@ export type DevShortcutActions = {
   focusNeighborTab(step: 1 | -1): boolean
   /** Selects the session tab at `index` (0-based). False in the vertical layout or past the end. */
   focusTabAt(index: number): boolean
+  /** Selects the session tab shown before this one (Hyprland's former workspace). False when none. */
+  focusLastTab?(): boolean
+  /** Focuses the pane that had focus before this one (Hyprland's focuscurrentorlast). */
+  focusLastPane?(): void
   /** Shows the Files pane and opens its quick-open box. */
   quickOpen(): void
   /** Focuses the pane next to the focused one on that side. */
@@ -225,9 +229,11 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
     bind('dev.reopen-pane', () => actions.reopenClosedPane()),
     bind('dev.pane-next', () => actions.focusNeighborPane(1)),
     bind('dev.pane-previous', () => actions.focusNeighborPane(-1)),
+    bind('dev.pane-last', () => actions.focusLastPane?.()),
     bind('dev.new-session', () => actions.newSession()),
     tab('dev.tab-next', () => actions.focusNeighborTab(1)),
     tab('dev.tab-previous', () => actions.focusNeighborTab(-1)),
+    tab('dev.tab-last', () => actions.focusLastTab?.() ?? false),
     ...Array.from({ length: 9 }, (_, index) =>
       tab(`dev.tab-${index + 1}`, () => actions.focusTabAt(index))
     ),

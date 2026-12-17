@@ -153,6 +153,8 @@ describe('shortcut registry', () => {
     expect(row('dev.pane-resize')).toEqual(['⌃', '⌘', '←/→/↑/↓'])
     expect(row('dev.pane-toggle-split')).toEqual(['⌘', 'J'])
     expect(row('dev.pane-swap-split')).toEqual(['⌘', 'Alt', 'J'])
+    expect(row('dev.pane-last')).toEqual(['⌘', 'Alt', 'P'])
+    expect(row('dev.tab-last')).toEqual(['⌘', 'Alt', 'B'])
     const agent = shortcutRows(shortcutsForView('agent'), '⌘')
     expect(agent.at(-1)).toMatchObject({ label: 'Move between channels', keys: ['Alt', '↑/↓'] })
   })
