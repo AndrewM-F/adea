@@ -23,6 +23,7 @@ import type { ClipboardOutcome } from './clipboard'
 import { createTerminalRuntimeConnection } from './runtime-connection'
 import { completeTerminalPath } from './path-completion'
 import { listLaunchableHarnesses } from './harness-launch'
+import { launchAdditionsTable, NO_LAUNCH_ADDITIONS, readLaunchDefaults } from './launch-defaults'
 import type { CliAgent } from './agents'
 import { afterTerminalEnded, readTerminalHarnessAgent } from './session-run-terminal'
 import { runtimeHarnessInstallPort } from '../harness-install'
@@ -692,6 +693,14 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                       execute: (command) => props.runtime.execute(command),
                       scope: props.scope,
                     })
+                  }
+                  launchAdditions={() =>
+                    readLaunchDefaults({
+                      execute: (command) => props.runtime.execute(command),
+                      scope: props.scope,
+                    }).then((defaults) =>
+                      defaults ? launchAdditionsTable(defaults) : NO_LAUNCH_ADDITIONS
+                    )
                   }
                   installHarness={runtimeHarnessInstallPort({
                     execute: (command) => props.runtime.execute(command),

@@ -1812,6 +1812,32 @@ export type HarnessDeviceDefault = Readonly<{
   observedAt: string
 }>
 
+/** One harness family's extra launch flags, as the person typed them. */
+export type HarnessExtraFlags = Readonly<{ family: string; flags: string }>
+
+/** What every launch of one family adds by default: argv words and environment variables. */
+export type HarnessLaunchAdditions = Readonly<{
+  family: string
+  args: readonly string[]
+  env: readonly Readonly<{ name: string; value: string }>[]
+}>
+
+/**
+ * The device-wide launch defaults (Settings › Harnesses › Launch defaults): skip each harness's
+ * permission prompts, start its fullscreen TUI, and the person's own extra flags per family.
+ * `families` is what a launch of each family adds now, resolved by the host for typed commands;
+ * `skipPermissionFamilies` lists the families that have a skip-permissions switch at all.
+ */
+export type HarnessLaunchDefaults = Readonly<{
+  skipPermissions: boolean
+  fullscreen: boolean
+  extraFlags: readonly HarnessExtraFlags[]
+  families: readonly HarnessLaunchAdditions[]
+  skipPermissionFamilies: readonly string[]
+  version: number
+  observedAt: string
+}>
+
 /** The mutable patch for `dev.harness.preferenceUpdate`. Clearing the
  * preferred profile/model is a whole-record reset (`preferenceReset`). */
 export type HarnessPreferenceMutableFields = Readonly<{
@@ -5933,6 +5959,61 @@ function namedType(name: string, value: unknown, path: string): unknown {
     timestamp(item.observedAt, `${path}.observedAt`)
     return value
   }
+  if (name === 'HarnessLaunchDefaults') {
+    const item = record(value, path)
+    exactKeys(
+      item,
+      [
+        'skipPermissions',
+        'fullscreen',
+        'extraFlags',
+        'families',
+        'skipPermissionFamilies',
+        'version',
+        'observedAt',
+      ],
+      [],
+      path
+    )
+    if (typeof item.skipPermissions !== 'boolean')
+      fail(`${path}.skipPermissions`, 'expected boolean')
+    if (typeof item.fullscreen !== 'boolean') fail(`${path}.fullscreen`, 'expected boolean')
+    if (!Array.isArray(item.extraFlags) || item.extraFlags.length > 64)
+      fail(`${path}.extraFlags`, 'expected array of at most 64')
+    ;(item.extraFlags as unknown[]).forEach((entry, index) => {
+      const at = `${path}.extraFlags[${index}]`
+      const flags = record(entry, at)
+      exactKeys(flags, ['family', 'flags'], [], at)
+      stringValue(flags.family, `${at}.family`, 1, 64)
+      stringValue(flags.flags, `${at}.flags`, 0, 2048)
+    })
+    if (!Array.isArray(item.families) || item.families.length > 128)
+      fail(`${path}.families`, 'expected array of at most 128')
+    ;(item.families as unknown[]).forEach((entry, index) => {
+      const at = `${path}.families[${index}]`
+      const family = record(entry, at)
+      exactKeys(family, ['family', 'args', 'env'], [], at)
+      stringValue(family.family, `${at}.family`, 1, 64)
+      if (!Array.isArray(family.args) || family.args.length > 64)
+        fail(`${at}.args`, 'expected array of at most 64')
+      ;(family.args as unknown[]).forEach((arg, argIndex) =>
+        stringValue(arg, `${at}.args[${argIndex}]`, 1, 512)
+      )
+      if (!Array.isArray(family.env) || family.env.length > 16)
+        fail(`${at}.env`, 'expected array of at most 16')
+      ;(family.env as unknown[]).forEach((variable, envIndex) => {
+        const envAt = `${at}.env[${envIndex}]`
+        const pair = record(variable, envAt)
+        exactKeys(pair, ['name', 'value'], [], envAt)
+        stringValue(pair.name, `${envAt}.name`, 1, 128)
+        stringValue(pair.value, `${envAt}.value`, 0, 512)
+      })
+    })
+    validateType('string[]<=128', item.skipPermissionFamilies, `${path}.skipPermissionFamilies`)
+    integerValue(item.version, `${path}.version`, 0)
+    timestamp(item.observedAt, `${path}.observedAt`)
+    return value
+  }
   if (name === 'HarnessPreferenceMutableFields') {
     const item = record(value, path)
     exactKeys(
@@ -7076,6 +7157,9 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.harness.deviceDefault': (value) => namedType('HarnessDeviceDefault', value, 'reply.value'),
   'dev.harness.deviceDefaultUpdate': (value) =>
     namedType('HarnessDeviceDefault', value, 'reply.value'),
+  'dev.harness.launchDefaults': (value) => namedType('HarnessLaunchDefaults', value, 'reply.value'),
+  'dev.harness.launchDefaultsUpdate': (value) =>
+    namedType('HarnessLaunchDefaults', value, 'reply.value'),
   'dev.harness.inventory': (value) => decodeRuntimeConnectionInventorySnapshot(value),
   'dev.harness.inventoryRefresh': (value) => decodeRuntimeConnectionInventorySnapshot(value),
   'dev.harness.install': (value) => decodeHarnessInstallStatus(value),

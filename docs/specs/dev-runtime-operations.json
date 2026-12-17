@@ -1143,6 +1143,18 @@
       "reply": "RuntimeConnectionInventorySnapshot"
     },
 
+    "dev.harness.launchDefaults": {
+      "capabilities": ["dev.harness.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "HarnessLaunchDefaults"
+    },
+    "dev.harness.launchDefaultsUpdate": {
+      "capabilities": ["dev.harness.manage"],
+      "resource": null,
+      "body": "{ skipPermissions?: boolean; fullscreen?: boolean; family?: string(1..64); extraFlags?: string(0..2048); expectedVersion: integer(0..2147483647) }",
+      "reply": "HarnessLaunchDefaults"
+    },
     "dev.harness.preferenceReset": {
       "capabilities": ["dev.harness.manage"],
       "resource": null,

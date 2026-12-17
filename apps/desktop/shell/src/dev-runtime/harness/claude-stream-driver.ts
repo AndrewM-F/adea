@@ -15,7 +15,8 @@
 //   text is not the reply to the person, so it is not mapped (the subagent's answer arrives as the
 //   parent tool's result).
 // Claude runs in its default permission mode, which in this non-interactive mode refuses a tool
-// that would need approval, so no tool runs unasked. Only what Claude itself reported is mapped.
+// that would need approval, so no tool runs unasked, unless the person turned permission prompts
+// off (Settings › Harnesses › Skip permission prompts): then `bypassPermissions`. Only what Claude itself reported is mapped.
 //
 // Claude's own settings are isolated (adea-ai/adea#262): `--setting-sources` is pinned to none of
 // the user, project or local settings files and `--strict-mcp-config` drops every MCP server Adea
@@ -51,14 +52,14 @@ const ARGV = [
   'stream-json',
   '--verbose',
   '--include-partial-messages',
-  '--permission-mode',
-  'default',
 ]
 
 type ClaudeLaunch = Readonly<{
   modelId?: string
   effort?: string
   nativeSettings?: boolean
+  /** Settings › Harnesses › Skip permission prompts: `bypassPermissions` instead of `default`. */
+  skipPermissions?: boolean
   /** Claude has a trust record for the session's folder. Read only when native settings are on. */
   workspaceTrusted?: boolean
   /** The Design app's MCP servers (Streamable HTTP or stdio), passed with `--mcp-config`. */
@@ -91,6 +92,8 @@ export function claudeStreamArgv(executable: string, launch: ClaudeLaunch): stri
   return [
     executable,
     ...ARGV,
+    '--permission-mode',
+    launch.skipPermissions === true ? 'bypassPermissions' : 'default',
     ...claudeSettingsArgs(launch),
     ...claudeMcpArgs(launch),
     ...harnessLaunchArgs('claude-code', launch),
@@ -285,6 +288,7 @@ export function createClaudeStreamDriver(
               ? { nativeSettings: true, workspaceTrusted: workspaceTrusted(input.cwd, env) }
               : {}),
             ...(input.mcpServers?.length ? { mcpServers: input.mcpServers } : {}),
+            ...(input.skipPermissions === true ? { skipPermissions: true } : {}),
           }),
           {
             cwd: input.cwd,

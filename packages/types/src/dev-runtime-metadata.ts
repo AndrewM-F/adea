@@ -249,6 +249,8 @@ export const devOperationMetadata = {
   'dev.harness.installStatus': { capabilities: capabilities24, resource: null },
   'dev.harness.inventory': { capabilities: capabilities24, resource: null },
   'dev.harness.inventoryRefresh': { capabilities: capabilities12, resource: null },
+  'dev.harness.launchDefaults': { capabilities: capabilities24, resource: null },
+  'dev.harness.launchDefaultsUpdate': { capabilities: capabilities12, resource: null },
   'dev.harness.preferenceReset': { capabilities: capabilities12, resource: null },
   'dev.harness.preferenceUpdate': { capabilities: capabilities12, resource: null },
   'dev.harness.preferences': { capabilities: capabilities24, resource: null },

@@ -760,6 +760,81 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
     }
   }, 60_000)
 
+  test('a launch adds the launch defaults set in Settings, and a flag a shell would misread is refused', async () => {
+    const shell = await boot()
+    try {
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      const installationId = await installPi(channel, shell)
+      const executable = shell.piExecutable
+
+      const initial = okValue(
+        await channel.execute(commandFor('dev.harness.launchDefaults', SCOPE_A, {}))
+      ) as unknown as { skipPermissions: boolean; fullscreen: boolean; version: number }
+      expect(initial).toMatchObject({ skipPermissions: false, fullscreen: true, version: 0 })
+
+      const refused = errorOf(
+        await channel.execute(
+          commandFor('dev.harness.launchDefaultsUpdate', SCOPE_A, {
+            family: 'pi',
+            extraFlags: '--x; rm -rf ~',
+            expectedVersion: 0,
+          })
+        )
+      )
+      expect(refused.code).toBe('invalid_state')
+
+      const updated = okValue(
+        await channel.execute(
+          commandFor('dev.harness.launchDefaultsUpdate', SCOPE_A, {
+            skipPermissions: true,
+            family: 'pi',
+            extraFlags: `--provider 'open router'`,
+            expectedVersion: 0,
+          })
+        )
+      ) as unknown as {
+        skipPermissions: boolean
+        version: number
+        families: { family: string; args: string[] }[]
+      }
+      expect(updated.skipPermissions).toBe(true)
+      expect(updated.version).toBe(1)
+      expect(updated.families.find((entry) => entry.family === 'pi')?.args).toEqual([
+        '--provider',
+        'open router',
+      ])
+      expect(updated.families.find((entry) => entry.family === 'claude-code')?.args).toEqual([
+        '--dangerously-skip-permissions',
+      ])
+
+      const stale = errorOf(
+        await channel.execute(
+          commandFor('dev.harness.launchDefaultsUpdate', SCOPE_A, {
+            fullscreen: false,
+            expectedVersion: 0,
+          })
+        )
+      )
+      expect(stale.code).toBe('stale_version')
+
+      const launched = okValue(
+        await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
+      ) as unknown as { nativeConversationId?: string }
+      // Pi asks for no permission, so only its extra flags are added.
+      expect(shell.coreTerminals()[0]!.argv).toEqual([
+        executable,
+        '--provider',
+        'open router',
+        '--session-id',
+        launched.nativeConversationId!,
+      ])
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   test('an attachTerminal launch without a terminal runtime refuses capability_unavailable', async () => {
     const shell = await boot({ withCore: false })
     try {

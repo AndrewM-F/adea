@@ -79,7 +79,7 @@ const ONCE: readonly Option[] = [
   { optionId: 'never', kind: 'reject_always' },
 ]
 
-async function setup() {
+async function setup(options: { skipPermissions?: boolean } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'adea-acp-permissions-')))
   homes.push(home)
   const log = join(home, 'replies.jsonl')
@@ -102,6 +102,7 @@ async function setup() {
       capabilities: [],
     },
     cwd: home,
+    ...(options.skipPermissions ? { skipPermissions: true } : {}),
   })
   expect(spawned.ok).toBe(true)
   const replies = () =>
@@ -248,6 +249,35 @@ describe('ACP permission requests', () => {
       expect(seen).toEqual([])
       expect(replies()).toEqual([
         { tool: 'tool-1', outcome: { outcome: 'selected', optionId: 'reject' } },
+        { tool: 'tool-2', outcome: { outcome: 'selected', optionId: 'reject' } },
+      ])
+    } finally {
+      await driver.close({ connectionId: 'c1', processIdentity: '' })
+    }
+  })
+
+  test('with permission prompts skipped, a one-time allow answers at once and nothing is held', async () => {
+    const { driver, replies, turn } = await setup({ skipPermissions: true })
+    try {
+      const seen: unknown[] = []
+      const { done } = await turn(
+        [
+          { id: 'tool-1', options: ONCE },
+          // Only a lasting allow on offer: still refused, so no rule outlives the setting.
+          {
+            id: 'tool-2',
+            options: [
+              { optionId: 'always', kind: 'allow_always' },
+              { optionId: 'reject', kind: 'reject_once' },
+            ],
+          },
+        ],
+        (update) => seen.push(update)
+      )
+      await done
+      expect(seen).toEqual([])
+      expect(replies()).toEqual([
+        { tool: 'tool-1', outcome: { outcome: 'selected', optionId: 'allow' } },
         { tool: 'tool-2', outcome: { outcome: 'selected', optionId: 'reject' } },
       ])
     } finally {
