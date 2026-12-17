@@ -161,7 +161,10 @@ test('a failed save shows an error and keeps the order', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Reorder workspaces…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Reorder workspaces' })
   await dialog.getByRole('button', { name: 'Move Beta up' }).click()
-  await expect(dialog.getByRole('alert')).toHaveText('Could not save the order. Try again.')
+  const notice = page
+    .getByRole('region', { name: /^Notifications/ })
+    .getByText('Could not save the order. Try again.', { exact: true })
+  await expect(notice).toBeVisible()
   await expect(dialog.getByRole('listitem').first()).toContainText('Home')
   // The footer button is named by its text. Kobalte named every dialog close
   // button "Dismiss"; ui-sdk keeps the visible name.
@@ -188,7 +191,10 @@ test('a stale reorder is refused, the membership refreshes, and the retry succee
   const listFetchesBefore = listRequests.count
 
   await dialog.getByRole('button', { name: 'Move Beta up' }).click()
-  await expect(dialog.getByRole('alert')).toHaveText('Could not save the order. Try again.')
+  const notice = page
+    .getByRole('region', { name: /^Notifications/ })
+    .getByText('Could not save the order. Try again.', { exact: true })
+  await expect(notice).toBeVisible()
   // The 409 refreshed the membership before the failure was reported.
   await expect(dialog.getByRole('listitem')).toHaveCount(4)
   await expect(dialog.getByRole('listitem').nth(3)).toContainText('Gamma')
@@ -197,7 +203,7 @@ test('a stale reorder is refused, the membership refreshes, and the retry succee
 
   await dialog.getByRole('button', { name: 'Move Beta up' }).click()
   await expect(dialog.getByRole('status')).toHaveText('Moved Beta to position 2 of 4.')
-  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await expect(notice).toBeHidden()
   // The retry sent the refreshed set, Gamma included, not the stale three.
   expect(saved).toEqual([
     ['ws-home', 'ws-beta', 'ws-alpha'],
