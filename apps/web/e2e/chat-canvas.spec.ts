@@ -1047,6 +1047,12 @@ const attempts = (page: Page) =>
     () => (window as unknown as { chatHistoryAttempts?: number }).chatHistoryAttempts ?? 0
   )
 
+// The toast has a separate live announcement; assert the visible card in the stack.
+const historyFailure = (page: Page) =>
+  page
+    .locator('[data-slot="toast-list"]')
+    .getByText('Earlier messages could not be loaded. Try again.', { exact: true })
+
 test.describe('earlier messages', () => {
   test('an earlier turn loads once, above the one on screen', async ({ page }) => {
     const errors = trackPageErrors(page)
@@ -1070,7 +1076,7 @@ test.describe('earlier messages', () => {
     page,
   }) => {
     await openCanvas(page, 'history-offline')
-    await expect(page.getByText('Earlier messages could not be loaded')).toBeVisible()
+    await expect(historyFailure(page)).toBeVisible()
     await expect(page.getByRole('button', { name: 'Load earlier messages' })).toBeVisible()
     await expect(older(page)).toHaveCount(0)
     const settled = await attempts(page)
@@ -1089,7 +1095,7 @@ test.describe('earlier messages', () => {
     const load = page.getByRole('button', { name: 'Load earlier messages' })
     if ((await older(page).count()) === 0) await load.click()
     await expect(older(page)).toHaveCount(1)
-    await expect(page.getByText('Earlier messages could not be loaded')).toHaveCount(0)
+    await expect(historyFailure(page)).toHaveCount(0)
   })
 })
 
