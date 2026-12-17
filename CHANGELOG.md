@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.164.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.163.0...v0.164.0) (2026-12-17)
+
+
+### Features
+
+* **app-library:** hide From Adea section and allow sidecar loopback frames ([e07a500](https://gitlab.com/adea-ai/ade/adea/commit/e07a5007aa44f227950ec9d2921964cfba4f0b6c))
+* **dev-view:** add terminal password input and Hyprland pane shortcuts ([d1a1b9e](https://gitlab.com/adea-ai/ade/adea/commit/d1a1b9e53c52bb9bf9316ec1c49258f73be17d7f))
+* **dev-view:** back to the last pane or tab (Hyprland focuscurrentorlast) ([d56306f](https://gitlab.com/adea-ai/ade/adea/commit/d56306f66dca581dc47b2a90981a1e1292c03760))
+* **dev:** launch defaults for every harness (skip permissions, full screen, extra flags) ([9efa2ac](https://gitlab.com/adea-ai/ade/adea/commit/9efa2ac223924769abba808932f6a972cb1c2226))
+* **plugins:** draw plugin logos from the harness icon pack ([acae719](https://gitlab.com/adea-ai/ade/adea/commit/acae71980b79c2be8556fe0c7d2459dd15349b5f))
+
+
+### Bug Fixes
+
+* **agents:** restore provider card contrast and refresh screenshots ([28e9ed3](https://gitlab.com/adea-ai/ade/adea/commit/28e9ed3d81526c8a3cef9316ba171bed08b8667e))
+* **app-library:** one-line uninstall dialog, app summary in dialogs, uninstall beside the sidebar toggle ([f4cb068](https://gitlab.com/adea-ai/ade/adea/commit/f4cb0681fe7d9cd680e04e0588761a5efd5e8856))
+* **chat:** remove Continue in chat, which ended the agent's terminal ([378a4c6](https://gitlab.com/adea-ai/ade/adea/commit/378a4c668478625a378cce683f39fa909f1c38cf))
+* **chat:** show the transcript gap as a toast again ([41d01e0](https://gitlab.com/adea-ai/ade/adea/commit/41d01e0794015a8db7e2a548ef8abc262943c84f))
+* **ci:** resolve source exports in Cloudflare preview tests ([ae9c44e](https://gitlab.com/adea-ai/ade/adea/commit/ae9c44e289b623f700650756346f14cc1c3c8d9c))
+* **cli:** manage Windows Firewall TCP 3290 rule for Direct service install ([c06df18](https://gitlab.com/adea-ai/ade/adea/commit/c06df185fcd4ecfb190529ece35216b6f6a298f0))
+* **deps:** qualify UI 0.181.9 within desktop budgets ([bac325f](https://gitlab.com/adea-ai/ade/adea/commit/bac325f940f4699aa09e142451a344fe025f4d77))
+* **deps:** take @adea-ai/ui 0.181.7 for 50% wider toasts ([034860f](https://gitlab.com/adea-ai/ade/adea/commit/034860fe3aace6ce6f82b91d31d6fce8ad0dd0da))
+* **dev-view:** avoid sandbox split-pane prompt hang and stale chat surface ([215d715](https://gitlab.com/adea-ai/ade/adea/commit/215d715d7dc8916adfc8ccb5d6586dfb210bfd0c))
+* **dev-view:** confirm only massive pastes and prevent double paste ([6e25611](https://gitlab.com/adea-ai/ade/adea/commit/6e25611dfa67b63ea07257a501414fc8b6087dc3))
+* **e2e:** align Adea qualification with current notices ([de5529b](https://gitlab.com/adea-ai/ade/adea/commit/de5529bcc0c350a5e891506f16eee0ad14fb2005))
+* **e2e:** verify GitLab source-control notifications ([ca6f432](https://gitlab.com/adea-ai/ade/adea/commit/ca6f432067f811c5c6a3e779d7e25a4beba3a6de))
+* **machines:** reconnect and re-read the workspace when the desktop signs in after a device-local start ([3ffb6f6](https://gitlab.com/adea-ai/ade/adea/commit/3ffb6f657c94ecda1ca16f304bf49848cf35a4c6))
+* **plugins:** serve mirrored plugin logos from main/catalog-assets ([9034d74](https://gitlab.com/adea-ai/ade/adea/commit/9034d74efdc87cbdeed58edd8745f2fd1928d842))
+* register plugin mark in the generated entry-point map ([d3caf9e](https://gitlab.com/adea-ai/ade/adea/commit/d3caf9ec63d07b16d1f92684f2d7e864dce39cf1))
+* **ui:** keep persistent status regions mounted ([cdb27cd](https://gitlab.com/adea-ai/ade/adea/commit/cdb27cdbe9b515127c1094691d2e72c7a98115f0))
+* **ui:** one loading rule app-wide, Dev opens behind the loading bar ([88bac60](https://gitlab.com/adea-ai/ade/adea/commit/88bac60517ec730a72696b8ae115c273d848dd47))
+* **ui:** toast appear-and-clear status notices; tighten no-inline-alerts ([f668241](https://gitlab.com/adea-ai/ade/adea/commit/f66824158ba65cda99f9353e2345840748805789))
+* **workspace:** Grok Bot and OpenAI dot cards stay in signed-in workspaces ([a84862a](https://gitlab.com/adea-ai/ade/adea/commit/a84862a0dc0c7ca05e56aca8aa36fec7df1af4ee))
+* **workspace:** Home drag keeps its source, provider cards stay until connected, row menus under their button ([d186a03](https://gitlab.com/adea-ai/ade/adea/commit/d186a03e13e05098f89ac346655ac359c7cbc57e))
+* **workspace:** Home drop place, responsive columns, Agents sidebar, Threads and Connect feedback ([21ddef7](https://gitlab.com/adea-ai/ade/adea/commit/21ddef79df149703a4fb281ea36efddc11c74ba0))
+* **workspace:** ship provider marks as static SVG assets ([77749d7](https://gitlab.com/adea-ai/ade/adea/commit/77749d71442d387c94a00004563d5f2c6436f451))
+
+
+### Tests
+
+* align Linux browser snapshots with verified fleet baselines ([a8b9fec](https://gitlab.com/adea-ai/ade/adea/commit/a8b9fec404e9a2c956cf16516495aaa50cf63a00))
+* **shortcuts:** move app.search to a free chord in the rebinding tests ([3ea2d01](https://gitlab.com/adea-ai/ade/adea/commit/3ea2d019dbb22051614a23605672a46291f25c01))
+* **web:** align browser fixtures with visible notices and layout ([b8d8db8](https://gitlab.com/adea-ai/ade/adea/commit/b8d8db8c53daf288811d3d40b08644681583c43a))
+* **web:** scope chat history failure to the toast stack ([adf79b4](https://gitlab.com/adea-ai/ade/adea/commit/adf79b45aa84596d85251bcd9feeafab7562253e))
+* **web:** verify update status through the toast ([2086d6c](https://gitlab.com/adea-ai/ade/adea/commit/2086d6c73fc086c2627d22adc9b525774a15e3fd))
+* **workspaces:** verify archive toasts after the UI update ([d33a9d9](https://gitlab.com/adea-ai/ade/adea/commit/d33a9d98354598f4d16b805c1192591d64471454))
+
 ## [0.163.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.162.0...v0.163.0) (2026-12-17)
 
 
