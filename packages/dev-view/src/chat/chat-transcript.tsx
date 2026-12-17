@@ -302,7 +302,7 @@ function pinFirstVisibleEntry(scroller: HTMLElement): { restore: () => Promise<v
 
 /**
  * Transcript notices for generation, history, and terminal projection. Toasts do not
- * reflow the thread or the composer. Reconnect has its own notice beside its action.
+ * reflow the thread or the composer. The reconnect toasts live in ChatView, beside its header action.
  * `key` names the chat pane, so two panes never replace each other's toasts.
  */
 export function createChatTranscriptNoticeToasts(
