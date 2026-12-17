@@ -10,7 +10,12 @@ import {
   createUniqueId,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
-import { dismissNotice, notify, type NotifyTone } from '@adea-ai/app-ui/lib/notify'
+import {
+  createNoticeToast,
+  dismissNotice,
+  notify,
+  type NotifyTone,
+} from '@adea-ai/app-ui/lib/notify'
 
 import type {
   ChatConversation,
@@ -1042,13 +1047,25 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     },
     `chat-transcript-${noticeKey}`
   )
-  // Keep persistent reconnect notices next to their action, not on top of the composer.
+  // Reconnect notices are toasts that leave on their own: a toast that stayed would sit over
+  // Send, and Reconnect transcript in the header stays for as long as the condition holds.
   const transcriptGap = () => transcript()?.availability.status === 'resync_required'
   const reconnectWarning = () =>
     streamError() ??
     (needsReconnect() && !transcriptGap()
       ? 'Transcript needs a fresh runtime event window.'
       : undefined)
+  createNoticeToast(
+    () => (transcriptGap() ? 'Transcript has a gap. Reconnect to recover it.' : undefined),
+    { key: `chat-transcript-gap-${noticeKey}`, tone: 'error' }
+  )
+  createConditionToast(
+    () => {
+      const warning = reconnectWarning()
+      return warning ? { title: warning } : undefined
+    },
+    { key: `chat-transcript-reconnect-${noticeKey}`, tone: 'warning' }
+  )
   createConditionToast(
     () => {
       const run = endedRun()
@@ -1150,14 +1167,6 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               </>
             }
           />
-          <Show when={transcriptGap() || reconnectWarning()}>
-            <div role="status" data-chat-reconnect-notice="" class="px-4 pb-2 text-sm">
-              <Show when={transcriptGap()}>
-                <p>Transcript has a gap. Reconnect to recover it.</p>
-              </Show>
-              <Show when={reconnectWarning()}>{(warning) => <p>{warning()}</p>}</Show>
-            </div>
-          </Show>
           {/* The handoff controls are a panel of the conversation, under its header. */}
           <Show when={suppliedHandoffView()}>
             {(view) => (

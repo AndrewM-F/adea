@@ -493,9 +493,14 @@ for (const width of [375, 640]) {
   test(`reconnect leaves the composer reachable at ${width}px`, async ({ page, baseURL }) => {
     baseUrl = baseURL ?? ''
     await openTranscript(page, 'reconnect', 'light', width)
-    const notice = page.locator('[data-chat-reconnect-notice]')
-    await expect(notice).toHaveAttribute('role', 'status')
-    await expect(notice).toContainText('Transcript has a gap. Reconnect to recover it.')
+    // The gap is a toast that leaves on its own; Reconnect transcript stays in the header. A
+    // toast that stayed would cover Send on a narrow window, so it must be gone by itself.
+    const gap = page
+      .getByRole('region', { name: 'Notifications' })
+      .getByText('Transcript has a gap. Reconnect to recover it.')
+    await expect(gap).toBeVisible()
+    await expect(gap).toBeHidden({ timeout: 15_000 })
+    await expect(page.getByRole('button', { name: 'Reconnect transcript' })).toBeVisible()
     await markControls(page, '[data-dev-chat]')
     const stops = await traverse(page)
     const checks = {

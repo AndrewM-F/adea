@@ -105,7 +105,7 @@ for (const state of states) {
         } else {
           await expect(
             page
-              .locator('[data-chat-reconnect-notice]')
+              .getByRole('region', { name: 'Notifications' })
               .getByText('Transcript has a gap. Reconnect to recover it.')
           ).toBeVisible()
           await expect(page.getByRole('button', { name: 'Reconnect transcript' })).toBeVisible()
