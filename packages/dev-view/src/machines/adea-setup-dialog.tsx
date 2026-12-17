@@ -91,6 +91,7 @@ export function AdeaSetupDialog(props: {
         </DialogHeader>
         <Show when={setup.platform()}>
           {(platform) => (
+            // oxlint-disable-next-line adea/no-inline-alerts -- the detected platform, part of the dialog
             <p class="text-sm text-muted-foreground" role="status">
               {[PLATFORM_LABELS[platform().os ?? 'other'], platform().arch]
                 .filter(Boolean)

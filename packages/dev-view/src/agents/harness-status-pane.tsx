@@ -168,6 +168,7 @@ export function HarnessStatusPane(props: {
         </p>
       </Show>
       <Show when={props.defaultSummary?.deviceDefaultMissing}>
+        {/* oxlint-disable-next-line adea/no-inline-alerts -- state of the harness list, shown while it holds */}
         <p role="status" class="text-xs">
           Computer default isn't installed. Rescan or pick another.
         </p>
@@ -291,6 +292,7 @@ export function HarnessStatusPane(props: {
           (props.readErrors?.length ?? 0) === 0
         }
       >
+        {/* oxlint-disable-next-line adea/no-inline-alerts -- the harness list's empty state */}
         <p role="status" class="text-muted-foreground text-xs">
           No harnesses found. Rescan to look again.
         </p>

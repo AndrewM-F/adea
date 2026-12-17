@@ -397,6 +397,7 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
       </SettingsRow>
       <Show when={conflict()}>
         {(text) => (
+          // oxlint-disable-next-line adea/no-inline-alerts -- validation of the payer choice beside it, like a FieldError
           <p role="status" class="p-4 text-xs text-warning" data-payer-conflict="">
             {text()}
           </p>

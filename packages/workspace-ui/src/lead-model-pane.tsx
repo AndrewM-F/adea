@@ -479,6 +479,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
             listed()?.connections.length === 0
           }
         >
+          {/* oxlint-disable-next-line adea/no-inline-alerts -- the connections list's empty state */}
           <p role="status" class="text-sm text-muted-foreground">
             No model connections yet
           </p>

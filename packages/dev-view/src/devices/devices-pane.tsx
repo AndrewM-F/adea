@@ -228,6 +228,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
             </Text>
             <div class="dev-browser__actions">
               <Show when={!hasDevUtilitySession(context())}>
+                {/* oxlint-disable-next-line adea/no-inline-alerts -- why Start and Stop are unavailable, beside them */}
                 <p class="dev-terminal-muted" role="status">
                   Start and stop need a running session.
                 </p>

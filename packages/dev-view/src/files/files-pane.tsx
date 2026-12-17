@@ -1797,6 +1797,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             </For>
           </ul>
           <Show when={quickOpenResults().length === 0}>
+            {/* oxlint-disable-next-line adea/no-inline-alerts -- the quick-open list's empty state */}
             <p class="dev-terminal-muted dev-files__quickopen-empty" role="status">
               {findUnavailable() ? 'No match in loaded files' : 'No match'}
             </p>
@@ -1829,6 +1830,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           }
         >
           <Show when={statusTruncated()}>
+            {/* oxlint-disable-next-line adea/no-inline-alerts -- state of the changes list, shown while it holds */}
             <p class="dev-terminal-muted" role="status">
               Showing the first {GIT_STATUS_LIMIT} changed paths. This worktree has more, and
               modification markers past that are not shown.

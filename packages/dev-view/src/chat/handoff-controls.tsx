@@ -489,6 +489,7 @@ export function DirectSessionHandoffControls(
         </For>
       </div>
       <Show when={props.view.draftPreserved}>
+        {/* oxlint-disable-next-line adea/no-inline-alerts -- state of the handoff panel, shown while it holds */}
         <p class="dev-handoff__draft" role="status">
           Unsent drafts are preserved across handoff states.
         </p>
