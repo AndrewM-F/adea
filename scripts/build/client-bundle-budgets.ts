@@ -709,18 +709,25 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 1,127,000 / 356,493); with the change Dev terminal measures 1,131,577 / 358,464 and Dev editor
 // gzip 314,101 (+113). Startup and every other view stay inside their caps. The caps are the
 // measured values, gzip total rounded up to the next 256-byte boundary.
+//
+// Re-measured Dec 17 2026 for @adea-ai/ui 0.181.7 (Toaster region sm:max-w-sm -> sm:max-w-140, so
+// toast cards are 528px instead of 352px) with `bun apps/desktop/scripts/client.ts` on main
+// 3ea2d01: total 8,831,284 raw / 2,998,542 gzip (+1 / +17 from the longer class), Dev View shell
+// gzip 188,456 (+12), Dev terminal gzip 358,473 (+9), Dev editor gzip 314,117 (+16). Raw sizes of
+// every view are unchanged; the gzip deltas are the renamed chunk hashes. Caps are the measured
+// values, gzip total rounded up to the next 256-byte boundary.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_831_283, gzipBytes: 2_998_528, fileCount: 708 },
+  total: { rawBytes: 8_831_284, gzipBytes: 2_998_784, fileCount: 708 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
     appLibrary: { rawBytes: 16_528, gzipBytes: 6_112 },
-    devShell: { rawBytes: 512_529, gzipBytes: 188_444 },
+    devShell: { rawBytes: 512_529, gzipBytes: 188_456 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_131_577, gzipBytes: 358_464 },
-    devEditor: { rawBytes: 897_000, gzipBytes: 314_101 },
+    devTerminal: { rawBytes: 1_131_577, gzipBytes: 358_473 },
+    devEditor: { rawBytes: 897_000, gzipBytes: 314_117 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }
