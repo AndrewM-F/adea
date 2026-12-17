@@ -206,12 +206,13 @@ export function PasswordResetForm(props: {
         </form>
       </Show>
 
-      <Show when={phase() === 'requested' || phase() === 'done'}>
-        {/* oxlint-disable-next-line adea/no-inline-alerts -- the form's sent/finished step, shown in place of the form */}
-        <p class="auth-introduction" role="status" aria-live="polite" aria-atomic="true">
-          {notice()}
-        </p>
-      </Show>
+      <p
+        class={phase() === 'requested' || phase() === 'done' ? 'auth-introduction' : 'sr-only'}
+        role="status"
+        aria-atomic="true"
+      >
+        {phase() === 'requested' || phase() === 'done' ? notice() : ''}
+      </p>
 
       <p class="text-center text-sm">
         <TextLink href={signInHref(props.returnTo)}>

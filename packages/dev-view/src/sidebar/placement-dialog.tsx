@@ -230,12 +230,9 @@ function PlacementMachineFields(props: {
           </p>
         )}
       </Show>
-      <Show when={loading()}>
-        {/* oxlint-disable-next-line adea/no-inline-alerts -- the checkout list's loading state */}
-        <p role="status" class="text-sm text-muted-foreground">
-          Reading checkouts…
-        </p>
-      </Show>
+      <p role="status" class={loading() ? 'text-sm text-muted-foreground' : 'sr-only'}>
+        <Show when={loading()}>Reading checkouts…</Show>
+      </p>
       <Show when={checkouts().length > 1}>
         <Label for={`${fieldId}-checkout`}>Checkout</Label>
         <NativeSelect
@@ -503,45 +500,48 @@ export function PlacementDialog(props: {
             />
           </div>
         </Show>
-        <Show when={candidates().length > PEER_PLACEMENT_MAX_TARGETS}>
-          {/* oxlint-disable-next-line adea/no-inline-alerts -- the comparison's limit, beside its list */}
-          <p role="status" class="text-sm">
+        <p
+          role="status"
+          class={candidates().length > PEER_PLACEMENT_MAX_TARGETS ? 'text-sm' : 'sr-only'}
+        >
+          <Show when={candidates().length > PEER_PLACEMENT_MAX_TARGETS}>
             Compare up to {PEER_PLACEMENT_MAX_TARGETS} machines at a time.
-          </p>
-        </Show>
-        <Show when={plan()}>
-          {(result) => (
-            // oxlint-disable-next-line adea/no-inline-alerts -- the comparison result, the dialog's content
-            <div role="status" class="flex flex-col gap-2">
-              <p class="text-sm">
-                {result().selected
-                  ? `Selected ${titleOf(result().selected!.machineId)}`
-                  : 'No machine selected.'}
-              </p>
-              <ul class="flex flex-col gap-1 text-sm text-muted-foreground">
-                <For each={result().ranked}>
-                  {(item) => (
-                    <li>
-                      {titleOf(item.machineId)}:{' '}
-                      {item.reasons
-                        .map((reason) => rankingText[reason])
-                        .filter(Boolean)
-                        .join(', ')}
-                    </li>
-                  )}
-                </For>
-                <For each={result().excluded}>
-                  {(item) => (
-                    <li>
-                      {titleOf(item.machineId)}:{' '}
-                      {exclusionText[item.reason] ?? 'Does not meet placement requirements'}
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </div>
-          )}
-        </Show>
+          </Show>
+        </p>
+        <div role="status" class={plan() ? 'flex flex-col gap-2' : 'sr-only'}>
+          <Show when={plan()}>
+            {(result) => (
+              <>
+                <p class="text-sm">
+                  {result().selected
+                    ? `Selected ${titleOf(result().selected!.machineId)}`
+                    : 'No machine selected.'}
+                </p>
+                <ul class="flex flex-col gap-1 text-sm text-muted-foreground">
+                  <For each={result().ranked}>
+                    {(item) => (
+                      <li>
+                        {titleOf(item.machineId)}:{' '}
+                        {item.reasons
+                          .map((reason) => rankingText[reason])
+                          .filter(Boolean)
+                          .join(', ')}
+                      </li>
+                    )}
+                  </For>
+                  <For each={result().excluded}>
+                    {(item) => (
+                      <li>
+                        {titleOf(item.machineId)}:{' '}
+                        {exclusionText[item.reason] ?? 'Does not meet placement requirements'}
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </>
+            )}
+          </Show>
+        </div>
       </div>
     </ModalDialog>
   )

@@ -375,13 +375,12 @@ function PluginDetail(props: {
       }
       status={
         <div class="grid min-w-0 gap-2">
-          <Show when={props.plugin.installed}>
-            {/* oxlint-disable-next-line adea/no-inline-alerts -- the plugin's installation state in its detail panel */}
-            <p role="status">
+          <p role="status" class={props.plugin.installed ? undefined : 'sr-only'}>
+            <Show when={props.plugin.installed}>
               <Check aria-hidden="true" class="mr-0.5 inline size-4 align-middle" /> Installed
               through Control Plane
-            </p>
-          </Show>
+            </Show>
+          </p>
           <Show when={props.plugin.installationId ? props.onUninstall : undefined}>
             {(onUninstall) => (
               <div>
@@ -393,8 +392,9 @@ function PluginDetail(props: {
               </div>
             )}
           </Show>
-          {/* oxlint-disable-next-line adea/no-inline-alerts -- the plugin's installation state in its detail panel */}
-          <Show when={installationNotice()}>{(message) => <p role="status">{message()}</p>}</Show>
+          <p role="status" class={installationNotice() ? undefined : 'sr-only'}>
+            {installationNotice()}
+          </p>
         </div>
       }
     >

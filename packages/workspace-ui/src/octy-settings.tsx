@@ -360,49 +360,50 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
   return (
     <SettingsSection title="Who pays" help={PAYER_HELP}>
       <SettingsRow label="Default payer" help="Used for every Octy turn in this workspace.">
-        <Select<PayerChoice>
-          options={options()}
-          value={selected()}
-          onChange={(option) => {
-            if (!option) return
-            setOctyDefaultPayer(
-              props.workspaceId,
-              option.value === ANY ? undefined : (option.value as ApiModelFundingSource)
-            )
-          }}
-          optionValue="value"
-          optionTextValue="label"
-          itemComponent={(item) => (
-            <SelectItem item={item.item}>
-              <span class="flex min-w-0 flex-col">
-                <span class="truncate">{item.item.rawValue.label}</span>
-                <span class="truncate text-xs text-muted-foreground">
-                  {item.item.rawValue.detail}
+        <div class="flex w-58 max-w-full flex-col gap-1">
+          <Select<PayerChoice>
+            options={options()}
+            value={selected()}
+            onChange={(option) => {
+              if (!option) return
+              setOctyDefaultPayer(
+                props.workspaceId,
+                option.value === ANY ? undefined : (option.value as ApiModelFundingSource)
+              )
+            }}
+            optionValue="value"
+            optionTextValue="label"
+            itemComponent={(item) => (
+              <SelectItem item={item.item}>
+                <span class="flex min-w-0 flex-col">
+                  <span class="truncate">{item.item.rawValue.label}</span>
+                  <span class="truncate text-xs text-muted-foreground">
+                    {item.item.rawValue.detail}
+                  </span>
                 </span>
-              </span>
-            </SelectItem>
-          )}
-        >
-          <SelectTrigger class="w-58 max-w-full" aria-label="Default payer">
-            <SelectValue>
-              {(state) => (
-                <span class="truncate font-medium">
-                  {(state.selectedOption() as PayerChoice | undefined)?.label}
-                </span>
-              )}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent />
-        </Select>
-      </SettingsRow>
-      <Show when={conflict()}>
-        {(text) => (
-          // oxlint-disable-next-line adea/no-inline-alerts -- validation of the payer choice beside it, like a FieldError
-          <p role="status" class="p-4 text-xs text-warning" data-payer-conflict="">
-            {text()}
+              </SelectItem>
+            )}
+          >
+            <SelectTrigger class="w-58 max-w-full" aria-label="Default payer">
+              <SelectValue>
+                {(state) => (
+                  <span class="truncate font-medium">
+                    {(state.selectedOption() as PayerChoice | undefined)?.label}
+                  </span>
+                )}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent />
+          </Select>
+          <p
+            role="status"
+            class={conflict() ? 'text-xs text-warning' : 'sr-only'}
+            data-payer-conflict={conflict() ? '' : undefined}
+          >
+            {conflict()}
           </p>
-        )}
-      </Show>
+        </div>
+      </SettingsRow>
     </SettingsSection>
   )
 }

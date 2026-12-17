@@ -84,15 +84,18 @@ export function SandboxSettings(props: {
             )}
           </For>
         </div>
-        <Show when={left().length > 0}>
-          {/* oxlint-disable-next-line adea/no-inline-alerts -- why some harnesses are left out, beside the list */}
-          <p class="text-xs text-muted-foreground" role="status" data-sandbox-harness-left>
+        <p
+          role="status"
+          class={left().length > 0 ? 'text-xs text-muted-foreground' : 'sr-only'}
+          data-sandbox-harness-left={left().length > 0 ? '' : undefined}
+        >
+          <Show when={left().length > 0}>
             {left()
               .map((id) => SANDBOX_HARNESSES.find((harness) => harness.id === id)!.name)
               .join(', ')}{' '}
             shares a sign-in with an agent above, so it is left out of sandboxes.
-          </p>
-        </Show>
+          </Show>
+        </p>
       </SettingsRow>
     </>
   )

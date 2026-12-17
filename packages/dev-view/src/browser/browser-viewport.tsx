@@ -896,9 +896,8 @@ export function BrowserViewport(props: {
           />
         )}
       </Show>
-      <Show when={state() !== 'live'}>
-        {/* oxlint-disable-next-line adea/no-inline-alerts -- the viewport's own state while it is not live */}
-        <div class="dev-browser__viewport-state" role="status">
+      <div class={state() !== 'live' ? 'dev-browser__viewport-state' : 'sr-only'} role="status">
+        <Show when={state() !== 'live'}>
           <Show when={state() === 'connecting'}>
             <Show
               when={installLabel(install())}
@@ -944,8 +943,8 @@ export function BrowserViewport(props: {
             </Button>
           </Show>
           <Show when={state() === 'blank'}>{props.blank?.()}</Show>
-        </div>
-      </Show>
+        </Show>
+      </div>
     </div>
   )
 }

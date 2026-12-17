@@ -89,16 +89,17 @@ export function AdeaSetupDialog(props: {
             <InfoHint label="Set up Adea" help={HELP.setup} />
           </span>
         </DialogHeader>
-        <Show when={setup.platform()}>
-          {(platform) => (
-            // oxlint-disable-next-line adea/no-inline-alerts -- the detected platform, part of the dialog
-            <p class="text-sm text-muted-foreground" role="status">
-              {[PLATFORM_LABELS[platform().os ?? 'other'], platform().arch]
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
-          )}
-        </Show>
+        <p class={setup.platform() ? 'text-sm text-muted-foreground' : 'sr-only'} role="status">
+          <Show when={setup.platform()}>
+            {(platform) => (
+              <>
+                {[PLATFORM_LABELS[platform().os ?? 'other'], platform().arch]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </>
+            )}
+          </Show>
+        </p>
         <Show when={setup.phase() === 'choose'} fallback={<AdeaSetupSteps setup={setup} />}>
           <AdeaSetupChoices setup={setup} />
         </Show>

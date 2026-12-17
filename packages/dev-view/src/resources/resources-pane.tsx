@@ -877,9 +877,15 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                     </div>
                   </div>
 
-                  <Show when={attention().count > 0 || attention().leaking.length > 0}>
-                    {/* oxlint-disable-next-line adea/no-inline-alerts -- the attention summary row, shown while something needs attention */}
-                    <div class="dev-resources__attention" role="status">
+                  <div
+                    class={
+                      attention().count > 0 || attention().leaking.length > 0
+                        ? 'dev-resources__attention'
+                        : 'sr-only'
+                    }
+                    role="status"
+                  >
+                    <Show when={attention().count > 0 || attention().leaking.length > 0}>
                       <TriangleAlert
                         class="dev-resources__icon dev-resources__icon--warning"
                         aria-hidden="true"
@@ -912,8 +918,8 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                       >
                         Review
                       </Button>
-                    </div>
-                  </Show>
+                    </Show>
+                  </div>
 
                   <Tabs
                     value={tab()}
