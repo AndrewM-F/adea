@@ -416,6 +416,9 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       return { tone: 'lock', text: 'Only admins can change connections.' }
     return undefined
   }
+  const showEmptyConnections = () =>
+    !loadFailed() && listed()?.availability === 'available' && listed()?.connections.length === 0
+
   return (
     <SettingsSection
       title={TITLE}
@@ -472,18 +475,12 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
             )}
           </For>
         </ModelRows>
-        <Show
-          when={
-            !loadFailed() &&
-            listed()?.availability === 'available' &&
-            listed()?.connections.length === 0
-          }
+        <p
+          role="status"
+          class={showEmptyConnections() ? 'text-sm text-muted-foreground' : 'sr-only'}
         >
-          {/* oxlint-disable-next-line adea/no-inline-alerts -- the connections list's empty state */}
-          <p role="status" class="text-sm text-muted-foreground">
-            No model connections yet
-          </p>
-        </Show>
+          {showEmptyConnections() ? 'No model connections yet' : ''}
+        </p>
       </div>
     </SettingsSection>
   )

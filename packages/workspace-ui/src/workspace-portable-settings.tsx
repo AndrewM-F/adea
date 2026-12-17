@@ -443,16 +443,21 @@ export function WorkspaceRestoreSettings(props: {
               </>
             )}
           </Show>
-          <Show when={finished()}>
-            {(current) => (
-              <>
-                {/* oxlint-disable-next-line adea/no-inline-alerts -- the restore flow's finished step */}
-                <p role="status" class="flex items-start gap-2">
+          <p role="status" class={finished() ? 'flex items-start gap-2' : 'sr-only'}>
+            <Show when={finished()}>
+              {(current) => (
+                <>
                   <Check aria-hidden="true" class="text-success mt-0.5 flex-none" />
                   <span>
                     <strong>{current().workspaceName}</strong> is restored and you own it.
                   </span>
-                </p>
+                </>
+              )}
+            </Show>
+          </p>
+          <Show when={finished()}>
+            {(current) => (
+              <>
                 <div class="flex flex-wrap gap-1.5">
                   <For each={portableCountLabels(current().result.counts)}>
                     {(label) => <Badge variant="secondary">{label}</Badge>}

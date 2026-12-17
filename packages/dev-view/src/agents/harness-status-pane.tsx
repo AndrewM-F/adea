@@ -105,6 +105,11 @@ export function HarnessStatusPane(props: {
     </For>
   )
 
+  const showEmptyInventory = () =>
+    props.inventoryChecked &&
+    (props.inventoryRows?.length ?? 0) === 0 &&
+    (props.readErrors?.length ?? 0) === 0
+
   return (
     <section aria-label="Harness status" class="dev-harness-status">
       <p class="flex flex-wrap items-center gap-2">
@@ -167,12 +172,11 @@ export function HarnessStatusPane(props: {
           </Button>
         </p>
       </Show>
-      <Show when={props.defaultSummary?.deviceDefaultMissing}>
-        {/* oxlint-disable-next-line adea/no-inline-alerts -- state of the harness list, shown while it holds */}
-        <p role="status" class="text-xs">
+      <p role="status" class={props.defaultSummary?.deviceDefaultMissing ? 'text-xs' : 'sr-only'}>
+        <Show when={props.defaultSummary?.deviceDefaultMissing}>
           Computer default isn't installed. Rescan or pick another.
-        </p>
-      </Show>
+        </Show>
+      </p>
       <Show when={status().terminalFallback}>
         <p>
           Showing the terminal transcript.
@@ -285,18 +289,9 @@ export function HarnessStatusPane(props: {
           </For>
         </ul>
       </Show>
-      <Show
-        when={
-          props.inventoryChecked &&
-          (props.inventoryRows?.length ?? 0) === 0 &&
-          (props.readErrors?.length ?? 0) === 0
-        }
-      >
-        {/* oxlint-disable-next-line adea/no-inline-alerts -- the harness list's empty state */}
-        <p role="status" class="text-muted-foreground text-xs">
-          No harnesses found. Rescan to look again.
-        </p>
-      </Show>
+      <p role="status" class={showEmptyInventory() ? 'text-muted-foreground text-xs' : 'sr-only'}>
+        {showEmptyInventory() ? 'No harnesses found. Rescan to look again.' : ''}
+      </p>
       <Show when={props.onRescan || (hasReadErrors() && props.onRetry)}>
         <p class="flex flex-wrap items-center gap-2">
           <Show when={props.onRescan}>

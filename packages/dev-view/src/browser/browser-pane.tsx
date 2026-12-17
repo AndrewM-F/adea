@@ -1575,6 +1575,18 @@ export function BrowserPane(props: BrowserPaneProps) {
     { key: 'browser-annotation-error' }
   )
 
+  const activeInspectionResult = () => {
+    const result = inspectionResult()
+    const lane = activeLane()
+    const target = activePageTarget()
+    return result &&
+      lane?.id === result.laneId &&
+      lane.generation === result.generation &&
+      target?.id === result.targetId
+      ? result
+      : undefined
+  }
+
   return (
     <section class="dev-browser" aria-label="Browser" data-dev-tool={devTool()}>
       <div class="dev-browser__chrome">
@@ -1938,18 +1950,19 @@ export function BrowserPane(props: BrowserPaneProps) {
                 />
               </div>
             </Show>
-            <Show when={annotationResult()}>
-              {(shown) => (
-                // oxlint-disable-next-line adea/no-inline-alerts -- the tool's result panel (its output), not a notice
-                <p
-                  class="dev-browser__inspection-result dev-browser__annotation-result"
-                  role="status"
-                  aria-label="Annotation result"
-                >
-                  {describeAnnotationResult(shown())}
-                </p>
-              )}
-            </Show>
+            <p
+              class={
+                annotationResult()
+                  ? 'dev-browser__inspection-result dev-browser__annotation-result'
+                  : 'sr-only'
+              }
+              role="status"
+              aria-label={annotationResult() ? 'Annotation result' : undefined}
+            >
+              <Show when={annotationResult()}>
+                {(shown) => <>{describeAnnotationResult(shown())}</>}
+              </Show>
+            </p>
           </section>
         )}
       </Show>
@@ -2005,9 +2018,8 @@ export function BrowserPane(props: BrowserPaneProps) {
               )}
             </Show>
 
-            <Show when={devTool() === 'lanes'}>
-              {/* oxlint-disable-next-line adea/no-inline-alerts -- the Lanes tool's own panel */}
-              <div class="dev-browser__identity" role="status">
+            <div class={devTool() === 'lanes' ? 'dev-browser__identity' : 'sr-only'} role="status">
+              <Show when={devTool() === 'lanes'}>
                 <Show
                   when={activeLane()}
                   fallback={<span class="dev-terminal-muted">No active lane</span>}
@@ -2028,7 +2040,9 @@ export function BrowserPane(props: BrowserPaneProps) {
                     </>
                   )}
                 </Show>
-              </div>
+              </Show>
+            </div>
+            <Show when={devTool() === 'lanes'}>
               <BrowserSectionLabel>Lanes</BrowserSectionLabel>
               <div role="group" aria-label="Browser lanes">
                 <For each={laneItems()}>
@@ -2156,84 +2170,89 @@ export function BrowserPane(props: BrowserPaneProps) {
                   {picking() ? 'Click an element on the page' : 'Select an element'}
                 </Button>
               </div>
-              <Show when={picked()?.element ? picked() : undefined}>
-                {(inspection) => (
-                  // oxlint-disable-next-line adea/no-inline-alerts -- the tool's result panel (its output), not a notice
-                  <div
-                    class="dev-browser__picked"
-                    role="status"
-                    aria-label="Selected element"
-                    data-picked-element=""
-                  >
-                    <code class="dev-browser__picked-name">
-                      {inspection().element!.tag}
-                      {inspection().element!.elementId ? `#${inspection().element!.elementId}` : ''}
-                      {inspection()
-                        .element!.classes.map((name) => `.${name}`)
-                        .join('')}
-                    </code>
-                    <span class="dev-browser__row-meta">{inspection().element!.selector}</span>
-                    <div class="dev-browser__actions">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="default"
-                        disabled={sendToChat.busy()}
-                        onClick={() => sendToChat.sendElement(inspection())}
-                      >
-                        <MessageSquarePlus aria-hidden="true" />
-                        Send to chat
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => sendPickedToTerminal(inspection())}
-                      >
-                        Send to terminal
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => void copyPicked(inspection().element!.selector, 'selector')}
-                      >
-                        Copy selector
-                      </Button>
-                      <Show when={inspection().element!.elementId}>
-                        {(id) => (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => void copyPicked(id(), 'ID')}
-                          >
-                            Copy ID
-                          </Button>
-                        )}
-                      </Show>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => void copyPicked(inspection().element!.html, 'HTML')}
-                      >
-                        Copy HTML
-                      </Button>
-                      <Show when={inspection().element!.text}>
+              <div
+                class={picked()?.element ? 'dev-browser__picked' : 'sr-only'}
+                role="status"
+                aria-label={picked()?.element ? 'Selected element' : undefined}
+                data-picked-element={picked()?.element ? '' : undefined}
+              >
+                <Show when={picked()?.element ? picked() : undefined}>
+                  {(inspection) => (
+                    <>
+                      <code class="dev-browser__picked-name">
+                        {inspection().element!.tag}
+                        {inspection().element!.elementId
+                          ? `#${inspection().element!.elementId}`
+                          : ''}
+                        {inspection()
+                          .element!.classes.map((name) => `.${name}`)
+                          .join('')}
+                      </code>
+                      <span class="dev-browser__row-meta">{inspection().element!.selector}</span>
+                      <div class="dev-browser__actions">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="default"
+                          disabled={sendToChat.busy()}
+                          onClick={() => sendToChat.sendElement(inspection())}
+                        >
+                          <MessageSquarePlus aria-hidden="true" />
+                          Send to chat
+                        </Button>
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
-                          onClick={() => void copyPicked(inspection().element!.text, 'text')}
+                          onClick={() => sendPickedToTerminal(inspection())}
                         >
-                          Copy text
+                          Send to terminal
                         </Button>
-                      </Show>
-                    </div>
-                  </div>
-                )}
-              </Show>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            void copyPicked(inspection().element!.selector, 'selector')
+                          }
+                        >
+                          Copy selector
+                        </Button>
+                        <Show when={inspection().element!.elementId}>
+                          {(id) => (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void copyPicked(id(), 'ID')}
+                            >
+                              Copy ID
+                            </Button>
+                          )}
+                        </Show>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void copyPicked(inspection().element!.html, 'HTML')}
+                        >
+                          Copy HTML
+                        </Button>
+                        <Show when={inspection().element!.text}>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void copyPicked(inspection().element!.text, 'text')}
+                          >
+                            Copy text
+                          </Button>
+                        </Show>
+                      </div>
+                    </>
+                  )}
+                </Show>
+              </div>
               <form class="dev-browser__inspect" onSubmit={inspectSelector}>
                 <Label for="dev-browser-inspection-selector">CSS selector</Label>
                 <Input
@@ -2269,43 +2288,35 @@ export function BrowserPane(props: BrowserPaneProps) {
                   Inspect selector
                 </Button>
               </form>
-              <Show
-                when={(() => {
-                  const result = inspectionResult()
-                  const lane = activeLane()
-                  const target = activePageTarget()
-                  return result &&
-                    lane?.id === result.laneId &&
-                    lane.generation === result.generation &&
-                    target?.id === result.targetId
-                    ? result
-                    : undefined
-                })()}
+              <div
+                class={activeInspectionResult() ? 'dev-browser__inspection-result' : 'sr-only'}
+                role="status"
+                aria-label={activeInspectionResult() ? 'Inspection result' : undefined}
               >
-                {(state) => (
-                  // oxlint-disable-next-line adea/no-inline-alerts -- the tool's result panel (its output), not a notice
-                  <div
-                    class="dev-browser__inspection-result"
-                    role="status"
-                    aria-label="Inspection result"
-                  >
-                    <Show when={state().value.nodeId} fallback={<span>No matching element.</span>}>
-                      <span>
-                        {state().value.role ?? 'Element'}
-                        {state().value.name ? ` · ${state().value.name}` : ''}
-                      </span>
-                      <Show when={state().value.bounds}>
-                        {(bounds) => (
-                          <span>
-                            x {bounds().x} · y {bounds().y} · width {bounds().width} · height{' '}
-                            {bounds().height}
-                          </span>
-                        )}
+                <Show when={activeInspectionResult()}>
+                  {(state) => (
+                    <>
+                      <Show
+                        when={state().value.nodeId}
+                        fallback={<span>No matching element.</span>}
+                      >
+                        <span>
+                          {state().value.role ?? 'Element'}
+                          {state().value.name ? ` · ${state().value.name}` : ''}
+                        </span>
+                        <Show when={state().value.bounds}>
+                          {(bounds) => (
+                            <span>
+                              x {bounds().x} · y {bounds().y} · width {bounds().width} · height{' '}
+                              {bounds().height}
+                            </span>
+                          )}
+                        </Show>
                       </Show>
-                    </Show>
-                  </div>
-                )}
-              </Show>
+                    </>
+                  )}
+                </Show>
+              </div>
             </Show>
 
             <Show when={devTool() === 'console'}>

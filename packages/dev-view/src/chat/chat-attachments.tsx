@@ -242,16 +242,21 @@ export function ChatAttachments(props: { binding: AttachmentsBinding }): JSX.Ele
             )}
           </For>
         </AttachmentList>
-        <Show when={view().items.some((item) => item.state === 'stored')}>
-          {/* oxlint-disable-next-line adea/no-inline-alerts -- state of the listed attachments, shown while it holds */}
-          <p
-            class="m-0 px-1 text-xs text-muted-foreground"
-            role="status"
-            data-chat-attachments-status=""
-          >
+        <p
+          role="status"
+          class={
+            view().items.some((item) => item.state === 'stored')
+              ? 'm-0 px-1 text-xs text-muted-foreground'
+              : 'sr-only'
+          }
+          data-chat-attachments-status={
+            view().items.some((item) => item.state === 'stored') ? '' : undefined
+          }
+        >
+          <Show when={view().items.some((item) => item.state === 'stored')}>
             {ATTACHMENT_STORED_TEXT}
-          </p>
-        </Show>
+          </Show>
+        </p>
       </Show>
     </div>
   )
