@@ -171,7 +171,7 @@ describe('the providers an agent can be linked from', () => {
     ])
   })
 
-  test('where this machine cannot link one (signed in), the cards stay and Connect says why', async () => {
+  test('where nothing here can link one (a browser), the cards stay and Connect says why', async () => {
     const root = mount(false, [octy])
     await until(() => cards(root).length === 3)
     const providers = cards(root).filter((card) => card.hasAttribute('data-provider-card'))

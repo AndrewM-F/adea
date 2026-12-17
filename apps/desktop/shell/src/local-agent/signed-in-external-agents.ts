@@ -1,0 +1,230 @@
+// Agents that live with a provider (#387), linked from this machine in a signed-in workspace. The
+// agent and its chat are Adea's there, sealed under the workspace's content key, which this shell
+// does not hold: the window does. So the window hands over each message's text (and what came
+// before it) when it sees one this machine should deliver, and takes back each answer to seal and
+// post as the agent. Everything in between is the same relay as a signed-out chat's: the provider's
+// webhook or MCP event, the claim, and the reply sealed to this machine's key for the link.
+//
+// No chat text is written to disk here. Message text is kept in memory until it was sent, and an
+// opened answer until the window posted it; the relay keeps the sealed answer until then, so a
+// restart in between opens it again.
+import type { ExternalAgentProvider } from '@adea-ai/api-client/external-agents'
+
+import {
+  createExternalAgentRelay,
+  ExternalAgentRefusal,
+  type ExternalAgentCloud,
+  type ExternalAgentDeliveryView,
+  type ExternalAgentLinkView,
+  type ExternalAgentRelayOptions,
+} from './external-agents'
+import type { ExternalAgentTables, StoredExternalDelivery } from './store'
+
+type HistoryEntry = Readonly<{ role: 'person' | 'agent'; text: string }>
+
+/** An answer opened here and waiting for the window to post it as the agent. */
+export type HeldExternalReply = Readonly<{
+  /** The relay's id for the sealed answer; acknowledged once the answer is in the chat. */
+  relayReplyId: string
+  agentId: string
+  channelId: string
+  /** The message it answers. */
+  messageId: string
+  /** The agent's own id for its answer: the chat keeps one message per id. */
+  replyId: string
+  text: string
+}>
+
+type HeldEntry = HeldExternalReply &
+  Readonly<{ workspaceId: string; deliveryKey: string; late: boolean }>
+
+/** Most text one handed-over message (with its history) may hold in memory. */
+const TEXT_MAX = 64 * 1024
+const HISTORY_MAX = 20
+
+const workspacePath = (workspaceId: string) =>
+  `/api/v1/workspaces/${encodeURIComponent(workspaceId)}`
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+export function createSignedInExternalAgents(
+  options: Readonly<{
+    tables: ExternalAgentTables
+    cloud: () => ExternalAgentCloud | undefined
+    secrets: ExternalAgentRelayOptions['secrets']
+    log?: (line: string) => void
+    fetchImpl?: typeof fetch
+    now?: () => Date
+  }>
+) {
+  const { tables } = options
+  /** Text the window handed over, by message id, until its delivery was sent. */
+  const texts = new Map<string, Readonly<{ text: string; history: readonly HistoryEntry[] }>>()
+  const held = new Map<string, HeldEntry>()
+
+  const workspaceOf = (agentId: string) => tables.externalLink(agentId)?.workspaceId
+
+  /** Text is dropped once its delivery is no longer waiting to be sent. */
+  const prune = () => {
+    for (const messageId of texts.keys()) {
+      const delivery = tables.externalDelivery(messageId)
+      if (delivery && delivery.state !== 'queued') texts.delete(messageId)
+    }
+  }
+
+  const relay = createExternalAgentRelay({
+    store: tables,
+    cloud: options.cloud,
+    secrets: options.secrets,
+    holdReplies: true,
+    ...(options.log ? { log: options.log } : {}),
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.now ? { now: options.now } : {}),
+    workspaceId: (agentId) => workspaceOf(agentId) ?? '',
+    canSend: (delivery) =>
+      delivery.purpose === 'ping' || (delivery.messageId !== null && texts.has(delivery.messageId)),
+    // The agent is made in the workspace and bound to the link there, so Adea shows it as linked
+    // and lets this person post its answers.
+    createAgent: async ({ label, connectionId, workspaceId }) => {
+      const cloud = options.cloud()
+      if (!cloud || !workspaceId) throw new ExternalAgentRefusal(409, 'sign_in_required')
+      const created = await cloud('POST', `${workspacePath(workspaceId)}/external-agent-bindings`, {
+        connectionId,
+        name: label,
+      }).catch(() => undefined)
+      if (!created) throw new ExternalAgentRefusal(503, 'relay_unavailable')
+      if (created.status === 403) throw new ExternalAgentRefusal(403, 'forbidden')
+      const agent = isRecord(created.body) && isRecord(created.body.agent) ? created.body.agent : {}
+      if (created.status !== 201 || typeof agent.id !== 'string')
+        throw new ExternalAgentRefusal(503, 'relay_unavailable')
+      return agent.id
+    },
+    onSetUp: async (link) => {
+      const cloud = options.cloud()
+      if (!cloud || !link.workspaceId) return
+      await cloud(
+        'POST',
+        `${workspacePath(link.workspaceId)}/external-agent-bindings/${encodeURIComponent(link.agentId)}/setup`,
+        {}
+      ).catch(() => undefined)
+    },
+    messageText: async (messageId) => texts.get(messageId)?.text,
+    history: async (_channelId, messageId) => [...(texts.get(messageId)?.history ?? [])],
+    appendReply: (delivery: StoredExternalDelivery, text, replyId, kept) => {
+      const workspaceId = workspaceOf(delivery.agentId)
+      if (!kept || !workspaceId || !delivery.channelId || !delivery.messageId) return
+      held.set(kept.relayReplyId, {
+        relayReplyId: kept.relayReplyId,
+        workspaceId,
+        deliveryKey: delivery.deliveryKey,
+        late: kept.late,
+        agentId: delivery.agentId,
+        channelId: delivery.channelId,
+        messageId: delivery.messageId,
+        replyId,
+        text,
+      })
+    },
+    onChange: () => prune(),
+  })
+
+  /** A link of this workspace's, or a refusal that discloses nothing about another's. */
+  const linkIn = (workspaceId: string, agentId: string) => {
+    const link = tables.externalLink(agentId)
+    if (!link || link.workspaceId !== workspaceId) throw new ExternalAgentRefusal(404, 'not_found')
+    return link
+  }
+
+  return {
+    /** This machine's links in a workspace. */
+    list(workspaceId: string): ExternalAgentLinkView[] {
+      return tables
+        .externalLinks()
+        .filter((link) => link.workspaceId === workspaceId)
+        .map((link) => relay.view(link.agentId)!)
+    },
+    view(workspaceId: string, agentId: string): ExternalAgentLinkView {
+      linkIn(workspaceId, agentId)
+      return relay.view(agentId)!
+    },
+    connect: (
+      workspaceId: string,
+      input: Readonly<{ provider: ExternalAgentProvider; label: string }>
+    ) => relay.connect({ ...input, workspaceId }),
+    async saveWebhook(
+      workspaceId: string,
+      agentId: string,
+      webhook: Readonly<{ url: string; key: string }>
+    ) {
+      linkIn(workspaceId, agentId)
+      return relay.saveWebhook(agentId, webhook)
+    },
+    ping(workspaceId: string, agentId: string) {
+      linkIn(workspaceId, agentId)
+      return relay.ping(agentId)
+    },
+    async unlink(workspaceId: string, agentId: string) {
+      linkIn(workspaceId, agentId)
+      return relay.revoke(agentId)
+    },
+
+    /**
+     * Hands a person's message in the agent's chat to it, with its text: once per message. A
+     * message still waiting (this machine restarted) takes its text again and goes.
+     */
+    deliver(
+      workspaceId: string,
+      agentId: string,
+      channelId: string,
+      messageId: string,
+      text: string,
+      history: readonly HistoryEntry[]
+    ): ExternalAgentDeliveryView {
+      linkIn(workspaceId, agentId)
+      let kept = history.slice(-HISTORY_MAX)
+      const size = () => text.length + kept.reduce((total, entry) => total + entry.text.length, 0)
+      while (kept.length && size() > TEXT_MAX) kept = kept.slice(1)
+      if (size() > TEXT_MAX) throw new ExternalAgentRefusal(413, 'message_too_large')
+      const existing = tables.externalDelivery(messageId)
+      if (!existing || existing.state === 'queued') texts.set(messageId, { text, history: kept })
+      if (existing) {
+        if (existing.state === 'queued') void relay.tick()
+        return {
+          messageId: existing.messageId,
+          state: existing.state,
+          failureCode: existing.failureCode,
+          late: existing.late,
+        }
+      }
+      return relay.deliver(agentId, channelId, messageId)
+    },
+
+    /** Which of a workspace's messages this machine already handed out, and what became of them. */
+    deliveries(workspaceId: string, channelId: string, limit = 50) {
+      const deliveries = relay.deliveries(channelId, limit)
+      const owner = tables.channelExternalDeliveries(channelId, 1)[0]
+      return owner && workspaceOf(owner.agentId) === workspaceId ? deliveries : []
+    },
+
+    /** Answers opened here that the window has yet to post. */
+    held(workspaceId: string): HeldExternalReply[] {
+      return [...held.values()]
+        .filter((entry) => entry.workspaceId === workspaceId)
+        .map(({ workspaceId: _workspace, deliveryKey: _key, late: _late, ...reply }) => reply)
+    },
+
+    /** The window posted a held answer: its delivery reads answered and the relay drops it. */
+    async acknowledge(workspaceId: string, relayReplyId: string) {
+      const entry = held.get(relayReplyId)
+      if (!entry || entry.workspaceId !== workspaceId) return
+      held.delete(relayReplyId)
+      texts.delete(entry.messageId)
+      await relay.acknowledge(entry.deliveryKey, relayReplyId, entry.late)
+    },
+
+    tick: relay.tick,
+    start: relay.start,
+    stop: relay.stop,
+  }
+}

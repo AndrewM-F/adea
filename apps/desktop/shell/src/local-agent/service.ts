@@ -64,6 +64,7 @@ import {
   isExternalAgentWebhook,
   type ExternalAgentRelayOptions,
 } from './external-agents'
+import { createSignedInExternalAgents } from './signed-in-external-agents'
 import { isExternalAgentProvider } from '@adea-ai/api-client/external-agents'
 import { createHomeBackup, type DeviceHomeHistory } from './home-backup'
 import { openLocalHostSession, type LocalHostSession, type LocalHostTarget } from './host-session'
@@ -395,7 +396,22 @@ export function createLocalAgent(options: LocalAgentOptions) {
         ...options.externalAgents,
         store,
         now,
-        workspaceId: localWorkspace,
+        workspaceId: () => localWorkspace(),
+        createAgent: ({ label }) => {
+          const stamp = iso()
+          const agentId = crypto.randomUUID()
+          store.insertAgent({
+            id: agentId,
+            name: label,
+            roleSummary: null,
+            lifecycleState: 'active',
+            revision: 1,
+            createdAt: stamp,
+            updatedAt: stamp,
+            idempotencyKey: null,
+          })
+          return agentId
+        },
         messageText: async (messageId) => {
           const message = store.message(messageId)
           return message?.bodySealed ? openedText(message.bodySealed) : undefined
@@ -457,6 +473,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
       })
     : undefined
   external?.start()
+  // The same, for links made from this machine in a signed-in workspace.
+  const signedInExternal = options.externalAgents
+    ? createSignedInExternalAgents({
+        ...options.externalAgents,
+        tables: store.signedIn,
+        now,
+      })
+    : undefined
+  signedInExternal?.start()
 
   // Ciphertext retained by a renderer must not bypass the project route boundary.
   // Admission is repeated after crypto awaits, before returning any plaintext.
@@ -2384,7 +2409,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       if (action === 'webhook' && segments.length === 3 && method === 'POST') {
         const webhook = { url: input.url, key: input.key }
         if (!isExternalAgentWebhook(webhook)) return ok(400, { code: 'invalid_webhook' })
-        return ok(200, { link: external.saveWebhook(agentId, webhook) })
+        return ok(200, { link: await external.saveWebhook(agentId, webhook) })
       }
       if (action === 'ping' && segments.length === 3 && method === 'POST')
         return ok(200, { link: external.ping(agentId) })
@@ -3034,6 +3059,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     localWorkspaceId: localWorkspace,
     /** Agents that live with a provider (#387); absent when nothing reaches Adea's relay. */
     externalAgents: external,
+    /** Links this machine carries for signed-in workspaces (the window posts their answers). */
+    signedInExternalAgents: signedInExternal,
     messaging,
   }
 }

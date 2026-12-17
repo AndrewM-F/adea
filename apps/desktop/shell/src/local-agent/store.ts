@@ -146,6 +146,8 @@ export type StoredReadState = Readonly<{
  */
 export type StoredExternalLink = Readonly<{
   agentId: string
+  /** Signed-in links only: the Adea workspace the agent is in. */
+  workspaceId?: string
   connectionId: string
   provider: 'grok_bot' | 'openai_dot'
   /** pending until the agent answered a ping through the relay; revoked once unlinked. */
@@ -328,6 +330,36 @@ CREATE TABLE IF NOT EXISTS external_agent_deliveries (
 CREATE INDEX IF NOT EXISTS external_agent_deliveries_by_channel
   ON external_agent_deliveries (channel_id, created_at);
 CREATE INDEX IF NOT EXISTS external_agent_deliveries_open ON external_agent_deliveries (state);
+-- The same, for links made from this machine in a signed-in workspace (the agent and its chat are
+-- Adea's there): the workspace is kept with the link, and nothing points at this machine's rows.
+CREATE TABLE IF NOT EXISTS cloud_external_links (
+  agent_id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  connection_id TEXT NOT NULL UNIQUE,
+  provider TEXT NOT NULL,
+  state TEXT NOT NULL,
+  webhook_set INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cloud_external_deliveries (
+  delivery_key TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  connection_id TEXT NOT NULL,
+  channel_id TEXT,
+  message_id TEXT,
+  purpose TEXT NOT NULL,
+  claim TEXT NOT NULL,
+  state TEXT NOT NULL,
+  failure_code TEXT,
+  late INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cloud_external_deliveries_by_channel
+  ON cloud_external_deliveries (channel_id, created_at);
+CREATE INDEX IF NOT EXISTS cloud_external_deliveries_open ON cloud_external_deliveries (state);
 -- A group's agents, in the order they were chosen. A direct conversation's one agent is its
 -- channel's agent_id; the person who owns this machine is in every conversation and not listed.
 CREATE TABLE IF NOT EXISTS channel_agents (
@@ -409,6 +441,7 @@ const agentMemoryOf = (row: Row): StoredAgentMemory => ({
 
 const externalLinkOf = (row: Row): StoredExternalLink => ({
   agentId: row.agent_id as string,
+  ...(typeof row.workspace_id === 'string' ? { workspaceId: row.workspace_id } : {}),
   connectionId: row.connection_id as string,
   provider: row.provider as StoredExternalLink['provider'],
   state: row.state as StoredExternalLink['state'],
@@ -457,6 +490,145 @@ export class LocalStoreConflict extends Error {
     this.name = 'LocalStoreConflict'
   }
 }
+
+type ExternalLinkTable = 'external_agent_links' | 'cloud_external_links'
+type ExternalDeliveryTable = 'external_agent_deliveries' | 'cloud_external_deliveries'
+
+/** The link and delivery rows of one kind of external agent link, local or signed-in. */
+function externalAgentTables(
+  db: Database,
+  links: ExternalLinkTable,
+  deliveries: ExternalDeliveryTable
+) {
+  const one = (sql: string, ...params: (string | number | null)[]) =>
+    db.query(sql).get(...params) as Row | null
+  const all = (sql: string, ...params: (string | number | null)[]) =>
+    db.query(sql).all(...params) as Row[]
+  const signedIn = links === 'cloud_external_links'
+  const externalLink = (agentId: string): StoredExternalLink | undefined => {
+    const row = one(`SELECT * FROM ${links} WHERE agent_id = ?`, agentId)
+    return row ? externalLinkOf(row) : undefined
+  }
+  const externalDelivery = (deliveryKey: string): StoredExternalDelivery | undefined => {
+    const row = one(`SELECT * FROM ${deliveries} WHERE delivery_key = ?`, deliveryKey)
+    return row ? externalDeliveryOf(row) : undefined
+  }
+  return {
+    externalLinks(): StoredExternalLink[] {
+      return all(`SELECT * FROM ${links} ORDER BY created_at`).map(externalLinkOf)
+    },
+    externalLink,
+    insertExternalLink(link: StoredExternalLink): StoredExternalLink {
+      if (signedIn) {
+        if (!link.workspaceId) throw new Error('external link workspace missing')
+        db.query(
+          `INSERT INTO ${links} (agent_id, workspace_id, connection_id, provider, state, webhook_set,
+             created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          link.agentId,
+          link.workspaceId,
+          link.connectionId,
+          link.provider,
+          link.state,
+          link.webhookSet ? 1 : 0,
+          link.createdAt,
+          link.updatedAt
+        )
+      } else
+        db.query(
+          `INSERT INTO ${links} (agent_id, connection_id, provider, state, webhook_set,
+             created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          link.agentId,
+          link.connectionId,
+          link.provider,
+          link.state,
+          link.webhookSet ? 1 : 0,
+          link.createdAt,
+          link.updatedAt
+        )
+      return externalLink(link.agentId)!
+    },
+    updateExternalLink(
+      agentId: string,
+      patch: Partial<Pick<StoredExternalLink, 'state' | 'webhookSet'>>,
+      now: string
+    ): StoredExternalLink | undefined {
+      const current = externalLink(agentId)
+      if (!current) return undefined
+      // A revoked link stays revoked: a late answered ping never brings it back.
+      const state = current.state === 'revoked' ? 'revoked' : (patch.state ?? current.state)
+      db.query(
+        `UPDATE ${links} SET state = ?, webhook_set = ?, updated_at = ? WHERE agent_id = ?`
+      ).run(state, (patch.webhookSet ?? current.webhookSet) ? 1 : 0, now, agentId)
+      return externalLink(agentId)
+    },
+    externalDelivery,
+    /** Records a delivery once; a repeat with the same key answers the first. */
+    insertExternalDelivery(delivery: StoredExternalDelivery): StoredExternalDelivery {
+      db.query(
+        `INSERT INTO ${deliveries} (delivery_key, agent_id, connection_id, channel_id,
+           message_id, purpose, claim, state, failure_code, late, attempts, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (delivery_key) DO NOTHING`
+      ).run(
+        delivery.deliveryKey,
+        delivery.agentId,
+        delivery.connectionId,
+        delivery.channelId,
+        delivery.messageId,
+        delivery.purpose,
+        delivery.claim,
+        delivery.state,
+        delivery.failureCode,
+        delivery.late ? 1 : 0,
+        delivery.attempts,
+        delivery.createdAt,
+        delivery.updatedAt
+      )
+      return externalDelivery(delivery.deliveryKey)!
+    },
+    updateExternalDelivery(
+      deliveryKey: string,
+      patch: Partial<Pick<StoredExternalDelivery, 'state' | 'failureCode' | 'late' | 'attempts'>>,
+      now: string
+    ): StoredExternalDelivery | undefined {
+      const current = externalDelivery(deliveryKey)
+      if (!current) return undefined
+      const next = { ...current, ...patch }
+      db.query(
+        `UPDATE ${deliveries} SET state = ?, failure_code = ?, late = ?, attempts = ?,
+           updated_at = ? WHERE delivery_key = ?`
+      ).run(
+        next.state,
+        next.state === 'failed' ? next.failureCode : null,
+        next.late ? 1 : 0,
+        next.attempts,
+        now,
+        deliveryKey
+      )
+      return externalDelivery(deliveryKey)
+    },
+    /** A chat's deliveries, newest first. */
+    channelExternalDeliveries(channelId: string, limit: number): StoredExternalDelivery[] {
+      return all(
+        `SELECT * FROM ${deliveries} WHERE channel_id = ?
+         ORDER BY created_at DESC, delivery_key DESC LIMIT ?`,
+        channelId,
+        limit
+      ).map(externalDeliveryOf)
+    },
+    /** Deliveries still waiting to be sent or answered. */
+    openExternalDeliveries(): StoredExternalDelivery[] {
+      return all(
+        `SELECT * FROM ${deliveries} WHERE state IN ('queued', 'sent')
+         ORDER BY created_at`
+      ).map(externalDeliveryOf)
+    },
+  }
+}
+
+/** One kind of external agent link's rows: this machine's own, or a signed-in workspace's. */
+export type ExternalAgentTables = ReturnType<typeof externalAgentTables>
 
 /** Opens (and creates) the store at `path`; `:memory:` keeps it in memory for tests. */
 export function openLocalAgentStore(path: string) {
@@ -1199,106 +1371,12 @@ export function openLocalAgentStore(path: string) {
     },
 
     // ---- external agents (#387) -------------------------------------------------------------
-    externalLinks(): StoredExternalLink[] {
-      return all('SELECT * FROM external_agent_links ORDER BY created_at').map(externalLinkOf)
-    },
-    externalLink(agentId: string): StoredExternalLink | undefined {
-      const row = one('SELECT * FROM external_agent_links WHERE agent_id = ?', agentId)
-      return row ? externalLinkOf(row) : undefined
-    },
-    insertExternalLink(link: StoredExternalLink): StoredExternalLink {
-      db.query(
-        `INSERT INTO external_agent_links (agent_id, connection_id, provider, state, webhook_set,
-           created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        link.agentId,
-        link.connectionId,
-        link.provider,
-        link.state,
-        link.webhookSet ? 1 : 0,
-        link.createdAt,
-        link.updatedAt
-      )
-      return this.externalLink(link.agentId)!
-    },
-    updateExternalLink(
-      agentId: string,
-      patch: Partial<Pick<StoredExternalLink, 'state' | 'webhookSet'>>,
-      now: string
-    ): StoredExternalLink | undefined {
-      const current = this.externalLink(agentId)
-      if (!current) return undefined
-      // A revoked link stays revoked: a late answered ping never brings it back.
-      const state = current.state === 'revoked' ? 'revoked' : (patch.state ?? current.state)
-      db.query(
-        'UPDATE external_agent_links SET state = ?, webhook_set = ?, updated_at = ? WHERE agent_id = ?'
-      ).run(state, (patch.webhookSet ?? current.webhookSet) ? 1 : 0, now, agentId)
-      return this.externalLink(agentId)
-    },
-    externalDelivery(deliveryKey: string): StoredExternalDelivery | undefined {
-      const row = one('SELECT * FROM external_agent_deliveries WHERE delivery_key = ?', deliveryKey)
-      return row ? externalDeliveryOf(row) : undefined
-    },
-    /** Records a delivery once; a repeat with the same key answers the first. */
-    insertExternalDelivery(delivery: StoredExternalDelivery): StoredExternalDelivery {
-      db.query(
-        `INSERT INTO external_agent_deliveries (delivery_key, agent_id, connection_id, channel_id,
-           message_id, purpose, claim, state, failure_code, late, attempts, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (delivery_key) DO NOTHING`
-      ).run(
-        delivery.deliveryKey,
-        delivery.agentId,
-        delivery.connectionId,
-        delivery.channelId,
-        delivery.messageId,
-        delivery.purpose,
-        delivery.claim,
-        delivery.state,
-        delivery.failureCode,
-        delivery.late ? 1 : 0,
-        delivery.attempts,
-        delivery.createdAt,
-        delivery.updatedAt
-      )
-      return this.externalDelivery(delivery.deliveryKey)!
-    },
-    updateExternalDelivery(
-      deliveryKey: string,
-      patch: Partial<Pick<StoredExternalDelivery, 'state' | 'failureCode' | 'late' | 'attempts'>>,
-      now: string
-    ): StoredExternalDelivery | undefined {
-      const current = this.externalDelivery(deliveryKey)
-      if (!current) return undefined
-      const next = { ...current, ...patch }
-      db.query(
-        `UPDATE external_agent_deliveries SET state = ?, failure_code = ?, late = ?, attempts = ?,
-           updated_at = ? WHERE delivery_key = ?`
-      ).run(
-        next.state,
-        next.state === 'failed' ? next.failureCode : null,
-        next.late ? 1 : 0,
-        next.attempts,
-        now,
-        deliveryKey
-      )
-      return this.externalDelivery(deliveryKey)
-    },
-    /** A chat's deliveries, newest first. */
-    channelExternalDeliveries(channelId: string, limit: number): StoredExternalDelivery[] {
-      return all(
-        `SELECT * FROM external_agent_deliveries WHERE channel_id = ?
-         ORDER BY created_at DESC, delivery_key DESC LIMIT ?`,
-        channelId,
-        limit
-      ).map(externalDeliveryOf)
-    },
-    /** Deliveries still waiting to be sent or answered. */
-    openExternalDeliveries(): StoredExternalDelivery[] {
-      return all(
-        `SELECT * FROM external_agent_deliveries WHERE state IN ('queued', 'sent')
-         ORDER BY created_at`
-      ).map(externalDeliveryOf)
-    },
+    ...externalAgentTables(db, 'external_agent_links', 'external_agent_deliveries'),
+    /**
+     * Links made from this machine for a signed-in workspace: the agent and its chat live with
+     * Adea there, so nothing here refers to this machine's own agents or channels.
+     */
+    signedIn: externalAgentTables(db, 'cloud_external_links', 'cloud_external_deliveries'),
 
     // ---- read state -----------------------------------------------------------------------
     readState(channelId: string): StoredReadState {

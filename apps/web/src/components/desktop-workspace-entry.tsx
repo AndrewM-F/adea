@@ -48,6 +48,7 @@ import {
 import { localContentAuthority } from '../lib/desktop-local-content'
 import {
   createDesktopLocalAgentPort,
+  createDesktopSignedInExternalAgents,
   createDesktopThisMachineModels,
   localAgentServesWorkspace,
 } from '../lib/desktop-local-agent'
@@ -921,6 +922,10 @@ function DesktopWorkspace(props: {
     const workspaceId = props.activeWorkspace.id
     if (!localAgentServesWorkspace({ signedIn: signedIn(), deviceLocal: props.deviceLocal })) {
       client.useLocalAgent(workspaceId, null)
+      // Agents that live with a provider are still linked from this machine: it carries the link,
+      // and the workspace's chat with the agent is Adea's.
+      client.useSignedInExternalAgents(createDesktopSignedInExternalAgents())
+      onCleanup(() => client.useSignedInExternalAgents(null))
       return
     }
     client.useLocalAgent(workspaceId, createDesktopLocalAgentPort())

@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test'
 import { getTableConfig } from 'drizzle-orm/pg-core'
+
+import { externalAgentProjection } from '../../src/external-agent-projection'
 import {
+  externalAgentBindings,
   externalAgentConnections,
   externalAgentDeliveries,
   externalAgentOAuthClients,
@@ -48,4 +51,65 @@ test('external agent tables scope retries and cascade only with the owning recor
   const grantColumns = getTableConfig(externalAgentOAuthGrants).columns.map(({ name }) => name)
   expect(grantColumns).toContain('token_digest')
   expect(grantColumns).not.toContain('token')
+})
+
+test('an external agent binding is one link to one workspace agent, gone with any of the three', () => {
+  const config = getTableConfig(externalAgentBindings)
+  expect(config.schema).toBe('app')
+  expect(config.name).toBe('external_agent_bindings')
+  expect(
+    config.foreignKeys.map((fk) => {
+      expect(fk.onDelete).toBe('cascade')
+      return getTableConfig(fk.reference().foreignTable).name
+    })
+  ).toEqual(['agents', 'workspaces', 'external_agent_connections'])
+  expect(config.uniqueConstraints.map((key) => key.name)).toEqual([
+    'external_agent_bindings_connection_unique',
+  ])
+  const columns = Object.fromEntries(config.columns.map((column) => [column.name, column]))
+  expect(Object.keys(columns)).toEqual([
+    'agent_id',
+    'workspace_id',
+    'connection_id',
+    'setup_done',
+    'created_at',
+    'updated_at',
+  ])
+  expect(columns.agent_id!.primary).toBe(true)
+  expect(columns.setup_done!.notNull).toBe(true)
+  expect(columns.setup_done!.default).toBe(false)
+})
+
+test('migration 0089 creates the binding table with its cascades and one binding per link', async () => {
+  const sql = await Bun.file(
+    new URL('../../drizzle/0089_external_agent_bindings.sql', import.meta.url)
+  ).text()
+  expect(sql).toContain('CREATE TABLE "app"."external_agent_bindings"')
+  expect(sql).toContain('"agent_id" uuid PRIMARY KEY NOT NULL')
+  expect(sql).toContain('"setup_done" boolean DEFAULT false NOT NULL')
+  expect(sql).toContain(
+    'CONSTRAINT "external_agent_bindings_connection_unique" UNIQUE("connection_id")'
+  )
+  for (const parent of ['agents', 'workspaces', 'external_agent_connections'])
+    expect(sql).toMatch(new RegExp(`REFERENCES "app"\\."${parent}"\\("id"\\) ON DELETE cascade`))
+  const journal = (await Bun.file(
+    new URL('../../drizzle/meta/_journal.json', import.meta.url)
+  ).json()) as { entries: { idx: number; tag: string }[] }
+  expect(journal.entries.find((entry) => entry.idx === 89)?.tag).toBe(
+    '0089_external_agent_bindings'
+  )
+})
+
+test('a bound agent shows its link, its setup and no group support in a signed-in workspace', () => {
+  for (const provider of ['grok_bot', 'openai_dot'] as const)
+    expect(externalAgentProjection({ provider, state: 'ready', setupDone: true })).toEqual({
+      provider,
+      state: 'ready',
+      webhookSet: true,
+      sharedContext: true,
+      groups: false,
+    })
+  expect(
+    externalAgentProjection({ provider: 'grok_bot', state: 'revoked', setupDone: false })
+  ).toMatchObject({ state: 'revoked', webhookSet: false, groups: false })
 })

@@ -113,6 +113,7 @@ export { simAllowlistRevocations, simWorkspaceAllowlist } from './sim-allowlist'
 
 export { leadPublicationRefusals } from './lead-publication-refusals'
 export {
+  externalAgentBindings,
   externalAgentConnections,
   externalAgentConnectionState,
   externalAgentDeliveries,

@@ -712,6 +712,16 @@ export {
   type ExternalAgentSeal,
 } from './external-agents'
 export {
+  bindExternalAgent,
+  ExternalAgentBindingError,
+  externalAgentReplyIdempotencyKey,
+  markExternalAgentSetUp,
+  postExternalAgentReply,
+  type ExternalAgentBindingRefusal,
+  type ExternalAgentReplyPost,
+} from './external-agent-bindings'
+export { externalAgentProjection, type ExternalAgentProjection } from './external-agent-projection'
+export {
   createGuestShare,
   decideGuestFeedback,
   GUEST_FEEDBACK_PENDING_MAX,

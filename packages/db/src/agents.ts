@@ -2,7 +2,18 @@ import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary, type UserPrincipalRef } fro
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { AgentPersonaPolicyError, decideAgentPersonaChange } from './agent-persona-policy'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
-import { agents, projects, workspaceMemberships, workspaces } from './schema'
+import {
+  type ExternalAgentProjection,
+  externalAgentProjectionFromJoin,
+} from './external-agent-projection'
+import {
+  agents,
+  externalAgentBindings,
+  externalAgentConnections,
+  projects,
+  workspaceMemberships,
+  workspaces,
+} from './schema'
 import { appendWorkspaceEvent } from './transactions'
 
 type AgentCreateInput = Readonly<{
@@ -31,8 +42,39 @@ type AgentProjectInput = Readonly<{
   projectId: string | null
 }>
 
-function summary(row: typeof agents.$inferSelect): AgentSummary {
+/**
+ * The columns a read joins in for an agent bound to an external-agent link; every one is null for
+ * any other agent.
+ */
+const externalBindingColumns = {
+  provider: externalAgentConnections.provider,
+  state: externalAgentConnections.state,
+  setupDone: externalAgentBindings.setupDone,
+}
+
+/** The external-agent projection for one agent, read inside the caller's transaction. */
+export async function externalProjectionFor(
+  database: AgentHqDatabase | AgentHqTransaction,
+  agentId: string
+): Promise<ExternalAgentProjection | undefined> {
+  const [row] = await database
+    .select(externalBindingColumns)
+    .from(externalAgentBindings)
+    .innerJoin(
+      externalAgentConnections,
+      eq(externalAgentConnections.id, externalAgentBindings.connectionId)
+    )
+    .where(eq(externalAgentBindings.agentId, agentId))
+    .limit(1)
+  return row ? externalAgentProjectionFromJoin(row) : undefined
+}
+
+export function summary(
+  row: typeof agents.$inferSelect,
+  external?: ExternalAgentProjection
+): AgentSummary {
   return Object.freeze({
+    ...(external ? { external } : {}),
     ...(row.avatarRef ? { avatarRef: row.avatarRef } : {}),
     ...(row.characterRef ? { characterRef: row.characterRef } : {}),
     createdAt: row.createdAt.toISOString(),
@@ -92,7 +134,7 @@ async function requireActiveProject(
   if (!project) throw new Error('Project unavailable')
 }
 
-async function requireProfileManager(
+export async function requireProfileManager(
   transaction: AgentHqTransaction,
   workspaceId: string,
   principal: UserPrincipalRef
@@ -252,8 +294,13 @@ export async function listAgentsForUser(
 ): Promise<AgentSummary[]> {
   await requireMembership(database, workspaceId, principal)
   const rows = await database
-    .select()
+    .select({ agent: agents, ...externalBindingColumns })
     .from(agents)
+    .leftJoin(externalAgentBindings, eq(externalAgentBindings.agentId, agents.id))
+    .leftJoin(
+      externalAgentConnections,
+      eq(externalAgentConnections.id, externalAgentBindings.connectionId)
+    )
     .where(
       and(
         eq(agents.workspaceId, workspaceId),
@@ -261,7 +308,7 @@ export async function listAgentsForUser(
       )
     )
     .orderBy(asc(agents.name), asc(agents.id))
-  return rows.map(summary)
+  return rows.map((row) => summary(row.agent, externalAgentProjectionFromJoin(row)))
 }
 
 export async function getAgentForUser(
@@ -272,7 +319,7 @@ export async function getAgentForUser(
   options: Readonly<{ includeArchived?: boolean }> = {}
 ): Promise<AgentSummary | null> {
   const [row] = await database
-    .select({ agent: agents })
+    .select({ agent: agents, ...externalBindingColumns })
     .from(agents)
     .innerJoin(
       workspaceMemberships,
@@ -280,6 +327,11 @@ export async function getAgentForUser(
         eq(workspaceMemberships.workspaceId, agents.workspaceId),
         eq(workspaceMemberships.userId, principal.userId)
       )
+    )
+    .leftJoin(externalAgentBindings, eq(externalAgentBindings.agentId, agents.id))
+    .leftJoin(
+      externalAgentConnections,
+      eq(externalAgentConnections.id, externalAgentBindings.connectionId)
     )
     .where(
       and(
@@ -289,7 +341,7 @@ export async function getAgentForUser(
       )
     )
     .limit(1)
-  return row ? summary(row.agent) : null
+  return row ? summary(row.agent, externalAgentProjectionFromJoin(row)) : null
 }
 
 export async function assignAgentToProject(
@@ -327,7 +379,7 @@ export async function assignAgentToProject(
       payload: { actorUserId: principal.userId, agentId, projectId },
       workspaceId,
     })
-    return summary(updated)
+    return summary(updated, await externalProjectionFor(transaction, updated.id))
   })
 }
 
@@ -378,7 +430,7 @@ export async function updateAgentPresentation(
       payload: { actorUserId: principal.userId, agentId },
       workspaceId,
     })
-    return summary(updated)
+    return summary(updated, await externalProjectionFor(transaction, updated.id))
   })
 }
 
@@ -459,7 +511,7 @@ export async function changeAgentProfile(
       },
       workspaceId,
     })
-    return summary(updated)
+    return summary(updated, await externalProjectionFor(transaction, updated.id))
   })
 }
 

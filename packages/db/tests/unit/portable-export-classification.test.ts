@@ -42,6 +42,9 @@ const excluded: Readonly<Record<string, string>> = {
   // External agent links are per-person relay state, not workspace content: the link's token
   // digest is a credential, and its deliveries and sealed replies are transient envelopes that
   // live only until the person's device takes them (#387).
+  // A binding is the link owner's authority to post as one workspace agent; an import into another
+  // installation has no link to bind to.
+  external_agent_bindings: 'authority_grants',
   external_agent_connections: 'credentials',
   external_agent_deliveries: 'runtime_execution_state',
   external_agent_replies: 'runtime_execution_state',

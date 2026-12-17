@@ -173,7 +173,7 @@ function AgentLogo(props: { src?: string; provider?: ExternalProvider }) {
 }
 
 /** Connect's tooltip where this workspace's links cannot be made from this machine. */
-const EXTERNAL_LINK_UNAVAILABLE = 'Not available in signed-in workspaces yet'
+const EXTERNAL_LINK_UNAVAILABLE = 'Link it from the Adea desktop app'
 
 /**
  * A provider Adea can link an agent from, with none linked yet. The card reads as switched off
