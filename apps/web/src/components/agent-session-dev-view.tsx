@@ -4,9 +4,9 @@ import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '@adea-ai/ui/components/ui/empty'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { LeadTurnTranscript } from '@adea-ai/workspace-ui/lead-turn-transcript'
 import { readAgentSession, type AgentSessionRead } from '../lib/agent-session-read'
@@ -106,7 +106,7 @@ export function AgentSessionDevView(
       </div>
       <p class="text-muted-foreground text-sm">Read-only. Answer from Agent view.</p>
       <Show when={busy() && !read()}>
-        <Spinner size="inline" label="Reading the session" />
+        <LoadingSkeleton label="Reading the session" shape="lines" count={5} />
       </Show>
       <Show when={failed() && !read()}>
         <Empty class="flex-1">

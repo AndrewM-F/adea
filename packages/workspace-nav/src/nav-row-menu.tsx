@@ -41,6 +41,7 @@ import {
   Sun,
   Trash2,
   type LucideIcon,
+  EyeOff,
 } from '@lucide/solid'
 import { flush, For, onSettled, Show, untrack, type Component } from 'solid-js'
 import { Dynamic, type JSX } from '@solidjs/web'
@@ -91,6 +92,7 @@ export const NAV_MENU_ICONS: Readonly<Record<NavMenuItemId, LucideIcon>> = {
   fork: GitFork,
   'archive-sessions': Archive,
   remove: Trash2,
+  hide: EyeOff,
   'add-folder': FolderPlus,
   'remove-folder': FolderMinus,
   'new-session-in': Plus,

@@ -9,7 +9,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@adea-ai/ui/components/ui/alert-dialog'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -804,7 +804,7 @@ export function PluginsDialog(props: {
               class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-4 pt-3 pb-5"
               data-slot="plugins-skills-scroller"
             >
-              <Loading fallback={<LoadingIndicator label="Loading skills" />}>
+              <Loading fallback={<LoadingBar label="Loading skills" />}>
                 <SkillsPane
                   {...(props.skills?.client ? { client: props.skills.client } : {})}
                   {...(props.skills?.paths ? { paths: props.skills.paths } : {})}

@@ -4,7 +4,6 @@ import type {
   ApiGroupAddressRequest,
   ApiRequestedPayer,
 } from '@adea-ai/api-client'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import {
   settledConversationPage,
   settledData,
@@ -1013,7 +1012,7 @@ export function MessageTurns(props: {
         </For>
         <Show when={props.hasRequest && request().loading}>
           <li>
-            <LoadingIndicator label="Loading addressing status" />
+            <Spinner size="inline" label="Loading addressing status" />
           </li>
         </Show>
         <Show when={props.hasRequest && request().error}>

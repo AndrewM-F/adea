@@ -107,7 +107,7 @@ import {
   worktreeTitle,
 } from './resources-view-model'
 import './resources-pane.css'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
 export type ResourcesPaneProps = {
   runtime: DevRuntimeService
@@ -657,7 +657,8 @@ export function ResourcesPane(props: ResourcesPaneProps) {
               when={current()}
               fallback={
                 <Show when={!snapshot.error}>
-                  <LoadingIndicator label="Loading" />
+                  {/* The same rows as the sheet's pending body, so nothing jumps between them. */}
+                  <LoadingSkeleton label="Loading" count={6} />
                 </Show>
               }
             >
@@ -984,7 +985,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                         }
                       >
                         {(report) => (
-                          <Loading fallback={<LoadingIndicator label="Loading" />}>
+                          <Loading fallback={<LoadingSkeleton label="Loading" />}>
                             <JanitorTab
                               report={report()}
                               items={janitorItems()}

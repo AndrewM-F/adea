@@ -3,12 +3,12 @@
 // (`keepsMemory`); its conversations' transcripts stay separate whatever is saved here.
 import type { ApiAgentMemoryEntry } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Trash2 } from '@lucide/solid'
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
@@ -63,7 +63,10 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
   return (
     <section class="flex min-w-0 flex-col gap-2" aria-label={`${props.agent.name}'s memory`}>
       <h3 class="text-sm font-medium">Memory</h3>
-      <Show when={entries()} fallback={<Spinner size="inline" label="Loading memory" />}>
+      <Show
+        when={entries()}
+        fallback={<LoadingSkeleton label="Loading memory" shape="lines" count={2} />}
+      >
         {(list) => (
           <Show when={list().length}>
             <ItemGroup>

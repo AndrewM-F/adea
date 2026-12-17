@@ -10,7 +10,7 @@ import {
   ItemGroupEntry,
   ItemTitle,
 } from '@adea-ai/ui/components/ui/item'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
 import { RemoteSignedOutError } from '../../lib/remote-machines'
 import { loadRemoteTeams, type RemoteTeam } from '../../lib/remote-team'
@@ -98,9 +98,7 @@ export function TeamPage() {
           />
         </Match>
         <Match when={teams.loading && !teams.latest}>
-          <div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading team">
-            <For each={[0, 1, 2]}>{() => <Skeleton class="h-16 w-full" />}</For>
-          </div>
+          <LoadingSkeleton label="Loading team" />
         </Match>
         <Match when={teams.latest?.every((team) => team.agents.length + team.people.length === 0)}>
           <EmptyState

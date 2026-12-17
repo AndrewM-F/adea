@@ -16,6 +16,7 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -255,14 +256,16 @@ function MachineHarnessesBody(
         <Show
           when={ready()}
           fallback={
-            <EmptyDescription role="status">
-              <Show
-                when={view().target?.kind === 'unavailable' ? view().target : undefined}
-                fallback={<Spinner size="inline" label="Loading" />}
-              >
-                {(target) => (target() as { message: string }).message}
-              </Show>
-            </EmptyDescription>
+            <Show
+              when={view().target?.kind === 'unavailable' ? view().target : undefined}
+              fallback={<LoadingSkeleton label="Loading" count={2} />}
+            >
+              {(target) => (
+                <EmptyDescription role="status">
+                  {(target() as { message: string }).message}
+                </EmptyDescription>
+              )}
+            </Show>
           }
         >
           {(target) => (
@@ -273,7 +276,12 @@ function MachineHarnessesBody(
                   <Show
                     when={host()}
                     fallback={
-                      <Show when={view().readError}>
+                      // Nothing is listed until the first read settles: the rows' skeleton, not a
+                      // blank section, while it runs.
+                      <Show
+                        when={view().readError}
+                        fallback={<LoadingSkeleton label="Reading harnesses" count={2} />}
+                      >
                         {(error) => (
                           <Empty data-machine-harnesses-read-error>
                             <EmptyDescription>{error()}</EmptyDescription>

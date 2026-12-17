@@ -8,13 +8,13 @@
  * "Same account" is said only when the provider's own account ids match (read on the host), never
  * from a name or an email, so a second sign-in to one account is shown and counted once.
  */
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { For, Show, createSignal, onSettled } from 'solid-js'
 
@@ -89,9 +89,8 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
       <Show
         when={families()}
         fallback={
-          <div class="flex items-center gap-3 p-4">
-            <Skeleton class="size-8" />
-            <Skeleton class="h-3.5 w-48" />
+          <div class="p-4">
+            <LoadingSkeleton label="Loading accounts" count={2} />
           </div>
         }
       >

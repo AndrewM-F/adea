@@ -1,7 +1,7 @@
 import { ApiClientError } from '@adea-ai/api-client'
 
 import { createAsyncResource } from '../../lib/async-resource'
-import { createSignal, For, Match, Show, Switch } from 'solid-js'
+import { createSignal, Match, Show, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Ellipsis, Laptop, RefreshCw } from '@lucide/solid'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -11,7 +11,7 @@ import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ItemDescription, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 
 import {
@@ -241,9 +241,7 @@ export function MachinesState(props: {
         />
       </Match>
       <Match when={props.machines.loading && !props.machines.latest}>
-        <div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading machines">
-          <For each={[0, 1]}>{() => <Skeleton class="h-16 w-full" />}</For>
-        </div>
+        <LoadingSkeleton label="Loading machines" count={2} />
       </Match>
       <Match when={props.machines.latest?.length === 0}>
         <EmptyState

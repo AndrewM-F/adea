@@ -36,6 +36,8 @@ export type NavMenuItemId =
   | 'archive-sessions'
   /** Remove a project from the workspace. */
   | 'remove'
+  /** Dev: take a row out of this device's sidebar only (nothing is deleted anywhere). */
+  | 'hide'
   /** Dev: add a folder on this computer or on another machine to a project. */
   | 'add-folder'
   /** Dev: take a folder out of its project (the folder stays where it is). */

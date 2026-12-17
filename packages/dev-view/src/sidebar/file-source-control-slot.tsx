@@ -5,7 +5,7 @@
  */
 import type { DevUtilityPane, DevUtilityPreference, Scope } from '@adea-ai/types/dev-runtime'
 import type { SessionTool } from '@adea-ai/types/session-execution-routing'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { FolderTree, GitBranch } from '@lucide/solid'
@@ -229,7 +229,7 @@ export function FileSourceControlSlot(props: {
     if (runtimeReady() && folder && scope && (pane === 'files' || pane === 'source_control')) {
       const label = locationFolderLabel(folder)
       return (
-        <Loading fallback={<LoadingIndicator label="Loading" />}>
+        <Loading fallback={<LoadingBar label="Loading" />}>
           <Show
             when={pane === 'files'}
             fallback={
@@ -256,7 +256,7 @@ export function FileSourceControlSlot(props: {
       return <SessionToolState label={label} action={props.sessionToolAction?.()} />
     // A Sandbox session's guest has not answered: nothing is read from the host meanwhile.
     if (guestWaiting() && (pane === 'files' || pane === 'source_control'))
-      return <LoadingIndicator label="Loading" />
+      return <LoadingBar label="Loading" />
     if (pane === 'files') {
       return runtimeReady() ? (
         <props.parts.FilesPane
@@ -316,10 +316,9 @@ export function FileSourceControlSlot(props: {
         icon={barIcon()}
         onToggle={() => props.onCollapse()}
       />
-      <div class="dev-utility-panel__content">
-        <Loading fallback={<LoadingIndicator label="Loading pane" />}>
-          {paneBody(shownPane()!)}
-        </Loading>
+      {/* Positioned, so a pane's loading bar runs along the top of the pane's own area. */}
+      <div class="dev-utility-panel__content relative">
+        <Loading fallback={<LoadingBar label="Loading pane" />}>{paneBody(shownPane()!)}</Loading>
       </div>
       <div class="dev-sidebar-files__switch">
         <Show

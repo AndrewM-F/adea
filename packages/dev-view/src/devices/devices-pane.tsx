@@ -5,7 +5,7 @@
  * revision 403b62a8d8fa6e896a93acc4c15405be0f0b7dc7) translated to Solid;
  * the responsive lane is always available (Dev Runtime spec).
  */
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import type {
   DeviceCapabilityReport,
   DeviceInventoryItem,
@@ -266,7 +266,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
               fallback={
                 <Show
                   when={capabilities.state === 'errored'}
-                  fallback={<LoadingIndicator label="Checking simulator toolchains" />}
+                  fallback={<LoadingSkeleton label="Checking simulator toolchains" count={2} />}
                 >
                   <p class="dev-terminal-muted">
                     Simulator toolchain availability could not be checked.
@@ -280,7 +280,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
                   fallback={
                     <Show
                       when={inventory.state === 'errored'}
-                      fallback={<LoadingIndicator label="Loading device inventory" />}
+                      fallback={<LoadingSkeleton label="Loading device inventory" count={3} />}
                     >
                       <p class="dev-terminal-muted">Device inventory could not be loaded.</p>
                     </Show>

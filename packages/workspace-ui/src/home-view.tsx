@@ -285,7 +285,7 @@ function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; dra
         </span>
       </header>
       <Show when={current().pending}>
-        <WidgetPlaceholder />
+        <WidgetPlaceholder label={`Loading ${props.entry.title}`} />
       </Show>
       <div class={current().pending ? 'hidden' : 'contents'}>
         <AppWidgetFrameProvider frame={frame}>{props.entry.body()}</AppWidgetFrameProvider>

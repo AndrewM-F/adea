@@ -12,8 +12,7 @@ import { workspaceMachines } from '@adea-ai/dev-view/workspace-machines'
 import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
@@ -64,9 +63,9 @@ export function WorkspaceMachinesPane(props: {
       <Show
         when={targets()}
         fallback={
-          <EmptyDescription role="status">
-            <Spinner size="sm" label="Reading machines" />
-          </EmptyDescription>
+          <div class="p-4">
+            <LoadingSkeleton label="Reading machines" count={2} />
+          </div>
         }
       >
         {(listed) => (

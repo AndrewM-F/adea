@@ -31,7 +31,9 @@ test('the sheet shows its skeleton at once, then the pane without a second open'
   document.body.append(host)
   disposers.push(render(() => <ResourcesSheet onClose={() => {}} />, host))
   await waitFor(() => pending() !== null, 'the pending skeleton')
-  expect(pending()?.getAttribute('aria-label')).toBe('Loading runtime resources')
+  expect(pending()?.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe(
+    'Loading runtime resources'
+  )
   // No caption while it loads.
   expect(pending()?.textContent?.trim()).toBe('')
   await waitFor(

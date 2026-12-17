@@ -17,6 +17,7 @@ import {
   ItemTitle,
 } from '@adea-ai/ui/components/ui/item'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
@@ -329,9 +330,7 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
         <Match when={step() === 'list'}>
           <Switch>
             <Match when={shares() === undefined}>
-              <div class="flex justify-center p-4">
-                <Spinner label="Loading guest links" />
-              </div>
+              <LoadingBar label="Loading guest links" />
             </Match>
             <Match when={shares() === 'off'}>
               <Text tone="muted">Guest links aren’t turned on for this ADEA.</Text>

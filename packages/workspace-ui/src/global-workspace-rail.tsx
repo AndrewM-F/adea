@@ -292,21 +292,27 @@ export function RailHomeMark(props: { children: JSX.Element; onOpenHome?: () => 
   return (
     <Show when={props.onOpenHome} fallback={props.children}>
       {(openHome) => (
-        <ActionButton
-          type="button"
-          variant="ghost"
-          tooltip="Home"
-          tooltipIcon={<Home aria-hidden="true" />}
-          tooltipShortcut={shortcutTooltip('app.rail-1')}
-          aria-label="Home"
-          tabindex={-1}
-          aria-hidden="true"
-          data-slot="rail-home-mark"
-          size="icon-lg"
-          onClick={() => openHome()()}
-        >
-          {props.children}
-        </ActionButton>
+        // The mark's hover fill spans the rows' column (the rail less its row inset), as wide as
+        // every rail button's fill under it, not a square around the mark (Andrew, Dec 17).
+        // w-14 is the collapsed rail (--rail-width, 3.5rem); px-2 is the rows' inset.
+        <div class="flex w-14 justify-center px-2" data-slot="rail-home-mark-column">
+          <ActionButton
+            class="w-full"
+            type="button"
+            variant="ghost"
+            tooltip="Home"
+            tooltipIcon={<Home aria-hidden="true" />}
+            tooltipShortcut={shortcutTooltip('app.rail-1')}
+            aria-label="Home"
+            tabindex={-1}
+            aria-hidden="true"
+            data-slot="rail-home-mark"
+            size="icon-lg"
+            onClick={() => openHome()()}
+          >
+            {props.children}
+          </ActionButton>
+        </div>
       )}
     </Show>
   )

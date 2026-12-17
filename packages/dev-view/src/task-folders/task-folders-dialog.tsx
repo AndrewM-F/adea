@@ -7,7 +7,7 @@
  * everything; Remove previews first and refuses while any repository has work that is not
  * committed. Loaded on first use.
  */
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import type {
   Repo,
   Scope,
@@ -245,11 +245,14 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
     >
       {/* The settings-size shell pads only its header band; the body takes the shared
           settings-panel padding and scrolls inside the dialog. */}
-      <div class="conventional-settings-panel flex flex-col gap-4" data-dev-task-folders="">
+      <div
+        class="conventional-settings-panel relative flex flex-col gap-4"
+        data-dev-task-folders=""
+      >
         <Show
           when={view() === 'new'}
           fallback={
-            <Show when={loaded()} fallback={<LoadingIndicator label="Reading task folders" />}>
+            <Show when={loaded()} fallback={<LoadingBar label="Reading task folders" />}>
               <div class="flex flex-wrap items-center gap-3">
                 <Text as="p" tone="muted" class="min-w-0 flex-1">
                   A task folder makes one worktree per repository, all on one branch, side by side
@@ -459,10 +462,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
             </Show>
           }
         >
-          <Show
-            when={repos()}
-            fallback={<LoadingIndicator label="Reading the project's repositories" />}
-          >
+          <Show when={repos()} fallback={<LoadingBar label="Reading the project's repositories" />}>
             <div class="flex flex-col gap-4" data-dev-task-folder-form="">
               <FormField label="Task name" controlId="dev-task-folder-name">
                 <Input

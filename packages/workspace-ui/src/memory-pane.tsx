@@ -3,7 +3,7 @@
 // the per-workspace launch-injection switch. Every mutation goes through the
 // desktop store's trusted command family; without a desktop shell the pane
 // renders its typed unavailable state instead of fixture data.
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { WorkspaceMemoryEntry } from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -177,7 +177,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
       <div class="flex min-w-0 flex-col gap-4">
         <Show
           when={state().kind === 'ready' ? (state() as { view: MemoryView }).view : undefined}
-          fallback={<LoadingIndicator label="Loading memory" />}
+          fallback={<LoadingBar label="Loading memory" />}
         >
           {(view) => (
             <>

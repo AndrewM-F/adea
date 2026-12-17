@@ -111,7 +111,12 @@ function Conversation(props: ConversationProps) {
           <EmptyState title="Conversation not found" detail="It may have been archived." />
         </Match>
         <Match when={access.loading || channels.isPending}>
-          <div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading conversation">
+          <div
+            class="flex flex-col gap-2"
+            role="status"
+            aria-busy="true"
+            aria-label="Loading conversation"
+          >
             <Skeleton class="h-16 w-3/4" />
             <Skeleton class="h-16 w-2/3 self-end" />
             <Skeleton class="h-16 w-3/4" />

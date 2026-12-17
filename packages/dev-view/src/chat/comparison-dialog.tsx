@@ -14,6 +14,7 @@ import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import {
   Table,
@@ -290,7 +291,7 @@ function NewComparison(
         fallback={
           <Show
             when={loadError()}
-            fallback={<Spinner label="Reading the agents on this machine" />}
+            fallback={<LoadingSkeleton label="Reading the agents on this machine" />}
           >
             {(message) => (
               <Empty>
@@ -608,7 +609,7 @@ function ComparisonView(props: {
               </Button>
             </div>
           </div>
-          <Show when={evidence()} fallback={<Spinner label="Reading the candidates" />}>
+          <Show when={evidence()} fallback={<LoadingSkeleton label="Reading the candidates" />}>
             {(items) => (
               <Table data-comparison-table="">
                 <TableHeader>

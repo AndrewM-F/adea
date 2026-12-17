@@ -29,6 +29,7 @@ import {
 } from './cookie-import-model'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Text } from '@adea-ai/ui/components/ui/typography'
@@ -348,8 +349,8 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
           )}
         </Show>
         <Show when={!chosen()}>
-          <Show when={sources.loading}>
-            <Spinner size="inline" label="Reading browser profiles" />
+          <Show when={sources.loading && !sources.latest}>
+            <LoadingSkeleton label="Reading browser profiles" count={2} />
           </Show>
           <For each={sources()?.items ?? []}>
             {(source) => {

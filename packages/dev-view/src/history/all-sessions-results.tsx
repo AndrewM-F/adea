@@ -33,7 +33,7 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
 export type AllSessionsFeed = Readonly<{
@@ -235,9 +235,7 @@ export function AllSessionsResults(props: {
               />
             }
           >
-            <div class="flex flex-col gap-2 p-3" role="status" aria-label="Searching all sessions">
-              <For each={[0, 1, 2]}>{() => <Skeleton class="h-24 w-full" />}</For>
-            </div>
+            <LoadingSkeleton label="Searching all sessions" shape="cards" class="m-3" />
           </Show>
         }
       >

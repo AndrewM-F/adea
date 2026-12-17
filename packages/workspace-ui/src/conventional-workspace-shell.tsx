@@ -40,7 +40,8 @@ import {
   newConversationTitle,
 } from './new-conversation-model'
 import { createPendingOpenings, openingRetryDraft } from './pending-openings'
-import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
+import { WorkspaceError } from './workspace-states'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { useViewActive, ViewActiveProvider } from './view-active'
 import { createWorkspaceReadRecovery } from './workspace-read-recovery'
 import { searchResultOpensAgentView } from './search-result-view'
@@ -67,7 +68,7 @@ const LazyAgentRoster = lazy(() =>
 )
 function AgentRoster(props: ComponentProps<typeof LazyAgentRoster>) {
   return (
-    <Loading fallback={null}>
+    <Loading fallback={<LoadingBar label="Loading agents" />}>
       <LazyAgentRoster {...props} />
     </Loading>
   )
@@ -710,7 +711,7 @@ export function ConventionalWorkspaceShell(props: {
                     when={chatSurface() === 'agents' || stranded()}
                     fallback={
                       <Show when={chatSurface() === 'synced'} fallback={taskBoard()}>
-                        <Loading fallback={<WorkspaceSkeleton label="Opening Synced" />}>
+                        <Loading fallback={<LoadingBar label="Opening Synced" />}>
                           <SyncedSurface
                             library={desktopSynced() ?? syncedLibrary(controller.workspaceId!)}
                             machines={machineSelection(controller.workspaceId!)?.machines ?? []}
@@ -841,7 +842,7 @@ export function ConventionalWorkspaceShell(props: {
                 <Show
                   when={!newConversation()}
                   fallback={
-                    <Loading fallback={<WorkspaceSkeleton label="Opening a new conversation" />}>
+                    <Loading fallback={<LoadingBar label="Opening a new conversation" />}>
                       <NewConversationSurface
                         agents={controller.agents}
                         artifacts={controller.artifacts}
@@ -960,7 +961,7 @@ export function ConventionalWorkspaceShell(props: {
             fallback={
               <Show
                 when={!recoveringWorkspaceRead()}
-                fallback={<WorkspaceSkeleton label="Reconnecting" />}
+                fallback={<LoadingBar label="Reconnecting" />}
               >
                 {(() => {
                   const queryError = failedWorkspaceRead()!
@@ -1064,8 +1065,8 @@ export function ConventionalWorkspaceShell(props: {
     <Show
       when={!controller.bootstrap.isPending && controller.persistenceReady}
       fallback={
-        <main class="conventional-workspace conventional-workspace--loading">
-          <WorkspaceSkeleton />
+        <main class="conventional-workspace conventional-workspace--loading" aria-busy="true">
+          <LoadingBar label="Loading workspace" />
         </main>
       }
     >

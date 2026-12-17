@@ -1,6 +1,7 @@
 import type { MacPermissionsPageService } from '@adea-ai/dev-view/permissions'
 import { ApplicationSettings } from '@adea-ai/app-framework/app-settings'
 import { Show, createSignal, lazy, Loading, type Accessor } from 'solid-js'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 
 import { DeviceSyncSettings } from './device-sync-settings'
 import { KeyboardShortcutsSettings } from './keyboard-shortcuts-settings'
@@ -47,7 +48,7 @@ export function StartSurfaceSettings(props: StartSurfaceSettingsProps) {
           )
         }
       >
-        <Loading fallback={null}>
+        <Loading fallback={<LoadingBar label="Loading permissions" />}>
           <PermissionsPane service={props.permissionsService} />
         </Loading>
       </Show>

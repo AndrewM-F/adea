@@ -12,10 +12,12 @@ import {
 } from '@adea-ai/ui/components/ui/empty'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 
+/** A text region still loading (messages, replies, a turn's progress): six lines of skeleton. */
 export function WorkspaceSkeleton(props: { label?: string }) {
   return (
     <div
       class="conventional-skeleton"
+      role="status"
       aria-busy="true"
       aria-label={props.label ?? 'Loading workspace'}
     >

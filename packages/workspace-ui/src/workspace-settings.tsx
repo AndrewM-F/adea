@@ -40,7 +40,8 @@ import {
 } from './settings-section'
 import { LOCAL_FOLDER_HOST_ID } from '@adea-ai/types/machine-host'
 import type { LocalExecutionPreferences } from '@adea-ai/dev-view/machine-execution'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { ChatTimesSetting } from './chat-times-setting'
 import { OutputDetailSetting } from './output-detail-setting'
 import { FilesEditorSettings } from './files-editor-settings'
@@ -579,7 +580,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Section>
       </Show>
       <Show when={props.section === 'source-control'}>
-        <Loading fallback={null}>
+        <Loading fallback={<LoadingBar label="Loading source control" />}>
           <SourceControlPanel
             runtime={props.services?.devRuntime}
             executionMode={preferences().executionMode}
@@ -686,12 +687,12 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       </Show>
       <Show when={props.section === 'device-sync'}>
         <DeviceSyncSettings service={props.services?.deviceSync} />
-        <Loading fallback={null}>
+        <Loading fallback={<LoadingSkeleton label="Loading folder sync" count={2} />}>
           <FolderSyncPanel runtime={props.services?.devRuntime} />
         </Loading>
       </Show>
       <Show when={props.section === 'archived-sessions'}>
-        <Loading fallback={null}>
+        <Loading fallback={<LoadingBar label="Loading archived sessions" />}>
           <ArchivedSessionsSettings
             runtime={props.services?.devRuntime}
             projectNames={props.projectNames}
@@ -722,7 +723,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       </Show>
       <Show when={isMachineScopedSection(props.section) && props.section} keyed>
         {(section) => (
-          <Loading fallback={<LoadingIndicator label="Loading machines" />}>
+          <Loading fallback={<LoadingBar label="Loading machines" />}>
             <MachineSettings
               section={section}
               runtime={props.services?.devRuntime}

@@ -66,7 +66,8 @@ import {
   type SyncedFailure,
   type SyncedPresence,
 } from './synced-model'
-import { WorkspaceEmpty, WorkspaceSkeleton } from './workspace-states'
+import { WorkspaceEmpty } from './workspace-states'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
 /** How often an open Synced section reads the log again. */
 export const SYNCED_REFRESH_MS = 30_000
@@ -195,7 +196,8 @@ function Preview(props: {
         <div class="grid gap-3">
           {(() => {
             const current = opened()
-            if (current.state === 'opening') return <WorkspaceSkeleton label="Opening this item" />
+            if (current.state === 'opening')
+              return <LoadingSkeleton label="Opening this item" shape="lines" count={4} />
             if (current.state === 'failed')
               return (
                 <Empty>
@@ -702,10 +704,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
           when={snapshot()}
           fallback={
             <Show when={load().state === 'loading'}>
-              <div role="status" aria-live="polite">
-                <WorkspaceSkeleton label="Opening synced items" />
-                <span class="sr-only">Opening synced items</span>
-              </div>
+              <LoadingSkeleton label="Opening synced items" count={4} />
             </Show>
           }
         >

@@ -13,6 +13,7 @@
  * `WorkspaceSidebar`, so the stored width, the resize handle, the top bar's
  * toggle and the drawer are the same as in every other view.
  */
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   SidebarNavItem,
@@ -442,7 +443,15 @@ export function SourceControlSidebar(props: {
               <Show
                 when={props.state.tree().owners.length > 0}
                 fallback={
-                  <Show when={props.state.catalogLoaded()}>
+                  <Show
+                    when={props.state.catalogLoaded()}
+                    fallback={
+                      // No "no projects" line while the catalog is still being read.
+                      <Show when={!props.state.catalogError()}>
+                        <LoadingSkeleton label="Loading accounts and projects" count={3} />
+                      </Show>
+                    }
+                  >
                     <Show
                       when={
                         props.state.tree().unregistered > 0 ||

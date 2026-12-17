@@ -12,7 +12,8 @@ import { WorkspaceArchiveSettings } from './workspace-archive-settings'
 import { WorkspaceArchivedProjectsSettings } from './workspace-archived-projects-settings'
 import { WorkspaceArchivedSettings } from './workspace-archived-settings'
 import { WorkspaceExportSettings, WorkspaceRestoreSettings } from './workspace-portable-settings'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { type JSX } from '@solidjs/web'
 import type { RuntimeNodeRows } from './runtime-nodes-pane'
 import { WorkspaceMachineLink } from './workspace-machine-link'
@@ -161,12 +162,12 @@ export function WorkspaceSettingsSectionBody(props: {
         </SettingsSection>
       </Show>
       <Show when={props.section === 'memory'}>
-        <Loading fallback={null}>
+        <Loading fallback={<LoadingBar label="Loading memory" />}>
           <MemoryPane service={props.services?.memory} workspaceId={props.workspace.id} />
         </Loading>
       </Show>
       <Show when={props.open && props.section === 'machines'}>
-        <Loading fallback={<LoadingIndicator label="Loading machines" />}>
+        <Loading fallback={<LoadingBar label="Loading machines" />}>
           <WorkspaceMachinesPane
             runtime={props.services?.devRuntime}
             workspaceId={props.workspace.id}
@@ -175,10 +176,10 @@ export function WorkspaceSettingsSectionBody(props: {
         </Loading>
       </Show>
       <Show when={props.open && props.section === 'overrides'}>
-        <Loading fallback={<LoadingIndicator label="Loading provider keys" />}>
+        <Loading fallback={<LoadingBar label="Loading provider keys" />}>
           <ProvidersPane client={deviceClient()} workspaceId={props.workspace.id} overrides />
         </Loading>
-        <Loading fallback={<LoadingIndicator label="Loading connections" />}>
+        <Loading fallback={<LoadingSkeleton label="Loading connections" />}>
           <ConnectionsPane part="git" service={props.services?.connections} />
         </Loading>
         <Show when={props.onOpenMachineSection}>
@@ -238,7 +239,7 @@ export function MachineProvidersBody(props: {
   const client = () => props.client ?? props.services?.client
   return (
     <>
-      <Loading fallback={<LoadingIndicator label="Loading providers" />}>
+      <Loading fallback={<LoadingBar label="Loading providers" />}>
         <ProvidersPane
           client={client()}
           workspaceId={props.workspace.id}
@@ -249,7 +250,7 @@ export function MachineProvidersBody(props: {
       </Loading>
       <Show when={props.services?.providerProfiles}>
         {(service) => (
-          <Loading fallback={<LoadingIndicator label="Loading accounts" />}>
+          <Loading fallback={<LoadingSkeleton label="Loading accounts" count={2} />}>
             <ProviderAccountsPane service={service()} />
           </Loading>
         )}
@@ -277,7 +278,7 @@ export function MachineOctyBody(props: {
     <>
       <Show when={client()} keyed>
         {(current) => (
-          <Loading fallback={<LoadingIndicator label="Loading Octy" />}>
+          <Loading fallback={<LoadingBar label="Loading Octy" />}>
             <WorkspaceMachineLink
               client={current}
               workspaceId={props.workspace.id}
@@ -296,7 +297,7 @@ export function MachineOctyBody(props: {
                 : {})}
               {...(props.onAddMachine ? { onAddMachine: props.onAddMachine } : {})}
               machines={() => (
-                <Loading fallback={<LoadingIndicator label="Loading Octy’s machines" />}>
+                <Loading fallback={<LoadingSkeleton label="Loading Octy’s machines" count={2} />}>
                   <OctyMachinesSettings
                     runtime={props.services?.devRuntime}
                     workspaceId={props.workspace.id}
@@ -309,7 +310,7 @@ export function MachineOctyBody(props: {
       </Show>
       <Show when={props.services?.userWorkflows}>
         {(service) => (
-          <Loading fallback={<LoadingIndicator label="Loading workflows" />}>
+          <Loading fallback={<LoadingSkeleton label="Loading workflows" />}>
             <UserWorkflowsPane service={service()} workspaceId={props.workspace.id} />
           </Loading>
         )}
@@ -321,7 +322,7 @@ export function MachineOctyBody(props: {
 /** Settings › Machines › Harnesses on This computer: the harnesses installed here, in order. */
 export function MachineHarnessesBody(props: { services?: WorkspacePlatformServices }) {
   return (
-    <Loading fallback={<LoadingIndicator label="Loading harnesses" />}>
+    <Loading fallback={<LoadingBar label="Loading harnesses" />}>
       <ConnectionsPane part="harnesses" service={props.services?.connections} />
     </Loading>
   )
@@ -355,12 +356,12 @@ export function MachineConnectionsBody(props: {
         }
       >
         {(serviceClis) => (
-          <Loading fallback={<LoadingIndicator label="Loading connections" />}>
+          <Loading fallback={<LoadingSkeleton label="Loading connections" />}>
             <ServiceClisSection service={serviceClis()} />
           </Loading>
         )}
       </Show>
-      <Loading fallback={<LoadingIndicator label="Loading design tools" />}>
+      <Loading fallback={<LoadingSkeleton label="Loading design tools" count={2} />}>
         <DesignToolsSettings runtime={props.services?.devRuntime} />
       </Loading>
     </>
@@ -398,7 +399,7 @@ export function PairedMachinesBody(props: {
   const client = () =>
     props.accountInventory === false ? undefined : (props.client ?? props.services?.client)
   return (
-    <Loading fallback={<LoadingIndicator label="Loading machines" />}>
+    <Loading fallback={<LoadingBar label="Loading machines" />}>
       {/* The account's machines reach the directory (and their pages) over the connected machine. */}
       <Show when={client()} keyed>
         {(current) => (

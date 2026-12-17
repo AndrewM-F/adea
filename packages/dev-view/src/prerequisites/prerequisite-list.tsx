@@ -12,7 +12,7 @@ import {
   ItemTitle,
 } from '@adea-ai/ui/components/ui/item'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import type { PrerequisiteId, PrerequisiteMode } from '@adea-ai/types/dev-runtime'
 import { For, Show, untrack } from 'solid-js'
@@ -158,7 +158,7 @@ export function MachinePrerequisiteList(
   return (
     <div class="flex min-w-0 flex-col gap-2" data-machine-prerequisites={props.machineId}>
       <Show when={state().loading && !state().report}>
-        <Spinner size="inline" label="Checking" />
+        <LoadingSkeleton label="Checking" count={3} />
       </Show>
       <Show when={state().report}>
         <PrerequisiteList

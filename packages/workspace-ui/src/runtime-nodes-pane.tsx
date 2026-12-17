@@ -42,7 +42,7 @@ import type {
   RelayPendingEnrollment,
   RelayThisDevice,
 } from './platform'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
@@ -588,9 +588,9 @@ function RuntimeNodesContent(props: {
   const inventoryNotices = () => (
     <>
       <Show when={nodes.isFetching}>
-        <EmptyDescription>
-          <LoadingIndicator label="Loading" />
-        </EmptyDescription>
+        <div class="p-4">
+          <LoadingSkeleton label="Loading" count={2} />
+        </div>
       </Show>
       <Show when={nodes.isError}>
         <EmptyDescription role="status">{runtimeInventoryLoadNotice(nodes.error)}</EmptyDescription>
@@ -1003,7 +1003,7 @@ function RuntimeConnectionsContent(props: {
           </div>
         </Show>
         <Show when={connections.isFetching}>
-          <LoadingIndicator label="Loading runtimes" />
+          <LoadingSkeleton label="Loading runtimes" />
         </Show>
         <Show when={connections.isError}>
           <EmptyDescription role="status">

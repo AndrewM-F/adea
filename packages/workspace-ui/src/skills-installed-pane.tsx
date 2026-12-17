@@ -2,7 +2,7 @@
 // who owns it, what state its bytes are in and which harnesses read it. Only ADEA's skills offer
 // Update and Remove; an external skill is left as it is unless the person adopts it, which records
 // it as ADEA's after a plan they confirm.
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   CatalogDetail,
@@ -328,7 +328,7 @@ export default function SkillsInstalledPane(props: {
                     </Empty>
                   }
                 >
-                  <LoadingIndicator label="Loading skills" />
+                  <LoadingSkeleton label="Loading skills" count={4} />
                 </Show>
               }
             >

@@ -31,7 +31,7 @@ import {
   type HarnessAccountRow,
 } from './connections-model'
 import type { WorkspaceConnectionsService, WorkspaceConnectionsSnapshot } from './platform'
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 type PaneState =
@@ -209,9 +209,9 @@ export function ConnectionsPane(props: {
           <Show
             when={state().kind !== 'loading'}
             fallback={
-              <EmptyDescription>
-                <LoadingIndicator label="Loading" />
-              </EmptyDescription>
+              <div class="p-4">
+                <LoadingSkeleton label="Loading" />
+              </div>
             }
           >
             <SettingsRow label="Status">

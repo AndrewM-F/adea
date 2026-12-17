@@ -13,6 +13,7 @@
  * Hidden entirely until the host says it serves workflows, so it stays out of sight on a host
  * from before the capability shipped.
  */
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Snippet } from '@adea-ai/ui/components/composites/snippet'
@@ -21,7 +22,6 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
@@ -300,9 +300,8 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
             <Show
               when={workflows()}
               fallback={
-                <div class="flex items-center gap-3 p-4">
-                  <Skeleton class="size-8" />
-                  <Skeleton class="h-3.5 w-48" />
+                <div class="p-4">
+                  <LoadingSkeleton label="Loading workflows" count={2} />
                 </div>
               }
             >
@@ -561,7 +560,16 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                               </form>
                             </Show>
                             <Show when={historyFor() === workflow.workflowId}>
-                              <Show when={runs()} fallback={<Skeleton class="h-3.5 w-40" />}>
+                              <Show
+                                when={runs()}
+                                fallback={
+                                  <LoadingSkeleton
+                                    label={`Loading ${workflow.spec.name} runs`}
+                                    shape="lines"
+                                    count={2}
+                                  />
+                                }
+                              >
                                 {(history) => (
                                   <Show
                                     when={history().length > 0}

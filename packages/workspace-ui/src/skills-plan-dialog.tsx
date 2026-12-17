@@ -1,7 +1,7 @@
 // The exact plan for an install, update, removal or adoption, and its receipt. Nothing is written until
 // Apply: the dialog lists every path, the lock file, conflicts with their choices, harnesses that
 // will see the change, and what to restart. Focus stays in the dialog and returns to the opener.
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -271,7 +271,7 @@ export default function SkillsPlanDialog(props: {
         >
           <Show
             when={plan.latest && !plan.loading}
-            fallback={<LoadingIndicator label="Checking skills" />}
+            fallback={<LoadingBar label="Checking skills" />}
           >
             <SkillPlanBody plan={plan.latest!} choice={choice()} onChoose={setChoice} />
           </Show>

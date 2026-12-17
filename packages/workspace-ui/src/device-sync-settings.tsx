@@ -2,7 +2,7 @@
 // controls this device's encrypted synced folder through the shell's
 // `deviceSync` service; on the web, which has no local folder, it says where
 // sync runs. The copy stays plain: no key, cipher or keyring vocabulary.
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -201,10 +201,7 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
     <Show
       when={status()}
       fallback={
-        <Show
-          when={loadFailed()}
-          fallback={<LoadingIndicator label="Checking sync on this computer" />}
-        >
+        <Show when={loadFailed()} fallback={<LoadingBar label="Checking sync on this computer" />}>
           <EmptyState
             title="Sync status isn't available right now."
             detail="It's read again on its own."

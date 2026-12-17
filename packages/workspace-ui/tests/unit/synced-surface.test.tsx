@@ -40,6 +40,9 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
 }
 
 const text = () => document.body.textContent ?? ''
+/** The list's loading skeleton, found by its status name. */
+const openingItems = () =>
+  document.querySelector('[role="status"][aria-label="Opening synced items"]')
 /** The log's conditions over a shown list are toasts, never a bar above the list. */
 const toasted = (title: string, tone?: string) =>
   recordedToasts.find((entry) => entry.title === title && (!tone || entry.tone === tone))
@@ -434,7 +437,7 @@ describe('Synced section', () => {
   test('the first read shows a loading state and no stale items', async () => {
     const gate = deferred<SyncedSnapshot>()
     mount(fakeLibrary(() => gate.promise).library)
-    expect(text()).toContain('Opening synced items')
+    expect(openingItems()).not.toBeNull()
     expect(text()).not.toContain('plan.md')
     gate.resolve(snapshot())
     await waitFor(() => text().includes('plan.md'), 'the items')
@@ -489,7 +492,7 @@ describe('Synced section', () => {
       }).library
     )
     await waitFor(() => text().includes('Sign in again'), 'the sign-in note')
-    expect(text()).not.toContain('Opening synced items')
+    expect(openingItems()).toBeNull()
   })
 
   test('an old list says it is out of date instead of up to date, and its items still open', async () => {

@@ -4,7 +4,7 @@
  * The detail beside the list shows the exact argv, folder and environment names, the approval
  * state, and the newest run's output with Stop and Run again. Loaded on first use.
  */
-import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
+import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type {
   ProjectAction,
@@ -210,8 +210,11 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
     >
       {/* The settings-size shell pads only its header band; the body takes the shared
           settings-panel padding and scrolls inside the dialog. */}
-      <div class="conventional-settings-panel flex flex-col gap-4" data-dev-project-actions="">
-        <Show when={loaded()} fallback={<LoadingIndicator label="Reading the project's actions" />}>
+      <div
+        class="conventional-settings-panel relative flex flex-col gap-4"
+        data-dev-project-actions=""
+      >
+        <Show when={loaded()} fallback={<LoadingBar label="Reading the project's actions" />}>
           <Show when={set()}>
             {(current) => (
               <>
