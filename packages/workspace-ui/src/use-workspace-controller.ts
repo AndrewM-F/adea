@@ -300,10 +300,26 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       return updateProject.isPending
     },
     channelActions: {
-      archive: (channel: ChannelSummary) =>
-        archiveChannel
-          .mutateAsync({ channelId: channel.id, expectedVersion: channel.version })
-          .then(() => undefined),
+      // A conversation whose row holds an older version (a lead turn moved it on, as a blocked
+      // Octy setup does) is read again and deleted at its current version, instead of failing on
+      // every try until the list happens to refresh.
+      archive: async (channel: ChannelSummary) => {
+        try {
+          await archiveChannel.mutateAsync({
+            channelId: channel.id,
+            expectedVersion: channel.version,
+          })
+        } catch (error) {
+          const id = workspaceId()
+          if (!id || !isVersionConflict(error)) throw error
+          const current = await client().getChannel(id, channel.id)
+          if (current.channel.lifecycleState === 'archived') return
+          await archiveChannel.mutateAsync({
+            channelId: channel.id,
+            expectedVersion: current.channel.version,
+          })
+        }
+      },
       rename: (channel: ChannelSummary, title: string) =>
         updateChannel
           .mutateAsync({
@@ -483,4 +499,11 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     },
     workspaceQueries: [projects, channels, agents, tasks, artifacts, readState],
   }
+}
+
+/** A write refused because the record changed since it was read (409 or 412). */
+function isVersionConflict(error: unknown): boolean {
+  const status =
+    typeof error === 'object' && error !== null ? (error as { status?: unknown }).status : undefined
+  return status === 409 || status === 412
 }

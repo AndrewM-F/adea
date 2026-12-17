@@ -1337,6 +1337,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     setThreadsOpen(next)
     writeThreadsOpen(next)
   }
+  // A message's Thread opens in the Threads sidebar (its slot, `message-thread-host`), so opening
+  // one opens Threads when it is closed instead of adding a second column beside the chat.
+  const messageThreadRoot = useWorkspaceState((state) => state.threadRootMessageId)
+  createEffect(messageThreadRoot, (rootId) => {
+    if (!rootId || threadsOpen()) return
+    // Over the conversation (narrow windows) the thread keeps its own column instead.
+    if (view() === 'dev' || !contextualUtilitiesAvailable() || overlayViewport()) return
+    setThreadsOpen(true)
+  })
   const rightSidebarOpen = () =>
     view() === 'dev' ? utilityOwner.rightUtilityOpen() : threadsOpen()
   const toggleRightSidebar = () =>

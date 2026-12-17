@@ -23,8 +23,10 @@ afterAll(async () => {
 })
 
 const noop = async () => undefined
+const connectCalls: unknown[] = []
 const service = {
-  connect: async () => {
+  connect: async (input: unknown) => {
+    connectCalls.push(input)
     throw new Error('unused')
   },
   saveWebhook: async () => {
@@ -162,14 +164,16 @@ describe('the providers an agent can be linked from', () => {
     expect(cards(root)).toHaveLength(1)
   })
 
-  test('Connect on a card opens the sheet on that provider', async () => {
+  test('Connect on a card links that provider at once: no provider picker', async () => {
     const root = mount(true, [octy])
     await until(() => cards(root).length === 3)
     const connect = root.querySelector<HTMLButtonElement>('button[aria-label="Connect OpenAI dot"]')
+    connectCalls.length = 0
     connect?.click()
-    await until(() =>
-      [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Connect dot')
-    )
+    await until(() => connectCalls.length === 1, 'the link to be made')
+    expect(connectCalls).toEqual([{ provider: 'openai_dot', label: 'OpenAI dot' }])
+    expect(document.querySelector('[role="radio"]')).toBeNull()
+    expect(document.querySelector('input[name="label"]')).toBeNull()
   })
 })
 
@@ -213,6 +217,7 @@ describe('connecting an OpenAI dot', () => {
           <ExternalAgentConnectDialog
             open
             service={dotService}
+            provider="openai_dot"
             onClose={() => undefined}
             onConnected={() => undefined}
             onOpenChat={() => undefined}
@@ -221,25 +226,8 @@ describe('connecting an OpenAI dot', () => {
         root
       )
     )
-    await until(() => document.body.textContent?.includes('OpenAI dot') ?? false)
-    const dot = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find((radio) =>
-      document
-        .getElementById(radio.getAttribute('aria-describedby') ?? '')
-        ?.textContent?.includes('A dot in ChatGPT')
-    )!
-    dot.click()
-    await until(() =>
-      [...document.querySelectorAll('button')].some((b) => b.textContent?.includes('Connect dot'))
-    )
-    const name = document.querySelector<HTMLInputElement>('input[name="label"]')!
-    name.value = 'My dot'
-    name.dispatchEvent(new Event('input', { bubbles: true }))
-    const submit = [...document.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Connect dot')
-    )!
-    submit.click()
     await until(() => document.body.textContent?.includes('Plugin URL') ?? false)
-    expect(asked).toEqual([{ provider: 'openai_dot', label: 'My dot' }])
+    expect(asked).toEqual([{ provider: 'openai_dot', label: 'OpenAI dot' }])
     const values = [...document.querySelectorAll<HTMLInputElement>('input[readonly]')].map(
       (input) => input.value
     )

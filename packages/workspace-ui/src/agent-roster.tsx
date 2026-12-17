@@ -407,7 +407,6 @@ function AgentRosterCard(props: {
 
 export function AgentRoster(props: Props) {
   const [creating, setCreating] = createSignal(false)
-  const [connecting, setConnecting] = createSignal(false)
   const [connectProvider, setConnectProvider] = createSignal<ExternalProvider | undefined>()
   // Keep the opening revision through refetches; a concurrent edit must conflict.
   const [editingAgent, setEditingAgent] = createSignal<AgentSummary | null>(null)
@@ -434,10 +433,7 @@ export function AgentRoster(props: Props) {
         : []
     )
   })
-  const openConnect = (provider?: ExternalProvider) => {
-    setConnectProvider(provider)
-    setConnecting(true)
-  }
+  const openConnect = (provider: ExternalProvider) => setConnectProvider(provider)
   const agentRows = keyedRows(
     () => orderedAgents(),
     (agent) => agent.id,
@@ -471,15 +467,15 @@ export function AgentRoster(props: Props) {
           New Agent
         </Button>
       </header>
-      <Show when={connecting() ? props.externalAgents : undefined}>
+      <Show when={connectProvider() && props.externalAgents}>
         {(service) => (
           <Loading fallback={null}>
             <ExternalAgentConnectDialog
               open
               service={service()}
-              initialProvider={connectProvider()}
+              provider={connectProvider()!}
               onClose={() => {
-                setConnecting(false)
+                setConnectProvider(undefined)
                 props.onExternalAgentsChanged?.()
               }}
               onConnected={() => props.onExternalAgentsChanged?.()}

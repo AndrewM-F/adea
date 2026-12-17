@@ -22,6 +22,7 @@ import {
   onCleanup,
   onSettled,
   Show,
+  untrack,
   type Accessor,
 } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
@@ -147,7 +148,8 @@ const launchSeed = Math.floor(Math.random() * 1_000_000)
 type WidgetDrag = {
   draggable: boolean
   dragging: boolean
-  drop?: 'before' | 'after'
+  /** The card is taken out of its column while its drop place (the same size) stands in for it. */
+  lifted: boolean
   onDragStart: (event: DragEvent, card: HTMLElement | undefined) => void
   onDragEnd: () => void
   onDragOver: (event: DragEvent) => void
@@ -178,6 +180,9 @@ function createDragPreview(card: HTMLElement): HTMLElement {
   document.body.append(preview)
   return preview
 }
+
+/** The drop place's key among a column's widget ids while a card moves. */
+const HOME_DROP_PLACE = '\u0000home-drop-place'
 
 const dropSide = (event: DragEvent) => {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
@@ -222,11 +227,10 @@ function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; dra
       aria-label={props.entry.title}
       data-home-widget={props.entry.id}
       data-drag-source={props.drag.dragging ? '' : undefined}
-      data-drop-placement={props.drag.drop}
       aria-busy={current().pending ? 'true' : undefined}
       class={cn(
-        'group/widget relative flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-2xl border border-foreground/10 bg-card/60 px-2.5 pt-2.5 pb-2 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150 transition-opacity motion-reduce:transition-none',
-        { 'opacity-40': props.drag.dragging }
+        'group/widget relative flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-2xl border border-foreground/10 bg-card/60 px-2.5 pt-2.5 pb-2 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150',
+        { hidden: props.drag.lifted }
       )}
       onDragOver={(event) => props.drag.onDragOver(event)}
       onDrop={(event) => props.drag.onDrop(event)}
@@ -286,20 +290,6 @@ function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; dra
       <div class={current().pending ? 'hidden' : 'contents'}>
         <AppWidgetFrameProvider frame={frame}>{props.entry.body()}</AppWidgetFrameProvider>
       </div>
-      {/* Where the moving card lands, drawn as the Dev view marks a pane's drop side: the half of
-        this card it goes before or after. */}
-      <Show when={props.drag.drop}>
-        {(side) => (
-          <div
-            aria-hidden="true"
-            data-home-drop-mark={side()}
-            class={cn(
-              'pointer-events-none absolute inset-x-0 h-1/2 rounded-2xl border-2 border-primary bg-primary/10',
-              side() === 'before' ? 'top-0' : 'bottom-0'
-            )}
-          />
-        )}
-      </Show>
     </section>
   )
 }
@@ -411,16 +401,15 @@ export function HomeView(props: HomeViewProps) {
   }
   const width = useWindowWidth()
   const backgroundKind = () => (background().kind === 'color' ? 'color' : 'image')
-  /** How many columns Home draws: the person's choice for this background, capped by the width. */
-  const count = createMemo(() => homeColumnCount(settings().columns, backgroundKind(), width()))
+  /** How many columns Home draws: the background's, capped by the window's width. */
+  const count = createMemo(() => homeColumnCount(backgroundKind(), width()))
   /**
    * Which layout Home draws: the three-column one in three columns, the two-column one in two (a
    * window too narrow for three wraps into the two-column arrangement), and in one column the
    * layout the background uses, stacked.
    */
   const threeColumns = () =>
-    count() === 3 ||
-    (count() === 1 && homeLayoutColumns(settings().columns, backgroundKind()) === 3)
+    count() === 3 || (count() === 1 && homeLayoutColumns(backgroundKind()) === 3)
   /** Home's layout of the widgets it offers now. */
   const placed = createMemo((): HomeColumns =>
     threeColumns()
@@ -429,18 +418,47 @@ export function HomeView(props: HomeViewProps) {
   )
   const wide = () => count() > 1
   const [dragging, setDragging] = createSignal<HomeWidgetId>()
-  const [dropAt, setDropAt] = createSignal<{ id: HomeWidgetId; side: 'before' | 'after' }>()
-  /** The column the moving card lands at the end of, while the pointer is over its free space. */
-  const [dropColumn, setDropColumn] = createSignal<number>()
   /**
-   * Shown widgets per drawn column, keeping each column's index. Empty columns drop out, except
-   * while a card moves: then every column shows, so an empty one is a place to drop it.
+   * Where the moving card would land: a column, before a card (or at its end). While it is set,
+   * the card leaves its column and its drop place, the card's own size, stands where it would go,
+   * so the other cards shift around it as they will after the drop.
    */
-  const columns = createMemo(() =>
-    homeDisplayColumns(placed(), count())
-      .map((ids, index) => ({ index, ids: ids.filter(shown) }))
-      .filter((column) => column.ids.length || (dragging() && wide()))
-  )
+  const [dropAt, setDropAt] = createSignal<{ column: number; before?: HomeWidgetId }>()
+  /** The moving card's height, which its drop place takes. */
+  const [dragHeight, setDragHeight] = createSignal(0)
+  /** The shown widgets of a drawn column, the moving card left out. */
+  const shownIn = (column: number) =>
+    (homeDisplayColumns(placed(), count())[column] ?? []).filter(
+      (candidate) => shown(candidate) && candidate !== dragging()
+    )
+  /**
+   * Shown widgets per drawn column, keeping each column's index, with the drop place
+   * (`HOME_DROP_PLACE`) where the moving card would land. Empty columns drop out, except while a
+   * card moves: then every column shows, so an empty one is a place to drop it.
+   */
+  const columns = createMemo(() => {
+    const moving = dragging()
+    const at = dropAt()
+    return homeDisplayColumns(placed(), count())
+      .map((ids, index) => {
+        const list: string[] = ids.filter(shown)
+        if (moving && at?.column === index) {
+          const before = at.before ? list.indexOf(at.before) : -1
+          list.splice(before < 0 ? list.length : before, 0, HOME_DROP_PLACE)
+        }
+        return { index, ids: list }
+      })
+      .filter((column) => column.ids.length || (moving && wide()))
+  })
+  const dropHere = (event: DragEvent) => {
+    const moving = dragging()
+    const at = dropAt()
+    if (!moving) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (at) setLayout(moveHomeWidget(placed(), moving, at.column, at.before, count() === 1))
+    endDrag()
+  }
   const [announcement, setAnnouncement] = createSignal('')
   const setLayout = (layout: HomeColumns) =>
     update(
@@ -461,7 +479,6 @@ export function HomeView(props: HomeViewProps) {
   const endDrag = () => {
     setDragging(undefined)
     setDropAt(undefined)
-    setDropColumn(undefined)
     flush()
     preview?.remove()
     preview = undefined
@@ -475,15 +492,24 @@ export function HomeView(props: HomeViewProps) {
     get dragging() {
       return dragging() === id
     },
-    get drop() {
-      const at = dropAt()
-      return at?.id === id ? at.side : undefined
+    get lifted() {
+      return dragging() === id && dropAt() !== undefined
     },
     // Drag events run outside any flush, as in the Dev view's split layout: each handler flushes
     // what it writes, so the next event of the gesture reads it and the marks paint at once.
     onDragStart: (event, card) => {
       setDragging(id)
+      setDragHeight(card?.offsetHeight ?? 0)
       flush()
+      // The drop place takes the card's spot once the browser has its drag image: lifting the
+      // card out of the layout during dragstart itself would cancel the drag.
+      setTimeout(() => {
+        if (dragging() !== id || dropAt()) return
+        const own = homeDisplayColumns(placed(), count())[column] ?? []
+        const after = own.slice(own.indexOf(id) + 1).find(shown)
+        setDropAt({ column, before: after })
+        flush()
+      })
       const transfer = event.dataTransfer
       if (!transfer) return
       transfer.setData('text/plain', titleOf(id))
@@ -507,22 +533,14 @@ export function HomeView(props: HomeViewProps) {
       event.preventDefault()
       event.stopPropagation()
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-      setDropColumn(undefined)
-      setDropAt({ id, side: dropSide(event) })
+      const ids = shownIn(column)
+      const before = dropSide(event) === 'before' ? id : ids[ids.indexOf(id) + 1]
+      const at = dropAt()
+      if (at?.column === column && at.before === before) return
+      setDropAt({ column, before })
       flush()
     },
-    onDrop: (event) => {
-      const moving = dragging()
-      if (!moving || moving === id) return
-      event.preventDefault()
-      event.stopPropagation()
-      const ids = (homeDisplayColumns(placed(), count())[column] ?? []).filter(
-        (candidate) => candidate !== moving
-      )
-      const before = dropSide(event) === 'before' ? id : ids[ids.indexOf(id) + 1]
-      setLayout(moveHomeWidget(placed(), moving, column, before, count() === 1))
-      endDrag()
-    },
+    onDrop: dropHere,
     onKeyDown: (event) => {
       const direction = (['up', 'down', 'left', 'right'] as const).find((candidate) =>
         matchShortcut(event, `focus.home-widget-move-${candidate}`)
@@ -549,7 +567,8 @@ export function HomeView(props: HomeViewProps) {
    */
   const measure = () => {
     const root = grid()
-    if (!root || !wide()) return
+    // While a card moves its drop place shifts the others; the rows settle once it lands.
+    if (!root || !wide() || dragging()) return
     const next: Partial<Record<HomeWidgetId, number>> = {}
     for (const column of root.querySelectorAll<HTMLElement>('[data-home-column]')) {
       const cardGap = parseFloat(getComputedStyle(column).rowGap) || 0
@@ -777,51 +796,54 @@ export function HomeView(props: HomeViewProps) {
                 {(column) => (
                   <div
                     data-home-column
-                    data-drop-target={dropColumn() === column.index ? '' : undefined}
-                    class={cn(
-                      'flex min-w-0 flex-col gap-3.5 rounded-2xl min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden',
-                      {
-                        // While a card moves, each column's free space is a drop area; the one
-                        // under the pointer lights up as the Dev view lights a pane's drop side.
-                        'outline-2 -outline-offset-2 outline-dashed outline-foreground/20':
-                          dragging() !== undefined && dropColumn() !== column.index,
-                        'bg-primary/10 outline-2 -outline-offset-2 outline-primary':
-                          dropColumn() === column.index,
-                      }
-                    )}
+                    class="flex min-w-0 flex-col gap-3.5 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden"
                     onDragOver={(event) => {
                       if (!dragging()) return
                       event.preventDefault()
                       if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-                      setDropAt(undefined)
-                      setDropColumn(column.index)
+                      // Over the column's free space, below its last card: the card goes last.
+                      const at = dropAt()
+                      if (at?.column === column.index && at.before === undefined) return
+                      setDropAt({ column: column.index })
                       flush()
                     }}
-                    onDragLeave={(event) => {
-                      const into = event.relatedTarget
-                      if (into instanceof Node && event.currentTarget.contains(into)) return
-                      if (dropColumn() === column.index) setDropColumn(undefined)
-                    }}
-                    onDrop={(event) => {
-                      const moving = dragging()
-                      if (!moving) return
-                      event.preventDefault()
-                      setLayout(
-                        moveHomeWidget(placed(), moving, column.index, undefined, count() === 1)
-                      )
-                      endDrag()
-                    }}
+                    onDrop={dropHere}
                   >
                     <For each={column.ids}>
                       {(id) => (
-                        <Show when={entry(id)} keyed>
-                          {(widget) => (
-                            <WidgetCard
-                              entry={widget}
-                              rows={() => visible(id)}
-                              drag={dragFor(id, column.index)}
+                        <Show
+                          when={id !== HOME_DROP_PLACE}
+                          fallback={
+                            // Where the moving card lands, at its own size: a card-shaped place
+                            // the pointer can stay over (it keeps the place) and drop on.
+                            <div
+                              aria-hidden="true"
+                              data-home-drop-place
+                              class="h-(--home-drop-height) shrink-0 rounded-2xl border-2 border-dashed border-primary bg-primary/10"
+                              ref={(element) =>
+                                element.style.setProperty(
+                                  '--home-drop-height',
+                                  `${untrack(dragHeight)}px`
+                                )
+                              }
+                              onDragOver={(event) => {
+                                event.preventDefault()
+                                event.stopPropagation()
+                                if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+                              }}
+                              onDrop={dropHere}
                             />
-                          )}
+                          }
+                        >
+                          <Show when={entry(id)} keyed>
+                            {(widget) => (
+                              <WidgetCard
+                                entry={widget}
+                                rows={() => visible(id)}
+                                drag={dragFor(id, column.index)}
+                              />
+                            )}
+                          </Show>
                         </Show>
                       )}
                     </For>

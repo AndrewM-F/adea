@@ -1,5 +1,6 @@
-// Connect an agent that already lives with a provider (#387): a Grok Bot or an OpenAI dot. The
-// provider's own setup is followed as it is. For Grok, Adea's connector (URL and a token shown
+// Connect an agent that already lives with a provider (#387): a Grok Bot or an OpenAI dot, from
+// that provider's card on the Agents page. There is no picker: the card names the provider, so
+// the link is made at once and the sheet opens on the provider's own setup, followed as it is. For Grok, Adea's connector (URL and a token shown
 // once) goes into Grok and the Bot's routine webhook comes back here. For a dot, Adea is added to
 // ChatGPT as a plugin that signs in with the connection key, and the dot subscribes to Adea's
 // messages. Either way the link reads connected only after the agent answered a check through
@@ -7,18 +8,17 @@
 import type { AgentSummary } from '@adea-ai/types'
 import type { ApiExternalAgentConnected, ApiExternalAgentLink } from '@adea-ai/api-client'
 import { Check, Copy } from '@lucide/solid'
-import { createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
+import { createSignal, Match, onCleanup, onSettled, Show, Switch, untrack } from 'solid-js'
 
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
-import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 
-import { EXTERNAL_PROVIDERS } from './external-agent-labels'
+import { EXTERNAL_PROVIDER_LABELS } from './external-agent-labels'
 
 /** What the Agents view hands the sheet: this machine's link routes. */
 export type ExternalAgentService = Readonly<{
@@ -81,21 +81,20 @@ function connectNotice(cause: unknown): string {
 export function ExternalAgentConnectDialog(props: {
   open: boolean
   service: ExternalAgentService
-  /** The provider picked when the sheet opens, as from that provider's card. */
-  initialProvider?: ApiExternalAgentLink['provider']
+  /** The provider whose card's Connect opened the sheet: it is linked as soon as the sheet opens. */
+  provider: ApiExternalAgentLink['provider']
   onClose: () => void
   /** The agent was made (pending): the roster should show it. */
   onConnected: (agent: AgentSummary) => void
   onOpenChat: (agentId: string) => void
 }) {
   type Step =
-    | Readonly<{ kind: 'pick' }>
+    | Readonly<{ kind: 'connecting' }>
     | Readonly<{ kind: 'setup'; connected: ApiExternalAgentConnected }>
     | Readonly<{ kind: 'checking'; agentId: string; link: ApiExternalAgentLink }>
-  const [step, setStep] = createSignal<Step>({ kind: 'pick' })
-  const [provider, setProvider] = createSignal<ApiExternalAgentLink['provider']>(
-    untrack(() => props.initialProvider) ?? 'grok_bot'
-  )
+  const [step, setStep] = createSignal<Step>({ kind: 'connecting' })
+  const provider = untrack(() => props.provider)
+  const name = EXTERNAL_PROVIDER_LABELS[provider]
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   createNoticeToast(error, { key: 'external-agent-connect-error' })
@@ -108,10 +107,30 @@ export function ExternalAgentConnectDialog(props: {
 
   const close = () => {
     stopPolling()
-    setStep({ kind: 'pick' })
     setError(null)
     props.onClose()
   }
+
+  // The card already chose the provider: make the link (named as the provider, renamed later in
+  // Customize) and go straight to its setup. A failure is a toast and the sheet closes.
+  onSettled(() => {
+    let live = true
+    void props.service
+      .connect({ provider, label: name })
+      .then((connected) => {
+        if (!live) return
+        props.onConnected(connected.agent)
+        setStep({ kind: 'setup', connected })
+      })
+      .catch((cause: unknown) => {
+        if (!live) return
+        notifyError(connectNotice(cause), { key: 'external-agent-connect-error' })
+        props.onClose()
+      })
+    return () => {
+      live = false
+    }
+  })
 
   const watch = (agentId: string) => {
     stopPolling()
@@ -130,71 +149,18 @@ export function ExternalAgentConnectDialog(props: {
     <ModalDialog
       open={props.open}
       onClose={close}
-      title="Connect an agent"
+      title={`Connect ${name}`}
       description="Chat with an agent you already have, where it lives."
       class="max-w-lg"
       size="fit"
     >
       <div class="flex flex-col gap-4">
         <Switch>
-          <Match when={step().kind === 'pick'}>
-            <form
-              class="flex flex-col gap-4"
-              onSubmit={async (event) => {
-                event.preventDefault()
-                const label = String(new FormData(event.currentTarget).get('label') ?? '').trim()
-                if (!label || busy()) return
-                setBusy(true)
-                setError(null)
-                try {
-                  const connected = await props.service.connect({ provider: provider(), label })
-                  props.onConnected(connected.agent)
-                  setStep({ kind: 'setup', connected })
-                } catch (cause) {
-                  setError(connectNotice(cause))
-                } finally {
-                  setBusy(false)
-                }
-              }}
-            >
-              <RadioGroup
-                aria-label="Provider"
-                value={provider()}
-                onChange={(value) => setProvider(value as ApiExternalAgentLink['provider'])}
-              >
-                <For each={EXTERNAL_PROVIDERS}>
-                  {(entry) => (
-                    <RadioGroupItem
-                      variant="card"
-                      value={entry.id}
-                      label={entry.name}
-                      description={entry.detail}
-                      disabled={!entry.provider}
-                    />
-                  )}
-                </For>
-              </RadioGroup>
-              <FormField label="Name in Adea">
-                <Input
-                  name="label"
-                  required
-                  maxlength={80}
-                  placeholder={provider() === 'openai_dot' ? 'My dot' : 'Grok Bot'}
-                  autofocus
-                />
-              </FormField>
-              <div class="flex justify-end gap-2">
-                <Button type="button" variant="ghost" onClick={close}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={busy()}>
-                  <Show when={busy()}>
-                    <Spinner size="inline" label={false} />
-                  </Show>
-                  {provider() === 'openai_dot' ? 'Connect dot' : 'Connect Grok Bot'}
-                </Button>
-              </div>
-            </form>
+          <Match when={step().kind === 'connecting'}>
+            <p class="flex items-center gap-2 text-sm" role="status">
+              <Spinner size="inline" label={false} />
+              Setting up {name}…
+            </p>
           </Match>
           <Match when={step().kind === 'setup' && step()} keyed>
             {(current) => {

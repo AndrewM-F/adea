@@ -64,13 +64,37 @@
 .workspace-threads {
   position: relative;
   display: flex;
-  flex: 0 0 var(--workspace-threads-width, 18rem);
+  flex: 0 0 var(--workspace-threads-width, 26rem);
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   border-inline-start: 1px solid var(--border);
   background: var(--sidebar);
   z-index: var(--z-docked);
+}
+
+/* A message's thread, opened from its row, takes the whole panel: the agent threads step aside
+   until it closes, and the thread fills the panel's width with no border or inset of its own. */
+.workspace-threads__message-thread {
+  display: none;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.workspace-threads__message-thread:has(> [data-slot='thread-panel']) {
+  display: flex;
+}
+.workspace-threads:has(> .workspace-threads__message-thread > [data-slot='thread-panel'])
+  > :not(.workspace-threads__message-thread, .workspace-threads__splitter) {
+  display: none;
+}
+.workspace-threads__message-thread > [data-slot='thread-panel'] {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  border-inline-start: 0;
+  background: transparent;
 }
 
 .workspace-threads__jobs,

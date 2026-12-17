@@ -40,6 +40,7 @@ import { useLeadChildren } from './lead-children'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { LeadTurnTranscript } from './lead-turn-transcript'
 import { useViewActive } from './view-active'
+import { registerMessageThreadHost } from './message-thread-host'
 import { visibleInterval } from './visible-interval'
 import { leadTurnCanCancel } from './lead-turn-state'
 import type { RelayAccessState } from './relay-access'
@@ -342,6 +343,18 @@ export function AgentThreads(props: {
       panel?.style.setProperty('--workspace-threads-width', `${shown}px`)
     }
   )
+  // The slot a message's thread opens in, while this panel sits beside the conversation. Over it
+  // (narrow windows) the conversation keeps the thread in its own column, as before.
+  const [messageThreadSlot, setMessageThreadSlot] = createSignal<HTMLDivElement | undefined>(
+    undefined,
+    {
+      ownedWrite: true,
+    }
+  )
+  createEffect(
+    () => (overlaid() ? undefined : messageThreadSlot()),
+    (slot) => (slot ? registerMessageThreadHost(slot) : undefined)
+  )
   const closeOnEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !overlaid()) return
     event.preventDefault()
@@ -371,6 +384,13 @@ export function AgentThreads(props: {
           onCommit={persistAgentThreadsWidth}
         />
       </div>
+      {/* A message's thread opens here, at the panel's full width, in place of the agent threads
+        below (conventional-workspace.css hides them while it is open). */}
+      <div
+        class="workspace-threads__message-thread"
+        data-message-thread-host=""
+        ref={setMessageThreadSlot}
+      />
       {/* The top bar's threads toggle collapses this panel; Escape closes it as an overlay. */}
       <header class="flex items-center gap-2 py-2 ps-3 pe-2">
         <h2 class="text-sm font-medium">Threads</h2>
