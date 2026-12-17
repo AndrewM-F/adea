@@ -4,8 +4,8 @@
  */
 
 export const AGENT_THREADS_WIDTH_STORAGE_KEY = 'adea:agent-threads-width'
-/** 18rem, the width the panel had before it could be resized. */
-export const AGENT_THREADS_DEFAULT_WIDTH = 288
+/** 26rem: room for a thread's messages and a job's transcript without wrapping every line. */
+export const AGENT_THREADS_DEFAULT_WIDTH = 416
 export const AGENT_THREADS_MIN_WIDTH = 240
 export const AGENT_THREADS_MAX_WIDTH = 720
 

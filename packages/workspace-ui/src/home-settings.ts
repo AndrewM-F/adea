@@ -11,8 +11,6 @@ export type HomeBackgroundMode = 'catalog' | 'color' | 'rotate' | 'upload'
 export type HomeRotation = 'hourly' | 'daily' | 'launch'
 export type HomeClock = '12h' | '24h' | 'off'
 export type HomeUsageView = 'bars' | 'gauges'
-/** How many widget columns a wide window shows: Auto is three on a color, two over an image. */
-export type HomeColumnsChoice = 'auto' | '2' | '3'
 /** A column of Home's stored layout. */
 export type HomeColumnIndex = 0 | 1 | 2
 /** How many columns Home draws: one on narrow windows, up to three on wide ones. */
@@ -119,16 +117,15 @@ export type HomeSettingsV1 = Readonly<{
   dim: number
   /** The person's show or hide choice per widget; a widget with none uses its default. */
   widgets: Readonly<Record<HomeWidgetId, boolean>>
-  /** The two-column layout, used over an image (and with Columns at 2). */
+  /** The two-column layout, used over an image and on windows too narrow for three. */
   layout: HomeLayout
-  /** The three-column layout, used on a color (and with Columns at 3). */
+  /** The three-column layout, used on a color on wide windows. */
   layout3: HomeLayout3
   /**
    * False while `layout3` is a two-column layout the person arranged before Home had three
    * columns, its third column empty: Home fills it once, the first time it draws three.
    */
   layout3Arranged: boolean
-  columns: HomeColumnsChoice
   usageView: HomeUsageView
   clock: HomeClock
   greeting: boolean
@@ -155,7 +152,6 @@ export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
   layout: defaultHomeLayout,
   layout3: defaultHomeLayout3,
   layout3Arranged: true,
-  columns: 'auto',
   usageView: 'gauges',
   clock: '24h',
   greeting: true,
@@ -167,7 +163,6 @@ const MODES: readonly HomeBackgroundMode[] = ['catalog', 'color', 'rotate', 'upl
 const ROTATIONS: readonly HomeRotation[] = ['hourly', 'daily', 'launch']
 const CLOCKS: readonly HomeClock[] = ['12h', '24h', 'off']
 const USAGE_VIEWS: readonly HomeUsageView[] = ['bars', 'gauges']
-const COLUMN_CHOICES: readonly HomeColumnsChoice[] = ['auto', '2', '3']
 
 function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return allowed.includes(value as T) ? (value as T) : fallback
@@ -211,7 +206,6 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
     layout,
     layout3,
     layout3Arranged: arranged && r.layout3Arranged !== false,
-    columns: pick(r.columns, COLUMN_CHOICES, d.columns),
     usageView: pick(r.usageView, USAGE_VIEWS, d.usageView),
     clock: pick(r.clock, CLOCKS, d.clock),
     greeting: flag(r.greeting, d.greeting),
@@ -357,16 +351,12 @@ export const HOME_TWO_COLUMNS_MIN = 900
 export const HOME_THREE_COLUMNS_MIN = 1280
 
 /**
- * How many columns Home's layout has for a background: what the person asked for, where Auto is
- * three on a plain color (two leave the page empty) and two over an image (the scene shows on the
- * right).
+ * How many columns Home's layout has for a background. There is no setting: Home is responsive,
+ * three columns on a plain color (two leave the page empty) and two over an image (the scene
+ * shows on the right). The person arranges the widgets within them.
  */
-export function homeLayoutColumns(
-  choice: HomeColumnsChoice,
-  background: HomeBackground['kind']
-): 2 | 3 {
-  if (choice === 'auto') return background === 'color' ? 3 : 2
-  return choice === '3' ? 3 : 2
+export function homeLayoutColumns(background: HomeBackground['kind']): 2 | 3 {
+  return background === 'color' ? 3 : 2
 }
 
 /**
@@ -374,12 +364,11 @@ export function homeLayoutColumns(
  * three from 1280 px, two from 900 px, else one.
  */
 export function homeColumnCount(
-  choice: HomeColumnsChoice,
   background: HomeBackground['kind'],
   width: number
 ): HomeColumnCount {
   if (width < HOME_TWO_COLUMNS_MIN) return 1
-  return width < HOME_THREE_COLUMNS_MIN ? 2 : homeLayoutColumns(choice, background)
+  return width < HOME_THREE_COLUMNS_MIN ? 2 : homeLayoutColumns(background)
 }
 
 /**

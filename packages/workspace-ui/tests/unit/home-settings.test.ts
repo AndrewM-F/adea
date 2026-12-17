@@ -44,7 +44,7 @@ describe('home settings', () => {
     expect(defaultHomeSettings.background).toBe('color')
     expect(defaultHomeSettings.color).toBe('theme')
     expect(defaultHomeSettings.backgroundChosen).toBe(false)
-    expect(defaultHomeSettings.columns).toBe('auto')
+    expect('columns' in defaultHomeSettings).toBe(false)
     expect(resolveHomeBackground(defaultHomeSettings, context('dark'))).toEqual({
       kind: 'color',
       swatch: 'bg-background',
@@ -173,12 +173,11 @@ describe('home layout', () => {
   })
 
   test('draws three columns on a color, two over an image, and fewer on narrow windows', () => {
-    expect(homeColumnCount('auto', 'color', 1440)).toBe(3)
-    expect(homeColumnCount('auto', 'image', 1440)).toBe(2)
-    expect(homeColumnCount('3', 'image', 1440)).toBe(3)
-    expect(homeColumnCount('2', 'color', 1440)).toBe(2)
-    expect(homeColumnCount('auto', 'color', 1100)).toBe(2)
-    expect(homeColumnCount('3', 'color', 800)).toBe(1)
+    expect(homeColumnCount('color', 1440)).toBe(3)
+    expect(homeColumnCount('image', 1440)).toBe(2)
+    expect(homeColumnCount('color', 1100)).toBe(2)
+    expect(homeColumnCount('image', 1100)).toBe(2)
+    expect(homeColumnCount('color', 800)).toBe(1)
   })
 
   test('moves a card before another, or to the end of a column', () => {

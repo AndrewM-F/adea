@@ -170,7 +170,9 @@ function ConversationRowControls(props: {
       <DropdownMenu
         open={props.menuOpen}
         onOpenChange={props.onMenuOpenChange}
-        placement="bottom-end"
+        // Opens under its button, running right over the conversation: bottom-end ran it left
+        // across the row it belongs to.
+        placement="bottom-start"
         gutter={4}
       >
         <DropdownMenuTrigger
@@ -343,6 +345,8 @@ function readStateHasUnread(readState: readonly ChannelReadStateSummary[]): bool
  * They sit above the Conversations in Agent and Virtual view.
  */
 function GlobalQuickActions(props: {
+  /** The page the main pane shows, so its row reads as current like a conversation's does. */
+  current?: 'agents' | 'synced'
   hasUnread: boolean
   onMarkAllRead: () => void
   onOpenAgents: () => void
@@ -350,16 +354,28 @@ function GlobalQuickActions(props: {
 }) {
   return (
     <div class="conventional-sidebar__quick-actions">
-      <SidebarNavButton type="button" onClick={() => props.onOpenAgents()}>
+      <SidebarNavItem
+        as="button"
+        type="button"
+        class="w-full"
+        active={props.current === 'agents'}
+        onClick={() => props.onOpenAgents()}
+      >
         <Bot aria-hidden="true" />
-        Agents
-      </SidebarNavButton>
+        <SidebarNavLabel>Agents</SidebarNavLabel>
+      </SidebarNavItem>
       <Show when={props.onOpenSynced}>
         {(openSynced) => (
-          <SidebarNavButton type="button" onClick={() => openSynced()()}>
+          <SidebarNavItem
+            as="button"
+            type="button"
+            class="w-full"
+            active={props.current === 'synced'}
+            onClick={() => openSynced()()}
+          >
             <FolderSync aria-hidden="true" />
-            Synced
-          </SidebarNavButton>
+            <SidebarNavLabel>Synced</SidebarNavLabel>
+          </SidebarNavItem>
         )}
       </Show>
       <SidebarNavButton
@@ -801,6 +817,12 @@ export function AgentSidebar(props: Props) {
   const highlightedChannelId = createMemo(() =>
     props.view !== 'agent' || chatSurface() === 'conversation' ? props.selectedChannelId : null
   )
+  // The Agents and Synced pages light their own rows, as a conversation lights its row.
+  const currentPage = () => {
+    if (props.view !== 'agent' || props.newConversationActive) return undefined
+    const surface = chatSurface()
+    return surface === 'agents' || surface === 'synced' ? surface : undefined
+  }
 
   const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
   const conversationLabel = (channel: ChannelSummary) =>
@@ -965,6 +987,7 @@ export function AgentSidebar(props: Props) {
     return (
       <nav class="workspace-agent-sidebar" aria-label="Conversations">
         <GlobalQuickActions
+          current={currentPage()}
           hasUnread={hasUnread()}
           onMarkAllRead={markAllRead}
           onOpenAgents={() => {
