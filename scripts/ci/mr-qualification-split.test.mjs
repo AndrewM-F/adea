@@ -88,7 +88,7 @@ test('MR build/security guards contain no test suite commands', () => {
     assert.doesNotMatch(job(name), /node --test|bun test/)
   }
   assert.match(job('sim-frame-host-tests'), /node --test/)
-  assert.match(job('cloudflare-preview-tests'), /bun test/)
+  assert.match(job('cloudflare-preview-tests'), /bun test --conditions=development /)
 })
 
 test('ordinary same-project default-branch MRs run real verification, not admission only', () => {
