@@ -697,12 +697,16 @@ function createToolbarClock(): () => Date {
 
 export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
   const [composing, setComposing] = createSignal(false)
+  const [picking, setPicking] = createSignal(false)
+  let pickingInFlight = false
   const now = createToolbarClock()
   const dictation = props.tools?.dictation?.()
 
   async function attachFiles(): Promise<void> {
     const pick = props.tools?.pickFiles
-    if (!pick) return
+    if (!pick || pickingInFlight) return
+    pickingInFlight = true
+    setPicking(true)
     let paths: readonly string[]
     try {
       // The chooser opens where the terminal is: the session's folder, not the home folder.
@@ -711,6 +715,9 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
       // No chooser at all: say what to install rather than do nothing.
       if (error instanceof Error && error.message) toast.error(error.message)
       return
+    } finally {
+      pickingInFlight = false
+      setPicking(false)
     }
     if (paths.length > 0) props.onInsert(`${paths.map(shellQuote).join(' ')} `)
   }
@@ -753,6 +760,8 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
               size="icon-sm"
               tooltip="Attach files: types their paths into the agent's input"
               aria-label="Attach files"
+              busy={picking()}
+              busyLabel="Choosing files"
               onClick={() => void attachFiles()}
             >
               <Plus aria-hidden="true" />
