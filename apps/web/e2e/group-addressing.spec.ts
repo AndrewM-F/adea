@@ -270,7 +270,11 @@ test('a failed refresh keeps the turns and Cancel with a notice, and an empty re
   await expect(addressed(page)).toContainText('Dispatched')
   await page.evaluate(() => window.addressingHarness.failReplay(true))
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
-  await expect(page.getByText('Addressed turns could not be refreshed')).toBeVisible()
+  await expect(
+    page
+      .getByRole('region', { name: 'Notifications' })
+      .getByText('Addressed turns could not be refreshed')
+  ).toBeVisible()
   await expect(addressed(page)).toContainText('Dispatched')
   await expect(page.getByRole('button', { name: 'Cancel turn for Aria · Acme' })).toBeVisible()
   // The server answers again, but lists nothing: the turns it withdrew do not linger.

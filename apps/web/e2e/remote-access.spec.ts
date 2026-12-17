@@ -241,9 +241,13 @@ test.describe('approvals', () => {
     })
     const email = waiting.getByRole('listitem').filter({ hasText: 'Send the weekly update email' })
     await email.getByRole('button', { name: 'Deny' }).click()
-    await expect(email.getByRole('alert')).toHaveText(
-      'The turn is waiting on a different action now. Nothing was approved.'
-    )
+    await expect(
+      page
+        .getByRole('region', { name: 'Notifications' })
+        .getByText('The turn is waiting on a different action now. Nothing was approved.', {
+          exact: true,
+        })
+    ).toBeVisible()
     await expect(waiting.getByRole('listitem')).toHaveCount(1)
 
     await email.getByRole('button', { name: 'Deny' }).click()

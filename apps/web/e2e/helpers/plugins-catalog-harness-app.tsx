@@ -1,6 +1,7 @@
 import './harness.css'
 import { createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { PluginsDialog } from '@adea-ai/workspace-ui/plugins-dialog'
 import type { AppLibraryNavigation } from '@adea-ai/workspace-ui/plugins-dialog'
 import type { WorkspacePlugin, WorkspacePluginsProvider } from '@adea-ai/workspace-ui/platform'
@@ -90,12 +91,15 @@ window.pluginsCatalogHarness = {
 }
 render(
   () => (
-    <PluginsDialog
-      open={open()}
-      onClose={() => setOpen(false)}
-      provider={provider}
-      navigation={navigation}
-    />
+    <>
+      <PluginsDialog
+        open={open()}
+        onClose={() => setOpen(false)}
+        provider={provider}
+        navigation={navigation}
+      />
+      <Toaster />
+    </>
   ),
   document.querySelector('#harness-root')!
 )
