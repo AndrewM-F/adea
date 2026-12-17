@@ -1,6 +1,6 @@
-// A session's agent moves between its CLI and chat without losing the conversation: a live terminal
-// run offers Continue in chat (the model stops it and reopens its conversation here), and Start
-// again on an ended run reopens that run's conversation through the model's `relaunch`.
+// Chat UI is a view of the agent's live session, so a live terminal run is never stopped to move it
+// into chat (no Continue in chat: it ended the terminal, a sandbox pane with it). Start again on an
+// ended run reopens that run's conversation through the model's `relaunch`.
 import { afterAll, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
@@ -34,8 +34,6 @@ mock.module(TOAST_MODULE, () => ({
 afterAll(() => {
   void mock.module(TOAST_MODULE, () => realToastModule)
 })
-/** The words of the toasts on screen now. */
-const toastText = () => [...shownToasts.values()].join('\n')
 
 const { render } = await import('@solidjs/web')
 const { ChatView } = await import('../src/chat/chat-view')
@@ -160,79 +158,15 @@ function mount(
   }
 }
 
-test('a live terminal run offers Continue in chat, which hands the run to the model', async () => {
-  const handoffs: Array<[string, string | undefined]> = []
-  let finish: (() => void) | undefined
-  const moved = conversation([], 3)
-  const restarted: unknown[] = []
-  const view = mount(
-    terminalLaunch,
-    {
-      runState: async () => 'working' as const,
-      handoffToChat: (runtimeSessionId: string, harnessRunId?: string) => {
-        handoffs.push([runtimeSessionId, harnessRunId])
-        return new Promise((resolve) => {
-          finish = () => resolve(moved)
-        })
-      },
-    },
-    (next) => restarted.push(next)
-  )
+test('a live terminal run offers Show Agent TUI and never stops it to move into chat', async () => {
+  const view = mount(terminalLaunch, { runState: async () => 'working' as const })
   try {
     await flush()
     await flush()
     expect(view.host.textContent).toContain('This session runs in the terminal.')
     expect(view.button('Show Agent TUI')).toBeDefined()
-    const continueButton = view.button('Continue in chat')
-    expect(continueButton).toBeDefined()
-    continueButton!.click()
-    await flush()
-    expect(handoffs).toEqual([['session-a', 'run-a']])
-    // One handoff at a time.
-    expect(view.button('Continue in chat')?.disabled).toBe(true)
-    view.button('Continue in chat')?.click()
-    expect(handoffs).toHaveLength(1)
-    finish?.()
-    await flush()
-    await flush()
-    expect(restarted).toEqual([moved])
-    expect(view.button('Continue in chat')?.disabled).toBe(false)
-  } finally {
-    view.dispose()
-  }
-})
-
-test('a handoff that fails says why in a toast', async () => {
-  const view = mount(terminalLaunch, {
-    runState: async () => 'working' as const,
-    handoffToChat: async () => {
-      throw new Error(
-        'The terminal is still running, so the conversation stayed there. Close it and try again.'
-      )
-    },
-  })
-  try {
-    await flush()
-    await flush()
-    view.button('Continue in chat')!.click()
-    await flush()
-    await flush()
-    expect(toastText()).toContain('This session runs in the terminal.')
-    expect(toastText()).toContain(
-      'The terminal is still running, so the conversation stayed there.'
-    )
-  } finally {
-    view.dispose()
-  }
-})
-
-test('without a model that hands off, the notice offers only Show terminal', async () => {
-  const view = mount(terminalLaunch, { runState: async () => 'working' as const })
-  try {
-    await flush()
-    await flush()
-    expect(view.button('Show Agent TUI')).toBeDefined()
     expect(view.button('Continue in chat')).toBeUndefined()
+    expect(view.host.querySelector('[data-chat-continue-in-chat]')).toBeNull()
   } finally {
     view.dispose()
   }

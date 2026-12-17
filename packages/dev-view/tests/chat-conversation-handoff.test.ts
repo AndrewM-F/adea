@@ -1,7 +1,6 @@
 // Moving a harness conversation between its CLI and chat: a restart reopens the ended run's
 // conversation (`resumeFromHarnessRunId`) and starts a fresh one only when the host says it cannot
-// be reopened; Continue in chat stops the terminal run, ends its terminal, waits for the host to
-// see both gone, and reopens the conversation on the structured lane.
+// be reopened; Continue in CLI stops the structured run and reopens the conversation in a terminal.
 import { describe, expect, test } from 'bun:test'
 
 import type {
@@ -173,7 +172,6 @@ function host(
 
 const launchesOf = (calls: readonly Call[]) =>
   calls.filter((call) => call.operation === 'dev.session.launchHarness')
-const fastWait = { handoffWait: { timeoutMs: 20, intervalMs: 1 } }
 
 describe('relaunch', () => {
   const input = {
@@ -228,108 +226,5 @@ describe('relaunch', () => {
       'refused: capability_unavailable'
     )
     expect(launchesOf(calls)).toHaveLength(2)
-  })
-})
-
-describe('handoffToChat', () => {
-  test('stops the terminal run, ends its terminal, then reopens the conversation in chat', async () => {
-    const { calls, service } = host()
-    const model = createChatConversationModel(service, SCOPE, fastWait)
-    await model.handoffToChat(SESSION_ID, 'run-cli')
-    const order = calls
-      .map((call) => call.operation)
-      .filter((operation) =>
-        [
-          'dev.session.cancelHarness',
-          'dev.terminal.terminate',
-          'dev.session.launchHarness',
-        ].includes(operation)
-      )
-    expect(order).toEqual([
-      'dev.session.cancelHarness',
-      'dev.terminal.terminate',
-      'dev.session.launchHarness',
-    ])
-    expect(calls.find((call) => call.operation === 'dev.session.cancelHarness')?.body).toEqual({
-      runtimeSessionId: SESSION_ID,
-      expectedGeneration: 1,
-      harnessRunId: 'run-cli',
-    })
-    expect(calls.find((call) => call.operation === 'dev.terminal.terminate')?.body).toMatchObject({
-      terminalId: 'term-1',
-      expectedGeneration: 3,
-    })
-    // The same harness, profile, model and level, on the structured lane, at the new generation.
-    const launch = launchesOf(calls)[0]?.body
-    expect(launch).toEqual({
-      runtimeSessionId: SESSION_ID,
-      expectedGeneration: 2,
-      ...profile,
-      harnessInstallationId: 'inst-claude',
-      modelId: 'claude-sonnet',
-      effort: 'high',
-      resumeFromHarnessRunId: 'run-cli',
-    })
-  })
-
-  test('uses the session’s active run when none is named', async () => {
-    const { calls, service } = host()
-    const model = createChatConversationModel(service, SCOPE, fastWait)
-    await model.handoffToChat(SESSION_ID)
-    expect(launchesOf(calls)[0]?.body.resumeFromHarnessRunId).toBe('run-cli')
-  })
-
-  test('falls back to a fresh conversation when the harness cannot reopen it', async () => {
-    const { calls, service } = host({ launchRefusals: ['capability_unavailable'] })
-    const model = createChatConversationModel(service, SCOPE, fastWait)
-    await model.handoffToChat(SESSION_ID, 'run-cli')
-    const launches = launchesOf(calls)
-    expect(launches).toHaveLength(2)
-    expect(launches[1]?.body).not.toHaveProperty('resumeFromHarnessRunId')
-  })
-
-  test('a run that already ended is not stopped again, and an exited terminal is not ended', async () => {
-    const { calls, service } = host({ runState: 'completed', terminalState: 'exited' })
-    const model = createChatConversationModel(service, SCOPE, fastWait)
-    await model.handoffToChat(SESSION_ID, 'run-cli')
-    const operations = calls.map((call) => call.operation)
-    expect(operations).not.toContain('dev.session.cancelHarness')
-    expect(operations).not.toContain('dev.terminal.terminate')
-    expect(launchesOf(calls)).toHaveLength(1)
-  })
-
-  test('a run that ended while being stopped still moves', async () => {
-    const { calls, service } = host({ cancelRefusal: 'already_completed' })
-    const model = createChatConversationModel(service, SCOPE, fastWait)
-    await model.handoffToChat(SESSION_ID, 'run-cli')
-    expect(calls.map((call) => call.operation)).toContain('dev.terminal.terminate')
-    expect(launchesOf(calls)[0]?.body.resumeFromHarnessRunId).toBe('run-cli')
-  })
-
-  test('gives up with a readable error when the terminal does not end, and launches nothing', async () => {
-    const { calls, service } = host({ terminateEnds: false })
-    const model = createChatConversationModel(service, SCOPE, fastWait)
-    await expect(model.handoffToChat(SESSION_ID, 'run-cli')).rejects.toThrow(
-      'The terminal is still running, so the conversation stayed there. Close it and try again.'
-    )
-    expect(launchesOf(calls)).toHaveLength(0)
-  })
-
-  test('refuses a run with no terminal', async () => {
-    const { calls, service } = host({ noTerminal: true })
-    const model = createChatConversationModel(service, SCOPE, fastWait)
-    await expect(model.handoffToChat(SESSION_ID, 'run-cli')).rejects.toThrow(
-      'This session has no agent running in a terminal.'
-    )
-    expect(calls.map((call) => call.operation)).not.toContain('dev.session.cancelHarness')
-  })
-
-  test('a refused stop stands: nothing is ended or launched', async () => {
-    const { calls, service } = host({ cancelRefusal: 'stale_generation' })
-    const model = createChatConversationModel(service, SCOPE, fastWait)
-    await expect(model.handoffToChat(SESSION_ID, 'run-cli')).rejects.toThrow('stale_generation')
-    const operations = calls.map((call) => call.operation)
-    expect(operations).not.toContain('dev.terminal.terminate')
-    expect(operations).not.toContain('dev.session.launchHarness')
   })
 })
