@@ -8198,13 +8198,11 @@ earlier run's `providerProfileId` (or none, for the system sign-in), else
 `invalid_state` (see Provider accounts).
 
 Dev view chat uses it in two places. Start again, or a message sent after the
-harness ended, relaunches with the ended run's id (`relaunch`). Continue in
-chat, on a session whose agent runs in a terminal, cancels that run, ends its
-terminal with `dev.terminal.terminate`, polls `dev.harness.runs` and
-`dev.terminal.list` (5 s at most) until neither is live, then launches the
-same installation, profile, model and level on the structured lane with the
-run's id (`handoffToChat`). Continue in CLI goes the other way, on a session
-whose agent runs in chat (its structured run live or ended): it cancels that
+harness ended, relaunches with the ended run's id (`relaunch`). An agent that
+runs in a terminal is never stopped to move it into chat: Chat UI is a view of
+that live session, so there is no Continue in chat (it ended the terminal, and
+with it a sandbox pane). Continue in CLI moves a session whose agent runs in
+chat (its structured run live or ended): it cancels that
 run, closes a structured connection still `ready` with
 `dev.harness.acpClose`, polls `dev.harness.runs` and
 `dev.harness.acpConnections` (5 s at most) until neither is live, then

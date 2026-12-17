@@ -168,7 +168,6 @@ export type ChatViewProps = Readonly<{
         | 'attachments'
         | 'launch'
         | 'relaunch'
-        | 'handoffToChat'
         | 'handoffToTerminal'
         | 'answerApproval'
         | 'create'
@@ -537,32 +536,9 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       )}
     </Show>
   )
-  // Continue in chat: the terminal run stops and the same harness reopens its conversation here.
+  // A handoff (Continue in CLI) is under way, and what it said when it failed.
   const [handingOff, setHandingOff] = createSignal(false)
   const [handoffError, setHandoffError] = createSignal<string | undefined>()
-  // Not where chat already follows the harness's own log: it is the same session either way.
-  const canContinueInChat = () =>
-    !conversation().archived &&
-    !paneChat() &&
-    props.model?.handoffToChat !== undefined &&
-    !followsLog()
-  const continueInChat = async () => {
-    const run = terminalRun()
-    const model = props.model
-    if (!run || !model?.handoffToChat || handingOff()) return
-    setHandingOff(true)
-    setHandoffError(undefined)
-    try {
-      const launched = await model.handoffToChat(sessionId(), run.harnessRunId)
-      props.onRestarted?.(launched)
-    } catch (error) {
-      setHandoffError(
-        error instanceof Error ? error.message : 'The conversation did not move to chat.'
-      )
-    } finally {
-      setHandingOff(false)
-    }
-  }
   const [mounted, setMounted] = createSignal(false)
   // Handoff action state (#1177): the single-flight action machine plus
   // the monotonic view/action epoch. Every session switch and every
@@ -1152,21 +1128,6 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                       onClick={() => props.onJumpToTerminal?.()}
                     >
                       Show Agent TUI
-                    </Button>
-                  </Show>
-                  <Show when={canContinueInChat() && (wrapsTerminal() || runsInTerminal())}>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      data-chat-continue-in-chat=""
-                      disabled={handingOff()}
-                      onClick={() => void continueInChat()}
-                    >
-                      <Show when={handingOff()}>
-                        <Spinner size="inline" label={false} />
-                      </Show>
-                      Continue in chat
                     </Button>
                   </Show>
                 </Show>

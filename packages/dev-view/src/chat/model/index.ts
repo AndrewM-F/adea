@@ -42,7 +42,6 @@ import { createAttachmentPort, type AttachmentPort } from './attachments'
 import { conversationTitle } from './thread-title'
 import {
   handoffStructuredRunToTerminal,
-  handoffTerminalRunToChat,
   launchContinuing,
   type TerminalHandoff,
 } from './conversation-handoff'
@@ -285,12 +284,6 @@ export type ChatConversationModel = Readonly<{
     input: ConversationLaunchInput,
     fromHarnessRunId: string
   ): Promise<ChatConversation>
-  /**
-   * Moves the session's agent from its terminal into chat: stops the terminal run (the active one,
-   * or `harnessRunId`), ends its terminal, waits a bounded time for the host to see both gone, and
-   * starts the same harness on the structured lane reopening its conversation, as `relaunch`.
-   */
-  handoffToChat(runtimeSessionId: string, harnessRunId?: string): Promise<ChatConversation>
   /**
    * Moves the session's agent from chat into its CLI: stops the structured run (the active one, or
    * `harnessRunId`, which may have ended), closes a structured connection still open, waits a
@@ -944,8 +937,6 @@ export function createChatConversationModel(
     launch,
     ...(options.handoffWait ? { wait: options.handoffWait } : {}),
   }
-  const handoffToChat = (runtimeSessionId: string, harnessRunId?: string) =>
-    handoffTerminalRunToChat(handoffDeps, runtimeSessionId, harnessRunId)
   const handoffToTerminal = (runtimeSessionId: string, harnessRunId?: string) =>
     handoffStructuredRunToTerminal(handoffDeps, runtimeSessionId, harnessRunId)
 
@@ -953,7 +944,6 @@ export function createChatConversationModel(
     create,
     launch,
     relaunch,
-    handoffToChat,
     handoffToTerminal,
     attach,
     runState,
