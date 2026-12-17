@@ -1,11 +1,12 @@
 // Issue #396 renderer policy and editor reducer: WebGL→DOM fallback ladder
 // (init failure, bounded context-loss recovery) and the bottom editor's
-// multiline/control paste confirmation, history navigation, deduplicated
+// massive/control paste confirmation, history navigation, deduplicated
 // history commits, and raw-mode escape hatch.
 import { describe, expect, test } from 'bun:test'
 
 import { applyObservation, blockExportText, createBlocksState } from '../src/terminal/blocks'
 import {
+  claimSurfacePaste,
   createEditorState,
   editorChangeDraft,
   editorConfirmPaste,
@@ -14,6 +15,9 @@ import {
   editorSend,
   editorStagePaste,
   editorToggleMode,
+  MASSIVE_PASTE_CHARS,
+  MASSIVE_PASTE_LINES,
+  pasteConfirmationDescription,
   pasteNeedsConfirmation,
 } from '../src/terminal/editor'
 import { createRendererPolicy, surfaceShown } from '../src/terminal/renderer-policy'
@@ -121,22 +125,75 @@ describe('command blocks', () => {
   })
 })
 
+const makeSurfacePasteEvent = (text: string) => {
+  let prevented = false
+  let stopped = false
+  return {
+    event: {
+      clipboardData: { getData: (type: string) => (type === 'text/plain' ? text : '') },
+      preventDefault: () => {
+        prevented = true
+      },
+      stopPropagation: () => {
+        stopped = true
+      },
+    },
+    prevented: () => prevented,
+    stopped: () => stopped,
+  }
+}
+
 describe('bottom editor', () => {
-  test('multiline and control-character pastes require confirmation', () => {
+  test('only massive and control-character pastes require confirmation', () => {
     expect(pasteNeedsConfirmation('plain text')).toBe(false)
-    expect(pasteNeedsConfirmation('two\nlines')).toBe(true)
+    expect(pasteNeedsConfirmation('two\nlines')).toBe(false)
+    expect(pasteNeedsConfirmation('line\n'.repeat(50))).toBe(false)
+    expect(pasteNeedsConfirmation('x'.repeat(MASSIVE_PASTE_CHARS - 1))).toBe(false)
+    expect(pasteNeedsConfirmation('x'.repeat(MASSIVE_PASTE_CHARS))).toBe(true)
+    const manyLines = Array.from({ length: MASSIVE_PASTE_LINES }, (_, i) => `line ${i}`).join('\n')
+    expect(pasteNeedsConfirmation(manyLines)).toBe(true)
     expect(pasteNeedsConfirmation('bell\x07text')).toBe(true)
+
+    expect(pasteConfirmationDescription(manyLines)).toContain('200 lines')
+    expect(pasteConfirmationDescription('bell\x07text')).toBe(
+      'Paste contains control characters. Send anyway?'
+    )
+
     const state = createEditorState()
-    const staged = editorStagePaste(state, 'a\nb')
-    expect(staged.pendingPaste).toBe('a\nb')
+    // Normal multiline paste goes straight into the draft without staging.
+    const normal = editorStagePaste(state, 'a\nb')
+    expect(normal.pendingPaste).toBeUndefined()
+    expect(normal.draft).toBe('a\nb')
+
+    // Massive paste stages for explicit confirmation.
+    const staged = editorStagePaste(state, manyLines)
+    expect(staged.pendingPaste).toBe(manyLines)
     expect(staged.draft).toBe('')
     const confirmed = editorConfirmPaste(staged)
-    expect(confirmed.draft).toBe('a\nb')
+    expect(confirmed.draft).toBe(manyLines)
     expect(confirmed.pendingPaste).toBeUndefined()
     // Rejection leaves the draft untouched.
     const rejected = editorRejectPaste(staged)
     expect(rejected.draft).toBe('')
     expect(rejected.pendingPaste).toBeUndefined()
+  })
+
+  test('surface paste stops propagation so xterm never double-pastes', () => {
+    const empty = makeSurfacePasteEvent('')
+    expect(claimSurfacePaste(empty.event)).toEqual({ action: 'ignore' })
+    expect(empty.prevented()).toBe(false)
+    expect(empty.stopped()).toBe(false)
+
+    const normal = makeSurfacePasteEvent('two\nlines')
+    expect(claimSurfacePaste(normal.event)).toEqual({ action: 'paste', text: 'two\nlines' })
+    expect(normal.prevented()).toBe(true)
+    expect(normal.stopped()).toBe(true)
+
+    const massiveText = 'x'.repeat(MASSIVE_PASTE_CHARS)
+    const massive = makeSurfacePasteEvent(massiveText)
+    expect(claimSurfacePaste(massive.event)).toEqual({ action: 'confirm', text: massiveText })
+    expect(massive.prevented()).toBe(true)
+    expect(massive.stopped()).toBe(true)
   })
 
   test('history navigation stashes the in-progress draft and restores it', () => {
@@ -174,7 +231,7 @@ describe('bottom editor', () => {
 
   test('raw mode bypasses compose affordances for full-screen TUIs', () => {
     let state = createEditorState()
-    state = editorStagePaste(state, 'multi\nline')
+    state = editorStagePaste(state, 'x'.repeat(MASSIVE_PASTE_CHARS))
     const raw = editorToggleMode(state)
     expect(raw.mode).toBe('raw')
     expect(raw.pendingPaste).toBeUndefined()

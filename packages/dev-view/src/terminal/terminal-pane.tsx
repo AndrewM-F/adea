@@ -39,7 +39,12 @@ import {
   type ClipboardOutcome,
 } from './clipboard'
 import { createCellFitWatch, readCellSize } from './cell-fit'
-import { createEditorState, pasteNeedsConfirmation } from './editor'
+import {
+  claimSurfacePaste,
+  createEditorState,
+  pasteConfirmationDescription,
+  pasteNeedsConfirmation,
+} from './editor'
 import {
   createIntegrationState,
   integrationAnnouncement,
@@ -1210,19 +1215,19 @@ export function TerminalPane(props: TerminalPaneProps) {
     if (state.open && state.query !== '' && searchInputElement) searchInputElement.focus()
   })
 
-  // ── Multiline paste (bracketed) with confirmation ─────────────────────────
+  // ── Surface paste (bracketed) with massive-paste confirmation ───────────────
 
   function onSurfacePaste(event: ClipboardEvent): void {
-    const text = event.clipboardData?.getData('text/plain') ?? ''
-    if (text === '') return
-    // The pane owns every surface paste: bracketed-paste framing is applied
-    // by terminal.paste, and multiline or control-bearing text confirms first.
-    event.preventDefault()
-    if (pasteNeedsConfirmation(text)) {
-      setSurfacePaste(text)
+    // The pane owns every surface paste: claimSurfacePaste stops propagation so
+    // xterm's own textarea/element paste listeners never double-paste, bracketed-paste
+    // framing is applied by terminal.paste, and massive or control-bearing text confirms first.
+    const claimed = claimSurfacePaste(event)
+    if (claimed.action === 'ignore') return
+    if (claimed.action === 'confirm') {
+      setSurfacePaste(claimed.text)
       return
     }
-    terminal.paste(text)
+    terminal.paste(claimed.text)
   }
 
   /** "Add to agent" and a row dropped from Files: a short single-line mention, pasted as typed. */
@@ -1971,7 +1976,10 @@ export function TerminalPane(props: TerminalPaneProps) {
             <AlertDialogHeader>
               <AlertDialogTitle>Confirm paste</AlertDialogTitle>
               <AlertDialogDescription>
-                Paste has multiple lines. Send anyway?
+                {(() => {
+                  const text = surfacePaste()
+                  return text !== undefined ? pasteConfirmationDescription(text) : ''
+                })()}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
