@@ -1282,18 +1282,50 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // An agent Chat UI cannot follow (Antigravity, Aider, ...) opens in its TUI under Chat UI too.
   // Chat UI is for agent sessions only (Andrew, Dec 13): a session known to run no agent stays a
   // terminal under Chat UI, wherever it runs (on this computer, in a worktree, in a sandbox).
-  /** Sessions whose first terminal opened as a shell (no harness, or it could not start). */
+  /** Sessions whose active terminal is a plain shell (⌘T, no harness, or its agent exited). */
   const [shellSessions, setShellSessions] = createCurrentSignal<ReadonlySet<string>>(new Set())
-  const markShellSession = (sessionId: string) =>
+  /** Sessions this app started a harness in (their agent pane), while that harness has not exited. */
+  const [harnessSessions, setHarnessSessions] = createCurrentSignal<ReadonlySet<string>>(new Set())
+  const markShellSession = (sessionId: string) => {
+    setHarnessSessions((current) => {
+      if (!current.has(sessionId)) return current
+      const next = new Set(current)
+      next.delete(sessionId)
+      return next
+    })
     setShellSessions((current) =>
       current.has(sessionId) ? current : new Set(current).add(sessionId)
     )
-  /** Sessions this app started a harness in (their agent pane), until the app quits. */
-  const [harnessSessions, setHarnessSessions] = createCurrentSignal<ReadonlySet<string>>(new Set())
-  const markHarnessSession = (sessionId: string) =>
+  }
+  const markHarnessSession = (sessionId: string) => {
+    setShellSessions((current) => {
+      if (!current.has(sessionId)) return current
+      const next = new Set(current)
+      next.delete(sessionId)
+      return next
+    })
     setHarnessSessions((current) =>
       current.has(sessionId) ? current : new Set(current).add(sessionId)
     )
+  }
+  // When an agent exits back into its shell (local, worktree, or sandbox), the session is a
+  // terminal again until another agent starts, so switching to Chat UI does not open an ended
+  // harness notice over a plain shell.
+  const seenSessionAgents = new Set<string>()
+  createEffect(
+    () => {
+      const sessionId = selectedSession()
+      return sessionId ? { sessionId, agent: runningSessionAgent([sessionId]) } : undefined
+    },
+    (current) => {
+      if (!current) return
+      if (current.agent) {
+        seenSessionAgents.add(current.sessionId)
+        return
+      }
+      if (seenSessionAgents.delete(current.sessionId)) markShellSession(current.sessionId)
+    }
+  )
   const sessionSurface = () => {
     const sessionId = selectedSession()
     if (!props.renderSessionChat || !sessionId) return 'terminal'
@@ -1762,6 +1794,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   createEffect(sessionExecution, (context) => {
     if (!sandboxCameBack(context)) return
     const sessionId = context!.sessionId
+    markShellSession(sessionId)
     const leafIds = listLeaves(untrack(layout).center)
       .filter((leaf) => leaf.pane === 'terminal')
       .map((leaf) => leaf.id)
@@ -3167,6 +3200,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     replacementStarts = replacementStarts.filter((at) => now - at < 10_000)
     if (replacementStarts.length >= 3) return false
     replacementStarts.push(now)
+    if (!runningSessionAgent([runtimeSessionId])) markShellSession(runtimeSessionId)
     void startTerminal('device-default', leafId)
     return true
   }
