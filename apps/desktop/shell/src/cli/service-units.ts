@@ -6,6 +6,7 @@ import { join, posix } from 'node:path'
 export const SYSTEMD_UNIT = 'adea.service'
 export const LAUNCHD_LABEL = 'dev.adea.cli'
 export const WINDOWS_TASK = 'Adea CLI'
+export const WINDOWS_DIRECT_FIREWALL_RULE = 'Adea CLI Direct'
 
 /** The unit file for `platform`; on Windows it lives in the data directory, so it needs one. */
 export function serviceUnitPath(

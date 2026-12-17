@@ -478,7 +478,10 @@ access token's user SID from System32's `whoami.exe`. The CLI refuses installati
 read that SID. The task uses `LeastPrivilege` and has no time limit, so a standard user can install
 it. The script path is the XML's whole `Command` element, so a space in it (the default
 `Adea CLI` data directory) needs no quoting. `schtasks.exe` is run by its absolute path under
-`%SystemRoot%\System32`, never from PATH. `uninstall` removes the XML with the script.
+`%SystemRoot%\System32`, never from PATH. `uninstall` removes the XML with the script. When
+`--listen` is set on Windows, `install` also opens an inbound Windows Defender Firewall rule
+(`Adea CLI Direct`) for TCP 3290 via `%SystemRoot%\System32\netsh.exe` (or prints the exact
+Administrator `netsh` command when not elevated), and `uninstall` removes that rule best-effort.
 On Windows, the service command first asks the current serve instance to stop through the CLI data
 directory and gives it up to eight seconds. Serve closes its peer connections and Pi host, and Herdr
 Core retains its terminals for the next start.
