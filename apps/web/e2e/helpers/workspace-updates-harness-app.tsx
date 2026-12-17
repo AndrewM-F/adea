@@ -5,6 +5,7 @@ import { ApplicationUtilities } from '@adea-ai/app-framework/app-utilities'
 import { VersionDialog } from '../../src/components/version-dialog'
 import { getDesktopUpdateStatus } from '../../src/lib/desktop-update'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { noteUpdatePhase, updatePending } from '@adea-ai/workspace-ui/update-pending'
 import type { UpdateChannelSetting } from '@adea-ai/workspace-ui/platform'
 
@@ -164,6 +165,7 @@ function Harness() {
           onSignOut={() => undefined}
         />
       </div>
+      <Toaster />
       <VersionDialog
         channelService={channelService}
         restoreFocusRef={opener}
