@@ -15,7 +15,12 @@ import type {
   LeadTurnEventsRequest,
 } from '../relay-lead'
 import type { createRelayLeadTurn } from '../relay-lead-turn'
-import { localAgentResponse, localAgentWorkspace, type LocalAgentPort } from '../local-agent'
+import {
+  localAgentResponse,
+  localAgentWorkspace,
+  type LocalAgentPort,
+  type SignedInExternalAgentPort,
+} from '../local-agent'
 import type {
   AgentHqModelConnectionsClient,
   ApiModelConnectionsResponse,
@@ -61,6 +66,8 @@ import type {
   ApiAgentMemoryResponse,
   ApiExternalAgentConnected,
   ApiExternalAgentDeliveryStatus,
+  ApiExternalAgentHistoryEntry,
+  ApiHeldExternalAgentReply,
   ApiExternalAgentLink,
   ApiAgentPresentationInput,
   ApiAgentProfileInput,
@@ -246,6 +253,7 @@ export class AgentHqApiClient {
   private readonly getDesktopSession?: () => ApiDesktopSessionCredential | undefined
   private readonly getTemporaryCredential?: () => string | undefined
   private readonly localAgents = new Map<string, LocalAgentPort>()
+  private signedInExternalAgents: SignedInExternalAgentPort | undefined
   private readonly localAgentListeners = new Set<(workspaceId: string) => void>()
   private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
   private readonly thisMachineModels = new Map<
@@ -595,6 +603,37 @@ export class AgentHqApiClient {
     return () => {
       this.localAgentListeners.delete(listener)
     }
+  }
+
+  /**
+   * The desktop's links to agents that live with a provider, for signed-in workspaces (the
+   * workspace's conversations are Adea's; this machine carries the link). Null drops it.
+   */
+  useSignedInExternalAgents(port: SignedInExternalAgentPort | null) {
+    this.signedInExternalAgents = port ?? undefined
+  }
+
+  /** Whether an agent that lives with a provider can be linked from here for this workspace. */
+  canLinkExternalAgents(workspaceId: string): boolean {
+    return this.hasLocalAgent(workspaceId) || this.signedInExternalAgents !== undefined
+  }
+
+  /** The signed-in port, for a workspace this machine does not serve; undefined otherwise. */
+  private signedInExternal(workspaceId: string): SignedInExternalAgentPort | undefined {
+    return this.hasLocalAgent(workspaceId) ? undefined : this.signedInExternalAgents
+  }
+
+  private async externalCall<T>(
+    workspaceId: string,
+    method: string,
+    ...args: unknown[]
+  ): Promise<T> {
+    const port = this.signedInExternalAgents
+    if (!port)
+      throw new ApiClientError('external_agents_unavailable', 501, 'local_operation_unavailable')
+    const answer = await port.call(method, [workspaceId, ...args])
+    if (!answer.ok) throw new ApiClientError(answer.code, answer.status, answer.code)
+    return answer.value as T
   }
 
   /** Whether a workspace's conversations are served by this machine. */
@@ -1262,13 +1301,88 @@ export class AgentHqApiClient {
     workspaceId: string,
     input: Readonly<{ provider: ApiExternalAgentLink['provider']; label: string }>
   ): Promise<ApiExternalAgentConnected> {
+    if (this.signedInExternal(workspaceId)) {
+      // The link is this machine's; the agent it made is the workspace's, read from Adea.
+      const made = await this.externalCall<
+        Readonly<{ agentId: string; token: string; mcpUrl: string; link: ApiExternalAgentLink }>
+      >(workspaceId, 'connect', input)
+      const { agent } = await this.getAgent(workspaceId, made.agentId)
+      return { agent, link: made.link, connector: { url: made.mcpUrl, token: made.token } }
+    }
     return this.postJson(`/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents`, input)
+  }
+
+  /** This machine's links in a signed-in workspace; empty where it carries none. */
+  async signedInExternalAgentLinks(workspaceId: string): Promise<readonly ApiExternalAgentLink[]> {
+    if (!this.signedInExternal(workspaceId)) return []
+    return this.externalCall(workspaceId, 'list')
+  }
+
+  /**
+   * Hands a person's message in a signed-in workspace's chat to the external agent this machine
+   * carries, with its text; once per message.
+   */
+  async deliverExternalAgentMessage(
+    workspaceId: string,
+    input: Readonly<{
+      agentId: string
+      channelId: string
+      messageId: string
+      text: string
+      history: readonly ApiExternalAgentHistoryEntry[]
+    }>
+  ): Promise<ApiExternalAgentDeliveryStatus> {
+    return this.externalCall(
+      workspaceId,
+      'deliver',
+      input.agentId,
+      input.channelId,
+      input.messageId,
+      input.text,
+      input.history
+    )
+  }
+
+  /** Answers this machine opened for a signed-in workspace, waiting to be posted as the agent. */
+  async heldExternalAgentReplies(
+    workspaceId: string
+  ): Promise<readonly ApiHeldExternalAgentReply[]> {
+    if (!this.signedInExternal(workspaceId)) return []
+    return this.externalCall(workspaceId, 'held')
+  }
+
+  /**
+   * Posts a held answer in its chat as the agent, sealed here under the workspace's content key,
+   * then lets this machine drop it. A repeat of the same reply id is the same message.
+   */
+  async postExternalAgentReply(
+    workspaceId: string,
+    reply: ApiHeldExternalAgentReply
+  ): Promise<ApiMessageResponse> {
+    const content = this.machineContent.get(workspaceId)
+    if (!content) throw new MachineNotConnectedError()
+    const sealKey = `${workspaceId}\u0000${reply.channelId}\u0000external-reply:${reply.replyId}`
+    const sealed = await this.sealOnce(content, sealKey, 'body', reply.text)
+    const response = await this.postJson<ApiMessageResponse>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(reply.channelId)}/external-replies`,
+      {
+        agentId: reply.agentId,
+        replyId: reply.replyId,
+        id: sealed.messageId,
+        bodySealed: sealed.bodySealed,
+      }
+    )
+    this.pendingSeals.delete(sealKey)
+    await this.externalCall(workspaceId, 'acknowledge', reply.relayReplyId)
+    return this.openedResponse(workspaceId, response)
   }
 
   async externalAgentLink(
     workspaceId: string,
     agentId: string
   ): Promise<Readonly<{ link: ApiExternalAgentLink }>> {
+    if (this.signedInExternal(workspaceId))
+      return { link: await this.externalCall(workspaceId, 'view', agentId) }
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}`
     )
@@ -1280,6 +1394,8 @@ export class AgentHqApiClient {
     agentId: string,
     webhook: Readonly<{ url: string; key: string }>
   ): Promise<Readonly<{ link: ApiExternalAgentLink }>> {
+    if (this.signedInExternal(workspaceId))
+      return { link: await this.externalCall(workspaceId, 'saveWebhook', agentId, webhook) }
     return this.postJson(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}/webhook`,
       webhook
@@ -1290,6 +1406,8 @@ export class AgentHqApiClient {
     workspaceId: string,
     agentId: string
   ): Promise<Readonly<{ link: ApiExternalAgentLink }>> {
+    if (this.signedInExternal(workspaceId))
+      return { link: await this.externalCall(workspaceId, 'ping', agentId) }
     return this.postJson(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}/ping`,
       {}
@@ -1301,6 +1419,8 @@ export class AgentHqApiClient {
     workspaceId: string,
     agentId: string
   ): Promise<Readonly<{ link: ApiExternalAgentLink }>> {
+    if (this.signedInExternal(workspaceId))
+      return { link: await this.externalCall(workspaceId, 'unlink', agentId) }
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}`,
       { method: 'DELETE' }
@@ -1312,6 +1432,8 @@ export class AgentHqApiClient {
     workspaceId: string,
     channelId: string
   ): Promise<Readonly<{ deliveries: readonly ApiExternalAgentDeliveryStatus[] }>> {
+    if (this.signedInExternal(workspaceId))
+      return { deliveries: await this.externalCall(workspaceId, 'deliveries', channelId) }
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/external-deliveries`
     )

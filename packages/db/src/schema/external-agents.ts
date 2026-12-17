@@ -1,9 +1,11 @@
 import { sql } from 'drizzle-orm'
 import { boolean, check, index, jsonb, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
 
+import { agents } from './agents'
 import { entityId, timestampColumns } from './conventions'
 import { users } from './identity'
 import { appSchema } from './schema'
+import { workspaces } from './workspaces'
 
 /**
  * External durable agents (#387): an agent that lives with its provider (a Grok Bot, an OpenAI
@@ -231,5 +233,34 @@ export const externalAgentSubscriptions = appSchema.table(
       'external_agent_subscriptions_callback_digest',
       sql`${table.callbackDigest} ~ '^[0-9a-f]{64}$'`
     ),
+  ]
+)
+
+/**
+ * A workspace agent that is one of the person's external agents, in a signed-in workspace. The
+ * agent row is pinned to the device lead profile and never takes a lead turn: the desktop that made
+ * the link carries its messages to the provider and posts the provider's replies as the agent,
+ * sealed under the workspace content key. One link names at most one workspace agent, and only the
+ * link's owner can mark it set up or post its replies.
+ */
+export const externalAgentBindings = appSchema.table(
+  'external_agent_bindings',
+  {
+    agentId: uuid('agent_id')
+      .primaryKey()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => externalAgentConnections.id, { onDelete: 'cascade' }),
+    /** The person finished the provider's side (its webhook or its event subscription). */
+    setupDone: boolean('setup_done').default(false).notNull(),
+    ...timestampColumns(),
+  },
+  (table) => [
+    unique('external_agent_bindings_connection_unique').on(table.connectionId),
+    index('external_agent_bindings_workspace_idx').on(table.workspaceId),
   ]
 )

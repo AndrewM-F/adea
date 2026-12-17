@@ -204,7 +204,7 @@ function setup() {
     await local.externalAgents!.tick()
     await local.externalAgents!.tick()
   }
-  return { local, call, settle, relay, answer, subscribe, hook, credentialStore }
+  return { local, call, settle, relay, relayCloud: cloud, answer, subscribe, hook, credentialStore }
 }
 
 async function linkedGrok(
@@ -515,5 +515,137 @@ describe('an OpenAI dot', () => {
       .body.deliveries
     expect(delivery).toMatchObject({ state: 'failed', failureCode: 'SUBSCRIPTION_GONE' })
     expect(context.hook.dot).toHaveLength(2)
+  })
+})
+
+describe('a link made from this machine in a signed-in workspace', () => {
+  const CLOUD_WORKSPACE = '5d2c1d7a-0a7b-4c1e-9f1e-3a8b2f6c1d00'
+  const CLOUD_AGENT = '7a1e2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b'
+  const CHANNEL = '9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
+
+  /** The same relay, plus Adea's workspace routes the desktop binds and sets up through. */
+  function signedInSetup() {
+    const context = setup()
+    const calls: { method: string; path: string; body: unknown }[] = []
+    const local = createDeviceLocalAgent({
+      dataDir: dirs[dirs.length - 1]!,
+      storePath: ':memory:',
+      credentialStore: context.credentialStore,
+      host: () => undefined,
+      externalAgentCloud: () => async (method, path, body) => {
+        calls.push({ method, path, body })
+        if (path === `/api/v1/workspaces/${CLOUD_WORKSPACE}/external-agent-bindings`)
+          return { status: 201, body: { agent: { id: CLOUD_AGENT } } }
+        if (path.startsWith(`/api/v1/workspaces/${CLOUD_WORKSPACE}/`))
+          return { status: 200, body: { agent: { id: CLOUD_AGENT } } }
+        return fakeCloud(method, path, body)
+      },
+    })
+    const fakeCloud = context.relayCloud
+    const agents = local.signedInExternalAgents!
+    stops.push(() => agents.stop())
+    return { ...context, agents, calls }
+  }
+
+  test('binds the agent in the workspace, delivers the text the window hands over, and holds the answer until it is posted', async () => {
+    const context = signedInSetup()
+    const made = await context.agents.connect(CLOUD_WORKSPACE, {
+      provider: 'grok_bot',
+      label: 'Research Bot',
+    })
+    expect(made.agentId).toBe(CLOUD_AGENT)
+    expect(context.calls[1]).toMatchObject({
+      method: 'POST',
+      path: `/api/v1/workspaces/${CLOUD_WORKSPACE}/external-agent-bindings`,
+      body: { connectionId: CONNECTION, name: 'Research Bot' },
+    })
+    // Another workspace never sees the link.
+    expect(context.agents.list('another-workspace')).toEqual([])
+    expect(() => context.agents.ping('another-workspace', CLOUD_AGENT)).toThrow()
+
+    await context.agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    expect(context.calls.map((call) => call.path)).toContain(
+      `/api/v1/workspaces/${CLOUD_WORKSPACE}/external-agent-bindings/${CLOUD_AGENT}/setup`
+    )
+    await context.agents.tick()
+    const ping = context.hook.received.at(-1)!
+    await context.answer(ping.body.claim, 'pong', 'reply-ping')
+    await context.agents.tick()
+    expect(context.agents.view(CLOUD_WORKSPACE, CLOUD_AGENT).state).toBe('ready')
+
+    const delivery = context.agents.deliver(
+      CLOUD_WORKSPACE,
+      CLOUD_AGENT,
+      CHANNEL,
+      'msg-1',
+      'What changed today?',
+      [{ role: 'person', text: 'Hi' }]
+    )
+    expect(delivery.state).toBe('queued')
+    await context.agents.tick()
+    const sent = context.hook.received.at(-1)!
+    expect(sent.body).toMatchObject({
+      kind: 'message',
+      text: 'What changed today?',
+      recentHistory: [{ role: 'person', text: 'Hi' }],
+    })
+    await context.answer(sent.body.claim, 'Two merges.', 'reply-1')
+    await context.agents.tick()
+    // Held, not acknowledged: the window has yet to post it.
+    const held = context.agents.held(CLOUD_WORKSPACE)
+    expect(held).toEqual([
+      expect.objectContaining({
+        agentId: CLOUD_AGENT,
+        channelId: CHANNEL,
+        messageId: 'msg-1',
+        replyId: 'reply-1',
+        text: 'Two merges.',
+      }),
+    ])
+    expect(context.relay.replies).toHaveLength(1)
+    expect(context.agents.deliveries(CLOUD_WORKSPACE, CHANNEL)[0]?.state).toBe('sent')
+
+    await context.agents.acknowledge(CLOUD_WORKSPACE, held[0]!.relayReplyId)
+    expect(context.relay.replies).toHaveLength(0)
+    expect(context.agents.held(CLOUD_WORKSPACE)).toEqual([])
+    expect(context.agents.deliveries(CLOUD_WORKSPACE, CHANNEL)[0]?.state).toBe('answered')
+    // A repeat hand-over of the same message is the same delivery, never a second send.
+    const sends = context.hook.received.length
+    context.agents.deliver(
+      CLOUD_WORKSPACE,
+      CLOUD_AGENT,
+      CHANNEL,
+      'msg-1',
+      'What changed today?',
+      []
+    )
+    await context.agents.tick()
+    expect(context.hook.received).toHaveLength(sends)
+  })
+
+  test('a binding Adea refuses takes the link back', async () => {
+    const context = setup()
+    const local = createDeviceLocalAgent({
+      dataDir: dirs[dirs.length - 1]!,
+      storePath: ':memory:',
+      credentialStore: context.credentialStore,
+      host: () => undefined,
+      externalAgentCloud: () => async (method, path, body) =>
+        path.startsWith('/api/v1/workspaces/')
+          ? { status: 403, body: { code: 'forbidden' } }
+          : context.relayCloud(method, path, body),
+    })
+    stops.push(() => local.signedInExternalAgents!.stop())
+    await expect(
+      local.signedInExternalAgents!.connect(CLOUD_WORKSPACE, {
+        provider: 'grok_bot',
+        label: 'Research Bot',
+      })
+    ).rejects.toMatchObject({ code: 'forbidden' })
+    expect(context.relay.revoked).toBe(true)
+    expect(local.signedInExternalAgents!.list(CLOUD_WORKSPACE)).toEqual([])
   })
 })

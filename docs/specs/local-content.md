@@ -561,6 +561,34 @@ capability. They omit agent memory and private profile instructions. The Pi host
 retrieved context and host tools. Each turn uses the existing model and budget authority.
 Removing the binding prevents new admission and withholds replies still in flight.
 
+## External agents in signed-in workspaces (#387)
+
+A Grok Bot or OpenAI dot linked on a desktop can be a named agent of a signed-in workspace.
+`external_agent_bindings` (migration 0089) ties one workspace agent to one of the person's
+relay links: one agent per link, deleted with the agent, the workspace or the link. The agent
+row is pinned to the device lead profile and takes no lead turns. Agent reads project
+`external` for it (`provider`, the link's `state`, `webhookSet`, `sharedContext`, and
+`groups: false`, since only direct chats are carried there for now).
+
+- `POST /api/v1/workspaces/:ws/external-agent-bindings` `{connectionId, name}` needs
+  `workspace.update`, and the caller must own the link, unrevoked and not bound yet.
+  It answers 201 `{agent}`, 404 `not_found` or 409 `already_bound`.
+- `POST .../external-agent-bindings/:agentId/setup` `{}` needs membership and the link's
+  owner. It answers 200 `{agent}`.
+- `POST .../channels/:ch/external-replies` `{agentId, replyId, id, bodySealed}` passes the
+  message write check. The caller must own the bound, unrevoked link, and the channel must
+  be that agent's `direct_agent` chat. The body must be sealed as `body` for message `id`.
+  The message is written as the agent under idempotency key
+  `external-reply:<connectionId>:<replyId>`. It answers 201 `{message}`. A repeated reply id
+  answers 200 with the message first written, even when the desktop sealed it again under
+  another id.
+
+Text never reaches the server readable. The linking desktop's renderer holds the workspace
+content key. It opens the person's sealed messages and hands their text to the shell, which
+delivers it to the provider as in signed-out mode. The reply comes back through the relay,
+sealed to that device. The renderer seals it under the workspace content key and posts it.
+The shell then acknowledges the relay, so a restart before the post loses nothing.
+
 ## Device-local Home backup
 
 Home backup is admitted by the native Home workspace scope and rechecks that

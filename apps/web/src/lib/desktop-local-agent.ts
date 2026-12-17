@@ -2,7 +2,7 @@
 // workspace's channels, messages and lead turns on this machine and runs each turn on its own Pi
 // host, so the Agent view works with no Adea account; this is the port the API client asks first.
 // Nothing here holds a key or a conversation: every call crosses the authenticated bridge.
-import type { LocalAgentPort } from '@adea-ai/api-client/local-agent'
+import type { LocalAgentPort, SignedInExternalAgentPort } from '@adea-ai/api-client/local-agent'
 import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-connections'
 
 import { invoke } from './desktop-bridge'
@@ -14,6 +14,16 @@ export function createDesktopLocalAgentPort(): LocalAgentPort {
       invoke('local_agent_request', { ...request }) as ReturnType<LocalAgentPort['request']>,
     content: (op, args) => invoke('local_agent_content', { op, args }),
     call: (area, method, args) => invoke('local_agent_invoke', { area, method, args }),
+  }
+}
+
+/** This machine's links to agents that live with a provider, in a signed-in workspace. */
+export function createDesktopSignedInExternalAgents(): SignedInExternalAgentPort {
+  return {
+    call: (method, args) =>
+      invoke('external_agent_invoke', { method, args: [...args] }) as ReturnType<
+        SignedInExternalAgentPort['call']
+      >,
   }
 }
 

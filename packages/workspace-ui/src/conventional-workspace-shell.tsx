@@ -26,6 +26,7 @@ import type { SettingsSearchEntry } from './settings-search'
 import { machineSelection, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { createTaskAgentRunner } from './task-agent-runner'
+import { startExternalAgentCarrier } from './external-agent-carrier'
 import { setTaskReviewRequired, taskReviewRequired } from './task-review-preference'
 import { TaskBoardSurface } from './task-board-surface'
 import { useWorkspaceController } from './use-workspace-controller'
@@ -282,6 +283,17 @@ export function ConventionalWorkspaceShell(props: {
       !(controller.activeWorkspace && controller.workspaceId),
     (fallback) => {
       props.onBootstrapFallbackChange?.(fallback)
+    }
+  )
+
+  // Agents that live with a provider, linked from this desktop in a signed-in workspace: this
+  // window delivers their messages and posts their answers while the workspace is open here.
+  createEffect(
+    () => [controller.client, controller.workspaceId] as const,
+    ([client, workspaceId]) => {
+      if (!workspaceId || client.hasLocalAgent(workspaceId)) return
+      if (!client.canLinkExternalAgents(workspaceId)) return
+      return startExternalAgentCarrier({ client, workspaceId })
     }
   )
 
@@ -769,7 +781,7 @@ export function ConventionalWorkspaceShell(props: {
                       }}
                       projects={controller.projects}
                       externalAgents={
-                        controller.client.hasLocalAgent(controller.workspaceId!)
+                        controller.client.canLinkExternalAgents(controller.workspaceId!)
                           ? {
                               connect: (input) =>
                                 controller.client.connectExternalAgent(

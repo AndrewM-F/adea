@@ -28,7 +28,7 @@ import {
   type ExternalAgentProvider,
 } from '@adea-ai/api-client/external-agents'
 
-import type { LocalAgentStore, StoredExternalDelivery, StoredExternalLink } from './store'
+import type { ExternalAgentTables, StoredExternalDelivery, StoredExternalLink } from './store'
 
 /** One authorized call to Adea as the signed-in person; undefined while signed out. */
 export type ExternalAgentCloud = (
@@ -59,11 +59,37 @@ export type ExternalAgentGroup = Readonly<{
 }>
 
 export type ExternalAgentRelayOptions = Readonly<{
-  store: LocalAgentStore
+  /** The link and delivery rows: this machine's own links, or a signed-in workspace's. */
+  store: ExternalAgentTables
   cloud: () => ExternalAgentCloud | undefined
   secrets: ExternalAgentSecrets
-  /** The workspace whose chats these are; a chat's `conv_` reference is derived from it. */
-  workspaceId: () => string
+  /** The workspace an agent's chats are in; a chat's `conv_` reference is derived from it. */
+  workspaceId: (agentId: string) => string
+  /**
+   * Makes the agent a linked provider's agent is chatted with, once Adea holds the link; answers
+   * its id. A refusal here unlinks again, so no link is left without an agent.
+   */
+  createAgent: (
+    input: Readonly<{
+      provider: ExternalAgentProvider
+      label: string
+      connectionId: string
+      workspaceId?: string
+    }>
+  ) => Promise<string> | string
+  /**
+   * Replies are only handed over: the relay keeps each until `acknowledge` says it is in the chat,
+   * and the delivery reads answered only then (a signed-in workspace's chat is written by the
+   * window, which may be closed when a reply is opened).
+   */
+  holdReplies?: boolean
+  /**
+   * Whether a queued delivery can be sent now; a signed-in workspace's message text comes from the
+   * window, so one queued before a restart waits until the window hands it over again.
+   */
+  canSend?: (delivery: StoredExternalDelivery) => boolean
+  /** Told once a link can be sent messages (the webhook saved, or the dot subscribed). */
+  onSetUp?: (link: StoredExternalLink) => Promise<void> | void
   /** The message's text, opened from its seal; undefined when it cannot be opened. */
   messageText: (messageId: string) => Promise<string | undefined>
   /** What came before the message in its chat, oldest first. */
@@ -73,11 +99,15 @@ export type ExternalAgentRelayOptions = Readonly<{
    * conversation to each of its agents, apart from the agent's direct chats.
    */
   group?: (channelId: string, messageId: string | null) => ExternalAgentGroup | undefined
-  /** Adds the agent's answer to the chat, once per reply id. */
+  /**
+   * Adds the agent's answer to the chat, once per reply id. With `holdReplies`, `held` names the
+   * relay's reply to acknowledge once it is in the chat.
+   */
   appendReply: (
     delivery: StoredExternalDelivery,
     text: string,
-    replyId: string
+    replyId: string,
+    held?: Readonly<{ relayReplyId: string; late: boolean }>
   ) => Promise<void> | void
   fetchImpl?: typeof fetch
   now?: () => Date
@@ -184,7 +214,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
   function settleLocal(
     delivery: StoredExternalDelivery,
-    patch: Parameters<LocalAgentStore['updateExternalDelivery']>[1]
+    patch: Parameters<ExternalAgentTables['updateExternalDelivery']>[1]
   ) {
     const updated = store.updateExternalDelivery(delivery.deliveryKey, patch, iso())
     changed(updated)
@@ -271,7 +301,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     // In a group the conversation is the group and this agent: never one of its direct chats, and
     // never another agent's in the same group.
     const conversationRef = await externalAgentConversationRef(
-      options.workspaceId(),
+      options.workspaceId(delivery.agentId),
       group
         ? `${delivery.channelId}:${delivery.agentId}`
         : (delivery.channelId ?? `ping:${delivery.agentId}`)
@@ -413,6 +443,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     const updated = store.updateExternalLink(link.agentId, { webhookSet: true }, iso())
     if (!updated) return
     changed(undefined)
+    await options.onSetUp?.(updated)
     queue(updated, {
       deliveryKey: `ping:${crypto.randomUUID()}`,
       purpose: 'ping',
@@ -469,6 +500,16 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       if (delivery.purpose === 'ping') {
         store.updateExternalLink(link.agentId, { state: 'ready' }, iso())
         settleLocal(delivery, { state: 'answered', late: reply.late })
+      } else if (options.holdReplies) {
+        // Acknowledged once the window put it in the chat; until then the relay keeps it, so a
+        // restart in between opens it again.
+        if (delivery.state !== 'cancelled')
+          await options.appendReply(delivery, opened.text, opened.replyId, {
+            relayReplyId: reply.id,
+            late: reply.late,
+          })
+        else taken.push(reply.id)
+        continue
       } else if (delivery.state !== 'cancelled') {
         await options.appendReply(delivery, opened.text, opened.replyId)
         retryAt.delete(delivery.deliveryKey)
@@ -494,7 +535,11 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     const open = store.openExternalDeliveries()
     const due = now().getTime()
     for (const delivery of open)
-      if (delivery.state === 'queued' && (retryAt.get(delivery.deliveryKey) ?? 0) <= due)
+      if (
+        delivery.state === 'queued' &&
+        (retryAt.get(delivery.deliveryKey) ?? 0) <= due &&
+        (options.canSend?.(delivery) ?? true)
+      )
         await send(delivery).catch((error: unknown) =>
           log(`external agent: sending ${delivery.deliveryKey} failed: ${String(error)}`)
         )
@@ -567,7 +612,9 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
      * Links a provider's agent: a key pair for its replies (the private half to the keychain), the
      * link on Adea, and an agent here to chat with. The connector token is answered once.
      */
-    async connect(input: Readonly<{ provider: ExternalAgentProvider; label: string }>): Promise<
+    async connect(
+      input: Readonly<{ provider: ExternalAgentProvider; label: string; workspaceId?: string }>
+    ): Promise<
       Readonly<{
         agentId: string
         token: string
@@ -589,34 +636,40 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       const answer = created.body as ApiExternalAgentConnectionCreated
       const connectionId = answer.connection.id
       secrets.set(replyKeyAccount(connectionId), keys.privateKey)
-      const stamp = iso()
-      const agentId = crypto.randomUUID()
-      const link = store.transaction(() => {
-        store.insertAgent({
-          id: agentId,
-          name: input.label,
-          roleSummary: null,
-          lifecycleState: 'active',
-          revision: 1,
-          createdAt: stamp,
-          updatedAt: stamp,
-          idempotencyKey: null,
-        })
-        return store.insertExternalLink({
-          agentId,
-          connectionId,
+      let agentId: string
+      try {
+        agentId = await options.createAgent({
           provider: input.provider,
-          state: 'pending',
-          webhookSet: false,
-          createdAt: stamp,
-          updatedAt: stamp,
+          label: input.label,
+          connectionId,
+          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
         })
+      } catch (error) {
+        // No agent to chat with: the link is taken back, so the person can simply try again.
+        await cloud('DELETE', `/api/v1/account/external-agents/${connectionId}`).catch(
+          () => undefined
+        )
+        secrets.delete(replyKeyAccount(connectionId))
+        throw error instanceof ExternalAgentRefusal
+          ? error
+          : new ExternalAgentRefusal(503, 'relay_unavailable')
+      }
+      const stamp = iso()
+      const link = store.insertExternalLink({
+        agentId,
+        ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+        connectionId,
+        provider: input.provider,
+        state: 'pending',
+        webhookSet: false,
+        createdAt: stamp,
+        updatedAt: stamp,
       })
       return { agentId, token: answer.token, mcpUrl: answer.mcpUrl, link: view(link) }
     },
 
     /** Saves the Grok routine's webhook (to the keychain) and checks the link with a ping. */
-    saveWebhook(agentId: string, webhook: Webhook) {
+    async saveWebhook(agentId: string, webhook: Webhook) {
       const link = linkOrRefuse(agentId)
       if (link.provider !== 'grok_bot') throw new ExternalAgentRefusal(400, 'invalid_request')
       if (!isExternalAgentWebhook(webhook)) throw new ExternalAgentRefusal(400, 'invalid_webhook')
@@ -625,6 +678,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         JSON.stringify({ url: webhook.url, key: webhook.key })
       )
       const updated = store.updateExternalLink(agentId, { webhookSet: true }, iso())!
+      await options.onSetUp?.(updated)
       queue(updated, {
         deliveryKey: `ping:${crypto.randomUUID()}`,
         purpose: 'ping',
@@ -685,6 +739,24 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
     deliveries: (channelId: string, limit = 50) =>
       store.channelExternalDeliveries(channelId, limit).map(deliveryView),
+
+    /**
+     * With `holdReplies`: a held reply is in the chat now. Its delivery reads answered and the
+     * relay drops the reply.
+     */
+    async acknowledge(deliveryKey: string, relayReplyId: string, late: boolean) {
+      const delivery = store.externalDelivery(deliveryKey)
+      if (!delivery) return
+      if (delivery.state !== 'answered' && delivery.state !== 'cancelled') {
+        retryAt.delete(deliveryKey)
+        settleLocal(delivery, { state: 'answered', late })
+      }
+      const cloud = options.cloud()
+      if (!cloud) return
+      await cloud('POST', `/api/v1/account/external-agents/${delivery.connectionId}/replies/ack`, {
+        replyIds: [relayReplyId],
+      }).catch(() => undefined)
+    },
 
     tick,
     start(intervalMs = 3_000) {

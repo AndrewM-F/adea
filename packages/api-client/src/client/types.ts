@@ -102,6 +102,17 @@ export type ApiExternalAgentDeliveryStatus = Readonly<{
   failureCode: string | null
   late: boolean
 }>
+/** An answer this machine opened for a signed-in workspace's chat, waiting to be posted. */
+export type ApiHeldExternalAgentReply = Readonly<{
+  relayReplyId: string
+  agentId: string
+  channelId: string
+  messageId: string
+  replyId: string
+  text: string
+}>
+/** One earlier message handed to an external agent with a new one. */
+export type ApiExternalAgentHistoryEntry = Readonly<{ role: 'person' | 'agent'; text: string }>
 export type ApiWorkspaceLeadResponse = Readonly<{ lead: AgentSummary | null }>
 
 export type ApiArtifactCreateInput = Readonly<{

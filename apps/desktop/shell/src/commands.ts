@@ -64,6 +64,21 @@ import {
   type CortanaWorkspaceLane,
 } from './cortana-add-on/host'
 import type { LocalAgent } from './local-agent/service'
+import { ExternalAgentRefusal } from './local-agent/external-agents'
+
+/** What the window may ask of the signed-in workspace's external agent links. */
+const SIGNED_IN_EXTERNAL_METHODS = new Set([
+  'list',
+  'view',
+  'connect',
+  'saveWebhook',
+  'ping',
+  'unlink',
+  'deliver',
+  'deliveries',
+  'held',
+  'acknowledge',
+])
 import {
   USAGE_LIMIT_PROVIDERS,
   type UsageLimitProvider,
@@ -1628,6 +1643,32 @@ export function createCommandSurface(
       )
         throw new Error('local_agent_invalid')
       return agent.invoke(area, method, Array.isArray(args?.args) ? args.args : [])
+    },
+    // Agents that live with a provider (#387), linked from this machine in a signed-in workspace:
+    // the window hands over message text and posts the answers (signed-in-external-agents.ts).
+    external_agent_invoke: async (args) => {
+      const agents = options?.localAgent?.signedInExternalAgents
+      const method = args?.method
+      const input = Array.isArray(args?.args) ? args.args : []
+      if (!agents) throw new Error('external_agents_unavailable')
+      if (typeof method !== 'string' || !SIGNED_IN_EXTERNAL_METHODS.has(method))
+        throw new Error('external_agents_invalid')
+      // Only the workspace this window is signed in to: its first argument, always.
+      const authorized = options?.authorizedWorkspaceId?.()
+      if (typeof input[0] !== 'string' || (authorized !== undefined && input[0] !== authorized))
+        throw new Error('external_agents_invalid')
+      try {
+        return {
+          ok: true,
+          value: await (agents[method as keyof typeof agents] as (...values: unknown[]) => unknown)(
+            ...input
+          ),
+        }
+      } catch (error) {
+        if (error instanceof ExternalAgentRefusal)
+          return { ok: false, status: error.status, code: error.code }
+        throw error
+      }
     },
     // The Cortana add-on in the App Library: review, install, update, activate, deactivate,
     // uninstall.

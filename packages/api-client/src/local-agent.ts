@@ -137,3 +137,17 @@ export function localAgentDrivers(port: LocalAgentPort): LocalAgentDrivers {
     models: models as AgentHqModelConnectionsClient,
   }
 }
+
+/**
+ * The desktop's links to agents that live with a provider (#387) in a signed-in workspace: the
+ * shell carries each link and delivers messages, and the window hands it message text and posts
+ * the answers it opened. Every call names its workspace first.
+ */
+export type SignedInExternalAgentPort = Readonly<{
+  call: (
+    method: string,
+    args: readonly unknown[]
+  ) => Promise<
+    Readonly<{ ok: true; value: unknown }> | Readonly<{ ok: false; status: number; code: string }>
+  >
+}>
