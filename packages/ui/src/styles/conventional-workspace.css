@@ -845,6 +845,12 @@
   background: radial-gradient(circle, var(--primary) 0%, transparent 70%);
   opacity: 0.3;
 }
+.conventional-agent-grid [data-external-agent-mark='grok_bot'] {
+  mask: url('/third-party/grok-mark.svg') center / contain no-repeat;
+}
+.conventional-agent-grid [data-external-agent-mark='openai_dot'] {
+  mask: url('/third-party/openai-mark.svg') center / contain no-repeat;
+}
 /* A provider no agent is linked from yet: dashed, flat and faded so it reads as switched off.
    Only its Connect button keeps full strength. */
 .conventional-agent-grid > [data-provider-card] {

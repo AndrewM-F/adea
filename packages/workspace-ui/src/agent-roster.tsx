@@ -27,7 +27,6 @@ import {
 import { agentProfileStateNotice } from './agent-profile-state'
 import type { ExternalAgentService } from './external-agent-connect'
 import { EXTERNAL_PROVIDER_LABELS, EXTERNAL_PROVIDERS } from './external-agent-labels'
-import { EXTERNAL_PROVIDER_MARKS } from './external-agent-marks'
 import { keyedRows } from './keyed-rows'
 import { profilePhotoFromFile } from './local-profile'
 import { createClientRequestId } from './request-id'
@@ -148,7 +147,6 @@ type ExternalProvider = ApiExternalAgentLink['provider']
  * lives with, else the bot glyph.
  */
 function AgentLogo(props: { src?: string; provider?: ExternalProvider }) {
-  const mark = () => (props.provider ? EXTERNAL_PROVIDER_MARKS[props.provider] : undefined)
   return (
     <span
       aria-hidden="true"
@@ -160,12 +158,11 @@ function AgentLogo(props: { src?: string; provider?: ExternalProvider }) {
         when={props.src}
         keyed
         fallback={
-          <Show when={mark()} fallback={<Bot class="relative size-12 text-muted-foreground" />}>
-            {(current) => (
-              <svg viewBox={current().viewBox} class="relative size-14" fill="currentColor">
-                <path d={current().d} />
-              </svg>
-            )}
+          <Show
+            when={props.provider}
+            fallback={<Bot class="relative size-12 text-muted-foreground" />}
+          >
+            <span data-external-agent-mark={props.provider} class="relative size-14 bg-current" />
           </Show>
         }
       >
