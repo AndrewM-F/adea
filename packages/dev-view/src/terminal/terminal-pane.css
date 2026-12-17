@@ -635,6 +635,17 @@
   cursor: default;
 }
 
+.dev-terminal-password-field {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.dev-terminal-password-field input {
+  font-family: var(--dev-terminal-font);
+  font-size: var(--text-xs);
+}
+
 .dev-terminal-completions {
   position: absolute;
   inset-block-end: calc(100% + 0.25rem);

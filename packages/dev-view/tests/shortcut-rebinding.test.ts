@@ -51,13 +51,13 @@ async function reload(tag: string, platform: 'mac' | 'linux' | 'windows') {
 
 describe('rebinding shortcuts', () => {
   test('every shortcut can be moved, the app-wide ones included', () => {
-    expect(setShortcutChord('app.search', { meta: true, key: 'j' })).toEqual({ ok: true })
-    expect(matchShortcut({ key: 'j', metaKey: true }, 'app.search')).toBe(true)
+    expect(setShortcutChord('app.search', { meta: true, key: 'u' })).toEqual({ ok: true })
+    expect(matchShortcut({ key: 'u', metaKey: true }, 'app.search')).toBe(true)
     expect(matchShortcut({ key: 'k', metaKey: true }, 'app.search')).toBe(false)
     expect(
       setShortcutChord('dev.pane-move-left', { meta: true, shift: true, key: 'arrowleft' })
     ).toEqual({ ok: true })
-    expect(setShortcutChord('nope', { meta: true, key: 'j' })).toMatchObject({ ok: false })
+    expect(setShortcutChord('nope', { meta: true, key: 'u' })).toMatchObject({ ok: false })
     for (const entry of effectiveShortcuts())
       expect([entry.id, setShortcutChord(entry.id, null)]).toEqual([entry.id, { ok: true }])
   })

@@ -2407,26 +2407,39 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           schedulePreferences(undefined, next)
           setAnnouncement(next ? 'Focus mode enabled' : 'Focus mode disabled')
         },
-        moveFocusedPane: ({ step, direction }) => {
-          const state = layout()
-          const neighbor = neighborLeaf(state, state.focusedLeafId, step)
-          if (!neighbor) {
-            setAnnouncement('No adjacent pane to move into')
-            return
-          }
-          const suffix = ++nextPaneId
-          updateLayout((current) =>
-            movePane(
-              current,
-              current.focusedLeafId,
-              neighbor.id,
-              step === 1 ? 'after' : 'before',
-              direction,
-              `dev-move-${suffix}`
+        moveFocusedPane: ({ step, direction, arrow }) => {
+          if (chatShown() || zoomedLeaf()) return
+          void directionalLayout().then(({ swapInDirection }) => {
+            if (chatShown() || zoomedLeaf()) return
+            const state = layout()
+            if (arrow) {
+              const swapped = swapInDirection(state, state.focusedLeafId, arrow)
+              if (swapped !== state) {
+                updateLayout(() => swapped)
+                focusPaneElement(state.focusedLeafId)
+                setAnnouncement('Pane moved')
+                return
+              }
+            }
+            const neighbor = neighborLeaf(state, state.focusedLeafId, step)
+            if (!neighbor) {
+              setAnnouncement('No adjacent pane to move into')
+              return
+            }
+            const suffix = ++nextPaneId
+            updateLayout((current) =>
+              movePane(
+                current,
+                current.focusedLeafId,
+                neighbor.id,
+                step === 1 ? 'after' : 'before',
+                direction,
+                `dev-move-${suffix}`
+              )
             )
-          )
-          focusPaneElement(state.focusedLeafId)
-          setAnnouncement('Pane moved')
+            focusPaneElement(state.focusedLeafId)
+            setAnnouncement('Pane moved')
+          })
         },
         newWorktree: () => openNewWorktree?.(),
         projectActions: () => openProjectActions?.(),
@@ -2524,6 +2537,30 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             if (chatShown() || countLeaves(layout().center) < 2) return
             updateLayout(equalizeLayout)
             setAnnouncement('Panes evened out')
+          })
+        },
+        toggleSplitDirection: () => {
+          if (chatShown() || zoomedLeaf() || countLeaves(layout().center) < 2) return
+          void directionalLayout().then(({ toggleSplitDirection }) => {
+            if (chatShown() || zoomedLeaf() || countLeaves(layout().center) < 2) return
+            const before = layout()
+            const next = toggleSplitDirection(before, before.focusedLeafId)
+            if (next !== before) {
+              updateLayout(() => next)
+              setAnnouncement('Split orientation toggled')
+            }
+          })
+        },
+        swapSplitChildren: () => {
+          if (chatShown() || zoomedLeaf() || countLeaves(layout().center) < 2) return
+          void directionalLayout().then(({ swapSplitChildren }) => {
+            if (chatShown() || zoomedLeaf() || countLeaves(layout().center) < 2) return
+            const before = layout()
+            const next = swapSplitChildren(before, before.focusedLeafId)
+            if (next !== before) {
+              updateLayout(() => next)
+              setAnnouncement('Split sides swapped')
+            }
           })
         },
         closeSession: () => {

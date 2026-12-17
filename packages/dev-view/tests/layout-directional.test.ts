@@ -6,6 +6,9 @@ import {
   leafInDirection,
   leafRects,
   resizeInDirection,
+  swapInDirection,
+  swapSplitChildren,
+  toggleSplitDirection,
 } from '../src/layout/directional'
 import type { DevLayoutState } from '../src/layout/operations'
 
@@ -68,5 +71,40 @@ describe('panes by direction', () => {
     expect(rects.get('c')!.width).toBeCloseTo(1 / 3)
     expect(rects.get('d')!.width).toBeCloseTo(1 / 3)
     expect(equalizeLayout(even)).toBe(even)
+  })
+
+  test('toggleSplitDirection flips the focused pane split between row and column', () => {
+    const toggled = toggleSplitDirection(state, 'c')
+    const rects = leafRects(toggled.center)
+    // c and d were side-by-side in `bottom`; now c is stacked above d.
+    expect(rects.get('c')!.width).toBeCloseTo(0.5)
+    expect(rects.get('d')!.width).toBeCloseTo(0.5)
+    expect(rects.get('c')!.y).toBeLessThan(rects.get('d')!.y)
+    // Toggling again returns to the original orientation.
+    const back = toggleSplitDirection(toggled, 'c')
+    expect(leafRects(back.center).get('c')!.x).toBeLessThan(leafRects(back.center).get('d')!.x)
+  })
+
+  test('swapSplitChildren swaps the two sides of the focused pane split and mirrors its ratio', () => {
+    const asymmetric = resizeInDirection(state, 'c', 'right')
+    const before = leafRects(asymmetric.center)
+    const swapped = swapSplitChildren(asymmetric, 'c')
+    const after = leafRects(swapped.center)
+    // d is now on the left of c and each pane keeps its own width.
+    expect(after.get('d')!.x).toBeLessThan(after.get('c')!.x)
+    expect(after.get('d')!.width).toBeCloseTo(before.get('d')!.width)
+    expect(after.get('c')!.width).toBeCloseTo(before.get('c')!.width)
+  })
+
+  test('swapInDirection swaps with the touching pane in that geometric direction', () => {
+    // From c (bottom-left of right half), left is a and up is b.
+    const swappedLeft = swapInDirection(state, 'c', 'left')
+    expect(leafRects(swappedLeft.center).get('c')).toEqual(leafRects(state.center).get('a'))
+    expect(leafRects(swappedLeft.center).get('a')).toEqual(leafRects(state.center).get('c'))
+    const swappedUp = swapInDirection(state, 'c', 'up')
+    expect(leafRects(swappedUp.center).get('c')).toEqual(leafRects(state.center).get('b'))
+    expect(leafRects(swappedUp.center).get('b')).toEqual(leafRects(state.center).get('c'))
+    // At the edge, swapInDirection is a no-op.
+    expect(swapInDirection(state, 'a', 'left')).toBe(state)
   })
 })

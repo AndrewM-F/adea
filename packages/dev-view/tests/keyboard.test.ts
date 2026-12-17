@@ -41,6 +41,8 @@ function recordingActions(): DevShortcutActions & { calls: string[] } {
     focusPaneInDirection: (direction) => calls.push(`focus-pane:${direction}`),
     resizePane: (direction) => calls.push(`resize:${direction}`),
     equalizePanes: () => calls.push('equalize'),
+    toggleSplitDirection: () => calls.push('toggle-split'),
+    swapSplitChildren: () => calls.push('swap-split'),
     closeSession: () => calls.push('close-session'),
     renameSession: () => calls.push('rename-session'),
     focusNeighborTab: (step) => {
@@ -211,6 +213,8 @@ describe('Dev keyboard controller', () => {
     target.dispatchEvent(terminalKeyEvent({ key: 'ArrowLeft', metaKey: true, altKey: true }))
     target.dispatchEvent(keyEvent({ key: 'ArrowUp', metaKey: true, ctrlKey: true }))
     target.dispatchEvent(keyEvent({ key: '=', metaKey: true, ctrlKey: true }))
+    target.dispatchEvent(terminalKeyEvent({ key: 'j', metaKey: true }))
+    target.dispatchEvent(terminalKeyEvent({ key: '∆', code: 'KeyJ', metaKey: true, altKey: true }))
     target.dispatchEvent(keyEvent({ key: 'w', metaKey: true, altKey: true, code: 'KeyW' }))
     target.dispatchEvent(keyEvent({ key: 'r', metaKey: true, shiftKey: true }))
     mac.dispose()
@@ -218,6 +222,8 @@ describe('Dev keyboard controller', () => {
       'focus-pane:left',
       'resize:up',
       'equalize',
+      'toggle-split',
+      'swap-split',
       'close-session',
       'rename-session',
     ])
@@ -228,6 +234,12 @@ describe('Dev keyboard controller', () => {
     target.dispatchEvent(terminalKeyEvent({ key: 'ArrowRight', altKey: true }))
     target.dispatchEvent(terminalKeyEvent({ key: 'L', altKey: true, shiftKey: true, code: 'KeyL' }))
     target.dispatchEvent(terminalKeyEvent({ key: 'E', altKey: true, shiftKey: true, code: 'KeyE' }))
+    target.dispatchEvent(
+      terminalKeyEvent({ key: 'J', ctrlKey: true, shiftKey: true, code: 'KeyJ' })
+    )
+    target.dispatchEvent(
+      terminalKeyEvent({ key: 'K', ctrlKey: true, shiftKey: true, code: 'KeyK' })
+    )
     // Alt+Shift+W closes the session, from the terminal and from the page (#336 Q32).
     target.dispatchEvent(terminalKeyEvent({ key: 'W', altKey: true, shiftKey: true, code: 'KeyW' }))
     target.dispatchEvent(keyEvent({ key: 'W', altKey: true, shiftKey: true, code: 'KeyW' }))
@@ -239,6 +251,8 @@ describe('Dev keyboard controller', () => {
       'focus-pane:right',
       'resize:right',
       'equalize',
+      'toggle-split',
+      'swap-split',
       'close-session',
       'close-session',
     ])

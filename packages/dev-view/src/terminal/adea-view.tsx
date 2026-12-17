@@ -6,7 +6,9 @@
 // from Adea's own UI primitives. No donor UI code, names or strings.
 import { matchShortcut } from '../shortcuts'
 import { ToolbarActionButton } from '../toolbar-action-button'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Input } from '@adea-ai/ui/components/ui/input'
 import {
   Dialog,
   DialogContent,
@@ -26,6 +28,8 @@ import {
   Clock,
   Copy,
   CornerDownLeft,
+  Eye,
+  EyeOff,
   FileOutput,
   GitCompareArrows,
   GitFork,
@@ -205,9 +209,29 @@ export function CommandInput(props: {
    * takes no typing; focusing it hands focus to the terminal, where the program reads keys.
    */
   busy?: { placeholder: string; onFocus: () => void }
+  /**
+   * A running program is asking for a password or passphrase: masks typed characters, offers a
+   * reveal toggle, disables history/completions, and sends the secret on Enter.
+   */
+  password?: {
+    prompt: string
+    value: string
+    onInput: (value: string) => void
+    onSubmit: () => void
+    onInterrupt: () => void
+    ref?: (element: HTMLInputElement) => void
+  }
   ref?: (element: HTMLTextAreaElement) => void
 }): JSX.Element {
   let textarea: HTMLTextAreaElement | undefined
+  let passwordInput: HTMLInputElement | undefined
+  const [revealed, setRevealed] = createSignal(false)
+  createEffect(
+    () => props.password?.prompt,
+    () => {
+      setRevealed(false)
+    }
+  )
   const [menu, setMenu] = createSignal<CompletionRequest | undefined>()
   const [active, setActive] = createSignal(0)
   // A path word asks the host for its files and folders, a beat after the last keystroke.
@@ -387,67 +411,132 @@ export function CommandInput(props: {
     }
   }
 
+  function onPasswordKeyDown(event: KeyboardEvent): void {
+    if (isImeComposing(event)) return
+    const pw = props.password
+    if (!pw) return
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      pw.onSubmit()
+      return
+    }
+    if (event.key === 'c' && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      event.preventDefault()
+      pw.onInterrupt()
+    }
+  }
+
   return (
-    <div class="dev-terminal-command-input" data-terminal-command-input="">
-      <div class="dev-terminal-command-input-field">
-        <div class="dev-terminal-command-ghost" aria-hidden="true">
-          <span class="dev-terminal-command-ghost-typed">{props.draft}</span>
-          <span class="dev-terminal-command-ghost-suggestion">{ghost()}</span>
-        </div>
-        <Textarea
-          ref={(element: HTMLTextAreaElement) => {
-            textarea = element
-            // A ref is handed over once, when the element is made.
-            untrack(() => props.ref)?.(element)
-          }}
-          rows={Math.min(6, props.draft.split('\n').length)}
-          variant="code"
-          resize="none"
-          spellcheck={false}
-          autocapitalize="off"
-          autocomplete="off"
-          aria-label="Command input"
-          aria-autocomplete="list"
-          aria-controls="dev-terminal-completions"
-          placeholder={props.busy?.placeholder ?? 'Run a command'}
-          readonly={props.busy !== undefined}
-          data-busy={props.busy ? 'true' : undefined}
-          onFocus={() => props.busy?.onFocus()}
-          value={props.draft}
-          onInput={(event) => props.onDraft(event.currentTarget.value)}
-          onPaste={(event) => props.onPaste(event)}
-          onKeyDown={onKeyDown}
-        />
-      </div>
-      <Show when={menu()}>
-        {(open) => (
-          <div
-            class="dev-terminal-completions"
-            id="dev-terminal-completions"
-            aria-label="Completions"
-          >
-            <span class="dev-terminal-sr" aria-live="polite">
-              {`${open().items.length} completions. Up and Down choose, Enter or Tab takes one.`}
-            </span>
-            <For each={open().items}>
-              {(item, index) => (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  tabindex={-1}
-                  aria-pressed={index() === active() ? 'true' : 'false'}
-                  data-active={index() === active() ? 'true' : undefined}
-                  onMouseDown={(event: MouseEvent) => {
-                    event.preventDefault()
-                    accept(item.value, open())
-                  }}
+    <div
+      class="dev-terminal-command-input"
+      data-terminal-command-input=""
+      data-password={props.password ? 'true' : undefined}
+    >
+      <Show
+        when={props.password}
+        fallback={
+          <>
+            <div class="dev-terminal-command-input-field">
+              <div class="dev-terminal-command-ghost" aria-hidden="true">
+                <span class="dev-terminal-command-ghost-typed">{props.draft}</span>
+                <span class="dev-terminal-command-ghost-suggestion">{ghost()}</span>
+              </div>
+              <Textarea
+                ref={(element: HTMLTextAreaElement) => {
+                  textarea = element
+                  // A ref is handed over once, when the element is made.
+                  untrack(() => props.ref)?.(element)
+                }}
+                rows={Math.min(6, props.draft.split('\n').length)}
+                variant="code"
+                resize="none"
+                spellcheck={false}
+                autocapitalize="off"
+                autocomplete="off"
+                aria-label="Command input"
+                aria-autocomplete="list"
+                aria-controls="dev-terminal-completions"
+                placeholder={props.busy?.placeholder ?? 'Run a command'}
+                readonly={props.busy !== undefined}
+                data-busy={props.busy ? 'true' : undefined}
+                onFocus={() => props.busy?.onFocus()}
+                value={props.draft}
+                onInput={(event) => props.onDraft(event.currentTarget.value)}
+                onPaste={(event) => props.onPaste(event)}
+                onKeyDown={onKeyDown}
+              />
+            </div>
+            <Show when={menu()}>
+              {(open) => (
+                <div
+                  class="dev-terminal-completions"
+                  id="dev-terminal-completions"
+                  aria-label="Completions"
                 >
-                  <code>{item.value}</code>
-                  <span>{item.detail}</span>
-                </Button>
+                  <span class="dev-terminal-sr" aria-live="polite">
+                    {`${open().items.length} completions. Up and Down choose, Enter or Tab takes one.`}
+                  </span>
+                  <For each={open().items}>
+                    {(item, index) => (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        tabindex={-1}
+                        aria-pressed={index() === active() ? 'true' : 'false'}
+                        data-active={index() === active() ? 'true' : undefined}
+                        onMouseDown={(event: MouseEvent) => {
+                          event.preventDefault()
+                          accept(item.value, open())
+                        }}
+                      >
+                        <code>{item.value}</code>
+                        <span>{item.detail}</span>
+                      </Button>
+                    )}
+                  </For>
+                </div>
               )}
-            </For>
+            </Show>
+          </>
+        }
+      >
+        {(pw) => (
+          <div class="dev-terminal-password-field">
+            <Input
+              ref={(element: HTMLInputElement) => {
+                passwordInput = element
+                untrack(() => pw().ref)?.(element)
+              }}
+              type={revealed() ? 'text' : 'password'}
+              size="sm"
+              class="flex-1"
+              spellcheck={false}
+              autocapitalize="off"
+              autocomplete="off"
+              aria-label="Password input"
+              placeholder={pw().prompt || 'Enter password'}
+              value={pw().value}
+              onInput={(event) => pw().onInput(event.currentTarget.value)}
+              onKeyDown={onPasswordKeyDown}
+            />
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              tooltip={revealed() ? 'Hide password' : 'Show password'}
+              aria-label={revealed() ? 'Hide password' : 'Show password'}
+              aria-pressed={revealed() ? 'true' : 'false'}
+              onMouseDown={(event: MouseEvent) => event.preventDefault()}
+              onClick={() => {
+                setRevealed((current) => !current)
+                passwordInput?.focus()
+              }}
+            >
+              <Show when={revealed()} fallback={<Eye aria-hidden="true" />}>
+                <EyeOff aria-hidden="true" />
+              </Show>
+            </ActionButton>
           </div>
         )}
       </Show>

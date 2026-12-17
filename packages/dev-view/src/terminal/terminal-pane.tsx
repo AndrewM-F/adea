@@ -87,6 +87,7 @@ import { TerminalSessionTips, sessionTipsHidden } from './session-tips'
 import { agentToolbarSide, toolbarPreferences } from './toolbar-preferences'
 import { agentExitPlan, detectCliAgent, runningCliAgent, type CliAgent } from './agents'
 import { rememberCommand } from './completions'
+import { detectPasswordPrompt } from './password-prompt'
 import { registerTuiBridge } from './tui-bridge'
 import { readTuiScreen } from './tui-screen'
 import {
@@ -464,6 +465,13 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [inputDraft, setInputDraft] = createSignal('')
   const [inputHistoryIndex, setInputHistoryIndex] = createSignal<number | null>(null)
   let commandInputElement: HTMLTextAreaElement | undefined
+  const [passwordPrompt, setPasswordPrompt] = createSignal<
+    { prompt: string; lineY: number } | undefined
+  >(undefined)
+  const [passwordDraft, setPasswordDraft] = createSignal('')
+  let passwordInputElement: HTMLInputElement | undefined
+  let dismissedPasswordLine: { lineY: number; raw: string } | undefined
+  onCleanup(() => setPasswordDraft(''))
   const currentBlock = createMemo(() => {
     blockVersion()
     return blockTracker.current()
@@ -944,6 +952,68 @@ export function TerminalPane(props: TerminalPaneProps) {
    * that prompt, so the terminal never echoes it as type-ahead and then draws it a second time.
    */
   let heldCommand: string | undefined
+
+  function syncPasswordPrompt(): void {
+    if (!showCommandInput() || !inputBusy()) {
+      if (passwordPrompt()) {
+        setPasswordPrompt(undefined)
+        setPasswordDraft('')
+      }
+      dismissedPasswordLine = undefined
+      return
+    }
+    const buffer = terminal.buffer.active
+    const lineY = buffer.baseY + buffer.cursorY
+    const raw = buffer.getLine(lineY)?.translateToString(true) ?? ''
+    if (
+      dismissedPasswordLine &&
+      (dismissedPasswordLine.lineY !== lineY || dismissedPasswordLine.raw !== raw)
+    ) {
+      dismissedPasswordLine = undefined
+    }
+    const detected =
+      dismissedPasswordLine &&
+      dismissedPasswordLine.lineY === lineY &&
+      dismissedPasswordLine.raw === raw
+        ? undefined
+        : detectPasswordPrompt(raw)
+    const current = passwordPrompt()
+    if (detected === undefined) {
+      if (current) {
+        setPasswordPrompt(undefined)
+        setPasswordDraft('')
+      }
+      return
+    }
+    if (current?.prompt !== detected || current?.lineY !== lineY) {
+      setPasswordPrompt({ prompt: detected, lineY })
+    }
+  }
+
+  function submitPasswordDraft(): void {
+    if (!passwordPrompt()) return
+    const secret = passwordDraft()
+    const buffer = terminal.buffer.active
+    const lineY = buffer.baseY + buffer.cursorY
+    const raw = buffer.getLine(lineY)?.translateToString(true) ?? ''
+    dismissedPasswordLine = { lineY, raw }
+    setPasswordDraft('')
+    setPasswordPrompt(undefined)
+    // Never record passwords in command history; write directly to the PTY stream.
+    transport.write(ENCODER.encode(`${secret}\r`))
+    terminal.focus()
+  }
+
+  function interruptPasswordPrompt(): void {
+    const buffer = terminal.buffer.active
+    const lineY = buffer.baseY + buffer.cursorY
+    const raw = buffer.getLine(lineY)?.translateToString(true) ?? ''
+    dismissedPasswordLine = { lineY, raw }
+    setPasswordDraft('')
+    setPasswordPrompt(undefined)
+    interruptTerminal()
+    terminal.focus()
+  }
 
   function sendInputDraft(): void {
     if (inputBusy()) return
@@ -1465,6 +1535,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     let growFrame = 0
     const written = terminal.onWriteParsed(() => {
       readKeyModes()
+      syncPasswordPrompt()
       if (growFrame || currentBlock()?.state !== 'running') return
       growFrame = requestAnimationFrame(() => {
         growFrame = 0
@@ -1495,6 +1566,12 @@ export function TerminalPane(props: TerminalPaneProps) {
     // checked once its state has settled, as before.
     let pointerDown = false
     const toCommandInput = () => {
+      if (passwordPrompt() && passwordInputElement) {
+        passwordInputElement.focus({ preventScroll: true })
+        const row = terminal.buffer.active.cursorY
+        terminal.refresh(row, row)
+        return
+      }
       if (!promptTakesInput() || !commandInputElement) return
       commandInputElement.focus({ preventScroll: true })
       // The grid painted its cursor for the moment it held focus: draw that row again unfocused.
@@ -1654,6 +1731,27 @@ export function TerminalPane(props: TerminalPaneProps) {
     () => (opened() ? view() === 'adea' : undefined),
     (framesVisible) => {
       if (framesVisible !== undefined) blockTracker.setFramesVisible(framesVisible)
+    }
+  )
+  // Clear any active password prompt once the running command finishes or the input hides.
+  createEffect(
+    () => opened() && showCommandInput() && inputBusy(),
+    () => {
+      syncPasswordPrompt()
+    }
+  )
+  // When a password prompt appears while this terminal has focus, move focus to the masked input.
+  createEffect(
+    () => opened() && passwordPrompt() !== undefined,
+    (active) => {
+      if (!active) return
+      queueMicrotask(() => {
+        if (!passwordPrompt() || !passwordInputElement) return
+        const document = surface()?.ownerDocument
+        if (document?.activeElement === terminal.textarea) {
+          passwordInputElement.focus({ preventScroll: true })
+        }
+      })
     }
   )
   // The wrapper's report arrives after the grid took focus (a pane opening, or attaching again to
@@ -2019,9 +2117,22 @@ export function TerminalPane(props: TerminalPaneProps) {
             onHistory={stepInputHistory}
             onInterrupt={interruptTerminal}
             {...(props.completePath ? { completePath: props.completePath } : {})}
-            {...(inputBusy()
-              ? { busy: { placeholder: busyPlaceholder(), onFocus: () => terminal.focus() } }
-              : {})}
+            {...(passwordPrompt()
+              ? {
+                  password: {
+                    prompt: passwordPrompt()!.prompt,
+                    value: passwordDraft(),
+                    onInput: setPasswordDraft,
+                    onSubmit: submitPasswordDraft,
+                    onInterrupt: interruptPasswordPrompt,
+                    ref: (element: HTMLInputElement) => {
+                      passwordInputElement = element
+                    },
+                  },
+                }
+              : inputBusy()
+                ? { busy: { placeholder: busyPlaceholder(), onFocus: () => terminal.focus() } }
+                : {})}
             onPaste={(event) => {
               const text = event.clipboardData?.getData('text/plain') ?? ''
               if (!pasteNeedsConfirmation(text)) return
