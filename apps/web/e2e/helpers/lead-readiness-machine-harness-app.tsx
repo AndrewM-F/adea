@@ -1,3 +1,4 @@
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import './harness.css'
 import { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RelayDeviceAnswer } from '@adea-ai/api-client/relay-device-fetch'
@@ -339,6 +340,7 @@ render(
           />
         </main>
       </QueryClientProvider>
+      <Toaster />
     </ThemeProvider>
   ),
   root
