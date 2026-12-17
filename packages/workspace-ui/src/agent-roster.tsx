@@ -177,7 +177,7 @@ const EXTERNAL_LINK_UNAVAILABLE = 'Not available in signed-in workspaces yet'
 
 /**
  * A provider Adea can link an agent from, with none linked yet. The card reads as switched off
- * (dashed, faded, "Not connected" in its top-right corner) so it is never mistaken for an agent,
+ * (dashed, "Not connected" in its top-right corner) so it is never mistaken for an agent,
  * and its one live control is Connect, which opens the connect sheet on that provider.
  */
 function ExternalProviderCard(props: {
@@ -205,7 +205,7 @@ function ExternalProviderCard(props: {
         <div class="flex min-w-0 flex-col items-center gap-3 text-center">
           <AgentLogo provider={props.provider} />
           <CardTitle id={titleId()} role="heading" aria-level="2" class="max-w-full">
-            <span class="block truncate text-muted-foreground" title={props.name}>
+            <span class="block truncate" title={props.name}>
               {props.name}
             </span>
           </CardTitle>

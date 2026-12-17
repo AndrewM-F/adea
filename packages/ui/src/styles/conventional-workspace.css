@@ -851,15 +851,13 @@
 .conventional-agent-grid [data-external-agent-mark='openai_dot'] {
   mask: url('/third-party/openai-mark.svg') center / contain no-repeat;
 }
-/* A provider no agent is linked from yet: dashed, flat and faded so it reads as switched off.
-   Only its Connect button keeps full strength. */
+/* A dashed card and muted mark distinguish unlinked providers without dimming their text. */
 .conventional-agent-grid > [data-provider-card] {
   border-style: dashed;
   background: transparent;
   box-shadow: none;
 }
-.conventional-agent-grid > [data-provider-card] > [data-slot='card-header'],
-.conventional-agent-grid > [data-provider-card] > [data-slot='card-content'] {
+.conventional-agent-grid > [data-provider-card] [data-external-agent-mark] {
   opacity: 0.6;
   filter: grayscale(1);
 }
