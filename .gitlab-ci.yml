@@ -825,7 +825,8 @@ cloudflare-preview-tests:
     - !reference [.adea-linux, before_script]
     - bun install --frozen-lockfile
   script:
-    - bun test apps/web/test/cloudflare-config.test.ts scripts/desktop/preview-availability.test.ts
+    # Resolve workspace source exports without building their dist outputs.
+    - bun test --conditions=development apps/web/test/cloudflare-config.test.ts scripts/desktop/preview-availability.test.ts
 
 # Queue admission only. Ready same-project merge requests targeting main run verification directly.
 mr-admission:
