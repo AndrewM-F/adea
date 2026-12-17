@@ -70,8 +70,11 @@ test('packed Plugins catalog keeps touch, failure, focus, and activation states 
   await page.keyboard.press('Enter')
   await expect(dialog.getByRole('heading', { name: 'Sample 1', exact: true })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Back to plugins' })).toBeFocused()
+  const installFailure = page
+    .getByRole('region', { name: 'Notifications' })
+    .getByText('The install could not be started.', { exact: true })
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toHaveText('The install could not be started.')
+  await expect(installFailure).toBeVisible()
   await expect(dialog.getByRole('heading', { name: 'Sample 1', exact: true })).toBeVisible()
   await expect(dialog.getByText('Plugin catalog unavailable')).toHaveCount(0)
   expect(await page.evaluate(() => window.pluginsCatalogHarness.installCalls())).toEqual([
@@ -80,7 +83,7 @@ test('packed Plugins catalog keeps touch, failure, focus, and activation states 
 
   await dialog.getByRole('button', { name: 'Back to plugins' }).click()
   await expect(sample).toBeFocused()
-  await expect(dialog.getByRole('alert')).toHaveText('The install could not be started.')
+  await expect(installFailure).toBeVisible()
   const app = dialog.locator('[data-catalog-entry-id]').filter({ hasText: 'Catalog-only app' })
   await app.click()
   await expect(dialog.getByRole('heading', { name: 'Catalog-only app', exact: true })).toBeVisible()

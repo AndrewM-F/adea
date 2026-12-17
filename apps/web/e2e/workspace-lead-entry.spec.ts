@@ -422,7 +422,15 @@ test('a lead left on a profile no machine runs switches back to Octy in Customiz
     id: DEVICE_LEAD_PROFILE_PIN.profileId,
     version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
   })
-  await expect(leadCard.getByText('Octy · default').first()).toBeVisible({ timeout: 30_000 })
+  await expect(form).toHaveCount(0)
+  // The roster card no longer prints available profiles. Reopen the form to verify
+  // the refetched choice, not the selection left in the original form.
+  await leadCard.getByRole('button', { name: /^Customize / }).click()
+  await expect(form.getByRole('combobox', { name: 'Profile' })).toHaveText(/Octy\s*default/)
+  await page
+    .getByRole('dialog', { name: 'Customize Workspace lead' })
+    .getByRole('button', { name: 'Close', exact: true })
+    .click()
   await openAgentModels(page)
   await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
     timeout: 30_000,
