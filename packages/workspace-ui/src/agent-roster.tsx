@@ -175,6 +175,9 @@ function AgentLogo(props: { src?: string; provider?: ExternalProvider }) {
   )
 }
 
+/** Connect's tooltip where this workspace's links cannot be made from this machine. */
+const EXTERNAL_LINK_UNAVAILABLE = 'Not available in signed-in workspaces yet'
+
 /**
  * A provider Adea can link an agent from, with none linked yet. The card reads as switched off
  * (dashed, faded, "Not connected" in its top-right corner) so it is never mistaken for an agent,
@@ -184,6 +187,8 @@ function ExternalProviderCard(props: {
   provider: ExternalProvider
   name: string
   detail: string
+  /** Why Connect cannot link from here (a workspace this machine does not serve), or none. */
+  unavailable?: string
   onConnect: (provider: ExternalProvider) => void
 }) {
   const titleId = () => `external-provider-card-${props.provider}`
@@ -218,16 +223,18 @@ function ExternalProviderCard(props: {
         </p>
       </CardContent>
       <CardFooter class="mt-auto min-w-0">
-        <Button
+        <ActionButton
           type="button"
           variant="outline"
           class="min-w-0 flex-1"
           aria-label={`Connect ${props.name}`}
+          disabled={props.unavailable !== undefined}
+          tooltip={props.unavailable}
           onClick={() => props.onConnect(props.provider)}
         >
           <Link2 aria-hidden="true" />
           <span class="truncate">Connect</span>
-        </Button>
+        </ActionButton>
       </CardFooter>
     </Card>
   )
@@ -422,8 +429,9 @@ export function AgentRoster(props: Props) {
   // own switched-off card after the agents, so the connections Adea supports are in plain sight.
   // Only a link the agent answered through (ready) takes the card away: a link still waiting for
   // its setup keeps it, so the card is never lost to a setup that was started and left.
+  // The cards show in every workspace; where this machine cannot link one (a signed-in workspace
+  // Adea serves), Connect says so instead of the cards going missing.
   const unconnectedProviders = createMemo(() => {
-    if (!props.externalAgents) return []
     const linked = new Set(
       props.agents.flatMap((agent) =>
         agent.external?.state === 'ready' ? [agent.external.provider] : []
@@ -541,6 +549,7 @@ export function AgentRoster(props: Props) {
               provider={entry.provider}
               name={entry.name}
               detail={entry.detail}
+              {...(props.externalAgents ? {} : { unavailable: EXTERNAL_LINK_UNAVAILABLE })}
               onConnect={openConnect}
             />
           )}

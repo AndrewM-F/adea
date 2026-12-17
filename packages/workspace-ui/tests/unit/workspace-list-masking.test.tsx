@@ -178,11 +178,17 @@ test('an Agent in a Project the reader cannot see never shows that Project id on
     [visibleProject]
   )
   await until(
-    () => root.querySelectorAll('.conventional-agent-grid > [role="article"]').length === 2,
+    () =>
+      root.querySelectorAll('.conventional-agent-grid > [role="article"]:not([data-provider-card])')
+        .length === 2,
     'the Agent cards'
   )
 
-  const cards = [...root.querySelectorAll('.conventional-agent-grid > [role="article"]')]
+  const cards = [
+    ...root.querySelectorAll(
+      '.conventional-agent-grid > [role="article"]:not([data-provider-card])'
+    ),
+  ]
   expect(cards).toHaveLength(2)
   const hidden = cards.find((card) => card.textContent?.includes('Ops Agent'))
   const visible = cards.find((card) => card.textContent?.includes('Launch Agent'))
