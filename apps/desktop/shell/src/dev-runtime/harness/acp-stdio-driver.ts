@@ -134,6 +134,8 @@ type Connection = {
   closed: boolean
   /** The host asked for this close (or a failed start): the end is not reported as unexpected. */
   closing: boolean
+  /** Settings › Harnesses › Skip permission prompts: every request is allowed once as it comes. */
+  skipPermissions: boolean
 }
 
 const HANDSHAKE_TIMEOUT_MS = 30_000
@@ -213,6 +215,13 @@ export function createStdioAcpDriver(
       const params = (message['params'] ?? {}) as Json
       const offered = Array.isArray(params['options']) ? (params['options'] as Json[]) : []
       const requestId = acpPermissionRequestId(id)
+      // The person turned permission prompts off: a one-time allow answers it at once. A harness
+      // that offers only a lasting allow still asks, so no rule outlives this choice.
+      const allowOnce = onceOption(offered, 'allow_once')
+      if (connection.skipPermissions && allowOnce !== undefined && !connection.closed) {
+        write(connection, { id, result: { outcome: { outcome: 'selected', optionId: allowOnce } } })
+        return
+      }
       // Held for the person only while the host observes this connection and the harness
       // offers a one-time allow to answer with.
       if (
@@ -366,6 +375,7 @@ export function createStdioAcpDriver(
         permissions: new Map(),
         closed: false,
         closing: false,
+        skipPermissions: input.skipPermissions === true,
       }
       // An end nobody asked for is reported only once the start succeeded; before that the start
       // itself fails.

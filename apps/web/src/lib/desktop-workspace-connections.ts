@@ -22,7 +22,10 @@ import {
   decodeWorkspaceConnections,
 } from '@adea-ai/types/dev-runtime-registry-dto'
 import { decodeHarnessInstallStatus } from '@adea-ai/types/dev-runtime'
-import type { WorkspaceConnectionsService } from '@adea-ai/workspace-ui/platform'
+import type {
+  HarnessLaunchDefaultsState,
+  WorkspaceConnectionsService,
+} from '@adea-ai/workspace-ui/platform'
 
 /** Bounded page walk: a device vault and profile store are small by design. */
 const MAX_PAGES = 10
@@ -59,6 +62,30 @@ async function pages<T>(
     cursor = value.nextCursor
   }
   return items
+}
+
+/** The stored launch defaults from a `dev.harness.launchDefaults` reply, strictly checked. */
+function launchDefaultsState(value: unknown): HarnessLaunchDefaultsState {
+  const reply = value as Partial<Record<keyof HarnessLaunchDefaultsState, unknown>> | null
+  if (
+    !reply ||
+    typeof reply.skipPermissions !== 'boolean' ||
+    typeof reply.fullscreen !== 'boolean' ||
+    typeof reply.version !== 'number' ||
+    !Array.isArray(reply.extraFlags) ||
+    !reply.extraFlags.every(
+      (entry: unknown) =>
+        typeof (entry as { family?: unknown }).family === 'string' &&
+        typeof (entry as { flags?: unknown }).flags === 'string'
+    )
+  )
+    throw { code: 'corrupt_state', message: 'launch defaults failed strict decoding' }
+  return {
+    skipPermissions: reply.skipPermissions,
+    fullscreen: reply.fullscreen,
+    extraFlags: reply.extraFlags as HarnessLaunchDefaultsState['extraFlags'],
+    version: reply.version,
+  }
 }
 
 export function createDesktopWorkspaceConnectionsService(
@@ -140,6 +167,22 @@ export function createDesktopWorkspaceConnectionsService(
         decodeWorkspaceConnections,
         await execute('dev.harness.update', { harnessId: input.harnessId })
       )
+    },
+    launchDefaults: {
+      read: async () => launchDefaultsState(await execute('dev.harness.launchDefaults', {})),
+      update: async (input) =>
+        launchDefaultsState(
+          await execute('dev.harness.launchDefaultsUpdate', {
+            ...(input.skipPermissions !== undefined
+              ? { skipPermissions: input.skipPermissions }
+              : {}),
+            ...(input.fullscreen !== undefined ? { fullscreen: input.fullscreen } : {}),
+            ...(input.extraFlags
+              ? { family: input.extraFlags.family, extraFlags: input.extraFlags.flags }
+              : {}),
+            expectedVersion: input.expectedVersion,
+          })
+        ),
     },
     installHarness: {
       install: async (harnessId) =>

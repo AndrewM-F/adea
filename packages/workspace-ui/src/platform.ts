@@ -531,6 +531,26 @@ export type WorkspaceConnectionsSnapshot = Readonly<{
   credentialRefs: readonly CredentialRef[]
 }>
 
+/** Settings › Harnesses › Launch defaults, as the host keeps them. */
+export type HarnessLaunchDefaultsState = Readonly<{
+  skipPermissions: boolean
+  fullscreen: boolean
+  extraFlags: readonly Readonly<{ family: string; flags: string }>[]
+  version: number
+}>
+
+export type HarnessLaunchDefaultsService = Readonly<{
+  read(): Promise<HarnessLaunchDefaultsState>
+  update(
+    input: Readonly<{
+      skipPermissions?: boolean
+      fullscreen?: boolean
+      extraFlags?: Readonly<{ family: string; flags: string }>
+      expectedVersion: number
+    }>
+  ): Promise<HarnessLaunchDefaultsState>
+}>
+
 export type WorkspaceConnectionsService = Readonly<{
   load(): Promise<WorkspaceConnectionsSnapshot>
   setGitHosting(
@@ -566,6 +586,8 @@ export type WorkspaceConnectionsService = Readonly<{
    * on a host that cannot install.
    */
   installHarness?: HarnessInstallPort
+  /** The flags every agent launch adds (skip permissions, fullscreen, extra). Absent: not offered. */
+  launchDefaults?: HarnessLaunchDefaultsService
 }>
 
 export type HomeBackupHistory = Readonly<{

@@ -127,6 +127,11 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Toggle } from '@adea-ai/ui/components/ui/toggle'
 import { ArrowDown, ArrowUp, X } from '@lucide/solid'
 import { programReadsKeys } from './interactive-program'
+import {
+  NO_LAUNCH_ADDITIONS,
+  withLaunchDefaults,
+  type LaunchAdditionsTable,
+} from './launch-defaults'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 export type TerminalPaneProps = {
@@ -254,6 +259,11 @@ export type TerminalPaneProps = {
   completePath?: (prefix: string) => Promise<readonly { value: string; directory: boolean }[]>
   /** This machine's CLI agents, for the toolbar's launch menu. */
   listHarnesses?: () => Promise<readonly LaunchableHarness[]>
+  /**
+   * What each agent's launch adds by default (Settings › Harnesses › Launch defaults), so an agent
+   * command typed here starts with the person's flags, as a launch from a button does.
+   */
+  launchAdditions?: () => Promise<LaunchAdditionsTable>
   /** Installs a harness from the launch menu, where this surface can. */
   installHarness?: HarnessInstallPort
   /**
@@ -1015,16 +1025,37 @@ export function TerminalPane(props: TerminalPaneProps) {
     terminal.focus()
   }
 
+  // The launch defaults, read as the pane opens and again whenever the draft starts an agent, so
+  // a change in Settings reaches the next command typed here. Enter never waits for the read.
+  const [launchAdditions, setLaunchAdditions] =
+    createSignal<LaunchAdditionsTable>(NO_LAUNCH_ADDITIONS)
+  let launchAdditionsReadAt = 0
+  function refreshLaunchAdditions(): void {
+    const read = props.launchAdditions
+    if (!read || Date.now() - launchAdditionsReadAt < 1000) return
+    launchAdditionsReadAt = Date.now()
+    void read().then(setLaunchAdditions, () => {})
+  }
+  refreshLaunchAdditions()
+  createEffect(
+    () => inputDraft(),
+    (draft) => {
+      if (detectCliAgent(draft)) refreshLaunchAdditions()
+    },
+    { defer: true }
+  )
+
   function sendInputDraft(): void {
     if (inputBusy()) return
-    const draft = inputDraft()
+    const typed = inputDraft()
+    const draft = withLaunchDefaults(typed, launchAdditions())
     if (draft.trim() === '') {
       transport.write(ENCODER.encode('\r'))
       return
     }
     // A multi-line command goes in as one bracketed paste so the shell runs it as typed.
     const payload = draft.includes('\n') ? `\x1b[200~${draft}\x1b[201~\r` : `${draft}\r`
-    if (!gridBlocks()) rememberRun(draft)
+    if (!gridBlocks()) rememberRun(typed)
     if (gridBlocks() && currentBlock()?.state === 'done') {
       heldCommand = payload
       setInputDraft('')

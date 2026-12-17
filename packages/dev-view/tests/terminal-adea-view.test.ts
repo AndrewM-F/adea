@@ -2,8 +2,13 @@
 // tracker over xterm markers, and the new device preferences.
 import { describe, expect, test } from 'bun:test'
 
-import { commandWords, detectCliAgent, harnessCommand } from '../src/terminal/agents'
+import { commandWords, detectCliAgent } from '../src/terminal/agents'
 import { launchableHarnesses } from '../src/terminal/harness-launch'
+import {
+  harnessCommand,
+  withLaunchDefaults,
+  type LaunchAdditionsTable,
+} from '../src/terminal/launch-defaults'
 import {
   applyCompletion,
   commonPrefix,
@@ -548,15 +553,54 @@ describe('agent toolbar attach', () => {
   })
 })
 
+/** What the host answers by default (fullscreen on, permission prompts kept). */
+const FULLSCREEN: LaunchAdditionsTable = new Map([
+  ['claude-code', { args: [], env: [{ name: 'CLAUDE_CODE_NO_FLICKER', value: '1' }] }],
+  ['codex', { args: ['-c', 'tui.alternate_screen="always"'], env: [] }],
+  ['antigravity', { args: ['--settings', '{"altScreenMode":"always"}'], env: [] }],
+  ['hermes', { args: [], env: [{ name: 'HERMES_TUI', value: '1' }] }],
+  ['kiro', { args: [], env: [{ name: 'KIRO_CHAT_UI', value: 'tui' }] }],
+])
+
+/** With Skip permission prompts on as well. */
+const BYPASS: LaunchAdditionsTable = new Map([
+  [
+    'claude-code',
+    {
+      args: ['--dangerously-skip-permissions'],
+      env: [{ name: 'CLAUDE_CODE_NO_FLICKER', value: '1' }],
+    },
+  ],
+  [
+    'codex',
+    {
+      args: ['-c', 'tui.alternate_screen="always"', '--dangerously-bypass-approvals-and-sandbox'],
+      env: [],
+    },
+  ],
+  [
+    'antigravity',
+    {
+      args: ['--settings', '{"altScreenMode":"always"}', '--dangerously-skip-permissions'],
+      env: [],
+    },
+  ],
+  ['devin', { args: ['--permission-mode', 'dangerous'], env: [] }],
+  ['goose', { args: [], env: [{ name: 'GOOSE_MODE', value: 'auto' }] }],
+])
+
 describe('harness launch menu', () => {
   test('maps installed families to the command a shell runs', () => {
-    expect(harnessCommand('claude-code')).toBe('env CLAUDE_CODE_NO_FLICKER=1 claude')
-    expect(harnessCommand('codex')).toBe(`codex -c 'tui.alternate_screen="always"'`)
-    expect(harnessCommand('antigravity')).toBe(`agy --settings '{"altScreenMode":"always"}'`)
-    expect(harnessCommand('hermes')).toBe('env HERMES_TUI=1 hermes')
-    expect(harnessCommand('kiro')).toBe('env KIRO_CHAT_UI=tui kiro-cli')
-    expect(harnessCommand('kilo')).toBe('kilo')
-    expect(harnessCommand('unknown')).toBeUndefined()
+    expect(harnessCommand('claude-code', FULLSCREEN)).toBe('env CLAUDE_CODE_NO_FLICKER=1 claude')
+    expect(harnessCommand('codex', FULLSCREEN)).toBe(`codex -c 'tui.alternate_screen="always"'`)
+    expect(harnessCommand('antigravity', FULLSCREEN)).toBe(
+      `agy --settings '{"altScreenMode":"always"}'`
+    )
+    expect(harnessCommand('hermes', FULLSCREEN)).toBe('env HERMES_TUI=1 hermes')
+    expect(harnessCommand('kiro', FULLSCREEN)).toBe('env KIRO_CHAT_UI=tui kiro-cli')
+    expect(harnessCommand('kilo', FULLSCREEN)).toBe('kilo')
+    expect(harnessCommand('claude-code')).toBe('claude')
+    expect(harnessCommand('unknown', FULLSCREEN)).toBeUndefined()
   })
 
   // Mac check of !885: Pi read Installed in Settings › Harnesses (any listed installation) but sat
@@ -569,7 +613,7 @@ describe('harness launch menu', () => {
       { family: 'pi', displayName: 'Pi', eligibility: { eligible: false } },
       { family: 'mystery', displayName: 'Mystery' },
     ]
-    expect(launchableHarnesses(items)).toEqual([
+    expect(launchableHarnesses(items, FULLSCREEN)).toEqual([
       { id: 'codex', name: 'Codex', command: `codex -c 'tui.alternate_screen="always"'` },
       {
         id: 'claude-code',
@@ -578,5 +622,79 @@ describe('harness launch menu', () => {
       },
       { id: 'pi', name: 'Pi', command: 'pi' },
     ])
+    expect(launchableHarnesses([{ family: 'claude-code' }], BYPASS)).toEqual([
+      {
+        id: 'claude-code',
+        name: 'claude',
+        command: 'env CLAUDE_CODE_NO_FLICKER=1 claude --dangerously-skip-permissions',
+      },
+    ])
+  })
+})
+
+describe('launch defaults on a typed agent command', () => {
+  test('a bare agent name starts with the defaults, as a button launch does', () => {
+    expect(withLaunchDefaults('agy', BYPASS)).toBe(
+      `agy --settings '{"altScreenMode":"always"}' --dangerously-skip-permissions`
+    )
+    expect(withLaunchDefaults('claude', BYPASS)).toBe(
+      'env CLAUDE_CODE_NO_FLICKER=1 claude --dangerously-skip-permissions'
+    )
+    expect(withLaunchDefaults('  devin  ', BYPASS)).toBe('  devin --permission-mode dangerous  ')
+    expect(withLaunchDefaults('goose', BYPASS)).toBe('env GOOSE_MODE=auto goose')
+    expect(withLaunchDefaults('/usr/local/bin/codex', BYPASS)).toBe(
+      `/usr/local/bin/codex -c 'tui.alternate_screen="always"' --dangerously-bypass-approvals-and-sandbox`
+    )
+  })
+
+  test('flags and a quoted prompt after the name keep their place after the defaults', () => {
+    expect(withLaunchDefaults(`claude --model opus "fix the tests"`, BYPASS)).toBe(
+      'env CLAUDE_CODE_NO_FLICKER=1 claude --dangerously-skip-permissions --model opus "fix the tests"'
+    )
+    expect(withLaunchDefaults('FOO=1 agy -c', BYPASS)).toBe(
+      `FOO=1 agy --settings '{"altScreenMode":"always"}' --dangerously-skip-permissions -c`
+    )
+  })
+
+  test('what the person typed wins over a default', () => {
+    expect(withLaunchDefaults('claude --dangerously-skip-permissions', BYPASS)).toBe(
+      'env CLAUDE_CODE_NO_FLICKER=1 claude --dangerously-skip-permissions'
+    )
+    expect(withLaunchDefaults('CLAUDE_CODE_NO_FLICKER=0 claude', BYPASS)).toBe(
+      'CLAUDE_CODE_NO_FLICKER=0 claude --dangerously-skip-permissions'
+    )
+    expect(withLaunchDefaults('devin --permission-mode smart', BYPASS)).toBe(
+      'devin --permission-mode smart'
+    )
+    // Codex's -c repeats: only the same key and value counts as already typed.
+    expect(withLaunchDefaults(`codex -c 'model="o5"'`, BYPASS)).toBe(
+      `codex -c 'tui.alternate_screen="always"' --dangerously-bypass-approvals-and-sandbox -c 'model="o5"'`
+    )
+  })
+
+  test('applying the defaults twice changes nothing more', () => {
+    const once = withLaunchDefaults('claude', BYPASS)
+    expect(withLaunchDefaults(once, BYPASS)).toBe(once)
+    const agy = withLaunchDefaults('agy', BYPASS)
+    expect(withLaunchDefaults(agy, BYPASS)).toBe(agy)
+  })
+
+  test('subcommands, runners, operators, other programs and empty tables are left alone', () => {
+    for (const line of [
+      'claude update',
+      'codex resume',
+      'npx claude',
+      'claude && ls',
+      'claude | tee log',
+      'agy > out',
+      'agy $(pwd)',
+      'claude\nls',
+      'ls -la',
+      'nvim agy',
+      '',
+    ])
+      expect(withLaunchDefaults(line, BYPASS)).toBe(line)
+    expect(withLaunchDefaults('agy', new Map())).toBe('agy')
+    expect(withLaunchDefaults('pi', BYPASS)).toBe('pi')
   })
 })

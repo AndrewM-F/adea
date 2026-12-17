@@ -1289,6 +1289,20 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.harness.launchDefaults': {
+    body: '{}',
+    capabilities: ['dev.harness.read'],
+    reply: 'HarnessLaunchDefaults',
+    resource: null,
+    stream: null,
+  },
+  'dev.harness.launchDefaultsUpdate': {
+    body: '{ skipPermissions?: boolean; fullscreen?: boolean; family?: string(1..64); extraFlags?: string(0..2048); expectedVersion: integer(0..2147483647) }',
+    capabilities: ['dev.harness.manage'],
+    reply: 'HarnessLaunchDefaults',
+    resource: null,
+    stream: null,
+  },
   'dev.harness.preferenceReset': {
     body: '{ projectId?: string }',
     capabilities: ['dev.harness.manage'],

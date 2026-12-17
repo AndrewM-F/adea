@@ -9,7 +9,13 @@ import { devOperationMetadataFor_dev_harness_inventory } from '@adea-ai/types/de
 import { SANDBOX_UNAVAILABLE_LABEL } from '@adea-ai/types/session-execution-routing'
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
-import { harnessCommand } from './agents'
+import {
+  harnessCommand,
+  launchAdditionsTable,
+  NO_LAUNCH_ADDITIONS,
+  readLaunchDefaults,
+  type LaunchAdditionsTable,
+} from './launch-defaults'
 
 export type LaunchableHarness = Readonly<{ id: string; name: string; command: string }>
 
@@ -22,17 +28,23 @@ type InventoryEntry = Readonly<{ family?: unknown; displayName?: unknown }>
  * command can be typed here. A Pi whose sign-in ADEA cannot verify read Installed in Settings and
  * was offered under Install in this menu.
  */
-export function launchableHarnesses(items: readonly InventoryEntry[]): LaunchableHarness[] {
+export function launchableHarnesses(
+  items: readonly InventoryEntry[],
+  additions: LaunchAdditionsTable = NO_LAUNCH_ADDITIONS
+): LaunchableHarness[] {
   const seen = new Set<string>()
   const harnesses: LaunchableHarness[] = []
   for (const item of items) {
     if (typeof item.family !== 'string' || seen.has(item.family)) continue
-    const command = harnessCommand(item.family)
+    const command = harnessCommand(item.family, additions)
     if (!command) continue
     seen.add(item.family)
     harnesses.push({
       id: item.family,
-      name: typeof item.displayName === 'string' ? item.displayName : command,
+      name:
+        typeof item.displayName === 'string'
+          ? item.displayName
+          : (harnessCommand(item.family) ?? command),
       command,
     })
   }
@@ -52,19 +64,28 @@ export async function listLaunchableHarnesses(options: {
   scope: Scope
 }): Promise<readonly LaunchableHarness[]> {
   try {
-    const reply = await options.execute(
-      buildDevCommandFromMetadata(devOperationMetadataFor_dev_harness_inventory, {
-        scope: options.scope,
-        body: {},
-      })
-    )
+    // The launch defaults are read beside the list: each command carries the person's flags.
+    const [reply, defaults] = await Promise.all([
+      options.execute(
+        buildDevCommandFromMetadata(devOperationMetadataFor_dev_harness_inventory, {
+          scope: options.scope,
+          body: {},
+        })
+      ),
+      readLaunchDefaults(options),
+    ])
     if (!reply.ok) {
       if (reply.error.message === SANDBOX_UNAVAILABLE_LABEL)
         throw new HarnessesUnavailable(SANDBOX_UNAVAILABLE_LABEL)
       return []
     }
     const items = (reply.value as { items?: unknown }).items
-    return Array.isArray(items) ? launchableHarnesses(items as InventoryEntry[]) : []
+    return Array.isArray(items)
+      ? launchableHarnesses(
+          items as InventoryEntry[],
+          defaults ? launchAdditionsTable(defaults) : NO_LAUNCH_ADDITIONS
+        )
+      : []
   } catch (error) {
     if (error instanceof HarnessesUnavailable) throw error
     return []

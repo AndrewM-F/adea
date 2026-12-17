@@ -92,7 +92,10 @@ import {
   checkLaunchOptions,
   harnessConversationArgs,
   harnessLaunchArgs,
-  harnessTerminalFullscreenDefaults,
+  harnessTerminalLaunchDefaults,
+  LAUNCH_DEFAULT_FAMILIES,
+  parseHarnessExtraFlags,
+  skipsHarnessPermissions,
   isHarnessConversationId,
   resumesHarnessConversation,
 } from './launch-options'
@@ -124,6 +127,7 @@ import {
 } from './native-session'
 import { createHarnessInstaller, type HarnessInstaller, type HarnessInstallRunner } from './install'
 import { createHarnessDeviceDefaultAuthority } from './device-default'
+import { createHarnessLaunchDefaultsAuthority } from './launch-defaults'
 import type { trustHarnessFolder } from './folder-trust'
 import { createHarnessPreferenceAuthority, type HarnessPreferenceAuthority } from './preferences'
 import { createRunHistoryStore, type RunHistoryStore } from './runs'
@@ -653,6 +657,46 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
 
   const deviceDefault = createHarnessDeviceDefaultAuthority({ dataDir: input.dataDir })
+  const launchDefaults = createHarnessLaunchDefaultsAuthority({ dataDir: input.dataDir })
+
+  /**
+   * The launch defaults as `dev.harness.launchDefaults` answers them: the stored choices, and what
+   * a launch of each family adds now, resolved with the version installed here when there is one.
+   */
+  function launchDefaultsReply(): Record<string, unknown> {
+    const state = launchDefaults.read()
+    const preferences = launchDefaults.preferences()
+    const versions = new Map<string, string | undefined>()
+    for (const family of discoveredFamilies()) versions.set(family.harnessId, family.version)
+    const families = [
+      ...new Set([
+        ...LAUNCH_DEFAULT_FAMILIES,
+        ...versions.keys(),
+        ...Object.keys(preferences.extraFlags),
+      ]),
+    ]
+      .toSorted()
+      .flatMap((family) => {
+        const additions = harnessTerminalLaunchDefaults(family, versions.get(family), preferences)
+        if (additions.args.length === 0 && Object.keys(additions.env).length === 0) return []
+        return [
+          {
+            family,
+            args: [...additions.args],
+            env: Object.entries(additions.env).map(([name, value]) => ({ name, value })),
+          },
+        ]
+      })
+    return {
+      skipPermissions: state.skipPermissions,
+      fullscreen: state.fullscreen,
+      extraFlags: state.extraFlags,
+      families,
+      skipPermissionFamilies: LAUNCH_DEFAULT_FAMILIES.filter(skipsHarnessPermissions),
+      version: state.version,
+      observedAt: iso(),
+    }
+  }
   const preferences = createHarnessPreferenceAuthority({
     dataDir: input.dataDir,
     scope: input.scope,
@@ -2471,6 +2515,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ...options,
           ...(resume ? { resumeConversationId: resume.conversationId } : {}),
           ...nativeSettingsFor(installation.id),
+          ...(launchDefaults.read().skipPermissions ? { skipPermissions: true } : {}),
           ...(await designMcpFor(cwd, params.session.id)),
         })
       } catch (error) {
@@ -2545,7 +2590,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           folder: isolationCwd,
           env: { ...process.env, ...profileEnv, ...isolation.env },
         })
-      const fullscreen = harnessTerminalFullscreenDefaults(installation.family)
+      // The person's launch defaults: fullscreen TUI, skipped permission prompts, extra flags.
+      const fullscreen = harnessTerminalLaunchDefaults(
+        installation.family,
+        installation.version,
+        launchDefaults.preferences()
+      )
       if (installation.family === 'opencode' && openCodeServesOnPort(installation.version)) {
         try {
           openCodeServer = {
@@ -3012,6 +3062,49 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       return { ...next, observedAt: iso() }
     },
 
+    // ── Device-wide launch defaults (flags every agent launch adds) ─────────
+    'dev.harness.launchDefaults': (command) => {
+      requireScope(command)
+      devOperationDecoders['dev.harness.launchDefaults'].request(command.body)
+      return launchDefaultsReply()
+    },
+    'dev.harness.launchDefaultsUpdate': (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.harness.launchDefaultsUpdate'].request(command.body)
+      const family = typeof body.family === 'string' ? (body.family as string) : undefined
+      const extraFlags =
+        typeof body.extraFlags === 'string' ? (body.extraFlags as string) : undefined
+      if ((family === undefined) !== (extraFlags === undefined))
+        throw devError('invalid_state', 'extra flags name one harness family and its flags')
+      if (family !== undefined && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(family))
+        throw devError('invalid_state', `unknown harness family: ${family}`)
+      if (extraFlags !== undefined && parseHarnessExtraFlags(extraFlags) === undefined)
+        throw devError(
+          'invalid_state',
+          'these flags cannot be passed to a harness: close every quote and leave out ; | & < > ` $ ( )'
+        )
+      const current = launchDefaults.read()
+      if (current.version !== (body.expectedVersion as number)) {
+        throw {
+          code: 'stale_version',
+          retryable: false,
+          message: `launch defaults moved on: version ${current.version}`,
+          currentVersion: current.version,
+        } satisfies DevError
+      }
+      launchDefaults.write({
+        ...(typeof body.skipPermissions === 'boolean'
+          ? { skipPermissions: body.skipPermissions as boolean }
+          : {}),
+        ...(typeof body.fullscreen === 'boolean' ? { fullscreen: body.fullscreen as boolean } : {}),
+        ...(family !== undefined && extraFlags !== undefined
+          ? { extraFlags: { family, flags: extraFlags } }
+          : {}),
+      })
+      publish('launchDefaults.updated', {})
+      return launchDefaultsReply()
+    },
+
     // ── M10 #30: machine-wide harness inventory ───────────────────────────
     'dev.harness.inventory': (command) => {
       requireScope(command)
@@ -3065,6 +3158,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         installation,
         ...(cwd ? { cwd } : {}),
         ...nativeSettingsFor(installation.id),
+        ...(launchDefaults.read().skipPermissions ? { skipPermissions: true } : {}),
         ...(await designMcpFor(cwd ?? undefined, session.id)),
         ...(typeof body.protocolVersion === 'string'
           ? { protocolVersion: body.protocolVersion }

@@ -178,14 +178,6 @@ const TERMINAL_FULLSCREEN_DEFAULTS: Readonly<Record<string, HarnessTerminalLaunc
 }
 
 /**
- * The fullscreen variables a harness in a sandbox still gets: plain switches with no host path,
- * typed before its command in the guest. Every other host variable stays on the host.
- */
-export const GUEST_HARNESS_ENV_KEYS: ReadonlySet<string> = new Set(
-  Object.values(TERMINAL_FULLSCREEN_DEFAULTS).flatMap((defaults) => Object.keys(defaults.env))
-)
-
-/**
  * Per-launch args and env that default a terminal-attached harness to fullscreen TUI mode without
  * modifying any native configuration file.
  */
@@ -197,3 +189,181 @@ export function harnessTerminalFullscreenDefaults(
     EMPTY_TERMINAL_DEFAULTS
   )
 }
+
+// Per-family "skip permission prompts" flags, added to every launch when the person turns on
+// Settings › Harnesses › Skip permission prompts. Each is the harness's own documented per-launch
+// switch; a family with none is left as it is (nothing is guessed).
+// - Claude Code: `--dangerously-skip-permissions`.
+// - Codex: `--dangerously-bypass-approvals-and-sandbox` (also drops Codex's own sandbox).
+// - Antigravity (`agy`): `--dangerously-skip-permissions`.
+// - Gemini CLI, Qwen Code, Hermes, Crush, Kimi CLI: `--yolo`.
+// - Copilot CLI: `--allow-all` (tools, paths and URLs; `--yolo` is its alias).
+// - Cursor (`cursor-agent`): `--force` (`--yolo` is a newer alias older builds refuse).
+// - Kiro (`kiro-cli`): `--trust-all-tools` (Kiro still asks once to confirm the risk).
+// - Devin: `--permission-mode dangerous` (its Bypass mode).
+// - OpenCode 1.17.12+: `--auto` (approves every request not explicitly denied).
+// - Goose: `GOOSE_MODE=auto` (no flag; the variable is read per launch).
+// - Amp: `--dangerously-allow-all`. Aider: `--yes-always`.
+// Nothing to skip: Pi (asks for no permission). No per-launch switch: Auggie (rules only),
+// Kilo (only `kilo run --auto`), Droid (only `droid exec`).
+type SkipPermissionsDefaults = HarnessTerminalLaunchDefaults &
+  Readonly<{ since?: readonly [number, number, number] }>
+
+const SKIP_PERMISSIONS_DEFAULTS: Readonly<Record<string, SkipPermissionsDefaults>> = {
+  'claude-code': { args: ['--dangerously-skip-permissions'], env: {} },
+  codex: { args: ['--dangerously-bypass-approvals-and-sandbox'], env: {} },
+  antigravity: { args: ['--dangerously-skip-permissions'], env: {} },
+  gemini: { args: ['--yolo'], env: {} },
+  qwen: { args: ['--yolo'], env: {} },
+  hermes: { args: ['--yolo'], env: {} },
+  crush: { args: ['--yolo'], env: {} },
+  kimi: { args: ['--yolo'], env: {} },
+  copilot: { args: ['--allow-all'], env: {} },
+  cursor: { args: ['--force'], env: {} },
+  kiro: { args: ['--trust-all-tools'], env: {} },
+  devin: { args: ['--permission-mode', 'dangerous'], env: {} },
+  opencode: { args: ['--auto'], env: {}, since: [1, 17, 12] },
+  goose: { args: [], env: { GOOSE_MODE: 'auto' } },
+  amp: { args: ['--dangerously-allow-all'], env: {} },
+  aider: { args: ['--yes-always'], env: {} },
+}
+
+/** Whether this family has a per-launch switch that skips its permission prompts. */
+export function skipsHarnessPermissions(family: string | undefined): boolean {
+  return family !== undefined && Object.hasOwn(SKIP_PERMISSIONS_DEFAULTS, family)
+}
+
+/** The skip-permission args and env for this family (at this version, when known). */
+export function harnessSkipPermissionsDefaults(
+  family: string | undefined,
+  version?: string
+): HarnessTerminalLaunchDefaults {
+  const defaults =
+    family !== undefined && Object.hasOwn(SKIP_PERMISSIONS_DEFAULTS, family)
+      ? SKIP_PERMISSIONS_DEFAULTS[family]
+      : undefined
+  if (!defaults) return EMPTY_TERMINAL_DEFAULTS
+  // A known version older than the flag would refuse it; an unknown one gets it.
+  if (defaults.since && version !== undefined && /\d+\.\d+\.\d+/.test(version)) {
+    if (!atLeast(version, defaults.since)) return EMPTY_TERMINAL_DEFAULTS
+  }
+  return { args: defaults.args, env: defaults.env }
+}
+
+/** Every family a launch default names, for the renderer's typed-command table. */
+export const LAUNCH_DEFAULT_FAMILIES: readonly string[] = [
+  ...new Set([
+    ...Object.keys(TERMINAL_FULLSCREEN_DEFAULTS),
+    ...Object.keys(SKIP_PERMISSIONS_DEFAULTS),
+  ]),
+].toSorted()
+
+/** The person's launch defaults: Settings › Harnesses › Launch defaults. */
+export type HarnessLaunchPreferences = Readonly<{
+  skipPermissions: boolean
+  fullscreen: boolean
+  /** Extra flags per family, already split into argv words. */
+  extraFlags: Readonly<Record<string, readonly string[]>>
+}>
+
+export const DEFAULT_HARNESS_LAUNCH_PREFERENCES: HarnessLaunchPreferences = {
+  skipPermissions: false,
+  fullscreen: true,
+  extraFlags: {},
+}
+
+/** The most extra words one family takes, and the longest one. */
+const EXTRA_FLAG_WORDS = 32
+const EXTRA_FLAG_WORD_LENGTH = 512
+
+/**
+ * Splits the extra flags a person typed into argv words, honouring single and double quotes and
+ * backslash escapes the way a shell would. Undefined when the text is not one a launch can take:
+ * an unclosed quote, a control byte, a shell operator outside quotes (`;`, `|`, `&`, `<`, `>`,
+ * backticks, `$(`), or too many or too long words. The words are passed as argv, never to a shell.
+ */
+export function parseHarnessExtraFlags(text: string): string[] | undefined {
+  // oxlint-disable-next-line no-control-regex -- control bytes are what this refuses
+  if (/[\u0000-\u0008\u000a-\u001f\u007f]/.test(text)) return undefined
+  const words: string[] = []
+  let current = ''
+  let started = false
+  let quote: '"' | "'" | undefined
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]!
+    if (quote === "'") {
+      if (char === "'") quote = undefined
+      else current += char
+      continue
+    }
+    if (quote === '"') {
+      if (char === '"') quote = undefined
+      else if (char === '\\' && index + 1 < text.length && '"\\$`'.includes(text[index + 1]!))
+        current += text[++index]!
+      else if (char === '$' || char === '`') return undefined
+      else current += char
+      continue
+    }
+    if (char === "'" || char === '"') {
+      quote = char
+      started = true
+      continue
+    }
+    if (char === '\\') {
+      if (index + 1 >= text.length) return undefined
+      current += text[++index]!
+      started = true
+      continue
+    }
+    if (char === ' ' || char === '\t') {
+      if (started) words.push(current)
+      current = ''
+      started = false
+      continue
+    }
+    if (';|&<>`$(){}'.includes(char)) return undefined
+    current += char
+    started = true
+  }
+  if (quote) return undefined
+  if (started) words.push(current)
+  if (words.length > EXTRA_FLAG_WORDS) return undefined
+  if (words.some((word) => word.length > EXTRA_FLAG_WORD_LENGTH)) return undefined
+  return words
+}
+
+/**
+ * Everything a terminal launch of this family adds by default, in order: the fullscreen switch
+ * (when on), the skip-permissions switch (when on), then the person's own extra flags.
+ */
+export function harnessTerminalLaunchDefaults(
+  family: string | undefined,
+  version: string | undefined,
+  preferences: HarnessLaunchPreferences
+): HarnessTerminalLaunchDefaults {
+  const parts = [
+    preferences.fullscreen ? harnessTerminalFullscreenDefaults(family) : EMPTY_TERMINAL_DEFAULTS,
+    preferences.skipPermissions
+      ? harnessSkipPermissionsDefaults(family, version)
+      : EMPTY_TERMINAL_DEFAULTS,
+  ]
+  const extra =
+    family !== undefined && Object.hasOwn(preferences.extraFlags, family)
+      ? (preferences.extraFlags[family] ?? [])
+      : []
+  return {
+    args: [...parts.flatMap((part) => part.args), ...extra],
+    env: Object.assign({}, ...parts.map((part) => part.env)) as Record<string, string>,
+  }
+}
+
+/**
+ * The launch-default variables (fullscreen, skip permissions) a harness in a sandbox still gets: plain switches with no host path,
+ * typed before its command in the guest. Every other host variable stays on the host.
+ */
+export const GUEST_HARNESS_ENV_KEYS: ReadonlySet<string> = new Set(
+  [
+    ...Object.values(TERMINAL_FULLSCREEN_DEFAULTS),
+    ...Object.values(SKIP_PERMISSIONS_DEFAULTS),
+  ].flatMap((defaults) => Object.keys(defaults.env))
+)

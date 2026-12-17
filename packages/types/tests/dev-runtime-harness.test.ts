@@ -136,6 +136,32 @@ describe('dev.harness command bodies', () => {
     ).toThrow()
   })
 
+  test('the launch defaults take toggles, one family with its flags, and a version fence', () => {
+    expect(() => decodeDevCommand(command('dev.harness.launchDefaults', {}))).not.toThrow()
+    expect(() =>
+      decodeDevCommand(
+        command('dev.harness.launchDefaultsUpdate', { skipPermissions: true, expectedVersion: 0 })
+      )
+    ).not.toThrow()
+    expect(() =>
+      decodeDevCommand(
+        command('dev.harness.launchDefaultsUpdate', {
+          family: 'claude-code',
+          extraFlags: '--model opus',
+          expectedVersion: 2,
+        })
+      )
+    ).not.toThrow()
+    expect(() =>
+      decodeDevCommand(command('dev.harness.launchDefaultsUpdate', { fullscreen: false }))
+    ).toThrow()
+    expect(() =>
+      decodeDevCommand(
+        command('dev.harness.launchDefaultsUpdate', { skipPermissions: 'yes', expectedVersion: 0 })
+      )
+    ).toThrow()
+  })
+
   test('the inventory read and rescan take an empty body', () => {
     expect(() => decodeDevCommand(command('dev.harness.inventory', {}))).not.toThrow()
     expect(() => decodeDevCommand(command('dev.harness.inventoryRefresh', {}))).not.toThrow()
@@ -297,6 +323,37 @@ describe('dev.harness success replies', () => {
           version: 1,
           observedAt: now,
           extra: 1,
+        })
+      )
+    ).toThrow()
+  })
+
+  test('the launch defaults reply decodes and rejects drift', () => {
+    const value = {
+      skipPermissions: true,
+      fullscreen: true,
+      extraFlags: [{ family: 'codex', flags: '-m gpt-5.5' }],
+      families: [
+        {
+          family: 'claude-code',
+          args: ['--dangerously-skip-permissions'],
+          env: [{ name: 'CLAUDE_CODE_NO_FLICKER', value: '1' }],
+        },
+      ],
+      skipPermissionFamilies: ['claude-code', 'codex'],
+      version: 3,
+      observedAt: now,
+    }
+    expect(() => decodeDevReply(reply('dev.harness.launchDefaults', value))).not.toThrow()
+    expect(() => decodeDevReply(reply('dev.harness.launchDefaultsUpdate', value))).not.toThrow()
+    expect(() =>
+      decodeDevReply(reply('dev.harness.launchDefaults', { ...value, extra: 1 }))
+    ).toThrow()
+    expect(() =>
+      decodeDevReply(
+        reply('dev.harness.launchDefaults', {
+          ...value,
+          families: [{ family: 'codex', args: [''], env: [] }],
         })
       )
     ).toThrow()

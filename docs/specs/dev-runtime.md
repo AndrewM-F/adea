@@ -10184,6 +10184,23 @@ workspace scope. The update is fenced by `expectedVersion` (0 when never set,
 it; an unknown family is `invalid_state`. While a device default is set the
 Pi root default is not synthesized into `dev.harness.preferences`.
 
+`dev.harness.launchDefaults` (`dev.harness.read`) and
+`dev.harness.launchDefaultsUpdate` (`dev.harness.manage`) hold the device's
+launch defaults (Settings › Harnesses › Launch defaults): `skipPermissions`
+(off unless set) adds each family's own switch that skips its permission
+prompts (`--dangerously-skip-permissions`, `--yolo`, `GOOSE_MODE=auto` and so
+on; a family with none is left as it is), `fullscreen` (on unless cleared)
+adds its fullscreen TUI switch, and `extraFlags` keeps the person's own flags
+per family, one family per update (`family` with `extraFlags`; empty text
+clears it). Extra flags are split like shell words and passed as argv; text
+with an unclosed quote, a control byte or a shell operator is `invalid_state`.
+Every terminal launch adds them, and the structured lanes honour
+`skipPermissions` (Claude Code in `bypassPermissions` mode; an ACP harness's
+request is answered with its one-time allow). The reply lists, per family,
+the argv words and variables a launch adds now (`families`), so the ADEA
+terminal view can add the same words to an agent command the person types.
+The update is fenced by `expectedVersion` like the device default.
+
 `dev.session.launchDefault` resolves the device default family to a
 launch-eligible installation in the active workspace (scanning once when the
 workspace was never scanned). An installation the user disabled never

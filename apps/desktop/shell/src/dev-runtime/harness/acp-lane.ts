@@ -227,6 +227,12 @@ export type AcpLaneDriver = Readonly<{
      */
     nativeSettings?: boolean
     /**
+     * Settings › Harnesses › Skip permission prompts is on: the harness runs every tool without
+     * asking (Claude Code in `bypassPermissions` mode; an ACP harness's requests are allowed once
+     * each as they come, never turned into a lasting rule).
+     */
+    skipPermissions?: boolean
+    /**
      * The Design app's MCP servers (Streamable HTTP), sent in `session/new` when the harness takes
      * HTTP servers, and as `--mcp-config` to Claude Code. Absent: Adea passes none.
      */
@@ -338,6 +344,8 @@ type AcpLaneConnectInput = {
    * driver's `spawn` for what other harnesses load (adea-ai/adea#293).
    */
   nativeSettings?: boolean
+  /** Settings › Harnesses › Skip permission prompts is on (see the driver's `spawn`). */
+  skipPermissions?: boolean
   /** The Design app's MCP servers for this launch (see the driver's `spawn`). */
   mcpServers?: readonly HarnessMcpServer[]
   /** Reopen this earlier conversation (the harness's own id) instead of starting a new one. */
@@ -478,6 +486,7 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
       ...(connectInput.modelId !== undefined ? { modelId: connectInput.modelId } : {}),
       ...(connectInput.effort !== undefined ? { effort: connectInput.effort } : {}),
       ...(connectInput.nativeSettings === true ? { nativeSettings: true } : {}),
+      ...(connectInput.skipPermissions === true ? { skipPermissions: true } : {}),
       ...(connectInput.mcpServers?.length ? { mcpServers: connectInput.mcpServers } : {}),
       ...(connectInput.resumeConversationId !== undefined
         ? { resumeConversationId: connectInput.resumeConversationId }

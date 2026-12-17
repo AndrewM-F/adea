@@ -18,6 +18,7 @@ import { For, Show, createSignal, onSettled } from 'solid-js'
 import { HarnessMark } from './harness-mark'
 
 import { HarnessAccountsList } from './harness-accounts-list'
+import { HarnessLaunchDefaults } from './harness-launch-defaults'
 import { gitHostMark, ServiceRow } from './service-mark'
 
 import {
@@ -307,6 +308,14 @@ export function ConnectionsPane(props: {
                 />
               </Show>
             </SettingsSection>
+            <Show when={props.service?.launchDefaults}>
+              {(launchDefaults) => (
+                <HarnessLaunchDefaults
+                  service={launchDefaults()}
+                  rows={harnessAccountRows(ready().snapshot)}
+                />
+              )}
+            </Show>
           </Show>
         </>
       )}
