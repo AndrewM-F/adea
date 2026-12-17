@@ -125,10 +125,16 @@ test('an installed community app carries a Community badge and uninstalls from i
   expect(document.querySelector('[data-app-package="community.base64"]')).toBeNull()
   // Built-in apps carry no badge.
   expect(document.querySelectorAll('[data-app-badge]')).toHaveLength(1)
-  tile.querySelector<HTMLButtonElement>('button[aria-label="Uninstall Base64"]')!.click()
+  // Uninstall rides the icon's corner beside the sidebar toggle, not the reorder row.
+  const uninstall = tile.querySelector<HTMLButtonElement>('button[aria-label="Uninstall Base64"]')!
+  expect(uninstall.closest('.workspace-app-library__tile-media')).not.toBeNull()
+  expect(
+    tile.querySelector('.workspace-app-library__reorder-actions [aria-label="Uninstall Base64"]')
+  ).toBeNull()
+  uninstall.click()
   for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
   ;[...document.querySelectorAll<HTMLButtonElement>('button')]
-    .find((button) => button.textContent?.trim() === 'Uninstall, keep data')!
+    .find((button) => button.textContent?.trim() === 'Uninstall')!
     .click()
   for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
   expect(calls).toEqual([['uninstall', 'community.base64', true]])

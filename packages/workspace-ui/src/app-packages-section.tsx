@@ -7,7 +7,16 @@ import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Download, Info, Link, Package, Trash2 } from '@lucide/solid'
 import { type JSX } from '@solidjs/web'
-import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import {
+  createEffect,
+  createSignal,
+  For,
+  Match,
+  onCleanup,
+  onSettled,
+  Show,
+  Switch,
+} from 'solid-js'
 
 import {
   APP_PACKAGE_FULL_ACCESS_COPY,
@@ -56,19 +65,19 @@ export type AppPackagesControls = Readonly<{
 
 /**
  * What an installed app's tile in the App Library grid adds: the badge for where it came from
- * (none for an official app), or its Update and Uninstall buttons.
+ * (none for an official app), its Update button in the reorder row, or its Uninstall button,
+ * which rides the icon's corner beside the sidebar toggle.
  */
 export function InstalledAppTileExtras(props: {
-  part: 'badge' | 'actions'
+  part: 'badge' | 'actions' | 'uninstall'
   app: AppPackage
   sources: AppPackagesState['sources']
   controls: AppPackagesControls
 }) {
   const badge = () => appPackageBadge(props.app, props.sources)
   return (
-    <Show
-      when={props.part === 'actions'}
-      fallback={
+    <Switch>
+      <Match when={props.part === 'badge'}>
         <Show when={badge()}>
           {(label) => (
             <Badge variant="outline" size="sm" data-app-badge="">
@@ -76,9 +85,8 @@ export function InstalledAppTileExtras(props: {
             </Badge>
           )}
         </Show>
-      }
-    >
-      <Show when={props.app.updateAvailable}>
+      </Match>
+      <Match when={props.part === 'actions' && props.app.updateAvailable}>
         <ActionButton
           variant="ghost"
           size="icon-xs"
@@ -88,17 +96,105 @@ export function InstalledAppTileExtras(props: {
         >
           <Download aria-hidden="true" />
         </ActionButton>
-      </Show>
-      <ActionButton
-        variant="ghost"
-        size="icon-xs"
-        aria-label={`Uninstall ${props.app.name}`}
-        tooltip={`Uninstall ${props.app.name}`}
-        onClick={() => props.controls.uninstall(props.app.id)}
-      >
-        <Trash2 aria-hidden="true" />
-      </ActionButton>
+      </Match>
+      <Match when={props.part === 'uninstall'}>
+        <span class="workspace-app-library__tile-uninstall">
+          <ActionButton
+            variant="outline"
+            size="icon-xs"
+            aria-label={`Uninstall ${props.app.name}`}
+            tooltip={`Uninstall ${props.app.name}`}
+            onClick={() => props.controls.uninstall(props.app.id)}
+          >
+            <Trash2 aria-hidden="true" />
+          </ActionButton>
+        </span>
+      </Match>
+    </Switch>
+  )
+}
+
+/**
+ * An app's mark: the catalog icon when it has one, else the package glyph. A catalog icon keeps
+ * its colours whether or not the app is installed. A glyph (SVG) is drawn in the text colour
+ * through a mask, since an <img> can't inherit it. `tile` is the Library grid's 72px mark;
+ * `summary` is the 40px mark at the head of the install and uninstall dialogs.
+ */
+function AppPackageIcon(props: { app: AppPackage; size: 'tile' | 'summary' }) {
+  const summary = () => props.size === 'summary'
+  return (
+    <Show
+      when={props.app.icon}
+      fallback={
+        <span
+          class={
+            summary()
+              ? 'flex size-10 shrink-0 items-center justify-center rounded-lg border bg-card shadow-2xs [&_svg]:size-5'
+              : 'workspace-app-library__tile-icon'
+          }
+          aria-hidden="true"
+        >
+          <Package />
+        </span>
+      }
+    >
+      {(icon) => (
+        <span
+          class={
+            summary()
+              ? 'flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-card p-1.5 shadow-2xs'
+              : 'flex size-18 items-center justify-center overflow-hidden rounded-xl border bg-card p-3 shadow-2xs'
+          }
+          aria-hidden="true"
+          data-app-icon={props.app.iconKind ?? 'image'}
+        >
+          <Show
+            when={props.app.iconKind === 'glyph'}
+            fallback={
+              <img
+                src={icon()}
+                alt=""
+                class="size-full object-contain"
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+              />
+            }
+          >
+            <span
+              class={`${summary() ? 'size-5' : 'size-8'} bg-foreground mask-(--app-icon) mask-contain mask-center mask-no-repeat`}
+              ref={(element) =>
+                element.style.setProperty('--app-icon', `url("${encodeURI(icon())}")`)
+              }
+            />
+          </Show>
+        </span>
+      )}
     </Show>
+  )
+}
+
+/**
+ * The head of the install and uninstall dialogs: the app's mark, its name with the version, and
+ * who publishes it with its size, so the dialog reads as being about this app.
+ */
+function AppPackageSummary(props: { app: AppPackage; version?: string; bytes?: number }) {
+  return (
+    <div class="flex items-center gap-3" data-app-summary="">
+      <AppPackageIcon app={props.app} size="summary" />
+      <div class="flex min-w-0 flex-col">
+        <Text variant="label">
+          {props.app.name}
+          <Show when={props.version}>
+            {(version) => <span class="ms-1.5 font-normal text-muted-foreground">{version()}</span>}
+          </Show>
+        </Text>
+        <Text variant="caption">
+          {props.app.publisher}
+          {props.bytes !== undefined ? ` · ${formatAppSize(props.bytes)}` : ''}
+        </Text>
+      </div>
+    </div>
   )
 }
 
@@ -362,45 +458,7 @@ export function AppPackagesSection(props: {
       data-enabled={app.installed ? 'true' : 'false'}
     >
       <div class="workspace-app-library__tile-media">
-        <Show
-          when={app.icon}
-          fallback={
-            <span class="workspace-app-library__tile-icon" aria-hidden="true">
-              <Package />
-            </span>
-          }
-        >
-          {(icon) => (
-            // A catalog icon keeps its colours whether or not the app is installed. A glyph (SVG)
-            // is drawn in the text colour through a mask, since an <img> can't inherit it.
-            <span
-              class="flex size-18 items-center justify-center overflow-hidden rounded-xl border bg-card p-3 shadow-2xs"
-              aria-hidden="true"
-              data-app-icon={app.iconKind ?? 'image'}
-            >
-              <Show
-                when={app.iconKind === 'glyph'}
-                fallback={
-                  <img
-                    src={icon()}
-                    alt=""
-                    class="size-full object-contain"
-                    loading="lazy"
-                    decoding="async"
-                    draggable={false}
-                  />
-                }
-              >
-                <span
-                  class="size-8 bg-foreground mask-(--app-icon) mask-contain mask-center mask-no-repeat"
-                  ref={(element) =>
-                    element.style.setProperty('--app-icon', `url("${encodeURI(icon())}")`)
-                  }
-                />
-              </Show>
-            </span>
-          )}
-        </Show>
+        <AppPackageIcon app={app} size="tile" />
         <Show when={!app.installed && app.available}>
           <ActionButton
             variant="outline"
@@ -557,11 +615,12 @@ export function AppPackagesSection(props: {
             }
           >
             <div class="flex flex-col gap-3" data-step="consent">
+              <AppPackageSummary
+                app={app}
+                version={app.available?.version}
+                bytes={app.available?.bytes}
+              />
               <div class="flex flex-col gap-1">
-                <Text variant="label">
-                  {app.name} {app.available?.version} by {app.publisher}
-                  {app.available ? `, ${formatAppSize(app.available.bytes)}` : ''}
-                </Text>
                 <Text variant="caption">{app.description}</Text>
                 <Show when={app.origin}>
                   {(origin) => <Text variant="caption">From {origin()}</Text>}
@@ -617,7 +676,7 @@ export function AppPackagesSection(props: {
                   disabled={busy() !== undefined}
                   onClick={() => void uninstall(app, true)}
                 >
-                  Uninstall, keep data
+                  Uninstall
                 </Button>
                 <Button
                   variant="destructive"
@@ -629,9 +688,12 @@ export function AppPackagesSection(props: {
               </>
             }
           >
-            <Text variant="caption" data-step="uninstall">
-              Keeping its data lets a reinstall pick up where it left off.
-            </Text>
+            <div class="flex flex-col gap-3" data-step="uninstall">
+              <AppPackageSummary app={app} version={app.installed?.version} />
+              <Text variant="caption">
+                Uninstall keeps its data, so a reinstall picks up where it left off.
+              </Text>
+            </div>
           </ModalDialog>
         )}
       </Show>
