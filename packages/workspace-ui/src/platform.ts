@@ -382,6 +382,8 @@ export type WorkspacePluginDefinition = Readonly<{
   description: string
   iconKey: string
   iconUrl?: string
+  /** Marketplace product key: draws the harness-pack logo when the pack has this brand. */
+  iconProductKey?: string
   id: string
   installationPolicy?: 'available' | 'installed-by-default' | 'not-available'
   kind: 'connector' | 'skill'

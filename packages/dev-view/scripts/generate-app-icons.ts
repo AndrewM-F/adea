@@ -11,6 +11,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 import thesvg from '@iconify-json/thesvg-color/icons.json'
+import pluginIconCatalog from '../src/app-icons/plugin-icons.json'
 import { encodeSvgBody } from '../src/app-icons/svg-body-codec'
 
 export type TheSvgSpec = string | Readonly<{ light: string; dark: string }>
@@ -437,6 +438,7 @@ type RawIcon = Readonly<{
 }>
 
 const sourceIcons = (thesvg as unknown as { icons: Record<string, RawIcon> }).icons
+
 const icons: Record<string, { b: string; w?: number; h?: number; l?: number; t?: number }> = {}
 
 for (const [appId, spec] of Object.entries(THESVG_CATALOG)) {
@@ -482,6 +484,14 @@ for (const { glyph } of Object.values(glyphSpec)) {
       if (attr[1] !== 'key') attrs[attr[1]!] = attr[2]!
     nodes.push([match[1]!, attrs])
   }
+  // Since @lucide/solid 1.88 a glyph's file holds JSX elements (`<path d={"…"} />`), not arrays.
+  if (nodes.length === 0) {
+    for (const match of source.matchAll(/<(\w+)\s([^<>]*?)\/>/g)) {
+      const attrs: Record<string, string> = {}
+      for (const attr of match[2]!.matchAll(/([\w-]+)=\{"([^"]*)"\}/g)) attrs[attr[1]!] = attr[2]!
+      nodes.push([match[1]!, attrs])
+    }
+  }
   if (nodes.length === 0) throw new Error(`No shapes read from Lucide glyph "${glyph}"`)
   glyphs[glyph] = nodes
 }
@@ -508,4 +518,33 @@ const payload = { catalog: THESVG_CATALOG, icons: orderedIcons }
 writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`)
 console.log(
   `Wrote ${Object.keys(THESVG_CATALOG).length} apps (${Object.keys(icons).length} slugs) to ${outPath}`
+)
+
+// Plugin marketplace products whose brand is in the pack (`src/app-icons/plugin-icons.json`, keyed
+// by the catalog's productGroupingKey). Their logos go to a subset of their own, loaded only by the
+// Plugins dialog, so the Dev view's icon chunk does not grow with the marketplace.
+const pluginIcons: Record<string, (typeof icons)[string]> = {}
+for (const [productKey, spec] of Object.entries(
+  pluginIconCatalog as Readonly<Record<string, TheSvgSpec>>
+)) {
+  const slugs = typeof spec === 'string' ? [spec] : [spec.light, spec.dark]
+  for (const slug of slugs) {
+    const raw = sourceIcons[slug]
+    if (!raw) throw new Error(`Missing thesvg-color slug "${slug}" for plugin "${productKey}"`)
+    pluginIcons[slug] = {
+      b: encodeSvgBody(raw.body),
+      ...(raw.width !== undefined ? { w: raw.width } : {}),
+      ...(raw.height !== undefined ? { h: raw.height } : {}),
+      ...(raw.left !== undefined ? { l: raw.left } : {}),
+      ...(raw.top !== undefined ? { t: raw.top } : {}),
+    }
+  }
+}
+const pluginOutPath = resolve(import.meta.dir, '../src/app-icons/plugin-icons-subset.json')
+writeFileSync(
+  pluginOutPath,
+  `${JSON.stringify({ catalog: pluginIconCatalog, icons: pluginIcons }, null, 2)}\n`
+)
+console.log(
+  `Wrote ${Object.keys(pluginIconCatalog).length} plugins (${Object.keys(pluginIcons).length} slugs) to ${pluginOutPath}`
 )

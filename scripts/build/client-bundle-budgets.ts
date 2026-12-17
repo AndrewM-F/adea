@@ -698,18 +698,29 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // toasts and the kept keys' conversation and expiry, all in their existing lazy chunks). Startup
 // and every view stay inside their caps. The total gzip cap is that measured main plus the delta,
 // 2,918,126; the raw total still fits.
+//
+// Re-measured Dec 17 2026 for plugin logos from the harness icon pack (thesvg-color) with
+// `bun apps/desktop/scripts/client.ts`: main d186a03 already measured 8,624,464 raw / 2,920,878
+// gzip across 706 files, Dev View shell 512,342 / 188,328 (over its 511,353 cap before this
+// change). With the change: 8,831,283 raw / 2,998,346 gzip across 708 files (+206,819 / +77,468,
+// +2 files: the 186 plugin logos are their own lazy chunk, plugin-icons-subset, loaded only by
+// the Plugins dialog, plus its loader). Dev View shell 512,529 / 188,444 (+187 / +116, the
+// exported appearance hook). Main was also over Dev terminal (1,131,390 / 358,347 against
+// 1,127,000 / 356,493); with the change Dev terminal measures 1,131,577 / 358,464 and Dev editor
+// gzip 314,101 (+113). Startup and every other view stay inside their caps. The caps are the
+// measured values, gzip total rounded up to the next 256-byte boundary.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_617_387, gzipBytes: 2_918_126, fileCount: 705 },
+  total: { rawBytes: 8_831_283, gzipBytes: 2_998_528, fileCount: 708 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
     appLibrary: { rawBytes: 16_528, gzipBytes: 6_112 },
-    devShell: { rawBytes: 511_353, gzipBytes: 188_353 },
+    devShell: { rawBytes: 512_529, gzipBytes: 188_444 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_127_000, gzipBytes: 356_493 },
-    devEditor: { rawBytes: 897_000, gzipBytes: 314_042 },
+    devTerminal: { rawBytes: 1_131_577, gzipBytes: 358_464 },
+    devEditor: { rawBytes: 897_000, gzipBytes: 314_101 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }

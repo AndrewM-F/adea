@@ -609,6 +609,7 @@ export function mapRegistryCatalog(
       // at render time from a favicon or icon service, nor loaded from a vendor's own URL, since
       // either would tell that host which plugins this person browses (docs/privacy.md).
       iconUrl: mirroredIconUrl(compiledMarks.get(plugin.productGroupingKey)),
+      iconProductKey: plugin.productGroupingKey,
       icons: plugin.icons,
       id: plugin.pluginId,
       installed: installationStatus === 'installed',

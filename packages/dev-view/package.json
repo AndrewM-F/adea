@@ -189,6 +189,13 @@
       "import": "./dist/harness-mark.js",
       "default": "./dist/harness-mark.js"
     },
+    "./plugin-mark": {
+      "types": "./dist/plugin-mark.d.ts",
+      "solid": "./src/plugin-mark.tsx",
+      "development": "./src/plugin-mark.tsx",
+      "import": "./dist/plugin-mark.js",
+      "default": "./dist/plugin-mark.js"
+    },
     "./harness-install": {
       "types": "./dist/harness-install-picker.d.ts",
       "solid": "./src/harness-install-picker.tsx",
