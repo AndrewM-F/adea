@@ -159,6 +159,7 @@
         "./editor-preferences": "client",
         "./chat-preferences": "client",
         "./harness-mark": "client",
+        "./plugin-mark": "client",
         "./harness-install": "client",
         "./terminal-preferences": "client",
         "./terminal-color-scheme": "client",
