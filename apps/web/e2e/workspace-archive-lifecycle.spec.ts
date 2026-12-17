@@ -118,9 +118,11 @@ test('an optional workspace archives from the real shell, is found after a reloa
   const reopenRow = page.getByRole('button', { name: `Reopen ${workspaceName}`, exact: true })
   await expect(reopenRow).toBeVisible({ timeout: 60_000 })
   await reopenRow.click()
-  await expect(page.getByRole('status', { name: 'Archived workspaces status' })).toContainText(
-    `${workspaceName} is reopened`
-  )
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText(`${workspaceName} is reopened.`, { exact: true })
+  ).toBeVisible()
 
   // The same workspace ID and the same task come back after reopen.
   expect(workspaceIds(await callApi(page, 'GET', '/api/workspaces'))).toContain(workspaceId)
