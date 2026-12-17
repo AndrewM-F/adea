@@ -147,6 +147,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
       {/* A start stays visible until it ends: one asked for while the machine is offline waits for
           it to come back (adea#341). */}
       <Show when={controller.busy()}>
+        {/* oxlint-disable-next-line adea/no-inline-alerts -- a start in progress, shown until it ends (adea#341) */}
         <p role="status" class="px-3 text-xs text-muted-foreground">
           {connected()
             ? `Starting on ${machineName()}…`

@@ -261,7 +261,6 @@ export function ReviewTray(props: {
   resolution: ReviewTargetResolution
   choices: readonly ReviewTarget[]
   sending: boolean
-  notice?: string
   onChoose(target: ReviewTarget | undefined): void
   onSend(): void
   onEdit(id: string, body: string): void
@@ -344,11 +343,6 @@ export function ReviewTray(props: {
           Send review
         </ActionButton>
       </div>
-      <Show when={props.notice}>
-        <p class="dev-sc__review-notice" role="status">
-          {props.notice}
-        </p>
-      </Show>
     </div>
   )
 }

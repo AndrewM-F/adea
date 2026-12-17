@@ -1,4 +1,4 @@
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notify } from '@adea-ai/app-ui/lib/notify'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useArchivedProjectsQuery, useRestoreProjectMutation } from '@adea-ai/data'
@@ -27,7 +27,6 @@ export function WorkspaceArchivedProjectsSettings(props: {
   const archived = useArchivedProjectsQuery(props.client, () => props.workspace.id)
   const restore = useRestoreProjectMutation(props.client, () => props.workspace.id)
   const [target, setTarget] = createSignal<RestoreTarget | null>(null)
-  const [status, setStatus] = createSignal('')
   const [error, setError] = createSignal<string | null>(null)
   createNoticeToast(error, { key: 'archived-projects' })
   const rows = () => archived.data ?? []
@@ -35,7 +34,6 @@ export function WorkspaceArchivedProjectsSettings(props: {
   function openConfirmation(project: RestoreTarget) {
     if (restore.isPending) return
     setError(null)
-    setStatus('')
     setTarget({ id: project.id, name: project.name, version: project.version })
   }
 
@@ -49,7 +47,7 @@ export function WorkspaceArchivedProjectsSettings(props: {
         projectId: captured.id,
       })
       setTarget(null)
-      setStatus(`${captured.name} is restored.`)
+      notify('success', `${captured.name} is restored.`, { key: 'archived-projects' })
     } catch (failure) {
       setError(restoreFailureMessage(failure))
       if (failure instanceof ApiClientError && failure.status !== 401 && failure.status < 500) {
@@ -153,11 +151,6 @@ export function WorkspaceArchivedProjectsSettings(props: {
               </ul>
             </Show>
           </Show>
-        </Show>
-        <Show when={status()}>
-          <p role="status" aria-label="Archived projects status">
-            {status()}
-          </p>
         </Show>
       </div>
     </SettingsRow>

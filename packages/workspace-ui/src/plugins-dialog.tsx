@@ -376,6 +376,7 @@ function PluginDetail(props: {
       status={
         <div class="grid min-w-0 gap-2">
           <Show when={props.plugin.installed}>
+            {/* oxlint-disable-next-line adea/no-inline-alerts -- the plugin's installation state in its detail panel */}
             <p role="status">
               <Check aria-hidden="true" class="mr-0.5 inline size-4 align-middle" /> Installed
               through Control Plane
@@ -392,6 +393,7 @@ function PluginDetail(props: {
               </div>
             )}
           </Show>
+          {/* oxlint-disable-next-line adea/no-inline-alerts -- the plugin's installation state in its detail panel */}
           <Show when={installationNotice()}>{(message) => <p role="status">{message()}</p>}</Show>
         </div>
       }

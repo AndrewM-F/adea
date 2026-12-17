@@ -897,6 +897,7 @@ export function BrowserViewport(props: {
         )}
       </Show>
       <Show when={state() !== 'live'}>
+        {/* oxlint-disable-next-line adea/no-inline-alerts -- the viewport's own state while it is not live */}
         <div class="dev-browser__viewport-state" role="status">
           <Show when={state() === 'connecting'}>
             <Show

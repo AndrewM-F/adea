@@ -158,6 +158,8 @@ function PlacementMachineFields(props: {
   const [preference, setPreference] = createCurrentSignal<Preference>('normal')
   const [loading, setLoading] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  // A read failure or a project with no checkout is news: a toast, not a line under the picker.
+  createNoticeToast(error, { key: `dev-placement-checkouts-${props.machine.id}` })
   let request = 0
   onCleanup(() => {
     request += 1
@@ -229,13 +231,9 @@ function PlacementMachineFields(props: {
         )}
       </Show>
       <Show when={loading()}>
+        {/* oxlint-disable-next-line adea/no-inline-alerts -- the checkout list's loading state */}
         <p role="status" class="text-sm text-muted-foreground">
           Reading checkouts…
-        </p>
-      </Show>
-      <Show when={error()}>
-        <p role="status" class="text-sm text-muted-foreground">
-          {error()}
         </p>
       </Show>
       <Show when={checkouts().length > 1}>
@@ -506,12 +504,14 @@ export function PlacementDialog(props: {
           </div>
         </Show>
         <Show when={candidates().length > PEER_PLACEMENT_MAX_TARGETS}>
+          {/* oxlint-disable-next-line adea/no-inline-alerts -- the comparison's limit, beside its list */}
           <p role="status" class="text-sm">
             Compare up to {PEER_PLACEMENT_MAX_TARGETS} machines at a time.
           </p>
         </Show>
         <Show when={plan()}>
           {(result) => (
+            // oxlint-disable-next-line adea/no-inline-alerts -- the comparison result, the dialog's content
             <div role="status" class="flex flex-col gap-2">
               <p class="text-sm">
                 {result().selected

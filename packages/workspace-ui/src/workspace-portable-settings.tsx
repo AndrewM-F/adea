@@ -446,6 +446,7 @@ export function WorkspaceRestoreSettings(props: {
           <Show when={finished()}>
             {(current) => (
               <>
+                {/* oxlint-disable-next-line adea/no-inline-alerts -- the restore flow's finished step */}
                 <p role="status" class="flex items-start gap-2">
                   <Check aria-hidden="true" class="text-success mt-0.5 flex-none" />
                   <span>

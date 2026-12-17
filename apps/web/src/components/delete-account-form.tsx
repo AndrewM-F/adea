@@ -162,6 +162,7 @@ export function DeleteAccountForm(props: {
       </Show>
 
       <Show when={phase() === 'done'}>
+        {/* oxlint-disable-next-line adea/no-inline-alerts -- the form's finished step, shown in place of the form */}
         <p class="auth-introduction" role="status" aria-live="polite" aria-atomic="true">
           Account deleted. Desktop apps keep working offline.
         </p>

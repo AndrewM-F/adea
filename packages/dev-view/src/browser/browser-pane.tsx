@@ -1940,6 +1940,7 @@ export function BrowserPane(props: BrowserPaneProps) {
             </Show>
             <Show when={annotationResult()}>
               {(shown) => (
+                // oxlint-disable-next-line adea/no-inline-alerts -- the tool's result panel (its output), not a notice
                 <p
                   class="dev-browser__inspection-result dev-browser__annotation-result"
                   role="status"
@@ -2005,6 +2006,7 @@ export function BrowserPane(props: BrowserPaneProps) {
             </Show>
 
             <Show when={devTool() === 'lanes'}>
+              {/* oxlint-disable-next-line adea/no-inline-alerts -- the Lanes tool's own panel */}
               <div class="dev-browser__identity" role="status">
                 <Show
                   when={activeLane()}
@@ -2156,6 +2158,7 @@ export function BrowserPane(props: BrowserPaneProps) {
               </div>
               <Show when={picked()?.element ? picked() : undefined}>
                 {(inspection) => (
+                  // oxlint-disable-next-line adea/no-inline-alerts -- the tool's result panel (its output), not a notice
                   <div
                     class="dev-browser__picked"
                     role="status"
@@ -2280,6 +2283,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 })()}
               >
                 {(state) => (
+                  // oxlint-disable-next-line adea/no-inline-alerts -- the tool's result panel (its output), not a notice
                   <div
                     class="dev-browser__inspection-result"
                     role="status"

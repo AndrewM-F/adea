@@ -85,6 +85,7 @@ export function SandboxSettings(props: {
           </For>
         </div>
         <Show when={left().length > 0}>
+          {/* oxlint-disable-next-line adea/no-inline-alerts -- why some harnesses are left out, beside the list */}
           <p class="text-xs text-muted-foreground" role="status" data-sandbox-harness-left>
             {left()
               .map((id) => SANDBOX_HARNESSES.find((harness) => harness.id === id)!.name)
