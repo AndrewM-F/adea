@@ -5906,8 +5906,8 @@ selection and copy run through the host's permissioned clipboard seam (#471
 substrate) where denial is a typed outcome that degrades the affordance in
 place; the search bar is a real in-pane surface with next/previous stepping
 and a live match count (no window prompts); links open only through the
-consented open path; multiline paste uses bracketed paste with the terminal's
-newline confirmation; IME composition and TUI raw-mode key routing keep
+consented open path; multiline paste uses bracketed paste, with confirmation
+reserved for massive or control-character pastes; IME composition and TUI raw-mode key routing keep
 full-screen applications in control of every key, with the pane intercepting
 only its own explicit shortcuts. Fallback shell selection is typed and
 confirmed: a missing or unusable `$SHELL` offers the host's advertised

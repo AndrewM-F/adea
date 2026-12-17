@@ -1,6 +1,6 @@
 // Bottom input editor state for the terminal (issue #396): multiline
 // drafting, per-worktree history navigation, paste confirmation for
-// multiline/control text, and the raw direct-keyboard escape hatch that
+// massive/control text, and the raw direct-keyboard escape hatch that
 // lets full-screen TUIs receive every key. Pure reducer; the Solid
 // component owns focus and IME composition.
 export type EditorMode = 'compose' | 'raw'
@@ -12,13 +12,17 @@ export type EditorState = Readonly<{
   history: readonly string[]
   historyIndex: number | null
   draftBeforeHistory: string | null
-  /** Multiline or control-character pastes require explicit confirmation. */
+  /** Massive or control-character pastes require explicit confirmation. */
   pendingPaste?: string
   sendLabel: string
 }>
 
 const MAX_HISTORY = 500
 const MAX_DRAFT = 64 * 1024
+/** Pastes at or above this character count require explicit confirmation. */
+export const MASSIVE_PASTE_CHARS = 10_000
+/** Pastes at or above this line count require explicit confirmation. */
+export const MASSIVE_PASTE_LINES = 200
 
 export function createEditorState(history: readonly string[] = []): EditorState {
   return {
@@ -38,9 +42,58 @@ function hasControlCharacters(text: string): boolean {
   return /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)
 }
 
-/** Multiline or control-character text needs explicit user confirmation. */
+export function countPasteLines(text: string): number {
+  if (text.length === 0) return 0
+  let lines = 1
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code === 10) {
+      lines += 1
+    } else if (code === 13) {
+      lines += 1
+      if (text.charCodeAt(index + 1) === 10) index += 1
+    }
+  }
+  return lines
+}
+
+export function isMassivePaste(text: string): boolean {
+  return text.length >= MASSIVE_PASTE_CHARS || countPasteLines(text) >= MASSIVE_PASTE_LINES
+}
+
+/** Massive pastes or control-character text need explicit user confirmation. */
 export function pasteNeedsConfirmation(text: string): boolean {
-  return text.includes('\n') || hasControlCharacters(text)
+  return isMassivePaste(text) || hasControlCharacters(text)
+}
+
+export function pasteConfirmationDescription(text: string): string {
+  if (isMassivePaste(text)) {
+    const lines = countPasteLines(text)
+    return `Paste is large (${lines.toLocaleString()} lines, ${text.length.toLocaleString()} characters). Send anyway?`
+  }
+  return 'Paste contains control characters. Send anyway?'
+}
+
+export type SurfacePasteEvent = {
+  clipboardData?: { getData(type: string): string } | null
+  preventDefault(): void
+  stopPropagation(): void
+}
+
+/**
+ * Claims a terminal-surface paste event so xterm's own textarea/element paste
+ * listeners never fire a second paste.
+ */
+export function claimSurfacePaste(
+  event: SurfacePasteEvent
+): { action: 'ignore' } | { action: 'confirm' | 'paste'; text: string } {
+  const text = event.clipboardData?.getData('text/plain') ?? ''
+  if (text === '') return { action: 'ignore' }
+  // Stop propagation as well as preventDefault: xterm's textarea/element paste
+  // listeners ignore defaultPrevented and would otherwise paste a second time.
+  event.preventDefault()
+  event.stopPropagation()
+  return { action: pasteNeedsConfirmation(text) ? 'confirm' : 'paste', text }
 }
 
 export function editorChangeDraft(state: EditorState, draft: string): EditorState {
