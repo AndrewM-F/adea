@@ -1,4 +1,5 @@
 import './harness.css'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { render } from '@solidjs/web'
 
@@ -156,7 +157,15 @@ const runtime: DevRuntimeService = {
 const root = document.getElementById('harness-root')
 if (!root) throw new Error('Source control harness root is missing')
 
-render(() => <SourceControlPane runtime={runtime} worktreeId={worktreeId} />, root)
+render(
+  () => (
+    <>
+      <SourceControlPane runtime={runtime} worktreeId={worktreeId} />
+      <Toaster />
+    </>
+  ),
+  root
+)
 
 window.devSourceControlGitLabHarness = { calls: () => calls.map((call) => ({ ...call })) }
 

@@ -44,7 +44,8 @@ test('a GitLab remote gets a Merge request section, a draft MR and a server reba
   await expect(pane.getByRole('alert')).toHaveCount(0)
 
   await pane.getByRole('button', { name: 'Create draft MR' }).click()
-  await expect(pane.getByText('Draft merge request created.')).toBeVisible()
+  const notices = page.getByRole('region', { name: 'Notifications' })
+  await expect(notices.getByText('Draft merge request created.', { exact: true })).toBeVisible()
   await expect(pane.getByText(/#12/)).toBeVisible()
   const created = (await calls(page)).find(
     (call) => call.operation === 'dev.gitlab.createPullRequest'
@@ -60,7 +61,11 @@ test('a GitLab remote gets a Merge request section, a draft MR and a server reba
 
   await pane.getByRole('button', { name: 'Rebase branch' }).click()
   await pane.getByRole('button', { name: 'Confirm rebase' }).click()
-  await expect(pane.getByText(/GitLab rebased the branch/)).toBeVisible()
+  await expect(
+    notices.getByText('GitLab rebased the branch. Fetch to update your local copy.', {
+      exact: true,
+    })
+  ).toBeVisible()
   const plan = (await calls(page)).find((call) => call.operation === 'dev.gitlab.syncBranchPlan')
   expect(plan?.body).toMatchObject({ method: 'rebase', expectedHeadSha: 'c'.repeat(40) })
 })
@@ -70,7 +75,11 @@ test('Push on a GitLab remote is a plain git push bound to the worktree', async 
   await expect(pane.getByRole('button', { name: 'Merge request', exact: true })).toBeVisible()
   await pane.getByRole('button', { name: 'Publish Branch', exact: true }).click()
   await pane.getByRole('button', { name: 'Confirm push' }).click()
-  await expect(pane.getByText('Pushed fix/gitlab-merge-requests.')).toBeVisible()
+  await expect(
+    page
+      .getByRole('region', { name: 'Notifications' })
+      .getByText('Pushed fix/gitlab-merge-requests.', { exact: true })
+  ).toBeVisible()
   const pushes = (await calls(page)).filter((call) => call.operation.startsWith('dev.git.push'))
   expect(pushes.map((call) => [call.operation, call.resource])).toEqual([
     ['dev.git.pushPlan', 'worktree'],
