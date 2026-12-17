@@ -395,17 +395,20 @@ export function AppPackagesSection(props: {
     )
   const appSourceKind = (app: AppPackage) =>
     state()?.sources.find((source) => source.id === app.source)?.kind
-  const official = () =>
+  const isAdeaSource = (app: AppPackage) => app.source === 'adea' || appSourceKind(app) === 'adea'
+  const added = () =>
     apps().filter(
-      (app) => !DISCOVERY_SECTIONS.some((section) => section.kind === appSourceKind(app))
+      (app) =>
+        !isAdeaSource(app) &&
+        !DISCOVERY_SECTIONS.some((section) => section.kind === appSourceKind(app))
     )
   const unavailableSources = () =>
-    (state()?.sources ?? []).filter((source) => source.status !== 'ready')
+    (state()?.sources ?? []).filter((source) => source.id !== 'adea' && source.status !== 'ready')
   const listed = () => props.listed !== false
   const sectionShown = (kind: string) =>
     listed() &&
-    (kind === 'official'
-      ? official().length > 0
+    (kind === 'added'
+      ? added().length > 0
       : state()?.sources.some((source) => source.kind === kind && source.status === 'ready') ||
         (kind === 'third-party' && apps().some((app) => appSourceKind(app) === kind)))
   /**
@@ -413,7 +416,7 @@ export function AppPackagesSection(props: {
    * section's, and stands alone when no section shows.
    */
   const linkHost = () =>
-    [...DISCOVERY_SECTIONS.map((section) => section.kind), 'official'].find(sectionShown)
+    [...DISCOVERY_SECTIONS.map((section) => section.kind), 'added'].find(sectionShown)
 
   const linkButton = () => (
     <ActionButton
@@ -548,17 +551,6 @@ export function AppPackagesSection(props: {
         </div>
       </Show>
 
-      <Show when={sectionShown('official')}>
-        <section class="flex flex-col gap-3" aria-labelledby="workspace-app-library-official">
-          {sectionHeading({
-            id: 'workspace-app-library-official',
-            title: 'From Adea',
-            kind: 'official',
-          })}
-          {grid(official(), false)}
-        </section>
-      </Show>
-
       <For each={DISCOVERY_SECTIONS}>
         {(section) => {
           const listings = () => apps().filter((app) => appSourceKind(app) === section.kind)
@@ -591,6 +583,17 @@ export function AppPackagesSection(props: {
           )
         }}
       </For>
+
+      <Show when={sectionShown('added')}>
+        <section class="flex flex-col gap-3" aria-labelledby="workspace-app-library-added">
+          {sectionHeading({
+            id: 'workspace-app-library-added',
+            title: 'Added catalogs',
+            kind: 'added',
+          })}
+          {grid(added(), false)}
+        </section>
+      </Show>
 
       <Show when={consent()} keyed>
         {({ app, token }) => (

@@ -10,6 +10,7 @@ import {
   verifyCatalog,
   type CatalogBody,
 } from '../shell/src/app-packages/catalog'
+import { frameResponse } from '../shell/src/app-packages/frame'
 import {
   builtInAppSources,
   COMMUNITY_SOURCE_ID,
@@ -120,5 +121,19 @@ describe('catalog expiry is optional', () => {
       ok: false,
       code: 'expired',
     })
+  })
+})
+
+describe('framed app CSP', () => {
+  test('allows loopback frames only when the app runs a sidecar', () => {
+    const base = {
+      origin: 'http://127.0.0.1:41234',
+      base: '/__apps/community.open-pencil/0.1.0/',
+      grants: ['project-files'] as const,
+    }
+    expect(frameResponse(base).headers.get('content-security-policy')).toContain("frame-src 'none'")
+    expect(
+      frameResponse({ ...base, allowLoopbackFrame: true }).headers.get('content-security-policy')
+    ).toContain('frame-src http://127.0.0.1:*')
   })
 })
