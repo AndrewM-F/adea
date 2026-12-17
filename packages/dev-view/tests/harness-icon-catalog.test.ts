@@ -5,7 +5,7 @@ import generated from '../src/app-icons/thesvg-subset.json'
 import { thesvgColorIcon } from '../src/harness-mark-more'
 
 test('the catalog codec round-trips SVG tokens and literal escape codes', () => {
-  const body = '<path fill="currentColor" d="M1 2" /><title>~0 and ~~</title>'
+  const body = '<circle cx="1" cy="2" fill="currentColor"/><title>~0, ~A and ~~</title>'
   expect(encodeSvgBody(body).length).toBeLessThan(body.length)
   expect(decodeSvgBody(encodeSvgBody(body))).toBe(body)
 })
