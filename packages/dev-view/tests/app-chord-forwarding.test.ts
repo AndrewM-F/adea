@@ -45,14 +45,14 @@ describe('moved app chords', () => {
   })
 
   test('the new keys reach the framework as the default chord; the old keys are marked handled', () => {
-    expect(setShortcutChord('app.search', { mod: true, shift: true, key: 'j' })).toEqual({
+    expect(setShortcutChord('app.search', { mod: true, shift: true, key: 'y' })).toEqual({
       ok: true,
     })
-    press({ key: 'j', ctrlKey: true, shiftKey: true })
+    press({ key: 'y', ctrlKey: true, shiftKey: true })
     // The original is handled; the replay the framework acts on is Ctrl+K.
     expect(seen).toEqual([
       { key: 'k', mod: true, prevented: false },
-      { key: 'j', mod: true, prevented: true },
+      { key: 'y', mod: true, prevented: true },
     ])
     seen.length = 0
     press({ key: 'k', ctrlKey: true })

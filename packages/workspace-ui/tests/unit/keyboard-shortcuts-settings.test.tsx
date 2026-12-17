@@ -80,12 +80,12 @@ describe('Keyboard shortcuts page', () => {
     const { container, button } = mount()
     button('Change the shortcut for Search the workspace')!.click()
     await waitFor(() => container.textContent!.includes('Press the new keys'), 'the prompt')
-    press({ key: 'j', ctrlKey: true, shiftKey: true })
+    press({ key: 'y', ctrlKey: true, shiftKey: true })
     await waitFor(
       () => button('Reset the shortcut for Search the workspace') !== null,
       'the Reset button'
     )
-    expect(matchShortcut({ key: 'j', ctrlKey: true, shiftKey: true }, 'app.search')).toBe(true)
+    expect(matchShortcut({ key: 'y', ctrlKey: true, shiftKey: true }, 'app.search')).toBe(true)
   })
 
   test('Change listens, applies the next chord, and Reset puts it back', async () => {
