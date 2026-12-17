@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.164.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.164.0...v0.164.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **desktop:** use Windows system tar for Herdr Core ZIPs ([15cd323](https://gitlab.com/adea-ai/ade/adea/commit/15cd323de2664b39e4884a8715d42be8b3778fbe))
+
 ## [0.164.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.163.0...v0.164.0) (2026-12-17)
 
 
