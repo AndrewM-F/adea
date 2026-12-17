@@ -141,15 +141,20 @@ export async function stageHerdrCore({
   try {
     const archivePath = join(scratch, `core.${extension}`)
     writeFileSync(archivePath, archive)
-    // bsdtar (macOS, Windows) reads both formats; GNU tar (Linux) cannot read the Windows zip, so a
-    // zip falls back to unzip. Output is quiet unless every unpacker fails.
+    // Git Bash can put GNU tar ahead of Windows' ZIP-capable bsdtar. GNU tar
+    // treats the colon in an absolute drive path as a remote archive.
+    const tar =
+      process.platform === 'win32' && extension === 'zip'
+        ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
+        : 'tar'
+    // On other hosts, a tar without ZIP support can fall back to unzip.
     const unpackers: readonly (readonly [string, readonly string[]])[] =
       extension === 'zip'
         ? [
-            ['tar', ['-xf', archivePath, '-C', directory]],
+            [tar, ['-xf', archivePath, '-C', directory]],
             ['unzip', ['-q', '-o', archivePath, '-d', directory]],
           ]
-        : [['tar', ['-xf', archivePath, '-C', directory]]]
+        : [[tar, ['-xf', archivePath, '-C', directory]]]
     const unpacked = unpackers.some(
       ([command, args]) => spawnSync(command, args, { stdio: 'ignore' }).status === 0
     )
