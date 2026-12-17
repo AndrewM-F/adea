@@ -125,7 +125,7 @@ test('an installed community app carries a Community badge and uninstalls from i
   expect(document.querySelector('[data-app-package="community.base64"]')).toBeNull()
   // Built-in apps carry no badge.
   expect(document.querySelectorAll('[data-app-badge]')).toHaveLength(1)
-  // Uninstall rides the icon's corner beside the sidebar toggle, not the reorder row.
+  // Uninstall sits below the sidebar toggle on the icon's trailing edge, not in the reorder row.
   const uninstall = tile.querySelector<HTMLButtonElement>('button[aria-label="Uninstall Base64"]')!
   expect(uninstall.closest('.workspace-app-library__tile-media')).not.toBeNull()
   expect(

@@ -66,7 +66,7 @@ export type AppPackagesControls = Readonly<{
 /**
  * What an installed app's tile in the App Library grid adds: the badge for where it came from
  * (none for an official app), its Update button in the reorder row, or its Uninstall button,
- * which rides the icon's corner beside the sidebar toggle.
+ * which sits below the sidebar toggle on the icon's trailing edge.
  */
 export function InstalledAppTileExtras(props: {
   part: 'badge' | 'actions' | 'uninstall'
