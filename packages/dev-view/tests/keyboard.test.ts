@@ -53,6 +53,11 @@ function recordingActions(): DevShortcutActions & { calls: string[] } {
       calls.push(`tab-at:${index}`)
       return tabsOn
     },
+    focusLastTab: () => {
+      calls.push('tab-last')
+      return tabsOn
+    },
+    focusLastPane: () => calls.push('pane-last'),
   }
 }
 
@@ -437,5 +442,30 @@ describe('Dev tab chords', () => {
     } finally {
       setDevSessionLayout('horizontal')
     }
+  })
+})
+
+describe('Back to the last pane or tab (Hyprland focuscurrentorlast, former workspace)', () => {
+  test('a Mac takes ⌘⌥P and ⌘⌥B from a terminal, read by the physical key', () => {
+    setDevSessionLayout('horizontal')
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions, mac: true })
+    target.dispatchEvent(terminalKeyEvent({ key: 'π', code: 'KeyP', metaKey: true, altKey: true }))
+    target.dispatchEvent(terminalKeyEvent({ key: '∫', code: 'KeyB', metaKey: true, altKey: true }))
+    expect(actions.calls).toEqual(['pane-last', 'tab-last'])
+    controller.dispose()
+  })
+  test('Linux takes Alt+Shift+P and Alt+Shift+B from a terminal', () => {
+    setShortcutPlatform('linux')
+    setDevSessionLayout('horizontal')
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions, mac: false })
+    target.dispatchEvent(terminalKeyEvent({ key: 'P', code: 'KeyP', altKey: true, shiftKey: true }))
+    target.dispatchEvent(terminalKeyEvent({ key: 'B', code: 'KeyB', altKey: true, shiftKey: true }))
+    expect(actions.calls).toEqual(['pane-last', 'tab-last'])
+    controller.dispose()
+    setShortcutPlatform('mac')
   })
 })

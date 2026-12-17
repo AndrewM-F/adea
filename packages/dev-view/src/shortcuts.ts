@@ -429,6 +429,21 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
     scope: 'dev',
     keys: mac('cmd+alt+j', 'ctrl+shift+k'),
   },
+  // Hyprland's focuscurrentorlast and Omarchy's "former workspace" (Super+Ctrl+Tab), tmux's
+  // last-pane and last-window: one key flips between the two places you were working.
+  {
+    id: 'dev.pane-last',
+    label: 'Back to the last pane',
+    scope: 'dev',
+    keys: mac('cmd+alt+p', 'alt+shift+p'),
+  },
+  // The tab chords act only while Appearance has the Dev tabs on.
+  {
+    id: 'dev.tab-last',
+    label: 'Back to the last tab',
+    scope: 'dev',
+    keys: mac('cmd+alt+b', 'alt+shift+b'),
+  },
 
   // ── Keys of a focused list or panel ─────────────────────────────────────────────────────────
   {

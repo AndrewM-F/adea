@@ -66,6 +66,12 @@ import {
 import { createDevKeyboardController } from './keyboard'
 import { ToolbarActionButton } from './toolbar-action-button'
 import { LAST_TERMINAL_CLOSE_HINT } from './shortcuts'
+import {
+  EMPTY_FOCUS_HISTORY,
+  focusBackTarget,
+  noteFocus,
+  type FocusHistory,
+} from './layout/focus-history'
 import { FilesSectionBar } from './sidebar/files-section-bar'
 import type { FileSourceControlParts } from './sidebar/file-source-control-slot'
 import { createProjectionLoad } from './projection-load'
@@ -740,6 +746,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * saved layout is read, and the panes on screen until then are still the old session's.
    */
   const [layoutSessionId, setLayoutSessionId] = createCurrentSignal<string>()
+  // The pane that had focus before this one, per session, for Back to the last pane.
+  let paneHistory: FocusHistory = EMPTY_FOCUS_HISTORY
+  createEffect(
+    () => ({ sessionId: layoutSessionId(), leafId: layout().focusedLeafId }),
+    ({ sessionId, leafId }) => {
+      paneHistory = noteFocus(paneHistory, sessionId, leafId)
+    }
+  )
   const firstUnboundTerminalLeafId = createMemo(
     () =>
       listLeaves(layout().center).find(
@@ -2530,6 +2544,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           updateLayout((current) => focusPane(current, target.id))
           focusPaneElement(target.id, { typing: true })
         },
+        focusLastPane: () => {
+          if (chatShown() || zoomedLeaf()) return
+          const target = focusBackTarget(paneHistory, layoutSessionId(), (id) =>
+            listLeaves(layout().center).some((leaf) => leaf.id === id)
+          )
+          if (!target) {
+            setAnnouncement('No earlier pane to go back to')
+            return
+          }
+          updateLayout((current) => focusPane(current, target))
+          focusPaneElement(target, { typing: true })
+        },
         newSession: () => {
           if (selectedProject()) openNewSessionPanel?.(selectedProject())
         },
@@ -2538,6 +2564,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           devSessionTabsOn() ? (sessionTabs?.selectNeighbor(step) ?? false) : false,
         focusTabAt: (index) =>
           devSessionTabsOn() ? (sessionTabs?.selectAt(index) ?? false) : false,
+        focusLastTab: () => (devSessionTabsOn() ? (sessionTabs?.selectLast() ?? false) : false),
         quickOpen: () => {
           setFilesSection({ open: true, pane: 'files' })
           showPane('files')
