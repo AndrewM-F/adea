@@ -8,11 +8,16 @@
  * path must name a content-addressed file on the mirror exactly: GitLab serves those directly.
  */
 const MIRRORED_ICON_ORIGIN = 'https://gitlab.com'
-const MIRRORED_ICON_PATH = '/adea-ai/ade/plugins/-/raw/catalog-assets/'
+const MIRRORED_ICON_PATH = '/adea-ai/ade/plugins/-/raw/main/catalog-assets/'
+const LEGACY_MIRRORED_ICON_PATH = '/adea-ai/ade/plugins/-/raw/catalog-assets/'
 
 const MIRRORED_ICON_FILE = /^icon-[0-9a-f]{32}\.(png|svg|webp|ico)$/
 
-/** The URL itself when it names a mirrored logo exactly, with nothing a browser would rewrite. */
+/**
+ * The canonical mirror URL when `value` names a mirrored logo exactly, with nothing a browser
+ * would rewrite. Legacy `/-/raw/catalog-assets/` URLs from published catalogs are mapped to
+ * `/-/raw/main/catalog-assets/`, where the mirrored files live on GitLab.
+ */
 export function mirroredIconUrl(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   let url: URL
@@ -25,6 +30,14 @@ export function mirroredIconUrl(value: unknown): string | undefined {
   // user info, a query or a fragment, and any upper-case or IDN spelling of the host.
   if (url.href !== value || url.origin !== MIRRORED_ICON_ORIGIN) return undefined
   if (url.username || url.password || url.search || url.hash) return undefined
-  if (!url.pathname.startsWith(MIRRORED_ICON_PATH)) return undefined
-  return MIRRORED_ICON_FILE.test(url.pathname.slice(MIRRORED_ICON_PATH.length)) ? value : undefined
+  const prefix = url.pathname.startsWith(MIRRORED_ICON_PATH)
+    ? MIRRORED_ICON_PATH
+    : url.pathname.startsWith(LEGACY_MIRRORED_ICON_PATH)
+      ? LEGACY_MIRRORED_ICON_PATH
+      : undefined
+  if (!prefix) return undefined
+  const file = url.pathname.slice(prefix.length)
+  return MIRRORED_ICON_FILE.test(file)
+    ? `${MIRRORED_ICON_ORIGIN}${MIRRORED_ICON_PATH}${file}`
+    : undefined
 }

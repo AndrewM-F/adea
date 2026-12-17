@@ -3,13 +3,15 @@ import { describe, expect, test } from 'bun:test'
 
 import { mirroredIconUrl } from '../../src/mirrored-icon'
 
-const MIRROR = 'https://gitlab.com/adea-ai/ade/plugins/-/raw/catalog-assets/'
+const MIRROR = 'https://gitlab.com/adea-ai/ade/plugins/-/raw/main/catalog-assets/'
+const LEGACY_MIRROR = 'https://gitlab.com/adea-ai/ade/plugins/-/raw/catalog-assets/'
 const FILE = 'icon-0123456789abcdef0123456789abcdef'
 
 describe('mirrored plugin logos', () => {
   test.each(['png', 'svg', 'webp', 'ico'])('a mirrored .%s logo loads as is', (extension) => {
     const url = `${MIRROR}${FILE}.${extension}`
     expect(mirroredIconUrl(url)).toBe(url)
+    expect(mirroredIconUrl(`${LEGACY_MIRROR}${FILE}.${extension}`)).toBe(url)
   })
 
   test.each([
