@@ -19,8 +19,8 @@ import type { PaneDirection } from './layout/directional'
  */
 export type DevShortcutActions = {
   toggleFocusMode(): void
-  /** Moves the focused center leaf relative to its reading-order neighbor. */
-  moveFocusedPane(input: { step: 1 | -1; direction: 'row' | 'column' }): void
+  /** Moves the focused center leaf in the given direction (swapping geometrically when adjacent). */
+  moveFocusedPane(input: { step: 1 | -1; direction: 'row' | 'column'; arrow?: PaneDirection }): void
   /**
    * Opens the sidebar's New worktree popover for the selected (or first) project, GitButler mode
    * included: a worktree is a folder of its own beside the checkout GitButler manages.
@@ -57,6 +57,10 @@ export type DevShortcutActions = {
   resizePane(direction: PaneDirection): void
   /** Gives every pane in the center an even share. */
   equalizePanes(): void
+  /** Flips the focused pane's parent split between side-by-side and stacked (Hyprland togglesplit). */
+  toggleSplitDirection?(): void
+  /** Swaps the two sides of the focused pane's parent split (Hyprland swapsplit). */
+  swapSplitChildren?(): void
   /** Closes the selected session (as its tab's close button does). */
   closeSession(): void
   /** Opens the rename dialog for the selected session. */
@@ -205,7 +209,9 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
     test: (event) => matchShortcut(event, id),
     run: (event) => {
       event.preventDefault()
-      actions.moveFocusedPane({ step, direction })
+      const arrow: PaneDirection =
+        direction === 'row' ? (step === 1 ? 'right' : 'left') : step === 1 ? 'down' : 'up'
+      actions.moveFocusedPane({ step, direction, arrow })
     },
   })
   return [
@@ -253,6 +259,8 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
     bind('dev.close-session', () => actions.closeSession()),
     bind('dev.rename-session', () => actions.renameSession()),
     bind('dev.pane-equalize', () => actions.equalizePanes()),
+    bind('dev.pane-toggle-split', () => actions.toggleSplitDirection?.()),
+    bind('dev.pane-swap-split', () => actions.swapSplitChildren?.()),
     ...(['left', 'right', 'up', 'down'] as const).flatMap((direction) => [
       bind(`dev.pane-focus-${direction}`, () => actions.focusPaneInDirection(direction)),
       bind(`dev.pane-resize-${direction}`, () => actions.resizePane(direction)),

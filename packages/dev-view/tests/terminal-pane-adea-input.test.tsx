@@ -323,3 +323,113 @@ test('ADEA view: a press in the output never leaves the grid focused at the prom
   dispose()
   container.remove()
 })
+
+test('ADEA view: password prompt masks input, toggles visibility, submits to PTY, and skips history', async () => {
+  let handlers: TerminalStreamHandlers | undefined
+  const sent: string[] = []
+  const decoder = new TextDecoder()
+  const connect = (next: TerminalStreamHandlers): TerminalStreamSocket => {
+    handlers = next
+    queueMicrotask(() =>
+      next.onFrame({
+        type: 'opened',
+        protocol: 'terminal-bytes-v1',
+        generation: 1,
+        nextSequence: '0',
+      } as DevStreamFrame)
+    )
+    return {
+      bufferedAmount: 0,
+      open: true,
+      send: (frame) => {
+        if (frame.type === 'input') sent.push(decoder.decode(frame.bytes))
+      },
+      close: () => undefined,
+    }
+  }
+  let sequence = 0
+  const output = (text: string) =>
+    handlers!.onFrame({
+      type: 'data',
+      sequence: String(sequence++),
+      bytes: encoder.encode(text),
+    } as DevStreamFrame)
+  const recordedCommands: string[] = []
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => (
+      <TerminalPane
+        connect={connect}
+        fromSequence="0"
+        heartbeatMode="server_only"
+        onCommand={(command) => recordedCommands.push(command)}
+      />
+    ),
+    container
+  )
+  await until(() => handlers !== undefined, 'the stream')
+  await settle()
+
+  // Start a running ssh command that prompts for a password.
+  output(
+    event('S', 'zsh;adea') + event('A', '') + event('C', 'ssh dev@prod') + "dev@prod's password: "
+  )
+  await until(
+    () => container.querySelector<HTMLInputElement>('[aria-label="Password input"]') !== null,
+    'the masked password input'
+  )
+
+  const passwordInput = container.querySelector<HTMLInputElement>('[aria-label="Password input"]')!
+  const toggleButton = container.querySelector<HTMLButtonElement>('[aria-label="Show password"]')!
+  expect(passwordInput.type).toBe('password')
+  expect(passwordInput.placeholder).toBe("dev@prod's password")
+  expect(toggleButton).not.toBeNull()
+  expect(toggleButton.getAttribute('aria-pressed')).toBe('false')
+
+  // Type into the password input and toggle visibility on/off.
+  passwordInput.value = 's3cr3t!'
+  passwordInput.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle(10)
+
+  toggleButton.click()
+  await settle(10)
+  expect(passwordInput.type).toBe('text')
+  expect(toggleButton.getAttribute('aria-label')).toBe('Hide password')
+  expect(toggleButton.getAttribute('aria-pressed')).toBe('true')
+
+  toggleButton.click()
+  await settle(10)
+  expect(passwordInput.type).toBe('password')
+  expect(toggleButton.getAttribute('aria-label')).toBe('Show password')
+
+  // Submit sends the password + carriage return directly to the PTY and never records history.
+  passwordInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await until(
+    () => container.querySelector('[aria-label="Password input"]') === null,
+    'password input to clear after submit'
+  )
+  expect(sent).toEqual(['s3cr3t!\r'])
+  expect(recordedCommands).not.toContain('s3cr3t!')
+
+  // A retry prompt on a new line re-opens the masked password input.
+  output("\r\nPermission denied, please try again.\r\ndev@prod's password: ")
+  await until(
+    () => container.querySelector<HTMLInputElement>('[aria-label="Password input"]') !== null,
+    'the retry password input'
+  )
+  const retryInput = container.querySelector<HTMLInputElement>('[aria-label="Password input"]')!
+  expect(retryInput.type).toBe('password')
+  expect(retryInput.value).toBe('')
+
+  // Ctrl+C interrupts the password prompt and sends ETX to the terminal.
+  retryInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true }))
+  await until(
+    () => container.querySelector('[aria-label="Password input"]') === null,
+    'password input to clear after Ctrl+C'
+  )
+  expect(sent).toEqual(['s3cr3t!\r', '\x03'])
+
+  dispose()
+  container.remove()
+})

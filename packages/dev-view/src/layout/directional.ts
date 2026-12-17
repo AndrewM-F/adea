@@ -8,6 +8,7 @@
  */
 import {
   clampSplitRatio,
+  swapPanes,
   type SplitLayoutNode,
   type SplitLayoutState,
 } from '@adea-ai/ui/components/layout/split-layout/model'
@@ -188,4 +189,68 @@ export function equalizeLayout(state: State): State {
   }
   const center = visit(state.center)
   return changed ? { ...state, center } : state
+}
+
+/**
+ * Flips the orientation of the split directly containing `leafId` between side-by-side (`row`)
+ * and stacked (`column`), matching Hyprland's `togglesplit` dispatcher.
+ */
+export function toggleSplitDirection(state: State, leafId: string): State {
+  let changed = false
+  const visit = (node: Node): Node => {
+    if (node.kind === 'leaf') return node
+    if (
+      (node.children[0].kind === 'leaf' && node.children[0].id === leafId) ||
+      (node.children[1].kind === 'leaf' && node.children[1].id === leafId)
+    ) {
+      changed = true
+      return { ...node, direction: node.direction === 'row' ? 'column' : 'row' }
+    }
+    const first = visit(node.children[0])
+    const second = visit(node.children[1])
+    return first === node.children[0] && second === node.children[1]
+      ? node
+      : { ...node, children: [first, second] }
+  }
+  const center = visit(state.center)
+  return changed ? { ...state, center } : state
+}
+
+/**
+ * Swaps the two sides of the split directly containing `leafId` (and mirrors its ratio), matching
+ * Hyprland's `swapsplit` dispatcher.
+ */
+export function swapSplitChildren(state: State, leafId: string): State {
+  let changed = false
+  const visit = (node: Node): Node => {
+    if (node.kind === 'leaf') return node
+    if (
+      (node.children[0].kind === 'leaf' && node.children[0].id === leafId) ||
+      (node.children[1].kind === 'leaf' && node.children[1].id === leafId)
+    ) {
+      changed = true
+      return {
+        ...node,
+        ratio: clampSplitRatio(1 - clampSplitRatio(node.ratio)),
+        children: [node.children[1], node.children[0]],
+      }
+    }
+    const first = visit(node.children[0])
+    const second = visit(node.children[1])
+    return first === node.children[0] && second === node.children[1]
+      ? node
+      : { ...node, children: [first, second] }
+  }
+  const center = visit(state.center)
+  return changed ? { ...state, center } : state
+}
+
+/**
+ * Swaps `leafId` with the touching pane in `direction`, keeping focus on `leafId`, matching
+ * Hyprland's `swapwindow` / directional `movewindow` dispatchers.
+ */
+export function swapInDirection(state: State, leafId: string, direction: PaneDirection): State {
+  const target = leafInDirection(state, leafId, direction)
+  if (!target) return state
+  return swapPanes(state, leafId, target.id)
 }

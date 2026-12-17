@@ -416,6 +416,19 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
     scope: 'dev',
     keys: mac('ctrl+cmd+=', 'alt+shift+e'),
   },
+  // Hyprland's dwindle layout toggles split orientation on Super+J and swaps split sides.
+  {
+    id: 'dev.pane-toggle-split',
+    label: 'Toggle split orientation',
+    scope: 'dev',
+    keys: mac('cmd+j', 'ctrl+shift+j'),
+  },
+  {
+    id: 'dev.pane-swap-split',
+    label: 'Swap split sides',
+    scope: 'dev',
+    keys: mac('cmd+alt+j', 'ctrl+shift+k'),
+  },
 
   // ── Keys of a focused list or panel ─────────────────────────────────────────────────────────
   {
