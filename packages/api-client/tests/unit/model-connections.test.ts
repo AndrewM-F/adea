@@ -71,3 +71,32 @@ test('a page mounted again keeps this computer’s models after the page it repl
   await expect(client.listModelConnections('one')).rejects.toBeInstanceOf(MachineNotConnectedError)
   expect(calls).toEqual(['one'])
 })
+
+test('a workspace that leaves or joins this machine drops the old route’s drivers and says so', async () => {
+  // Dec 17: a desktop opened its workspace on this machine while the cloud was slow, then signed
+  // in. The drivers registered from this machine's port stayed, and every model read failed.
+  const client = new AgentHqApiClient({ baseUrl: 'https://adea.test/api' })
+  const changed: string[] = []
+  const stop = client.onLocalAgentChange((workspaceId) => changed.push(workspaceId))
+  const port = {} as unknown as Parameters<AgentHqApiClient['useLocalAgent']>[1]
+  const models = {
+    listModelConnections: async () => ({
+      availability: 'available' as const,
+      target: null,
+      connections: [],
+      canManage: true,
+    }),
+  } as unknown as Parameters<AgentHqApiClient['useMachineModelConnections']>[1]
+  client.useLocalAgent('one', port)
+  client.useMachineModelConnections('one', models)
+  // The same port again is no change.
+  client.useLocalAgent('one', port)
+  await client.listModelConnections('one')
+  expect(changed).toEqual(['one'])
+  client.useLocalAgent('one', null)
+  expect(changed).toEqual(['one', 'one'])
+  await expect(client.listModelConnections('one')).rejects.toBeInstanceOf(MachineNotConnectedError)
+  stop()
+  client.useLocalAgent('one', port)
+  expect(changed).toEqual(['one', 'one'])
+})
