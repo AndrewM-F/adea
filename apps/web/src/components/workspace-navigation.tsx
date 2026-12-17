@@ -3287,11 +3287,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // The views size themselves below the bar: publish its height, which grows when text
   // sizing wraps its control groups.
   onSettled(() => {
-    // The global rail's content scrolls once its labels grow at large text
-    // sizes. Keep that scroll region itself keyboard-focusable, as the
+    // The global rail's destinations list scrolls when installed apps outgrow
+    // the rail. Keep that scroll region keyboard-focusable, as the
     // scrollable-region rule requires even while a modal inerts its rows.
     document
-      .querySelector<HTMLElement>('[data-slot="shell-rail-content"]')
+      .querySelector<HTMLElement>('[data-slot="global-rail-destinations"]')
       ?.setAttribute('tabindex', '0')
   })
   onSettled(() => {
