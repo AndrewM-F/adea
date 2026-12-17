@@ -2772,7 +2772,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     state: Extract<DialogState, { kind: 'new-worktree' }>
   ): Promise<void> => {
     const branchName = suggestWorktreeName(takenBranchNames(state.project.id))
-    const mark = startDevTiming('new session (worktree)')
+    const mark = import.meta.env.DEV ? startDevTiming('new session (worktree)') : undefined
     props.announce(`Starting a session in ${state.project.name}…`)
     const problem = await createWorktreeSession(state, branchName, true, mark)
     if (!problem) return
@@ -2806,7 +2806,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    * folder picked for it); the runtime branches it.
    */
   const startSessionInCheckout = async (project: NavProject, repoId?: string): Promise<void> => {
-    const mark = startDevTiming('new session (checkout)')
+    const mark = import.meta.env.DEV ? startDevTiming('new session (checkout)') : undefined
     const scope = props.scope
     if (!scope) {
       fail('Dev Runtime isn’t ready yet.')
@@ -2823,7 +2823,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     props.announce(`Starting a session in ${project.name}…`)
     const actions = await loadActions()
     const created = await actions.startSessionOn(props.runtime, scope, project.id, checkout)
-    mark('session created')
+    if (import.meta.env.DEV) mark?.('session created')
     if (!created.ok) {
       failStart(project.id, `A session could not start in ${project.name}: ${created.message}`)
       return
@@ -2837,7 +2837,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    * starts in another mode instead.
    */
   const startSessionInSandbox = async (project: NavProject, repoId?: string): Promise<void> => {
-    const mark = startDevTiming('new session (sandbox)')
+    const mark = import.meta.env.DEV ? startDevTiming('new session (sandbox)') : undefined
     const scope = props.scope
     if (!scope) {
       fail('Dev Runtime isn’t ready yet.')
@@ -2863,7 +2863,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       checkout,
       'sandbox'
     )
-    mark('session created')
+    if (import.meta.env.DEV) mark?.('session created')
     if (!created.ok) {
       failStart(project.id, `Sandbox can't start in ${project.name}. ${created.message}`)
       return
@@ -2890,7 +2890,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           ),
       })
       .catch(() => undefined)
-    mark('sandbox ready')
+    if (import.meta.env.DEV) mark?.('sandbox ready')
     if (report?.state !== 'ready') {
       // The center says "Session didn't start" with the reason, first: a project whose start failed
       // resolves to no session, so it never moves to another live session meanwhile (#336 Q15).
@@ -3300,7 +3300,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    * add takes the row away again and says why.
    */
   const projectAddStarted = (add: ProjectAddStarted) => {
-    const mark = startDevTiming('project add')
+    const mark = import.meta.env.DEV ? startDevTiming('project add') : undefined
     const pending = props.pendingStarts
     const first = !props.bindings.some((binding) => (binding.source ?? 'local_repo') !== 'none')
     if (!add.existing) pending?.addProject({ id: add.projectId, name: add.name })
@@ -3308,10 +3308,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     setBrowsedProjectId(undefined)
     props.onSelectLocation?.(undefined)
     props.onSelectSession(add.projectId, null)
-    mark('row shown and selected')
+    if (import.meta.env.DEV) mark?.('row shown and selected')
     whileStarting(add.projectId, async () => {
       const outcome = await add.bound
-      mark('bound')
+      if (import.meta.env.DEV) mark?.('bound')
       if (!outcome.ok) {
         pending?.removeProject(add.projectId)
         fail(outcome.message)
@@ -3326,13 +3326,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       if (add.existing)
         void props.host?.onSetProjectSource?.(add.projectId, 'repository').catch(() => undefined)
       void add.created.then((created) => {
-        mark(`workspace project ${created}`)
+        if (import.meta.env.DEV) mark?.(`workspace project ${created}`)
         if (created !== 'failed') return
         pending?.removeProject(add.projectId)
         fail(`${add.name} could not be saved to the workspace. Add it again once it is reachable.`)
       })
       await readBindingsAndWorktrees()
-      mark('listed')
+      if (import.meta.env.DEV) mark?.('listed')
       const project = activeProjects().find((candidate) => candidate.id === add.projectId)
       if (project) startFirstSessionIfEmpty(project, true)
       if (first) void offerGitButler()

@@ -1717,7 +1717,9 @@ export function TerminalPane(props: TerminalPaneProps) {
         setPolicyVersion((version) => version + 1)
         // The canvas took over from the DOM rows (or gave back): draw it all again (#346).
         repaint.request()
-        logTerminalPaint('renderer', element.ownerDocument, policy.snapshot().active)
+        if (import.meta.env.DEV) {
+          logTerminalPaint('renderer', element.ownerDocument, policy.snapshot().active)
+        }
       },
     }).finally(() => attachGate.ready('renderer'))
     // The window shows again: the compositor may hold an older frame of the surface.
@@ -1726,7 +1728,9 @@ export function TerminalPane(props: TerminalPaneProps) {
     }
     element.ownerDocument.addEventListener('visibilitychange', onVisibility)
     cleanups.push(() => element.ownerDocument.removeEventListener('visibilitychange', onVisibility))
-    logTerminalPaint('shown', element.ownerDocument, policy.snapshot().active)
+    if (import.meta.env.DEV) {
+      logTerminalPaint('shown', element.ownerDocument, policy.snapshot().active)
+    }
     setOpened(true)
     return () => {
       for (const cleanup of cleanups.toReversed()) cleanup()
