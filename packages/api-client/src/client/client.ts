@@ -246,6 +246,7 @@ export class AgentHqApiClient {
   private readonly getDesktopSession?: () => ApiDesktopSessionCredential | undefined
   private readonly getTemporaryCredential?: () => string | undefined
   private readonly localAgents = new Map<string, LocalAgentPort>()
+  private readonly localAgentListeners = new Set<(workspaceId: string) => void>()
   private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
   private readonly thisMachineModels = new Map<
     string,
@@ -568,8 +569,32 @@ export class AgentHqApiClient {
    * Adea again.
    */
   useLocalAgent(workspaceId: string, port: LocalAgentPort | null) {
+    const before = this.localAgents.get(workspaceId)
     if (port) this.localAgents.set(workspaceId, port)
     else this.localAgents.delete(workspaceId)
+    if (before === (port ?? undefined)) return
+    // The drivers registered for the old route (this machine's port, or the relay) no longer
+    // answer for the workspace: a desktop that opened device-local while the cloud was slow and
+    // then signed in kept this machine's drivers and never connected the relay, so every model
+    // read failed ("Couldn't load models"). Drop them; the listeners connect the workspace again
+    // on its new route.
+    this.machineModels.delete(workspaceId)
+    this.machineLeadTurns.delete(workspaceId)
+    this.machineContent.delete(workspaceId)
+    this.machineLeadEvents.delete(workspaceId)
+    for (const listener of Array.from(this.localAgentListeners)) listener(workspaceId)
+  }
+
+  /**
+   * Calls `listener` with the workspace id each time a workspace starts or stops being served by
+   * this machine (signed out, cloud unreachable, signed in again), so the surfaces that connect a
+   * workspace's machine connect it again on its new route. Returns the unsubscribe.
+   */
+  onLocalAgentChange(listener: (workspaceId: string) => void): () => void {
+    this.localAgentListeners.add(listener)
+    return () => {
+      this.localAgentListeners.delete(listener)
+    }
   }
 
   /** Whether a workspace's conversations are served by this machine. */

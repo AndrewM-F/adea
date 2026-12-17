@@ -147,6 +147,23 @@ export function createMachineConnection(options: {
   )
   const queryClient = useQueryClient()
   const [route, setRoute] = createSignal(0)
+  // Bumped when a workspace starts or stops being served by this machine (a desktop that opens
+  // device-local while the cloud is slow, then signs in), so every effect below runs again on the
+  // workspace's new route. The client has already dropped the old route's drivers by then. Written
+  // in a microtask: the change arrives while the desktop builds its workspace, not from an event.
+  const [localRoute, setLocalRoute] = createSignal(0)
+  // Every read the workspace holds came from the old route too: conversations listed from this
+  // machine's store while the cloud was slow stayed listed after sign-in, and their Delete went to
+  // Adea, which never had them ("Conversation could not be deleted.", the rows back on reload).
+  // Optional: test doubles of the client predate it.
+  const stopLocalRoute = options.client.onLocalAgentChange?.((workspaceId) => {
+    if (options.workspaceId() !== workspaceId) return
+    queueMicrotask(() => {
+      setLocalRoute((count) => count + 1)
+      void queryClient.invalidateQueries({ queryKey: ['workspaces', workspaceId] })
+    })
+  })
+  if (stopLocalRoute) onCleanup(stopLocalRoute)
   // Only message pages hold sealed bodies that a newly arrived content key opens. The channel list,
   // transcripts and addressed turns read the same either way, so they are left alone.
   const refetchSealedMessages = (workspaceId: string) =>
@@ -166,19 +183,22 @@ export function createMachineConnection(options: {
 
   // A workspace served by this machine itself needs no account, no relay and no presence: its
   // content key, turns, events and model connections are the machine's own, registered once.
-  createEffect(options.workspaceId, (workspaceId) => {
-    if (!workspaceId) return
-    void connectLocalMachine(options.client, workspaceId).then((connected) => {
-      if (!connected) return
-      void refetchSealedMessages(workspaceId)
-      void refetchModels(workspaceId)
-    })
-  })
+  createEffect(
+    () => [options.workspaceId(), localRoute()] as const,
+    ([workspaceId]) => {
+      if (!workspaceId) return
+      void connectLocalMachine(options.client, workspaceId).then((connected) => {
+        if (!connected) return
+        void refetchSealedMessages(workspaceId)
+        void refetchModels(workspaceId)
+      })
+    }
+  )
 
   // Dev View reaches the workspace's other machines over the same relay (adea#315): their Dev
   // Runtimes run what this window's approved session seals to them.
   createEffect(
-    () => [options.workspaceId(), options.userId()] as const,
+    () => [options.workspaceId(), options.userId(), localRoute()] as const,
     ([workspaceId, userId]) => {
       if (!workspaceId || !userId || options.client.hasLocalAgent(workspaceId)) return
       publishAccountPeerLink(workspaceId, options.client)
@@ -188,7 +208,7 @@ export function createMachineConnection(options: {
 
   // The workspace's Octy host is one choice on Adea; the composer's machine pill changes it here.
   createEffect(
-    () => [options.workspaceId(), options.userId()] as const,
+    () => [options.workspaceId(), options.userId(), localRoute()] as const,
     ([workspaceId, userId]) => {
       if (!workspaceId || !userId || options.client.hasLocalAgent(workspaceId)) return
       publishOctyHostWriter(workspaceId, async (host) => {
@@ -206,18 +226,21 @@ export function createMachineConnection(options: {
 
   // This computer's state follows its agent host on the same presence cadence: the desktop's
   // readiness probe does the asking, and this only reads what it last saw.
-  createEffect(options.workspaceId, (workspaceId) => {
-    if (!workspaceId || !options.client.hasLocalAgent(workspaceId)) return
-    const timer = setInterval(() => {
-      if (globalThis.document?.visibilityState === 'hidden') return
-      if (options.workspaceId() !== workspaceId) return
-      void refreshLocalMachine(options.client, workspaceId).catch(() => undefined)
-    }, presenceMs)
-    return () => clearInterval(timer)
-  })
+  createEffect(
+    () => [options.workspaceId(), localRoute()] as const,
+    ([workspaceId]) => {
+      if (!workspaceId || !options.client.hasLocalAgent(workspaceId)) return
+      const timer = setInterval(() => {
+        if (globalThis.document?.visibilityState === 'hidden') return
+        if (options.workspaceId() !== workspaceId) return
+        void refreshLocalMachine(options.client, workspaceId).catch(() => undefined)
+      }, presenceMs)
+      return () => clearInterval(timer)
+    }
+  )
 
   createEffect(
-    () => [options.workspaceId(), options.userId()] as const,
+    () => [options.workspaceId(), options.userId(), localRoute()] as const,
     ([workspaceId, userId]) => {
       if (!workspaceId || !userId) return
       if (options.client.hasLocalAgent(workspaceId)) return
@@ -261,9 +284,10 @@ export function createMachineConnection(options: {
         options.userId(),
         workspaceId ? chosenMachine(workspaceId) : null,
         route(),
+        localRoute(),
       ] as const
     },
-    ([workspaceId, userId, chosenDeviceId, routeVersion]) => {
+    ([workspaceId, userId, chosenDeviceId, routeVersion, localRouteVersion]) => {
       const generation = ++connectGeneration
       if (!workspaceId || !userId || options.client.hasLocalAgent(workspaceId)) {
         membership.clear()
@@ -277,7 +301,8 @@ export function createMachineConnection(options: {
         generation === connectGeneration &&
         sameScope() &&
         chosenMachine(workspaceId) === chosenDeviceId &&
-        route() === routeVersion
+        route() === routeVersion &&
+        localRoute() === localRouteVersion
       const shareRead = membership.select(workspaceId, userId)
       const canManage = async () => {
         const { canManageSharing } = await import('./project-share-model')

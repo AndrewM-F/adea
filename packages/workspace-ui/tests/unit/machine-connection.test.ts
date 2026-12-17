@@ -569,3 +569,46 @@ test('does not join or consume a previous principal’s pending roster', async (
     dispose()
   }
 })
+
+test('a desktop that opened device-local and then signed in connects the machine over the relay', async () => {
+  // Dec 17: the cloud answered late, so the desktop opened the workspace on this machine's port,
+  // then signed in and dropped the port. Nothing connected the relay after that, and every model
+  // read failed with "Couldn't load models".
+  let local = true
+  const listeners = new Set<(workspaceId: string) => void>()
+  const connected: string[] = []
+  const switchingClient = {
+    ...client,
+    hasLocalAgent: () => local,
+    onLocalAgentChange: (listener: (workspaceId: string) => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  } as unknown as AgentHqApiClient
+  const { invalidated, dispose } = mount(() =>
+    createMachineConnection({
+      client: switchingClient,
+      workspaceId: () => 'ws-late-cloud',
+      userId: () => 'user-1',
+      deps: {
+        presenceMs: 1_000_000,
+        readMachineSelection: async () => null,
+        connectMachine: async (input) => {
+          connected.push(input.workspaceId)
+          return connection(deskId, 'Desk')
+        },
+      },
+    })
+  )
+  await settle()
+  expect(connected).toEqual([])
+  local = false
+  for (const listener of listeners) listener('ws-late-cloud')
+  await settle()
+  expect(connected).toEqual(['ws-late-cloud'])
+  expect(machineSelection('ws-late-cloud')?.choice?.machine?.name).toBe('Desk')
+  // The conversations listed from this machine's store are read again from Adea.
+  expect(invalidated).toContainEqual(['workspaces', 'ws-late-cloud'])
+  dispose()
+  expect(listeners.size).toBe(0)
+})
