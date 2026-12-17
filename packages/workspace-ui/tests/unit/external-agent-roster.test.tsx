@@ -148,12 +148,24 @@ describe('the providers an agent can be linked from', () => {
     expect(root.textContent).not.toContain('Meta Muse')
   })
 
-  test('a linked provider drops its card and its agent follows ADEA agents', async () => {
-    const root = mount(true, [grok, octy])
+  test('a connected provider drops its card and its agent follows ADEA agents', async () => {
+    const ready: AgentSummary = { ...grok, external: { ...grok.external!, state: 'ready' } }
+    const root = mount(true, [ready, octy])
     await until(() => cards(root).length === 3)
     expect(cards(root).map((card) => card.querySelector('[role="heading"]')?.textContent)).toEqual([
       'Octy',
       'Research Bot',
+      'OpenAI dot',
+    ])
+  })
+
+  test('a link still waiting for its setup keeps the provider card', async () => {
+    const root = mount(true, [grok, octy])
+    await until(() => cards(root).length === 4)
+    expect(cards(root).map((card) => card.querySelector('[role="heading"]')?.textContent)).toEqual([
+      'Octy',
+      'Research Bot',
+      'Grok Bot',
       'OpenAI dot',
     ])
   })
@@ -237,5 +249,59 @@ describe('connecting an OpenAI dot', () => {
       DOT_SUBSCRIBE_PROMPT,
     ])
     expect(document.body.textContent).toContain("Adea's server never sees the message")
+  })
+
+  test('Cancel before the setup is handed over removes the link Connect made', async () => {
+    const { ExternalAgentConnectDialog } = await import('../../src/external-agent-connect')
+    const unlinked: string[] = []
+    let closed = false
+    const dotService = {
+      ...service,
+      connect: async () => ({
+        agent: { ...grok, id: 'agent-dot', name: 'OpenAI dot' },
+        link: {
+          agentId: 'agent-dot',
+          provider: 'openai_dot' as const,
+          state: 'pending' as const,
+          webhookSet: false,
+          capabilities: {
+            sharedContext: true,
+            progress: false,
+            cancel: false,
+            multipleAgents: true,
+            replyNeedsApproval: true,
+            inbound: 'mcp_events' as const,
+          },
+        },
+        connector: { url: 'https://adea.test/api/mcp/external-agents', token: 'xat_key' },
+      }),
+      unlink: async (agentId: string) => {
+        unlinked.push(agentId)
+        return { agentId } as never
+      },
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    mounted.push(
+      render(
+        () => (
+          <ExternalAgentConnectDialog
+            open
+            service={dotService}
+            provider="openai_dot"
+            onClose={() => (closed = true)}
+            onConnected={() => undefined}
+            onOpenChat={() => undefined}
+          />
+        ),
+        root
+      )
+    )
+    await until(() => document.body.textContent?.includes('Plugin URL') ?? false)
+    ;[...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Cancel')
+      ?.click()
+    await until(() => closed, 'the sheet to close')
+    expect(unlinked).toEqual(['agent-dot'])
   })
 })

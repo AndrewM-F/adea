@@ -324,3 +324,43 @@ test('Enter sets Today’s focus as accent text with Edit and Clear', async () =
   expect(document.querySelector<HTMLInputElement>('#home-focus')?.value).toBe('')
   expect(day && localStorage.getItem(day)).toBe('')
 })
+
+const plainBody = () => <p>body</p>
+const widgetCards = () => [...document.querySelectorAll<HTMLElement>('[data-home-widget]')]
+
+test('dragging a widget keeps its card mounted: the drag source never leaves the page', async () => {
+  window.happyDOM?.setViewport?.({ width: 1440, height: 900 })
+  dispose = render(
+    () => (
+      <HomeView
+        widgets={['one', 'two', 'three', 'four'].map((id) => ({
+          id,
+          title: id,
+          icon: Inbox,
+          defaultShown: true,
+          body: plainBody,
+        }))}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  const first = widgetCards()[0]
+  expect(first).toBeDefined()
+  const header = first!.querySelector<HTMLElement>('header[draggable="true"]')
+  expect(header).not.toBeNull()
+  header!.dispatchEvent(new Event('dragstart', { bubbles: true }))
+  await settle()
+  expect(document.querySelector('[data-home-drop-place]')).not.toBeNull()
+  expect(first!.isConnected).toBe(true)
+  expect(header!.isConnected).toBe(true)
+  // Moving over another card moves the drop place; the moving card stays mounted.
+  const other = widgetCards().find((card) => card !== first && !card.classList.contains('hidden'))!
+  other.dispatchEvent(new Event('dragover', { bubbles: true, cancelable: true }))
+  await settle()
+  expect(first!.isConnected).toBe(true)
+  header!.dispatchEvent(new Event('dragend', { bubbles: true }))
+  await settle()
+  expect(document.querySelector('[data-home-drop-place]')).toBeNull()
+  expect(first!.classList.contains('hidden')).toBe(false)
+})

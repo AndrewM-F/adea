@@ -418,13 +418,15 @@ export function AgentRoster(props: Props) {
     ...props.agents.filter((agent) => !agent.external),
     ...props.agents.filter((agent) => agent.external),
   ])
-  // Every provider that can be linked from this machine and has no live link yet gets its own
-  // switched-off card after the agents, so the connections Adea supports are in plain sight.
+  // Every provider that can be linked from this machine and has no connected link yet gets its
+  // own switched-off card after the agents, so the connections Adea supports are in plain sight.
+  // Only a link the agent answered through (ready) takes the card away: a link still waiting for
+  // its setup keeps it, so the card is never lost to a setup that was started and left.
   const unconnectedProviders = createMemo(() => {
     if (!props.externalAgents) return []
     const linked = new Set(
       props.agents.flatMap((agent) =>
-        agent.external && agent.external.state !== 'revoked' ? [agent.external.provider] : []
+        agent.external?.state === 'ready' ? [agent.external.provider] : []
       )
     )
     return EXTERNAL_PROVIDERS.flatMap((entry) =>

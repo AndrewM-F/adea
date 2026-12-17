@@ -105,10 +105,19 @@ export function ExternalAgentConnectDialog(props: {
   }
   onCleanup(stopPolling)
 
+  // The link Connect made while its setup is not done: closing the sheet then removes it, so a
+  // card's Connect never leaves a half-made agent behind. Once the setup is handed over (Check
+  // connection), the link is the person's and stays.
+  let unfinished: string | undefined
   const close = () => {
     stopPolling()
     setError(null)
+    if (unfinished) void props.service.unlink(unfinished).catch(() => undefined)
+    unfinished = undefined
     props.onClose()
+  }
+  const setupDone = () => {
+    unfinished = undefined
   }
 
   // The card already chose the provider: make the link (named as the provider, renamed later in
@@ -118,7 +127,12 @@ export function ExternalAgentConnectDialog(props: {
     void props.service
       .connect({ provider, label: name })
       .then((connected) => {
-        if (!live) return
+        if (!live) {
+          // The sheet closed while the link was being made: take it back.
+          void props.service.unlink(connected.agent.id).catch(() => undefined)
+          return
+        }
+        unfinished = connected.agent.id
         props.onConnected(connected.agent)
         setStep({ kind: 'setup', connected })
       })
@@ -187,11 +201,12 @@ export function ExternalAgentConnectDialog(props: {
                     </p>
                     <div class="flex justify-end gap-2">
                       <Button type="button" variant="ghost" onClick={close}>
-                        Finish later
+                        Cancel
                       </Button>
                       <Button
                         type="button"
                         onClick={() => {
+                          setupDone()
                           setStep({
                             kind: 'checking',
                             agentId: connected.agent.id,
@@ -221,6 +236,7 @@ export function ExternalAgentConnectDialog(props: {
                         url,
                         key,
                       })
+                      setupDone()
                       setStep({ kind: 'checking', agentId: connected.agent.id, link })
                       watch(connected.agent.id)
                     } catch {
@@ -258,7 +274,7 @@ export function ExternalAgentConnectDialog(props: {
                   </p>
                   <div class="flex justify-end gap-2">
                     <Button type="button" variant="ghost" onClick={close}>
-                      Finish later
+                      Cancel
                     </Button>
                     <Button type="submit" disabled={busy()}>
                       <Show when={busy()}>

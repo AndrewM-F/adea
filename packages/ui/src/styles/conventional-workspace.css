@@ -775,6 +775,14 @@
   > :last-child:not([data-slot='sidebar-nav-label']) {
   visibility: hidden;
 }
+/* A row action's open menu belongs to the top layer, but it stays a child of the actions in the
+   DOM. Where the webview lays it out there anyway, it must take no room: the actions sit at the
+   row's right edge, so a menu counted in their width pushed the ⋯ button left and the menu opened
+   left of it. Same rule as the Dev view's project rows (workspace-nav.css). */
+[data-slot='sidebar-nav-row-actions'] > [popover],
+[data-slot='sidebar-nav-row-actions'] > [data-slot$='-content'] {
+  position: fixed;
+}
 .conventional-conversation-row [data-slot='sidebar-nav-row-actions'] button {
   color: var(--muted-foreground);
 }
