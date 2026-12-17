@@ -792,7 +792,10 @@ export function HomeView(props: HomeViewProps) {
                 }
               )}
             >
-              <For each={columns()}>
+              {/* Keyed by column index, not by the row objects the memo rebuilds each time the drop
+                place moves: a remounted column would take the moving card, the drag's source, off
+                the page, and the browser ends the drag. */}
+              <For each={columns()} keyed={(column) => column.index}>
                 {(column) => (
                   <div
                     data-home-column
@@ -803,13 +806,13 @@ export function HomeView(props: HomeViewProps) {
                       if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
                       // Over the column's free space, below its last card: the card goes last.
                       const at = dropAt()
-                      if (at?.column === column.index && at.before === undefined) return
-                      setDropAt({ column: column.index })
+                      if (at?.column === column().index && at.before === undefined) return
+                      setDropAt({ column: column().index })
                       flush()
                     }}
                     onDrop={dropHere}
                   >
-                    <For each={column.ids}>
+                    <For each={column().ids}>
                       {(id) => (
                         <Show
                           when={id !== HOME_DROP_PLACE}
@@ -840,7 +843,7 @@ export function HomeView(props: HomeViewProps) {
                               <WidgetCard
                                 entry={widget}
                                 rows={() => visible(id)}
-                                drag={dragFor(id, column.index)}
+                                drag={dragFor(id, column().index)}
                               />
                             )}
                           </Show>
