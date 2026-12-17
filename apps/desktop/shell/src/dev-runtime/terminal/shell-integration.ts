@@ -935,12 +935,16 @@ export function encodeShellState(
       parts.push(encodeVerifiedEvent({ kind: 'X', payload: `${key.slice(2)}=${value}` }))
   // A command still running (a harness typed at the first prompt, a dev server): its prompt and
   // start, so the pane knows a program has the keys and keeps its command input out of the way.
+  // Otherwise, if the shell already reached a prompt (A), replay A so a pane attaching later
+  // (a split sandbox pane whose guest shell already drew its prompt, or a reattach) does not
+  // wait for a prompt that already happened.
   const running = latest.get(RUNNING_COMMAND_KEY)
   if (running !== undefined)
     parts.push(
       encodeVerifiedEvent({ kind: 'A', payload: '' }),
       encodeVerifiedEvent({ kind: 'C', payload: running })
     )
+  else if (latest.has(PROMPT_READY_KEY)) parts.push(encodeVerifiedEvent({ kind: 'A', payload: '' }))
   // The process in front of the shell (from Core, not the wrapper), after the command it ran.
   const foreground = latest.get(FOREGROUND_STATE_KEY)
   if (foreground !== undefined) parts.push(encodeVerifiedEvent({ kind: 'F', payload: foreground }))
@@ -984,6 +988,8 @@ export function initialShellState(input: {
   command?: string | undefined
   /** The name of the process in front of the shell now, as Core reports it. */
   foreground?: string | undefined
+  /** True when recovering an existing idle shell whose first prompt already drew. */
+  promptReady?: boolean | undefined
 }): Map<string, string> {
   const state = new Map<string, string>([
     ['S', `${input.shell};${input.promptMode}`],
@@ -991,6 +997,7 @@ export function initialShellState(input: {
   ])
   if (input.branch) state.set('G', input.branch)
   if (input.command) state.set(RUNNING_COMMAND_KEY, input.command)
+  else if (input.promptReady) state.set(PROMPT_READY_KEY, '')
   if (input.foreground) state.set(FOREGROUND_STATE_KEY, input.foreground)
   return state
 }
@@ -1003,6 +1010,9 @@ export const FOREGROUND_STATE_KEY = 'F'
 
 /** Where the state map keeps the command running now, from its start (C) to its end (D or A). */
 const RUNNING_COMMAND_KEY = 'C'
+
+/** Set once the shell has drawn a prompt (A) and cleared when a command starts (C) or finishes (D). */
+const PROMPT_READY_KEY = 'A'
 
 /** Whether a verified event is one `encodeShellState` keeps (a command's start and end too). */
 export function isShellStateEvent(kind: string): boolean {
@@ -1021,11 +1031,18 @@ export function isShellStateEvent(kind: string): boolean {
  */
 export function rememberShellState(latest: Map<string, string>, event: VerifiedShellEvent): void {
   if (event.kind === 'C') {
+    latest.delete(PROMPT_READY_KEY)
     latest.set(RUNNING_COMMAND_KEY, event.payload)
     return
   }
-  if (event.kind === 'A' || event.kind === 'D') {
+  if (event.kind === 'A') {
     latest.delete(RUNNING_COMMAND_KEY)
+    latest.set(PROMPT_READY_KEY, '')
+    return
+  }
+  if (event.kind === 'D') {
+    latest.delete(RUNNING_COMMAND_KEY)
+    latest.delete(PROMPT_READY_KEY)
     return
   }
   if (event.kind !== 'X') {

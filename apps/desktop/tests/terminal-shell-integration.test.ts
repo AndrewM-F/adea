@@ -216,12 +216,14 @@ describe('shell event filter', () => {
       '\x1b]6974;S;zsh;adea\x07\x1b]6974;A;\x07' +
         '\x1b]6974;C;/Users/me/.local/share/claude/versions/2.1.334\x07'
     )
-    // It finished (D), or the next prompt drew (A): nothing runs, nothing is replayed.
+    // It finished (D), or the next prompt drew (A): nothing runs. After A, the prompt is ready
+    // so a viewer attaching now (a split sandbox pane, or a reattach) does not wait for A again.
     rememberShellState(latest, { kind: 'D', payload: '0' })
     expect(text(encodeShellState(latest))).toBe('\x1b]6974;S;zsh;adea\x07')
     rememberShellState(latest, { kind: 'C', payload: 'bun run dev' })
     rememberShellState(latest, { kind: 'A', payload: '' })
     expect(latest.has('C')).toBe(false)
+    expect(text(encodeShellState(latest))).toBe('\x1b]6974;S;zsh;adea\x07\x1b]6974;A;\x07')
   })
 
   test('a new terminal is seeded with its shell, folder and branch before its shell reports', () => {
@@ -244,6 +246,15 @@ describe('shell event filter', () => {
       ['S', 'bash;shell'],
       ['P', '/tmp'],
     ])
+    const recovered = initialShellState({
+      shell: 'bash',
+      promptMode: 'adea',
+      cwd: '/workspace',
+      promptReady: true,
+    })
+    expect(text(encodeShellState(recovered))).toBe(
+      '\x1b]6974;S;bash;adea\x07\x1b]6974;P;/workspace\x07\x1b]6974;A;\x07'
+    )
   })
 
   test('the process in front of the shell is sent after the command it runs, as F', () => {

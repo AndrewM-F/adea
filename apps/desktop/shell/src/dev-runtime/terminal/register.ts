@@ -497,13 +497,15 @@ export function registerTerminalRuntime(
     // A sandbox pane's shell runs in the guest: its folder is the guest's, never a host path.
     const guest = sandboxPaneShell(entry.core.argv)
     const cwd = guest?.cwd ?? (entry.core.foreground?.cwd || entry.core.cwd)
+    const foreground = foregroundProgramLabel(entry.core)
     const seeded = initialShellState({
       shell: guest ? 'bash' : shellKindOf(program),
       promptMode: 'adea',
       cwd,
       branch: guest ? undefined : readGitBranch(cwd),
-      command: foregroundProgramLabel(entry.core),
-      foreground: foregroundProgramLabel(entry.core),
+      command: foreground,
+      foreground,
+      promptReady: foreground === undefined,
     })
     terminalShellState.set(entry.terminalId, seeded)
     return seeded
@@ -671,6 +673,54 @@ export function registerTerminalRuntime(
     watching.detach()
   }
   /**
+   * One-shot host viewers for newly created wrapped sandbox terminals: records the guest shell's
+   * first prompt (A) if it arrives before any pane attaches (e.g. splitting a pane in an already
+   * running sandbox), then detaches immediately.
+   */
+  const sandboxPromptWatchers = new Map<string, () => void>()
+  function stopSandboxPromptWatcher(terminalId: string): void {
+    const stop = sandboxPromptWatchers.get(terminalId)
+    if (!stop) return
+    sandboxPromptWatchers.delete(terminalId)
+    stop()
+  }
+  function watchSandboxPrompt(terminalId: string, key: string, cwd: string): void {
+    stopSandboxPromptWatcher(terminalId)
+    let active = true
+    let detach: () => void = () => undefined
+    const timer = setTimeout(() => stopSandboxPromptWatcher(terminalId), 60_000)
+    const stop = () => {
+      if (!active) return
+      active = false
+      clearTimeout(timer)
+      detach()
+    }
+    sandboxPromptWatchers.set(terminalId, stop)
+    const filter = createShellEventFilter(
+      key,
+      (event) => {
+        if (!active) return
+        if (event.kind === 'P' && isAbsoluteCwd(event.payload))
+          terminalCwds.set(terminalId, event.payload)
+        rememberTerminalShellEvent(terminalId, event)
+        if (event.kind === 'A' || event.kind === 'C') stopSandboxPromptWatcher(terminalId)
+      },
+      cwd
+    )
+    void backend
+      .attach(terminalId, {
+        onData: (bytes) => {
+          if (active) filter.filter(bytes)
+        },
+        onClose: () => stopSandboxPromptWatcher(terminalId),
+      })
+      .then((viewer) => {
+        if (active && sandboxPromptWatchers.get(terminalId) === stop) detach = () => viewer.detach()
+        else viewer.detach()
+      })
+      .catch(() => stopSandboxPromptWatcher(terminalId))
+  }
+  /**
    * Lets go of everything this host keeps for a terminal that is over: its streams close with
    * `reason`, its harness watcher stops, and its input authority, folder, shell state and wrapper
    * key are dropped. A finished terminal never runs again (a kept shell's replacement is a new
@@ -684,6 +734,7 @@ export function registerTerminalRuntime(
     closeWriteSessions(terminalId, reason)
     // A shell that ended with its harness still in it ends the harness with it.
     stopHarnessWatcher(terminalId)
+    stopSandboxPromptWatcher(terminalId)
     inputAuthorities.delete(terminalId)
     terminalCwds.delete(terminalId)
     terminalShellState.delete(terminalId)
@@ -1695,7 +1746,8 @@ export function registerTerminalRuntime(
     worktreeId: string,
     cwd: string,
     body: Readonly<Record<string, unknown>>,
-    terminalId: string = randomUUID()
+    terminalId: string = randomUUID(),
+    options: Readonly<{ watchPrompt?: boolean }> = {}
   ): Promise<TerminalRecord> {
     const live = backend
       .list()
@@ -1724,6 +1776,9 @@ export function registerTerminalRuntime(
           terminalId,
           initialShellState({ shell: 'bash', promptMode, cwd: launch.cwd })
         )
+      const integrated = integration()
+      if (launch.wrapped && options.watchPrompt !== false && integrated)
+        watchSandboxPrompt(terminalId, integrated.keyFor(terminalId), cwd)
       return recordFor(backend.get(terminalId) ?? created)
     } catch (error) {
       throw coreFailure(error)
@@ -1931,7 +1986,8 @@ export function registerTerminalRuntime(
         request.worktreeId,
         cwd,
         { promptMode: 'adea', cols: request.cols ?? 80, rows: request.rows ?? 24 },
-        terminalId
+        terminalId,
+        { watchPrompt: false }
       )
     } catch (error) {
       if (isDevError(error)) return { ok: false, code: error.code, message: error.message }
@@ -2129,6 +2185,7 @@ export function registerTerminalRuntime(
         if (state.fence) inputAuthorities.get(state.terminalId)?.releaseFence(state.fence)
       }
       for (const terminalId of harnessWatchers.keys()) stopHarnessWatcher(terminalId)
+      for (const terminalId of sandboxPromptWatchers.keys()) stopSandboxPromptWatcher(terminalId)
       backend.dispose()
     },
   }
