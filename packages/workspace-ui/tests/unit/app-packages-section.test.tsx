@@ -167,7 +167,14 @@ test('Uninstall keeps data unless the owner deletes it, and unloads the app', as
   await settle()
   button('Uninstall')!.click()
   await settle()
-  button('Uninstall, keep data')!.click()
+  // The dialog renders after the tile, so its Uninstall (keep data) is the last one.
+  expect(
+    document.querySelector('[data-step="uninstall"] [data-app-summary]')?.textContent
+  ).toContain('Notes1.0.0')
+  ;[...document.querySelectorAll<HTMLButtonElement>('button')]
+    .filter((candidate) => candidate.textContent?.trim() === 'Uninstall')
+    .at(-1)!
+    .click()
   await settle()
   expect(calls).toContainEqual(['uninstall', 'dev.example.notes', true])
   expect(calls).toContainEqual(['unload', 'dev.example.notes'])

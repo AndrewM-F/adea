@@ -1371,6 +1371,28 @@
 .workspace-app-library__tile-media {
   position: relative;
 }
+/* An installed app's Uninstall sits just right of the sidebar toggle on the
+   mark's corner (the toggle ends 0.375rem past the mark; 0.25rem gap), and
+   shows with the reorder row on hover or focus. */
+.workspace-app-library__tile-uninstall {
+  position: absolute;
+  top: -0.375rem;
+  inset-inline-start: calc(100% + 0.625rem);
+  display: flex;
+  opacity: 0;
+  pointer-events: none;
+}
+.workspace-app-library__tile:hover .workspace-app-library__tile-uninstall,
+.workspace-app-library__tile:focus-within .workspace-app-library__tile-uninstall {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none), (pointer: coarse) {
+  .workspace-app-library__tile-uninstall {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .workspace-app-library__tile-icon {
   display: flex;
   align-items: center;
