@@ -125,9 +125,11 @@ test('the owner archives an optional workspace, finds it in the archived list, a
   await expect(archivedToast(page)).toBeVisible()
   await expect(reopenRow(page, 'Settings harness')).toBeVisible()
   await reopenRow(page, 'Settings harness').click()
-  await expect(page.getByRole('status', { name: 'Archived workspaces status' })).toHaveText(
-    'Settings harness is reopened.'
-  )
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Settings harness is reopened.', { exact: true })
+  ).toBeVisible()
   await expect(reopenRow(page, 'Settings harness')).toHaveCount(0)
   await expect(root(page)).toHaveAttribute('data-archive-calls', '1')
   await expect(root(page)).toHaveAttribute('data-reopen-calls', '1')
@@ -146,9 +148,11 @@ test('an archived workspace stays listed after the panel closes and reopens from
   await page.getByRole('tab', { name: 'General', exact: true }).click()
   await expect(reopenRow(page, 'Settings harness')).toBeVisible()
   await reopenRow(page, 'Settings harness').click()
-  await expect(page.getByRole('status', { name: 'Archived workspaces status' })).toHaveText(
-    'Settings harness is reopened.'
-  )
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Settings harness is reopened.', { exact: true })
+  ).toBeVisible()
 })
 
 test('the confirmation keeps its captured target when the active workspace changes while it is open', async ({
@@ -222,9 +226,11 @@ test('an archived project is restored only after an explicit confirmation at the
   // Opening the confirmation sends nothing.
   await expect(root(page)).not.toHaveAttribute('data-restore-calls')
   await page.getByRole('button', { name: 'Restore project', exact: true }).click()
-  await expect(page.getByRole('status', { name: 'Archived projects status' })).toHaveText(
-    'Billing rebuild is restored.'
-  )
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Billing rebuild is restored.', { exact: true })
+  ).toBeVisible()
   await expect(root(page)).toHaveAttribute('data-restore-target', 'project-billing')
   await expect(root(page)).toHaveAttribute('data-restore-version', '3')
   await expect(root(page)).toHaveAttribute('data-restore-confirmed', 'true')
@@ -272,9 +278,11 @@ test('a transient restore failure keeps the confirmation open for a retry', asyn
   await expect(page.getByRole('list', { name: 'Restore consequences' })).toBeVisible()
   await root(page).evaluate((element) => element.setAttribute('data-restore-mode', 'ok'))
   await page.getByRole('button', { name: 'Restore project', exact: true }).click()
-  await expect(page.getByRole('status', { name: 'Archived projects status' })).toHaveText(
-    'Mobile is restored.'
-  )
+  await expect(
+    page
+      .getByRole('region', { name: /^Notifications/ })
+      .getByText('Mobile is restored.', { exact: true })
+  ).toBeVisible()
 })
 
 test('a workspace with no archived projects says so', async ({ page }) => {
