@@ -812,7 +812,7 @@ describe('compiled brand marks', () => {
       })
     )
     expect(marks.get('gmail')).toBe(
-      'https://gitlab.com/adea-ai/ade/plugins/-/raw/catalog-assets/icon-0123456789abcdef0123456789abcdef.png'
+      'https://gitlab.com/adea-ai/ade/plugins/-/raw/main/catalog-assets/icon-0123456789abcdef0123456789abcdef.png'
     )
     expect(marks.has('notion')).toBe(false)
     // A mark anywhere but the mirror is dropped, whatever the catalog says.
@@ -846,7 +846,7 @@ describe('compiled brand marks', () => {
       ])
     )
     expect(marked?.iconUrl).toBe(
-      'https://gitlab.com/adea-ai/ade/plugins/-/raw/catalog-assets/icon-0123456789abcdef0123456789abcdef.png'
+      'https://gitlab.com/adea-ai/ade/plugins/-/raw/main/catalog-assets/icon-0123456789abcdef0123456789abcdef.png'
     )
     const [elsewhere] = mapRegistryCatalog(
       fixture.catalog,
