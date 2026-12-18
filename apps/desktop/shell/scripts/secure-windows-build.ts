@@ -7,8 +7,12 @@
 // wrappers (verify-release-payload.mjs refuses the stock ones). Adea then drops CEF's
 // non-English locale packs (prune-cef-locales.ts; nothing to do without CEF) and, on
 // macOS, adds its privacy usage descriptions to the app's Info.plist
-// (privacy-usage-descriptions.ts).
+// (privacy-usage-descriptions.ts). Last, because any later edit would break the seal, the
+// developer app is re-signed with a stable local identity so macOS privacy grants survive
+// rebuilds (developer-app-signing.ts).
+import { isDeveloperApp } from '@adea-ai/app-framework/developer-app'
 import secureDesktopBuild from '@adea-ai/app-framework/desktop-build-hook'
+import { signDeveloperApp } from './developer-app-signing'
 import { addPrivacyUsageDescriptions } from './privacy-usage-descriptions'
 import { packageLinuxInstanceActivation } from './package-linux-instance-activation'
 import { pruneCefLocales } from './prune-cef-locales'
@@ -20,7 +24,9 @@ export default async function postBuild(): Promise<void> {
   if (process.env.ELECTROBUN_OS === 'linux') await packageLinuxInstanceActivation(root)
   const freed = await pruneCefLocales(root)
   if (freed) process.stdout.write(`Removed non-English CEF locales: ${freed} bytes\n`)
-  if (process.platform === 'darwin')
+  if (process.platform === 'darwin') {
     for (const plist of await addPrivacyUsageDescriptions(root))
       process.stdout.write(`Added privacy usage descriptions: ${plist}\n`)
+    signDeveloperApp({ root, developerApp: isDeveloperApp() })
+  }
 }

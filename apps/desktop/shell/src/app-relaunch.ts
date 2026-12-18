@@ -3,6 +3,12 @@
 // detached `/bin/sh` (its own session, so the app's exit does not take it down) waits for this
 // process to exit and then opens the same bundle. The pid and bundle path are positional
 // arguments of a fixed script: nothing is interpolated into it.
+//
+// The developer app (Adea (Dev)) is the exception: its bundle only works when `desktop:live`
+// started it with the dev server's address, and reopening it on its own left a window stuck on
+// "Waiting for the UI dev server" while the stopped runner's shell port stayed taken. There the
+// relaunch asks the runner to start a new shell process instead (`restartShell`), which macOS
+// treats as a new launch for the grant.
 import { spawn as spawnProcess } from 'node:child_process'
 
 import { appBundleFromExecutable } from './login-item'
@@ -29,12 +35,15 @@ const detachedSpawn: Spawn = (argv) => {
  */
 export function createAppRelaunch(input: {
   quit: () => void
+  /** The developer app's runner-backed restart; preferred to reopening the bundle when given. */
+  restartShell?: () => void
   platform?: NodeJS.Platform
   execPath?: string
   pid?: number
   spawn?: Spawn
 }): (() => void) | undefined {
   if ((input.platform ?? process.platform) !== 'darwin') return undefined
+  if (input.restartShell) return input.restartShell
   const bundle = appBundleFromExecutable(input.execPath ?? process.execPath)
   if (!bundle) return undefined
   const spawn = input.spawn ?? detachedSpawn

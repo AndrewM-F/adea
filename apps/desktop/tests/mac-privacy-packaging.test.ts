@@ -100,6 +100,32 @@ describe('relaunch', () => {
     expect(quits).toBe(1)
   })
 
+  test('the developer app asks its runner for a new shell instead of reopening its bundle', () => {
+    const spawned: (readonly string[])[] = []
+    let quits = 0
+    let restarts = 0
+    const relaunch = createAppRelaunch({
+      platform: 'darwin',
+      execPath: '/x/build.noindex/dev-macos-arm64/Adea (Dev).app/Contents/MacOS/bun',
+      pid: 4242,
+      spawn: (argv) => spawned.push(argv),
+      quit: () => {
+        quits += 1
+      },
+      restartShell: () => {
+        restarts += 1
+      },
+    })
+    relaunch!()
+    // Reopening the bundle alone would start it without the dev server it needs.
+    expect(spawned).toEqual([])
+    expect(quits).toBe(0)
+    expect(restarts).toBe(1)
+    expect(
+      createAppRelaunch({ platform: 'linux', quit: () => undefined, restartShell: () => undefined })
+    ).toBeUndefined()
+  })
+
   test('is unavailable off macOS and for a shell run from source', () => {
     const quit = () => undefined
     expect(
