@@ -382,8 +382,9 @@ accept new exports; the importer maps it back.
 ## Guest links of one conversation (adea#409)
 
 A guest link shows someone outside the workspace a snapshot of messages the owner picked. It is a
-narrow exception to the boundary above. Every route answers 404 unless the deployment sets
-`ADEA_GUEST_SHARES=enabled`. Production sets it (`apps/web/wrangler.jsonc` and
+narrow exception to the boundary above; its threats and the code that stops each are in the
+[guest access threat model](./guest-access-threat-model.md). Every route answers 404 unless the
+deployment sets `ADEA_GUEST_SHARES=enabled`. Production sets it (`apps/web/wrangler.jsonc` and
 `cloudflare.config.ts`) after two internal security reviews of the design and its code (December
 2026); unsetting it turns the feature off again.
 

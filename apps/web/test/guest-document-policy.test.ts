@@ -2,7 +2,11 @@
 // server rendered, nothing framed, nothing sent anywhere but this origin.
 import { describe, expect, test } from 'bun:test'
 
-import { guestContentSecurityPolicy, guestDocumentPolicy } from '../src/start/http-policy.ts'
+import {
+  guestContentSecurityPolicy,
+  guestDocumentPolicy,
+  isGuestDocumentPath,
+} from '../src/start/http-policy.ts'
 
 const page = () =>
   new Response(
@@ -32,6 +36,21 @@ describe('the guest page policy', () => {
     expect(csp).not.toMatch(/script-src[^;]*unsafe/)
     expect(answered.headers.get('x-frame-options')).toBe('DENY')
     expect(answered.headers.get('referrer-policy')).toBe('no-referrer')
+  })
+
+  test('covers every path the router renders as the guest page', async () => {
+    // The router matches without regard to case or trailing slashes, so these all render the page.
+    for (const path of ['/guest', '/guest/', '/GUEST', '/Guest//']) {
+      expect(isGuestDocumentPath(path)).toBe(true)
+      const answered = guestDocumentPolicy(page(), new Request(`https://octy.test${path}`), 'n0nce')
+      expect(answered.headers.get('content-security-policy')).toBe(
+        guestContentSecurityPolicy('n0nce')
+      )
+      expect(answered.headers.get('x-frame-options')).toBe('DENY')
+      expect((await answered.text()).match(/<script[^>]* nonce="n0nce"/g)).toHaveLength(2)
+    }
+    for (const path of ['/guests', '/guest/x', '/x/guest', '/gues%74', '/'])
+      expect(isGuestDocumentPath(path)).toBe(false)
   })
 
   test('a fresh nonce on every answer', () => {
