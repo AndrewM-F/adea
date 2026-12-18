@@ -8,39 +8,8 @@
 //   bun run desktop:live:install            # the hosted cloud (https://octy.ink)
 //   bun run desktop:live:install --local    # the local web dev server
 //   ADEA_LIVE_APP_DIR=/Applications/ADEs bun run desktop:live:install --main
-import { developerAppIdentity } from '@adea-ai/app-framework/developer-app'
-import { dirname, join } from 'node:path'
+//
+// The program lives in the host module scripts/desktop/live-install.ts, where it runs on Effect.
+import { main } from '../../../scripts/desktop/live-install.ts'
 
-import { installLauncher } from './live-launcher.ts'
-
-const here = import.meta.dir
-const repositoryRoot = dirname(dirname(dirname(here)))
-const local = process.argv.includes('--local')
-// --main installs the launcher the way a maintainer runs the app day to day: from a worktree that
-// tracks origin/main and is fast-forwarded on every launch, so the window is always CI-verified
-// code rather than the local workspace's merge of applied branches. `desktop:live` still runs the
-// workspace when a branch needs previewing in the app.
-const mainWorktree = process.argv.includes('--main')
-
-// The developer app is "Adea (Dev)", `dev.adea.desktop.live`; its launcher shares the name and
-// adds `.launcher` to the identifier, which the bundle hands a launch of its own to
-// (shell/src/developer-handoff.ts).
-const identity = developerAppIdentity({ name: 'Adea', identifier: 'dev.adea.desktop' })
-const { app, log } = installLauncher({
-  name: identity.name,
-  identifier: `${identity.identifier}.launcher`,
-  windowIdentifier: identity.identifier,
-  checkout: repositoryRoot,
-  command: mainWorktree
-    ? ['bun', 'run', 'desktop:main', ...(local ? [] : ['--hosted'])]
-    : ['bun', 'run', 'desktop:live', ...(local ? [] : ['--hosted'])],
-  // The violet colourway, the same icon the developer app uses.
-  icon: join(repositoryRoot, 'apps/desktop/shell/resources/app-icons/violet.png'),
-  directory: process.env.ADEA_LIVE_APP_DIR,
-})
-
-console.log(
-  `Installed ${app} (${mainWorktree ? 'main worktree, fast-forwarded on launch' : 'live workspace'}, ${
-    local ? 'local' : 'hosted'
-  } cloud). Logs: ${log}`
-)
+main(process.argv.slice(2))
