@@ -21,7 +21,7 @@ Runtime roles receive only required schema usage, table DML, sequence access, an
 
 ## Strict TLS
 
-The external migration route is `altaria.proxy.rlwy.net:44407`; its authenticated PostgreSQL peer identity is `postgres.railway.internal`. The certificate does not identify the public proxy hostname. The migration client validates both identities separately and loads the reviewed public CA from `.railway/production-postgres-ca.crt`.
+Production migrations do not use a public database route. Operator connections (migrations and auth schema initialization) go through Cloudflare Access: run `cloudflared access tcp --hostname pg-migrate.adea.dev --url 127.0.0.1:25432` and sign in as the owner when the browser opens. The tunnel forwards to `postgres.railway.internal:5432` over the Railway private network, so the production `DATABASE_MIGRATION_URL` names `127.0.0.1:25432`. TLS still runs end to end with Postgres: its authenticated peer identity is `postgres.railway.internal`, not the loopback address. The migration client validates the endpoint and the peer identity separately and loads the reviewed public CA from `.railway/production-postgres-ca.crt`. `factory/release` starts and stops the tunnel itself for the `web-db` step.
 
 `packages/db/src/migration-target.ts` pins the database, role, endpoint, port, peer name, and DER CA fingerprint. Production `DATABASE_MIGRATION_URL` requires `sslmode=verify-full` and accepts no endpoint or TLS overrides. The driver receives explicit `{ca, servername, rejectUnauthorized: true}`. A TLS URL alone is insufficient evidence of the driver's effective verification policy.
 

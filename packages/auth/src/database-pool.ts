@@ -22,19 +22,36 @@ VZG57wjRdsmP
 -----END CERTIFICATE-----
 `
 
+// Operator connections reach Railway Postgres through Cloudflare Access:
+// `cloudflared access tcp --hostname pg-migrate.adea.dev --url 127.0.0.1:25432`. TLS runs end to
+// end with Postgres, so the peer is verified by its own name with the CA above, not by loopback.
+const TUNNEL_HOST = '127.0.0.1'
+const TUNNEL_PORT = '25432'
+const PEER_NAME = 'postgres.railway.internal'
+const PRODUCTION_ROLES = ['adea_prod_auth_app', 'adea_prod_migration']
+
 /** Effective node-postgres configuration for the reviewed Railway auth origin. */
 export function authDatabasePoolOptions(
   databaseUrl: string,
   purpose: 'runtime' | 'migration' = 'runtime'
 ): PoolConfig {
   const url = new URL(databaseUrl)
-  if (url.hostname !== 'altaria.proxy.rlwy.net') return { connectionString: databaseUrl }
+  if (url.hostname !== TUNNEL_HOST || url.port !== TUNNEL_PORT) {
+    // The public Railway TCP proxy is retired; refuse it rather than connect without the CA pin.
+    // A production role on loopback must be the tunnel, so production never skips the CA pin.
+    if (
+      url.hostname.endsWith('.proxy.rlwy.net') ||
+      (url.hostname === TUNNEL_HOST && PRODUCTION_ROLES.includes(decodeURIComponent(url.username)))
+    ) {
+      throw new Error('Authentication database must use the reviewed Access tunnel')
+    }
+    return { connectionString: databaseUrl }
+  }
   const role = purpose === 'runtime' ? 'adea_prod_auth_app' : 'adea_prod_migration'
   if (
     !['postgres:', 'postgresql:'].includes(url.protocol) ||
     !url.password ||
     url.searchParams.getAll('sslmode').length !== 1 ||
-    url.port !== '44407' ||
     url.pathname !== '/railway' ||
     decodeURIComponent(url.username) !== role ||
     url.searchParams.get('sslmode') !== 'verify-full' ||
@@ -48,7 +65,7 @@ export function authDatabasePoolOptions(
   url.searchParams.delete('sslmode')
   return {
     connectionString: url.toString(),
-    ssl: { ca: railwayCa, rejectUnauthorized: true },
+    ssl: { ca: railwayCa, servername: PEER_NAME, rejectUnauthorized: true },
     ...(purpose === 'migration' ? { options: '-c search_path=auth' } : {}),
   }
 }

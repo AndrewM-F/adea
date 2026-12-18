@@ -5,7 +5,7 @@ import { migrationConnection, PRODUCTION_MIGRATION_TARGET } from '../../src/migr
 import { createDatabase } from '../../src/connection'
 
 const approved =
-  'postgresql://adea_prod_migration:synthetic-password@altaria.proxy.rlwy.net:44407/railway?sslmode=verify-full'
+  'postgresql://adea_prod_migration:synthetic-password@127.0.0.1:25432/railway?sslmode=verify-full'
 
 describe('reviewed production migration target', () => {
   test('pins the transport, peer identity and authenticated CA independently', async () => {
@@ -26,6 +26,13 @@ describe('reviewed production migration target', () => {
     for (const change of [
       (u: URL) => {
         u.hostname = 'unreviewed.example.invalid'
+      },
+      (u: URL) => {
+        u.hostname = 'altaria.proxy.rlwy.net'
+        u.port = '44407'
+      },
+      (u: URL) => {
+        u.hostname = 'localhost'
       },
       (u: URL) => {
         u.port = '5432'
@@ -52,6 +59,14 @@ describe('reviewed production migration target', () => {
       const url = new URL(approved)
       change(url)
       expect(() => migrationConnection({ DATABASE_MIGRATION_URL: url.toString() })).toThrow()
+    }
+  })
+  test('never treats the loopback tunnel port or the production role as disposable', () => {
+    for (const url of [
+      'postgresql://fixture:synthetic@127.0.0.1:25432/fixture?sslmode=disable',
+      'postgresql://adea_prod_migration:synthetic@127.0.0.1:55432/railway?sslmode=disable',
+    ]) {
+      expect(() => migrationConnection({ DATABASE_MIGRATION_URL: url })).toThrow()
     }
   })
   test('keeps disposable loopback migrations separate from production', () => {

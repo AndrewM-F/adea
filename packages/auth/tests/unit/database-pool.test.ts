@@ -3,15 +3,19 @@ import { Client } from 'pg'
 import { authDatabasePoolOptions } from '../../src/database-pool'
 
 const runtime =
-  'postgresql://adea_prod_auth_app:synthetic@altaria.proxy.rlwy.net:44407/railway?sslmode=verify-full'
+  'postgresql://adea_prod_auth_app:synthetic@127.0.0.1:25432/railway?sslmode=verify-full'
 test('the effective auth driver verifies the reviewed public endpoint with its authenticated CA', () => {
   const options = authDatabasePoolOptions(runtime)
   const parameters = (
     new Client(options) as unknown as {
-      connectionParameters: { host: string; ssl: { ca: string; rejectUnauthorized: boolean } }
+      connectionParameters: {
+        host: string
+        ssl: { ca: string; servername: string; rejectUnauthorized: boolean }
+      }
     }
   ).connectionParameters
-  expect(parameters.host).toBe('altaria.proxy.rlwy.net')
+  expect(parameters.host).toBe('127.0.0.1')
+  expect(parameters.ssl.servername).toBe('postgres.railway.internal')
   expect(parameters.ssl.rejectUnauthorized).toBe(true)
   expect(parameters.ssl.ca).toContain('-----BEGIN CERTIFICATE-----')
 })
@@ -43,6 +47,12 @@ test('auth origin overrides and weaker TLS are refused', () => {
     change(url)
     expect(() => authDatabasePoolOptions(url.href)).toThrow()
   }
+})
+test('the retired public Railway proxy is refused', () => {
+  const url = new URL(runtime)
+  url.hostname = 'altaria.proxy.rlwy.net'
+  url.port = '44407'
+  expect(() => authDatabasePoolOptions(url.href)).toThrow()
 })
 test('disposable local auth databases remain independent of production', () => {
   const url = 'postgresql://fixture:synthetic@127.0.0.1:15432/fixture'
