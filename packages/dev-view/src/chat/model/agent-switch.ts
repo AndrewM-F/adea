@@ -11,7 +11,9 @@
 // transition is journaled before dispatch and retried under the same idempotency keys, so a retry
 // finds what the first attempt made instead of dispatching twice. Nothing moves to another machine.
 import type { HarnessRun } from '@adea-ai/types/dev-runtime'
+import { devOperationMetadataFor_dev_terminal_terminate } from '@adea-ai/types/dev-runtime-operation-metadata'
 import type { DevRuntimeService } from '../../platform'
+import { run as runOperation } from '../../sidebar/runtime-actions'
 
 import { ChatRuntimeError } from './commands'
 import { branchSuffix, createWorktreeAt, readWorktreeBase } from './agent-worktrees'
@@ -55,6 +57,13 @@ const ENDED_RUN_STATES: ReadonlySet<HarnessRun['state']> = new Set([
 export const runIsLive = (run: HarnessRun | undefined): boolean =>
   run !== undefined && !ENDED_RUN_STATES.has(run.state)
 
+/**
+ * A live run that is mid-turn: stopping it loses work in flight, so the person confirms it. One
+ * that finished its turn and waits at its prompt (`awaiting_input`) is stopped without asking.
+ */
+export const runIsWorking = (run: HarnessRun | undefined): boolean =>
+  runIsLive(run) && run!.state !== 'awaiting_input'
+
 /** The session's own newest run: not one launched alongside it in another pane. */
 export function sessionRun(runs: readonly HarnessRun[]): HarnessRun | undefined {
   return runs
@@ -92,8 +101,10 @@ export type AgentSwitchPlan =
       source: LineageAgent
       target: LineageAgent & Readonly<{ acp: boolean }>
       fromHarnessRunId: string
-      /** The source agent is working and must be stopped first. */
+      /** The source agent is running and is stopped first. */
       needsStop: boolean
+      /** It is mid-turn, so the person confirms the stop; an idle agent is stopped unasked. */
+      stopNeedsConfirmation: boolean
     }>
   | Readonly<{
       kind: 'portable_handoff'
@@ -102,6 +113,7 @@ export type AgentSwitchPlan =
       handoff: Extract<PortableHandoff, { ok: true }>
       worktree: 'same' | 'new'
       needsStop: boolean
+      stopNeedsConfirmation: boolean
       /** Why the conversation cannot be reopened natively, in words. */
       whyPortable: string
     }>
@@ -182,6 +194,7 @@ export function planAgentSwitch(
       target,
       fromHarnessRunId: run.id,
       needsStop: live,
+      stopNeedsConfirmation: runIsWorking(run),
     }
 
   const model = harness.models.find((entry) => entry.id === request.target.modelId)
@@ -220,6 +233,7 @@ export function planAgentSwitch(
     worktree: request.worktree,
     // Two agents never write one checkout at once.
     needsStop: live && request.worktree === 'same',
+    stopNeedsConfirmation: runIsWorking(run) && request.worktree === 'same',
     whyPortable,
   }
 }
@@ -243,7 +257,7 @@ export type AgentSwitchDeps = Readonly<{
 export type AgentSwitchOptions = Readonly<{
   /** One key per reviewed transition. A retry passes the same key. */
   key: string
-  /** The person confirmed stopping the agent that is working. */
+  /** The person confirmed stopping the agent that is working (an idle one needs no confirmation). */
   confirmStop: boolean
 }>
 
@@ -257,23 +271,63 @@ const stateError = (
   code: 'invalid_state' | 'stale_generation' = 'invalid_state'
 ) => new ChatRuntimeError({ code, retryable: code === 'stale_generation', message })
 
-async function stopAndWait(
-  deps: AgentSwitchDeps,
-  runtimeSessionId: string,
-  runId: string
+/**
+ * Ends a run's agent. One the host runs in a terminal is that terminal's program: ending the
+ * terminal ends the agent, and the host settles its run from the observed exit in the session's own
+ * generation, so the chat keeps its history. Cancelling such a run only marked it; the CLI kept
+ * running and the session moved to a new, empty generation (adea#399). Any other run, or one whose
+ * terminal could not be ended, is cancelled. Resolves whether it was cancelled.
+ */
+export async function endAgentRun(
+  deps: Readonly<{ model: Pick<ChatConversationModel, 'cancel'>; runtime: DevRuntimeService }>,
+  scope: ChatConversation['scope'],
+  run: HarnessRun
+): Promise<boolean> {
+  const ended =
+    run.terminalId !== undefined && run.terminalGeneration !== undefined
+      ? await runOperation(deps.runtime, devOperationMetadataFor_dev_terminal_terminate, {
+          scope,
+          body: {
+            terminalId: run.terminalId,
+            expectedGeneration: run.terminalGeneration,
+            confirmationId: `stop-${run.terminalId}-${run.terminalGeneration}`,
+          },
+          resource: { kind: 'terminal', id: run.terminalId, generation: run.terminalGeneration },
+        })
+      : undefined
+  if (ended?.ok) return false
+  await cancelRun(deps, run)
+  return true
+}
+
+async function cancelRun(
+  deps: Readonly<{ model: Pick<ChatConversationModel, 'cancel'> }>,
+  run: HarnessRun
 ): Promise<void> {
   try {
-    await deps.model.cancel(runtimeSessionId, runId)
+    await deps.model.cancel(run.runtimeSessionId, run.id)
   } catch (error) {
     if (!(error instanceof ChatRuntimeError) || error.code !== 'already_completed') throw error
   }
+}
+
+async function stopAndWait(deps: AgentSwitchDeps, source: ChatConversation, run: HarnessRun) {
+  const runtimeSessionId = source.runtimeSessionId
+  let cancelled = await endAgentRun(deps, source.scope, run)
   const deadline = Date.now() + (deps.stopTimeoutMs ?? 5_000)
   const interval = deps.stopIntervalMs ?? 150
   for (;;) {
-    const run = (await deps.model.runs(runtimeSessionId)).find((item) => item.id === runId)
-    if (!runIsLive(run)) return
-    if (Date.now() >= deadline)
+    const current = (await deps.model.runs(runtimeSessionId)).find((item) => item.id === run.id)
+    if (!runIsLive(current)) return
+    if (Date.now() >= deadline) {
+      // The terminal ended but no exit was observed for the run: the host is told to end it.
+      if (!cancelled) {
+        cancelled = true
+        await cancelRun(deps, run)
+        continue
+      }
       throw stateError('The agent did not stop in time. Nothing was switched; try again.')
+    }
     await new Promise((resolve) => setTimeout(resolve, interval))
   }
 }
@@ -309,7 +363,7 @@ export async function executeAgentSwitch(
       'A newer agent run started since the review. Review it again.',
       'stale_generation'
     )
-  if (plan.needsStop && !options.confirmStop)
+  if (plan.needsStop && plan.stopNeedsConfirmation && !options.confirmStop)
     throw stateError('The agent is still working. Confirm stopping it first.')
 
   const forkTurnNumber =
@@ -344,7 +398,7 @@ export async function executeAgentSwitch(
 
   try {
     if (plan.needsStop && latest) {
-      await stopAndWait(deps, sessionId, latest.id)
+      await stopAndWait(deps, source, latest)
       // Stopping moved the source session to a new generation. Re-read, the source chat follows it.
       const stopped = await deps.model.attach(sessionId).catch(() => undefined)
       if (stopped) deps.onSourceStopped?.(stopped)

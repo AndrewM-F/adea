@@ -81,12 +81,14 @@ function mount(options: {
   id?: string
   /** The session's run is working; stopping it moves the session to generation 3. */
   working?: boolean
+  /** The session's run finished its turn and waits at its prompt. */
+  idle?: boolean
   onRestarted?: (conversation: { runtimeSessionId: string; generation: number }) => void
   onOpenConversation?: (conversation: { runtimeSessionId: string }) => void
 }) {
   const host = document.createElement('div')
   document.body.append(host)
-  let runState = options.working ? 'working' : 'completed'
+  let runState = options.working ? 'working' : options.idle ? 'awaiting_input' : 'completed'
   const model = {
     openTranscript: async () => ({
       state: () => transcriptWindow(events, { ...identity, fromSequence: '1', limit: 1_000 }),
@@ -240,6 +242,31 @@ test('a switch that stops the working agent hands the chat its new generation an
     expect(restarted.map((next) => [next.runtimeSessionId, next.generation])).toEqual([
       ['session-a', 3],
     ])
+    expect(opened).toEqual(['session-new'])
+  } finally {
+    view.dispose()
+  }
+})
+
+test('switching from an idle agent asks for no stop confirmation and still stops it', async () => {
+  // adea#399 device run: the dialog required "Stop the agent that is working in this session
+  // first" for a Pi waiting at its prompt.
+  const opened: string[] = []
+  const view = mount({
+    withAgents: true,
+    idle: true,
+    onOpenConversation: (next) => opened.push(next.runtimeSessionId),
+  })
+  try {
+    await flush()
+    view.button('Switch agent')!.click()
+    await flush(12)
+    expect(document.querySelector('[data-agent-switch-stop]')).toBeNull()
+    expect(document.querySelector('[data-agent-switch-idle-stop]')).not.toBeNull()
+    const confirm = document.querySelector<HTMLButtonElement>('[data-agent-switch-confirm]')!
+    expect(confirm.disabled).toBe(false)
+    confirm.click()
+    await flush(20)
     expect(opened).toEqual(['session-new'])
   } finally {
     view.dispose()

@@ -354,5 +354,11 @@ export function runningCliAgent(input: {
     fromForeground
   if (!input.program) return detected
   if (!input.shellReports || input.block === undefined) return input.program
-  return running ? (detected ?? input.program) : fromForeground
+  if (running) return detected ?? input.program
+  // A shell whose hooks swallowed the "command started" mark (systemd's OSC 3008 PS0 on Arch)
+  // still has the host's harness in front. Claude Code's foreground is its versioned install
+  // (`2.1.346`), which names no agent: while one is in front it is the host's harness, and the
+  // pane's header said "Terminal" (adea#399).
+  const foreground = input.foreground?.trim().split(/[\\/]/).pop()
+  return fromForeground ?? (foreground && VERSION_FILE.test(foreground) ? input.program : undefined)
 }
