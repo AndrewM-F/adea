@@ -266,6 +266,21 @@ export async function readGuestSuggestions(
   )
 }
 
+/** The line that heads a guest's suggestion in the owner's draft and in the message it becomes. */
+export const GUEST_SUGGESTION_LABEL = 'Guest suggestion, from outside the workspace:'
+
+/**
+ * A guest's suggestion as the owner's draft carries it (threat model follow-up F3): quoted under
+ * `GUEST_SUGGESTION_LABEL`, every line prefixed, so the sent message, the transcript and any agent
+ * reading the turn can tell a guest wrote it. The relay never reads the text (it is sealed under the
+ * link's key), so the mark is made here, in the owner's window, and travels inside the message.
+ * Prefixing every line keeps a guest's own blank lines or markdown inside the quote.
+ */
+export function guestSuggestionDraft(text: string): string {
+  const lines = text.replace(/\r\n?/gu, '\n').trim().split('\n')
+  return [GUEST_SUGGESTION_LABEL, ...lines].map((line) => (line ? `> ${line}` : '>')).join('\n')
+}
+
 export async function decideGuestSuggestion(
   client: Relay,
   workspaceId: string,

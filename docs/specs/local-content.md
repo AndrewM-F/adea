@@ -437,8 +437,9 @@ deployment sets `ADEA_GUEST_SHARES=enabled`. Production sets it (`apps/web/wrang
 - **Suggestions.** Only when the owner allowed them, from the bound browser, while the owner still
   reads the conversation, sealed with the same key under `adea-guest-feedback-v1`, at most 10
   waiting. They sit in `conversation_guest_feedback` until the owner uses (a draft in their
-  composer, unsent) or dismisses them; listing and deciding re-check that the owner still reads the
-  conversation. A guest never sends to the conversation or to an agent.
+  composer, unsent, quoted under "Guest suggestion, from outside the workspace:" so the message it
+  becomes shows a guest wrote it) or dismisses them; listing and deciding re-check that the owner
+  still reads the conversation. A guest never sends to the conversation or to an agent.
 - **No events.** Guest shares write no workspace events; the owner reads their list on demand.
 
 ## Who may call it

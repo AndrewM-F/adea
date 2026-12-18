@@ -34,6 +34,7 @@ import {
   guestShareKeys,
   guestShareState,
   guestSnapshot,
+  guestSuggestionDraft,
   type GuestSuggestion,
   isLiveGuestShare,
   listGuestShares,
@@ -405,7 +406,8 @@ function GuestShareRow(props: {
     try {
       await decideGuestSuggestion(props.client, props.workspaceId, suggestion.id, decision)
       setSuggestions((list) => list?.filter(({ id }) => id !== suggestion.id))
-      if (decision === 'used' && suggestion.text) props.onUseSuggestion(suggestion.text)
+      if (decision === 'used' && suggestion.text)
+        props.onUseSuggestion(guestSuggestionDraft(suggestion.text))
     } catch {
       toast.error('That suggestion could not be updated. Try again.', { persistent: false })
     }
