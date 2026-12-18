@@ -17,6 +17,9 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync } from 'n
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { Effect } from 'effect'
+
+import { type HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 import { buildTasks, discoverWorkspaces } from './orch-graph.ts'
 import { expectedId } from '@adea-ai/app-framework/toolchain-identity'
 
@@ -130,31 +133,46 @@ export function matchesPattern(
   throw new Error(`unknown pattern ${pattern}`)
 }
 
-function distFiles(root: string, dir: string): string[] {
-  const dist = join(root, dir, 'dist')
-  if (!existsSync(dist)) return []
-  return readdirSync(dist, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => join(entry.parentPath, entry.name))
-    .toSorted()
-}
+const distFiles = (root: string, dir: string): Effect.Effect<string[], HostOperationFailure> =>
+  hostSync(() => {
+    const dist = join(root, dir, 'dist')
+    if (!existsSync(dist)) return []
+    return readdirSync(dist, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .toSorted()
+  })
+
+/** sha256 over the relative path and content of every workspace's `dist` output, plus the file count. */
+export const distManifestEffect = (
+  root: string
+): Effect.Effect<{ sha: string; count: number }, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const hash = createHash('sha256')
+    let count = 0
+    for (const { dir } of yield* hostSync(() => discoverWorkspaces(root)))
+      for (const file of yield* distFiles(root, dir)) {
+        const bytes = yield* hostSync(() => readFileSync(file))
+        hash.update(`${relative(root, file)}\0`)
+        hash.update(bytes)
+        hash.update('\0')
+        count += 1
+      }
+    return { sha: hash.digest('hex'), count }
+  })
 
 /** sha256 over the relative path and content of every workspace's `dist` output, plus the file count. */
 export function distManifest(root: string): { sha: string; count: number } {
-  const hash = createHash('sha256')
-  let count = 0
-  for (const { dir } of discoverWorkspaces(root))
-    for (const file of distFiles(root, dir)) {
-      hash.update(`${relative(root, file)}\0`)
-      hash.update(readFileSync(file))
-      hash.update('\0')
-      count += 1
-    }
-  return { sha: hash.digest('hex'), count }
+  return runHostSync(distManifestEffect(root))
 }
 
 const withDist = (root: string) =>
-  discoverWorkspaces(root).filter(({ dir }) => distFiles(root, dir).length > 0)
+  Effect.gen(function* () {
+    const workspaces = yield* hostSync(() => discoverWorkspaces(root))
+    return yield* Effect.filter(workspaces, ({ dir }) =>
+      Effect.map(distFiles(root, dir), (files) => files.length > 0)
+    )
+  })
 
 /**
  * The output directories the build graph declares for its cacheable build tasks.
@@ -180,36 +198,54 @@ export function ownedOutputs(root: string, toolchainId: string): string[] {
 }
 
 /** Every file under one owned output directory, relative to the root. */
-function ownedFiles(root: string, directory: string): string[] {
-  const base = join(root, directory)
-  if (!existsSync(base)) return []
-  return readdirSync(base, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)))
-    .toSorted()
+const ownedFiles = (
+  root: string,
+  directory: string
+): Effect.Effect<string[], HostOperationFailure> =>
+  hostSync(() => {
+    const base = join(root, directory)
+    if (!existsSync(base)) return []
+    return readdirSync(base, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => relative(root, join(entry.parentPath, entry.name)))
+      .toSorted()
+  })
+
+/** The manifest of one owned output tree. */
+interface OwnedOutputManifest {
+  sha: string
+  count: number
+  outputs: string[]
+  files: OwnedManifestFile[]
 }
 
 /** The manifest of exactly the declared owned outputs. */
-export function ownedOutputManifest(
+export const ownedOutputManifestEffect = (
   root: string,
   toolchainId: string
-): { sha: string; count: number; outputs: string[]; files: OwnedManifestFile[] } {
-  const hash = createHash('sha256')
-  const files: OwnedManifestFile[] = []
-  for (const directory of ownedOutputs(root, toolchainId))
-    for (const file of ownedFiles(root, directory)) {
-      const bytes = readFileSync(join(root, file))
-      hash.update(`${file}\0`)
-      hash.update(bytes)
-      hash.update('\0')
-      files.push({ path: file, sha: createHash('sha256').update(bytes).digest('hex') })
+): Effect.Effect<OwnedOutputManifest, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const hash = createHash('sha256')
+    const files: OwnedManifestFile[] = []
+    for (const directory of yield* hostSync(() => ownedOutputs(root, toolchainId)))
+      for (const file of yield* ownedFiles(root, directory)) {
+        const bytes = yield* hostSync(() => readFileSync(join(root, file)))
+        hash.update(`${file}\0`)
+        hash.update(bytes)
+        hash.update('\0')
+        files.push({ path: file, sha: createHash('sha256').update(bytes).digest('hex') })
+      }
+    return {
+      sha: hash.digest('hex'),
+      count: files.length,
+      outputs: yield* hostSync(() => ownedOutputs(root, toolchainId)),
+      files,
     }
-  return {
-    sha: hash.digest('hex'),
-    count: files.length,
-    outputs: ownedOutputs(root, toolchainId),
-    files,
-  }
+  })
+
+/** The manifest of exactly the declared owned outputs. */
+export function ownedOutputManifest(root: string, toolchainId: string): OwnedOutputManifest {
+  return runHostSync(ownedOutputManifestEffect(root, toolchainId))
 }
 
 /**
@@ -219,15 +255,24 @@ export function ownedOutputManifest(
  * the workspace's own files are never touched. The count of the removed files is
  * returned, so a caller can tell a cleared tree from one that had no outputs.
  */
-export function clearOwnedOutputs(root: string, toolchainId: string): number {
-  let removed = 0
-  for (const directory of ownedOutputs(root, toolchainId)) {
-    for (const file of ownedFiles(root, directory)) {
-      rmSync(join(root, file), { force: true })
-      removed += 1
+export const clearOwnedOutputsEffect = (
+  root: string,
+  toolchainId: string
+): Effect.Effect<number, HostOperationFailure> =>
+  Effect.gen(function* () {
+    let removed = 0
+    for (const directory of yield* hostSync(() => ownedOutputs(root, toolchainId))) {
+      for (const file of yield* ownedFiles(root, directory)) {
+        yield* hostSync(() => rmSync(join(root, file), { force: true }))
+        removed += 1
+      }
     }
-  }
-  return removed
+    return removed
+  })
+
+/** Removes the declared owned outputs, and nothing else, returning the count of removed files. */
+export function clearOwnedOutputs(root: string, toolchainId: string): number {
+  return runHostSync(clearOwnedOutputsEffect(root, toolchainId))
 }
 
 /**
@@ -265,20 +310,18 @@ export function compareManifests(
 }
 
 /** Reads a recorded manifest file: the sha and the file count it holds. */
-function readManifestFile(path: string): {
-  sha: string
-  count: number
-  files: OwnedManifestFile[]
-} {
-  const lines = readFileSync(path, 'utf8').trim().split('\n')
-  const [sha, count] = (lines[0] ?? '').split(/\s+/)
-  if (!sha || count === undefined) throw new Error(`${path} holds no manifest`)
-  const files = lines.slice(1).flatMap((line) => {
-    const [fileSha, ...rest] = line.split(/\s+/)
-    return fileSha && rest.length ? [{ path: rest.join(' '), sha: fileSha }] : []
+const readManifestFile = (path: string) =>
+  Effect.gen(function* () {
+    const lines = (yield* hostSync(() => readFileSync(path, 'utf8'))).trim().split('\n')
+    const [sha, count] = (lines[0] ?? '').split(/\s+/)
+    if (!sha || count === undefined)
+      return yield* Effect.fail(new Error(`${path} holds no manifest`))
+    const files = lines.slice(1).flatMap((line) => {
+      const [fileSha, ...rest] = line.split(/\s+/)
+      return fileSha && rest.length ? [{ path: rest.join(' '), sha: fileSha }] : []
+    })
+    return { sha, count: Number(count), files }
   })
-  return { sha, count: Number(count), files }
-}
 
 /** The named differences, in a form a failing lane can report. */
 function describeDifferences(result: ManifestComparison): string {
@@ -377,14 +420,11 @@ export function parseArgs(args: readonly string[]): {
 }
 
 /** The manifest of the declared owned outputs, as it is recorded. */
-function ownedManifest(root: string): {
-  sha: string
-  count: number
-  outputs: string[]
-  files: OwnedManifestFile[]
-} {
-  return ownedOutputManifest(root, expectedId(root))
-}
+const ownedManifest = (root: string) =>
+  Effect.flatMap(
+    hostSync(() => expectedId(root)),
+    (toolchainId) => ownedOutputManifestEffect(root, toolchainId)
+  )
 
 /**
  * The manifest of the declared owned outputs, as it is recorded.
@@ -400,119 +440,141 @@ export function recordedManifest(owned: OwnedManifest | null): {
   return { sha: owned.sha, count: owned.count }
 }
 
-function once(args: readonly string[]): void {
-  const {
-    wanted,
-    manifest,
-    fresh,
-    pass,
-    log,
-    printExpectation,
-    printManifest,
-    clearOutputs,
-    compare,
-  } = parseArgs(args)
-  if (clearOutputs) {
-    // Only the outputs the graph declares are removed, so the workspace's own
-    // files are never touched.
-    const removed = clearOwnedOutputs(callerRoot, expectedId(callerRoot))
-    console.log(`cleared ${removed} owned output files`)
-    return
-  }
-  if (compare !== null) {
-    const [left, right] = compare.split(',')
-    const result = compareManifests(readManifestFile(left), readManifestFile(right))
-    check(
-      'the restored outputs are the same bytes',
-      result.identical,
-      [result.reason, describeDifferences(result)].filter(Boolean).join(' — ')
+/** One proof run: parse the command line, then do the one thing it asks for. */
+const proofEffect = (args: readonly string[]) =>
+  Effect.gen(function* () {
+    const {
+      wanted,
+      manifest,
+      fresh,
+      pass,
+      log,
+      printExpectation,
+      printManifest,
+      clearOutputs,
+      compare,
+    } = yield* Effect.try({ try: () => parseArgs(args), catch: (error) => error as Error })
+    const toolchainId = hostSync(() => expectedId(callerRoot))
+    if (clearOutputs) {
+      // Only the outputs the graph declares are removed, so the workspace's own
+      // files are never touched.
+      const removed = yield* clearOwnedOutputsEffect(callerRoot, yield* toolchainId)
+      console.log(`cleared ${removed} owned output files`)
+      return
+    }
+    if (compare !== null) {
+      const [left, right] = compare.split(',')
+      const result = compareManifests(yield* readManifestFile(left), yield* readManifestFile(right))
+      check(
+        'the restored outputs are the same bytes',
+        result.identical,
+        [result.reason, describeDifferences(result)].filter(Boolean).join(' — ')
+      )
+      return
+    }
+    if (printExpectation) {
+      // The expectation a fully restored run must reach, derived from the graph.
+      const id = yield* toolchainId
+      const expectation = yield* hostSync(() => graphExpectation(callerRoot, id))
+      console.log(expectedSummary(expectation))
+      return
+    }
+    if (printManifest) {
+      // The manifest of the declared owned outputs, so two passes can be compared.
+      // An empty manifest proves nothing, so it is refused: two empty manifests
+      // must never pass a comparison.
+      const owned = yield* ownedManifest(callerRoot)
+      const recorded = recordedManifest(owned)
+      if (!recorded) {
+        process.stderr.write('the declared owned outputs are empty; there is nothing to compare\n')
+        process.exitCode = 1
+        return
+      }
+      console.log(`${recorded.sha} ${recorded.count}`)
+      for (const file of owned.files) console.log(`${file.sha}  ${file.path}`)
+      return
+    }
+    if (pass) {
+      // A recorded build log is checked against the graph, so a pass is judged by
+      // the graph it ran and not by a number written down earlier. parseArgs refuses `--check-pass`
+      // without `--log`, so the log is named here.
+      const output = yield* hostSync(() => readFileSync(log!, 'utf8'))
+      const result = yield* Effect.try({
+        try: () => parseVpOutput(output),
+        catch: (error) => error as Error,
+      })
+      const id = result.toolchain ?? (yield* toolchainId)
+      const expectation = yield* hostSync(() => graphExpectation(callerRoot, id))
+      const detail = `${result.hits}/${result.total} of ${expectation.cacheableTasks} graph tasks`
+      if (pass === 'observed') {
+        console.log(`observed: ${detail}`)
+        const missed = result.missed.map((m) => `${m.command} (${m.reason})`)
+        if (missed.length) console.log(`misses:\n  ${missed.join('\n  ')}`)
+        return
+      }
+      const matches = yield* Effect.try({
+        try: () => matchesPattern(result, pass, expectation),
+        catch: (error) => error as Error,
+      })
+      check(`expected ${pass}`, matches, detail)
+      return
+    }
+    if (fresh) {
+      const built = (yield* withDist(callerRoot)).map(({ dir }) => dir)
+      check('no workspace has a dist before the run', built.length === 0, built.join(', '))
+    }
+    const run = yield* hostSync(() =>
+      spawnSync(join(callerRoot, 'node_modules/.bin/vp'), ['run', '--cache', TASK], {
+        cwd: callerRoot,
+        encoding: 'utf8',
+        env: { ...process.env, NO_COLOR: '1' },
+        maxBuffer: 64 * 1024 * 1024,
+      })
     )
-    return
-  }
-  if (printExpectation) {
-    // The expectation a fully restored run must reach, derived from the graph.
-    const expectation = graphExpectation(callerRoot, expectedId(callerRoot))
-    console.log(expectedSummary(expectation))
-    return
-  }
-  if (printManifest) {
-    // The manifest of the declared owned outputs, so two passes can be compared.
-    // An empty manifest proves nothing, so it is refused: two empty manifests
-    // must never pass a comparison.
-    const owned = ownedManifest(callerRoot)
-    const recorded = recordedManifest(owned)
-    if (!recorded) {
-      process.stderr.write('the declared owned outputs are empty; there is nothing to compare\n')
-      process.exitCode = 1
-      return
+    const output = `${run.stdout}${run.stderr}`
+    // The raw `vp run` output stays in the job log, so a miss can be read without trusting the wrapper's summary.
+    if (process.env.GITHUB_ACTIONS)
+      console.log(`::group::raw vp run ${TASK} output\n${output}\n::endgroup::`)
+    if (run.status !== 0) {
+      process.stderr.write(output)
+      return yield* Effect.fail(new Error(`vp run ${TASK} failed (exit ${run.status})`))
     }
-    console.log(`${recorded.sha} ${recorded.count}`)
-    for (const file of owned.files) console.log(`${file.sha}  ${file.path}`)
-    return
-  }
-  if (pass) {
-    // A recorded build log is checked against the graph, so a pass is judged by
-    // the graph it ran and not by a number written down earlier. parseArgs refuses `--check-pass`
-    // without `--log`, so the log is named here.
-    const output = readFileSync(log!, 'utf8')
-    const result = parseVpOutput(output)
-    const expectation = graphExpectation(callerRoot, result.toolchain ?? expectedId(callerRoot))
-    const detail = `${result.hits}/${result.total} of ${expectation.cacheableTasks} graph tasks`
-    if (pass === 'observed') {
-      console.log(`observed: ${detail}`)
-      const missed = result.missed.map((m) => `${m.command} (${m.reason})`)
-      if (missed.length) console.log(`misses:\n  ${missed.join('\n  ')}`)
-      return
-    }
-    check(`expected ${pass}`, matchesPattern(result, pass, expectation), detail)
-    return
-  }
-  if (fresh) {
-    const built = withDist(callerRoot).map(({ dir }) => dir)
-    check('no workspace has a dist before the run', built.length === 0, built.join(', '))
-  }
-  const run = spawnSync(join(callerRoot, 'node_modules/.bin/vp'), ['run', '--cache', TASK], {
-    cwd: callerRoot,
-    encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '1' },
-    maxBuffer: 64 * 1024 * 1024,
+    const result = yield* Effect.try({
+      try: () => parseVpOutput(output),
+      catch: (error) => error as Error,
+    })
+    const dist = yield* distManifestEffect(callerRoot)
+    const id = result.toolchain ?? (yield* toolchainId)
+    const expectation = yield* hostSync(() => graphExpectation(callerRoot, id))
+    console.log(`vite-plus proof (${TASK}): ${result.hits}/${result.total} cache hit`)
+    console.log(`expected cache: ${expectedSummary(expectation)}`)
+    console.log(`toolchain: ${result.toolchain}`)
+    console.log(`dist outputs: ${dist.count} files, sha256 ${dist.sha}`)
+    const missed = result.missed.map((m) => `${m.command} (${m.reason})`)
+    if (missed.length) console.log(`misses:\n  ${missed.join('\n  ')}`)
+    const stepSummary = process.env.GITHUB_STEP_SUMMARY
+    if (stepSummary)
+      yield* hostSync(() =>
+        appendFileSync(
+          stepSummary,
+          `### Vite+ proof, \`${TASK}\` (${wanted ?? 'observed'})\n\n- toolchain: \`${result.toolchain}\`\n- cache: ${result.hits}/${result.total} hit\n- dist: ${dist.count} files, sha256 \`${dist.sha}\`\n${missed.map((m) => `- miss: ${m}`).join('\n')}\n`
+        )
+      )
+    if (wanted)
+      check(
+        `expected ${wanted}`,
+        matchesPattern(result, wanted, expectation),
+        `${result.hits}/${result.total} of ${expectation.cacheableTasks} graph tasks`
+      )
+    if (manifest) check('dist manifest matches', dist.sha === manifest, dist.sha)
+    const builtWorkspaces = (yield* withDist(callerRoot)).length
+    check(
+      'dist was emitted',
+      dist.count > 0,
+      `${dist.count} files in ${builtWorkspaces} workspaces`
+    )
   })
-  const output = `${run.stdout}${run.stderr}`
-  // The raw `vp run` output stays in the job log, so a miss can be read without trusting the wrapper's summary.
-  if (process.env.GITHUB_ACTIONS)
-    console.log(`::group::raw vp run ${TASK} output\n${output}\n::endgroup::`)
-  if (run.status !== 0) {
-    process.stderr.write(output)
-    throw new Error(`vp run ${TASK} failed (exit ${run.status})`)
-  }
-  const result = parseVpOutput(output)
-  const dist = distManifest(callerRoot)
-  const expectation = graphExpectation(callerRoot, result.toolchain ?? expectedId(callerRoot))
-  console.log(`vite-plus proof (${TASK}): ${result.hits}/${result.total} cache hit`)
-  console.log(`expected cache: ${expectedSummary(expectation)}`)
-  console.log(`toolchain: ${result.toolchain}`)
-  console.log(`dist outputs: ${dist.count} files, sha256 ${dist.sha}`)
-  const missed = result.missed.map((m) => `${m.command} (${m.reason})`)
-  if (missed.length) console.log(`misses:\n  ${missed.join('\n  ')}`)
-  if (process.env.GITHUB_STEP_SUMMARY)
-    appendFileSync(
-      process.env.GITHUB_STEP_SUMMARY,
-      `### Vite+ proof, \`${TASK}\` (${wanted ?? 'observed'})\n\n- toolchain: \`${result.toolchain}\`\n- cache: ${result.hits}/${result.total} hit\n- dist: ${dist.count} files, sha256 \`${dist.sha}\`\n${missed.map((m) => `- miss: ${m}`).join('\n')}\n`
-    )
-  if (wanted)
-    check(
-      `expected ${wanted}`,
-      matchesPattern(result, wanted, expectation),
-      `${result.hits}/${result.total} of ${expectation.cacheableTasks} graph tasks`
-    )
-  if (manifest) check('dist manifest matches', dist.sha === manifest, dist.sha)
-  check(
-    'dist was emitted',
-    dist.count > 0,
-    `${dist.count} files in ${withDist(callerRoot).length} workspaces`
-  )
-}
 
 // Importable for tests; only a direct run does anything.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  once(process.argv.slice(2))
+  runHostSync(proofEffect(process.argv.slice(2)))

@@ -14,6 +14,10 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { Effect } from 'effect'
+
+import { type HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 import { buildTasks, discoverWorkspaces } from './orch-graph.ts'
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -76,7 +80,7 @@ export function repoRelativeJunit(xml: string, workspace: string | undefined): s
  * Runs every suite and returns the process exit code. `run(command, args)` returns an exit status;
  * the file functions and `log` are passed in so the lane can be exercised without starting anything.
  */
-export function runQualificationLane({
+export const runQualificationLaneEffect = ({
   suites,
   run,
   junitDirectory,
@@ -84,62 +88,78 @@ export function runQualificationLane({
   vp = 'vp',
   files = { existsSync, readFileSync, writeFileSync },
   log = console,
-}: QualificationLaneOptions): number {
-  const outcomes: QualificationOutcome[] = []
-  for (const suite of suites) {
-    if (suite.name) {
-      log.log(`\n=== ${suite.name} ===`)
-      const status = run(vp, ['run', '--concurrency-limit', limit, suite.name])
-      outcomes.push({ suite: suite.name, passed: status === 0 })
-    }
-    if (junitDirectory) {
-      const report = join(junitDirectory, suite.report)
-      if (files.existsSync(report)) {
-        files.writeFileSync(
-          report,
-          repoRelativeJunit(files.readFileSync(report, 'utf8'), suite.workspace)
-        )
-      } else {
-        // Bun exits 0 when it cannot write its report, so a suite without one has not passed.
-        log.log(`no report at ${report}: counted as failed`)
-        outcomes.push({ suite: `${suite.report} (report)`, passed: false })
+}: QualificationLaneOptions): Effect.Effect<number, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const outcomes: QualificationOutcome[] = []
+    for (const suite of suites) {
+      const name = suite.name
+      if (name) {
+        log.log(`\n=== ${name} ===`)
+        const status = yield* hostSync(() => run(vp, ['run', '--concurrency-limit', limit, name]))
+        outcomes.push({ suite: name, passed: status === 0 })
+      }
+      if (junitDirectory) {
+        const report = join(junitDirectory, suite.report)
+        if (yield* hostSync(() => files.existsSync(report))) {
+          yield* hostSync(() =>
+            files.writeFileSync(
+              report,
+              repoRelativeJunit(files.readFileSync(report, 'utf8'), suite.workspace)
+            )
+          )
+        } else {
+          // Bun exits 0 when it cannot write its report, so a suite without one has not passed.
+          log.log(`no report at ${report}: counted as failed`)
+          outcomes.push({ suite: `${suite.report} (report)`, passed: false })
+        }
       }
     }
-  }
-  // The coverage run holds the auth, db and script suites. Its task depends on the suites above only
-  // to order load, so it is started directly: a failed suite must not keep these from running.
-  log.log('\n=== test:coverage ===')
-  const coverageArgs = junitDirectory
-    ? ['--reporter=junit', `--reporter-outfile=${join(junitDirectory, 'unit-coverage.xml')}`]
-    : []
-  const built = run(vp, ['run', '--concurrency-limit', limit, 'orch:build'])
-  const coverage = built === 0 ? run('bun', ['run', 'test:coverage', ...coverageArgs]) : built
-  const coverageReport = junitDirectory ? join(junitDirectory, 'unit-coverage.xml') : undefined
-  const coverageReported = !coverageReport || built !== 0 || files.existsSync(coverageReport)
-  if (!coverageReported) log.log(`no report at ${coverageReport}: counted as failed`)
-  outcomes.push({ suite: 'test:coverage', passed: coverage === 0 && coverageReported })
+    // The coverage run holds the auth, db and script suites. Its task depends on the suites above only
+    // to order load, so it is started directly: a failed suite must not keep these from running.
+    log.log('\n=== test:coverage ===')
+    const coverageArgs = junitDirectory
+      ? ['--reporter=junit', `--reporter-outfile=${join(junitDirectory, 'unit-coverage.xml')}`]
+      : []
+    const built = yield* hostSync(() =>
+      run(vp, ['run', '--concurrency-limit', limit, 'orch:build'])
+    )
+    const coverage =
+      built === 0
+        ? yield* hostSync(() => run('bun', ['run', 'test:coverage', ...coverageArgs]))
+        : built
+    const coverageReport = junitDirectory ? join(junitDirectory, 'unit-coverage.xml') : undefined
+    const coverageReported =
+      !coverageReport || built !== 0 || (yield* hostSync(() => files.existsSync(coverageReport)))
+    if (!coverageReported) log.log(`no report at ${coverageReport}: counted as failed`)
+    outcomes.push({ suite: 'test:coverage', passed: coverage === 0 && coverageReported })
 
-  log.log('\nQualification unit lane, every suite:')
-  for (const outcome of outcomes) {
-    log.log(`  ${outcome.passed ? 'passed' : 'FAILED'}  ${outcome.suite}`)
-  }
-  const failed = outcomes.filter((outcome) => !outcome.passed)
-  if (failed.length > 0) {
-    log.error(`${failed.length} of ${outcomes.length} unit suites failed.`)
-    return 1
-  }
-  return 0
+    log.log('\nQualification unit lane, every suite:')
+    for (const outcome of outcomes) {
+      log.log(`  ${outcome.passed ? 'passed' : 'FAILED'}  ${outcome.suite}`)
+    }
+    const failed = outcomes.filter((outcome) => !outcome.passed)
+    if (failed.length > 0) {
+      log.error(`${failed.length} of ${outcomes.length} unit suites failed.`)
+      return 1
+    }
+    return 0
+  })
+
+export function runQualificationLane(options: QualificationLaneOptions): number {
+  return runHostSync(runQualificationLaneEffect(options))
 }
 
 if (import.meta.main) {
   process.exit(
-    runQualificationLane({
-      suites: qualificationSuites(),
-      run: (command, args) =>
-        spawnSync(command, args, { cwd: root, stdio: 'inherit', env: process.env }).status,
-      junitDirectory: process.env['ADEA_JUNIT_DIR'],
-      limit: process.env['ADEA_TEST_CONCURRENCY'] ?? '4',
-      vp: join(root, 'node_modules', '.bin', 'vp'),
-    })
+    runHostSync(
+      runQualificationLaneEffect({
+        suites: qualificationSuites(),
+        run: (command, args) =>
+          spawnSync(command, args, { cwd: root, stdio: 'inherit', env: process.env }).status,
+        junitDirectory: process.env['ADEA_JUNIT_DIR'],
+        limit: process.env['ADEA_TEST_CONCURRENCY'] ?? '4',
+        vp: join(root, 'node_modules', '.bin', 'vp'),
+      })
+    )
   )
 }
