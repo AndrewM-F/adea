@@ -3,6 +3,7 @@
 // would be refused there. The copies a Linux build ships (apps/desktop/scripts/sandbox-tools.ts,
 // at `Resources/app/sandbox-tools`, or `shell/build/sandbox-tools` in a checkout) fill in what the
 // system lacks, and only while each still matches the digest recorded when it was staged.
+// Windows builds ship srt-win.exe there instead (`resolveSrtWin`), under the same digest check.
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -77,4 +78,36 @@ export function resolveSandboxTools(
     if (path) tools[name] = path
   }
   return tools
+}
+
+/** The Windows sandbox broker a Windows build ships (apps/desktop/scripts/sandbox-tools.ts). */
+const SRT_WIN = 'srt-win.exe'
+const SRT_WIN_RECORD = 'srt-win.json'
+
+/**
+ * The shipped srt-win.exe while it still matches the digest recorded when the build staged it.
+ * @public The test-suite sandbox tools tests import this.
+ */
+export function verifiedSrtWin(directory: string): string | undefined {
+  const path = join(directory, SRT_WIN)
+  const recordPath = join(directory, SRT_WIN_RECORD)
+  if (!existsSync(path) || !existsSync(recordPath)) return undefined
+  try {
+    const record = JSON.parse(readFileSync(recordPath, 'utf8')) as { sha256?: unknown }
+    return typeof record.sha256 === 'string' &&
+      createHash('sha256').update(readFileSync(path)).digest('hex') === record.sha256
+      ? path
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Windows: the build's verified srt-win.exe, or undefined (sidecars then run unsandboxed). */
+export function resolveSrtWin(options: Readonly<{ entryDir: string }>): string | undefined {
+  for (const directory of candidates(options.entryDir)) {
+    const path = verifiedSrtWin(directory)
+    if (path) return path
+  }
+  return undefined
 }
