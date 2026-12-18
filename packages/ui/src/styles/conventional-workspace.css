@@ -45,6 +45,17 @@
   overflow: hidden;
 }
 
+.workspace-contextual-sidebar-pane {
+  display: flex;
+  flex: 0 0 auto;
+  width: var(--sidebar-width);
+  max-width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border-inline-end: 1px solid var(--sidebar-border);
+  background: var(--sidebar);
+}
+
 .workspace-contextual-utility-frame__view {
   position: relative;
   flex: 1 1 0;

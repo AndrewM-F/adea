@@ -194,9 +194,12 @@ describe('frame descriptors', () => {
     expect(descriptor.commands.map((command) => command.id)).toEqual(['new'])
     expect(regionLoader(definition, { kind: 'widget', id: 'recent' })).toBe(view)
     expect(regionLoader(definition, { kind: 'utilities' })).toBeUndefined()
+    expect(regionLoader(definition, { kind: 'sidebar' })).toBeUndefined()
+    const withSidebar = app({ layout: { sidebar: true, utilities: false }, sidebar: view })
+    expect(regionLoader(withSidebar, { kind: 'sidebar' })).toBe(view)
   })
 
-  test('a descriptor for another app, a sidebar or another surface is refused or narrowed', () => {
+  test('a descriptor for another app, an inconsistent sidebar, or another surface is refused or narrowed', () => {
     const described = describeApp(app())
     expect(() => checkDescriptor(described, 'dev.example.other')).toThrow()
     expect(() => checkDescriptor({ ...described, surface: 'agent' }, described.id)).toThrow()
@@ -205,11 +208,25 @@ describe('frame descriptors', () => {
       described.id
     )
     expect(narrowed.layout.sidebar).toBe(false)
+    const hidden = checkDescriptor({ ...described, sidebar: true }, described.id)
+    expect(hidden.layout.sidebar).toBe(false)
+    expect(hidden.sidebar).toBeUndefined()
   })
 
   test('the window registers each view of a framed app as a frame', () => {
     const descriptor = checkDescriptor(
-      describeApp(app({ commands: [{ id: 'new', title: 'New note', run: () => {} }] })),
+      JSON.parse(
+        JSON.stringify(
+          describeApp(
+            app({
+              layout: { sidebar: true, utilities: true },
+              sidebar: view,
+              utilities: view,
+              commands: [{ id: 'new', title: 'New note', run: () => {} }],
+            })
+          )
+        )
+      ),
       'dev.example.notes'
     )
     const definition = frameAppDefinition(descriptor, {
@@ -224,8 +241,10 @@ describe('frame descriptors', () => {
     })
     expect(definition.id).toBe('dev.example.notes')
     expect(typeof definition.main).toBe('function')
+    expect(typeof definition.sidebar).toBe('function')
+    expect(typeof definition.utilities).toBe('function')
     expect(definition.commands?.map((command) => command.id)).toEqual(['new'])
-    expect(definition.layout.sidebar).toBe(false)
+    expect(definition.layout).toEqual({ sidebar: true, utilities: true })
   })
 })
 

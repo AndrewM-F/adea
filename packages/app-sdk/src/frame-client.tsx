@@ -245,6 +245,7 @@ export function describeApp(definition: AppDefinition): AppDescriptor {
     layout: definition.layout,
     surface: definition.surface,
     main: Boolean(definition.main),
+    ...(definition.sidebar ? { sidebar: true } : {}),
     utilities: Boolean(definition.utilities),
     ...(definition.settings ? { settings: definition.settings } : {}),
     widgets: (definition.widgets ?? []).map((widget) => ({
@@ -276,6 +277,8 @@ export function regionLoader(
   switch (region.kind) {
     case 'main':
       return definition.main
+    case 'sidebar':
+      return definition.sidebar
     case 'utilities':
       return definition.utilities
     case 'widget':
