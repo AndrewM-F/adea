@@ -227,6 +227,12 @@ export type CreateWorktreeInput = {
   copyEnvFiles?: boolean
   bootstrapWorkflow?: BootstrapWorkflow
   bootstrapApproval?: BootstrapApproval
+  /**
+   * Refill the prepared pool in this worktree's base folder for the next create (default). A
+   * caller whose base folder is its own (a task folder, adea#401) turns it off: a refill there
+   * would leave a locked `.adea-prepared` checkout behind in a folder the caller removes.
+   */
+  prepareNext?: boolean
   signal?: AbortSignal
 }
 
@@ -1365,7 +1371,8 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       prepared: claimed ? 'claimed' : 'missed',
     })
     // Refill for the next New session, at the base this one used.
-    preparedPool?.schedule({ repo: poolRepo(repo), baseDir, baseSha })
+    if (input.prepareNext !== false)
+      preparedPool?.schedule({ repo: poolRepo(repo), baseDir, baseSha })
     return {
       worktree: finalRecord,
       name,

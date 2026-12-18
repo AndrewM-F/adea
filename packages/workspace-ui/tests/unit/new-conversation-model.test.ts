@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 
-import { createRoot, flush } from 'solid-js'
+import { createRoot, createSignal, flush } from 'solid-js'
 import { payerLabel } from '../../src/lead-payer'
 
 import {
@@ -11,6 +11,7 @@ import {
   newConversationTitle,
 } from '../../src/new-conversation-model'
 import {
+  createNewConversationIntake,
   newConversationRequests,
   requestNewConversation,
   takeNewConversationRequest,
@@ -92,5 +93,50 @@ describe('a New conversation asked for from Virtual view', () => {
     requestNewConversation('agent-2')
     expect(takeNewConversationRequest()).toEqual({ agentId: 'agent-2' })
     expect(takeNewConversationRequest()).toBeUndefined()
+  })
+})
+
+/** The Agent view's intake over a workspace that arrives (or switches) when the test says. */
+function shell(initial?: string) {
+  const opened: (string | undefined)[] = []
+  let switches = 0
+  const mounted = createRoot((dispose) => {
+    const [workspaceId, setWorkspaceId] = createSignal<string | undefined>(initial)
+    createNewConversationIntake({
+      workspaceId,
+      open: (agentId) => opened.push(agentId),
+      onWorkspaceSwitch: () => (switches += 1),
+    })
+    return { setWorkspaceId, dispose }
+  })
+  flush()
+  return { ...mounted, opened, switches: () => switches }
+}
+
+describe('the Agent view taking a waiting New conversation (adea#398)', () => {
+  test('a shell that mounts for the request opens it once its workspace arrives, and keeps it', () => {
+    // Open as draft from another view: the request is made, then the Agent view mounts with its
+    // workspace still loading.
+    requestNewConversation()
+    const view = shell()
+    expect(view.opened).toEqual([])
+    view.setWorkspaceId('w1')
+    flush()
+    // The workspace arriving is not a switch: the new conversation stays open with its draft.
+    expect(view.opened).toEqual([undefined])
+    expect(view.switches()).toBe(0)
+    expect(takeNewConversationRequest()).toBeUndefined()
+    view.dispose()
+  })
+
+  test('a shell already showing opens it at once; a real switch still closes it', () => {
+    const view = shell('w1')
+    requestNewConversation('agent-3')
+    flush()
+    expect(view.opened).toEqual(['agent-3'])
+    view.setWorkspaceId('w2')
+    flush()
+    expect(view.switches()).toBe(1)
+    view.dispose()
   })
 })

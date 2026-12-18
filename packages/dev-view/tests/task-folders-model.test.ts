@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { Repo, TaskFolder, TaskFolderReview } from '../../../packages/types/src/dev-runtime'
 import {
   blockerSentence,
+  defaultBase,
   diffLabel,
   folderChip,
   formProblem,
@@ -76,11 +77,26 @@ describe('task folders model', () => {
       repo('r3', '/code/notes', { kind: 'folder' }),
     ])
     expect(choices.map((choice) => [choice.name, choice.baseRef, choice.chosen])).toEqual([
-      ['adea', 'main', false],
+      // No default named: what its checkout has out, never a guessed `main` (adea#401).
+      ['adea', 'HEAD', false],
       ['ui', 'develop', false],
     ])
     expect(memberChoices([repo('r1', '/code/adea')])[0]?.chosen).toBe(true)
     expect(repoName('/a/b/')).toBe('b')
+  })
+
+  test('a master repository starts from master, not main (adea#401)', () => {
+    const choices = memberChoices([
+      repo('r1', '/code/legacy', { defaultRef: 'refs/heads/master' }),
+      repo('r2', '/code/app', { defaultRef: 'refs/heads/main' }),
+    ])
+    expect(choices.map((choice) => [choice.name, choice.baseRef])).toEqual([
+      ['app', 'main'],
+      ['legacy', 'master'],
+    ])
+    expect(defaultBase(undefined)).toBe('HEAD')
+    expect(defaultBase('refs/heads/')).toBe('HEAD')
+    expect(defaultBase('origin/trunk')).toBe('origin/trunk')
   })
 
   test('the form says what is missing before it can be previewed', () => {

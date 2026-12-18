@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { appBundleIcon } from './app-bundle-icon'
+import { installedLinuxEditors, type LinuxLookup } from './linux-apps'
 
 export type ExternalEditor = Readonly<{ id: string; label: string; icon?: string }>
 
@@ -88,8 +89,14 @@ export function externalEditorBundle(id: string, options: Lookup = {}): string |
     .find((path) => exists(path))
 }
 
-/** The editors installed on this machine, in the table's order. */
-export function installedExternalEditors(options: Lookup = {}): readonly ExternalEditor[] {
+/**
+ * The editors installed on this machine, in the table's order. On Linux they are found on PATH or
+ * by their desktop entries (linux-apps.ts).
+ */
+export function installedExternalEditors(
+  options: Lookup & LinuxLookup = {}
+): readonly ExternalEditor[] {
+  if ((options.platform ?? process.platform) === 'linux') return installedLinuxEditors(options)
   return TABLE.flatMap(({ id, label }) => {
     const bundle = externalEditorBundle(id, options)
     if (bundle === undefined) return []

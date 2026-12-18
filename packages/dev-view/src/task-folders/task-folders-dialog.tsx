@@ -110,6 +110,9 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
   const act = async (work: () => Promise<string | undefined>) => {
     if (busy()) return
     setBusy(true)
+    // Cleared first, so the same failure twice toasts twice: a Preview that fails again never
+    // looks like it did nothing (adea#401).
+    setError(undefined)
     try {
       setError(await work())
     } finally {

@@ -70,6 +70,7 @@ import {
   openInEditorArgv,
 } from '../../external-editors'
 import { externalTerminalBundle, installedExternalTerminals } from '../../external-terminals'
+import { linuxEditorLaunch, linuxTerminalLaunch } from '../../linux-apps'
 import type { ChannelAuthority } from '../channel/authority'
 import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
 import { analyzeBytes, applyEolPolicy } from './content-analysis'
@@ -2192,6 +2193,7 @@ function defaultOpenPath(
   absolutePath: string,
   target?: Readonly<{ applicationId?: string; column?: number; line?: number }>
 ): Promise<string | OpenHandoff | undefined> {
+  if (process.platform === 'linux') return linuxOpenPath(absolutePath, target)
   if (process.platform !== 'darwin')
     return Promise.reject(
       devError('unavailable', 'no external-open handoff is wired for this platform')
@@ -2223,6 +2225,52 @@ function defaultOpenPath(
   } catch {
     return Promise.reject(devError('unavailable', 'the external-open handoff failed'))
   }
+}
+
+/**
+ * Linux handoff: a named editor or terminal through its table row's fixed argv (linux-apps.ts),
+ * anything else through `xdg-open <path>`. The app is started on its own and left running (a
+ * terminal or an editor stays open as long as the person uses it), with no shell.
+ */
+function linuxOpenPath(
+  absolutePath: string,
+  target?: Readonly<{ applicationId?: string }>
+): Promise<string | OpenHandoff | undefined> {
+  const id = target?.applicationId
+  const launch =
+    id === undefined
+      ? { argv: ['xdg-open', absolutePath] }
+      : (linuxEditorLaunch(id, absolutePath) ??
+        linuxTerminalLaunch(id, linuxFolderOf(absolutePath)))
+  if (!launch)
+    return Promise.reject(devError('unavailable', 'that application is no longer installed'))
+  const label =
+    id === undefined
+      ? undefined
+      : [...installedExternalEditors(), ...installedExternalTerminals()].find(
+          (entry) => entry.id === id
+        )?.label
+  try {
+    const child = Bun.spawn([...launch.argv], {
+      ...(launch.cwd !== undefined ? { cwd: launch.cwd } : {}),
+      // A desktop app needs the session's own environment (display, D-Bus, theme).
+      env: { ...process.env },
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+    })
+    child.unref()
+    return Promise.resolve(label)
+  } catch {
+    return Promise.reject(devError('unavailable', 'the external-open handoff failed'))
+  }
+}
+
+/** The folder a terminal opens for a path: the path itself when it is one, else its parent. */
+function linuxFolderOf(absolutePath: string): string {
+  return lstatSync(absolutePath, { throwIfNoEntry: false })?.isDirectory()
+    ? absolutePath
+    : dirname(absolutePath)
 }
 
 /** Names per `git check-ignore` call: keeps its argv far below the platform limit. */

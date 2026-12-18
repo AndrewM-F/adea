@@ -23,7 +23,11 @@ export type MemberChoice = Readonly<{
   baseRef: string
 }>
 
-/** The project's git repositories as form rows, each based on its default branch. */
+/**
+ * The project's git repositories as form rows, each based on its own default branch: a `master`
+ * repository starts from `master`, never a guessed `main` it does not have (adea#401). A record
+ * that names no default starts from what its checkout has out (`HEAD`).
+ */
 export function memberChoices(repos: readonly Repo[]): readonly MemberChoice[] {
   return repos
     .filter((repo) => repo.kind === 'git')
@@ -32,9 +36,16 @@ export function memberChoices(repos: readonly Repo[]): readonly MemberChoice[] {
       name: repoName(repo.canonicalRoot),
       // A single repository is the whole task; with more, the user picks.
       chosen: repos.length === 1,
-      baseRef: repo.defaultRef ?? 'main',
+      baseRef: defaultBase(repo.defaultRef),
     }))
     .toSorted((a, b) => a.name.localeCompare(b.name))
+}
+
+/** A default ref as the branch name the form shows (`refs/heads/master` is `master`). */
+export function defaultBase(defaultRef: string | undefined): string {
+  const ref = defaultRef?.trim() ?? ''
+  if (ref.startsWith('refs/heads/')) return ref.slice('refs/heads/'.length) || 'HEAD'
+  return ref || 'HEAD'
 }
 
 /** A checkout's folder name, on POSIX and Windows. */

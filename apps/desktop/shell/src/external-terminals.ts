@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { appBundleIcon } from './app-bundle-icon'
+import { installedLinuxTerminals, type LinuxLookup } from './linux-apps'
 
 export type ExternalTerminal = Readonly<{ id: string; label: string; icon?: string }>
 
@@ -48,8 +49,14 @@ export function externalTerminalBundle(id: string, options: Lookup = {}): string
     .find((path) => exists(path))
 }
 
-/** The terminals installed on this machine, in the table's order. */
-export function installedExternalTerminals(options: Lookup = {}): readonly ExternalTerminal[] {
+/**
+ * The terminals installed on this machine, in the table's order. On Linux they are found on PATH
+ * or by their desktop entries (linux-apps.ts).
+ */
+export function installedExternalTerminals(
+  options: Lookup & LinuxLookup = {}
+): readonly ExternalTerminal[] {
+  if ((options.platform ?? process.platform) === 'linux') return installedLinuxTerminals(options)
   return TABLE.flatMap(({ id, label }) => {
     const bundle = externalTerminalBundle(id, options)
     if (bundle === undefined) return []

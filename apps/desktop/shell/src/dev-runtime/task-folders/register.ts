@@ -22,7 +22,7 @@
 // the repositories' grants cover (Worktree location › In your home folder). A member on another
 // machine cannot be named, so a task folder never spans hosts.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, rmdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
@@ -45,10 +45,13 @@ import {
   type TaskFolderReview,
   type TaskFolderState,
 } from '../../../../../../packages/types/src/task-folder-layout'
+import { isPathInside } from '../../path-contains'
 import type { ChannelAuthority } from '../channel/authority'
 import { newRecordId, nowIso, sameScope, type DevScope } from '../authority'
 import { createDurableJsonStore } from '../host-store'
 import type { CleanupPlan, CleanupStepKind } from '../worktrees/cleanup-plan'
+import { parseWorktreeList } from '../worktrees/discovery'
+import { isPreparedPath } from '../worktrees/prepared-pool'
 import { runGit } from '../worktrees/git-run'
 import { homeWorktreesRoot } from '../worktrees/location'
 import type { WorktreeRecord, WorktreeService } from '../worktrees/service'
@@ -119,6 +122,78 @@ function pruneEmptyFolders(root: string): void {
     }
   }
   visit(root)
+}
+
+/** A path and, while it exists, its real path: git lists a worktree as it was added. */
+function spellings(folder: string): string[] {
+  try {
+    const real = realpathSync(folder)
+    return real === folder ? [folder] : [folder, real]
+  } catch {
+    return [folder]
+  }
+}
+
+/**
+ * Removes every git worktree registered under a task folder's root that is not a live member:
+ * a prepared checkout a member's create left in `.adea-prepared` (locked), or a member whose
+ * folder went but whose registration stayed. Each is unlocked, removed, and the repository
+ * pruned, so no locked registration outlives its folder (adea#401). Returns what stayed.
+ */
+async function removeLeftoverWorktrees(
+  root: string,
+  repoRoots: readonly string[],
+  keep: readonly string[]
+): Promise<string[]> {
+  const roots = spellings(root)
+  const kept = new Set(keep.flatMap(spellings))
+  const problems: string[] = []
+  for (const cwd of new Set(repoRoots)) {
+    const listed = await runGit(['worktree', 'list', '--porcelain'], {
+      cwd,
+      timeoutMs: REF_READ_TIMEOUT_MS,
+    })
+    if (listed.exitCode !== 0) {
+      problems.push(`${path.basename(cwd)}: its worktrees could not be listed`)
+      continue
+    }
+    const leftovers = parseWorktreeList(listed.stdout).filter(
+      (entry) =>
+        roots.some((candidate) => isPathInside(candidate, entry.path)) &&
+        !spellings(entry.path).some((spelling) => kept.has(spelling))
+    )
+    const label = (entry: string) =>
+      `${path.relative(root, entry) || entry} in ${path.basename(cwd)}`
+    const reported = new Set<string>()
+    const options = { cwd, timeoutMs: REF_READ_TIMEOUT_MS }
+    for (const entry of leftovers) {
+      // Only ADEA's own prepared checkouts, or registrations whose folder is gone, are removed
+      // here; any other worktree in the folder may hold someone's work, so it is only reported.
+      if (!isPreparedPath(entry.path) && existsSync(entry.path)) {
+        reported.add(entry.path)
+        problems.push(`${label(entry.path)} is another worktree; it was left as it is`)
+        continue
+      }
+      if (entry.locked) await runGit(['worktree', 'unlock', entry.path], options)
+      const removed = await runGit(
+        ['worktree', 'remove', '--force', '--force', entry.path],
+        options
+      )
+      if (removed.exitCode !== 0 && existsSync(entry.path)) {
+        reported.add(entry.path)
+        problems.push(`${label(entry.path)} could not be removed`)
+      }
+    }
+    if (leftovers.length === 0) continue
+    await runGit(['worktree', 'prune'], options)
+    // A registration that is still listed after the prune is one git kept.
+    const after = await runGit(['worktree', 'list', '--porcelain'], options)
+    if (after.exitCode !== 0) continue
+    for (const entry of parseWorktreeList(after.stdout))
+      if (!reported.has(entry.path) && leftovers.some((leftover) => leftover.path === entry.path))
+        problems.push(`${label(entry.path)} is still registered`)
+  }
+  return problems
 }
 
 function memberLifecycle(record: WorktreeRecord | undefined): TaskFolderMemberLifecycle {
@@ -194,6 +269,22 @@ export function registerTaskFolderRuntime(input: {
       return undefined
     }
   }
+  /** The task folder's own leftovers in its members' repositories (see removeLeftoverWorktrees). */
+  function sweepLeftovers(stored: Pick<StoredTaskFolder, 'root' | 'members'>): Promise<string[]> {
+    const repos = input.worktrees.listRepos(input.scope)
+    const repoRoots = stored.members.flatMap((member) => {
+      const repo = repos.find((entry) => entry.id === member.repoId)
+      return repo ? [repo.canonicalRoot] : []
+    })
+    const keep = stored.members.flatMap((member) => {
+      const record = worktreeOf(member)
+      return record && !['removed', 'missing'].includes(memberLifecycle(record))
+        ? [record.canonicalRoot]
+        : []
+    })
+    return removeLeftoverWorktrees(stored.root, repoRoots, keep)
+  }
+
   function view(stored: StoredTaskFolder): TaskFolder {
     const { scope: _scope, ...rest } = stored
     const members: TaskFolderMember[] = stored.members.map((member) => {
@@ -279,10 +370,7 @@ export function registerTaskFolderRuntime(input: {
       )
       const baseSha = resolved.stdout.trim()
       if (resolved.exitCode !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(baseSha))
-        throw devError(
-          'base_not_found',
-          `${member.baseRef} is not a commit in ${member.relativePath}`
-        )
+        throw devError('base_not_found', await baseNotFound(repo, member))
       const branch = await runGit(
         ['rev-parse', '--verify', '--quiet', `refs/heads/${member.branchName}`],
         { cwd: repo.canonicalRoot, timeoutMs: REF_READ_TIMEOUT_MS }
@@ -301,6 +389,22 @@ export function registerTaskFolderRuntime(input: {
       members: planned,
     }
     return { ...result, digest: sha256(result) }
+  }
+
+  /** Why a base cannot be used, with the branch the repository is on as the way forward. */
+  async function baseNotFound(
+    repo: { canonicalRoot: string; defaultRef?: string },
+    member: { baseRef: string; relativePath: string }
+  ): Promise<string> {
+    const current = await runGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], {
+      cwd: repo.canonicalRoot,
+      timeoutMs: REF_READ_TIMEOUT_MS,
+    })
+    const named =
+      repo.defaultRef?.replace(/^refs\/heads\//, '') ||
+      (current.exitCode === 0 ? current.stdout.trim() : '')
+    const hint = named && named !== member.baseRef ? ` Its default branch is ${named}.` : ''
+    return `${member.relativePath} has no branch or commit ${member.baseRef}.${hint}`
   }
 
   /**
@@ -412,6 +516,8 @@ export function registerTaskFolderRuntime(input: {
           destinationName: path.basename(destination),
           worktreeBaseDir: parent,
           updateBase: false,
+          // The folder is the task folder's own: no prepared checkout is left in it to refill.
+          prepareNext: false,
         })
         releaseStartupLease(made.worktree.id)
         const members = stored.members.map((entry, position) =>
@@ -445,6 +551,7 @@ export function registerTaskFolderRuntime(input: {
           members[index] = rest
         }
       }
+      leftovers.push(...(await sweepLeftovers({ root: planned.root, members })))
       pruneEmptyFolders(planned.root)
       if (leftovers.length === 0) {
         drop(stored.id)
@@ -648,7 +755,23 @@ export function registerTaskFolderRuntime(input: {
         put(next)
         throw devError('cleanup_partial', `Some members were not removed. ${problems.join('; ')}`)
       }
+      // Every member is gone; anything else git still has registered in the folder goes too.
+      const leftovers = await sweepLeftovers(stored)
       pruneEmptyFolders(stored.root)
+      if (leftovers.length > 0) {
+        const next: StoredTaskFolder = {
+          ...stored,
+          state: 'failed',
+          failure: `Removal left: ${leftovers.join('; ')}.`.slice(0, 2048),
+          version: stored.version + 1,
+          updatedAt: nowIso(clock),
+        }
+        put(next)
+        throw devError(
+          'cleanup_partial',
+          `The worktrees were removed, but some of the folder stayed: ${leftovers.join('; ')}.`
+        )
+      }
       drop(stored.id)
       return view({
         ...stored,
