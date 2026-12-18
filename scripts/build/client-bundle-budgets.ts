@@ -752,8 +752,15 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // safe mode with `bun run test:bundle:dev-view`, before and after on the same machine: total
 // +4,665 raw / +1,602 gzip, no new files; startup +5,720 / +2,310 and every view inside its cap.
 // The total grows by exactly its measured delta, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 18 2026 05:30Z on main 4e57c5f4 with `bun scripts/client.ts` in apps/desktop (the
+// release lane's own check; main CI does not build the desktop client, so it drifted unseen).
+// v0.164.1 (432c1a27) measured 8,821,989 raw / 2,998,239 gzip / 709 files on the same machine,
+// inside its caps; the App Library slots, sharing, safe mode and kanban card slot merged since
+// brought main to 8,854,442 / 3,008,607 / 712, which failed every hosted release build. The total
+// is set to that measurement, gzip rounded up to 256 bytes. Startup and every view stay inside.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_842_905, gzipBytes: 3_004_928, fileCount: 710 },
+  total: { rawBytes: 8_854_442, gzipBytes: 3_008_768, fileCount: 712 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
