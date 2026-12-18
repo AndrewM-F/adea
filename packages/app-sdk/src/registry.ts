@@ -6,6 +6,7 @@
  */
 import { createSignal } from 'solid-js'
 
+import type { ComponentNode, ComponentSlot } from './component-tree'
 import type { AppDefinition, AppOrigin, AppSettingsPage, AppWidget } from './define'
 
 export type RegisteredApp = AppDefinition & Readonly<{ origin: AppOrigin }>
@@ -139,6 +140,21 @@ export function settingsPageContributions(
         ]
       : []),
   ]) as readonly SettingsPageContribution[]
+}
+
+/**
+ * The app that redraws `slot` and its tree, or undefined for ADEA's own drawing. When more than one
+ * app fills a slot, the one registered last (the most recently installed or updated) draws it.
+ */
+export function slotContribution(
+  slot: ComponentSlot,
+  from: readonly RegisteredApp[] = registeredApps()
+): Readonly<{ app: RegisteredApp; tree: ComponentNode }> | undefined {
+  for (const app of from.toReversed()) {
+    const tree = app.slots?.[slot]
+    if (tree) return Object.freeze({ app, tree })
+  }
+  return undefined
 }
 
 /** Tests only: start from an empty registry. */

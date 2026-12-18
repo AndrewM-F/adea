@@ -44,7 +44,7 @@ export const validTransitions: Record<TaskState, readonly TaskState[]> = {
   queued: ['in_progress', 'completed', 'cancelled', 'archived'],
 }
 
-type BadgeTone = 'destructive' | 'warning' | 'info' | 'secondary' | 'outline'
+export type BadgeTone = 'destructive' | 'warning' | 'info' | 'secondary' | 'outline'
 type Option<Value> = Readonly<{ value: Value; label: string; Icon: LucideIcon; badge: BadgeTone }>
 
 /**

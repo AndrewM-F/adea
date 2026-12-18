@@ -7,6 +7,7 @@
 import type { JSX } from '@solidjs/web'
 import type { Component } from 'solid-js'
 
+import { checkAppSlots, type AppSlots } from './component-tree'
 import type { AppSettingField } from './settings'
 import type { AppServices } from './host'
 
@@ -147,6 +148,11 @@ export type AppDefinition = Readonly<{
   /** Commands for the palette and the shortcut registry. */
   commands?: readonly AppCommand[]
   /**
+   * Parts of ADEA's own views the app redraws, each as a component tree (component-tree.ts):
+   * `kanban.card` replaces every task card on the Kanban board.
+   */
+  slots?: AppSlots
+  /**
    * Runs when the user turns the app off (rail or App Library), with the shell's services: the
    * place to clear what the app saved while it was on.
    */
@@ -173,14 +179,24 @@ export function defineApp(definition: AppDefinition): AppDefinition {
   if (!definition.name.trim() || definition.name.length > 40) fail('name must be 1-40 characters')
   if (!definition.description.trim() || definition.description.length > 200)
     fail('description must be 1-200 characters')
-  const contributes = Boolean(definition.widgets?.length || definition.settingsPages?.length)
+  let slots: AppSlots | undefined
+  try {
+    slots = definition.slots === undefined ? undefined : checkAppSlots(definition.slots)
+  } catch (error) {
+    fail(error instanceof Error ? error.message : 'invalid slots')
+  }
+  const contributes = Boolean(
+    definition.widgets?.length ||
+    definition.settingsPages?.length ||
+    Object.keys(slots ?? {}).length
+  )
   if (definition.modeOf) {
     if (definition.main || definition.sidebar || definition.utilities)
       fail('a mode of another app draws no region of its own')
     if (definition.modeOf.app === definition.id) fail('an app cannot be a mode of itself')
     if (!definition.modeOf.mode.trim()) fail('modeOf needs a mode')
   } else if (!definition.main && !contributes)
-    fail('needs main (or modeOf, or widgets or settings pages)')
+    fail('needs main (or modeOf, or widgets, settings pages or slots)')
   if (definition.keepMounted && !definition.main) fail('keepMounted needs main')
   if (definition.panels?.length && !definition.keepMounted) fail('panels need keepMounted')
   if (definition.system && !BUILT_IN_ID.test(definition.id)) fail('only a built-in app is system')
@@ -215,6 +231,7 @@ export function defineApp(definition: AppDefinition): AppDefinition {
     ...(definition.panels ? { panels: Object.freeze([...definition.panels]) } : {}),
     ...(definition.widgets ? { widgets: frozen(definition.widgets) } : {}),
     ...(definition.settingsPages ? { settingsPages: frozen(definition.settingsPages) } : {}),
+    ...(slots ? { slots } : {}),
   })
 }
 
@@ -233,3 +250,12 @@ export function view<Module extends Record<string, unknown>>(
 }
 
 export type AppElement = JSX.Element
+
+export type {
+  AppSlots,
+  ComponentNode,
+  ComponentSlot,
+  ComponentValue,
+  KanbanCardAction,
+  KanbanCardField,
+} from './component-tree'

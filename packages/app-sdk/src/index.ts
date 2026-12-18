@@ -39,6 +39,19 @@ export {
   type AppWidget,
 } from './define'
 export {
+  COMPONENT_TREE_LIMITS,
+  ComponentTreeError,
+  SLOT_ACTIONS,
+  SLOT_FIELDS,
+  checkComponentTree,
+  type AppSlots,
+  type ComponentNode,
+  type ComponentSlot,
+  type ComponentValue,
+  type KanbanCardAction,
+  type KanbanCardField,
+} from './component-tree'
+export {
   APP_SETTINGS_STORAGE_KEY,
   APP_STORAGE_KEY_PREFIX,
   coerceSetting,
@@ -59,6 +72,7 @@ export {
   registeredApps,
   registeredAppsSnapshot,
   settingsPageContributions,
+  slotContribution,
   unregisterApp,
   widgetContributions,
   type AppContribution,

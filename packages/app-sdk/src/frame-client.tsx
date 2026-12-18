@@ -266,6 +266,7 @@ export function describeApp(definition: AppDefinition): AppDescriptor {
       ...(command.shortcut ? { shortcut: command.shortcut } : {}),
     })),
     ...(definition.keywords ? { keywords: definition.keywords } : {}),
+    ...(definition.slots ? { slots: definition.slots } : {}),
   }
 }
 

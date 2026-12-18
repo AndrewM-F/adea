@@ -1,4 +1,5 @@
 import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
+import { slotContribution } from '@adea-ai/app-sdk/registry'
 import { Play, Plus, Search } from '@lucide/solid'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
@@ -18,6 +19,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
+import { badgeIcon, KanbanCardTree } from './kanban-card-tree'
 import { keyedRows, type KeyedRow } from './keyed-rows'
 import { createLazyModule } from './lazy-module'
 import { createLazyModuleRequest } from './lazy-module-request'
@@ -30,6 +32,7 @@ import type { TaskRunNote } from './task-agent-runner'
 import type { TaskPanel } from './task-detail'
 import {
   kindOption,
+  laneFor,
   priorityOption,
   taskLanes,
   validTransitions,
@@ -208,6 +211,8 @@ export function TaskBoard(props: Props) {
     (task) => task.id,
     (previous, next) => previous === next
   )
+  // The app (most recently installed) that redraws the cards, if any.
+  const cardTree = createMemo(() => slotContribution('kanban.card'))
   const boardColumns = createMemo<BoardColumn[]>(() => {
     const totals = lanes().laneTotals
     return taskLanes.map((lane) => ({ ...lane, count: totals.get(lane.id) ?? 0 }))
@@ -342,9 +347,53 @@ export function TaskBoard(props: Props) {
             task().projectId ? projectById().get(task().projectId!) : undefined
           const agentName = () =>
             task().agentId ? (agentById().get(task().agentId!)?.name ?? 'Unavailable agent') : null
+          // An app's `kanban.card` tree, when one is installed, draws the card instead (its data
+          // and the board's own actions only: kanban-card-tree.tsx).
+          const customCard = (custom: () => NonNullable<ReturnType<typeof cardTree>>) => (
+            <BoardCardBody class="grid-cols-1">
+              <Show when={lanes().laneEnds.has(entry.key)}>
+                <LaneEnd onVisible={() => showMore(task().lifecycleState)} />
+              </Show>
+              <KanbanCardTree
+                app={custom().app.id}
+                tree={custom().tree}
+                card={{
+                  field: (name) => {
+                    switch (name) {
+                      case 'title':
+                        return task().title
+                      case 'objective':
+                        return task().objective || (task().objectiveContentRefId ? '…' : '')
+                      case 'priority':
+                        return priority().label
+                      case 'kind':
+                        return kind().label
+                      case 'project':
+                        return project()?.name ?? ''
+                      case 'assignee':
+                        return agentName() ?? ''
+                      case 'state':
+                        return laneFor(task().lifecycleState)?.label ?? ''
+                    }
+                  },
+                  objective: () => (
+                    <TaskObjective privateContent={props.privateContent} task={task()} />
+                  ),
+                  badge: (name) => {
+                    const option = name === 'priority' ? priority() : kind()
+                    return { variant: option.badge, icon: badgeIcon(option.Icon) }
+                  },
+                  canStart: () => task().lifecycleState === 'created',
+                  busy: () => props.busy,
+                  open: () => openTask(task().id),
+                  start: () => void queueFromCard(task()),
+                }}
+              />
+            </BoardCardBody>
+          )
           // One `minmax(0, 1fr)` track (`grid-cols-1`): an `auto` track grew to the card's widest
           // line and pushed the priority badge and Start past the card's edge.
-          return (
+          const ownCard = () => (
             <BoardCardBody class="grid-cols-1">
               <Show when={lanes().laneEnds.has(entry.key)}>
                 <LaneEnd onVisible={() => showMore(task().lifecycleState)} />
@@ -421,6 +470,11 @@ export function TaskBoard(props: Props) {
                 </Show>
               </footer>
             </BoardCardBody>
+          )
+          return (
+            <Show when={cardTree()} fallback={ownCard()}>
+              {customCard}
+            </Show>
           )
         }}
       </Board>

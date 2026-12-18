@@ -561,5 +561,6 @@ export function frameAppDefinition(
         }
       : {}),
     ...(descriptor.keywords ? { keywords: descriptor.keywords } : {}),
+    ...(descriptor.slots ? { slots: descriptor.slots } : {}),
   })
 }
