@@ -242,7 +242,10 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
     refresh: () => invoke<AppPackagesState>('app_packages_refresh').then(applyLibraryRevocations),
     install: (source: string, id: string, grants: readonly string[]) =>
       invoke<AppPackagesState>('app_packages_install', { source, id, grants }),
-    update: (id: string) => invoke<AppPackagesState>('app_packages_update', { id }),
+    update: (id: string, grants?: readonly string[]) =>
+      invoke<AppPackagesState>('app_packages_update', { id, ...(grants ? { grants } : {}) }),
+    setFullAccess: (id: string, on: boolean) =>
+      invoke<AppPackagesState>('app_packages_set_full_access', { id, on }),
     addLink: (url: string) => invoke<AppPackageLinkResult>('app_packages_add_link', { url }),
     // The desktop's own folder picker; the shell reads the folder, the window only names it.
     async stageFolder() {

@@ -23,8 +23,8 @@ export type AppPackage = Readonly<{
   /** A catalog source's id, or `link` / `local` for a package from a link or a local folder. */
   source: string
   /**
-   * True only for an app from a source whose signature checked. Anything else is unverified: it
-   * installs after the owner reads a full-access warning.
+   * True only for an app from a source whose signature checked. Anything else is unverified: the
+   * first install from its publisher asks the owner to trust the publisher.
    */
   verified: boolean
   /** Where a link or folder install came from. */
@@ -37,6 +37,20 @@ export type AppPackage = Readonly<{
   /** The newest version this ADEA can install, with its download and unpacked sizes. */
   available?: Readonly<{ version: string; bytes: number; unpackedBytes: number }>
   installed?: Readonly<{ version: string; grants: readonly AppPackagePermission[] }>
+  /** What the installed version asked for. Absent from older shells. */
+  installedPermissions?: readonly AppPackagePermission[]
+  /** For an installed downloaded app: whether the owner gave it Full access. */
+  fullAccess?: boolean
+  /**
+   * `page`: runs in ADEA's window (ADEA's and the owner's own apps, or Full access); `frame`: in a
+   * sandbox. Absent from older shells.
+   */
+  runtime?: 'page' | 'frame'
+  /**
+   * False when the install dialog asks the owner to trust the publisher; installing records it.
+   * Absent: trusted.
+   */
+  publisherTrusted?: boolean
   updateAvailable: boolean
   /** Set while an install or update downloads. */
   progress?: Readonly<{ bytes: number; total: number }>
@@ -51,6 +65,8 @@ export type AppPackagesState = Readonly<{
     needsToken: boolean
   }>[]
   apps: readonly AppPackage[]
+  /** The organization's app policy, when one is installed. Absent from older shells. */
+  policy?: Readonly<{ managed: boolean; fullAccess: boolean; invalid?: true }>
   /** Apps a catalog revoked and this machine removed (their data kept), with the reason. */
   revoked: readonly Readonly<{ id: string; reason: string; removedByAdea?: true }>[]
 }>
@@ -104,7 +120,13 @@ export type AppPackagesLibraryService = Readonly<{
     id: string,
     grants: readonly AppPackagePermission[]
   ): Promise<AppPackagesState>
-  update(id: string): Promise<AppPackagesState>
+  /** `grants`: what the new version asks for that the owner allowed in the update dialog. */
+  update(id: string, grants?: readonly AppPackagePermission[]): Promise<AppPackagesState>
+  /**
+   * Switches a downloaded app's Full access (it then runs in ADEA's window, its background
+   * process without the sandbox) from the next start. Absent where the shell has no switch.
+   */
+  setFullAccess?(id: string, on: boolean): Promise<AppPackagesState>
   /** A catalog or package link the owner pasted. */
   addLink(url: string): Promise<AppPackageLinkResult>
   /**
@@ -200,11 +222,15 @@ const SOCKET_COPY: Readonly<Record<string, string>> = {
 }
 
 /**
- * What full access means for an app Adea hasn't checked: its view runs inside Adea's own window
- * and its sidecar runs as the user, so the permissions it lists limit only what Adea hands it.
+ * How downloaded apps run: in a sandbox that holds them to the permissions they were given,
+ * unless the owner gives one Full access.
  */
+export const APP_PACKAGE_SANDBOX_COPY =
+  'Each one runs in a sandbox and can only do what you allow when you install it.'
+
+/** What Full access means: the app runs like ADEA's own, with everything the owner can reach. */
 export const APP_PACKAGE_FULL_ACCESS_COPY =
-  'Each one runs inside Adea with your access: it can read your files, run commands and use the network.'
+  'With Full access it runs inside ADEA with your access: it can read your files, run commands, use your sign-ins and change how ADEA works. Its permissions no longer limit it.'
 
 /**
  * The badge an installed app's App Library tile carries, from the source it came from: none for
@@ -218,6 +244,18 @@ export function appPackageBadge(
   if (kind === 'community') return 'Community'
   if (kind === 'third-party') return 'Third-party'
   return app.verified ? undefined : 'Unverified'
+}
+
+/**
+ * What an available update asks for that the installed version didn't, which the owner allows
+ * before it applies. Empty when the shell doesn't say what the installed version asked for.
+ */
+export function appPackageNewPermissions(
+  app: Pick<AppPackage, 'permissions' | 'installedPermissions' | 'updateAvailable'>
+): readonly AppPackagePermission[] {
+  const before = app.installedPermissions
+  if (!app.updateAvailable || !before) return []
+  return app.permissions.filter((permission) => !before.includes(permission))
 }
 
 /** Plain copy for one permission. */
@@ -282,6 +320,8 @@ export function appPackageFailureCopy(code: string): string {
       return "This isn't a valid Adea app package. Nothing was installed."
     case 'too_large':
       return 'This app is larger than ADEA allows. Nothing was installed.'
+    case 'blocked_by_policy':
+      return "Your organization doesn't allow this app."
     default:
       return "That didn't work. Nothing changed. Try again."
   }

@@ -5,7 +5,8 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
-import { Download, Info, Link, Package, Trash2 } from '@lucide/solid'
+import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
+import { Download, Info, Link, Package, ShieldCheck, Trash2 } from '@lucide/solid'
 import { type JSX } from '@solidjs/web'
 import {
   createEffect,
@@ -24,7 +25,9 @@ import { keyedRows } from './keyed-rows'
 
 import {
   APP_PACKAGE_FULL_ACCESS_COPY,
+  APP_PACKAGE_SANDBOX_COPY,
   appPackageBadge,
+  appPackageNewPermissions,
   appPackageFailureCopy,
   appPermissionCopy,
   formatAppSize,
@@ -185,6 +188,8 @@ type Consent = Readonly<{ app: AppPackage; token?: string }>
 export type AppPackagesControls = Readonly<{
   uninstall(id: string): void
   update(id: string): void
+  /** Opens the app's access dialog (its permissions and the Full access switch). */
+  access?(id: string): void
 }>
 
 /**
@@ -210,16 +215,34 @@ export function InstalledAppTileExtras(props: {
           )}
         </Show>
       </Match>
-      <Match when={props.part === 'actions' && props.app.updateAvailable}>
-        <ActionButton
-          variant="ghost"
-          size="icon-xs"
-          aria-label={`Update ${props.app.name}`}
-          tooltip={`Update ${props.app.name}`}
-          onClick={() => props.controls.update(props.app.id)}
-        >
-          <Download aria-hidden="true" />
-        </ActionButton>
+      <Match when={props.part === 'actions'}>
+        <Show when={props.app.runtime !== undefined && props.controls.access}>
+          {(access) => (
+            <Show when={props.app.runtime === 'frame' || props.app.fullAccess}>
+              <ActionButton
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Access for ${props.app.name}`}
+                tooltip={`Access for ${props.app.name}`}
+                data-app-access=""
+                onClick={() => access()(props.app.id)}
+              >
+                <ShieldCheck aria-hidden="true" />
+              </ActionButton>
+            </Show>
+          )}
+        </Show>
+        <Show when={props.app.updateAvailable}>
+          <ActionButton
+            variant="ghost"
+            size="icon-xs"
+            aria-label={`Update ${props.app.name}`}
+            tooltip={`Update ${props.app.name}`}
+            onClick={() => props.controls.update(props.app.id)}
+          >
+            <Download aria-hidden="true" />
+          </ActionButton>
+        </Show>
       </Match>
       <Match when={props.part === 'uninstall'}>
         <span class="workspace-app-library__tile-uninstall">
@@ -365,6 +388,10 @@ export function AppPackagesSection(props: {
   const [linkOpen, setLinkOpen] = createSignal(false)
   const [link, setLink] = createSignal('')
   const [removing, setRemoving] = createSignal<AppPackage>()
+  /** An update whose new version asks for more than the installed one did. */
+  const [updating, setUpdating] = createSignal<AppPackage>()
+  /** The app whose access dialog is open, by id so it reads the newest state. */
+  const [accessId, setAccessId] = createSignal<string>()
   const [failure, setFailure] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
   createNoticeToast(() => unreadable() && "Couldn't read your app sources.", {
@@ -395,8 +422,9 @@ export function AppPackagesSection(props: {
       },
       update: (id) => {
         const app = findApp(id)
-        if (app?.updateAvailable) void update(app)
+        if (app?.updateAvailable) askUpdate(app)
       },
+      ...(props.service.setFullAccess ? { access: (id: string) => setAccessId(id) } : {}),
     })
   })
 
@@ -481,13 +509,37 @@ export function AppPackagesSection(props: {
       return 'source'
     })
   const pickFolder = () => stage(() => props.service.stageFolder?.() ?? Promise.resolve(undefined))
-  const update = (app: AppPackage) =>
+  const update = (app: AppPackage, grants?: readonly string[]) =>
     run(
       app.id,
-      () => props.service.update(app.id),
+      () => {
+        setUpdating(undefined)
+        return grants ? props.service.update(app.id, grants) : props.service.update(app.id)
+      },
       async () => {
         await loadInto(app.id)
         setNotice(`${app.name} was updated. Restart ADEA to use the new version.`)
+      }
+    )
+  /** An update that asks for more opens a dialog listing what; any other runs at once. */
+  const askUpdate = (app: AppPackage) => {
+    if (appPackageNewPermissions(app).length > 0) setUpdating(app)
+    else void update(app)
+  }
+  const accessApp = () => {
+    const id = accessId()
+    return id === undefined ? undefined : findApp(id)
+  }
+  const setFullAccess = (app: AppPackage, on: boolean) =>
+    run(
+      app.id,
+      () => props.service.setFullAccess!(app.id, on),
+      async () => {
+        setNotice(
+          on
+            ? `${app.name} has Full access from the next start. Restart ADEA to apply it.`
+            : `${app.name} runs in its sandbox again from the next start.`
+        )
       }
     )
   const uninstall = (app: AppPackage, keepData: boolean) =>
@@ -568,7 +620,7 @@ export function AppPackagesSection(props: {
             variant="ghost"
             size="icon-xs"
             aria-label={`About ${input.title} apps`}
-            tooltip={`${about()} ${APP_PACKAGE_FULL_ACCESS_COPY}`}
+            tooltip={`${about()} ${APP_PACKAGE_SANDBOX_COPY}`}
             data-app-packages-about={input.kind}
           >
             <Info aria-hidden="true" />
@@ -645,7 +697,7 @@ export function AppPackagesSection(props: {
                     inDiscovery={true}
                     busy={busy}
                     onInstall={(app) => setConsent({ app })}
-                    onUpdate={(app) => void update(app)}
+                    onUpdate={(app) => askUpdate(app)}
                     onRemove={(app) => setRemoving(app)}
                   />
                 </Show>
@@ -667,7 +719,7 @@ export function AppPackagesSection(props: {
             inDiscovery={false}
             busy={busy}
             onInstall={(app) => setConsent({ app })}
-            onUpdate={(app) => void update(app)}
+            onUpdate={(app) => askUpdate(app)}
             onRemove={(app) => setRemoving(app)}
           />
         </section>
@@ -690,7 +742,7 @@ export function AppPackagesSection(props: {
                   disabled={busy() !== undefined}
                   onClick={() => void install({ app, token })}
                 >
-                  Install
+                  {app.publisherTrusted === false ? 'Trust and install' : 'Install'}
                 </Button>
               </>
             }
@@ -707,16 +759,32 @@ export function AppPackagesSection(props: {
                   {(origin) => <Text variant="caption">From {origin()}</Text>}
                 </Show>
               </div>
-              <Show when={!app.verified}>
-                <div class="flex flex-col gap-1" data-unverified-warning="">
-                  <Text variant="label">Unverified app</Text>
+              <Show when={app.publisherTrusted === false}>
+                <div class="flex flex-col gap-1" data-trust-publisher="">
+                  <Text variant="label">Trust {app.publisher}?</Text>
                   <Text variant="caption">
-                    It runs inside Adea with your access: it can read your files, run commands and
-                    use the network. What it lists below is what it says it needs, not a limit.
-                    Install it only if you trust where it came from.
+                    Nobody reviewed this app. Install it only if you trust who made it. Apps from{' '}
+                    {app.publisher} install without this question from now on.
                   </Text>
                 </div>
               </Show>
+              <Switch>
+                <Match when={app.runtime === 'frame'}>
+                  <Text variant="caption" data-sandboxed="">
+                    It runs in a sandbox and can only do what's listed here.
+                  </Text>
+                </Match>
+                <Match when={app.runtime === undefined && !app.verified}>
+                  <div class="flex flex-col gap-1" data-unverified-warning="">
+                    <Text variant="label">Unverified app</Text>
+                    <Text variant="caption">
+                      It runs inside Adea with your access: it can read your files, run commands and
+                      use the network. What it lists below is what it says it needs, not a limit.
+                      Install it only if you trust where it came from.
+                    </Text>
+                  </div>
+                </Match>
+              </Switch>
               <Show
                 when={app.permissions.length > 0}
                 fallback={<Text variant="caption">It asks for no permissions.</Text>}
@@ -734,6 +802,110 @@ export function AppPackagesSection(props: {
                   </ul>
                 </div>
               </Show>
+            </div>
+          </ModalDialog>
+        )}
+      </Show>
+
+      <Show when={updating()} keyed>
+        {(app) => (
+          <ModalDialog
+            open
+            onClose={() => setUpdating(undefined)}
+            title={`Update ${app.name}?`}
+            size="fit"
+            class="max-w-lg"
+            footer={
+              <>
+                <Button variant="ghost" onClick={() => setUpdating(undefined)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy() !== undefined}
+                  onClick={() => void update(app, [])}
+                >
+                  Update without them
+                </Button>
+                <Button
+                  disabled={busy() !== undefined}
+                  onClick={() => void update(app, appPackageNewPermissions(app))}
+                >
+                  Allow and update
+                </Button>
+              </>
+            }
+          >
+            <div class="flex flex-col gap-3" data-step="update-permissions">
+              <AppPackageSummary app={app} version={app.available?.version} />
+              <div class="flex flex-col gap-1">
+                <Text variant="caption">The new version also asks to:</Text>
+                <ul class="list-disc ps-5" aria-label={`${app.name} new permissions`}>
+                  <For each={appPackageNewPermissions(app)}>
+                    {(permission) => (
+                      <li>
+                        <Text variant="caption">{appPermissionCopy(permission)}</Text>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+                <Text variant="caption">
+                  Without them it updates, but the parts that need them won't work.
+                </Text>
+              </div>
+            </div>
+          </ModalDialog>
+        )}
+      </Show>
+
+      <Show when={accessApp()} keyed>
+        {(app) => (
+          <ModalDialog
+            open
+            onClose={() => setAccessId(undefined)}
+            title={`Access for ${app.name}`}
+            size="fit"
+            class="max-w-lg"
+          >
+            <div class="flex flex-col gap-3" data-step="access">
+              <AppPackageSummary app={app} version={app.installed?.version} />
+              <Show
+                when={(app.installed?.grants.length ?? 0) > 0}
+                fallback={<Text variant="caption">It has no permissions.</Text>}
+              >
+                <div class="flex flex-col gap-1">
+                  <Text variant="caption">It can:</Text>
+                  <ul class="list-disc ps-5" aria-label={`${app.name} granted permissions`}>
+                    <For each={app.installed?.grants ?? []}>
+                      {(permission) => (
+                        <li>
+                          <Text variant="caption">{appPermissionCopy(permission)}</Text>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </div>
+              </Show>
+              <div class="flex items-start justify-between gap-4" data-full-access="">
+                <div class="flex min-w-0 flex-col gap-1">
+                  <Text variant="label">Full access</Text>
+                  <Text variant="caption">
+                    {state()?.policy?.fullAccess === false
+                      ? 'Your organization turned Full access off.'
+                      : APP_PACKAGE_FULL_ACCESS_COPY}
+                  </Text>
+                </div>
+                <Toggle
+                  checked={app.fullAccess === true}
+                  disabled={
+                    busy() !== undefined ||
+                    (state()?.policy?.fullAccess === false && !app.fullAccess)
+                  }
+                  onChange={(checked: boolean) => void setFullAccess(app, checked)}
+                  aria-label={`Full access for ${app.name}`}
+                  children={false}
+                />
+              </div>
             </div>
           </ModalDialog>
         )}
