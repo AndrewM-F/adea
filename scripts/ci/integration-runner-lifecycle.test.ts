@@ -25,6 +25,19 @@ const nodePath = resolveNodePath()
 const runnerPath = fileURLToPath(new URL('./test-integration.ts', import.meta.url))
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url))
 
+// The production lifecycle modules run on Effect through the shared host helper, so a copy of the
+// runner gets that helper beside it and the repository's installed Effect runtime to import.
+function linkHostRuntime(directory: string): void {
+  mkdirSync(join(directory, 'scripts/tooling'), { recursive: true })
+  copyFileSync(
+    join(repositoryRoot, 'scripts/tooling/host-effect.ts'),
+    join(directory, 'scripts/tooling/host-effect.ts')
+  )
+  mkdirSync(join(directory, 'node_modules'), { recursive: true })
+  const effectManifest = Bun.resolveSync('effect/package.json', repositoryRoot)
+  symlinkSync(dirname(effectManifest), join(directory, 'node_modules/effect'))
+}
+
 // Run the production runner in a child VM: all process, Docker, provisioning,
 // target and inventory boundaries are synthetic and cannot reach real resources.
 function exercise(options: {
@@ -647,6 +660,7 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
   for (const module of ['integration-test-child.ts', 'integration-resource-lease.ts']) {
     writeFileSync(moduleAt(`ci/${module}`), readFileSync(new URL(module, import.meta.url)))
   }
+  linkHostRuntime(directory)
   writeFileSync(
     moduleAt('database/disposable-postgres-volume-cleanup.ts'),
     readFileSync(new URL('../database/disposable-postgres-volume-cleanup.ts', import.meta.url))
@@ -885,6 +899,7 @@ async function exerciseRealLifecycle(
   ]) {
     writeFileSync(moduleAt(`${dir}/${file}`), readFileSync(new URL(source, import.meta.url)))
   }
+  linkHostRuntime(directory)
   writeFileSync(
     join(directory, 'compose.yml'),
     readFileSync(new URL('../../compose.yml', import.meta.url))

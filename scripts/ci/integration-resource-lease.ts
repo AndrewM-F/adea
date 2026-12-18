@@ -32,6 +32,21 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { Effect } from 'effect'
+import { HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
+
+/** A file operation's value, or what it threw: the model decides what each failure means. */
+type Attempted<A> = { ok: true; value: A } | { ok: false; error: unknown }
+
+/** Runs one file operation and keeps its failure as a value, as a `try`/`catch` would. */
+const attempt = <A>(operation: () => A): Effect.Effect<Attempted<A>> =>
+  hostSync(operation).pipe(
+    Effect.map((value): Attempted<A> => ({ ok: true, value })),
+    Effect.catch((failure) => Effect.succeed<Attempted<A>>({ ok: false, error: failure.original }))
+  )
+
+/** The `code` a Node file-system error carries, if any. */
+const errorCode = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code
 
 /** A process's environment, as the lane reads it. */
 type Environment = Readonly<Record<string, string | undefined>>
@@ -333,16 +348,17 @@ export function runTokenFor(
  * we must not touch. A process we can see is probed with the null signal,
  * which asks whether it exists without disturbing it.
  */
-export function processIsAlive(pid: number, ownerHostname?: string | null): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  if (ownerHostname && ownerHostname !== hostname()) return true
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
+export const processIsAliveEffect = (pid: number, ownerHostname?: string | null) =>
+  Effect.gen(function* () {
+    if (!Number.isInteger(pid) || pid <= 0) return false
+    if (ownerHostname && ownerHostname !== hostname()) return true
+    const probe = yield* attempt(() => process.kill(pid, 0))
     // The process exists but this user may not signal it.
-    return (error as NodeJS.ErrnoException | undefined)?.code === 'EPERM'
-  }
+    return probe.ok || errorCode(probe.error) === 'EPERM'
+  })
+
+export function processIsAlive(pid: number, ownerHostname?: string | null): boolean {
+  return runHostSync(processIsAliveEffect(pid, ownerHostname))
 }
 
 /**
@@ -471,12 +487,17 @@ function leaseLockPath(directory: string, runId: string): string {
  * Waits without yielding the event loop.
  *
  * The lock is held for a moment and the wait is a few milliseconds, so a
- * writer that meets the pruner waits rather than failing.
+ * writer that meets the pruner waits rather than failing. The model's callers
+ * are synchronous (an exit handler settles the lease), so the wait blocks.
  */
-function sleepSync(milliseconds: number): void {
-  if (!Number.isFinite(milliseconds) || milliseconds <= 0) return
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
-}
+const sleepSync = (milliseconds: number) =>
+  hostSync(() => {
+    if (!Number.isFinite(milliseconds) || milliseconds <= 0) return
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
+  })
+
+/** A lock attempt: the token that proves the holder, or why it was not taken. */
+type LeaseLock = { acquired: true; token: string } | { acquired: false; reason: string }
 
 /**
  * Takes the lock that serialises the writers and the pruner of one record.
@@ -486,47 +507,38 @@ function sleepSync(milliseconds: number): void {
  * being written. A lock that cannot be taken is not taken: the caller either
  * waits for it or preserves the record.
  */
-function acquireLeaseLock(
+const acquireLeaseLock = (
   directory: string,
   runId: string,
   { attempts = 1, sleepMs = 0 }: { attempts?: number; sleepMs?: number } = {}
-): { acquired: true; token: string } | { acquired: false; reason: string } {
-  try {
-    mkdirSync(leaseLocksDirectory(directory), { recursive: true })
-  } catch {
-    return { acquired: false, reason: CLEANUP_REFUSAL.uncertain }
-  }
-  const path = leaseLockPath(directory, runId)
-  const token = uniqueToken()
-  for (let attempt = 0; attempt < Math.max(1, attempts); attempt++) {
-    const temporary = `${path}.${token}.tmp`
-    try {
-      writeFileSync(
-        temporary,
-        `${JSON.stringify({ version: LEASE_VERSION, runId, token, pid: process.pid, at: Date.now() })}\n`,
-        { flag: 'wx' }
-      )
-      linkSync(temporary, path)
-      try {
-        rmSync(temporary, { force: true })
-      } catch {
-        // The lock is durable through the link.
-      }
-      return { acquired: true, token }
-    } catch (error) {
-      try {
-        rmSync(temporary, { force: true })
-      } catch {
-        // The temporary record is not the lock.
-      }
-      if ((error as NodeJS.ErrnoException | undefined)?.code !== 'EEXIST') {
+): Effect.Effect<LeaseLock, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const locks = yield* attempt(() =>
+      mkdirSync(leaseLocksDirectory(directory), { recursive: true })
+    )
+    if (!locks.ok) return { acquired: false, reason: CLEANUP_REFUSAL.uncertain }
+    const path = yield* hostSync(() => leaseLockPath(directory, runId))
+    const token = uniqueToken()
+    for (let tried = 0; tried < Math.max(1, attempts); tried++) {
+      const temporary = `${path}.${token}.tmp`
+      const taken = yield* attempt(() => {
+        writeFileSync(
+          temporary,
+          `${JSON.stringify({ version: LEASE_VERSION, runId, token, pid: process.pid, at: Date.now() })}\n`,
+          { flag: 'wx' }
+        )
+        linkSync(temporary, path)
+      })
+      // The lock is durable through the link; the temporary record is never the lock.
+      yield* attempt(() => rmSync(temporary, { force: true }))
+      if (taken.ok) return { acquired: true, token }
+      if (errorCode(taken.error) !== 'EEXIST') {
         return { acquired: false, reason: CLEANUP_REFUSAL.uncertain }
       }
-      if (attempt + 1 < attempts) sleepSync(sleepMs)
+      if (tried + 1 < attempts) yield* sleepSync(sleepMs)
     }
-  }
-  return { acquired: false, reason: CLEANUP_REFUSAL.active }
-}
+    return { acquired: false, reason: CLEANUP_REFUSAL.active }
+  })
 
 /**
  * Releases the lock on one lease record.
@@ -534,16 +546,26 @@ function acquireLeaseLock(
  * The lock's token is what says the lock is this call's, so a lock that
  * belongs to another holder is left alone.
  */
-function releaseLeaseLock(directory: string, runId: string, token: string): { released: boolean } {
-  try {
+const releaseLeaseLock = (directory: string, runId: string, token: string) =>
+  attempt(() => {
     const held = JSON.parse(readFileSync(leaseLockPath(directory, runId), 'utf8'))
     if (held.token !== token) return { released: false }
     rmSync(leaseLockPath(directory, runId), { force: true })
     return { released: true }
-  } catch {
-    return { released: false }
-  }
-}
+  }).pipe(Effect.map((released) => (released.ok ? released.value : { released: false })))
+
+/**
+ * One record's lock for the life of the surrounding scope: taken when it can
+ * be, and released with its own token however the work under it ends.
+ */
+const leaseLock = (
+  directory: string,
+  runId: string,
+  options?: { attempts?: number; sleepMs?: number }
+) =>
+  Effect.acquireRelease(acquireLeaseLock(directory, runId, options), (lock) =>
+    lock.acquired ? Effect.asVoid(releaseLeaseLock(directory, runId, lock.token)) : Effect.void
+  )
 
 /**
  * Writes a lease without holding its lock.
@@ -552,14 +574,15 @@ function releaseLeaseLock(directory: string, runId: string, token: string): { re
  * over it, so a reader never sees half a lease and an interrupted write never
  * destroys the previous record.
  */
-function writeLeaseUnlocked(directory: string, lease: LeaseRecord): LeaseRecord {
-  mkdirSync(directory, { recursive: true })
-  const target = leasePath(directory, lease.runId)
-  const temporary = `${target}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(lease, null, 2)}\n`)
-  renameSync(temporary, target)
-  return lease
-}
+const writeLeaseUnlocked = (directory: string, lease: LeaseRecord) =>
+  hostSync(() => {
+    mkdirSync(directory, { recursive: true })
+    const target = leasePath(directory, lease.runId)
+    const temporary = `${target}.${process.pid}.tmp`
+    writeFileSync(temporary, `${JSON.stringify(lease, null, 2)}\n`)
+    renameSync(temporary, target)
+    return lease
+  })
 
 /**
  * Writes a lease under the record's lock.
@@ -568,16 +591,22 @@ function writeLeaseUnlocked(directory: string, lease: LeaseRecord): LeaseRecord 
  * is never written while it is pruned. A lock that cannot be taken within the
  * wait is a failure, and the caller reports it rather than writing anyway.
  */
+export const writeLeaseEffect = (directory: string, lease: LeaseRecord) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const lock = yield* leaseLock(directory, lease.runId, { attempts: 60, sleepMs: 5 })
+      if (!lock.acquired) {
+        return yield* Effect.fail(
+          new Error(`the lease for ${lease.runId} could not be written: ${lock.reason}`)
+        )
+      }
+      return yield* writeLeaseUnlocked(directory, lease)
+    })
+  )
+
+/** Writes a lease under the record's lock; see `writeLeaseEffect`. */
 export function writeLease(directory: string, lease: LeaseRecord): LeaseRecord {
-  const lock = acquireLeaseLock(directory, lease.runId, { attempts: 60, sleepMs: 5 })
-  if (!lock.acquired) {
-    throw new Error(`the lease for ${lease.runId} could not be written: ${lock.reason}`)
-  }
-  try {
-    return writeLeaseUnlocked(directory, lease)
-  } finally {
-    releaseLeaseLock(directory, lease.runId, lock.token)
-  }
+  return runHostSync(writeLeaseEffect(directory, lease))
 }
 
 /**
@@ -608,26 +637,33 @@ export function isLeaseRecord(value: unknown): value is LeaseRecord {
  * whose ownership is unknown, and the read fails loudly instead of looking like
  * an absence. The bytes on disk are never rewritten.
  */
+export const readLeaseEffect = (directory: string, runId: string) =>
+  Effect.gen(function* () {
+    const path = yield* hostSync(() => leasePath(directory, runId))
+    const read = yield* attempt(() => readFileSync(path, 'utf8'))
+    if (!read.ok) {
+      if (errorCode(read.error) === 'ENOENT') return null
+      return yield* Effect.fail(read.error)
+    }
+    const parsed = yield* attempt((): unknown => JSON.parse(read.value))
+    if (!parsed.ok) {
+      return yield* Effect.fail(
+        new Error(`the lease for ${runId} cannot be read: ${(parsed.error as Error).message}`, {
+          cause: parsed.error,
+        })
+      )
+    }
+    if (!isLeaseRecord(parsed.value)) {
+      return yield* Effect.fail(
+        new Error(`the lease for ${runId} is not a lease record this model understands`)
+      )
+    }
+    return parsed.value
+  })
+
+/** Reads one run's lease; see `readLeaseEffect`. */
 export function readLease(directory: string, runId: string): LeaseRecord | null {
-  let content
-  try {
-    content = readFileSync(leasePath(directory, runId), 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return null
-    throw error
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(content)
-  } catch (error) {
-    throw new Error(`the lease for ${runId} cannot be read: ${(error as Error).message}`, {
-      cause: error,
-    })
-  }
-  if (!isLeaseRecord(parsed)) {
-    throw new Error(`the lease for ${runId} is not a lease record this model understands`)
-  }
-  return parsed
+  return runHostSync(readLeaseEffect(directory, runId))
 }
 
 /**
@@ -636,42 +672,48 @@ export function readLease(directory: string, runId: string): LeaseRecord | null 
  * The records that cannot be read are reported separately: they are not
  * leases, and they are not an absence either.
  */
+export const scanLeasesEffect = (directory: string) =>
+  Effect.gen(function* () {
+    const leases: LeaseRecord[] = []
+    const unreadable: string[] = []
+    const listed = yield* attempt(() => readdirSync(directory))
+    if (!listed.ok) {
+      if (errorCode(listed.error) === 'ENOENT') return { leases, unreadable }
+      return yield* Effect.fail(listed.error)
+    }
+    for (const name of listed.value) {
+      if (!name.endsWith('.json')) continue
+      const parsed = yield* attempt(
+        (): unknown => JSON.parse(readFileSync(join(directory, name), 'utf8')) as unknown
+      )
+      if (!parsed.ok) {
+        unreadable.push(name)
+        continue
+      }
+      if (!isLeaseRecord(parsed.value)) {
+        // The record parses into something this model does not understand. It is
+        // not a lease, and it is not an absence either: it is evidence whose
+        // ownership is unknown. The bytes on disk are left exactly as they are.
+        unreadable.push(name)
+        continue
+      }
+      leases.push(parsed.value)
+    }
+    return { leases, unreadable }
+  })
+
+/** Reads every lease in the directory; see `scanLeasesEffect`. */
 export function scanLeases(directory: string): { leases: LeaseRecord[]; unreadable: string[] } {
-  const leases: LeaseRecord[] = []
-  const unreadable: string[] = []
-  let names: string[]
-  try {
-    names = readdirSync(directory)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
-      return { leases, unreadable }
-    }
-    throw error
-  }
-  for (const name of names) {
-    if (!name.endsWith('.json')) continue
-    let parsed: unknown = null
-    try {
-      parsed = JSON.parse(readFileSync(join(directory, name), 'utf8'))
-    } catch {
-      unreadable.push(name)
-      continue
-    }
-    if (!isLeaseRecord(parsed)) {
-      // The record parses into something this model does not understand. It is
-      // not a lease, and it is not an absence either: it is evidence whose
-      // ownership is unknown. The bytes on disk are left exactly as they are.
-      unreadable.push(name)
-      continue
-    }
-    leases.push(parsed)
-  }
-  return { leases, unreadable }
+  return runHostSync(scanLeasesEffect(directory))
 }
 
 /** Reads every lease in the directory. An unreadable record is not a lease. */
+export const listLeasesEffect = (directory: string) =>
+  Effect.map(scanLeasesEffect(directory), (scan) => scan.leases)
+
+/** Reads every lease in the directory. An unreadable record is not a lease. */
 export function listLeases(directory: string): LeaseRecord[] {
-  return scanLeases(directory).leases
+  return runHostSync(listLeasesEffect(directory))
 }
 
 /** Builds the lease one run starts with. */
@@ -798,6 +840,9 @@ export function isValidToken(token: unknown): boolean {
   return typeof token === 'string' && TOKEN_PATTERN.test(token)
 }
 
+/** A claim-lock attempt: the record that proves the holder, or why it was not taken. */
+type ClaimLock = { acquired: true; record: ClaimRecord } | { acquired: false; reason: string }
+
 /**
  * Takes the lock that serialises the claim and the release of one resource.
  *
@@ -808,7 +853,7 @@ export function isValidToken(token: unknown): boolean {
  * temporary record is named for this call and created exclusively, so two
  * processes that share a run id never write over each other's record.
  */
-function acquireLock({
+const acquireLock = ({
   directory,
   resourceKey,
   runId,
@@ -824,65 +869,55 @@ function acquireLock({
   owner: LeaseOwner
   now: () => number
   isProcessAlive: ProcessAlive
-}): { acquired: true; record: ClaimRecord } | { acquired: false; reason: string } {
-  try {
-    mkdirSync(claimsDirectory(directory), { recursive: true })
-  } catch {
-    // The claims directory could not be created, so no lock can be taken. That
-    // is a refusal with a reason, not a failure that replaces whatever outcome
-    // the caller already has.
-    return { acquired: false, reason: CLEANUP_REFUSAL.uncertain }
-  }
-  const path = lockPath(directory, resourceKey)
-  const record = {
-    version: CLAIM_VERSION,
-    resourceKey,
-    runId,
-    identity,
-    owner: {
-      pid: owner.pid,
-      hostname: owner.hostname,
-      startedAt: owner.startedAt ?? null,
-    },
-    token: uniqueToken(),
-    createdAt: now(),
-  }
-  const content = `${JSON.stringify(record, null, 2)}\n`
-  const temporary = `${path}.${record.token}.tmp`
-  try {
-    writeFileSync(temporary, content, { flag: 'wx' })
-    linkSync(temporary, path)
-    try {
-      rmSync(temporary, { force: true })
-    } catch {
-      // The lock is durable through the link; the temporary record beside it
-      // is not part of it.
-    }
-    return { acquired: true, record }
-  } catch (error) {
-    try {
-      rmSync(temporary, { force: true })
-    } catch {
-      // The temporary record is not the lock; leaving it behind is untidy but
-      // harmless.
-    }
-    if ((error as NodeJS.ErrnoException | undefined)?.code === 'EEXIST') {
-      // A lock is already there. Whether its owner is alive or gone, this call
-      // cannot prove it is entitled to the resource, so the claim is refused.
-      let held: Partial<ClaimRecord> | null = null
-      try {
-        held = JSON.parse(readFileSync(path, 'utf8')) as Partial<ClaimRecord>
-      } catch {
-        held = null
-      }
-      if (held?.owner && isProcessAlive(held.owner.pid, held.owner.hostname)) {
-        return { acquired: false, reason: CLEANUP_REFUSAL.active }
-      }
+}): Effect.Effect<ClaimLock, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const claims = yield* attempt(() => mkdirSync(claimsDirectory(directory), { recursive: true }))
+    if (!claims.ok) {
+      // The claims directory could not be created, so no lock can be taken. That
+      // is a refusal with a reason, not a failure that replaces whatever outcome
+      // the caller already has.
       return { acquired: false, reason: CLEANUP_REFUSAL.uncertain }
     }
+    const path = yield* hostSync(() => lockPath(directory, resourceKey))
+    const record = {
+      version: CLAIM_VERSION,
+      resourceKey,
+      runId,
+      identity,
+      owner: {
+        pid: owner.pid,
+        hostname: owner.hostname,
+        startedAt: owner.startedAt ?? null,
+      },
+      token: uniqueToken(),
+      createdAt: yield* hostSync(now),
+    }
+    const content = `${JSON.stringify(record, null, 2)}\n`
+    const temporary = `${path}.${record.token}.tmp`
+    const taken = yield* attempt(() => {
+      writeFileSync(temporary, content, { flag: 'wx' })
+      linkSync(temporary, path)
+    })
+    // The lock is durable through the link; the temporary record beside it is not
+    // part of it, and leaving it behind is untidy but harmless.
+    yield* attempt(() => rmSync(temporary, { force: true }))
+    if (taken.ok) return { acquired: true, record }
+    if (errorCode(taken.error) !== 'EEXIST') {
+      return { acquired: false, reason: CLEANUP_REFUSAL.uncertain }
+    }
+    // A lock is already there. Whether its owner is alive or gone, this call
+    // cannot prove it is entitled to the resource, so the claim is refused.
+    const read = yield* attempt(
+      () => JSON.parse(readFileSync(path, 'utf8')) as Partial<ClaimRecord> | null
+    )
+    const held = read.ok ? read.value : null
+    if (
+      held?.owner &&
+      (yield* hostSync(() => isProcessAlive(held.owner!.pid, held.owner!.hostname)))
+    )
+      return { acquired: false, reason: CLEANUP_REFUSAL.active }
     return { acquired: false, reason: CLEANUP_REFUSAL.uncertain }
-  }
-}
+  })
 
 /**
  * Releases the lock on one resource's claim.
@@ -891,7 +926,7 @@ function acquireLock({
  * recycled, and a token cannot. A lock that carries another token is left
  * alone.
  */
-function releaseLock({
+const releaseLock = ({
   directory,
   resourceKey,
   token,
@@ -899,17 +934,34 @@ function releaseLock({
   directory: string
   resourceKey: string
   token: string
-}): { released: boolean } {
-  const path = lockPath(directory, resourceKey)
-  try {
-    const held = JSON.parse(readFileSync(path, 'utf8'))
-    if (held.token !== token) return { released: false }
-    rmSync(path, { force: true })
-    return { released: true }
-  } catch {
-    return { released: false }
-  }
-}
+}) =>
+  Effect.gen(function* () {
+    const path = yield* hostSync(() => lockPath(directory, resourceKey))
+    const released = yield* attempt(() => {
+      const held = JSON.parse(readFileSync(path, 'utf8'))
+      if (held.token !== token) return { released: false }
+      rmSync(path, { force: true })
+      return { released: true }
+    })
+    return released.ok ? released.value : { released: false }
+  })
+
+/**
+ * One resource's claim lock for the life of the surrounding scope, released
+ * with its own token however the work under it ends.
+ */
+const claimLock = (options: Parameters<typeof acquireLock>[0]) =>
+  Effect.acquireRelease(acquireLock(options), (lock) =>
+    lock.acquired
+      ? Effect.asVoid(
+          releaseLock({
+            directory: options.directory,
+            resourceKey: options.resourceKey,
+            token: lock.record.token,
+          }).pipe(Effect.orDie)
+        )
+      : Effect.void
+  )
 
 /**
  * The file that holds the claim on one resource.
@@ -923,19 +975,25 @@ function claimPath(directory: string, resourceKey: string): string {
 }
 
 /** Read the existing exclusive claim without acquiring, renewing or releasing it. */
+export const readSharedResourceClaimEffect = (directory: string, resourceKey: string) =>
+  Effect.gen(function* () {
+    const read = yield* attempt((): unknown => {
+      const claim = JSON.parse(readFileSync(claimPath(directory, resourceKey), 'utf8')) as unknown
+      if (!claim || typeof claim !== 'object' || Array.isArray(claim))
+        throw new Error('the exclusive resource claim is not a record')
+      return claim
+    })
+    if (read.ok) return read.value as ClaimRecord
+    if (errorCode(read.error) === 'ENOENT') return null
+    return yield* Effect.fail(read.error)
+  })
+
+/** Read the existing exclusive claim without acquiring, renewing or releasing it. */
 export function readSharedResourceClaim(
   directory: string,
   resourceKey: string
 ): ClaimRecord | null {
-  try {
-    const claim = JSON.parse(readFileSync(claimPath(directory, resourceKey), 'utf8')) as unknown
-    if (!claim || typeof claim !== 'object' || Array.isArray(claim))
-      throw new Error('the exclusive resource claim is not a record')
-    return claim as ClaimRecord
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return null
-    throw error
-  }
+  return runHostSync(readSharedResourceClaimEffect(directory, resourceKey))
 }
 
 /**
@@ -977,7 +1035,7 @@ export function classifyClaim(
  * at a different project. A claim that cannot be read is uncertain, and an
  * uncertain claim is never taken.
  */
-export function claimSharedResource({
+export const claimSharedResourceEffect = ({
   directory,
   resourceKey,
   runId,
@@ -989,7 +1047,40 @@ export function claimSharedResource({
   // been read and before it is moved aside, so a test can let a second
   // reclaimer finish in between.
   afterClaimRead = null,
-}: {
+}: SharedResourceClaimOptions): Effect.Effect<SharedResourceClaimResult, HostOperationFailure> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // The lock is held for the whole operation, so the record on disk is only
+      // ever changed by the process that holds it. That is what makes the
+      // arbitration sound: a run id is not a process identity, and the lock is
+      // one. A run that cannot take the lock is refused rather than arbitrated.
+      const lock = yield* claimLock({
+        directory,
+        resourceKey,
+        runId,
+        identity,
+        owner,
+        now,
+        isProcessAlive,
+      })
+      if (!lock.acquired) {
+        return { decision: 'refused', reason: lock.reason, claim: null }
+      }
+      return yield* claimUnderLock({
+        directory,
+        resourceKey,
+        runId,
+        identity,
+        owner,
+        now,
+        isProcessAlive,
+        afterClaimRead,
+      })
+    })
+  )
+
+/** What `claimSharedResource` takes. */
+type SharedResourceClaimOptions = {
   directory: string
   resourceKey: string
   runId: string
@@ -998,35 +1089,19 @@ export function claimSharedResource({
   now?: () => number
   isProcessAlive?: ProcessAlive
   afterClaimRead?: ((state: { raw: string; claim: ClaimRecord }) => void) | null
-}): SharedResourceClaimResult {
-  // The lock is held for the whole operation, so the record on disk is only
-  // ever changed by the process that holds it. That is what makes the
-  // arbitration sound: a run id is not a process identity, and the lock is
-  // one. A run that cannot take the lock is refused rather than arbitrated.
-  const lock = acquireLock({ directory, resourceKey, runId, identity, owner, now, isProcessAlive })
-  if (!lock.acquired) {
-    return { decision: 'refused', reason: lock.reason, claim: null }
-  }
-  try {
-    return claimUnderLock({
-      directory,
-      resourceKey,
-      runId,
-      identity,
-      owner,
-      now,
-      isProcessAlive,
-      afterClaimRead,
-    })
-  } finally {
-    releaseLock({ directory, resourceKey, token: lock.record.token })
-  }
+}
+
+/** Takes the exclusive right to use one shared resource; see `claimSharedResourceEffect`. */
+export function claimSharedResource(
+  options: SharedResourceClaimOptions
+): SharedResourceClaimResult {
+  return runHostSync(claimSharedResourceEffect(options))
 }
 
 /**
  * The claim itself, taken with the resource's lock held.
  */
-function claimUnderLock({
+const claimUnderLock = ({
   directory,
   resourceKey,
   runId,
@@ -1044,124 +1119,174 @@ function claimUnderLock({
   now: () => number
   isProcessAlive: ProcessAlive
   afterClaimRead: ((state: { raw: string; claim: ClaimRecord }) => void) | null
-}): SharedResourceClaimResult {
-  const path = claimPath(directory, resourceKey)
-  for (let attempt = 0; attempt < 4; attempt++) {
-    let raw: string | null = null
-    let existing: ClaimRecord | null = null
-    try {
-      raw = readFileSync(path, 'utf8')
-      existing = JSON.parse(raw) as ClaimRecord
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+}): Effect.Effect<SharedResourceClaimResult, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const path = yield* hostSync(() => claimPath(directory, resourceKey))
+    for (let tried = 0; tried < 4; tried++) {
+      const read = yield* attempt(() => {
+        const raw = readFileSync(path, 'utf8')
+        return { raw, existing: JSON.parse(raw) as ClaimRecord | null }
+      })
+      if (!read.ok && errorCode(read.error) !== 'ENOENT') {
         // The claim is there but cannot be understood. Its owner is unknown,
         // and an unknown owner is never displaced.
         return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, claim: null }
       }
-    }
-    if (existing) {
-      const state = classifyClaim(existing, { isProcessAlive })
-      if (state === CLAIM_STATE.active) {
-        return { decision: 'refused', reason: CLEANUP_REFUSAL.active, claim: existing }
-      }
-      if (state === CLAIM_STATE.uncertain) {
-        return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, claim: existing }
-      }
-      if (existing.identity?.label && existing.identity.label !== identity.label) {
-        // The resource belongs to another identity. It is never taken.
-        return { decision: 'refused', reason: CLEANUP_REFUSAL.foreign, claim: existing }
-      }
-      // The owner is gone and the identity matches, and the lock is held, so
-      // this is the only reclaimer in the operation. The stale record is moved
-      // aside before it is replaced, and the moved file is compared with the
-      // one that was read: if they differ, a live claim was displaced, so it
-      // is put back and the claim is refused.
-      if (typeof afterClaimRead === 'function' && raw !== null) {
-        afterClaimRead({ raw, claim: existing })
-      }
-      const aside = `${path}.aside-${runId}-${attempt}`
-      try {
-        renameSync(path, aside)
-      } catch {
+      const found = read.ok ? read.value.existing : null
+      if (found) {
+        const raw = read.ok ? read.value.raw : null
+        const state = yield* hostSync(() => classifyClaim(found, { isProcessAlive }))
+        if (state === CLAIM_STATE.active) {
+          return { decision: 'refused', reason: CLEANUP_REFUSAL.active, claim: found }
+        }
+        if (state === CLAIM_STATE.uncertain) {
+          return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, claim: found }
+        }
+        if (found.identity?.label && found.identity.label !== identity.label) {
+          // The resource belongs to another identity. It is never taken.
+          return { decision: 'refused', reason: CLEANUP_REFUSAL.foreign, claim: found }
+        }
+        // The owner is gone and the identity matches, and the lock is held, so
+        // this is the only reclaimer in the operation. The stale record is moved
+        // aside before it is replaced, and the moved file is compared with the
+        // one that was read: if they differ, a live claim was displaced, so it
+        // is put back and the claim is refused.
+        if (typeof afterClaimRead === 'function' && raw !== null) {
+          yield* hostSync(() => afterClaimRead({ raw, claim: found }))
+        }
+        const aside = `${path}.aside-${runId}-${tried}`
         // The claim moved or vanished under us. The next attempt reads again.
+        if (!(yield* attempt(() => renameSync(path, aside))).ok) continue
+        const moved = yield* attempt(() => readFileSync(aside, 'utf8'))
+        const asideContent = moved.ok ? moved.value : null
+        if (asideContent !== raw) {
+          // The record that was moved was not the record that was read, so a live
+          // claim was displaced. It is put back with a link, which refuses to
+          // replace a claim that is already there, and the claim is refused. If
+          // the link fails, the claim stays where it is; the holder reads it and refuses.
+          yield* attempt(() => {
+            linkSync(aside, path)
+            rmSync(aside, { force: true })
+          })
+          return { decision: 'refused', reason: CLEANUP_REFUSAL.active, claim: null }
+        }
+        // The stale record is out of the claim path either way.
+        yield* attempt(() => rmSync(aside, { force: true }))
         continue
       }
-      let asideContent = null
-      try {
-        asideContent = readFileSync(aside, 'utf8')
-      } catch {
-        asideContent = null
+      const record = {
+        version: CLAIM_VERSION,
+        resourceKey,
+        runId,
+        identity,
+        owner: {
+          pid: owner.pid,
+          hostname: owner.hostname,
+          startedAt: owner.startedAt ?? null,
+        },
+        token: uniqueToken(),
+        createdAt: yield* hostSync(now),
       }
-      if (asideContent !== raw) {
-        // The record that was moved was not the record that was read, so a live
-        // claim was displaced. It is put back with a link, which refuses to
-        // replace a claim that is already there, and the claim is refused.
-        try {
-          linkSync(aside, path)
-          rmSync(aside, { force: true })
-        } catch {
-          // The claim stays where it is; the holder reads it and refuses.
-        }
-        return { decision: 'refused', reason: CLEANUP_REFUSAL.active, claim: null }
-      }
-      try {
-        rmSync(aside, { force: true })
-      } catch {
-        // The stale record is out of the claim path either way.
-      }
-      continue
-    }
-    const record = {
-      version: CLAIM_VERSION,
-      resourceKey,
-      runId,
-      identity,
-      owner: {
-        pid: owner.pid,
-        hostname: owner.hostname,
-        startedAt: owner.startedAt ?? null,
-      },
-      token: uniqueToken(),
-      createdAt: now(),
-    }
-    const content = `${JSON.stringify(record, null, 2)}\n`
-    // The temporary record is named for this claim and created exclusively, so
-    // two processes that share a run id never write over each other's record.
-    const temporary = `${path}.${record.token}.tmp`
-    try {
-      writeFileSync(temporary, content, { flag: 'wx' })
-      linkSync(temporary, path)
-      try {
-        rmSync(temporary, { force: true })
-      } catch {
-        // The claim is durable through the link; the temporary record beside it
-        // is not part of it.
+      const content = `${JSON.stringify(record, null, 2)}\n`
+      // The temporary record is named for this claim and created exclusively, so
+      // two processes that share a run id never write over each other's record.
+      const temporary = `${path}.${record.token}.tmp`
+      const written = yield* attempt(() => {
+        writeFileSync(temporary, content, { flag: 'wx' })
+        linkSync(temporary, path)
+      })
+      // The claim is durable through the link; the temporary record beside it is
+      // not part of it, and leaving it behind is untidy but harmless.
+      yield* attempt(() => rmSync(temporary, { force: true }))
+      if (!written.ok) {
+        if (errorCode(written.error) === 'EEXIST') continue
+        return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, claim: null }
       }
       // The claim is read back before the run treats the resource as claimed.
       // If the record on disk is not this run's, the claim was taken and this
       // run does not hold it.
-      let held: string | null = null
-      try {
-        held = readFileSync(path, 'utf8')
-      } catch {
-        held = null
-      }
+      const readBack = yield* attempt(() => readFileSync(path, 'utf8'))
+      const held = readBack.ok ? readBack.value : null
       if (held !== content) {
         return { decision: 'refused', reason: CLEANUP_REFUSAL.active, claim: null }
       }
       return { decision: 'granted', claim: record }
-    } catch (error) {
-      try {
-        rmSync(temporary, { force: true })
-      } catch {
-        // The temporary record is not the claim; leaving it behind is untidy
-        // but harmless.
-      }
-      if ((error as NodeJS.ErrnoException | undefined)?.code === 'EEXIST') continue
-      return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, claim: null }
     }
-  }
-  return { decision: 'refused', reason: CLEANUP_REFUSAL.active, claim: null }
+    return { decision: 'refused', reason: CLEANUP_REFUSAL.active, claim: null }
+  })
+
+/**
+ * Releases a claim on a shared resource.
+ *
+ * Only the run that holds the claim may release it, and only for the same
+ * identity it recorded. A claim held by another run is left alone.
+ */
+export const releaseSharedResourceEffect = ({
+  directory,
+  resourceKey,
+  runId,
+  identity,
+  token,
+}: SharedResourceRelease): Effect.Effect<
+  { released: boolean; reason?: string },
+  HostOperationFailure
+> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* hostSync(() => claimPath(directory, resourceKey))
+      // The claim is released under the resource's own lock, so a claim and a
+      // release cannot interleave: the holder of the lock is the only one that
+      // changes the record. A lock that is already there refuses the release, and
+      // the claim stays until the lock is resolved on evidence.
+      const lock = yield* claimLock({
+        directory,
+        resourceKey,
+        runId,
+        identity,
+        owner: { pid: process.pid, hostname: hostname(), startedAt: null },
+        now: Date.now,
+        isProcessAlive: () => true,
+      })
+      if (!lock.acquired) {
+        return { released: false, reason: `the claim's lock could not be taken: ${lock.reason}` }
+      }
+      const read = yield* attempt(
+        () => JSON.parse(readFileSync(path, 'utf8')) as Partial<ClaimRecord>
+      )
+      if (!read.ok) return { released: false, reason: 'the claim could not be read' }
+      const existing = read.value
+      if (existing.runId !== runId) {
+        return { released: false, reason: 'the claim belongs to another run' }
+      }
+      if (existing.identity?.label !== identity.label) {
+        return { released: false, reason: 'the claim names another identity' }
+      }
+      // The record's token is what says the claim is this holder's. A run id is
+      // not a process identity, and a process id can be recycled, so a release
+      // that presents no valid token proves nothing and removes nothing.
+      if (!isValidToken(token)) {
+        return { released: false, reason: 'the release presented no valid token' }
+      }
+      if (!isValidToken(existing.token)) {
+        return { released: false, reason: 'the claim carries no valid token to match' }
+      }
+      if (existing.token !== token) {
+        return { released: false, reason: 'the claim was not taken by this holder' }
+      }
+      const removed = yield* attempt(() => rmSync(path, { force: true }))
+      return removed.ok
+        ? { released: true }
+        : { released: false, reason: (removed.error as Error).message }
+    })
+  )
+
+/** What `releaseSharedResource` takes: the claim's resource, its holder and the holder's token. */
+type SharedResourceRelease = {
+  directory: string
+  resourceKey: string
+  runId: string
+  identity: ResourceIdentity
+  token: string
 }
 
 /**
@@ -1170,70 +1295,11 @@ function claimUnderLock({
  * Only the run that holds the claim may release it, and only for the same
  * identity it recorded. A claim held by another run is left alone.
  */
-export function releaseSharedResource({
-  directory,
-  resourceKey,
-  runId,
-  identity,
-  token,
-}: {
-  directory: string
-  resourceKey: string
-  runId: string
-  identity: ResourceIdentity
-  token: string
-}): { released: boolean; reason?: string } {
-  const path = claimPath(directory, resourceKey)
-  // The claim is released under the resource's own lock, so a claim and a
-  // release cannot interleave: the holder of the lock is the only one that
-  // changes the record. A lock that is already there refuses the release, and
-  // the claim stays until the lock is resolved on evidence.
-  const lock = acquireLock({
-    directory,
-    resourceKey,
-    runId,
-    identity,
-    owner: { pid: process.pid, hostname: hostname(), startedAt: null },
-    now: Date.now,
-    isProcessAlive: () => true,
-  })
-  if (!lock.acquired) {
-    return { released: false, reason: `the claim's lock could not be taken: ${lock.reason}` }
-  }
-  try {
-    let existing: Partial<ClaimRecord> | null = null
-    try {
-      existing = JSON.parse(readFileSync(path, 'utf8')) as Partial<ClaimRecord>
-    } catch {
-      return { released: false, reason: 'the claim could not be read' }
-    }
-    if (existing.runId !== runId) {
-      return { released: false, reason: 'the claim belongs to another run' }
-    }
-    if (existing.identity?.label !== identity.label) {
-      return { released: false, reason: 'the claim names another identity' }
-    }
-    // The record's token is what says the claim is this holder's. A run id is
-    // not a process identity, and a process id can be recycled, so a release
-    // that presents no valid token proves nothing and removes nothing.
-    if (!isValidToken(token)) {
-      return { released: false, reason: 'the release presented no valid token' }
-    }
-    if (!isValidToken(existing.token)) {
-      return { released: false, reason: 'the claim carries no valid token to match' }
-    }
-    if (existing.token !== token) {
-      return { released: false, reason: 'the claim was not taken by this holder' }
-    }
-    try {
-      rmSync(path, { force: true })
-      return { released: true }
-    } catch (error) {
-      return { released: false, reason: (error as Error).message }
-    }
-  } finally {
-    releaseLock({ directory, resourceKey, token: lock.record.token })
-  }
+export function releaseSharedResource(options: SharedResourceRelease): {
+  released: boolean
+  reason?: string
+} {
+  return runHostSync(releaseSharedResourceEffect(options))
 }
 
 /**
@@ -1244,12 +1310,20 @@ const UNREADABLE = Symbol('unreadable-lease')
 /**
  * Reads one run's lease, or the marker when the record cannot be read.
  */
-function readLeaseSafely(directory: string, runId: string): LeaseRecord | null | typeof UNREADABLE {
-  try {
-    return readLease(directory, runId)
-  } catch {
-    return UNREADABLE
-  }
+const readLeaseSafely = (directory: string, runId: string) =>
+  readLeaseEffect(directory, runId).pipe(
+    Effect.catch(() => Effect.succeed<typeof UNREADABLE>(UNREADABLE))
+  )
+
+/** What `claimResource` takes. */
+type ResourceClaimOptions = {
+  directory: string
+  runId: string
+  mode: string
+  identity: ResourceIdentity
+  owner: LeaseOwner
+  now?: () => number
+  isProcessAlive?: ProcessAlive
 }
 
 /**
@@ -1261,7 +1335,7 @@ function readLeaseSafely(directory: string, runId: string): LeaseRecord | null |
  * instance. A shared, reusable instance is additionally exclusive, so a
  * second live run cannot take it while the first one holds it.
  */
-export function claimResource({
+export const claimResourceEffect = ({
   directory,
   runId,
   mode,
@@ -1269,79 +1343,49 @@ export function claimResource({
   owner,
   now = Date.now,
   isProcessAlive = UNKNOWN_LIVENESS_IS_ALIVE,
-}: {
-  directory: string
-  runId: string
-  mode: string
-  identity: ResourceIdentity
-  owner: LeaseOwner
-  now?: () => number
-  isProcessAlive?: ProcessAlive
-}): ResourceClaim {
-  const lock = acquireLeaseLock(directory, runId, { attempts: 60, sleepMs: 5 })
-  if (!lock.acquired) return { decision: 'refused', reason: lock.reason, lease: null }
-  try {
-    return claimLeaseUnderLock({
-      directory,
-      runId,
-      mode,
-      identity,
-      owner,
-      now,
-      isProcessAlive,
+}: ResourceClaimOptions): Effect.Effect<ResourceClaim, HostOperationFailure> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const lock = yield* leaseLock(directory, runId, { attempts: 60, sleepMs: 5 })
+      if (!lock.acquired) return { decision: 'refused', reason: lock.reason, lease: null }
+      const existing = yield* readLeaseSafely(directory, runId)
+      if (existing === UNREADABLE) {
+        // The run's own record cannot be read. Its ownership is unknown, and an
+        // unknown owner is never overwritten.
+        return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, lease: null }
+      }
+      if (existing) {
+        const state = yield* hostSync(() =>
+          classifyLease(existing, { isProcessAlive, expectedIdentity: identity })
+        )
+        if (state === LEASE_STATE.foreign) {
+          return { decision: 'refused', reason: CLEANUP_REFUSAL.foreign, lease: existing }
+        }
+        if (state === LEASE_STATE.active) {
+          return { decision: 'refused', reason: CLEANUP_REFUSAL.active, lease: existing }
+        }
+        if (state === LEASE_STATE.uncertain) {
+          return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, lease: existing }
+        }
+        const lease = yield* hostSync(() => leaseRecord({ runId, mode, identity, owner, now }))
+        lease.adopted = {
+          from: existing.runId,
+          previousState: state,
+          previousOwner: existing.owner ?? null,
+        }
+        yield* writeLeaseUnlocked(directory, lease)
+        return { decision: 'granted', reason: 'reclaimed', lease, reclaimed: true }
+      }
+
+      const lease = yield* hostSync(() => leaseRecord({ runId, mode, identity, owner, now }))
+      yield* writeLeaseUnlocked(directory, lease)
+      return { decision: 'granted', reason: 'claimed', lease }
     })
-  } finally {
-    releaseLeaseLock(directory, runId, lock.token)
-  }
-}
+  )
 
-function claimLeaseUnderLock({
-  directory,
-  runId,
-  mode,
-  identity,
-  owner,
-  now,
-  isProcessAlive,
-}: {
-  directory: string
-  runId: string
-  mode: string
-  identity: ResourceIdentity
-  owner: LeaseOwner
-  now: () => number
-  isProcessAlive: ProcessAlive
-}): ResourceClaim {
-  const existing = readLeaseSafely(directory, runId)
-  if (existing === UNREADABLE) {
-    // The run's own record cannot be read. Its ownership is unknown, and an
-    // unknown owner is never overwritten.
-    return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, lease: null }
-  }
-  if (existing) {
-    const state = classifyLease(existing, { isProcessAlive, expectedIdentity: identity })
-    if (state === LEASE_STATE.foreign) {
-      return { decision: 'refused', reason: CLEANUP_REFUSAL.foreign, lease: existing }
-    }
-    if (state === LEASE_STATE.active) {
-      return { decision: 'refused', reason: CLEANUP_REFUSAL.active, lease: existing }
-    }
-    if (state === LEASE_STATE.uncertain) {
-      return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, lease: existing }
-    }
-    const lease = leaseRecord({ runId, mode, identity, owner, now })
-    lease.adopted = {
-      from: existing.runId,
-      previousState: state,
-      previousOwner: existing.owner ?? null,
-    }
-    writeLeaseUnlocked(directory, lease)
-    return { decision: 'granted', reason: 'reclaimed', lease, reclaimed: true }
-  }
-
-  const lease = leaseRecord({ runId, mode, identity, owner, now })
-  writeLeaseUnlocked(directory, lease)
-  return { decision: 'granted', reason: 'claimed', lease }
+/** Claims the right to use one resource; see `claimResourceEffect`. */
+export function claimResource(options: ResourceClaimOptions): ResourceClaim {
+  return runHostSync(claimResourceEffect(options))
 }
 
 /**
@@ -1601,7 +1645,7 @@ export function cleanupReceipt({
  * wrote it and a later run can read what the earlier run did and did not
  * remove.
  */
-export function releaseLease({
+export const releaseLeaseEffect = ({
   directory,
   runId,
   receipt,
@@ -1609,27 +1653,42 @@ export function releaseLease({
   directory: string
   runId: string
   receipt: CleanupReceipt
+}): Effect.Effect<LeaseRecord | null, HostOperationFailure> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const existing = yield* readLeaseSafely(directory, runId)
+      if (!existing || existing === UNREADABLE) return null
+      const settled = {
+        ...existing,
+        state: 'released',
+        updatedAt: Date.now(),
+        cleanup: receipt,
+      }
+      // The receipt is settled under the record's lock, so the pruner cannot
+      // remove the record between the read and the write.
+      const lock = yield* leaseLock(directory, runId, { attempts: 60, sleepMs: 5 })
+      if (!lock.acquired) return null
+      const written = yield* writeLeaseUnlocked(directory, settled).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false)
+      )
+      return written ? settled : null
+    })
+  )
+
+/**
+ * Settles a lease with its cleanup receipt.
+ *
+ * The receipt is kept in the lease, so the evidence outlives the process that
+ * wrote it and a later run can read what the earlier run did and did not
+ * remove.
+ */
+export function releaseLease(options: {
+  directory: string
+  runId: string
+  receipt: CleanupReceipt
 }): LeaseRecord | null {
-  const existing = readLeaseSafely(directory, runId)
-  if (!existing || existing === UNREADABLE) return null
-  const settled = {
-    ...existing,
-    state: 'released',
-    updatedAt: Date.now(),
-    cleanup: receipt,
-  }
-  // The receipt is settled under the record's lock, so the pruner cannot
-  // remove the record between the read and the write.
-  const lock = acquireLeaseLock(directory, runId, { attempts: 60, sleepMs: 5 })
-  if (!lock.acquired) return null
-  try {
-    writeLeaseUnlocked(directory, settled)
-  } catch {
-    return null
-  } finally {
-    releaseLeaseLock(directory, runId, lock.token)
-  }
-  return settled
+  return runHostSync(releaseLeaseEffect(options))
 }
 
 /**
@@ -1822,7 +1881,7 @@ export function buildInventory({
  * pruning touches this lane's own records and nothing else. It never touches a
  * Docker resource, and a stale record is evidence, not an instruction.
  */
-export function pruneSettledLeases({
+export const pruneSettledLeasesEffect = ({
   directory,
   now = Date.now,
   retentionMs = DEFAULT_LEASE_RETENTION_MS,
@@ -1831,68 +1890,77 @@ export function pruneSettledLeases({
   // selected from the snapshot and before the pruner takes that record's
   // lock, so a test can let a writer change the record in between.
   afterLeaseRead = null,
-}: {
+}: PruneOptions): Effect.Effect<string[], unknown> =>
+  Effect.gen(function* () {
+    // The clock is a function, and it is called. A clock that is not callable, or
+    // that answers something that is not a time, and a bound that is not a
+    // duration, leave the records alone: an unusable clock is not a reason to
+    // delete evidence.
+    const clock = typeof now === 'function' ? yield* hostSync(now) : now
+    if (!Number.isFinite(clock) || !Number.isFinite(retentionMs) || retentionMs < 0) {
+      return []
+    }
+    const pruned: string[] = []
+    for (const lease of yield* listLeasesEffect(directory)) {
+      // The eligibility comes from the snapshot: a settled record, older than
+      // the bound.
+      if ((yield* hostSync(() => classifyLease(lease, { isProcessAlive }))) !== LEASE_STATE.settled)
+        continue
+      const settledAt = lease.updatedAt ?? lease.createdAt ?? 0
+      if (!Number.isFinite(settledAt) || clock - settledAt < retentionMs) continue
+      if (typeof afterLeaseRead === 'function') {
+        yield* hostSync(() => afterLeaseRead({ runId: lease.runId, lease }))
+      }
+      // The record's lock is the same lock its writers take, so the record is
+      // neither written nor settled while it is pruned, and the pruner is never
+      // reading a record that is being changed.
+      const removed = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const lock = yield* leaseLock(directory, lease.runId)
+          // A record that cannot be established as this run's alone is kept.
+          if (!lock.acquired) return false
+          // The record is read again under the lock and checked against the
+          // snapshot it was selected from. A run that is restarting with the same
+          // identity replaces the record with one of its own: that record is
+          // active, and it is not the record the snapshot described, so it is
+          // preserved rather than pruned. A record that was settled in the
+          // meantime is preserved for the same reason.
+          const reread = yield* attempt((): unknown =>
+            JSON.parse(readFileSync(leasePath(directory, lease.runId), 'utf8'))
+          )
+          if (!reread.ok) return false
+          const current = reread.value
+          if (!isLeaseRecord(current)) return false
+          if (
+            (yield* hostSync(() => classifyLease(current, { isProcessAlive }))) !==
+            LEASE_STATE.settled
+          )
+            return false
+          if (current.owner?.pid !== lease.owner?.pid) return false
+          if ((current.updatedAt ?? null) !== (lease.updatedAt ?? null)) return false
+          // A record that cannot be pruned is kept: a bound on the evidence is
+          // better than losing the evidence.
+          return (yield* attempt(() => rmSync(leasePath(directory, lease.runId), { force: true })))
+            .ok
+        })
+      )
+      if (removed) pruned.push(lease.runId)
+    }
+    return pruned
+  })
+
+/** What `pruneSettledLeases` takes. */
+type PruneOptions = {
   directory: string
   now?: Clock
   retentionMs?: number
   isProcessAlive?: ProcessAlive
   afterLeaseRead?: ((state: { runId: string; lease: LeaseRecord }) => void) | null
-}): string[] {
-  // The clock is a function, and it is called. A clock that is not callable, or
-  // that answers something that is not a time, and a bound that is not a
-  // duration, leave the records alone: an unusable clock is not a reason to
-  // delete evidence.
-  const clock = typeof now === 'function' ? now() : now
-  if (!Number.isFinite(clock) || !Number.isFinite(retentionMs) || retentionMs < 0) {
-    return []
-  }
-  const pruned = []
-  for (const lease of listLeases(directory)) {
-    // The eligibility comes from the snapshot: a settled record, older than
-    // the bound.
-    if (classifyLease(lease, { isProcessAlive }) !== LEASE_STATE.settled) continue
-    const settledAt = lease.updatedAt ?? lease.createdAt ?? 0
-    if (!Number.isFinite(settledAt) || clock - settledAt < retentionMs) continue
-    if (typeof afterLeaseRead === 'function') {
-      afterLeaseRead({ runId: lease.runId, lease })
-    }
-    // The record's lock is the same lock its writers take, so the record is
-    // neither written nor settled while it is pruned, and the pruner is never
-    // reading a record that is being changed.
-    const lock = acquireLeaseLock(directory, lease.runId)
-    if (!lock.acquired) {
-      // The record cannot be established as this run's alone, so it is kept.
-      continue
-    }
-    try {
-      // The record is read again under the lock and checked against the
-      // snapshot it was selected from. A run that is restarting with the same
-      // identity replaces the record with one of its own: that record is
-      // active, and it is not the record the snapshot described, so it is
-      // preserved rather than pruned. A record that was settled in the
-      // meantime is preserved for the same reason.
-      let current = null
-      try {
-        current = JSON.parse(readFileSync(leasePath(directory, lease.runId), 'utf8'))
-      } catch {
-        continue
-      }
-      if (!isLeaseRecord(current)) continue
-      if (classifyLease(current, { isProcessAlive }) !== LEASE_STATE.settled) continue
-      if (current.owner?.pid !== lease.owner?.pid) continue
-      if ((current.updatedAt ?? null) !== (lease.updatedAt ?? null)) continue
-      try {
-        rmSync(leasePath(directory, lease.runId), { force: true })
-        pruned.push(lease.runId)
-      } catch {
-        // A record that cannot be pruned is kept: a bound on the evidence is
-        // better than losing the evidence.
-      }
-    } finally {
-      releaseLeaseLock(directory, lease.runId, lock.token)
-    }
-  }
-  return pruned
+}
+
+/** Prunes the settled records older than the retention bound; see `pruneSettledLeasesEffect`. */
+export function pruneSettledLeases(options: PruneOptions): string[] {
+  return runHostSync(pruneSettledLeasesEffect(options))
 }
 
 /**
@@ -1905,55 +1973,67 @@ export function pruneSettledLeases({
  * that still exists; removing that resource is an operator's decision, not the
  * lane's.
  */
-export function reconcileLeases({
+export const reconcileLeasesEffect = ({
   directory,
   runId,
   identity,
   now = Date.now,
   retentionMs = DEFAULT_LEASE_RETENTION_MS,
   isProcessAlive = UNKNOWN_LIVENESS_IS_ALIVE,
-}: {
+}: ReconcileOptions): Effect.Effect<Reconciliation, unknown> =>
+  Effect.gen(function* () {
+    const { leases, unreadable } = yield* scanLeasesEffect(directory)
+    const found = []
+    for (const lease of leases) {
+      found.push({
+        runId: lease.runId,
+        label: lease.identity?.label ?? null,
+        state: yield* hostSync(() => classifyLease(lease, { isProcessAlive })),
+        own: lease.runId === runId,
+      })
+    }
+    // A record that cannot be read is reported as uncertain. It is not an
+    // absence, and it is not touched.
+    for (const name of unreadable) {
+      found.push({
+        runId: name.replace(/\.json$/, ''),
+        label: null,
+        state: LEASE_STATE.uncertain,
+        own: false,
+      })
+    }
+    const pruned = yield* pruneSettledLeasesEffect({ directory, now, retentionMs, isProcessAlive })
+    return {
+      runId,
+      identity: identity?.label ?? null,
+      found,
+      pruned,
+      takenBack: found.some((record) => record.own && record.state !== LEASE_STATE.settled),
+    }
+  })
+
+/** What `reconcileLeases` takes. */
+type ReconcileOptions = {
   directory: string
   runId: string
   identity?: ResourceIdentity | null
   now?: Clock
   retentionMs?: number
   isProcessAlive?: ProcessAlive
-}): {
+}
+
+/** What a reconciliation found, pruned and took back. */
+type Reconciliation = {
   runId: string
   identity: string | null
   found: { runId: string; label: string | null; state: string; own: boolean }[]
   pruned: string[]
   takenBack: boolean
-} {
-  const { leases, unreadable } = scanLeases(directory)
-  const found = []
-  for (const lease of leases) {
-    found.push({
-      runId: lease.runId,
-      label: lease.identity?.label ?? null,
-      state: classifyLease(lease, { isProcessAlive }),
-      own: lease.runId === runId,
-    })
-  }
-  // A record that cannot be read is reported as uncertain. It is not an
-  // absence, and it is not touched.
-  for (const name of unreadable) {
-    found.push({
-      runId: name.replace(/\.json$/, ''),
-      label: null,
-      state: LEASE_STATE.uncertain,
-      own: false,
-    })
-  }
-  const pruned = pruneSettledLeases({ directory, now, retentionMs, isProcessAlive })
-  return {
-    runId,
-    identity: identity?.label ?? null,
-    found,
-    pruned,
-    takenBack: found.some((record) => record.own && record.state !== LEASE_STATE.settled),
-  }
+}
+
+/** Reconciles the lease directory with the run that is starting; see `reconcileLeasesEffect`. */
+export function reconcileLeases(options: ReconcileOptions): Reconciliation {
+  return runHostSync(reconcileLeasesEffect(options))
 }
 
 /**
