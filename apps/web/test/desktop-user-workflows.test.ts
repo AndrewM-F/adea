@@ -159,3 +159,67 @@ test('a workflow with a webhook says when it was set, never its secret', () => {
   })
   expect(workflow.webhook).toEqual({ configuredAt: '2026-12-16T01:00:00Z' })
 })
+
+test('typed outputs, approval deadlines and reasons are read (control-plane#216)', () => {
+  const steps = [
+    {
+      id: 'triage',
+      title: 'Triage',
+      kind: 'agent',
+      prompt: 'Triage',
+      maxAttempts: 1,
+      output: {
+        fields: [
+          { name: 'title', type: 'string', required: true, description: 'Short title' },
+          { name: 'count', type: 'number', required: false },
+        ],
+      },
+    },
+    {
+      id: 'ship',
+      title: 'Ship',
+      kind: 'approval',
+      maxAttempts: 1,
+      timeout: { afterMinutes: 60, onTimeout: 'reject' },
+      reasonRequiredOn: ['reject'],
+    },
+  ]
+  expect(decodeUserWorkflow({ ...stored, spec: { ...stored.spec, steps } }).spec.steps).toEqual(
+    steps
+  )
+  expect(() =>
+    decodeUserWorkflow({
+      ...stored,
+      spec: {
+        ...stored.spec,
+        steps: [{ ...steps[1], timeout: { afterMinutes: 5, onTimeout: 'wait' } }],
+      },
+    })
+  ).toThrow('corrupt_state')
+  const run = {
+    runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+    workflowId: 'uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+    version: 2,
+    trigger: 'manual',
+    state: 'running',
+    createdAt: '2026-12-15T10:05:00Z',
+    updatedAt: '2026-12-15T10:05:00Z',
+    steps: [
+      {
+        stepId: 'triage',
+        kind: 'agent',
+        state: 'succeeded',
+        attempts: 1,
+        output: { title: 'Login bug', count: 3, urgent: false },
+      },
+    ],
+  }
+  expect(decodeUserWorkflowRun(run).steps![0]!.output).toEqual({
+    title: 'Login bug',
+    count: 3,
+    urgent: false,
+  })
+  expect(() =>
+    decodeUserWorkflowRun({ ...run, steps: [{ ...run.steps[0], output: { title: { x: 1 } } }] })
+  ).toThrow('corrupt_state')
+})

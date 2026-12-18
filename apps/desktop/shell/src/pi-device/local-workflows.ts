@@ -61,6 +61,8 @@ export type UserWorkflowStepReport = Readonly<{
   summary?: string
   outputReference?: string
   failureCode?: string
+  /** The step's declared output fields (control-plane#216); only with `succeeded`. */
+  output?: Readonly<Record<string, string | number | boolean>>
 }>
 
 /** The step worker's own lane to the host: never reachable from the window. */

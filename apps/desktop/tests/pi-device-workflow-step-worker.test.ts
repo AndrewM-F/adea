@@ -2,6 +2,16 @@
 // the workspace whose host runs here, only once a checkout is chosen, one step at a time. It reports
 // the outcome with the session as its output reference, never the agent's words.
 import { describe, expect, test } from 'bun:test'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import type { DevCommand, DevReply } from '../../../packages/types/src/dev-runtime'
 import type { PiDeviceLocalHost } from '../shell/src/pi-device/local-credentials'
@@ -31,6 +41,10 @@ function harness(
     states?: string[]
     refuse?: string
     scopeWorkspace?: string
+    /** The chosen checkout's folder on disk. */
+    root?: string
+    /** What the agent does in the checkout when its session is launched. */
+    onLaunch?: (command: DevCommand) => void
   } = {}
 ) {
   let clock = T0
@@ -82,7 +96,7 @@ function harness(
                   id: 'wt_1',
                   projectId: 'prj_1',
                   repoId: 'repo_1',
-                  canonicalRoot: '/somewhere/adea',
+                  canonicalRoot: options.root ?? '/somewhere/adea',
                 },
                 { id: 'wt_2', projectId: 'prj_1', repoId: 'repo_1', title: 'Release' },
               ],
@@ -90,6 +104,7 @@ function harness(
           case 'dev.session.create':
             return reply(command, { id: 'ses_1', generation: 3 })
           case 'dev.session.launchDefault':
+            options.onLaunch?.(command)
             return reply(command, { id: 'run_1', state: 'starting' })
           case 'dev.harness.runs':
             return reply(command, { items: [{ id: 'run_1', state: states.shift() ?? 'working' }] })
@@ -216,5 +231,106 @@ describe('the workflow step worker', () => {
       { v: 1, workspaces: { [WORKSPACE]: { worktreeId: 'wt_2' } } },
       { v: 1, workspaces: {} },
     ])
+  })
+
+  describe('a step that declares an output (control-plane#216)', () => {
+    const output = {
+      fields: [
+        { name: 'title', type: 'string', required: true },
+        { name: 'count', type: 'number', required: true },
+        { name: 'urgent', type: 'boolean', required: false },
+      ],
+    }
+    const file = (root: string) => join(root, '.adea', 'workflow-output', `${RUN}-build-1.json`)
+    const writes = (root: string, body: string) => () => {
+      mkdirSync(join(root, '.adea', 'workflow-output'), { recursive: true })
+      writeFileSync(file(root), body)
+    }
+    const typed = (root: string, onLaunch?: (command: DevCommand) => void) =>
+      harness({ chosen: 'wt_1', claims: [{ ...claim(), output }], root, onLaunch })
+
+    test('asks for the fields, reports only them, and removes the file', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'adea-step-'))
+      const { worker, reports, commands } = typed(
+        root,
+        writes(root, JSON.stringify({ title: 'Login bug', count: 3 }))
+      )
+      await worker.tick()
+      const launch = commands.find((command) => command.operation === 'dev.session.launchDefault')!
+      const prompt = String(launch.body.initialPrompt)
+      expect(prompt.startsWith('Run the build and fix what fails.\n\n')).toBe(true)
+      expect(prompt).toContain(`.adea/workflow-output/${RUN}-build-1.json`)
+      expect(prompt).toContain('- count: a number')
+      expect(prompt).toContain('- urgent: true or false (optional')
+      expect(reports).toEqual([
+        {
+          runId: RUN,
+          stepId: 'build',
+          attempt: 1,
+          outcome: 'succeeded',
+          summary: 'The agent finished its turn in a Dev session on this computer.',
+          outputReference: 'dev-session:ses_1',
+          output: { title: 'Login bug', count: 3 },
+        },
+      ])
+      expect(existsSync(file(root))).toBe(false)
+    })
+
+    test('a missing or wrong file fails the step and reports no output', async () => {
+      const missing = typed(mkdtempSync(join(tmpdir(), 'adea-step-')))
+      await missing.worker.tick()
+      expect(missing.reports[0]).toMatchObject({
+        outcome: 'failed',
+        failureCode: 'STEP_OUTPUT_MISSING',
+      })
+      expect(missing.reports[0]!.output).toBeUndefined()
+      for (const body of [
+        JSON.stringify({ title: 'x', count: 1, extra: true }),
+        JSON.stringify({ title: 'x' }),
+        JSON.stringify({ title: 'x', count: '1' }),
+        JSON.stringify({ title: 'x'.repeat(4001), count: 1 }),
+        'not json',
+      ]) {
+        const root = mkdtempSync(join(tmpdir(), 'adea-step-'))
+        const wrong = typed(root, writes(root, body))
+        await wrong.worker.tick()
+        expect(wrong.reports[0]).toMatchObject({
+          outcome: 'failed',
+          failureCode: 'STEP_OUTPUT_INVALID',
+        })
+        expect(wrong.reports[0]!.output).toBeUndefined()
+        expect(existsSync(file(root))).toBe(false)
+      }
+    })
+
+    test('a link is refused, and a folder leading out of the checkout is left untouched', async () => {
+      const outside = mkdtempSync(join(tmpdir(), 'adea-outside-'))
+      const secret = join(outside, `${RUN}-build-1.json`)
+      writeFileSync(secret, JSON.stringify({ title: 'secret', count: 1 }))
+      const linked = mkdtempSync(join(tmpdir(), 'adea-step-'))
+      const link = typed(linked, () => {
+        mkdirSync(join(linked, '.adea', 'workflow-output'), { recursive: true })
+        symlinkSync(secret, file(linked))
+      })
+      await link.worker.tick()
+      expect(link.reports[0]).toMatchObject({ failureCode: 'STEP_OUTPUT_INVALID' })
+      const escaped = mkdtempSync(join(tmpdir(), 'adea-step-'))
+      const away = typed(escaped, () => {
+        mkdirSync(join(escaped, '.adea'), { recursive: true })
+        symlinkSync(outside, join(escaped, '.adea', 'workflow-output'))
+      })
+      await away.worker.tick()
+      expect(away.reports[0]).toMatchObject({ failureCode: 'STEP_OUTPUT_INVALID' })
+      expect(readFileSync(secret, 'utf8')).toContain('secret')
+    })
+
+    test('a claim with a malformed declaration is not run', async () => {
+      const bad = harness({
+        chosen: 'wt_1',
+        claims: [{ ...claim(), output: { fields: [{ name: 'Bad Name', type: 'string' }] } }],
+      })
+      await bad.worker.tick()
+      expect(bad.commands).toEqual([])
+    })
   })
 })
