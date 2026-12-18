@@ -23,6 +23,13 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { Effect } from 'effect'
+import {
+  hostNative,
+  hostSync,
+  runHostEffect,
+  type HostOperationFailure,
+} from '../tooling/host-effect.ts'
 
 import type { UiRow } from './installed-app-ui-rows'
 import {
@@ -115,16 +122,46 @@ async function toggleTile(page: Page, verb: 'Enable' | 'Disable', name: string):
  * Runs the optional-view rows against an origin the installed application serves.
  * Screenshots go under `<artifactDirectory>/screenshots/optional-*.png`.
  */
-export async function runInstalledAppOptionalViewRows(
+export function runInstalledAppOptionalViewRows(
   origin: string,
   artifactDirectory: string,
   options: OptionalViewRowsOptions = {}
 ): Promise<UiRow[]> {
+  return runHostEffect(runInstalledAppOptionalViewRowsEffect(origin, artifactDirectory, options))
+}
+
+/** The optional-view rows as one scoped program: the screenshot directory, the browser and the rows. */
+export const runInstalledAppOptionalViewRowsEffect = (
+  origin: string,
+  artifactDirectory: string,
+  options: OptionalViewRowsOptions = {}
+): Effect.Effect<UiRow[], HostOperationFailure> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const screenshotDirectory = join(artifactDirectory, 'screenshots')
+      yield* hostSync(() => mkdirSync(screenshotDirectory, { recursive: true }))
+      const launch = options.launchBrowser ?? (() => chromium.launch())
+      // The browser, and with it every scenario's context, is closed however the rows end; a
+      // failed close is reported as the original error.
+      const browser = yield* Effect.acquireRelease(
+        hostNative(() => launch()),
+        (opened) => Effect.promise(() => opened.close())
+      )
+      return yield* hostNative(() =>
+        driveOptionalViewRows(browser, origin, screenshotDirectory, options)
+      )
+    })
+  )
+
+/** The five scenarios, each in a fresh context of a browser the caller owns. */
+async function driveOptionalViewRows(
+  browser: OptionalViewBrowser,
+  origin: string,
+  screenshotDirectory: string,
+  options: OptionalViewRowsOptions
+): Promise<UiRow[]> {
   const rows: UiRow[] = []
   const railTimeoutMs = options.railTimeoutMs ?? 60_000
-  const screenshotDirectory = join(artifactDirectory, 'screenshots')
-  mkdirSync(screenshotDirectory, { recursive: true })
-  const browser = await (options.launchBrowser ?? (() => chromium.launch()))()
   let shot = 0
   const shoot = async (page: Page, name: string) => {
     shot += 1
@@ -422,8 +459,6 @@ export async function runInstalledAppOptionalViewRows(
         actual: `the optional-view run stopped early: ${error instanceof Error ? error.message : String(error)}`,
       })
     )
-  } finally {
-    await browser.close()
   }
   return rows
 }

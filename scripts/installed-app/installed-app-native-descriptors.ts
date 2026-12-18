@@ -16,6 +16,8 @@ import {
   type Stats,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { Effect } from 'effect'
+import { HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 const KEYS = [
   'ADEA_INSTALLED_ACCEPTANCE_PARENT_FD',
@@ -56,75 +58,111 @@ function compare(fd: number, path: string, mode: number, directory: boolean) {
     throw new Error('native lease descriptor identity mismatch')
 }
 
+/** A refusal, kept as the plain error the synchronous callers have always thrown. */
+const refuse = (message: string) => Effect.fail(new HostOperationFailure(new Error(message)))
+
+/** An absent binding is not acceptance evidence. A partial or invalid one fails. */
+export const readInheritedNativeLeaseEffect = (
+  env: NodeJS.ProcessEnv
+): Effect.Effect<NativeDescriptorBinding | null, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const names = [
+      ...KEYS,
+      'ADEA_INSTALLED_ACCEPTANCE_PARENT',
+      'ADEA_INSTALLED_ACCEPTANCE_ROOT',
+      'ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID',
+    ]
+    if (names.every((key) => env[key] === undefined) && env[RETIRED_CEF_KEY] === undefined)
+      return null
+    if (env[RETIRED_CEF_KEY] !== undefined) return yield* refuse('retired CEF native lease layout')
+    if (names.some((key) => !env[key])) return yield* refuse('incomplete native acceptance lease')
+    const parsed: number[] = []
+    for (const key of KEYS) {
+      const raw = env[key]!
+      if (!/^[0-9]+$/.test(raw)) return yield* refuse('invalid native lease descriptor')
+      const value = Number(raw)
+      if (!Number.isSafeInteger(value) || value < 3)
+        return yield* refuse('invalid native lease descriptor')
+      parsed.push(value)
+    }
+    const descriptors = parsed as unknown as [number, number, number]
+    if (new Set(descriptors).size !== 3) return yield* refuse('duplicate native lease descriptors')
+    const [parentFd, rootFd, lockFd] = descriptors
+    const parent = env.ADEA_INSTALLED_ACCEPTANCE_PARENT!
+    const root = env.ADEA_INSTALLED_ACCEPTANCE_ROOT!
+    const profile = env.ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID!
+    if (
+      !UUID.test(profile) ||
+      parent !== resolve(parent) ||
+      root !== join(parent, `adea-acceptance-${profile}`)
+    )
+      return yield* refuse('invalid native lease path or profile')
+    if (yield* hostSync(() => realpathSync(parent) !== parent || realpathSync(root) !== root))
+      return yield* refuse('native lease path is not canonical')
+    yield* hostSync(() => {
+      compare(parentFd, parent, 0o700, true)
+      compare(rootFd, root, 0o700, true)
+      compare(lockFd, join(root, '.native-lease'), 0o600, false)
+    })
+    const entries = yield* hostSync(() => readdirSync(root))
+    if (entries.length !== 1 || entries[0] !== '.native-lease')
+      return yield* refuse('native lease root contains unexpected data')
+    return {
+      descriptors,
+      environment: {
+        ADEA_INSTALLED_ACCEPTANCE_PARENT: parent,
+        ADEA_INSTALLED_ACCEPTANCE_ROOT: root,
+        ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID: profile,
+        ADEA_INSTALLED_ACCEPTANCE_PARENT_FD: '3',
+        ADEA_INSTALLED_ACCEPTANCE_ROOT_FD: '4',
+        ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: '5',
+      },
+    }
+  })
+
 /** An absent binding is not acceptance evidence. A partial or invalid one throws. */
 export function readInheritedNativeLease(env: NodeJS.ProcessEnv): NativeDescriptorBinding | null {
-  const names = [
-    ...KEYS,
-    'ADEA_INSTALLED_ACCEPTANCE_PARENT',
-    'ADEA_INSTALLED_ACCEPTANCE_ROOT',
-    'ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID',
-  ]
-  if (names.every((key) => env[key] === undefined) && env[RETIRED_CEF_KEY] === undefined)
-    return null
-  if (env[RETIRED_CEF_KEY] !== undefined) throw new Error('retired CEF native lease layout')
-  if (names.some((key) => !env[key])) throw new Error('incomplete native acceptance lease')
-  const descriptors = KEYS.map((key) => {
-    const raw = env[key]!
-    if (!/^[0-9]+$/.test(raw)) throw new Error('invalid native lease descriptor')
-    const value = Number(raw)
-    if (!Number.isSafeInteger(value) || value < 3)
-      throw new Error('invalid native lease descriptor')
-    return value
-  }) as [number, number, number]
-  if (new Set(descriptors).size !== 3) throw new Error('duplicate native lease descriptors')
-  const [parentFd, rootFd, lockFd] = descriptors
-  const parent = env.ADEA_INSTALLED_ACCEPTANCE_PARENT!
-  const root = env.ADEA_INSTALLED_ACCEPTANCE_ROOT!
-  const profile = env.ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID!
-  if (
-    !UUID.test(profile) ||
-    parent !== resolve(parent) ||
-    root !== join(parent, `adea-acceptance-${profile}`)
-  )
-    throw new Error('invalid native lease path or profile')
-  if (realpathSync(parent) !== parent || realpathSync(root) !== root)
-    throw new Error('native lease path is not canonical')
-  compare(parentFd, parent, 0o700, true)
-  compare(rootFd, root, 0o700, true)
-  compare(lockFd, join(root, '.native-lease'), 0o600, false)
-  const entries = readdirSync(root)
-  if (entries.length !== 1 || entries[0] !== '.native-lease')
-    throw new Error('native lease root contains unexpected data')
-  return {
-    descriptors,
-    environment: {
-      ADEA_INSTALLED_ACCEPTANCE_PARENT: parent,
-      ADEA_INSTALLED_ACCEPTANCE_ROOT: root,
-      ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID: profile,
-      ADEA_INSTALLED_ACCEPTANCE_PARENT_FD: '3',
-      ADEA_INSTALLED_ACCEPTANCE_ROOT_FD: '4',
-      ADEA_INSTALLED_ACCEPTANCE_LEASE_FD: '5',
-    },
-  }
+  return runHostSync(readInheritedNativeLeaseEffect(env))
 }
+
+/** Compare the installed library to the separately supplied build receipt.
+ * This checks bytes, not the provenance of the receipt or the loaded image.
+ * The library's descriptor is held for exactly the comparison and always closed.
+ */
+export const verifyNativeLibraryEffect = (
+  path: string,
+  expectedSha256: string
+): Effect.Effect<void, HostOperationFailure> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      if (
+        !/^[0-9a-f]{64}$/.test(expectedSha256) ||
+        (yield* hostSync(() => realpathSync(path))) !== path
+      )
+        return yield* refuse('invalid native library path or digest')
+      const before = yield* hostSync(() => lstatSync(path))
+      if (!before.isFile() || before.nlink !== 1)
+        return yield* refuse('invalid native library file')
+      const fd = yield* Effect.acquireRelease(
+        hostSync(() => openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)),
+        // A failed close surfaces as the original error, as the old `finally` threw it.
+        (held) => Effect.sync(() => closeSync(held))
+      )
+      const held = yield* hostSync(() => fstatSync(fd))
+      if (!held.isFile() || !same(before, held))
+        return yield* refuse('native library identity mismatch')
+      const digest = yield* hostSync(() =>
+        createHash('sha256').update(readFileSync(fd)).digest('hex')
+      )
+      const after = yield* hostSync(() => lstatSync(path))
+      if (!same(held, after) || !after.isFile() || digest !== expectedSha256)
+        return yield* refuse('native library bytes or identity mismatch')
+    })
+  )
 
 /** Compare the installed library to the separately supplied build receipt.
  * This checks bytes, not the provenance of the receipt or the loaded image.
  */
 export function verifyNativeLibrary(path: string, expectedSha256: string): void {
-  if (!/^[0-9a-f]{64}$/.test(expectedSha256) || realpathSync(path) !== path)
-    throw new Error('invalid native library path or digest')
-  const before = lstatSync(path)
-  if (!before.isFile() || before.nlink !== 1) throw new Error('invalid native library file')
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
-  try {
-    const held = fstatSync(fd)
-    if (!held.isFile() || !same(before, held)) throw new Error('native library identity mismatch')
-    const digest = createHash('sha256').update(readFileSync(fd)).digest('hex')
-    const after = lstatSync(path)
-    if (!same(held, after) || !after.isFile() || digest !== expectedSha256)
-      throw new Error('native library bytes or identity mismatch')
-  } finally {
-    closeSync(fd)
-  }
+  runHostSync(verifyNativeLibraryEffect(path, expectedSha256))
 }

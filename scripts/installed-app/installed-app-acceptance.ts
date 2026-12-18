@@ -66,11 +66,20 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { Effect } from 'effect'
 
 import {
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+  runHostSync,
+  type HostOperationFailure,
+} from '../tooling/host-effect.ts'
+import {
   realNativeTools,
-  runLaunchedAcceptance,
-  runNativeAcceptanceEntry,
+  runLaunchedAcceptanceEffect,
+  runNativeAcceptanceEntryEffect,
 } from './installed-app-native-run'
 import { INSTALLED_APP_OPTIONAL_VIEW_ROW_IDS } from './installed-app-optional-view-verdicts'
 import { INSTALLED_APP_UI_ROW_IDS } from './installed-app-ui-rows'
@@ -176,6 +185,26 @@ export type DisposableRoot = Readonly<{
  * child is created in; it is never created, never written into and never
  * removed. The unique child carries the ownership marker.
  */
+export const createDisposableRootEffect = (
+  options: {
+    parent?: string
+    prefix?: string
+    token?: string
+  } = {}
+): Effect.Effect<DisposableRoot, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const parent = resolve(options.parent ?? tmpdir())
+    yield* hostSync(() => mkdirSync(parent, { recursive: true }))
+    const path = yield* hostSync(() =>
+      mkdtempSync(join(parent, options.prefix ?? 'adea-acceptance-'))
+    )
+    const token = options.token ?? randomUUID()
+    const markerPath = join(path, ACCEPTANCE_OWNER_MARKER)
+    yield* hostSync(() => writeFileSync(markerPath, `${token}\n`, { mode: 0o600 }))
+    return { path, token, markerPath, parent }
+  })
+
+/** Creates the unique directory one run owns (see `createDisposableRootEffect`). */
 export function createDisposableRoot(
   options: {
     parent?: string
@@ -183,13 +212,7 @@ export function createDisposableRoot(
     token?: string
   } = {}
 ): DisposableRoot {
-  const parent = resolve(options.parent ?? tmpdir())
-  mkdirSync(parent, { recursive: true })
-  const path = mkdtempSync(join(parent, options.prefix ?? 'adea-acceptance-'))
-  const token = options.token ?? randomUUID()
-  const markerPath = join(path, ACCEPTANCE_OWNER_MARKER)
-  writeFileSync(markerPath, `${token}\n`, { mode: 0o600 })
-  return { path, token, markerPath, parent }
+  return runHostSync(createDisposableRootEffect(options))
 }
 
 /** The outcome of a teardown attempt. */
@@ -202,28 +225,34 @@ export type RootRemoval = Readonly<{ removed: boolean; reason: string }>
  * run's token. A directory without a marker, with a different marker, or one
  * that is not inside the parent it was created in, is left exactly as it is.
  */
+export const removeOwnedRootEffect = (root: DisposableRoot): Effect.Effect<RootRemoval> =>
+  Effect.gen(function* () {
+    const marker = yield* hostSync(() => readFileSync(root.markerPath, 'utf8').trim()).pipe(
+      Effect.orElseSucceed(() => null)
+    )
+    if (marker === null) {
+      return { removed: false, reason: 'the directory carries no ownership marker' }
+    }
+    if (marker !== root.token) {
+      return { removed: false, reason: 'the directory carries another run’s ownership marker' }
+    }
+    if (resolve(root.path) === resolve(root.parent)) {
+      return { removed: false, reason: 'the directory is the parent itself' }
+    }
+    if (!resolve(root.path).startsWith(resolve(root.parent) + '/')) {
+      return { removed: false, reason: 'the directory is outside the parent it was created in' }
+    }
+    const removed = yield* hostSync(() => rmSync(root.path, { force: true, recursive: true })).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false)
+    )
+    if (!removed) return { removed: false, reason: 'the directory could not be removed' }
+    return { removed: true, reason: 'the directory this run created was removed' }
+  })
+
+/** Removes a directory this run created, and nothing else (see `removeOwnedRootEffect`). */
 export function removeOwnedRoot(root: DisposableRoot): RootRemoval {
-  let marker: string
-  try {
-    marker = readFileSync(root.markerPath, 'utf8').trim()
-  } catch {
-    return { removed: false, reason: 'the directory carries no ownership marker' }
-  }
-  if (marker !== root.token) {
-    return { removed: false, reason: 'the directory carries another run’s ownership marker' }
-  }
-  if (resolve(root.path) === resolve(root.parent)) {
-    return { removed: false, reason: 'the directory is the parent itself' }
-  }
-  if (!resolve(root.path).startsWith(resolve(root.parent) + '/')) {
-    return { removed: false, reason: 'the directory is outside the parent it was created in' }
-  }
-  try {
-    rmSync(root.path, { force: true, recursive: true })
-  } catch {
-    return { removed: false, reason: 'the directory could not be removed' }
-  }
-  return { removed: true, reason: 'the directory this run created was removed' }
+  return runHostSync(removeOwnedRootEffect(root))
 }
 
 /**
@@ -325,9 +354,27 @@ export type AcceptanceLog = Readonly<{
   close: () => void
 }>
 
+/**
+ * Opens the run's log file with an explicit descriptor lifecycle.
+ *
+ * The descriptor outlives this program: it belongs to one launch and is closed by that
+ * launch's finalization, so the returned log carries its own `close`.
+ */
+export const openAcceptanceLogEffect = (
+  path: string,
+  ledger?: LogFailureLedger
+): Effect.Effect<AcceptanceLog, HostOperationFailure> =>
+  hostSync(() => openSync(path, 'w')).pipe(
+    Effect.map((descriptor) => acceptanceLog(path, descriptor, ledger))
+  )
+
 /** Opens the run's log file with an explicit descriptor lifecycle. */
 export function openAcceptanceLog(path: string, ledger?: LogFailureLedger): AcceptanceLog {
-  const descriptor = openSync(path, 'w')
+  return runHostSync(openAcceptanceLogEffect(path, ledger))
+}
+
+/** The log over a descriptor that is already open. */
+function acceptanceLog(path: string, descriptor: number, ledger?: LogFailureLedger): AcceptanceLog {
   let failures = 0
   let closed = false
   const record = () => {
@@ -546,14 +593,23 @@ export function assessNativeProfileIsolation(evidence: IsolationEvidence): Nativ
  * the bundle is read, never copied, and the real user's profile is never
  * opened.
  */
+export const isolationEvidenceForBundleEffect = (
+  bundle: string,
+  home = homedir()
+): Effect.Effect<IsolationEvidence> =>
+  Effect.gen(function* () {
+    const identifier = (yield* readBundleIdentifier(bundle)) ?? INSTALLED_APP_IDENTIFIER
+    const channel = yield* readBundleChannel(bundle)
+    const realRoot = join(home, 'Library', 'Application Support', identifier)
+    return {
+      profilePath: resolveOwnedApplicationSupportPath({ identifier, channel, home }),
+      realRoot,
+    }
+  })
+
+/** The evidence a run would offer about its native profile (see `isolationEvidenceForBundleEffect`). */
 export function isolationEvidenceForBundle(bundle: string, home = homedir()): IsolationEvidence {
-  const identifier = readBundleIdentifier(bundle) ?? INSTALLED_APP_IDENTIFIER
-  const channel = readBundleChannel(bundle)
-  const realRoot = join(home, 'Library', 'Application Support', identifier)
-  return {
-    profilePath: resolveOwnedApplicationSupportPath({ identifier, channel, home }),
-    realRoot,
-  }
+  return runHostSync(isolationEvidenceForBundleEffect(bundle, home))
 }
 
 /**
@@ -587,19 +643,39 @@ export type PreflightRun = {
  * pending evidence when the answer is no. It performs no install, no
  * registration, no launch and no profile access.
  */
-export async function runInstalledAppPreflight(dependencies: {
+export const runInstalledAppPreflightEffect = (dependencies: {
+  bundle: string
+  evidence: IsolationEvidence
+  /** Records side effects; the preflight records none. */
+  sideEffects?: RunSideEffects
+}): Effect.Effect<PreflightRun> =>
+  Effect.gen(function* () {
+    const target = yield* readBuildTarget(dependencies.bundle)
+    const scheme = yield* bundleDeclaresScheme(dependencies.bundle)
+    return preflightRun(dependencies, target, scheme)
+  })
+
+/** The side-effect-free preflight (see `runInstalledAppPreflightEffect`). */
+export function runInstalledAppPreflight(dependencies: {
   bundle: string
   evidence: IsolationEvidence
   /** Records side effects; the preflight records none. */
   sideEffects?: RunSideEffects
 }): Promise<PreflightRun> {
+  return runHostEffect(runInstalledAppPreflightEffect(dependencies))
+}
+
+/** The preflight's rows and artifact, from what it read of the bundle. */
+function preflightRun(
+  dependencies: { bundle: string; evidence: IsolationEvidence },
+  target: BuildTarget | null,
+  scheme: boolean
+): PreflightRun {
   const isolation = assessNativeProfileIsolation(dependencies.evidence)
   const checks: AcceptanceCheck[] = []
   const add = (check: AcceptanceCheck) => {
     checks.push(check)
   }
-  const target = readBuildTarget(dependencies.bundle)
-  const scheme = bundleDeclaresScheme(dependencies.bundle)
   add(
     acceptanceRow({
       id: 'installed-bundle-identity',
@@ -681,9 +757,9 @@ export const LAUNCH_DEPENDENT_ROW_IDS = [
   'the-installed-application-recovers-when-the-cloud-returns',
 ] as const
 
-function argValue(name: string): string | undefined {
-  const index = process.argv.indexOf(name)
-  return index >= 0 ? process.argv[index + 1] : undefined
+function argValue(name: string, argv: readonly string[] = process.argv): string | undefined {
+  const index = argv.indexOf(name)
+  return index >= 0 ? argv[index + 1] : undefined
 }
 
 /** The modes the desktop build records; anything else in the bundle is not echoed. */
@@ -741,22 +817,23 @@ export function parseBuildTarget(value: unknown): BuildTarget {
 }
 
 /** The bundle's own recorded build target (the cloud origin it was built for). */
-function readBuildTarget(installedApp: string): BuildTarget | null {
-  let text: string
-  try {
-    text = readFileSync(
+function readBuildTarget(installedApp: string): Effect.Effect<BuildTarget | null> {
+  return hostSync(() =>
+    readFileSync(
       join(installedApp, 'Contents', 'Resources', 'app', 'client', 'adea-desktop-target.json'),
       'utf8'
     )
-  } catch {
-    return null
-  }
-  if (text.length > BUILD_TARGET_MAX_TEXT) return { kind: 'malformed' }
-  try {
-    return parseBuildTarget(JSON.parse(text))
-  } catch {
-    return { kind: 'malformed' }
-  }
+  ).pipe(
+    Effect.map((text): BuildTarget | null => {
+      if (text.length > BUILD_TARGET_MAX_TEXT) return { kind: 'malformed' }
+      try {
+        return parseBuildTarget(JSON.parse(text))
+      } catch {
+        return { kind: 'malformed' }
+      }
+    }),
+    Effect.orElseSucceed(() => null)
+  )
 }
 
 /** The artifact's wording for a target: only the validated mode and origin, or a fixed phrase. */
@@ -768,38 +845,40 @@ function describeBuildTarget(target: BuildTarget | null): string {
   return `the recorded target is ${target.mode} (${target.cloudOrigin})`
 }
 
+/** The bundle's own identity record; a record that cannot be read or parsed is absent. */
+function readBundleIdentity(
+  appBundle: string
+): Effect.Effect<{ identifier?: unknown; channel?: unknown } | null> {
+  return hostSync(
+    () =>
+      JSON.parse(
+        readFileSync(join(appBundle, 'Contents', 'Resources', 'version.json'), 'utf8')
+      ) as { identifier?: unknown; channel?: unknown }
+  ).pipe(Effect.orElseSucceed(() => null))
+}
+
 /** The identifier the installed bundle carries. */
-function readBundleIdentifier(appBundle: string): string | null {
-  try {
-    const identity = JSON.parse(
-      readFileSync(join(appBundle, 'Contents', 'Resources', 'version.json'), 'utf8')
-    ) as { identifier?: unknown }
-    return typeof identity.identifier === 'string' ? identity.identifier : null
-  } catch {
-    return null
-  }
+function readBundleIdentifier(appBundle: string): Effect.Effect<string | null> {
+  return readBundleIdentity(appBundle).pipe(
+    Effect.map((identity) =>
+      typeof identity?.identifier === 'string' ? identity.identifier : null
+    )
+  )
 }
 
 /** The channel the installed bundle was built for. */
-function readBundleChannel(installedApp: string): string {
-  try {
-    const identity = JSON.parse(
-      readFileSync(join(installedApp, 'Contents', 'Resources', 'version.json'), 'utf8')
-    ) as { channel?: unknown }
-    return typeof identity.channel === 'string' ? identity.channel : 'dev'
-  } catch {
-    return 'dev'
-  }
+function readBundleChannel(installedApp: string): Effect.Effect<string> {
+  return readBundleIdentity(installedApp).pipe(
+    Effect.map((identity) => (typeof identity?.channel === 'string' ? identity.channel : 'dev'))
+  )
 }
 
 /** The `adea://` URL-scheme registration the installed bundle declares. */
-function bundleDeclaresScheme(installedApp: string): boolean {
-  try {
-    const plist = readFileSync(join(installedApp, 'Contents', 'Info.plist'), 'utf8')
-    return plist.includes(`<string>${INSTALLED_APP_SCHEME}</string>`)
-  } catch {
-    return false
-  }
+function bundleDeclaresScheme(installedApp: string): Effect.Effect<boolean> {
+  return hostSync(() => readFileSync(join(installedApp, 'Contents', 'Info.plist'), 'utf8')).pipe(
+    Effect.map((plist) => plist.includes(`<string>${INSTALLED_APP_SCHEME}</string>`)),
+    Effect.orElseSucceed(() => false)
+  )
 }
 
 export type RunningApp = {
@@ -868,28 +947,82 @@ export type TeardownOutcome = Readonly<{
  * FAILURE, not a success: the outcome says the process was not observed to
  * exit, so the caller can record it before the verdict is taken.
  */
-export async function waitForProcessExit(
+export const waitForProcessExitEffect = (
+  probe: ProcessExitProbe,
+  timeoutMs = 10_000
+): Effect.Effect<TeardownOutcome> =>
+  Effect.suspend(() => {
+    if (probe.exitCode !== null || probe.signalCode !== null) {
+      return Effect.succeed<TeardownOutcome>({ completed: true, problems: [] })
+    }
+    const exited = Effect.callback<TeardownOutcome>((resume) => {
+      const onExit = () => {
+        probe.off('exit', onExit)
+        resume(Effect.succeed({ completed: true, problems: [] }))
+      }
+      probe.once('exit', onExit)
+      return Effect.sync(() => {
+        probe.off('exit', onExit)
+      })
+    })
+    const timedOut = Effect.sleep(timeoutMs).pipe(
+      Effect.as<TeardownOutcome>({
+        completed: false,
+        problems: [`the application process did not exit within ${timeoutMs}ms`],
+      })
+    )
+    return Effect.raceFirst(exited, timedOut)
+  })
+
+/** Waits for the application process to go, bounded (see `waitForProcessExitEffect`). */
+export function waitForProcessExit(
   probe: ProcessExitProbe,
   timeoutMs = 10_000
 ): Promise<TeardownOutcome> {
-  if (probe.exitCode !== null || probe.signalCode !== null) {
-    return { completed: true, problems: [] }
-  }
-  return new Promise<TeardownOutcome>((resolve_) => {
-    const finish = (completed: boolean, problem?: string) => {
-      clearTimeout(timer)
-      probe.off('exit', onExit)
-      resolve_({
-        completed,
-        problems: problem === undefined ? [] : [problem],
-      })
+  return runHostEffect(waitForProcessExitEffect(probe, timeoutMs))
+}
+
+/** How one output stream ended: nothing when it drained, otherwise the fixed reason it did not. */
+function drainOutputStream(
+  stream: OutputStreamProbe | null | undefined,
+  index: number,
+  timeoutMs: number
+): Effect.Effect<string | undefined> {
+  return Effect.suspend(() => {
+    // A missing stream, or one that has already ended, is drained.
+    if (!stream || stream.readableEnded === true) return Effect.succeed(undefined)
+    // A stream that is already destroyed and never ended is a failed drain: its trailing bytes
+    // were discarded.
+    if (stream.destroyed === true) {
+      return Effect.succeed(
+        `the application's output stream ${index} was destroyed before it ended`
+      )
     }
-    const onExit = () => finish(true)
-    const timer = setTimeout(
-      () => finish(false, `the application process did not exit within ${timeoutMs}ms`),
-      timeoutMs
+    const settled = Effect.callback<string | undefined>((resume) => {
+      const detach = () => {
+        stream.removeListener?.('end', onEnd)
+        stream.removeListener?.('close', onClose)
+        stream.removeListener?.('error', onError)
+      }
+      const finish = (problem?: string) => {
+        detach()
+        resume(Effect.succeed(problem))
+      }
+      const onEnd = () => finish()
+      const onClose = () =>
+        finish(`the application's output stream ${index} closed before it ended`)
+      // The stream's own failure is recorded as a fixed reason; the error itself is never carried
+      // into the artifact.
+      const onError = () => finish(`the application's output stream ${index} failed while draining`)
+      stream.once('end', onEnd)
+      stream.once('close', onClose)
+      stream.once('error', onError)
+      return Effect.sync(detach)
+    })
+    const timedOut = Effect.sleep(timeoutMs).pipe(
+      Effect.as(`the application's output stream ${index} did not end within ${timeoutMs}ms`)
     )
-    probe.once('exit', onExit)
+    return Effect.raceFirst(settled, timedOut)
   })
 }
 
@@ -907,58 +1040,27 @@ export async function waitForProcessExit(
  * failure reasons are fixed and carry no stream text, so a path, a value or
  * an error message cannot reach the artifact.
  */
-export async function drainOutputStreams(
+export const drainOutputStreamsEffect = (
+  streams: readonly (OutputStreamProbe | null | undefined)[],
+  timeoutMs = 5_000
+): Effect.Effect<TeardownOutcome> =>
+  Effect.all(
+    streams.map((stream, index) => drainOutputStream(stream, index, timeoutMs)),
+    { concurrency: 'unbounded' }
+  ).pipe(
+    Effect.map((outcomes) => {
+      const problems = outcomes.filter((problem): problem is string => problem !== undefined)
+      // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+      return { completed: problems.length === 0, problems: [...problems].sort() }
+    })
+  )
+
+/** Waits for the application's output streams to end, bounded (see `drainOutputStreamsEffect`). */
+export function drainOutputStreams(
   streams: readonly (OutputStreamProbe | null | undefined)[],
   timeoutMs = 5_000
 ): Promise<TeardownOutcome> {
-  const problems: string[] = []
-  await Promise.all(
-    streams.map(
-      (stream, index) =>
-        new Promise<void>((resolve_) => {
-          if (!stream) {
-            resolve_()
-            return
-          }
-          // A stream that has already ended is drained.
-          if (stream.readableEnded === true) {
-            resolve_()
-            return
-          }
-          // A stream that is already destroyed and never ended is a failed
-          // drain: its trailing bytes were discarded.
-          if (stream.destroyed === true) {
-            problems.push(`the application's output stream ${index} was destroyed before it ended`)
-            resolve_()
-            return
-          }
-          const finish = (problem?: string) => {
-            clearTimeout(timer)
-            stream.removeListener?.('end', onEnd)
-            stream.removeListener?.('close', onClose)
-            stream.removeListener?.('error', onError)
-            if (problem !== undefined) problems.push(problem)
-            resolve_()
-          }
-          const onEnd = () => finish()
-          const onClose = () =>
-            finish(`the application's output stream ${index} closed before it ended`)
-          // The stream's own failure is recorded as a fixed reason; the error
-          // itself is never carried into the artifact.
-          const onError = () =>
-            finish(`the application's output stream ${index} failed while draining`)
-          const timer = setTimeout(
-            () =>
-              finish(`the application's output stream ${index} did not end within ${timeoutMs}ms`),
-            timeoutMs
-          )
-          stream.once('end', onEnd)
-          stream.once('close', onClose)
-          stream.once('error', onError)
-        })
-    )
-  )
-  return { completed: problems.length === 0, problems: problems.toSorted() }
+  return runHostEffect(drainOutputStreamsEffect(streams, timeoutMs))
 }
 
 /**
@@ -1009,24 +1111,33 @@ export function createFinalizingStop(dependencies: FinalizingStopDependencies): 
   let inFlight: Promise<void> | undefined
   return {
     stop() {
-      inFlight ??= (async () => {
-        try {
-          dependencies.signal()
-        } catch {
-          /* the process may already be gone */
-        }
-        const exit = await waitForProcessExit(dependencies.exit, dependencies.bounds?.exit)
-        const drain = await drainOutputStreams(dependencies.streams, dependencies.bounds?.drain)
-        dependencies.close()
-        for (const problem of [...exit.problems, ...drain.problems]) {
-          problems.push(problem)
-          dependencies.ledger.record()
-        }
-      })()
+      inFlight ??= runHostEffect(finalizeLaunchEffect(dependencies, problems))
       return inFlight
     },
     problems: () => problems,
   }
+}
+
+/** One launch's finalization, in its fixed order, recording what did not complete. */
+function finalizeLaunchEffect(
+  dependencies: FinalizingStopDependencies,
+  problems: string[]
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    yield* hostSync(() => dependencies.signal()).pipe(
+      // The process may already be gone.
+      Effect.ignore
+    )
+    const exit = yield* waitForProcessExitEffect(dependencies.exit, dependencies.bounds?.exit)
+    const drain = yield* drainOutputStreamsEffect(dependencies.streams, dependencies.bounds?.drain)
+    yield* hostSync(() => dependencies.close())
+    yield* Effect.sync(() => {
+      for (const problem of [...exit.problems, ...drain.problems]) {
+        problems.push(problem)
+        dependencies.ledger.record()
+      }
+    })
+  })
 }
 
 /**
@@ -1036,25 +1147,35 @@ export function createFinalizingStop(dependencies: FinalizingStopDependencies): 
  * AFTER every one of them is finished. A verdict taken earlier could miss the
  * final close failure and the trailing output of the last launch.
  */
-export async function finalizeAndAssessLaunches(
+export const finalizeAndAssessLaunchesEffect = (
+  launches: readonly RunningApp[],
+  ledger: LogFailureLedger
+): Effect.Effect<{
+  failures: number
+  completeness: { status: AcceptanceStatus; actual: string }
+}> =>
+  Effect.gen(function* () {
+    for (const app of launches) {
+      yield* hostNative(() => app.stop()).pipe(
+        // A stop that fails means the launch's output may never have been
+        // written in full: that is a failure of the run's evidence, and it is
+        // counted before the verdict is taken.
+        Effect.catch(() => Effect.sync(() => ledger.record()))
+      )
+    }
+    const failures = ledger.count()
+    return { failures, completeness: assessLogCompleteness(failures, launches.length) }
+  })
+
+/** Finalizes EVERY launch and only then decides the verdict (see `finalizeAndAssessLaunchesEffect`). */
+export function finalizeAndAssessLaunches(
   launches: readonly RunningApp[],
   ledger: LogFailureLedger
 ): Promise<{
   failures: number
   completeness: { status: AcceptanceStatus; actual: string }
 }> {
-  for (const app of launches) {
-    try {
-      await app.stop()
-    } catch {
-      // A stop that fails means the launch's output may never have been
-      // written in full: that is a failure of the run's evidence, and it is
-      // counted before the verdict is taken.
-      ledger.record()
-    }
-  }
-  const failures = ledger.count()
-  return { failures, completeness: assessLogCompleteness(failures, launches.length) }
+  return runHostEffect(finalizeAndAssessLaunchesEffect(launches, ledger))
 }
 
 /**
@@ -1113,14 +1234,8 @@ export type AcceptanceRun = {
   artifact: Record<string, unknown>
 }
 
-/**
- * Runs the installed-application acceptance lane.
- *
- * Every dependency the lane needs is injected, so the decision logic can be
- * exercised without an installed application, a browser, or an operating
- * system. The default dependencies are the real ones.
- */
-export async function runInstalledAppAcceptance(dependencies: {
+/** The dependencies the lane takes; the default dependencies are the real ones. */
+export type InstalledAppAcceptanceDependencies = {
   bundle: string
   profile: AcceptanceProfile
   /**
@@ -1141,85 +1256,105 @@ export async function runInstalledAppAcceptance(dependencies: {
   stopCloud?: () => Promise<boolean>
   /** Starts the local cloud again. */
   startCloud?: () => Promise<boolean>
-}): Promise<AcceptanceRun> {
-  const checks: AcceptanceCheck[] = []
-  const add = (check: AcceptanceCheck) => {
-    checks.push(check)
-    // The row log is this lane's own report, not a test runner's verdict. A
-    // line that opens with the bare token `FAIL` is read as a failing test by
-    // every CI log scanner, and these rows are printed while the lane's own
-    // tests run — so the status is namespaced and spelled with the same
-    // vocabulary the artifact uses, and no line can be mistaken for a verdict.
-    console.log(
-      `installed-app acceptance: row ${check.status.padEnd(7)} ${check.id}: ${check.actual}`
-    )
-  }
-  const profile = dependencies.profile
+}
 
-  // 1. The installed bundle's own identity.
-  const target = readBuildTarget(profile.installedApp)
-  add(
-    acceptanceRow({
-      id: 'installed-bundle-identity',
-      expected: `the installed bundle declares the ${INSTALLED_APP_SCHEME} URL scheme and carries its build target record`,
-      actual: bundleDeclaresScheme(profile.installedApp)
-        ? `the scheme is declared; ${describeBuildTarget(target)}`
-        : 'the installed bundle does not declare the URL scheme',
-      status:
-        bundleDeclaresScheme(profile.installedApp) && target?.kind === 'valid' ? 'pass' : 'fail',
-      evidence: 'host',
-    })
-  )
-
-  // 2. The launch gate.
-  //
-  // Launching the installed application makes the native renderer write its
-  // profile into the REAL user's Application Support directory: the
-  // disposable HOME the lane sets does not move that path, and the devkit
-  // exposes no per-run root. A path that did not exist before the run proves
-  // nothing — a real installation can create or use it concurrently — so the
-  // lane does not launch on that basis. Without a proved isolation route the
-  // lane records every row that needs the running application as PENDING, with
-  // the exact contract that is missing, and touches nothing.
-  const evidence =
-    dependencies.isolationEvidence ?? isolationEvidenceForBundle(profile.installedApp)
-  const isolation = assessNativeProfileIsolation(evidence)
-  if (!isolation.isolated) {
-    const pending = launchDependentRows(isolation.missing ?? 'the isolation contract is unknown')
-    for (const row of pending) add(row)
-    const summary = summarizeAcceptance(checks)
-    return {
-      checks,
-      artifact: {
-        summary,
-        origin: INSTALLED_APP_ORIGIN,
-        bundle: redactRecordedText(dependencies.bundle),
-        profileRoot: redactRecordedText(profile.root),
-        competingCopies: [],
-        isolation: {
-          isolated: isolation.isolated,
-          missing: isolation.missing,
-          profilePath: redactRecordedText(isolation.profilePath),
-        },
-        launched: false,
-        checks,
-      },
+/** The installed-application acceptance lane as one program (see `runInstalledAppAcceptance`). */
+export const runInstalledAppAcceptanceEffect = (
+  dependencies: InstalledAppAcceptanceDependencies
+): Effect.Effect<AcceptanceRun, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const checks: AcceptanceCheck[] = []
+    const add = (check: AcceptanceCheck) => {
+      checks.push(check)
+      // The row log is this lane's own report, not a test runner's verdict. A
+      // line that opens with the bare token `FAIL` is read as a failing test by
+      // every CI log scanner, and these rows are printed while the lane's own
+      // tests run — so the status is namespaced and spelled with the same
+      // vocabulary the artifact uses, and no line can be mistaken for a verdict.
+      console.log(
+        `installed-app acceptance: row ${check.status.padEnd(7)} ${check.id}: ${check.actual}`
+      )
     }
-  }
+    const profile = dependencies.profile
 
-  // 3. The gate proved the native profile isolated, so the rows that need the
-  //    running application are the native half's work.
-  return runLaunchedAcceptance(
-    {
-      bundle: dependencies.bundle,
-      profile,
-      isolationEvidence: evidence,
-      checks,
-      add,
-      dependencies,
-    },
-    realNativeTools
-  )
+    // 1. The installed bundle's own identity.
+    const target = yield* readBuildTarget(profile.installedApp)
+    const scheme = yield* bundleDeclaresScheme(profile.installedApp)
+    add(
+      acceptanceRow({
+        id: 'installed-bundle-identity',
+        expected: `the installed bundle declares the ${INSTALLED_APP_SCHEME} URL scheme and carries its build target record`,
+        actual: scheme
+          ? `the scheme is declared; ${describeBuildTarget(target)}`
+          : 'the installed bundle does not declare the URL scheme',
+        status: scheme && target?.kind === 'valid' ? 'pass' : 'fail',
+        evidence: 'host',
+      })
+    )
+
+    // 2. The launch gate.
+    //
+    // Launching the installed application makes the native renderer write its
+    // profile into the REAL user's Application Support directory: the
+    // disposable HOME the lane sets does not move that path, and the devkit
+    // exposes no per-run root. A path that did not exist before the run proves
+    // nothing — a real installation can create or use it concurrently — so the
+    // lane does not launch on that basis. Without a proved isolation route the
+    // lane records every row that needs the running application as PENDING, with
+    // the exact contract that is missing, and touches nothing.
+    const evidence =
+      dependencies.isolationEvidence ??
+      (yield* isolationEvidenceForBundleEffect(profile.installedApp))
+    const isolation = assessNativeProfileIsolation(evidence)
+    if (!isolation.isolated) {
+      const pending = launchDependentRows(isolation.missing ?? 'the isolation contract is unknown')
+      for (const row of pending) add(row)
+      const summary = summarizeAcceptance(checks)
+      return {
+        checks,
+        artifact: {
+          summary,
+          origin: INSTALLED_APP_ORIGIN,
+          bundle: redactRecordedText(dependencies.bundle),
+          profileRoot: redactRecordedText(profile.root),
+          competingCopies: [],
+          isolation: {
+            isolated: isolation.isolated,
+            missing: isolation.missing,
+            profilePath: redactRecordedText(isolation.profilePath),
+          },
+          launched: false,
+          checks,
+        },
+      }
+    }
+
+    // 3. The gate proved the native profile isolated, so the rows that need the
+    //    running application are the native half's work.
+    return yield* runLaunchedAcceptanceEffect(
+      {
+        bundle: dependencies.bundle,
+        profile,
+        isolationEvidence: evidence,
+        checks,
+        add,
+        dependencies,
+      },
+      realNativeTools
+    )
+  })
+
+/**
+ * Runs the installed-application acceptance lane.
+ *
+ * Every dependency the lane needs is injected, so the decision logic can be
+ * exercised without an installed application, a browser, or an operating
+ * system. The default dependencies are the real ones.
+ */
+export function runInstalledAppAcceptance(
+  dependencies: InstalledAppAcceptanceDependencies
+): Promise<AcceptanceRun> {
+  return runHostEffect(runInstalledAppAcceptanceEffect(dependencies))
 }
 
 /**
@@ -1232,55 +1367,71 @@ export function defaultArtifactPath(root: DisposableRoot): string {
   return join(root.parent, `${basename(root.path)}-installed-app-acceptance.json`)
 }
 
+/**
+ * The lane's entry point, as a program that answers the process exit code.
+ *
+ * It reads its arguments from `argv` and exits nothing itself.
+ */
+export const mainEffect = (
+  argv: readonly string[] = process.argv
+): Effect.Effect<number, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const bundle = argValue('--app-bundle', argv)
+    const artifactPath = argValue('--artifact', argv)
+    const profileParent = argValue('--profile-parent', argv) ?? tmpdir()
+    if (!bundle) {
+      console.error(
+        'usage: installed-app-acceptance.ts --app-bundle <path> [--artifact <path>] [--profile-parent <dir>]'
+      )
+      return 2
+    }
+
+    // The DECISION comes first, and it is side-effect free: the preflight reads
+    // the bundle's own identity and touches nothing else. Before this point
+    // the lane has NOT copied the bundle, NOT registered it with
+    // LaunchServices, NOT launched anything and NOT touched the real user's
+    // profile.
+    const evidence = yield* isolationEvidenceForBundleEffect(resolve(bundle))
+    const isolation = assessNativeProfileIsolation(evidence)
+    if (!isolation.isolated) {
+      const preflight = yield* runInstalledAppPreflightEffect({ bundle: resolve(bundle), evidence })
+      const destination =
+        artifactPath ??
+        join(profileParent, `adea-acceptance-preflight-${randomUUID().slice(0, 8)}.json`)
+      yield* hostSync(() => {
+        mkdirSync(dirname(destination), { recursive: true })
+        writeFileSync(destination, `${JSON.stringify(preflight.artifact, null, 2)}\n`)
+      })
+      console.error(
+        `installed-app acceptance: ${isolation.missing}; the application is NOT installed, NOT registered and NOT launched, and every row that needs it stays pending`
+      )
+      console.log(
+        `installed-app acceptance: ${JSON.stringify(preflight.artifact.summary)} -> ${destination}`
+      )
+      return 1
+    }
+
+    const { exitCode } = yield* runNativeAcceptanceEntryEffect(
+      {
+        bundle: resolve(bundle),
+        profileParent,
+        artifactPath,
+        evidence,
+        stopCloudCommand: argValue('--cloud-stop-command', argv),
+        startCloudCommand: argValue('--cloud-start-command', argv),
+      },
+      realNativeTools
+    )
+    return exitCode
+  })
+
 /** The lane's entry point. */
 export async function main(): Promise<void> {
-  const bundle = argValue('--app-bundle')
-  const artifactPath = argValue('--artifact')
-  const profileParent = argValue('--profile-parent') ?? tmpdir()
-  if (!bundle) {
-    console.error(
-      'usage: installed-app-acceptance.ts --app-bundle <path> [--artifact <path>] [--profile-parent <dir>]'
-    )
-    process.exit(2)
-  }
-
-  // The DECISION comes first, and it is side-effect free: the preflight reads
-  // the bundle's own identity and touches nothing else. Before this point
-  // the lane has NOT copied the bundle, NOT registered it with
-  // LaunchServices, NOT launched anything and NOT touched the real user's
-  // profile.
-  const evidence = isolationEvidenceForBundle(resolve(bundle))
-  const isolation = assessNativeProfileIsolation(evidence)
-  if (!isolation.isolated) {
-    const preflight = await runInstalledAppPreflight({ bundle: resolve(bundle), evidence })
-    const destination =
-      artifactPath ??
-      join(profileParent, `adea-acceptance-preflight-${randomUUID().slice(0, 8)}.json`)
-    mkdirSync(dirname(destination), { recursive: true })
-    writeFileSync(destination, `${JSON.stringify(preflight.artifact, null, 2)}\n`)
-    console.error(
-      `installed-app acceptance: ${isolation.missing}; the application is NOT installed, NOT registered and NOT launched, and every row that needs it stays pending`
-    )
-    console.log(
-      `installed-app acceptance: ${JSON.stringify(preflight.artifact.summary)} -> ${destination}`
-    )
-    process.exit(1)
-  }
-
-  const { exitCode } = await runNativeAcceptanceEntry(
-    {
-      bundle: resolve(bundle),
-      profileParent,
-      artifactPath,
-      evidence,
-      stopCloudCommand: argValue('--cloud-stop-command'),
-      startCloudCommand: argValue('--cloud-start-command'),
-    },
-    realNativeTools
-  )
-  process.exit(exitCode)
+  process.exit(await runHostEffect(mainEffect(process.argv)))
 }
 
 if (import.meta.main) {
-  await main()
+  await runHostMain(
+    mainEffect(process.argv).pipe(Effect.flatMap((code) => Effect.sync(() => process.exit(code))))
+  )
 }

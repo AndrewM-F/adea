@@ -26,26 +26,35 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { Effect } from 'effect'
 
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostSync,
+} from '../tooling/host-effect.ts'
 import {
   acceptanceRow,
   assessNativeProfileIsolation,
-  createDisposableRoot,
+  createDisposableRootEffect,
   createFinalizingStop,
   createLogFailureLedger,
   defaultArtifactPath,
-  finalizeAndAssessLaunches,
+  finalizeAndAssessLaunchesEffect,
   INSTALLED_APP_IDENTIFIER,
   INSTALLED_APP_ORIGIN,
   INSTALLED_APP_SCHEME,
-  openAcceptanceLog,
+  openAcceptanceLogEffect,
   redactRecordedText,
-  removeOwnedRoot,
+  removeOwnedRootEffect,
   resolveAcceptanceProfile,
   assessSocketObservation,
-  runInstalledAppAcceptance,
+  runInstalledAppAcceptanceEffect,
   summarizeAcceptance,
   type AcceptanceCheck,
+  type AcceptanceLog,
   type AcceptanceProfile,
   type AcceptanceRun,
   type IsolationEvidence,
@@ -55,7 +64,10 @@ import {
   type RunningApp,
 } from './installed-app-acceptance'
 import { runInstalledAppUiRows } from './installed-app-ui-rows'
-import { readInheritedNativeLease, verifyNativeLibrary } from './installed-app-native-descriptors'
+import {
+  readInheritedNativeLeaseEffect,
+  verifyNativeLibraryEffect,
+} from './installed-app-native-descriptors'
 
 /** LaunchServices' registration tool, used the way an installer uses it. */
 export const LSREGISTER =
@@ -156,33 +168,56 @@ export function assertRealToolsAdmitted(tools: NativeTools, evidence: IsolationE
   }
 }
 
+/**
+ * Polls until the probe reports true or the bound passes; a timeout is a failure.
+ *
+ * The clock and the pause are the tools', so a scripted clock drives the bound.
+ */
+export const waitUntilEffect = (
+  probe: Effect.Effect<boolean, unknown>,
+  timeoutMs: number,
+  label: string,
+  tools: NativeTools
+): Effect.Effect<boolean, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const deadline = (yield* hostSync(() => tools.now())) + timeoutMs
+    while ((yield* hostSync(() => tools.now())) < deadline) {
+      // The probe is expected to fail while the application is starting.
+      if (yield* probe.pipe(Effect.orElseSucceed(() => false))) return true
+      yield* hostNative(() => tools.sleep(500))
+    }
+    console.error(`installed-app acceptance: timed out waiting for ${label}`)
+    return false
+  })
+
 /** Polls until the probe reports true or the bound passes; a timeout is a failure. */
-export async function waitFor(
+export const waitForEffect = (
+  probe: () => Promise<boolean>,
+  timeoutMs: number,
+  label: string,
+  tools: NativeTools
+): Effect.Effect<boolean, HostOperationFailure> =>
+  waitUntilEffect(hostNative(probe), timeoutMs, label, tools)
+
+/** Polls until the probe reports true or the bound passes; a timeout is a failure. */
+export function waitFor(
   probe: () => Promise<boolean>,
   timeoutMs: number,
   label: string,
   tools: NativeTools
 ): Promise<boolean> {
-  const deadline = tools.now() + timeoutMs
-  while (tools.now() < deadline) {
-    try {
-      if (await probe()) return true
-    } catch {
-      /* the probe is expected to fail while the application is starting */
-    }
-    await tools.sleep(500)
-  }
-  console.error(`installed-app acceptance: timed out waiting for ${label}`)
-  return false
+  return runHostEffect(waitForEffect(probe, timeoutMs, label, tools))
 }
 
 /** The mode of a directory, as the two low bits the owner cares about. */
+export const directoryModeEffect = (path: string): Effect.Effect<string | null> =>
+  hostSync(() => (statSync(path).mode & 0o777).toString(8).padStart(3, '0')).pipe(
+    Effect.orElseSucceed(() => null)
+  )
+
+/** The mode of a directory, as the two low bits the owner cares about. */
 export function directoryMode(path: string): string | null {
-  try {
-    return (statSync(path).mode & 0o777).toString(8).padStart(3, '0')
-  } catch {
-    return null
-  }
+  return runHostSync(directoryModeEffect(path))
 }
 
 /**
@@ -197,18 +232,34 @@ export function directoryMode(path: string): string | null {
  * The install root is inside the run's own directory, which the run created
  * and owns; nothing outside it is removed.
  */
+export const installBundleEffect = (
+  sourceBundle: string,
+  profile: AcceptanceProfile,
+  tools: NativeTools
+): Effect.Effect<void, HostOperationFailure> =>
+  Effect.gen(function* () {
+    yield* hostSync(() => mkdirSync(profile.installRoot, { recursive: true }))
+    const copied = yield* hostSync(() =>
+      tools.runSync('/usr/bin/ditto', [sourceBundle, profile.installedApp], {
+        stdio: 'inherit',
+      })
+    )
+    if (copied.status !== 0 || !(yield* hostSync(() => existsSync(profile.installedApp)))) {
+      return yield* Effect.fail(
+        new HostOperationFailure(
+          new Error(`the candidate bundle was not installed at ${profile.installedApp}`)
+        )
+      )
+    }
+  })
+
+/** Copies the candidate bundle into the disposable install root (see `installBundleEffect`). */
 export function installBundle(
   sourceBundle: string,
   profile: AcceptanceProfile,
   tools: NativeTools
 ): void {
-  mkdirSync(profile.installRoot, { recursive: true })
-  const copied = tools.runSync('/usr/bin/ditto', [sourceBundle, profile.installedApp], {
-    stdio: 'inherit',
-  })
-  if (copied.status !== 0 || !existsSync(profile.installedApp)) {
-    throw new Error(`the candidate bundle was not installed at ${profile.installedApp}`)
-  }
+  runHostSync(installBundleEffect(sourceBundle, profile, tools))
 }
 
 /**
@@ -217,37 +268,115 @@ export function installBundle(
  * Every peer of a connected socket, as `lsof` reports it. A listening socket
  * has no peer and is not one.
  */
+export const installedApplicationPeersEffect = (
+  installedApp: string,
+  tools: NativeTools
+): Effect.Effect<string[], HostOperationFailure> =>
+  Effect.gen(function* () {
+    const pids = (
+      (yield* hostSync(
+        () => tools.runSync('/usr/bin/pgrep', ['-f', installedApp], { capture: true }).stdout
+      )) ?? ''
+    )
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+    if (pids.length === 0) return []
+    const listing = yield* hostSync(
+      () =>
+        tools.runSync('/usr/sbin/lsof', ['-nP', '-iTCP', '-a', '-p', ...pids], {
+          capture: true,
+          maxBuffer: 8 * 1024 * 1024,
+        }).stdout
+    )
+    if (typeof listing !== 'string') return []
+    const peers: string[] = []
+    for (const line of listing.split('\n').slice(1)) {
+      if (line.includes('(LISTEN)')) continue
+      const peer = line.split(/->\s*/)[1]?.trim()
+      if (peer) peers.push(peer)
+    }
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    return [...new Set(peers)].sort()
+  })
+
+/** The TCP peers the installed application's own processes are talking to. */
 export function installedApplicationPeers(installedApp: string, tools: NativeTools): string[] {
-  const pids = (
-    tools.runSync('/usr/bin/pgrep', ['-f', installedApp], { capture: true }).stdout ?? ''
-  )
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-  if (pids.length === 0) return []
-  const listing = tools.runSync('/usr/sbin/lsof', ['-nP', '-iTCP', '-a', '-p', ...pids], {
-    capture: true,
-    maxBuffer: 8 * 1024 * 1024,
-  }).stdout
-  if (typeof listing !== 'string') return []
-  const peers: string[] = []
-  for (const line of listing.split('\n').slice(1)) {
-    if (line.includes('(LISTEN)')) continue
-    const peer = line.split(/->\s*/)[1]?.trim()
-    if (peer) peers.push(peer)
-  }
-  return [...new Set(peers)].toSorted()
+  return runHostSync(installedApplicationPeersEffect(installedApp, tools))
 }
 
 /** Registers the installed copy with LaunchServices, the way an installer does. */
+export const registerWithLaunchServicesEffect = (
+  installedApp: string,
+  tools: NativeTools
+): Effect.Effect<boolean, HostOperationFailure> =>
+  hostSync(() => tools.runSync(LSREGISTER, ['-f', installedApp], { capture: true }).status === 0)
+
+/** Registers the installed copy with LaunchServices, the way an installer does. */
 export function registerWithLaunchServices(installedApp: string, tools: NativeTools): boolean {
-  return tools.runSync(LSREGISTER, ['-f', installedApp], { capture: true }).status === 0
+  return runHostSync(registerWithLaunchServicesEffect(installedApp, tools))
 }
 
 /** Removes the installed copy from LaunchServices. */
+export const deregisterFromLaunchServicesEffect = (
+  installedApp: string,
+  tools: NativeTools
+): Effect.Effect<void, HostOperationFailure> =>
+  hostSync(() => {
+    tools.runSync(LSREGISTER, ['-u', installedApp], { stdio: 'ignore' })
+  })
+
+/** Removes the installed copy from LaunchServices. */
 export function deregisterFromLaunchServices(installedApp: string, tools: NativeTools): void {
-  tools.runSync(LSREGISTER, ['-u', installedApp], { stdio: 'ignore' })
+  runHostSync(deregisterFromLaunchServicesEffect(installedApp, tools))
 }
+
+/** Launches the installed application with the disposable profile. */
+export const launchInstalledAppEffect = (
+  profile: AcceptanceProfile,
+  ledger: LogFailureLedger,
+  index: number,
+  tools: NativeTools
+): Effect.Effect<RunningApp, HostOperationFailure> =>
+  Effect.gen(function* () {
+    // One log file per launch: a second launch must not truncate the first
+    // launch's evidence.
+    const logPath = join(profile.root, `installed-app-${index}.log`)
+    const launcher = join(profile.installedApp, 'Contents', 'MacOS', 'launcher')
+    const binding = yield* readInheritedNativeLeaseEffect(process.env)
+    if (!binding && tools === realNativeTools)
+      return yield* Effect.fail(
+        new HostOperationFailure(new Error('native acceptance lease is missing'))
+      )
+    if (binding) {
+      const digest = process.env.ADEA_INSTALLED_ACCEPTANCE_LIBRARY_SHA256
+      if (!digest)
+        return yield* Effect.fail(
+          new HostOperationFailure(new Error('native acceptance library digest is missing'))
+        )
+      yield* verifyNativeLibraryEffect(
+        join(profile.installedApp, 'Contents', 'MacOS', 'libNativeWrapper.dylib'),
+        digest
+      )
+    }
+    const log = yield* openAcceptanceLogEffect(logPath, ledger)
+    const child = yield* hostSync(() =>
+      tools.startChild(launcher, {
+        cwd: profile.root,
+        env: {
+          ...process.env,
+          HOME: profile.home,
+          ADEA_DATA_DIR: profile.data,
+          ...binding?.environment,
+        },
+        ...(binding ? { descriptors: binding.descriptors } : {}),
+      })
+    ).pipe(
+      // A launch that did not start owns no process, so its descriptor is closed here.
+      Effect.tapError(() => Effect.sync(() => log.close()))
+    )
+    return superviseLaunch(child, log, logPath, ledger)
+  })
 
 /** Launches the installed application with the disposable profile. */
 export function launchInstalledApp(
@@ -256,37 +385,16 @@ export function launchInstalledApp(
   index: number,
   tools: NativeTools
 ): RunningApp {
-  // One log file per launch: a second launch must not truncate the first
-  // launch's evidence.
-  const logPath = join(profile.root, `installed-app-${index}.log`)
-  const launcher = join(profile.installedApp, 'Contents', 'MacOS', 'launcher')
-  const binding = readInheritedNativeLease(process.env)
-  if (!binding && tools === realNativeTools) throw new Error('native acceptance lease is missing')
-  if (binding) {
-    const digest = process.env.ADEA_INSTALLED_ACCEPTANCE_LIBRARY_SHA256
-    if (!digest) throw new Error('native acceptance library digest is missing')
-    verifyNativeLibrary(
-      join(profile.installedApp, 'Contents', 'MacOS', 'libNativeWrapper.dylib'),
-      digest
-    )
-  }
-  const log = openAcceptanceLog(logPath, ledger)
-  let child: ChildHandle
-  try {
-    child = tools.startChild(launcher, {
-      cwd: profile.root,
-      env: {
-        ...process.env,
-        HOME: profile.home,
-        ADEA_DATA_DIR: profile.data,
-        ...binding?.environment,
-      },
-      ...(binding ? { descriptors: binding.descriptors } : {}),
-    })
-  } catch (error) {
-    log.close()
-    throw error
-  }
+  return runHostSync(launchInstalledAppEffect(profile, ledger, index, tools))
+}
+
+/** A started launch: its output teed into its log, and its finalization. */
+function superviseLaunch(
+  child: ChildHandle,
+  log: AcceptanceLog,
+  logPath: string,
+  ledger: LogFailureLedger
+): RunningApp {
   const tee = (chunk: Buffer) => {
     log.write(chunk)
   }
@@ -323,11 +431,25 @@ export function launchInstalledApp(
  * aimed at this lane's installation can land in another copy. The lane
  * therefore knows what else is registered, so it can say so in the artifact.
  */
+export const registeredCopiesOfEffect = (
+  identifier: string,
+  tools: NativeTools
+): Effect.Effect<string[], HostOperationFailure> =>
+  hostSync(
+    () =>
+      tools.runSync(LSREGISTER, ['-dump'], {
+        capture: true,
+        maxBuffer: 128 * 1024 * 1024,
+      }).stdout
+  ).pipe(Effect.map((dump) => registeredCopiesIn(dump, identifier)))
+
+/** The installed copies of one bundle identifier that LaunchServices knows. */
 export function registeredCopiesOf(identifier: string, tools: NativeTools): string[] {
-  const dump = tools.runSync(LSREGISTER, ['-dump'], {
-    capture: true,
-    maxBuffer: 128 * 1024 * 1024,
-  }).stdout
+  return runHostSync(registeredCopiesOfEffect(identifier, tools))
+}
+
+/** The registered paths of one identifier in a LaunchServices dump. */
+function registeredCopiesIn(dump: string | null, identifier: string): string[] {
   if (typeof dump !== 'string') return []
   const paths: string[] = []
   for (const block of dump.split(/^bundle id:/m).slice(1)) {
@@ -347,36 +469,63 @@ export function registeredCopiesOf(identifier: string, tools: NativeTools): stri
  * installation of the same application on this machine is not this lane's to
  * stop.
  */
+export const stopInstalledProcessesEffect = (
+  installedApp: string,
+  tools: NativeTools
+): Effect.Effect<void, HostOperationFailure> =>
+  hostSync(() => {
+    tools.runSync('/usr/bin/pkill', ['-f', installedApp], { stdio: 'ignore' })
+  })
+
+/** Stops every process that belongs to the disposable install root. */
 export function stopInstalledProcesses(installedApp: string, tools: NativeTools): void {
-  tools.runSync('/usr/bin/pkill', ['-f', installedApp], { stdio: 'ignore' })
+  runHostSync(stopInstalledProcessesEffect(installedApp, tools))
 }
 
 /** Fetches a path from the installed application's own origin. */
-export async function fetchFromInstalledApp(
+export const fetchFromInstalledAppEffect = (
+  path: string,
+  tools: NativeTools
+): Effect.Effect<{ status: number; body: string }, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const response = yield* hostNative(() =>
+      tools.fetch(`${INSTALLED_APP_ORIGIN}${path}`, {
+        headers: {
+          // The same-origin headers a browser sends for the installed
+          // application's own pages. The application's channel surface trusts a
+          // request by its origin, so a request without it is (correctly)
+          // refused with 403.
+          origin: INSTALLED_APP_ORIGIN,
+          referer: `${INSTALLED_APP_ORIGIN}/`,
+          'sec-fetch-dest': 'document',
+          'sec-fetch-site': 'same-origin',
+        },
+      })
+    )
+    return { status: response.status, body: yield* hostNative(() => response.text()) }
+  })
+
+/** Fetches a path from the installed application's own origin. */
+export function fetchFromInstalledApp(
   path: string,
   tools: NativeTools
 ): Promise<{ status: number; body: string }> {
-  const response = await tools.fetch(`${INSTALLED_APP_ORIGIN}${path}`, {
-    headers: {
-      // The same-origin headers a browser sends for the installed
-      // application's own pages. The application's channel surface trusts a
-      // request by its origin, so a request without it is (correctly)
-      // refused with 403.
-      origin: INSTALLED_APP_ORIGIN,
-      referer: `${INSTALLED_APP_ORIGIN}/`,
-      'sec-fetch-dest': 'document',
-      'sec-fetch-site': 'same-origin',
-    },
-  })
-  return { status: response.status, body: await response.text() }
+  return runHostEffect(fetchFromInstalledAppEffect(path, tools))
 }
 
 /** Whether the installed application's own origin answers. */
-export async function installedAppAnswers(tools: NativeTools): Promise<boolean> {
-  const response = await tools.fetch(`${INSTALLED_APP_ORIGIN}/`, {
-    signal: AbortSignal.timeout(5_000),
-  })
-  return response.ok
+export const installedAppAnswersEffect = (
+  tools: NativeTools
+): Effect.Effect<boolean, HostOperationFailure> =>
+  hostNative(() =>
+    tools.fetch(`${INSTALLED_APP_ORIGIN}/`, {
+      signal: AbortSignal.timeout(5_000),
+    })
+  ).pipe(Effect.map((response) => response.ok))
+
+/** Whether the installed application's own origin answers. */
+export function installedAppAnswers(tools: NativeTools): Promise<boolean> {
+  return runHostEffect(installedAppAnswersEffect(tools))
 }
 
 /** What the post-gate run needs from the gate that admitted it. */
@@ -400,6 +549,299 @@ export type LaunchedRunInput = {
 }
 
 /**
+ * The rows that need the installed application to be running, as one program.
+ *
+ * Every launch it makes is finalized before the verdict; the tools are the
+ * only way it reaches the operating system.
+ */
+export const runLaunchedAcceptanceEffect = (
+  input: LaunchedRunInput,
+  tools: NativeTools
+): Effect.Effect<AcceptanceRun, HostOperationFailure> =>
+  Effect.gen(function* () {
+    yield* hostSync(() => assertRealToolsAdmitted(tools, input.isolationEvidence))
+    const { profile, checks, add, dependencies } = input
+    /** The competing registrations the delivery recorded, for the artifact. */
+    let competingCopies: string[] = []
+    // One ledger for the whole run: every launch reports its failures here, and
+    // a failure anywhere in the run affects the verdict.
+    const ledger = createLogFailureLedger()
+    let launches = 0
+    const launch = (nextProfile: AcceptanceProfile, nextLedger: LogFailureLedger, index: number) =>
+      dependencies.launch
+        ? hostSync(() => dependencies.launch!(nextProfile, nextLedger, index))
+        : launchInstalledAppEffect(nextProfile, nextLedger, index, tools)
+    const fetchFromApp = (path: string) =>
+      dependencies.fetchFromApp
+        ? hostNative(() => dependencies.fetchFromApp!(path))
+        : fetchFromInstalledAppEffect(path, tools)
+    const openUrl =
+      dependencies.openUrl ??
+      ((url: string) => {
+        // The installed copy is named explicitly: the operating system must
+        // route the callback into THIS installation, not into another
+        // registration of the same scheme.
+        tools.runSync('open', ['-a', profile.installedApp, url], { stdio: 'ignore' })
+      })
+    const answers = installedAppAnswersEffect(tools)
+
+    // 3. The installed application starts and serves its own bundled client.
+    let running = yield* launch(profile, ledger, ++launches)
+    // Every launch is kept, so that EVERY one of them can be finalized — and
+    // the ledger snapshotted — before the verdict is taken.
+    const allLaunches: RunningApp[] = [running]
+    const logPath = running.logPath
+    const served = yield* waitUntilEffect(
+      answers,
+      60_000,
+      'the installed application to serve',
+      tools
+    )
+    add(
+      acceptanceRow({
+        id: 'installed-application-serves-its-own-client',
+        expected:
+          'the installed application answers on its own loopback origin with the client it was packaged with',
+        actual: served
+          ? 'the installed application answered on its own loopback origin'
+          : 'the installed application never answered on its own loopback origin',
+        status: served ? 'pass' : 'fail',
+        evidence: 'installed-app',
+      })
+    )
+
+    if (served) {
+      const document = yield* fetchFromApp('/')
+      add(
+        acceptanceRow({
+          id: 'the-served-client-is-the-installed-build',
+          expected: 'the served document is the packaged client with the desktop bridge injected',
+          actual: document.body.includes('/__adea/bridge.js')
+            ? 'the served document carries the desktop bridge script'
+            : 'the served document does not carry the desktop bridge script',
+          status:
+            document.status === 200 && document.body.includes('/__adea/bridge.js')
+              ? 'pass'
+              : 'fail',
+          evidence: 'installed-app',
+        })
+      )
+
+      const bridge = yield* fetchFromApp('/__adea/bridge.js')
+      add(
+        acceptanceRow({
+          id: 'the-installed-bridge-is-served',
+          expected:
+            "the installed application's bridge script is served by the installed application",
+          actual: `the bridge script answered ${bridge.status}`,
+          status: bridge.status === 200 && bridge.body.length > 0 ? 'pass' : 'fail',
+          evidence: 'installed-app',
+        })
+      )
+
+      const proxied = yield* fetchFromApp('/api/workspaces')
+      add(
+        acceptanceRow({
+          id: 'the-installed-cloud-proxy-answers',
+          expected:
+            "the installed application's own same-origin proxy forwards the cloud traffic it recorded at build time",
+          actual: `the proxied request answered ${proxied.status}`,
+          // A 401 is the cloud's own answer for an unauthenticated request; a 502
+          // is the installed application's own "the cloud is unreachable".
+          status: proxied.status !== 502 && proxied.status !== 500 ? 'pass' : 'fail',
+          evidence: 'installed-app',
+        })
+      )
+
+      // 3. The operating system's own `adea://` handoff into the installed app.
+      const marker = `acceptanceMarker${yield* hostSync(() => tools.now())}`
+      const callbackUrl = `${INSTALLED_APP_SCHEME}://auth/callback?code=${marker}&state=${marker}&nonce=${marker}`
+      // The delivery names the installed copy explicitly, so the operating
+      // system routes the URL into THIS installation rather than into another
+      // registration of the same scheme. The competing registrations are only
+      // RECORDED here: they are never deregistered, because a registration this
+      // lane does not own belongs to another lane's build output.
+      const competing = (yield* registeredCopiesOfEffect(INSTALLED_APP_IDENTIFIER, tools)).filter(
+        (path) => path !== profile.installedApp && path.endsWith('.app')
+      )
+      yield* registerWithLaunchServicesEffect(profile.installedApp, tools)
+      yield* hostSync(() => openUrl(callbackUrl))
+      const callbackFile = join(profile.data, 'desktop-state', 'auth-callback.json')
+      // The observable is the installed application's OWN answer to the
+      // operating system's delivery: either it queues the handoff, or it
+      // refuses it with a typed reason. Both prove the operating system routed
+      // the URL into the installed application.
+      const answered = yield* waitUntilEffect(
+        hostSync(() => {
+          if (existsSync(callbackFile)) return true
+          const log = readFileSync(logPath, 'utf8')
+          return (
+            log.includes('queued the adea://auth/callback handoff') ||
+            log.includes('refused an adea://auth/callback')
+          )
+        }),
+        30_000,
+        'the operating system to hand the callback to the installed application',
+        tools
+      )
+      const log = yield* hostSync(() => readFileSync(logPath, 'utf8'))
+      competingCopies = competing.map((path) => redactRecordedText(path))
+      const queued = log.includes('queued the adea://auth/callback handoff')
+      const refused = /refused an adea:\/\/auth\/callback \(([^)]*)\)/.exec(log)?.[1] ?? null
+      add(
+        acceptanceRow({
+          id: 'the-operating-system-hands-the-callback-to-the-installed-app',
+          expected:
+            'the operating system routes an adea:// callback into the installed application, which answers it with a typed decision',
+          actual: answered
+            ? queued
+              ? 'the installed application queued the handoff the operating system delivered'
+              : `the installed application refused the delivered callback with a typed reason (${refused ?? 'unknown'})`
+            : 'the installed application never answered the callback the operating system delivered',
+          status: answered ? 'pass' : 'fail',
+          evidence: 'installed-app',
+        })
+      )
+
+      // 4a. The installed application's traffic never left the loopback
+      //     interface. This is the no-provider proof for this lane: the
+      //     installed application had no hosted endpoint to reach, and none of
+      //     its sockets left the machine.
+      // The sample is taken while the installed application is talking to its
+      // cloud, so the row is evidence of the traffic it actually makes rather
+      // than an empty snapshot of an idle application.
+      const inFlight = hostNative(() =>
+        tools.fetch(`${INSTALLED_APP_ORIGIN}/api/workspaces`, {
+          signal: AbortSignal.timeout(20_000),
+        })
+      ).pipe(Effect.ignore)
+      const sampled = hostNative(() => tools.sleep(500)).pipe(
+        Effect.andThen(installedApplicationPeersEffect(profile.installedApp, tools))
+      )
+      const [, peers] = yield* Effect.all([inFlight, sampled], { concurrency: 'unbounded' })
+      const observation = assessSocketObservation(peers)
+      add(
+        acceptanceRow({
+          id: 'the-installed-application-traffic-stayed-on-the-loopback-interface',
+          expected:
+            'every TCP peer of the installed application is on the loopback interface, so no hosted provider was reached',
+          actual: observation.actual,
+          status: observation.status,
+          evidence: 'installed-app',
+        })
+      )
+
+      // 4b. The UI rows, over the installed application's own origin.
+      if (dependencies.runUiRows) {
+        const runUiRows = dependencies.runUiRows
+        const uiRows = yield* hostNative(() => runUiRows(INSTALLED_APP_ORIGIN))
+        for (const row of uiRows) add(row)
+      }
+    }
+
+    // 5. The application's own state survives a relaunch.
+    const stateDirectory = join(profile.data, 'dev-runtime')
+    const modeBefore = yield* directoryModeEffect(stateDirectory)
+    const first = running
+    yield* hostNative(() => first.stop())
+    yield* hostNative(() => tools.sleep(2_000))
+    running = yield* launch(profile, ledger, ++launches)
+    allLaunches.push(running)
+    const relaunched = yield* waitUntilEffect(
+      answers,
+      60_000,
+      'the installed application to relaunch',
+      tools
+    )
+    add(
+      acceptanceRow({
+        id: 'the-installed-application-relaunches-with-its-own-state',
+        expected:
+          'the installed application starts again and keeps the state directory it wrote, with owner-only permissions',
+        actual: relaunched
+          ? `the installed application answered again; its state directory is ${modeBefore ?? 'absent'}`
+          : 'the installed application did not answer after the relaunch',
+        status: relaunched && modeBefore === '700' ? 'pass' : 'fail',
+        evidence: 'installed-app',
+      })
+    )
+
+    // 6. Recovery: the application survives a cloud it cannot reach, and
+    //    recovers when the cloud comes back.
+    if (dependencies.stopCloud && dependencies.startCloud) {
+      const { stopCloud, startCloud } = dependencies
+      yield* hostNative(() => stopCloud())
+      const unreachable = yield* fetchFromApp('/api/workspaces')
+      add(
+        acceptanceRow({
+          id: 'the-installed-application-survives-an-unreachable-cloud',
+          expected:
+            'the installed application keeps serving and reports the cloud as unreachable instead of failing',
+          actual: `the proxied request answered ${unreachable.status} while the cloud was down`,
+          status: unreachable.status === 502 ? 'pass' : 'fail',
+          evidence: 'installed-app',
+        })
+      )
+      yield* hostNative(() => startCloud())
+      const recovered = yield* waitUntilEffect(
+        fetchFromApp('/api/workspaces').pipe(Effect.map((answer) => answer.status !== 502)),
+        60_000,
+        'the installed application to reach the cloud again',
+        tools
+      )
+      add(
+        acceptanceRow({
+          id: 'the-installed-application-recovers-when-the-cloud-returns',
+          expected: 'the installed application reaches the cloud again without a restart',
+          actual: recovered
+            ? 'the installed application reached the cloud again'
+            : 'the installed application never reached the cloud again',
+          status: recovered ? 'pass' : 'fail',
+          evidence: 'installed-app',
+        })
+      )
+    }
+
+    // EVERY launch is finalized — stopped, drained, and its log descriptor
+    // closed — BEFORE the ledger is snapshotted and the verdict is taken. A
+    // verdict taken earlier could miss the final close failure and the trailing
+    // output of the last launch, and would record a pass the evidence does not
+    // support.
+    const finalized = yield* finalizeAndAssessLaunchesEffect(allLaunches, ledger)
+    const logWriteFailures = finalized.failures
+    const completeness = finalized.completeness
+    const teardownProblems = allLaunches.flatMap((app) => app.teardownProblems?.() ?? [])
+    add(
+      acceptanceRow({
+        id: 'the-run-log-recorded-everything',
+        expected:
+          "every launch of the installed application wrote its output to the run's own log, with no failed write",
+        actual: completeness.actual,
+        status: completeness.status,
+        evidence: 'installed-app',
+      })
+    )
+    yield* stopInstalledProcessesEffect(profile.installedApp, tools)
+    const summary = summarizeAcceptance(checks)
+    return {
+      checks,
+      artifact: {
+        summary,
+        origin: INSTALLED_APP_ORIGIN,
+        // The published artifact may not carry a machine path.
+        bundle: redactRecordedText(input.bundle),
+        // This disposable root is useful as an artifact field, but its host path
+        // is not: macOS temp roots live outside the redactor's /tmp patterns.
+        profileRoot: '<disposable profile root>',
+        competingCopies,
+        logWriteFailures,
+        teardownProblems,
+        checks,
+      },
+    }
+  })
+
+/**
  * Runs the rows that need the installed application to be running.
  *
  * It is entered only after the isolation gate has proved the native profile
@@ -407,272 +849,11 @@ export type LaunchedRunInput = {
  * ones are refused before the first effect unless the evidence passes the gate
  * again.
  */
-export async function runLaunchedAcceptance(
+export function runLaunchedAcceptance(
   input: LaunchedRunInput,
   tools: NativeTools
 ): Promise<AcceptanceRun> {
-  assertRealToolsAdmitted(tools, input.isolationEvidence)
-  const { profile, checks, add, dependencies } = input
-  /** The competing registrations the delivery recorded, for the artifact. */
-  let competingCopies: string[] = []
-  // One ledger for the whole run: every launch reports its failures here, and
-  // a failure anywhere in the run affects the verdict.
-  const ledger = createLogFailureLedger()
-  let launches = 0
-  const launch =
-    dependencies.launch ??
-    ((nextProfile: AcceptanceProfile, nextLedger: LogFailureLedger, index: number) =>
-      launchInstalledApp(nextProfile, nextLedger, index, tools))
-  const fetchFromApp =
-    dependencies.fetchFromApp ?? ((path: string) => fetchFromInstalledApp(path, tools))
-  const openUrl =
-    dependencies.openUrl ??
-    ((url: string) => {
-      // The installed copy is named explicitly: the operating system must
-      // route the callback into THIS installation, not into another
-      // registration of the same scheme.
-      tools.runSync('open', ['-a', profile.installedApp, url], { stdio: 'ignore' })
-    })
-  const answers = () => installedAppAnswers(tools)
-
-  // 3. The installed application starts and serves its own bundled client.
-  let running = launch(profile, ledger, ++launches)
-  // Every launch is kept, so that EVERY one of them can be finalized — and
-  // the ledger snapshotted — before the verdict is taken.
-  const allLaunches: RunningApp[] = [running]
-  const logPath = running.logPath
-  const served = await waitFor(answers, 60_000, 'the installed application to serve', tools)
-  add(
-    acceptanceRow({
-      id: 'installed-application-serves-its-own-client',
-      expected:
-        'the installed application answers on its own loopback origin with the client it was packaged with',
-      actual: served
-        ? 'the installed application answered on its own loopback origin'
-        : 'the installed application never answered on its own loopback origin',
-      status: served ? 'pass' : 'fail',
-      evidence: 'installed-app',
-    })
-  )
-
-  if (served) {
-    const document = await fetchFromApp('/')
-    add(
-      acceptanceRow({
-        id: 'the-served-client-is-the-installed-build',
-        expected: 'the served document is the packaged client with the desktop bridge injected',
-        actual: document.body.includes('/__adea/bridge.js')
-          ? 'the served document carries the desktop bridge script'
-          : 'the served document does not carry the desktop bridge script',
-        status:
-          document.status === 200 && document.body.includes('/__adea/bridge.js') ? 'pass' : 'fail',
-        evidence: 'installed-app',
-      })
-    )
-
-    const bridge = await fetchFromApp('/__adea/bridge.js')
-    add(
-      acceptanceRow({
-        id: 'the-installed-bridge-is-served',
-        expected:
-          "the installed application's bridge script is served by the installed application",
-        actual: `the bridge script answered ${bridge.status}`,
-        status: bridge.status === 200 && bridge.body.length > 0 ? 'pass' : 'fail',
-        evidence: 'installed-app',
-      })
-    )
-
-    const proxied = await fetchFromApp('/api/workspaces')
-    add(
-      acceptanceRow({
-        id: 'the-installed-cloud-proxy-answers',
-        expected:
-          "the installed application's own same-origin proxy forwards the cloud traffic it recorded at build time",
-        actual: `the proxied request answered ${proxied.status}`,
-        // A 401 is the cloud's own answer for an unauthenticated request; a 502
-        // is the installed application's own "the cloud is unreachable".
-        status: proxied.status !== 502 && proxied.status !== 500 ? 'pass' : 'fail',
-        evidence: 'installed-app',
-      })
-    )
-
-    // 3. The operating system's own `adea://` handoff into the installed app.
-    const marker = `acceptanceMarker${tools.now()}`
-    const callbackUrl = `${INSTALLED_APP_SCHEME}://auth/callback?code=${marker}&state=${marker}&nonce=${marker}`
-    // The delivery names the installed copy explicitly, so the operating
-    // system routes the URL into THIS installation rather than into another
-    // registration of the same scheme. The competing registrations are only
-    // RECORDED here: they are never deregistered, because a registration this
-    // lane does not own belongs to another lane's build output.
-    const competing = registeredCopiesOf(INSTALLED_APP_IDENTIFIER, tools).filter(
-      (path) => path !== profile.installedApp && path.endsWith('.app')
-    )
-    registerWithLaunchServices(profile.installedApp, tools)
-    openUrl(callbackUrl)
-    const callbackFile = join(profile.data, 'desktop-state', 'auth-callback.json')
-    // The observable is the installed application's OWN answer to the
-    // operating system's delivery: either it queues the handoff, or it
-    // refuses it with a typed reason. Both prove the operating system routed
-    // the URL into the installed application.
-    const answered = await waitFor(
-      async () => {
-        if (existsSync(callbackFile)) return true
-        const log = readFileSync(logPath, 'utf8')
-        return (
-          log.includes('queued the adea://auth/callback handoff') ||
-          log.includes('refused an adea://auth/callback')
-        )
-      },
-      30_000,
-      'the operating system to hand the callback to the installed application',
-      tools
-    )
-    const log = readFileSync(logPath, 'utf8')
-    competingCopies = competing.map((path) => redactRecordedText(path))
-    const queued = log.includes('queued the adea://auth/callback handoff')
-    const refused = /refused an adea:\/\/auth\/callback \(([^)]*)\)/.exec(log)?.[1] ?? null
-    add(
-      acceptanceRow({
-        id: 'the-operating-system-hands-the-callback-to-the-installed-app',
-        expected:
-          'the operating system routes an adea:// callback into the installed application, which answers it with a typed decision',
-        actual: answered
-          ? queued
-            ? 'the installed application queued the handoff the operating system delivered'
-            : `the installed application refused the delivered callback with a typed reason (${refused ?? 'unknown'})`
-          : 'the installed application never answered the callback the operating system delivered',
-        status: answered ? 'pass' : 'fail',
-        evidence: 'installed-app',
-      })
-    )
-
-    // 4a. The installed application's traffic never left the loopback
-    //     interface. This is the no-provider proof for this lane: the
-    //     installed application had no hosted endpoint to reach, and none of
-    //     its sockets left the machine.
-    // The sample is taken while the installed application is talking to its
-    // cloud, so the row is evidence of the traffic it actually makes rather
-    // than an empty snapshot of an idle application.
-    const inFlight = tools
-      .fetch(`${INSTALLED_APP_ORIGIN}/api/workspaces`, {
-        signal: AbortSignal.timeout(20_000),
-      })
-      .catch(() => undefined)
-    await tools.sleep(500)
-    const peers = installedApplicationPeers(profile.installedApp, tools)
-    await inFlight
-    const observation = assessSocketObservation(peers)
-    add(
-      acceptanceRow({
-        id: 'the-installed-application-traffic-stayed-on-the-loopback-interface',
-        expected:
-          'every TCP peer of the installed application is on the loopback interface, so no hosted provider was reached',
-        actual: observation.actual,
-        status: observation.status,
-        evidence: 'installed-app',
-      })
-    )
-
-    // 4b. The UI rows, over the installed application's own origin.
-    if (dependencies.runUiRows) {
-      const uiRows = await dependencies.runUiRows(INSTALLED_APP_ORIGIN)
-      for (const row of uiRows) add(row)
-    }
-  }
-
-  // 5. The application's own state survives a relaunch.
-  const stateDirectory = join(profile.data, 'dev-runtime')
-  const modeBefore = directoryMode(stateDirectory)
-  await running.stop()
-  await tools.sleep(2_000)
-  running = launch(profile, ledger, ++launches)
-  allLaunches.push(running)
-  const relaunched = await waitFor(answers, 60_000, 'the installed application to relaunch', tools)
-  add(
-    acceptanceRow({
-      id: 'the-installed-application-relaunches-with-its-own-state',
-      expected:
-        'the installed application starts again and keeps the state directory it wrote, with owner-only permissions',
-      actual: relaunched
-        ? `the installed application answered again; its state directory is ${modeBefore ?? 'absent'}`
-        : 'the installed application did not answer after the relaunch',
-      status: relaunched && modeBefore === '700' ? 'pass' : 'fail',
-      evidence: 'installed-app',
-    })
-  )
-
-  // 6. Recovery: the application survives a cloud it cannot reach, and
-  //    recovers when the cloud comes back.
-  if (dependencies.stopCloud && dependencies.startCloud) {
-    await dependencies.stopCloud()
-    const unreachable = await fetchFromApp('/api/workspaces')
-    add(
-      acceptanceRow({
-        id: 'the-installed-application-survives-an-unreachable-cloud',
-        expected:
-          'the installed application keeps serving and reports the cloud as unreachable instead of failing',
-        actual: `the proxied request answered ${unreachable.status} while the cloud was down`,
-        status: unreachable.status === 502 ? 'pass' : 'fail',
-        evidence: 'installed-app',
-      })
-    )
-    await dependencies.startCloud()
-    const recovered = await waitFor(
-      async () => (await fetchFromApp('/api/workspaces')).status !== 502,
-      60_000,
-      'the installed application to reach the cloud again',
-      tools
-    )
-    add(
-      acceptanceRow({
-        id: 'the-installed-application-recovers-when-the-cloud-returns',
-        expected: 'the installed application reaches the cloud again without a restart',
-        actual: recovered
-          ? 'the installed application reached the cloud again'
-          : 'the installed application never reached the cloud again',
-        status: recovered ? 'pass' : 'fail',
-        evidence: 'installed-app',
-      })
-    )
-  }
-
-  // EVERY launch is finalized — stopped, drained, and its log descriptor
-  // closed — BEFORE the ledger is snapshotted and the verdict is taken. A
-  // verdict taken earlier could miss the final close failure and the trailing
-  // output of the last launch, and would record a pass the evidence does not
-  // support.
-  const finalized = await finalizeAndAssessLaunches(allLaunches, ledger)
-  const logWriteFailures = finalized.failures
-  const completeness = finalized.completeness
-  const teardownProblems = allLaunches.flatMap((app) => app.teardownProblems?.() ?? [])
-  add(
-    acceptanceRow({
-      id: 'the-run-log-recorded-everything',
-      expected:
-        "every launch of the installed application wrote its output to the run's own log, with no failed write",
-      actual: completeness.actual,
-      status: completeness.status,
-      evidence: 'installed-app',
-    })
-  )
-  stopInstalledProcesses(profile.installedApp, tools)
-  const summary = summarizeAcceptance(checks)
-  return {
-    checks,
-    artifact: {
-      summary,
-      origin: INSTALLED_APP_ORIGIN,
-      // The published artifact may not carry a machine path.
-      bundle: redactRecordedText(input.bundle),
-      // This disposable root is useful as an artifact field, but its host path
-      // is not: macOS temp roots live outside the redactor's /tmp patterns.
-      profileRoot: '<disposable profile root>',
-      competingCopies,
-      logWriteFailures,
-      teardownProblems,
-      checks,
-    },
-  }
+  return runHostEffect(runLaunchedAcceptanceEffect(input, tools))
 }
 
 /** What the entry point hands over once it has read its arguments. */
@@ -696,18 +877,27 @@ export type NativeEntryResult = { exitCode: number; refused?: string }
  * assessment it returns before it creates a directory, copies a bundle or
  * registers anything, and says why. The caller owns the process exit.
  */
-export async function runNativeAcceptanceEntry(
+export const runNativeAcceptanceEntryEffect = (
+  input: NativeEntryInput,
+  tools: NativeTools
+): Effect.Effect<NativeEntryResult, HostOperationFailure> =>
+  Effect.suspend(() => {
+    const isolation = assessNativeProfileIsolation(input.evidence)
+    if (!isolation.isolated) {
+      return Effect.succeed<NativeEntryResult>({
+        exitCode: 1,
+        refused: isolation.missing ?? 'the isolation contract is unknown',
+      })
+    }
+    return runAdmittedNativeEntryEffect(input, tools)
+  })
+
+/** The lane's native entry point (see `runNativeAcceptanceEntryEffect`). */
+export function runNativeAcceptanceEntry(
   input: NativeEntryInput,
   tools: NativeTools
 ): Promise<NativeEntryResult> {
-  const isolation = assessNativeProfileIsolation(input.evidence)
-  if (!isolation.isolated) {
-    return {
-      exitCode: 1,
-      refused: isolation.missing ?? 'the isolation contract is unknown',
-    }
-  }
-  return runAdmittedNativeEntry(input, tools)
+  return runHostEffect(runNativeAcceptanceEntryEffect(input, tools))
 }
 
 /**
@@ -719,36 +909,37 @@ export async function runNativeAcceptanceEntry(
  * through `runInstalledAppAcceptance`, which makes the same isolation decision
  * again from the same evidence. It returns the exit code instead of exiting.
  */
-export async function runAdmittedNativeEntry(
+export const runAdmittedNativeEntryEffect = (
   input: NativeEntryInput,
   tools: NativeTools
-): Promise<{ exitCode: number }> {
-  assertRealToolsAdmitted(tools, input.evidence)
-  // The run creates its OWN unique directory inside the caller-named parent.
-  // The parent is never removed, and the run never writes into it outside the
-  // directory it created.
-  const root = createDisposableRoot({ parent: input.profileParent })
-  const profile = resolveAcceptanceProfile(root.path)
-  mkdirSync(profile.home, { recursive: true })
-  mkdirSync(profile.data, { recursive: true })
+): Effect.Effect<{ exitCode: number }, HostOperationFailure> =>
+  Effect.gen(function* () {
+    yield* hostSync(() => assertRealToolsAdmitted(tools, input.evidence))
+    // The run creates its OWN unique directory inside the caller-named parent.
+    // The parent is never removed, and the run never writes into it outside the
+    // directory it created.
+    const root = yield* createDisposableRootEffect({ parent: input.profileParent })
+    const profile = resolveAcceptanceProfile(root.path)
+    yield* hostSync(() => {
+      mkdirSync(profile.home, { recursive: true })
+      mkdirSync(profile.data, { recursive: true })
+    })
 
-  // The artifact lives OUTSIDE the directory the teardown removes, so the
-  // evidence of a run always outlives the run.
-  const destination = input.artifactPath ?? defaultArtifactPath(root)
-  mkdirSync(dirname(destination), { recursive: true })
+    // The artifact lives OUTSIDE the directory the teardown removes, so the
+    // evidence of a run always outlives the run.
+    const destination = input.artifactPath ?? defaultArtifactPath(root)
+    yield* hostSync(() => mkdirSync(dirname(destination), { recursive: true }))
 
-  const supportParent = input.evidence.realRoot
-  const supportPath = input.evidence.profilePath
+    const supportParent = input.evidence.realRoot
+    const supportPath = input.evidence.profilePath
 
-  installBundle(resolve(input.bundle), profile, tools)
-  const registered = registerWithLaunchServices(profile.installedApp, tools)
-  console.log(
-    `installed-app acceptance: installed ${profile.installedApp}; LaunchServices registration ${registered ? 'succeeded' : 'failed'}`
-  )
+    yield* installBundleEffect(resolve(input.bundle), profile, tools)
+    const registered = yield* registerWithLaunchServicesEffect(profile.installedApp, tools)
+    console.log(
+      `installed-app acceptance: installed ${profile.installedApp}; LaunchServices registration ${registered ? 'succeeded' : 'failed'}`
+    )
 
-  let run: AcceptanceRun
-  try {
-    run = await runInstalledAppAcceptance({
+    const run = yield* runInstalledAppAcceptanceEffect({
       bundle: resolve(input.bundle),
       profile,
       isolationEvidence: input.evidence,
@@ -777,36 +968,54 @@ export async function runAdmittedNativeEntry(
             },
           }
         : {}),
-    })
-  } finally {
-    stopInstalledProcesses(profile.installedApp, tools)
-    deregisterFromLaunchServices(profile.installedApp, tools)
-  }
+    }).pipe(
+      // However the run ends, the installed copy's processes are stopped and its registration
+      // is removed.
+      Effect.ensuring(
+        Effect.sync(() => {
+          tools.runSync('/usr/bin/pkill', ['-f', profile.installedApp], { stdio: 'ignore' })
+          tools.runSync(LSREGISTER, ['-u', profile.installedApp], { stdio: 'ignore' })
+        })
+      )
+    )
 
-  // Nothing under the real user's Application Support directory is written,
-  // marked or removed by this lane — not before the run, not after it, and
-  // not on the basis of what the directory looked like at any point. The only
-  // directory the lane removes is the unique one it created and owns.
-  run.artifact.launchServices = {
-    identifier: INSTALLED_APP_IDENTIFIER,
-    installedCopy: redactRecordedText(profile.installedApp),
-    competingCopies: (run.artifact.competingCopies as string[] | undefined) ?? [],
-  }
-  delete run.artifact.competingCopies
-  run.artifact.applicationSupport = {
-    root: redactRecordedText(supportParent),
-    nativeProfilePath: redactRecordedText(supportPath),
-    touchedByThisRun: false,
-    decision:
-      'the lane writes, marks and removes nothing under the real user Application Support directory; the only directory it removes is the unique one it created and owns',
-  }
+    // Nothing under the real user's Application Support directory is written,
+    // marked or removed by this lane — not before the run, not after it, and
+    // not on the basis of what the directory looked like at any point. The only
+    // directory the lane removes is the unique one it created and owns.
+    run.artifact.launchServices = {
+      identifier: INSTALLED_APP_IDENTIFIER,
+      installedCopy: redactRecordedText(profile.installedApp),
+      competingCopies: (run.artifact.competingCopies as string[] | undefined) ?? [],
+    }
+    delete run.artifact.competingCopies
+    run.artifact.applicationSupport = {
+      root: redactRecordedText(supportParent),
+      nativeProfilePath: redactRecordedText(supportPath),
+      touchedByThisRun: false,
+      decision:
+        'the lane writes, marks and removes nothing under the real user Application Support directory; the only directory it removes is the unique one it created and owns',
+    }
 
-  writeFileSync(destination, `${JSON.stringify(run.artifact, null, 2)}\n`)
-  console.log(`installed-app acceptance: ${JSON.stringify(run.artifact.summary)} -> ${destination}`)
+    yield* hostSync(() => writeFileSync(destination, `${JSON.stringify(run.artifact, null, 2)}\n`))
+    console.log(
+      `installed-app acceptance: ${JSON.stringify(run.artifact.summary)} -> ${destination}`
+    )
 
-  // The teardown removes exactly the directory this run created, and only
-  // when its ownership marker still matches.
-  const removal = removeOwnedRoot(root)
-  console.log(`installed-app acceptance: ${removal.reason}`)
-  return { exitCode: run.checks.every((check) => check.status === 'pass') ? 0 : 1 }
+    // The teardown removes exactly the directory this run created, and only
+    // when its ownership marker still matches.
+    const removal = yield* removeOwnedRootEffect(root)
+    console.log(`installed-app acceptance: ${removal.reason}`)
+    return { exitCode: run.checks.every((check) => check.status === 'pass') ? 0 : 1 }
+  })
+
+/**
+ * The entry point's work once the gate has admitted the run (see
+ * `runAdmittedNativeEntryEffect`). It returns the exit code instead of exiting.
+ */
+export function runAdmittedNativeEntry(
+  input: NativeEntryInput,
+  tools: NativeTools
+): Promise<{ exitCode: number }> {
+  return runHostEffect(runAdmittedNativeEntryEffect(input, tools))
 }
