@@ -42,10 +42,18 @@ export type IconPalette = Readonly<{
 export type IconEngine = Readonly<{
   /** A data URL for an exact Catppuccin icon name (e.g. `git`, `bash`, `python`). */
   iconUrl(name: string, palette?: IconPalette): string
-  /** A data URL for a file's icon, from its name (a path's last segment). */
-  fileIconUrl(name: string, palette?: IconPalette): string
+  /**
+   * A data URL for a file's icon, from its name (a path's last segment). `extra` (apps' mappings)
+   * goes before ADEA's own; an icon name it gives that the set lacks falls back to ADEA's choice.
+   */
+  fileIconUrl(name: string, palette?: IconPalette, extra?: Partial<IconMaps>): string
   /** A data URL for a folder's icon; `open` when it is expanded. */
-  folderIconUrl(name: string, open: boolean, palette?: IconPalette): string
+  folderIconUrl(
+    name: string,
+    open: boolean,
+    palette?: IconPalette,
+    extra?: Partial<IconMaps>
+  ): string
 }>
 
 /** Everything after the first dot, so `a.test.ts` tries `test.ts`, then `ts`. */
@@ -115,21 +123,27 @@ export function createIconEngine(set: IconifySet, maps: IconMaps): IconEngine {
     iconUrl(name, palette) {
       return url(name, palette) ?? ''
     },
-    fileIconUrl(name, palette) {
+    fileIconUrl(name, palette, extra) {
       const lower = name.toLowerCase()
-      const named = maps.fileNames[lower]
-      if (named) {
-        const found = url(named, palette)
+      for (const named of [extra?.fileNames?.[lower], maps.fileNames[lower]]) {
+        const found = named ? url(named, palette) : null
         if (found) return found
       }
       for (let ext = extensionOf(lower); ext; ext = extensionOf(ext)) {
-        const found = url(maps.fileExtensions[ext] ?? ext, palette)
+        const own = extra?.fileExtensions?.[ext]
+        const found =
+          (own ? url(own, palette) : null) ?? url(maps.fileExtensions[ext] ?? ext, palette)
         if (found) return found
       }
       return url('file', palette) ?? ''
     },
-    folderIconUrl(name, open, palette) {
+    folderIconUrl(name, open, palette, extra) {
       const lower = name.toLowerCase()
+      const mapped = extra?.folderNames?.[lower]
+      if (mapped) {
+        const found = (open ? url(`${mapped}-open`, palette) : null) ?? url(mapped, palette)
+        if (found) return found
+      }
       const icon = maps.folderNames[lower] ?? `folder-${lower}`
       const own = (open ? url(`${icon}-open`, palette) : null) ?? url(icon, palette)
       return own ?? url(open ? 'folder-open' : 'folder', palette) ?? ''

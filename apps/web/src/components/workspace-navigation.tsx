@@ -177,6 +177,7 @@ import {
   type AppServices,
   type AppSidecarState,
 } from '@adea-ai/app-sdk/host'
+import { AppTopbarButtons, syncFileIconSlot } from './app-slot-contributions'
 import { provideFrameCommandHosts } from '@adea-ai/app-sdk/frame-commands'
 import { resolveSettings, type AppSettingValue } from '@adea-ai/app-sdk/settings'
 import type { AppAgentPaneProps, AppDefinition } from '@adea-ai/app-sdk/define'
@@ -1315,6 +1316,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       utilityOwner.setView(next)
     }
   )
+  // Installed apps' file icon mappings (`files.icon`) go before ADEA's own in every file list.
+  syncFileIconSlot()
   // An app on screen is no longer new.
   createEffect(
     () => (surface() === 'workspace' ? activeAppId() : undefined),
@@ -3195,6 +3198,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           onOpenChange={setNotificationsOpen}
         />
       )
+    },
+    get appButtons() {
+      return <AppTopbarButtons activeAppId={activeAppId()} />
     },
     get resources() {
       return (

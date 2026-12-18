@@ -3,7 +3,7 @@ import { useOptionalTheme } from '@adea-ai/ui/components/theme/lazy'
 import { createSignal, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
-import type { IconEngine, IconPalette } from './engine'
+import type { IconEngine, IconMaps, IconPalette } from './engine'
 
 // The icon set loads on first use. Until it arrives a same-size blank slot
 // holds the place, so rows do not shift when the icons land.
@@ -30,6 +30,15 @@ function observeDocumentTheme(): void {
 // Runs once at module load, never from a component body: a row's first render happens inside its
 // owner, and Solid 2 throws REACTIVE_WRITE_IN_OWNED_SCOPE on a signal write made there.
 observeDocumentTheme()
+
+// Apps' file and folder icon mappings (the `files.icon` slot), set by the window from the app
+// registry. They go before ADEA's own.
+const [overrides, setOverrides] = createSignal<Partial<IconMaps>>({})
+
+/** Sets the icon mappings apps give (the `files.icon` slot); they go before ADEA's own. */
+export function setFileIconOverrides(maps: Partial<IconMaps>): void {
+  setOverrides(() => maps)
+}
 
 /** Starts loading the icon set once; resolves when lookups are ready. */
 function preloadFileIcons(): Promise<void> {
@@ -102,9 +111,10 @@ export function FileTypeIcon(props: {
     const activePalette = palette()
     if (props.icon) return icons.iconUrl(props.icon, activePalette)
     const name = baseName(props.path ?? '')
+    const extra = overrides()
     return props.folder
-      ? icons.folderIconUrl(name, props.open === true, activePalette)
-      : icons.fileIconUrl(name, activePalette)
+      ? icons.folderIconUrl(name, props.open === true, activePalette, extra)
+      : icons.fileIconUrl(name, activePalette, extra)
   }
   return (
     <Show

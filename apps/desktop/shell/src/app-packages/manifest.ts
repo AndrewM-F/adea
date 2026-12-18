@@ -194,6 +194,7 @@ function isSidecarOnlyGrant(grant: string): boolean {
   return (
     grant === 'unsandboxed' ||
     grant === 'network:*' ||
+    grant === 'network:direct' ||
     grant.startsWith('loopback:') ||
     grant.startsWith('config:') ||
     grant.startsWith('socket:')
@@ -203,7 +204,7 @@ function isSidecarOnlyGrant(grant: string): boolean {
 export function isPermissionGrant(value: unknown): value is AppPermissionGrant {
   if (typeof value !== 'string') return false
   if ((APP_PERMISSIONS as readonly string[]).includes(value)) return true
-  if (value === 'network:*') return true
+  if (value === 'network:*' || value === 'network:direct') return true
   if (value.startsWith('network:')) return HOST.test(value.slice('network:'.length))
   if (value.startsWith('loopback:')) {
     const port = value.slice('loopback:'.length)

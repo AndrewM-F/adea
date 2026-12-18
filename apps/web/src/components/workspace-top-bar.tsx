@@ -79,6 +79,8 @@ export function workspaceTopBarSlots(props: {
   actionsMount(element: HTMLDivElement): void
   /** Dev owns the actions mount: its session tabs ride there in place of a title. */
   showDevActions: boolean
+  /** Buttons installed apps add (`topbar.end`), first among the trailing actions. */
+  appButtons?: JSX.Element
   /** Workspace-wide actions rendered before the appearance control. */
   resources?: JSX.Element
   /** The notifications bell and its sheet, after the appearance control. */
@@ -236,6 +238,7 @@ export function workspaceTopBarSlots(props: {
     ),
     actions: (
       <>
+        {props.appButtons}
         {props.resources}
         <WorkspaceAppearanceControl />
         {props.notifications}

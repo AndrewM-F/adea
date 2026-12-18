@@ -1,0 +1,78 @@
+diff --git a/dist/sandbox/sandbox-manager.js b/dist/sandbox/sandbox-manager.js
+index 447428a7413eec88c0712197d6b5fb27903ee352..6ca880690f3f92637a4b23b350dd987d56ebdef3 100644
+--- a/dist/sandbox/sandbox-manager.js
++++ b/dist/sandbox/sandbox-manager.js
+@@ -24,6 +24,7 @@ import { getDefaultWritePaths, containsGlobChars, globBaseDirIsRoot, globPattern
+ import { ownInstallWarning } from './own-files.js';
+ import { SandboxViolationStore, sanitizeDenialReason, sanitizeUnregisteredCommandKey, shouldIgnoreViolation, } from './sandbox-violation-store.js';
+ import { canonicalizeHost, isValidHost, redactUrl, resolveParentProxy, } from './parent-proxy.js';
++import { BlockList, isIP } from 'node:net';
+ import { ALLOWED_DOMAIN_ENTRY_MESSAGE, isValidAllowedDomainEntry, matchesDomainPattern, matchesDomainPatternWithPort, stripDomainPatternPort, } from './domain-pattern.js';
+ import { createResolvedAddressGuard, isResolvedAddressDenied, } from './resolved-address-guard.js';
+ import { EOL } from 'node:os';
+@@ -387,6 +388,35 @@ const MIN_NETWORK_LISTS_COMMAND_ID_LENGTH = 22;
+  * oldest entry would silently take a list away from a running command.
+  */
+ const commandNetworkListsByKey = new Map();
++// ADEA: the addresses "*" never reaches when written as an address (see
++// filterNetworkRequest): link-local (most instance metadata), the cloud
++// metadata endpoints outside it, multicast, broadcast and unspecified.
++const ANY_HOST_REFUSED = (() => {
++    const list = new BlockList();
++    for (const range of ['169.254.0.0/16', '0.0.0.0/8', '224.0.0.0/4']) {
++        const [net, prefix] = range.split('/');
++        list.addSubnet(net, Number(prefix), 'ipv4');
++    }
++    for (const range of ['fe80::/10', 'ff00::/8', 'fd00:ec2::/32']) {
++        const [net, prefix] = range.split('/');
++        list.addSubnet(net, Number(prefix), 'ipv6');
++    }
++    for (const address of ['255.255.255.255', '100.100.100.200', '168.63.129.16', '192.0.0.192'])
++        list.addAddress(address, 'ipv4');
++    for (const address of ['::', 'fd20:ce::254', 'fd00:c1::a9fe:a9fe', 'fd00:42::42', 'fd00:a9fe:a9fe::1', 'fd00:100::100:200'])
++        list.addAddress(address, 'ipv6');
++    return list;
++})();
++function anyHostRefuses(host) {
++    let address = host.replace(/^\[|\]$/g, '');
++    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
++    if (mapped)
++        address = mapped[1];
++    const family = isIP(address);
++    if (family === 0)
++        return false;
++    return ANY_HOST_REFUSED.check(address, family === 4 ? 'ipv4' : 'ipv6');
++}
+ function registerCommandNetworkLists(commandId, lists) {
+     // The floor is measured on the key the map holds, not on the raw id, and
+     // less U+FFFD: every unpaired surrogate becomes one, so it carries nothing.
+@@ -409,6 +439,11 @@ function registerCommandNetworkLists(commandId, lists) {
+         throw new Error('registerCommandNetworkLists: allowedDomains must be an array of strings.');
+     }
+     for (const entry of allowedDomains) {
++        // ADEA: "*" lets the one command reach any host but the configured
++        // deniedDomains (checked first, with the resolved-address guard), so a
++        // sidecar with open network still goes through the proxy.
++        if (entry === '*')
++            continue;
+         if (typeof entry !== 'string' || !isValidAllowedDomainEntry(entry)) {
+             throw new Error(`registerCommandNetworkLists: invalid allowedDomains entry ` +
+                 `${JSON.stringify(entry)}. ${ALLOWED_DOMAIN_ENTRY_MESSAGE}`);
+@@ -563,6 +598,17 @@ async function filterNetworkRequest(port, host, sandboxAskCallback, encodedComma
+         ? commandNetworkListsByKey.get(decodeSandboxedCommand(encodedCommand))
+         : undefined;
+     for (const allowedDomain of perCommand?.allowedDomains ?? []) {
++        // ADEA: "*" is any host, this computer's services included, but never
++        // cloud metadata or link-local, multicast and unspecified addresses. A
++        // name is held to that by the resolved-address guard when it is dialled;
++        // an address written as such is judged here. Another entry of the list
++        // may still allow it.
++        if (allowedDomain === '*') {
++            if (anyHostRefuses(canonicalHost))
++                continue;
++            logForDebugging(`Allowed by per-command any-host rule: ${host}:${port}`);
++            return true;
++        }
+         if (matchesDomainPatternWithPort(canonicalHost, port, allowedDomain)) {
+             logForDebugging(`Allowed by per-command rule: ${host}:${port}`);
+             return true;

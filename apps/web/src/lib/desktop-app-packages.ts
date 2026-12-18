@@ -256,7 +256,11 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
       invoke<AppPackagesState>('app_packages_update', { id, ...(grants ? { grants } : {}) }),
     setFullAccess: (id: string, on: boolean) =>
       invoke<AppPackagesState>('app_packages_set_full_access', { id, on }),
-    setSafeMode: (on: boolean) => invoke<AppPackagesState>('app_packages_set_safe_mode', { on }),
+    setSafeMode: (on: boolean, session?: boolean) =>
+      invoke<AppPackagesState>('app_packages_set_safe_mode', {
+        on,
+        ...(session ? { session } : {}),
+      }),
     addLink: (url: string) => invoke<AppPackageLinkResult>('app_packages_add_link', { url }),
     // The desktop's own folder picker; the shell reads the folder, the window only names it.
     async stageFolder() {

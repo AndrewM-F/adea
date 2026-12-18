@@ -207,7 +207,7 @@ ADEA's own copies, so the app stays small.
 - \`module.entry\`: the path inside \`dist/\` (\`app/main.js\`, as \`vite build\` writes it).
 - \`permissions\` (at most 16): \`project-files\`, \`notifications\`, \`clipboard-write\`,
   \`clipboard-read\`, \`harness-launch\`, \`network:<host>\`, and for a sidecar \`mcp-server\`,
-  \`network:*\`, \`loopback:<port>\`, \`config:<name>\`, \`socket:<name>\`. Personal apps get all they
+  \`network:*\`, \`network:direct\`, \`loopback:<port>\`, \`config:<name>\`, \`socket:<name>\`. Personal apps get all they
   list. Storage, settings and secrets need no permission.
 - \`settings\` (optional): fields ADEA draws on the app's Settings page (\`switch\`, \`choice\`,
   \`text\`, \`number\`, \`secret\`).
@@ -254,6 +254,8 @@ App SDK hooks from \`@adea-ai/app-sdk\`: \`useAppHost()\`, \`useAppStorage()\`, 
 | \`palette.command\` | \`commands\` | Command palette entries with optional shortcuts |
 | \`agent.pane\` | \`agentPane\` | Content in the primary agent pane |
 | \`kanban.card\` | \`slots['kanban.card']\` | Every task card on the Kanban board, as a component tree (data, not code: see the SDK README) |
+| \`topbar.end\` | \`slots['topbar.end']\` | Up to 3 top-bar buttons, each running one of the app's \`commands\` (\`scope: 'app'\` shows it only on the app's own view) |
+| \`files.icon\` | \`slots['files.icon']\` | Icons for files and folders by name or extension, from ADEA's icon set (Catppuccin names) |
 
 An app with no \`main\` can still add widgets, settings pages or commands.
 

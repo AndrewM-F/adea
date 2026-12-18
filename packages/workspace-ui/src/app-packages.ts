@@ -129,8 +129,11 @@ export type AppPackagesLibraryService = Readonly<{
    * process without the sandbox) from the next start. Absent where the shell has no switch.
    */
   setFullAccess?(id: string, on: boolean): Promise<AppPackagesState>
-  /** Turns safe mode on or off. Absent where the shell has no safe mode. */
-  setSafeMode?(on: boolean): Promise<AppPackagesState>
+  /**
+   * Turns safe mode on or off; `session` keeps it on only until ADEA quits (Shift held at start).
+   * Absent where the shell has no safe mode.
+   */
+  setSafeMode?(on: boolean, session?: boolean): Promise<AppPackagesState>
   /** A catalog or package link the owner pasted. */
   addLink(url: string): Promise<AppPackageLinkResult>
   /**
@@ -270,6 +273,8 @@ export function appPackageNewPermissions(
 /** Plain copy for one permission. */
 export function appPermissionCopy(permission: AppPackagePermission): string {
   if (permission === 'network:*') return 'Connect to any site, and to services on this computer'
+  if (permission === 'network:direct')
+    return 'Connect directly to any address, including this network and cloud metadata'
   if (permission.startsWith('network:')) return `Connect to ${permission.slice('network:'.length)}`
   if (permission.startsWith('loopback:'))
     return `Connect to port ${permission.slice('loopback:'.length)} on this computer`

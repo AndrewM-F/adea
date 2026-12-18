@@ -66,6 +66,12 @@
       "development": "./src/gitbutler/index.ts",
       "import": "./dist/gitbutler/index.js"
     },
+    "./file-icons": {
+      "types": "./dist/file-icons/file-icon.d.ts",
+      "solid": "./src/file-icons/file-icon.tsx",
+      "development": "./src/file-icons/file-icon.tsx",
+      "import": "./dist/file-icons/file-icon.js"
+    },
     "./usage-app": {
       "types": "./dist/usage-app/index.d.ts",
       "solid": "./src/usage-app/index.ts",

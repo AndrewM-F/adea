@@ -118,6 +118,7 @@ import lazyComponent from './lazy-component'
 import { DesktopWindowCapture } from './desktop-window-capture'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
 import { reportStartupWhenReady, startupMark } from '../lib/startup-marks'
+import { onStartupShift, shiftHeldAtStart } from '../lib/startup-shift'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
@@ -1076,7 +1077,23 @@ function DesktopWorkspace(props: {
   const voice = createDesktopVoice()
   onSettled(() => void migrateLegacyDictationPreferences(voice, desktopSettingsProvider))
   // Installed apps load from this machine's app store (no network); each verifies before it's served.
-  onSettled(() => void appPackages.load().catch(() => undefined))
+  // Shift held while ADEA opens turns safe mode on for this start, before or after they load.
+  onSettled(() => {
+    let safe = false
+    const startSafe = async () => {
+      if (safe || !appPackages.setSafeMode) return
+      safe = true
+      const state = await appPackages.setSafeMode(true, true)
+      await appPackages.load()
+      if (state.safeMode?.on)
+        toast.show({
+          title: 'Safe mode is on because Shift was held while ADEA opened.',
+          description: 'Apps you added or downloaded are off until ADEA quits.',
+        })
+    }
+    onCleanup(onStartupShift(() => void startSafe().catch(() => undefined)))
+    if (!shiftHeldAtStart()) void appPackages.load().catch(() => undefined)
+  })
   onCleanup(() => voice.dispose())
   // The Dev session chat is off the first screen's path; fetch it once the workspace is idle so
   // opening Dev does not wait on it.

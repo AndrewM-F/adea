@@ -1,6 +1,8 @@
 import { hydrate } from '@solidjs/web'
 import { StartClient, hydrateStart } from '@tanstack/solid-start/client'
 import { startupMark } from '../lib/startup-marks'
+// First, so a Shift held while ADEA opens is seen (safe mode for this start).
+import '../lib/startup-shift'
 
 startupMark('client-start')
 

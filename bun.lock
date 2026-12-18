@@ -358,6 +358,7 @@
     },
   },
   "patchedDependencies": {
+    "@anthropic-ai/sandbox-runtime@0.0.83": "patches/@anthropic-ai%2Fsandbox-runtime@0.0.83.patch",
     "@tanstack/start-server-core@1.169.45": "patches/@tanstack%2Fstart-server-core@1.169.45.patch",
     "postgres@4.1.0": "patches/postgres@4.1.0.patch",
   },

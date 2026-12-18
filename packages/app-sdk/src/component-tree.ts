@@ -186,17 +186,120 @@ export function checkComponentTree(slot: ComponentSlot, value: unknown): Compone
   return tree
 }
 
-/** What an app fills: each slot's component tree. */
-export type AppSlots = Readonly<Partial<Record<ComponentSlot, ComponentNode>>>
+/**
+ * A button an app adds at the end of ADEA's top bar. ADEA draws it with the app's icon and runs
+ * the app's own command (one of its `commands`) when it is pressed: for a downloaded app the
+ * command runs in its frame. `scope: 'app'` shows it only while the app's own view is open.
+ */
+export type TopbarItem = Readonly<{ command: string; label: string; scope?: 'app' | 'global' }>
 
-/** Checks every slot an app gave; throws on the first wrong one. */
-export function checkAppSlots(value: unknown): AppSlots {
+/**
+ * Which icon ADEA's file lists draw for a file or folder, by exact name (`fileNames`, `folderNames`)
+ * or by extension without the dot (`fileExtensions`, longest first as ADEA already does). Each
+ * value names an icon of ADEA's own set (Catppuccin icon names such as `typescript` or
+ * `folder-docs`); an unknown name falls back to ADEA's own choice. Mappings replace ADEA's.
+ */
+export type FileIconMaps = Readonly<{
+  fileNames?: Readonly<Record<string, string>>
+  fileExtensions?: Readonly<Record<string, string>>
+  folderNames?: Readonly<Record<string, string>>
+}>
+
+/** The slots an app can fill: trees for item redraws, data for buttons and icon mappings. */
+export type AppSlot = ComponentSlot | 'topbar.end' | 'files.icon'
+
+/** What an app fills: each slot's tree or data. */
+export type AppSlots = Readonly<{
+  'kanban.card'?: ComponentNode
+  'topbar.end'?: readonly TopbarItem[]
+  'files.icon'?: FileIconMaps
+}>
+
+/** The most top-bar buttons one app adds, and the most icon mappings it gives. */
+export const SLOT_DATA_LIMITS = Object.freeze({ topbar: 3, label: 40, icons: 500 })
+
+const SLOTS: readonly AppSlot[] = ['kanban.card', 'topbar.end', 'files.icon']
+const ICON_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/
+const FILE_KEY = /^[^/\\\0]{1,64}$/
+
+function slotFailure(slot: string) {
+  return (message: string): never => {
+    throw new ComponentTreeError(`${slot}: ${message}`)
+  }
+}
+
+function checkTopbar(value: unknown, commands: readonly string[] | undefined): TopbarItem[] {
+  const fail = slotFailure('topbar.end')
+  if (!Array.isArray(value) || value.length === 0 || value.length > SLOT_DATA_LIMITS.topbar)
+    fail(`must list 1-${SLOT_DATA_LIMITS.topbar} buttons`)
+  const seen = new Set<string>()
+  return (value as unknown[]).map((raw) => {
+    if (typeof raw !== 'object' || raw === null) return fail('a button must be an object')
+    const item = raw as Record<string, unknown>
+    if (typeof item.command !== 'string' || (commands && !commands.includes(item.command)))
+      fail(`command ${String(item.command)} is not one of the app's commands`)
+    if (seen.has(item.command as string)) fail(`command ${String(item.command)} listed twice`)
+    seen.add(item.command as string)
+    if (
+      typeof item.label !== 'string' ||
+      !item.label.trim() ||
+      item.label.length > SLOT_DATA_LIMITS.label
+    )
+      fail(`label must be 1-${SLOT_DATA_LIMITS.label} characters`)
+    if (item.scope !== undefined && item.scope !== 'app' && item.scope !== 'global')
+      fail('scope must be app or global')
+    return Object.freeze({
+      command: item.command as string,
+      label: item.label as string,
+      ...(item.scope ? { scope: item.scope as 'app' | 'global' } : {}),
+    })
+  })
+}
+
+function checkFileIcons(value: unknown): FileIconMaps {
+  const fail = slotFailure('files.icon')
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('must be an object')
+  const out: Record<string, Readonly<Record<string, string>>> = {}
+  let count = 0
+  for (const [kind, raw] of Object.entries(value as object)) {
+    if (kind !== 'fileNames' && kind !== 'fileExtensions' && kind !== 'folderNames')
+      fail(`unknown key ${kind}`)
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+      fail(`${kind} must be an object`)
+    const map: Record<string, string> = {}
+    for (const [name, icon] of Object.entries(raw as object)) {
+      count += 1
+      if (count > SLOT_DATA_LIMITS.icons) fail(`more than ${SLOT_DATA_LIMITS.icons} mappings`)
+      const key = name.toLowerCase().replace(/^\./, '')
+      if (!FILE_KEY.test(key)) fail(`invalid name ${JSON.stringify(name)}`)
+      if (typeof icon !== 'string' || !ICON_NAME.test(icon))
+        fail(`${kind}.${name} must name an icon (lowercase letters, digits and dashes)`)
+      map[key] = icon as string
+    }
+    out[kind] = Object.freeze(map)
+  }
+  if (count === 0) fail('maps nothing')
+  return Object.freeze(out) as FileIconMaps
+}
+
+/**
+ * Checks every slot an app gave; throws on the first wrong one. `commands`, the app's command ids,
+ * are what its top-bar buttons may run (unchecked when absent).
+ */
+export function checkAppSlots(value: unknown, commands?: readonly string[]): AppSlots {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new ComponentTreeError('slots must be an object')
-  const out: Partial<Record<ComponentSlot, ComponentNode>> = {}
-  for (const [slot, tree] of Object.entries(value)) {
-    if (!Object.hasOwn(SLOT_FIELDS, slot)) throw new ComponentTreeError(`unknown slot ${slot}`)
-    out[slot as ComponentSlot] = checkComponentTree(slot as ComponentSlot, tree)
+  const out: {
+    'kanban.card'?: ComponentNode
+    'topbar.end'?: readonly TopbarItem[]
+    'files.icon'?: FileIconMaps
+  } = {}
+  for (const [slot, data] of Object.entries(value)) {
+    if (!(SLOTS as readonly string[]).includes(slot))
+      throw new ComponentTreeError(`unknown slot ${slot}`)
+    if (slot === 'topbar.end') out['topbar.end'] = Object.freeze(checkTopbar(data, commands))
+    else if (slot === 'files.icon') out['files.icon'] = checkFileIcons(data)
+    else out[slot as ComponentSlot] = checkComponentTree(slot as ComponentSlot, data)
   }
   return Object.freeze(out)
 }

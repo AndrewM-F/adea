@@ -18,7 +18,10 @@ import { dirname, join } from 'node:path'
 
 import type { AppPermissionGrant } from './manifest'
 
-/** Hosts no sandboxed sidecar reaches, whatever it was granted: cloud instance metadata. */
+/**
+ * Hosts no sandboxed sidecar reaches through the proxy, whatever it was granted: cloud instance
+ * metadata. (`network:*` also never reaches link-local or the other metadata addresses.)
+ */
 const ALWAYS_DENIED_HOSTS = ['169.254.169.254', 'metadata.google.internal', 'metadata.goog']
 
 /**
@@ -168,7 +171,9 @@ export function sidecarPolicy(input: SidecarPolicyInput): SidecarPolicy {
       : []
   )
   const allowedDomains = grants.flatMap((grant) => {
-    if (grant === 'network:*') return ['*']
+    // Any host through the proxy: this computer's services too, never cloud metadata (the runtime
+    // is patched for "*", patches/@anthropic-ai%2Fsandbox-runtime@0.0.83.patch).
+    if (grant === 'network:*' || grant === 'network:direct') return ['*']
     if (grant.startsWith('network:')) return [grant.slice('network:'.length)]
     if (grant.startsWith('loopback:')) {
       const port = grant.slice('loopback:'.length)
@@ -545,9 +550,10 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
     const socket = join(runDir, 'api.sock')
     const bridge = startSocketBridge(socket)
     const commandId = randomBytes(16).toString('base64url')
-    // `network:*`: the runtime takes no "any host" list for one command, so such a sidecar runs
-    // without the network namespace and proxy (its files stay confined).
-    const open = policy.allowedDomains.includes('*')
+    // `network:direct` (raw TCP database drivers that use no proxy): the sidecar runs without the
+    // network namespace and proxy, so it reaches any address itself, cloud metadata included (its
+    // files stay confined). `network:*` goes through the proxy like every other grant.
+    const open = input.grants.includes('network:direct')
     runtime.registerCommandNetworkLists(commandId, {
       allowedDomains: open ? [] : [...policy.allowedDomains],
     })
