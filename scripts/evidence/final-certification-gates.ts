@@ -27,6 +27,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
+import { HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 export const MAP_SCHEMA = 'adea.final-certification-gates.v1'
 const RECEIPT_SCHEMA = 'adea.final-certification-receipt.v1'
@@ -135,8 +137,11 @@ const PREREQUISITES: Readonly<Record<string, () => boolean>> = Object.freeze({
     }).status === 0,
 })
 
+export const loadMapEffect = (root: string, mapPath: string = DEFAULT_MAP) =>
+  hostSync(() => JSON.parse(readFileSync(resolve(root, mapPath), 'utf8')) as CertificationMap)
+
 export function loadMap(root: string, mapPath: string = DEFAULT_MAP): CertificationMap {
-  return JSON.parse(readFileSync(resolve(root, mapPath), 'utf8')) as CertificationMap
+  return runHostSync(loadMapEffect(root, mapPath))
 }
 
 function packageScripts(directory: string): Record<string, string> {
@@ -270,10 +275,11 @@ function tail(text: string, lines = 25): string {
   return text.split('\n').slice(-lines).join('\n')
 }
 
-function git(root: string, args: readonly string[]): string | undefined {
-  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' })
-  return result.status === 0 ? result.stdout.trim() : undefined
-}
+const git = (root: string, args: readonly string[]) =>
+  hostSync(() => {
+    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' })
+    return result.status === 0 ? result.stdout.trim() : undefined
+  })
 
 /** What one offline run is asked for. */
 export interface RunOfflineOptions {
@@ -288,109 +294,126 @@ export interface RunOfflineOptions {
 /**
  * Run the offline rows and return the receipt.
  */
-export function runOffline({
+export const runOfflineEffect = ({
   root,
   map,
   gate,
   logs,
   probes = PREREQUISITES,
   timeoutMs = 3_600_000,
-}: RunOfflineOptions) {
-  const gates = selectGates(map, gate)
-  const byCommand = new Map<string, CommandOutcome>()
-  const rows: OfflineRowResult[] = []
-  const available = new Map<string, boolean>()
-  if (logs !== undefined) mkdirSync(logs, { recursive: true })
-  for (const entry of gates) {
-    for (const row of entry.rows) {
-      if (row.lane !== 'offline') continue
-      const missing = (row.requires ?? []).filter((need) => {
-        if (!available.has(need)) available.set(need, probes[need]?.() === true)
-        return !available.get(need)
-      })
-      if (missing.length > 0) {
-        rows.push({ gate: entry.issue, id: row.id, status: 'unavailable', missing })
-        continue
-      }
-      const key = JSON.stringify([row.cwd ?? '.', row.command])
-      let outcome = byCommand.get(key)
-      if (outcome === undefined) {
-        const started = Date.now()
-        const result = spawnSync(row.command[0], row.command.slice(1), {
-          cwd: join(root, row.cwd ?? '.'),
-          encoding: 'utf8',
-          maxBuffer: 256 * 1024 * 1024,
-          timeout: timeoutMs,
-          env: { ...process.env, CI: process.env.CI ?? 'true' },
+}: RunOfflineOptions) =>
+  Effect.gen(function* () {
+    const gates = yield* hostSync(() => selectGates(map, gate))
+    const byCommand = new Map<string, CommandOutcome>()
+    const rows: OfflineRowResult[] = []
+    const available = new Map<string, boolean>()
+    if (logs !== undefined) yield* hostSync(() => mkdirSync(logs, { recursive: true }))
+    for (const entry of gates) {
+      for (const row of entry.rows) {
+        if (row.lane !== 'offline') continue
+        const missing: string[] = []
+        for (const need of row.requires ?? []) {
+          if (!available.has(need))
+            available.set(need, (yield* hostSync(() => probes[need]?.())) === true)
+          if (!available.get(need)) missing.push(need)
+        }
+        if (missing.length > 0) {
+          rows.push({ gate: entry.issue, id: row.id, status: 'unavailable', missing })
+          continue
+        }
+        const key = JSON.stringify([row.cwd ?? '.', row.command])
+        let outcome = byCommand.get(key)
+        if (outcome === undefined) {
+          const started = Date.now()
+          const result = yield* hostSync(() =>
+            spawnSync(row.command[0], row.command.slice(1), {
+              cwd: join(root, row.cwd ?? '.'),
+              encoding: 'utf8',
+              maxBuffer: 256 * 1024 * 1024,
+              timeout: timeoutMs,
+              env: { ...process.env, CI: process.env.CI ?? 'true' },
+            })
+          )
+          const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
+          outcome = {
+            exitCode: result.status,
+            signal: result.signal ?? undefined,
+            timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT',
+            durationMs: Date.now() - started,
+            tail: tail(output),
+            // `bun test` with a path it does not treat as a test file searches,
+            // finds nothing and can still exit 0. A run that executed no test
+            // is not a pass.
+            noTests: /files were searched|\bRan 0 tests\b/.test(output),
+            firstRow: row.id,
+          }
+          if (logs !== undefined) {
+            const log = join(logs, `${row.id}.log`)
+            yield* hostSync(() => writeFileSync(log, output))
+            outcome.log = log
+          }
+          byCommand.set(key, outcome)
+        }
+        const status =
+          row.passWhen === 'report'
+            ? outcome.signal || outcome.timedOut || outcome.exitCode === 1
+              ? 'failed'
+              : 'reported'
+            : outcome.exitCode === 0 && !outcome.noTests
+              ? 'passed'
+              : outcome.timedOut
+                ? 'timeout'
+                : 'failed'
+        rows.push({
+          gate: entry.issue,
+          id: row.id,
+          status,
+          command: row.command,
+          ...(row.cwd === undefined ? {} : { cwd: row.cwd }),
+          exitCode: outcome.exitCode,
+          durationMs: outcome.durationMs,
+          ...(outcome.firstRow === row.id ? {} : { sameRunAs: outcome.firstRow }),
+          ...(outcome.log === undefined ? {} : { log: outcome.log }),
+          ...(status === 'passed' ? {} : { tail: outcome.tail }),
         })
-        const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
-        outcome = {
-          exitCode: result.status,
-          signal: result.signal ?? undefined,
-          timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT',
-          durationMs: Date.now() - started,
-          tail: tail(output),
-          // `bun test` with a path it does not treat as a test file searches,
-          // finds nothing and can still exit 0. A run that executed no test
-          // is not a pass.
-          noTests: /files were searched|\bRan 0 tests\b/.test(output),
-          firstRow: row.id,
-        }
-        if (logs !== undefined) {
-          const log = join(logs, `${row.id}.log`)
-          writeFileSync(log, output)
-          outcome.log = log
-        }
-        byCommand.set(key, outcome)
       }
-      const status =
-        row.passWhen === 'report'
-          ? outcome.signal || outcome.timedOut || outcome.exitCode === 1
-            ? 'failed'
-            : 'reported'
-          : outcome.exitCode === 0 && !outcome.noTests
-            ? 'passed'
-            : outcome.timedOut
-              ? 'timeout'
-              : 'failed'
-      rows.push({
-        gate: entry.issue,
-        id: row.id,
-        status,
-        command: row.command,
-        ...(row.cwd === undefined ? {} : { cwd: row.cwd }),
-        exitCode: outcome.exitCode,
-        durationMs: outcome.durationMs,
-        ...(outcome.firstRow === row.id ? {} : { sameRunAs: outcome.firstRow }),
-        ...(outcome.log === undefined ? {} : { log: outcome.log }),
-        ...(status === 'passed' ? {} : { tail: outcome.tail }),
-      })
     }
-  }
-  const live = gates.flatMap((entry) =>
-    entry.rows
-      .filter((row): row is LiveRow => row.lane === 'live')
-      .map((row): LiveRowResult => ({
-        gate: entry.issue,
-        id: row.id,
-        status: 'live-only',
-        needs: row.needs,
-        command: row.command,
-      }))
-  )
-  const counts: Record<string, number> = {}
-  for (const row of [...rows, ...live]) counts[row.status] = (counts[row.status] ?? 0) + 1
-  return {
-    schema: RECEIPT_SCHEMA,
-    head: git(root, ['rev-parse', 'HEAD']),
-    dirty: (git(root, ['status', '--porcelain', '--untracked-files=no']) ?? '') !== '',
-    finishedAt: new Date().toISOString(),
-    tools: { bun: process.versions.bun, node: process.versions.node, platform: process.platform },
-    counts,
-    offlinePassed: rows.every((row) => row.status === 'passed' || row.status === 'reported'),
-    rows,
-    live,
-  }
+    const live = gates.flatMap((entry) =>
+      entry.rows
+        .filter((row): row is LiveRow => row.lane === 'live')
+        .map((row): LiveRowResult => ({
+          gate: entry.issue,
+          id: row.id,
+          status: 'live-only',
+          needs: row.needs,
+          command: row.command,
+        }))
+    )
+    const counts: Record<string, number> = {}
+    for (const row of [...rows, ...live]) counts[row.status] = (counts[row.status] ?? 0) + 1
+    const head = yield* git(root, ['rev-parse', 'HEAD'])
+    const status = yield* git(root, ['status', '--porcelain', '--untracked-files=no'])
+    return {
+      schema: RECEIPT_SCHEMA,
+      head,
+      dirty: (status ?? '') !== '',
+      finishedAt: new Date().toISOString(),
+      tools: { bun: process.versions.bun, node: process.versions.node, platform: process.platform },
+      counts,
+      offlinePassed: rows.every((row) => row.status === 'passed' || row.status === 'reported'),
+      rows,
+      live,
+    }
+  })
+
+/** The receipt of one offline run. */
+export type OfflineReceipt = Effect.Success<ReturnType<typeof runOfflineEffect>>
+
+/**
+ * Run the offline rows and return the receipt.
+ */
+export function runOffline(options: RunOfflineOptions): OfflineReceipt {
+  return runHostSync(runOfflineEffect(options))
 }
 
 function argument(args: readonly string[], name: string): string | undefined {
@@ -404,58 +427,68 @@ export interface GateLog {
 }
 
 /** The command line, over a repository root and the two output streams. */
-export function main(
+export const mainEffect = (
   args: readonly string[],
   {
     root = resolve(dirname(fileURLToPath(import.meta.url)), '../..'),
     stdout = process.stdout,
     stderr = process.stderr,
   }: { root?: string; stdout?: GateLog; stderr?: GateLog } = {}
-): number {
-  const command = args[0]
-  const map = loadMap(root, argument(args, '--map'))
-  const problems = checkMap(map, root)
-  if (command === 'check' || problems.length > 0) {
-    for (const problem of problems) stderr.write(`map: ${problem}\n`)
-    if (problems.length > 0) return 1
-    const rows = map.gates.flatMap((gate) => gate.rows)
-    stdout.write(
-      `final-certification-gates: ${map.gates.length} gates, ${rows.filter((row) => row.lane === 'offline').length} offline rows, ${rows.filter((row) => row.lane === 'live').length} live-only rows\n`
-    )
-    return 0
-  }
-  const gate = argument(args, '--gate')
-  if (command === 'live') {
-    for (const entry of selectGates(map, gate)) {
-      for (const row of entry.rows.filter(
-        (candidate): candidate is LiveRow => candidate.lane === 'live'
-      )) {
+): Effect.Effect<number, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const command = args[0]
+    const map = yield* loadMapEffect(root, argument(args, '--map'))
+    const problems = yield* hostSync(() => checkMap(map, root))
+    if (command === 'check' || problems.length > 0) {
+      for (const problem of problems) stderr.write(`map: ${problem}\n`)
+      if (problems.length > 0) return 1
+      const rows = map.gates.flatMap((gate) => gate.rows)
+      stdout.write(
+        `final-certification-gates: ${map.gates.length} gates, ${rows.filter((row) => row.lane === 'offline').length} offline rows, ${rows.filter((row) => row.lane === 'live').length} live-only rows\n`
+      )
+      return 0
+    }
+    const gate = argument(args, '--gate')
+    if (command === 'live') {
+      for (const entry of yield* hostSync(() => selectGates(map, gate))) {
+        for (const row of entry.rows.filter(
+          (candidate): candidate is LiveRow => candidate.lane === 'live'
+        )) {
+          stdout.write(
+            `${entry.issue} ${row.id}: ${row.requirement}\n  needs: ${row.needs.join('; ')}\n  run:   ${row.command}\n\n`
+          )
+        }
+      }
+      return 0
+    }
+    if (command === 'run') {
+      const out = argument(args, '--out')
+      const receipt = yield* runOfflineEffect({ root, map, gate, logs: argument(args, '--logs') })
+      for (const row of receipt.rows) {
         stdout.write(
-          `${entry.issue} ${row.id}: ${row.requirement}\n  needs: ${row.needs.join('; ')}\n  run:   ${row.command}\n\n`
+          `${row.gate.padEnd(18)} ${row.id.padEnd(10)} ${row.status}${row.durationMs === undefined ? '' : ` (${Math.round(row.durationMs / 1000)}s)`}\n`
         )
       }
-    }
-    return 0
-  }
-  if (command === 'run') {
-    const out = argument(args, '--out')
-    const receipt = runOffline({ root, map, gate, logs: argument(args, '--logs') })
-    for (const row of receipt.rows) {
       stdout.write(
-        `${row.gate.padEnd(18)} ${row.id.padEnd(10)} ${row.status}${row.durationMs === undefined ? '' : ` (${Math.round(row.durationMs / 1000)}s)`}\n`
+        `live-only rows: ${receipt.live.length} (bun scripts/evidence/final-certification-gates.ts live)\n`
       )
+      stdout.write(`counts: ${JSON.stringify(receipt.counts)}\n`)
+      if (out !== undefined)
+        yield* hostSync(() => writeFileSync(out, `${JSON.stringify(receipt, null, 2)}\n`))
+      return receipt.offlinePassed ? 0 : 1
     }
-    stdout.write(
-      `live-only rows: ${receipt.live.length} (bun scripts/evidence/final-certification-gates.ts live)\n`
+    stderr.write(
+      'usage: final-certification-gates.ts check | run [--gate <issue>] [--out <file>] [--logs <dir>] | live [--gate <issue>]\n'
     )
-    stdout.write(`counts: ${JSON.stringify(receipt.counts)}\n`)
-    if (out !== undefined) writeFileSync(out, `${JSON.stringify(receipt, null, 2)}\n`)
-    return receipt.offlinePassed ? 0 : 1
-  }
-  stderr.write(
-    'usage: final-certification-gates.ts check | run [--gate <issue>] [--out <file>] [--logs <dir>] | live [--gate <issue>]\n'
-  )
-  return 2
+    return 2
+  })
+
+/** The command line, over a repository root and the two output streams. */
+export function main(
+  args: readonly string[],
+  options: { root?: string; stdout?: GateLog; stderr?: GateLog } = {}
+): number {
+  return runHostSync(mainEffect(args, options))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

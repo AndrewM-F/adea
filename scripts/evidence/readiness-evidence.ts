@@ -43,7 +43,9 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
 import { CLIENT_BUNDLE_BUDGETS } from '../build/client-bundle-budgets.ts'
+import { hostSync, runHostMain, runHostSync } from '../tooling/host-effect.ts'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 export const INVENTORY_PATH = resolve(ROOT, 'docs/plans/m18-readiness-inventory.json')
@@ -521,14 +523,19 @@ export function summarizeAxe(
   }
 }
 
-function resolveRevision(revision: string, cwd = ROOT): string {
-  const result = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${revision}^{commit}`], {
-    cwd,
-    encoding: 'utf8',
+const resolveRevisionEffect = (revision: string, cwd = ROOT) =>
+  hostSync(() => {
+    const result = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${revision}^{commit}`], {
+      cwd,
+      encoding: 'utf8',
+    })
+    if (result.status !== 0)
+      throw new Error(`revision ${revision} is not in the local object store; fetch it first`)
+    return result.stdout.trim()
   })
-  if (result.status !== 0)
-    throw new Error(`revision ${revision} is not in the local object store; fetch it first`)
-  return result.stdout.trim()
+
+function resolveRevision(revision: string, cwd = ROOT): string {
+  return runHostSync(resolveRevisionEffect(revision, cwd))
 }
 
 /** Evidence names one exact revision: a full commit SHA that exists in the local object store. */
@@ -539,8 +546,18 @@ function exactRevision(value: unknown, cwd = ROOT, label = 'revision'): string {
 }
 
 /** Files at a revision matching a probe. Returns repo paths, sorted. */
+export const probeFilesEffect = (revision: string, probe: InventoryProbe, cwd = ROOT) =>
+  Effect.gen(function* () {
+    const sha = yield* resolveRevisionEffect(revision, cwd)
+    return yield* hostSync(() => matchingFiles(sha, probe, cwd))
+  })
+
+/** Files at a revision matching a probe. Returns repo paths, sorted. */
 export function probeFiles(revision: string, probe: InventoryProbe, cwd = ROOT): string[] {
-  const sha = resolveRevision(revision, cwd)
+  return runHostSync(probeFilesEffect(revision, probe, cwd))
+}
+
+function matchingFiles(sha: string, probe: InventoryProbe, cwd: string): string[] {
   let files: string[]
   if (probe.pathPattern) {
     const listed = spawnSync('git', ['ls-tree', '-r', '--name-only', sha, '--', ...probe.paths], {
@@ -566,7 +583,9 @@ export function probeFiles(revision: string, probe: InventoryProbe, cwd = ROOT):
       .map((line) => line.slice(sha.length + 1))
   }
   if (probe.testFilesOnly) files = files.filter((path) => TEST_FILE.test(path))
-  return [...new Set(files)].toSorted()
+  const unique = [...new Set(files)]
+  // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+  return unique.sort()
 }
 
 /** A finished unit run passes only with tests reported and none failing. Exit 0 with no tests is invalid. */
@@ -593,7 +612,19 @@ function unitArgv(command: string): string[] {
  * `command` (the criterion's own, which can carry flags such as `--conditions=browser`)
  * that exact command runs; without one, the named files run under a plain `bun test`.
  */
+export const runUnitEffect = (files: readonly string[], cwd = ROOT, command?: string) =>
+  hostSync(() => runUnitNow(files, cwd, command))
+
+/**
+ * Run a unit criterion under `cwd` and report the command and its exit code. With a
+ * `command` (the criterion's own, which can carry flags such as `--conditions=browser`)
+ * that exact command runs; without one, the named files run under a plain `bun test`.
+ */
 export function runUnit(files: readonly string[], cwd = ROOT, command?: string): UnitRun {
+  return runHostSync(runUnitEffect(files, cwd, command))
+}
+
+function runUnitNow(files: readonly string[], cwd: string, command: string | undefined): UnitRun {
   const started = Date.now()
   const argv = command === undefined ? ['bun', 'test', ...files] : unitArgv(command)
   if (argv.slice(0, 2).join(' ') !== 'bun test')
@@ -620,26 +651,41 @@ export function runUnit(files: readonly string[], cwd = ROOT, command?: string):
   }
 }
 
-function gitOutput(cwd: string, args: string[]): string {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`)
-  return result.stdout.trim()
-}
+const gitOutput = (cwd: string, args: string[]) =>
+  hostSync(() => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+    if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`)
+    return result.stdout.trim()
+  })
+
+/**
+ * The HEAD a working-tree run is about. Uncommitted tracked changes mean the run names
+ * no single revision, so it is refused.
+ */
+export const headRevisionEffect = (cwd = ROOT) =>
+  Effect.gen(function* () {
+    if ((yield* gitOutput(cwd, ['status', '--porcelain', '--untracked-files=no'])) !== '')
+      yield* hostSync(() => {
+        throw new Error(
+          '--run-unit needs a clean tracked tree so the run names one revision; commit the changes first'
+        )
+      })
+    return yield* gitOutput(cwd, ['rev-parse', 'HEAD'])
+  })
 
 /**
  * The HEAD a working-tree run is about. Uncommitted tracked changes mean the run names
  * no single revision, so it is refused.
  */
 export function headRevision(cwd = ROOT): string {
-  if (gitOutput(cwd, ['status', '--porcelain', '--untracked-files=no']) !== '')
-    throw new Error(
-      '--run-unit needs a clean tracked tree so the run names one revision; commit the changes first'
-    )
-  return gitOutput(cwd, ['rev-parse', 'HEAD'])
+  return runHostSync(headRevisionEffect(cwd))
 }
 
+const sha256Effect = (path: string) =>
+  hostSync(() => createHash('sha256').update(readFileSync(path)).digest('hex'))
+
 function sha256(path: string): string {
-  return createHash('sha256').update(readFileSync(path)).digest('hex')
+  return runHostSync(sha256Effect(path))
 }
 
 /** What one probe found at one revision. */
@@ -878,7 +924,8 @@ export function buildMeasurements(
     issue: inventory.issue,
     inventorySha256: sha256(INVENTORY_PATH),
     revisions,
-    evidenceRevisions: [...seen].toSorted(),
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    evidenceRevisions: [...seen].sort(),
     probes: Object.keys(inventory.probes),
     results,
   }
@@ -894,85 +941,108 @@ function argValue(argv: readonly string[], name: string): string | undefined {
   return argValues(argv, name)[0]
 }
 
-function readJson(path: string): unknown {
-  return JSON.parse(readFileSync(resolve(ROOT, path), 'utf8'))
-}
+const readJson = (path: string) =>
+  hostSync((): unknown => JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')))
 
-async function runCli(argv: readonly string[]): Promise<void> {
-  const [command] = argv
-  if (command === 'check-receipt') {
-    const measurements = readJson(MEASUREMENTS_PATH)
-    if (
-      typeof measurements !== 'object' ||
-      measurements === null ||
-      !('inventorySha256' in measurements) ||
-      measurements.inventorySha256 !== sha256(INVENTORY_PATH)
-    ) {
-      console.error('Readiness receipt does not match the committed inventory bytes.')
-      process.exitCode = 1
+/** The command line: `check`, `check-receipt` or `measure`. */
+export const runCliEffect = (argv: readonly string[]) =>
+  Effect.gen(function* () {
+    const [command] = argv
+    if (command === 'check-receipt') {
+      const measurements = yield* readJson(MEASUREMENTS_PATH)
+      if (
+        typeof measurements !== 'object' ||
+        measurements === null ||
+        !('inventorySha256' in measurements) ||
+        measurements.inventorySha256 !== (yield* sha256Effect(INVENTORY_PATH))
+      ) {
+        console.error('Readiness receipt does not match the committed inventory bytes.')
+        process.exitCode = 1
+        return
+      }
+      console.log('Readiness receipt matches the committed inventory bytes.')
       return
     }
-    console.log('Readiness receipt matches the committed inventory bytes.')
-    return
-  }
-  const rawInventory = readJson(INVENTORY_PATH.slice(ROOT.length + 1))
-  if (command === 'check') {
-    const errors = inventoryErrors(rawInventory)
-    if (errors.length) {
-      for (const error of errors) console.error(error)
-      process.exit(1)
-    }
-    const inventory = rawInventory as ReadinessInventory
-    console.log(
-      `inventory ok: ${inventory.criteria.length} criteria, ${Object.keys(inventory.probes).length} probes`
-    )
-    return
-  }
-  if (command === 'measure') {
-    const errors = inventoryErrors(rawInventory)
-    if (errors.length) throw new Error(`inventory invalid: ${errors.join('; ')}`)
-    const inventory = rawInventory as ReadinessInventory
-    const mainRevision = argValue(argv, '--main')
-    if (!mainRevision) throw new Error('measure needs --main <rev>')
-    const candidates: Record<string, string> = {}
-    for (const pair of argValues(argv, '--candidate')) {
-      const [pr, rev] = (pair ?? '').split('=')
-      if (!pr || !rev) throw new Error(`--candidate needs <pr>=<rev>, got ${pair}`)
-      candidates[pr] = rev
-    }
-    const bundlePath = argValue(argv, '--bundle')
-    const axePath = argValue(argv, '--axe')
-    const recordedPath = argValue(argv, '--recorded')
-    const unitRuns: Record<string, UnitRunInput> = {}
-    if (argv.includes('--run-unit')) {
-      const head = headRevision(ROOT)
-      for (const criterion of inventory.criteria) {
-        if (criterion.method.kind === 'unit')
-          unitRuns[criterion.id] = {
-            revision: head,
-            ...runUnit(criterion.method.files, ROOT, criterion.method.command),
-          }
+    const rawInventory = yield* readJson(INVENTORY_PATH.slice(ROOT.length + 1))
+    if (command === 'check') {
+      const errors = inventoryErrors(rawInventory)
+      if (errors.length) {
+        for (const error of errors) console.error(error)
+        return yield* Effect.sync(() => process.exit(1))
       }
+      const inventory = rawInventory as ReadinessInventory
+      console.log(
+        `inventory ok: ${inventory.criteria.length} criteria, ${Object.keys(inventory.probes).length} probes`
+      )
+      return
     }
-    const measurements = buildMeasurements(inventory, {
-      mainRevision,
-      candidates,
-      bundle: bundlePath ? (readJson(bundlePath) as BundleEvidence) : undefined,
-      axe: axePath ? (readJson(axePath) as AxeEvidence) : undefined,
-      recorded: recordedPath ? (readJson(recordedPath) as Record<string, JsonObject>) : {},
-      unitRuns,
-    })
-    const out = argValue(argv, '--out') ?? MEASUREMENTS_PATH.slice(ROOT.length + 1)
-    writeFileSync(resolve(ROOT, out), `${JSON.stringify(measurements, null, 2)}\n`)
-    console.log(`wrote ${out}: ${measurements.results.length} criteria`)
-    return
-  }
-  console.error(
-    'usage: readiness-evidence.ts check | check-receipt | measure --main <rev> [options]'
-  )
-  process.exit(2)
-}
+    if (command === 'measure') {
+      const measurements = yield* hostSync(() => {
+        const errors = inventoryErrors(rawInventory)
+        if (errors.length) throw new Error(`inventory invalid: ${errors.join('; ')}`)
+        const mainRevision = argValue(argv, '--main')
+        if (!mainRevision) throw new Error('measure needs --main <rev>')
+        const candidates: Record<string, string> = {}
+        for (const pair of argValues(argv, '--candidate')) {
+          const [pr, rev] = (pair ?? '').split('=')
+          if (!pr || !rev) throw new Error(`--candidate needs <pr>=<rev>, got ${pair}`)
+          candidates[pr] = rev
+        }
+        return { inventory: rawInventory as ReadinessInventory, mainRevision, candidates }
+      }).pipe(
+        Effect.flatMap(({ inventory, mainRevision, candidates }) =>
+          Effect.gen(function* () {
+            const bundlePath = argValue(argv, '--bundle')
+            const axePath = argValue(argv, '--axe')
+            const recordedPath = argValue(argv, '--recorded')
+            const unitRuns: Record<string, UnitRunInput> = {}
+            if (argv.includes('--run-unit')) {
+              const head = yield* headRevisionEffect(ROOT)
+              for (const criterion of inventory.criteria) {
+                if (criterion.method.kind === 'unit')
+                  unitRuns[criterion.id] = {
+                    revision: head,
+                    ...(yield* runUnitEffect(
+                      criterion.method.files,
+                      ROOT,
+                      criterion.method.command
+                    )),
+                  }
+              }
+            }
+            const bundle = bundlePath
+              ? ((yield* readJson(bundlePath)) as BundleEvidence)
+              : undefined
+            const axe = axePath ? ((yield* readJson(axePath)) as AxeEvidence) : undefined
+            const recorded = recordedPath
+              ? ((yield* readJson(recordedPath)) as Record<string, JsonObject>)
+              : {}
+            return yield* hostSync(() =>
+              buildMeasurements(inventory, {
+                mainRevision,
+                candidates,
+                bundle,
+                axe,
+                recorded,
+                unitRuns,
+              })
+            )
+          })
+        )
+      )
+      const out = argValue(argv, '--out') ?? MEASUREMENTS_PATH.slice(ROOT.length + 1)
+      yield* hostSync(() =>
+        writeFileSync(resolve(ROOT, out), `${JSON.stringify(measurements, null, 2)}\n`)
+      )
+      console.log(`wrote ${out}: ${measurements.results.length} criteria`)
+      return
+    }
+    console.error(
+      'usage: readiness-evidence.ts check | check-receipt | measure --main <rev> [options]'
+    )
+    return yield* Effect.sync(() => process.exit(2))
+  })
 
 if (process.argv[1] === import.meta.filename) {
-  await runCli(process.argv.slice(2))
+  await runHostMain(runCliEffect(process.argv.slice(2)))
 }
