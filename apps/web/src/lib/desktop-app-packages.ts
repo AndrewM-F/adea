@@ -5,6 +5,7 @@
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type {
+  AppPackageExport,
   AppPackageLinkResult,
   AppPackagePreview,
   AppPackageProject,
@@ -262,6 +263,11 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
       const path = await pickDesktopFolder()
       if (!path) return undefined
       return invoke<AppPackagePreview>('app_packages_stage_folder', { path })
+    },
+    async exportApp(id: string) {
+      const folder = await pickDesktopFolder()
+      if (!folder) return undefined
+      return invoke<AppPackageExport>('app_packages_export', { id, folder })
     },
     installStaged: (token: string, grants: readonly string[]) =>
       invoke<AppPackagesState>('app_packages_install_staged', { token, grants }),

@@ -6,7 +6,16 @@ import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
-import { Download, Info, Link, Package, ShieldCheck, ShieldOff, Trash2 } from '@lucide/solid'
+import {
+  Download,
+  Info,
+  Link,
+  Package,
+  Share2,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+} from '@lucide/solid'
 import { type JSX } from '@solidjs/web'
 import {
   createEffect,
@@ -29,6 +38,7 @@ import {
   appPackageBadge,
   appPackageNewPermissions,
   appPackageFailureCopy,
+  appPackageShareable,
   appPermissionCopy,
   formatAppSize,
   type AppPackage,
@@ -190,6 +200,8 @@ export type AppPackagesControls = Readonly<{
   update(id: string): void
   /** Opens the app's access dialog (its permissions and the Full access switch). */
   access?(id: string): void
+  /** Shares the app: saves the owner's own app as a package, or copies the link it came from. */
+  share?(id: string): void
 }>
 
 /**
@@ -230,6 +242,24 @@ export function InstalledAppTileExtras(props: {
                 <ShieldCheck aria-hidden="true" />
               </ActionButton>
             </Show>
+          )}
+        </Show>
+        <Show when={appPackageShareable(props.app) && props.controls.share}>
+          {(share) => (
+            <ActionButton
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`Share ${props.app.name}`}
+              tooltip={
+                appPackageShareable(props.app) === 'export'
+                  ? `Save ${props.app.name} as a package to share`
+                  : `Copy the link ${props.app.name} came from`
+              }
+              data-app-share=""
+              onClick={() => share()(props.app.id)}
+            >
+              <Share2 aria-hidden="true" />
+            </ActionButton>
           )}
         </Show>
         <Show when={props.app.updateAvailable}>
@@ -429,10 +459,44 @@ export function AppPackagesSection(props: {
         if (app?.updateAvailable) askUpdate(app)
       },
       ...(props.service.setFullAccess ? { access: (id: string) => setAccessId(id) } : {}),
+      share: (id) => void share(id),
     })
   })
 
   const findApp = (id: string) => state()?.apps.find((app) => app.id === id)
+
+  /**
+   * The owner's own app is saved as a package archive (with its SHA-256 file) where they pick; an
+   * app from a link copies that link. Either way the other person uses Install from link.
+   */
+  async function share(id: string) {
+    const app = findApp(id)
+    const how = app && appPackageShareable(app)
+    if (!app || !how || busy()) return
+    setFailure(undefined)
+    setNotice(undefined)
+    if (how === 'link') {
+      await navigator.clipboard.writeText(app.origin!).then(
+        () =>
+          setNotice(`Copied the link to ${app.name}. Anyone can paste it in Install from link.`),
+        () => setFailure("ADEA couldn't copy the link.")
+      )
+      return
+    }
+    if (!props.service.exportApp) return
+    setBusy(id)
+    try {
+      const saved = await props.service.exportApp(id)
+      if (saved)
+        setNotice(
+          `Saved ${saved.archive.split(/[\\/]/).at(-1)}. Share its link for Install from link, list it in your team's catalog, or publish it in a GitHub or GitLab release with the adea-app topic.`
+        )
+    } catch (error) {
+      setFailure(appPackageFailureCopy(failureCode(error)))
+    } finally {
+      setBusy(undefined)
+    }
+  }
 
   async function run(
     id: string,
