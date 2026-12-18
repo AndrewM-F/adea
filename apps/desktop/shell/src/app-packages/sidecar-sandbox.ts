@@ -326,9 +326,14 @@ export function confineReadyInfo(
       : undefined
   const path =
     env && typeof env === 'object' ? (env as Record<string, unknown>)[LAUNCH_SOCKET_ENV] : undefined
+  // The run directory is assigned by the host. Only Windows treats backslashes as separators.
+  const windowsPath = /^[a-z]:[\\/]|^\\\\/i.test(input.runDir)
   if (
     typeof path !== 'string' ||
-    !(path.startsWith(`${input.runDir}/`) || path.startsWith(`${input.runDir}\\`)) ||
+    !(
+      path.startsWith(`${input.runDir}/`) ||
+      (windowsPath && path.startsWith(`${input.runDir}\\`))
+    ) ||
     /[\\/]\.\.([\\/]|$)/.test(path)
   )
     return rest
