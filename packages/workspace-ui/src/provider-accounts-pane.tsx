@@ -16,6 +16,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { For, Show, createSignal, onSettled } from 'solid-js'
 
 import { HarnessMark, harnessDisplayName } from './harness-mark'
@@ -264,6 +265,28 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
           </Show>
         )}
       </Show>
+    </SettingsSection>
+  )
+}
+
+/**
+ * Settings › Machines › Providers › After a usage limit (adea#403): one "continue" message after
+ * the reset the provider reported, under the account the chat started with. Never another account.
+ */
+export function LimitResumeSection(props: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <SettingsSection title="After a usage limit">
+      <SettingsRow
+        label="Continue when the limit resets"
+        description="Sends “Continue where you left off.” once, under the same account."
+      >
+        <Switch
+          checked={props.on}
+          onChange={(checked: boolean) => props.onChange(checked)}
+          aria-label="Continue when the limit resets"
+          children={false}
+        />
+      </SettingsRow>
     </SettingsSection>
   )
 }

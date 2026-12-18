@@ -249,6 +249,7 @@ describe('desktop workspace preferences boundary', () => {
       windowGlass: null,
       worktrees: 'auto',
       executionMode: null,
+      resumeAfterLimitReset: false,
       worktreeCopyEnv: true,
       worktreeLocation: 'project',
       worktreeFolder: '',

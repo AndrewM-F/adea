@@ -24,6 +24,7 @@ import { createFollowUpStorage } from '../shell/src/dev-runtime/harness/follow-u
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import type { CheckpointRestoreAdapter } from '../shell/src/dev-runtime/harness/checkpoints'
 import { readSessionEventRecords, writeSessionEventRecords } from './support/session-event-journal'
+import { providerFailure } from '../shell/src/dev-runtime/harness/provider-failure'
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -43,6 +44,11 @@ function boot(
   typed?: Readonly<{
     alive: NonNullable<Parameters<typeof registerHarnessRuntime>[0]['terminalAlive']>
     deliver: NonNullable<Parameters<typeof registerHarnessRuntime>[0]['deliverTyped']>
+  }>,
+  /** More host inputs and run fields for one test (limit recovery, adea#403). */
+  extra?: Readonly<{
+    input?: Partial<Parameters<typeof registerHarnessRuntime>[0]>
+    run?: Partial<HarnessRun>
   }>
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-follow-up-gate-'))
@@ -164,6 +170,7 @@ function boot(
         }
       : {}),
     ...(typed ? { terminalAlive: typed.alive, deliverTyped: typed.deliver } : {}),
+    ...extra?.input,
     checkpointRestoreAdapter: restore?.adapter,
     checkpointRestoreTimeoutMs: restore?.timeoutMs,
     getSessionRestoreCommit: (id) => restoreCommits.get(id),
@@ -193,6 +200,7 @@ function boot(
     generation: 1,
     version: 1,
     startedAt: new Date().toISOString(),
+    ...extra?.run,
   }
   host.history.append(run)
   const hello = authority.handshake(
@@ -1160,6 +1168,118 @@ describe('native Claude settings opt-in (adea-ai/adea#262)', () => {
       // Opting out drops it again.
       expect(await update(false, 1)).not.toHaveProperty('nativeSettings')
       expect((await connect()).nativeSettings).toBeUndefined()
+    } finally {
+      s.cleanup()
+    }
+  })
+})
+
+describe('a run stopped by a usage limit continues once after the reset (adea#403)', () => {
+  const RESET_AT = '2026-12-18T15:00:00.000Z'
+  const limitTurn = {
+    sessionUpdate: 'prompt_response',
+    stopReason: 'error',
+    failure: providerFailure({ class: 'usage_limit', resetAt: RESET_AT, scope: 'account' }),
+  }
+
+  test('the host sends one continue message through the queue, under the launch account', async () => {
+    let clock = Date.parse('2026-12-18T10:00:00.000Z')
+    let opted = true
+    const profileChecks: string[] = []
+    const s = boot(true, true, undefined, undefined, undefined, {
+      input: {
+        now: () => clock,
+        resumeAfterLimitReset: () => opted,
+        providerReachable: async () => true,
+        providerProfileEnv: async (profileId) => {
+          profileChecks.push(profileId)
+          return {}
+        },
+      },
+      run: { providerProfileId: 'work' },
+    })
+    try {
+      await s.connect()
+      value(
+        await s.execute(
+          s.command(
+            { ...s.target, harnessRunId: 'run-1', state: 'awaiting_input', source: 'native' },
+            'dev.harness.runStatus'
+          )
+        )
+      )
+      const recovery = s.host.limitRecovery!
+      recovery.observeTurnEnd(s.host.history.get('run-1')!, limitTurn)
+      await recovery.tick()
+      expect(s.deliveries).toEqual([])
+      // After the reset, with the setting off, nothing is sent.
+      clock = Date.parse(RESET_AT) + 1_000
+      opted = false
+      await recovery.tick()
+      expect(s.deliveries).toEqual([])
+      opted = true
+      await recovery.tick()
+      await recovery.tick()
+      expect(s.deliveries).toEqual(['Continue where you left off.'])
+      // The account checked is the one the run was launched under, and only that one.
+      expect(new Set(profileChecks)).toEqual(new Set(['work']))
+      const queue = value(await s.execute(s.command({ ...s.target, action: 'read' })))
+      expect(queue.lastDelivery).toMatchObject({ status: 'accepted' })
+      expect(queue.items).toEqual([])
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  test('a message the person queued first is left for them: nothing is sent ahead of it', async () => {
+    let clock = Date.parse('2026-12-18T10:00:00.000Z')
+    const s = boot(true, true, undefined, undefined, undefined, {
+      input: {
+        now: () => clock,
+        resumeAfterLimitReset: () => true,
+        providerReachable: async () => true,
+        providerProfileEnv: async () => ({}),
+      },
+      run: { providerProfileId: 'work' },
+    })
+    try {
+      await s.connect()
+      value(
+        await s.execute(
+          s.command(
+            { ...s.target, harnessRunId: 'run-1', state: 'awaiting_input', source: 'native' },
+            'dev.harness.runStatus'
+          )
+        )
+      )
+      value(
+        await s.execute(
+          s.command({
+            ...s.target,
+            action: 'enqueue',
+            expectedVersion: 0,
+            messageId: 'mine',
+            text: 'my own next step',
+          })
+        )
+      )
+      const recovery = s.host.limitRecovery!
+      recovery.observeTurnEnd(s.host.history.get('run-1')!, limitTurn)
+      clock = Date.parse(RESET_AT) + 1_000
+      await recovery.tick()
+      await recovery.tick()
+      expect(s.deliveries).toEqual([])
+      const queue = value(await s.execute(s.command({ ...s.target, action: 'read' })))
+      expect((queue.items as { id: string }[]).map((item) => item.id)).toEqual(['mine'])
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  test('without the opt-in input the host keeps no limit recovery at all', () => {
+    const s = boot()
+    try {
+      expect(s.host.limitRecovery).toBeUndefined()
     } finally {
       s.cleanup()
     }

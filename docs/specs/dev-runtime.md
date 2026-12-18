@@ -4341,8 +4341,9 @@ values) before it is bounded. A run stopped by a limit may continue once after
 the reset: a pure guard decides arm, wait, resume or none from the run, its
 profile's sign-in, the armed and resumed keys and the time, never on a reset
 that is not later than the failure, more than a day after the reset, after a
-cancel, with a request pending or while the profile cannot sign in. The guard
-is not wired to a paused task until the authorization rules of #403 land.
+cancel, with a request pending or while the profile cannot sign in. The host
+acts on it only when the person opted in (see Provider accounts, "Resume after
+a limit").
 
 Delta and final `text` and result `summary` must be well-formed UTF-16: an
 unpaired surrogate would be rewritten by UTF-8/CBOR replay, so adapters split
@@ -6908,6 +6909,47 @@ Any other family refuses `capability_unavailable`.
   decoders in `apps/web/src/lib/desktop-provider-profiles.ts`). The New Thread
   page offers "Account" (System sign-in, or a signed-in profile of the chosen
   harness) for a terminal launch.
+- **Quota rows.** Settings › Providers › Usage limits shows each row's windows
+  with what is left, the tightest window's reset, the reading's age and its
+  source (`Reported by <provider>` or `From the last session log`). A window
+  at 100% before its reset makes the row `Limit reached`, `Limited until
+  <last such reset>` (or `Limited, no reset time reported`). A row read with
+  no window and no balance says `No limits reported` (unknown, never
+  unlimited). A profile row whose ids could not be read says `Account not
+  verified` and is never merged. Rows are this machine's only: another
+  machine's readings are not fetched, so nothing is deduplicated across
+  machines yet; when they are, `markSameAccounts` (verified `accountKey`
+  only) is the one merge rule.
+- **Resume after a limit.** Off by default; the desktop preference
+  `resumeAfterLimitReset` (Settings › Machines › Providers › After a usage
+  limit › "Continue when the limit resets"), read from
+  `desktop-state/preferences.json` on every check. When a structured turn's
+  `turn.result` failure is `usage_limit` or `rate_limited` with a `resetAt`,
+  the host records it in `<data>/dev-runtime/harness/limit-recovery.json`
+  (0600, at most 256 runs; run, session, launch profile, the failure, and the
+  arm and resume keys; no text, no credential) and checks every 30 s. It asks
+  the guard with the run's state (`awaiting_input` is stopped on the limit;
+  anything else moved on), the launch account's sign-in (a profile through
+  `providerProfileEnv`: `auth_required` is signed out, any other refusal is
+  removed; the system sign-in through discovery's `auth`: only `ready` is
+  signed in, `expired` is expired), an open approval, and whether the
+  family's provider host resolves (offline waits). On `resume` it stores the
+  resume key first, then sends "Continue where you left off." through the
+  session's own follow-up queue (`enqueue` + `deliver` with idempotency keys
+  derived from the resume key), only while the queue is empty and ready: a
+  message the person queued goes first and is theirs to send. A run is
+  resumed at most once in its life; a later turn that ends without a limit
+  clears the failure but keeps that mark. A cancel, an ended run, or a session
+  whose active run changed drops the record. The run keeps its launch account
+  and payer; no other account is chosen, and a terminal (PTY) run, which
+  reports no structured failure, is never resumed by the host.
+- **Mobile quota summary (evaluated, not built).** A phone may show the same
+  rows only as a projection of a desktop host's last reading, sent to it by
+  that host: the phone never reads a provider, never holds a sign-in, and
+  never polls (the host already caches 2 min and backs off to 30 min on
+  failure). A widget shows the tightest window, its reset and the reading's
+  age, and says stale once the host marks it so. No transport carries usage
+  to a phone today; building one is a separate milestone.
 
 ## Worktree lifecycle
 

@@ -69,6 +69,7 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
     windowTransparency: normalizeWindowTransparency(candidate.windowTransparency),
     windowGlass: normalizeWindowGlass(candidate.windowGlass),
     executionMode: isExecutionMode(candidate.executionMode) ? candidate.executionMode : null,
+    resumeAfterLimitReset: candidate.resumeAfterLimitReset === true,
     ...(typeof candidate.desktopClientOnly === 'boolean'
       ? { desktopClientOnly: candidate.desktopClientOnly }
       : {}),

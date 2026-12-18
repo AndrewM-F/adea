@@ -856,8 +856,15 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 16,528 / 6,112 cap (+451 raw). Startup and every other view stay inside their caps. The total
 // and App Library raw caps grow by exactly their measured deltas; both gzip caps already cover
 // the build.
+//
+// Re-measured Dec 18 2026 22:55Z with `bun apps/desktop/scripts/client.ts` on main b5a7fe49 with
+// and without the limit-reset settings (adea#403: "Continue when the limit resets" and the usage
+// rows' Limit reached / No limits reported states): 8,879,536 raw / 3,016,994 gzip / 714 files
+// (main alone already 82 raw / 34 gzip over the cap above, from the App Library tile changes),
+// then 8,881,174 / 3,017,537 / 714 (+1,638 / +543, no new files). Startup and every view stay
+// inside their caps. The total is set to the measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_879_454, gzipBytes: 3_016_960, fileCount: 714 },
+  total: { rawBytes: 8_881_174, gzipBytes: 3_017_728, fileCount: 714 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

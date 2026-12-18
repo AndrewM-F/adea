@@ -99,10 +99,35 @@ function leadingTightest(windows: readonly UsageLimitWindow[]): UsageLimitWindow
   return tightest ? [tightest, ...windows.filter((window) => window !== tightest)] : [...windows]
 }
 
+/**
+ * A window the provider reports as used up, still before its reset: the account is limited until
+ * the last such reset (adea#403). Without a reset it is limited for an unknown time.
+ */
+export function usageLimitReached(
+  account: UsageLimitAccount,
+  now = Date.now()
+): Readonly<{ until?: string }> | undefined {
+  if (account.state !== 'ok' && !account.stale) return undefined
+  const spent = account.windows.filter(
+    (window) => window.usedPercent >= 100 && (!window.resetsAt || Date.parse(window.resetsAt) > now)
+  )
+  if (spent.length === 0) return undefined
+  if (spent.some((window) => !window.resetsAt)) return {}
+  const until = spent
+    .map((window) => window.resetsAt!)
+    .toSorted((left, right) => Date.parse(left) - Date.parse(right))
+    .at(-1)
+  return until ? { until } : {}
+}
+
+const resetTime = (at: string) =>
+  new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+
 /** The row's one line: plan and windows when read, else why not. */
 export function usageLimitSummary(
   account: UsageLimitAccount,
-  elsewhere?: ReadonlySet<UsageLimitProvider>
+  elsewhere?: ReadonlySet<UsageLimitProvider>,
+  now = Date.now()
 ): string {
   if (connectedOnly(account, elsewhere)) return 'No usage limits read'
   // The provider's own ids say this is an account another row already shows: count it once.
@@ -119,6 +144,7 @@ export function usageLimitSummary(
         : `${formatUsageBalance(account.balance)} left`
       : undefined
     return `${plan}${[
+      ...(usageLimitReached(account, now) ? ['Limit reached'] : []),
       ...(balancePart ? [balancePart] : []),
       ...leadingTightest(account.windows).map(
         (window) => `${window.label} ${Math.round(100 - window.usedPercent)}% left`
@@ -128,6 +154,8 @@ export function usageLimitSummary(
   }
   if (account.state === 'off')
     return account.needsConsent ? account.source : `${account.source} · Off`
+  // Read, but the provider reported no window and no balance: unknown, never "unlimited".
+  if (account.state === 'ok' && !account.message) return `${plan}No limits reported`
   return `${plan}${account.message ?? account.source}`
 }
 
@@ -146,15 +174,19 @@ const ageText = (at: string | undefined, now: number): string | undefined => {
  * is, and where it came from (the provider's answer, or the tool's own session log).
  */
 export function usageLimitDetail(account: UsageLimitAccount, now = Date.now()): string | undefined {
-  if (account.sameAccountAs || account.windows.length === 0) return undefined
+  if (account.sameAccountAs) return undefined
+  // An isolated account whose own ids could not be read is never merged with another row.
+  const unverified =
+    account.profileId && account.identity === 'unverified' ? 'Account not verified' : undefined
+  if (account.windows.length === 0) return unverified
   const tightest = tightestUsageWindow(account.windows)
-  const resets =
-    tightest?.resetsAt && Date.parse(tightest.resetsAt) > now
-      ? `${tightest.label} resets ${new Date(tightest.resetsAt).toLocaleString(undefined, {
-          weekday: 'short',
-          hour: 'numeric',
-          minute: '2-digit',
-        })}`
+  const reached = usageLimitReached(account, now)
+  const resets = reached
+    ? reached.until
+      ? `Limited until ${resetTime(reached.until)}`
+      : 'Limited, no reset time reported'
+    : tightest?.resetsAt && Date.parse(tightest.resetsAt) > now
+      ? `${tightest.label} resets ${resetTime(tightest.resetsAt)}`
       : undefined
   const source =
     account.basis === 'session_log'
@@ -162,7 +194,7 @@ export function usageLimitDetail(account: UsageLimitAccount, now = Date.now()): 
       : account.basis === 'provider'
         ? `Reported by ${account.label}`
         : undefined
-  const parts = [resets, ageText(account.fetchedAt, now), source].filter(Boolean)
+  const parts = [resets, ageText(account.fetchedAt, now), source, unverified].filter(Boolean)
   return parts.length > 0 ? parts.join(' · ') : undefined
 }
 

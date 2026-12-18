@@ -302,3 +302,42 @@ test('an isolated account row names its profile, its source and freshness, and i
   await settle()
   expect(toggled).toEqual([['claude', false, 'p1']])
 })
+
+test('a used-up window says the account is limited and until when; no window is unknown (adea#403)', async () => {
+  const { usageLimitDetail, usageLimitReached } = await import('../../src/usage-limits-pane')
+  const now = Date.parse('2026-12-15T12:00:00Z')
+  const limited = account({
+    state: 'ok',
+    connected: true,
+    plan: 'Max',
+    basis: 'provider',
+    fetchedAt: '2026-12-15T11:58:00Z',
+    windows: [
+      { id: '5h', label: '5-hour', usedPercent: 100, resetsAt: '2026-12-15T14:00:00Z' },
+      { id: 'week', label: 'Week', usedPercent: 40, resetsAt: '2026-12-18T09:00:00Z' },
+    ],
+  })
+  expect(usageLimitReached(limited, now)).toEqual({ until: '2026-12-15T14:00:00Z' })
+  expect(usageLimitSummary(limited, undefined, now)).toStartWith('Max · Limit reached · ')
+  expect(usageLimitDetail(limited, now)).toStartWith('Limited until ')
+  expect(usageLimitDetail(limited, now)).toContain('Read 2 min ago · Reported by Claude')
+  // A reset that already passed is not a limit now.
+  expect(usageLimitReached(limited, Date.parse('2026-12-15T15:00:00Z'))).toBeUndefined()
+  // Used up with no reset reported: limited, for a time nobody said.
+  const noReset = account({
+    ...limited,
+    windows: [{ id: '5h', label: '5-hour', usedPercent: 100 }],
+  })
+  expect(usageLimitDetail(noReset, now)).toStartWith('Limited, no reset time reported')
+  // Read, but nothing reported: unknown, never shown as unlimited.
+  expect(usageLimitSummary(account({ state: 'ok', connected: true, plan: 'Pro' }))).toBe(
+    'Pro · No limits reported'
+  )
+  // An isolated account whose own ids could not be read says so, and is never merged.
+  expect(
+    usageLimitDetail(
+      account({ ...limited, profileId: 'p1', profileLabel: 'Work', identity: 'unverified' }),
+      now
+    )
+  ).toEndWith('Account not verified')
+})

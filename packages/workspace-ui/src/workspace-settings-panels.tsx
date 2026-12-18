@@ -30,6 +30,9 @@ const ServiceClisSection = lazy(() =>
 const ProviderAccountsPane = lazy(() =>
   import('./provider-accounts-pane').then((module) => ({ default: module.ProviderAccountsPane }))
 )
+const LimitResumeSection = lazy(() =>
+  import('./provider-accounts-pane').then((module) => ({ default: module.LimitResumeSection }))
+)
 // User-authored workflows (adea#400): desktop only, and drawn only once the host serves them.
 const UserWorkflowsPane = lazy(() =>
   import('./user-workflows-pane').then((module) => ({ default: module.UserWorkflowsPane }))
@@ -236,6 +239,9 @@ export function MachineProvidersBody(props: {
   client?: AgentHqApiClient
   services?: WorkspacePlatformServices
   workspace: WorkspaceSummary
+  /** Continue a chat stopped by a usage limit once it resets (adea#403); desktop only. */
+  resumeAfterLimitReset?: boolean
+  onResumeAfterLimitResetChange?: (on: boolean) => void
 }) {
   const client = () => props.client ?? props.services?.client
   return (
@@ -253,6 +259,14 @@ export function MachineProvidersBody(props: {
         {(service) => (
           <Loading fallback={<LoadingSkeleton label="Loading accounts" count={2} />}>
             <ProviderAccountsPane service={service()} />
+            <Show when={props.onResumeAfterLimitResetChange}>
+              {(onChange) => (
+                <LimitResumeSection
+                  on={props.resumeAfterLimitReset === true}
+                  onChange={onChange()}
+                />
+              )}
+            </Show>
           </Loading>
         )}
       </Show>
