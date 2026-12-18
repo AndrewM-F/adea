@@ -14,9 +14,14 @@
 //   its tool calls carry that id as their parent, so they are drawn inside it, and its streamed
 //   text is not the reply to the person, so it is not mapped (the subagent's answer arrives as the
 //   parent tool's result).
-// Claude runs in its default permission mode, which in this non-interactive mode refuses a tool
-// that would need approval, so no tool runs unasked, unless the person turned permission prompts
-// off (Settings › Harnesses › Skip permission prompts): then `bypassPermissions`. Only what Claude itself reported is mapped.
+// Claude runs in its default permission mode, unless the person turned permission prompts off
+// (Settings › Harnesses › Skip permission prompts): then `bypassPermissions`. In the default mode
+// Claude asks this driver before a tool that needs approval (`--permission-prompt-tool stdio`: a
+// `can_use_tool` control request). While the host observes the connection the request is held and
+// handed on as a `permission_request` update, as the ACP driver does, and the host's answer
+// (`answerPermission`) allows or denies that one use; unobserved, it is denied at once, so a tool
+// never runs because nobody was asked (adea#402: a Compare candidate's Write was declined with no
+// approval shown). Only what Claude itself reported is mapped.
 //
 // Claude's own settings are isolated (adea-ai/adea#262): `--setting-sources` is pinned to none of
 // the user, project or local settings files and `--strict-mcp-config` drops every MCP server Adea
@@ -42,7 +47,12 @@ type Connection = {
   closed: boolean
   /** The host asked for this close: the end is not reported as unexpected. */
   closing: boolean
+  /** `can_use_tool` requests held for the person, by the id the host knows them by. */
+  permissions: Map<string, HeldToolUse>
 }
+
+/** A held `can_use_tool` control request: Claude's request id and the input it would run with. */
+type HeldToolUse = Readonly<{ requestId: string; input: Json }>
 
 const ARGV = [
   '-p',
@@ -94,6 +104,8 @@ export function claudeStreamArgv(executable: string, launch: ClaudeLaunch): stri
     ...ARGV,
     '--permission-mode',
     launch.skipPermissions === true ? 'bypassPermissions' : 'default',
+    // Claude asks this driver before a tool that needs approval, instead of refusing it unasked.
+    ...(launch.skipPermissions === true ? [] : ['--permission-prompt-tool', 'stdio']),
     ...claudeSettingsArgs(launch),
     ...claudeMcpArgs(launch),
     ...harnessLaunchArgs('claude-code', launch),
@@ -199,6 +211,39 @@ export function claudeUpdates(message: unknown): unknown[] {
   return []
 }
 
+/** The ACP tool kind of a Claude tool, for the approval's plain words (`Edit src/app.ts`). */
+const TOOL_KINDS: Readonly<Record<string, string>> = {
+  Bash: 'execute',
+  Write: 'edit',
+  Edit: 'edit',
+  MultiEdit: 'edit',
+  NotebookEdit: 'edit',
+  Read: 'read',
+  WebFetch: 'fetch',
+}
+
+/** The id a held request is known by on the host. Undefined for an id too long or odd to carry. */
+function claudePermissionRequestId(requestId: unknown): string | undefined {
+  if (typeof requestId !== 'string') return undefined
+  const text = `claude:${requestId}`
+  return text.length <= 200 && /^[\x21-\x7e]+$/.test(text) ? text : undefined
+}
+
+/** A `can_use_tool` request as the `toolCall` of a `permission_request` update. */
+function claudeToolCall(request: Json): Json {
+  const name = typeof request['tool_name'] === 'string' ? request['tool_name'] : undefined
+  const input = isRecord(request['input']) ? request['input'] : {}
+  const kind = name ? TOOL_KINDS[name] : undefined
+  const path = input['file_path'] ?? input['notebook_path']
+  return {
+    ...(typeof request['tool_use_id'] === 'string' ? { toolCallId: request['tool_use_id'] } : {}),
+    ...(name ? { title: name } : {}),
+    ...(kind ? { kind } : {}),
+    rawInput: input,
+    ...(typeof path === 'string' ? { locations: [{ path }] } : {}),
+  }
+}
+
 export function createClaudeStreamDriver(
   options: Readonly<{
     /** The argv for one spawn; the launch's model and level become Claude's own flags. */
@@ -217,9 +262,74 @@ export function createClaudeStreamDriver(
     for (const subscriber of connection.subscribers) subscriber(update)
   }
 
+  const writeLine = (connection: Connection, message: Json): void => {
+    if (connection.closed) return
+    const stdin = connection.process.stdin as { write(data: string): unknown; flush?(): void }
+    try {
+      stdin.write(`${JSON.stringify(message)}\n`)
+      stdin.flush?.()
+    } catch {
+      // The process is ending; its end is reported by the pump.
+    }
+  }
+
+  /** Tells Claude what to do with one tool use it asked about. */
+  const answerToolUse = (
+    connection: Connection,
+    requestId: string,
+    answer: Readonly<{ allow: true; input: Json }> | Readonly<{ allow: false; message: string }>
+  ): void =>
+    writeLine(connection, {
+      type: 'control_response',
+      response: {
+        subtype: 'success',
+        request_id: requestId,
+        response: answer.allow
+          ? { behavior: 'allow', updatedInput: answer.input }
+          : { behavior: 'deny', message: answer.message },
+      },
+    })
+
+  /** A control request Claude sends this client: a tool use to approve, or one it does not serve. */
+  function controlRequest(connection: Connection, message: Json): void {
+    const requestId = message['request_id']
+    if (typeof requestId !== 'string') return
+    const request = isRecord(message['request']) ? message['request'] : {}
+    if (request['subtype'] !== 'can_use_tool') {
+      writeLine(connection, {
+        type: 'control_response',
+        response: {
+          subtype: 'error',
+          request_id: requestId,
+          error: 'not supported by this client',
+        },
+      })
+      return
+    }
+    const input = isRecord(request['input']) ? request['input'] : {}
+    const held = claudePermissionRequestId(requestId)
+    // Held for the person only while the host observes this connection.
+    if (held !== undefined && connection.subscribers.size > 0) {
+      // A repeated request while one is held is the same request; it is not asked twice.
+      if (connection.permissions.has(held)) return
+      connection.permissions.set(held, { requestId, input })
+      emit(connection, {
+        sessionUpdate: 'permission_request',
+        requestId: held,
+        toolCall: claudeToolCall(request),
+      })
+      return
+    }
+    answerToolUse(connection, requestId, {
+      allow: false,
+      message: 'Nobody could be asked to approve this, so it was not run.',
+    })
+  }
+
   function ended(connection: Connection): void {
     if (connection.closed) return
     connection.closed = true
+    connection.permissions.clear()
     // A turn still open when the process ends is closed as failed, so the run never hangs.
     for (; connection.turnsOpen > 0; connection.turnsOpen -= 1)
       emit(connection, { sessionUpdate: 'prompt_response', stopReason: 'error' })
@@ -240,6 +350,10 @@ export function createClaudeStreamDriver(
           try {
             message = JSON.parse(line)
           } catch {
+            continue
+          }
+          if (isRecord(message) && message['type'] === 'control_request') {
+            controlRequest(connection, message)
             continue
           }
           for (const update of claudeUpdates(message)) {
@@ -311,6 +425,7 @@ export function createClaudeStreamDriver(
         turnsOpen: 0,
         closed: false,
         closing: false,
+        permissions: new Map(),
       }
       watchHarnessEnd({
         child,
@@ -385,6 +500,20 @@ export function createClaudeStreamDriver(
       connection.subscribers.add(input.onUpdate)
       return { close: () => void connection.subscribers.delete(input.onUpdate) }
     },
+    answerPermission(input) {
+      const connection = connections.get(input.connectionId)
+      const held = connection?.permissions.get(input.requestId)
+      if (!connection || !held) return { ok: false }
+      connection.permissions.delete(input.requestId)
+      answerToolUse(
+        connection,
+        held.requestId,
+        input.decision === 'allow'
+          ? { allow: true, input: held.input }
+          : { allow: false, message: 'The person declined this.' }
+      )
+      return { ok: true, outcome: input.decision === 'allow' ? 'allow_once' : 'reject_once' }
+    },
   }
 }
 
@@ -418,6 +547,11 @@ export function createFamilyDriver(
     subscribeUpdates(input) {
       const driver = forConnection(input.connectionId)
       return driver.subscribeUpdates ? driver.subscribeUpdates(input) : { close() {} }
+    },
+    // Without this the host could not answer any harness's held permission request.
+    answerPermission(input) {
+      const driver = forConnection(input.connectionId)
+      return driver.answerPermission ? driver.answerPermission(input) : { ok: false }
     },
   }
 }

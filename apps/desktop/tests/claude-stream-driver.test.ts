@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   claudeStreamArgv,
@@ -263,6 +266,136 @@ describe('Claude stream driver', () => {
   })
 })
 
+describe('Claude tool approvals (adea#402)', () => {
+  // A stand-in `claude` that asks before writing a file, then reports what it was told as the
+  // turn's stop reason, so the test reads the answer Claude got.
+  const asking = `read -r line
+    printf '%s\\n' '{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/w/answer.txt","content":"42"},"tool_use_id":"tu1"}}'
+    read -r answer
+    case "$answer" in
+      *'"behavior":"allow"'*'"file_path":"/w/answer.txt"'*) told=allowed ;;
+      *'"behavior":"deny"'*) told=denied ;;
+      *) told=unknown ;;
+    esac
+    case "$answer" in *'"request_id":"req-1"'*) ;; *) told=unmatched ;; esac
+    printf '{"type":"result","stop_reason":"%s"}\\n' "$told"
+    read -r rest`
+
+  const start = async (connectionId: string, observe: boolean) => {
+    const driver = createClaudeStreamDriver({ argvFor: () => ['bash', '-c', asking] })
+    await driver.spawn({ connectionId, runtimeSessionId: 's', installation, cwd: process.cwd() })
+    const updates: unknown[] = []
+    if (observe)
+      driver.subscribeUpdates!({
+        connectionId,
+        processIdentity: 'x',
+        harnessRunId: 'r',
+        onUpdate: (update) => updates.push(update),
+      })
+    await driver.deliverPrompt!({
+      connectionId,
+      processIdentity: 'x',
+      harnessRunId: 'r',
+      prompt: 'write the answer',
+    })
+    return { driver, updates }
+  }
+  const settle = async (updates: unknown[], count: number) => {
+    for (let waited = 0; updates.length < count && waited < 5000; waited += 20) await Bun.sleep(20)
+  }
+
+  test('a tool use Claude asks about is held for the person and runs once they allow it', async () => {
+    const { driver, updates } = await start('ask-allow', true)
+    await settle(updates, 1)
+    expect(updates[0]).toEqual({
+      sessionUpdate: 'permission_request',
+      requestId: 'claude:req-1',
+      toolCall: {
+        toolCallId: 'tu1',
+        title: 'Write',
+        kind: 'edit',
+        rawInput: { file_path: '/w/answer.txt', content: '42' },
+        locations: [{ path: '/w/answer.txt' }],
+      },
+    })
+    expect(
+      driver.answerPermission!({
+        connectionId: 'ask-allow',
+        requestId: 'claude:req-1',
+        decision: 'allow',
+      })
+    ).toEqual({ ok: true, outcome: 'allow_once' })
+    await settle(updates, 2)
+    expect(updates[1]).toEqual({ sessionUpdate: 'prompt_response', stopReason: 'allowed' })
+    // Answered once: a second answer finds nothing held.
+    expect(
+      driver.answerPermission!({
+        connectionId: 'ask-allow',
+        requestId: 'claude:req-1',
+        decision: 'reject',
+      })
+    ).toEqual({ ok: false })
+    await driver.close({ connectionId: 'ask-allow', processIdentity: 'x' })
+  })
+
+  test('a denial tells Claude no; with nobody observing, Claude is told no at once', async () => {
+    const denied = await start('ask-deny', true)
+    await settle(denied.updates, 1)
+    expect(
+      denied.driver.answerPermission!({
+        connectionId: 'ask-deny',
+        requestId: 'claude:req-1',
+        decision: 'reject',
+      })
+    ).toEqual({ ok: true, outcome: 'reject_once' })
+    await settle(denied.updates, 2)
+    expect(denied.updates[1]).toEqual({ sessionUpdate: 'prompt_response', stopReason: 'denied' })
+    await denied.driver.close({ connectionId: 'ask-deny', processIdentity: 'x' })
+
+    // Nobody subscribed: the stand-in writes what it was told to a file instead.
+    const dir = mkdtempSync(join(tmpdir(), 'adea-claude-ask-'))
+    try {
+      const told = join(dir, 'told')
+      const unobserved = createClaudeStreamDriver({
+        argvFor: () => [
+          'bash',
+          '-c',
+          asking.replace(
+            'printf \'{"type":"result"',
+            `printf '%s' "$told" > '${told}'; printf '{"type":"result"`
+          ),
+        ],
+      })
+      await unobserved.spawn({
+        connectionId: 'ask-unobserved',
+        runtimeSessionId: 's',
+        installation,
+        cwd: process.cwd(),
+      })
+      await unobserved.deliverPrompt!({
+        connectionId: 'ask-unobserved',
+        processIdentity: 'x',
+        harnessRunId: 'r',
+        prompt: 'write the answer',
+      })
+      for (let waited = 0; !existsSync(told) && waited < 5000; waited += 20) await Bun.sleep(20)
+      await Bun.sleep(50)
+      expect(readFileSync(told, 'utf8')).toBe('denied')
+      await unobserved.close({ connectionId: 'ask-unobserved', processIdentity: 'x' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('Claude is told to ask, unless permission prompts are off', () => {
+    const asks = claudeStreamArgv('claude', {})
+    expect(asks[asks.indexOf('--permission-prompt-tool') + 1]).toBe('stdio')
+    expect(claudeStreamArgv('claude', { skipPermissions: true })).not.toContain(
+      '--permission-prompt-tool'
+    )
+  })
+})
+
 describe('family router', () => {
   test('sends a connection to the driver for its family and everything after it too', async () => {
     const seen: string[] = []
@@ -289,6 +422,10 @@ describe('family router', () => {
         seen.push(`${id}:prompt`)
         return { ok: true, bytes: 0, processIdentity: id }
       },
+      answerPermission() {
+        seen.push(`${id}:permission`)
+        return { ok: true, outcome: 'allow_once' }
+      },
     })
     const router = createFamilyDriver({ 'claude-code': named('claude') }, named('acp'))
     await router.spawn({ connectionId: 'a', runtimeSessionId: 's', installation })
@@ -309,12 +446,17 @@ describe('family router', () => {
       harnessRunId: 'r',
       prompt: 'p',
     })
+    // A held permission request is answered by the driver holding it.
+    expect(
+      router.answerPermission!({ connectionId: 'b', requestId: 'q', decision: 'allow' })
+    ).toEqual({ ok: true, outcome: 'allow_once' })
     await router.close({ connectionId: 'a', processIdentity: '' })
     expect(seen).toEqual([
       'claude:spawn',
       'acp:spawn',
       'claude:prompt',
       'acp:prompt',
+      'acp:permission',
       'claude:close',
     ])
   })

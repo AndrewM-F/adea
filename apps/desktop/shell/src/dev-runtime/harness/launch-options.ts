@@ -146,6 +146,39 @@ export function harnessConversationArgs(
   return flag ? [flag, conversation.id] : []
 }
 
+// A terminal launch's first prompt, on the harness's own command line (adea#399): typed into the
+// terminal instead, it reached the login shell before the harness had started and never the
+// harness. Each form checked against the CLI's help:
+// - Claude Code: `claude [prompt]`. Codex: `codex [PROMPT]`. Pi: `pi [messages...]`. Each starts its
+//   TUI with that prompt sent.
+// - Gemini CLI: `--prompt-interactive <prompt>` (`-i`). OpenCode: `--prompt <prompt>` on its TUI.
+// A positional prompt that starts with `-` would read as a flag, so it is not passed (the caller
+// types it instead); the flag forms take it with `=`, which no option parser splits.
+const INITIAL_PROMPT_ARGS: Readonly<Record<string, (prompt: string) => string[] | undefined>> = {
+  'claude-code': positionalPrompt,
+  codex: positionalPrompt,
+  pi: positionalPrompt,
+  gemini: (prompt) => [`--prompt-interactive=${prompt}`],
+  opencode: (prompt) => [`--prompt=${prompt}`],
+}
+
+function positionalPrompt(prompt: string): string[] | undefined {
+  return prompt.startsWith('-') ? undefined : [prompt]
+}
+
+/**
+ * The arguments that start a terminal harness with `prompt` as its first message, last on its
+ * command line. Undefined when the family's CLI takes no prompt there, or not this one.
+ */
+export function harnessInitialPromptArgs(
+  family: string | undefined,
+  prompt: string
+): string[] | undefined {
+  const build = family === undefined ? undefined : INITIAL_PROMPT_ARGS[family]
+  if (!build || prompt.trim() === '' || prompt.includes('\0')) return undefined
+  return build(prompt)
+}
+
 export type HarnessTerminalLaunchDefaults = Readonly<{
   args: readonly string[]
   env: Readonly<Record<string, string>>

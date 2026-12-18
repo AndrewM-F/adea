@@ -105,6 +105,8 @@ function fixture(
     terminalSpawns: 0,
     prompts: 0,
     terminalPrompts: 0,
+    /** The argv of the last terminal spawn, after the executable. */
+    terminalArgs: [] as readonly string[],
     connections: [] as string[],
     closedConnections: [] as string[],
     secret: undefined as VaultSecret | undefined,
@@ -159,6 +161,7 @@ function fixture(
     },
     spawnHarnessTerminal: async (input) => {
       state.terminalSpawns += 1
+      state.terminalArgs = input.args ?? []
       state.secret = input.launchCredential?.secret
       await options.beforeTerminal?.()
       return { ok: true, terminalId, terminalGeneration: 1 }
@@ -453,7 +456,9 @@ describe('harness pre-spawn admission', () => {
           await f.execute(operation, { attachTerminal: true, initialPrompt: 'local prompt' })
           expect(f.state.terminalSpawns).toBe(1)
           expect(f.state.structuredSpawns).toBe(0)
-          expect(f.state.terminalPrompts).toBe(1)
+          // Claude Code takes its first prompt on its command line, never typed (adea#399).
+          expect(f.state.terminalArgs.at(-1)).toBe('local prompt')
+          expect(f.state.terminalPrompts).toBe(0)
           expect(f.state.secret).toBeUndefined()
         } finally {
           f.cleanup()
@@ -633,7 +638,9 @@ describe('harness admission after an awaited spawn', () => {
         initialPrompt: 'terminal prompt',
       })
       expect(f.state.prompts).toBe(0)
-      expect(f.state.terminalPrompts).toBe(1)
+      // The terminal's harness gets it on its command line (adea#399).
+      expect(f.state.terminalArgs.at(-1)).toBe('terminal prompt')
+      expect(f.state.terminalPrompts).toBe(0)
     } finally {
       f.cleanup()
     }

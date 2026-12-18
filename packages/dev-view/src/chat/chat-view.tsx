@@ -413,6 +413,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       ...(props.agentChoices ? { agentChoices: props.agentChoices } : {}),
       ...(props.runtime ? { runtime: props.runtime } : {}),
       ...(props.onOpenConversation ? { onOpenConversation: props.onOpenConversation } : {}),
+      // The host takes a same-session conversation as the session's new state, as after a restart.
+      ...(props.onRestarted ? { onConversationChanged: props.onRestarted } : {}),
     }),
     model: () => props.model,
     conversation,
@@ -1043,6 +1045,9 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       },
       get onJumpToTerminal() {
         return props.onJumpToTerminal
+      },
+      get generationMoving() {
+        return agentActions.moving()
       },
     },
     `chat-transcript-${noticeKey}`

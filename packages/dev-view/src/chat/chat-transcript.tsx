@@ -309,13 +309,20 @@ export function createChatTranscriptNoticeToasts(
   props: Pick<
     ChatTranscriptProps,
     'transcript' | 'projection' | 'onJumpToTerminal' | 'historyFailed'
-  >,
+  > &
+    Readonly<{
+      /**
+       * The session is moving to a new generation on purpose (a switch stopped its agent): the
+       * chat follows it there, so the older generation is not news (adea#399).
+       */
+      generationMoving?: boolean
+    }>,
   key: string
 ): void {
   const availability = () => props.transcript?.availability
   createNoticeToast(
     () =>
-      availability()?.status === 'stale_generation'
+      availability()?.status === 'stale_generation' && props.generationMoving !== true
         ? 'This transcript belongs to an older runtime generation.'
         : undefined,
     { key: `${key}-stale-generation`, tone: 'error', persistent: true }

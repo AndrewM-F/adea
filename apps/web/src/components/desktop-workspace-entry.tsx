@@ -24,6 +24,7 @@ import type {
 } from '@adea-ai/workspace-ui/platform'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
 import { devPullStatus } from '../lib/dev-pull'
+import { showChatConversation } from '../lib/dev-chat-open'
 import type { StartSurfaceSettingsProps } from '@adea-ai/workspace-ui/start-surface-settings'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { invoke, listen, openExternalUrl, pickDesktopFolder } from '../lib/desktop-bridge'
@@ -1262,9 +1263,11 @@ function DesktopWorkspace(props: {
                     onLaunched={(conversation) => {
                       if (!isCurrentSelectionAuthority(mountedAuthority)) return
                       setSessionSurface(conversation.runtimeSessionId, 'chat')
-                      const store = workspaceStore.getState()
-                      store.setSelectedDevProjectId(conversation.projectId)
-                      store.setSelectedRuntimeSessionId(conversation.runtimeSessionId)
+                      showChatConversation(target, conversation, (shown) => {
+                        const store = workspaceStore.getState()
+                        store.setSelectedDevProjectId(shown.projectId)
+                        store.setSelectedRuntimeSessionId(shown.runtimeSessionId)
+                      })
                     }}
                   />
                 )}

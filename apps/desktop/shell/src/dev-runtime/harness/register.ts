@@ -91,6 +91,7 @@ import {
   assignsHarnessConversationId,
   checkLaunchOptions,
   harnessConversationArgs,
+  harnessInitialPromptArgs,
   harnessLaunchArgs,
   harnessTerminalLaunchDefaults,
   LAUNCH_DEFAULT_FAMILIES,
@@ -1420,6 +1421,42 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
 
   /**
+   * Records the first prompt a terminal harness was started with on its command line
+   * (`harnessInitialPromptArgs`): the same `turn.user_input` a typed delivery records, with
+   * `launch_argv` as its transport.
+   */
+  function recordLaunchArgvPrompt(params: {
+    session: RuntimeSession
+    run: HarnessRun
+    terminalId: string
+    terminalGeneration: number
+    bytes: number
+    userPrompt?: string
+    memory?: Readonly<{ entries: number; bytes: number }>
+  }): void {
+    checkpoints.assertInputAvailable(params.session.id)
+    if (params.userPrompt !== undefined) input.markSessionActive?.(params.session.id)
+    appendEventFact({
+      session: params.session,
+      harnessRunId: params.run.id,
+      kind: 'turn.user_input',
+      classification: 'workspace_private',
+      payload: {
+        harnessRunId: params.run.id,
+        ...(params.userPrompt !== undefined ? transcriptPromptText(params.userPrompt) : {}),
+        ...(params.memory
+          ? { memoryEntries: params.memory.entries, memoryBytes: params.memory.bytes }
+          : {}),
+        transport: 'launch_argv',
+        terminalId: params.terminalId,
+        terminalGeneration: params.terminalGeneration,
+        bytes: params.bytes,
+      },
+      sourceEventId: `host:prompt:${params.run.id}`,
+    })
+  }
+
+  /**
    * #400 residue: initial-prompt delivery for a launched run (launch
    * transaction steps 6-7). The transport split is explicit:
    * - a live ACP lane owns the session's structured transport, so the host
@@ -2542,6 +2579,39 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         throw error
       }
     }
+    // ADR 0012: the session's OWN workspace memory, compiled before the run
+    // record exists so a bounded overflow is recorded with the run from birth.
+    const memory = compileLaunchMemory(params.session)
+    // What the run is first told: the memory preamble, the project's folders and the person's
+    // prompt, in ONE delivery. Nothing at all when there is neither memory nor a prompt.
+    const memoryText =
+      memory.preamble && memory.preamble.includedEntries > 0 ? memory.preamble.text : undefined
+    const prompt =
+      params.initialPrompt !== undefined && params.initialPrompt.length > 0
+        ? params.initialPrompt
+        : undefined
+    const delivery = (session: RuntimeSession): string | undefined => {
+      if (memoryText === undefined && prompt === undefined) return undefined
+      let projectText: string | undefined
+      try {
+        projectText = input.projectContext?.(session)
+      } catch {
+        // The project's folders are context, never a reason to fail the launch.
+        projectText = undefined
+      }
+      return [memoryText, projectText, prompt]
+        .filter((part) => part !== undefined && part.length > 0)
+        .join('\n\n')
+    }
+    // A terminal harness is handed its first prompt on its own command line where its CLI takes
+    // one (adea#399): typed into the terminal, the prompt reached the login shell the harness is
+    // typed into before the harness had started, and the harness never got it. Not in a Sandbox
+    // session, whose harness is typed at the guest's prompt.
+    const deliveryText = attachTerminal === true ? delivery(params.session) : undefined
+    const promptArgs =
+      deliveryText !== undefined && input.sandboxHarnessView?.(params.session.id) === undefined
+        ? harnessInitialPromptArgs(installation.family, deliveryText)
+        : undefined
     // #400 residue: harness-in-PTY spawn (pre-`starting`, pre-record). The
     // argv template is the host-resolved installation executable identity —
     // never renderer input. The terminal runtime owns the process: this
@@ -2619,25 +2689,29 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         worktreeId: params.session.worktreeId,
         shell: installation.executableIdentity,
         ...(installation.family ? { family: installation.family } : {}),
-        args: mergeCodexMcpOverrides([
-          ...isolation.args,
-          ...fullscreen.args,
-          ...harnessLaunchArgs(installation.family, options),
-          // The design and app MCP servers are programs on this host: a sandbox has none of them.
-          ...(input.sandboxHarnessView?.(params.session.id) === undefined
-            ? terminalMcpArgs(
-                installation.family,
-                (await designMcpFor(isolationCwd, alongside ? undefined : params.session.id))
-                  .mcpServers ?? [],
-                (json) =>
-                  writeSessionLaunchFile(input.dataDir, params.session.id, '.mcp.json', json)
-              )
-            : []),
-          ...(openCodeServer ? ['--port', String(openCodeServer.port)] : []),
-          ...(terminalConversation
-            ? harnessConversationArgs(installation.family, terminalConversation)
-            : []),
-        ]),
+        args: [
+          ...mergeCodexMcpOverrides([
+            ...isolation.args,
+            ...fullscreen.args,
+            ...harnessLaunchArgs(installation.family, options),
+            // The design and app MCP servers are programs on this host: a sandbox has none of them.
+            ...(input.sandboxHarnessView?.(params.session.id) === undefined
+              ? terminalMcpArgs(
+                  installation.family,
+                  (await designMcpFor(isolationCwd, alongside ? undefined : params.session.id))
+                    .mcpServers ?? [],
+                  (json) =>
+                    writeSessionLaunchFile(input.dataDir, params.session.id, '.mcp.json', json)
+                )
+              : []),
+            ...(openCodeServer ? ['--port', String(openCodeServer.port)] : []),
+            ...(terminalConversation
+              ? harnessConversationArgs(installation.family, terminalConversation)
+              : []),
+          ]),
+          // The first prompt is the last argument, after every flag.
+          ...(promptArgs ?? []),
+        ],
         ...(Object.keys(terminalEnv).length > 0 ? { env: terminalEnv } : {}),
         ...(account?.connection === 'workspace'
           ? { launchCredential: { envKey: account.envKey, secret: account.readSecret() } }
@@ -2671,9 +2745,6 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const nativeConversationId = deliveryConnection
       ? lane.conversationIdFor(deliveryConnection.id)
       : terminalConversation?.id
-    // ADR 0012: the session's OWN workspace memory, compiled before the run
-    // record exists so a bounded overflow is recorded with the run from birth.
-    const memory = compileLaunchMemory(params.session)
     const run = createRun({
       session: params.session,
       installationId: params.installationId,
@@ -2809,27 +2880,25 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     // The memory preamble leads the initial prompt in ONE delivery over the
     // same ordered channel (native/ACP, then guarded PTY); with no preamble
     // and no prompt nothing is sent at all.
-    const memoryText =
-      memory.preamble && memory.preamble.includedEntries > 0 ? memory.preamble.text : undefined
-    const prompt =
-      params.initialPrompt !== undefined && params.initialPrompt.length > 0
-        ? params.initialPrompt
-        : undefined
-    if (memoryText !== undefined || prompt !== undefined) {
-      let projectText: string | undefined
-      try {
-        projectText = input.projectContext?.(nextSession)
-      } catch {
-        // The project's folders are context, never a reason to fail the launch.
-        projectText = undefined
-      }
+    if (promptArgs !== undefined && deliveryText !== undefined && spawned) {
+      // Already on the harness's command line: recorded, never typed again.
+      recordLaunchArgvPrompt({
+        session: nextSession,
+        run,
+        terminalId: spawned.terminalId,
+        terminalGeneration: spawned.terminalGeneration,
+        bytes: new TextEncoder().encode(deliveryText).byteLength,
+        ...(prompt !== undefined ? { userPrompt: prompt } : {}),
+        ...(memoryText !== undefined && memory.preamble
+          ? { memory: { entries: memory.preamble.includedEntries, bytes: memory.preamble.bytes } }
+          : {}),
+      })
+    } else if (memoryText !== undefined || prompt !== undefined) {
       await deliverInitialPrompt({
         session: nextSession,
         run,
         ...(deliveryConnection ? { connection: deliveryConnection } : {}),
-        prompt: [memoryText, projectText, prompt]
-          .filter((part) => part !== undefined && part.length > 0)
-          .join('\n\n'),
+        prompt: delivery(nextSession) ?? '',
         ...(prompt !== undefined ? { userPrompt: prompt } : {}),
         ...(memoryText !== undefined && memory.preamble
           ? { memory: { entries: memory.preamble.includedEntries, bytes: memory.preamble.bytes } }

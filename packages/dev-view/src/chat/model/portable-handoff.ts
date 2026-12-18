@@ -120,14 +120,21 @@ const userText = (item: ChatTranscriptItem | undefined): string | undefined => {
 }
 
 function assistantText(entries: readonly ChatTurnEntry[]): string | undefined {
-  // The final prose of the turn: the last message, else the streamed text, else the result summary.
+  // The final prose of the turn: the last message or streamed text, else what the turn's result
+  // said. A result often carries only the harness's stop reason (`end_turn`), as a message's
+  // `summary` or as a block of its own: that is never the reply (adea#399).
   const texts = entries.filter(
     (entry): entry is Extract<ChatTurnEntry, { type: 'text' }> =>
       entry.type === 'text' && !entry.failed && entry.text.trim() !== ''
   )
-  const last = texts.at(-1)
-  return last ? (last.summary ?? last.text) : undefined
+  const reply = texts.filter((entry) => entry.source !== 'result').at(-1)
+  if (reply) return reply.text
+  const result = texts.at(-1)?.text
+  return result !== undefined && !STOP_REASON.test(result.trim()) ? result : undefined
 }
+
+/** A harness's stop reason (`end_turn`, `max_tokens`, `refusal`): one lower-case word. */
+const STOP_REASON = /^[a-z]+(?:_[a-z]+)*$/
 
 const describe = (party: HandoffParty) =>
   party.modelId ? `${party.harness} · ${party.modelId}` : party.harness
