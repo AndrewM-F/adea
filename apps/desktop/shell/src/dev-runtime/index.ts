@@ -168,6 +168,7 @@ import {
   readWorktreeLocation,
   type GitButlerHost,
 } from '../gitbutler/host'
+import { readResumeAfterLimitReset } from './harness/limit-recovery-host'
 import { withGitButlerSessions } from '../gitbutler/driver'
 import { createGitButlerTerminalTurns } from '../gitbutler/terminal-turns'
 import { registerGitButlerRuntime } from './gitbutler/register'
@@ -1695,6 +1696,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         ...(input.trustHarnessFolders ? { trustFolder: trustHarnessFolder } : {}),
         ...(input.appMcpServers ? { appMcpServers: input.appMcpServers } : {}),
         readAttachments: () => attachmentReader?.readForDelivery,
+        // adea#403: the person's opt-in, read from the saved preferences on every check.
+        resumeAfterLimitReset: () => readResumeAfterLimitReset(input.dataDir),
         dataDir: input.dataDir,
         scope: input.scope,
         ...(input.streamReplayLimit !== undefined

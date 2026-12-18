@@ -773,6 +773,10 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   client={props.client}
                   services={props.services}
                   workspace={props.workspace}
+                  resumeAfterLimitReset={preferences().resumeAfterLimitReset}
+                  onResumeAfterLimitResetChange={(resumeAfterLimitReset) =>
+                    void save({ ...preferences(), resumeAfterLimitReset })
+                  }
                 />
               )}
               localOcty={() => (

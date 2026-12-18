@@ -248,6 +248,12 @@ export type WorkspacePreferences = Readonly<{
   /** Desktop launch preference, read once when the native shell starts. */
   desktopClientOnly?: boolean
   /**
+   * Settings › Machines › Providers › After a usage limit (adea#403): a chat stopped by a usage
+   * limit sends one "continue" message when the provider's reported reset passes, under the account
+   * it started with. Off unless turned on; the desktop shell reads it on every check.
+   */
+  resumeAfterLimitReset: boolean
+  /**
    * The legacy Worktrees switch. 'auto' follows GitButler: OFF when it is installed (all work
    * stays in the main checkout, on GitButler branches), ON otherwise (so on Windows, which
    * has no GitButler, 'auto' is ON). Choosing an execution mode writes it too (Local OFF, Worktree ON), so an older
@@ -308,6 +314,7 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   windowTransparency: null,
   windowGlass: null,
   executionMode: null,
+  resumeAfterLimitReset: false,
   worktrees: 'auto',
   worktreeCopyEnv: true,
   worktreeLocation: 'project',

@@ -4,8 +4,8 @@
 // continued once that reset has passed: the host arms a recovery when the failure lands and,
 // once the reset is reached, sends the run one "continue" prompt. This module is the decision
 // only, a pure function of the run, its sign-in, what was armed and resumed before, and the time.
-// Nothing here schedules a timer or sends a prompt; wiring it to a paused task follows the
-// authorization rules of adea-ai/adea#403.
+// Nothing here schedules a timer or sends a prompt: limit-recovery-host.ts does, only when the
+// person opted in, under the run's own account (adea-ai/adea#403).
 //
 // The guard resumes a run at most once, never on a reset that is not later than the failure
 // (a stale reset would loop), never more than a day after the reset (the person has moved on),

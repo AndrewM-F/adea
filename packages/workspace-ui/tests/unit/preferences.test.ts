@@ -31,6 +31,7 @@ describe('workspace preferences boundary', () => {
       windowGlass: 0.6,
       worktrees: 'auto',
       executionMode: null,
+      resumeAfterLimitReset: false,
       worktreeCopyEnv: true,
       worktreeLocation: 'project',
       worktreeFolder: '',

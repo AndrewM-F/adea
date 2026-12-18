@@ -22,7 +22,7 @@
 // rewriting, no compaction, no tool interception; status transitions are
 // applied only from OBSERVED facts carried by the gate or by this register's
 // own launch/resume/cancel decisions.
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -136,6 +136,11 @@ import { createRunHistoryStore, type RunHistoryStore } from './runs'
 import { RUN_ACTIVE_STATES, RUN_TERMINAL_STATES, canTransitionRun, runEventKind } from './status'
 import { summarizeWorkspaceRuns } from './workspace-summary'
 import { registerFollowUpQueue } from './follow-up-register'
+import {
+  createLimitRecoveryHost,
+  providerReachable,
+  type LimitRecoveryHost,
+} from './limit-recovery-host'
 import { SESSION_SLEEPING, sessionSleepRefusal } from './session-sleep'
 import type { FollowUpAttachmentReader } from './follow-ups'
 
@@ -348,6 +353,14 @@ export type HarnessRuntimeInput = {
     profileId: string,
     family: string | undefined
   ) => Promise<Readonly<Record<string, string>>>
+  /**
+   * adea#403: whether the person allowed a structured run stopped by a usage limit to continue
+   * once after the reset the provider reported (Settings › Machines › Providers). Read on every
+   * check, so turning it off stops a resume that is waiting. Absent: no run ever continues alone.
+   */
+  resumeAfterLimitReset?: () => boolean
+  /** Whether a harness family's provider can be reached now (limit-recovery-host.ts by default). */
+  providerReachable?: (family: string | undefined) => Promise<boolean>
   audit?: AuthorityAudit
   now?: () => number
 }
@@ -443,6 +456,8 @@ export type HarnessRuntimeRegistration = Readonly<{
   preferences: HarnessPreferenceAuthority
   /** Bounded run history store (test/ops seam). */
   history: RunHistoryStore
+  /** Runs waiting to continue after a usage limit resets (adea#403); absent when not opted in. */
+  limitRecovery?: LimitRecoveryHost
   /**
    * Ends the runs bound to terminals Adea is about to end itself (Remove project), as `cancelled`
    * with `detail` as the reason, before the kill. The kill's exit and the start-up reconcile then
@@ -636,6 +651,85 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       syncApprovalState(harnessRunId, runtimeSessionId),
     now,
   })
+
+  /**
+   * adea#403: a structured run stopped by a usage limit continues once after the reset, under the
+   * account it was launched with, through its own follow-up queue, and only when the person opted
+   * in. limit-recovery.ts decides; limit-recovery-host.ts records and acts.
+   */
+  const limitRecoveryHost = input.resumeAfterLimitReset
+    ? createLimitRecoveryHost({
+        dataDir: input.dataDir,
+        now,
+        run: (runId) => runs.get(runId),
+        activeRunId: (runtimeSessionId) =>
+          input.resolveSession(runtimeSessionId)?.activeHarnessRunId,
+        autoResume: input.resumeAfterLimitReset,
+        profileState: async (run) => {
+          const entry = inventory
+            .read(input.scope)
+            .connections.find((connection) => connection.id === run.installationId)
+          if (run.providerProfileId !== undefined) {
+            // The launch's own check: a removed account refuses `not_found`, a signed-out one
+            // `auth_required`. The environment it returns is dropped here.
+            if (!input.providerProfileEnv) return 'revoked'
+            try {
+              await input.providerProfileEnv(run.providerProfileId, entry?.family)
+              return 'signed_in'
+            } catch (error) {
+              return (error as { code?: unknown } | undefined)?.code === 'auth_required'
+                ? 'signed_out'
+                : 'revoked'
+            }
+          }
+          // The machine's own sign-in, as discovery last read it; unknown is not signed in.
+          return entry?.auth === 'ready'
+            ? 'signed_in'
+            : entry?.auth === 'expired'
+              ? 'expired'
+              : 'signed_out'
+        },
+        online: (run) =>
+          (input.providerReachable ?? providerReachable)(
+            inventory
+              .read(input.scope)
+              .connections.find((connection) => connection.id === run.installationId)?.family
+          ),
+        pendingRequest: (runId) => approvals.pendingFor(runId).length > 0,
+        send: async ({ runtimeSessionId, key, prompt }) => {
+          const session = input.resolveSession(runtimeSessionId)
+          if (!session) return 'refused'
+          const target = { runtimeSessionId, expectedGeneration: session.generation }
+          // The host's own message, through the queue's own fences (live run, input boundary,
+          // one delivery at a time); the queue re-reads the session after every await.
+          const authorize = async () => () => undefined
+          const queue = await followUps.execute({ ...target, action: 'read' }, { authorize })
+          // Messages the person queued go first, and only they send them.
+          if (queue.items.length > 0 || queue.delivery !== 'ready') return 'refused'
+          const digest = createHash('sha256').update(key).digest('hex').slice(0, 32)
+          const messageId = `limit-${digest}`
+          const queued = await followUps.execute(
+            {
+              ...target,
+              action: 'enqueue',
+              expectedVersion: queue.version,
+              messageId,
+              text: prompt,
+            },
+            { authorize, idempotencyKey: `limit-enqueue:${digest}` }
+          )
+          const sent = await followUps.execute(
+            { ...target, action: 'deliver', expectedVersion: queued.version },
+            { authorize, idempotencyKey: `limit-deliver:${digest}` }
+          )
+          return sent.lastDelivery?.messageId === messageId &&
+            sent.lastDelivery.status === 'accepted'
+            ? 'sent'
+            : 'refused'
+        },
+        log,
+      })
+    : undefined
 
   /** The run waits on the person while a request is held, and works again once none is. */
   function syncApprovalState(harnessRunId: string, runtimeSessionId: string): void {
@@ -1413,6 +1507,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           )
         } catch {
           // The run may have moved on (cancelled, failed); that state stands.
+        }
+        // A turn stopped by a usage limit is recorded for a resume after its reset (adea#403).
+        try {
+          limitRecoveryHost?.observeTurnEnd(
+            runs.get(params.run.id) ?? current,
+            update as Readonly<Record<string, unknown>>
+          )
+        } catch {
+          // A record that cannot be written costs the resume, never the turn.
         }
       }
     }
@@ -4231,6 +4334,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     events,
     preferences,
     history: runs,
+    ...(limitRecoveryHost ? { limitRecovery: limitRecoveryHost } : {}),
     ingestSessionPublish,
     discoveredFamilies,
     signIn,
