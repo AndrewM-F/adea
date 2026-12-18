@@ -827,8 +827,16 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // out on the next microtask): 8,868,624 raw / 3,013,764 gzip / 714 files, then 8,868,646 /
 // 3,013,643 / 714 (+22 / -121, no new files). Startup and every view stay inside their caps. The
 // total raw cap grows by exactly its measured delta; the gzip cap already covers it.
+//
+// Re-measured Dec 18 2026 17:43Z by the build job of !1850 (scripts only, so its client code is
+// main afb3ed56's, unchanged through 603622d0): 8,871,104 raw / 3,014,811 gzip / 714 files against
+// 8,868,646 / 3,014,400 / 714 (+2,458 / +411, no new files). The growth came in with the client
+// changes merged after 6975967e (dev-view portable handoffs in bytes, the private Control Plane
+// origin and VPC binding, the capture-a-window notice), whose pipelines did not run the build
+// lane. Startup and every view stay inside their caps. The total grows by exactly its measured
+// delta, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_868_646, gzipBytes: 3_014_400, fileCount: 714 },
+  total: { rawBytes: 8_871_104, gzipBytes: 3_014_912, fileCount: 714 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
