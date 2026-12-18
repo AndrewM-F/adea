@@ -10,10 +10,17 @@
 // not the owning module's canonical constant or an explicitly baselined
 // exception. Test code and comment lines are out of scope.
 
+import { Effect } from 'effect'
 import { readFile, readdir, stat } from 'node:fs/promises'
-import type { Dirent } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import {
+  type HostOperationFailure,
+  hostNative,
+  runHostEffect,
+  runHostMain,
+} from '../tooling/host-effect.ts'
 
 /** Files and directories whose origin literals are part of the scan. */
 const SCAN_ROOTS: readonly string[] = [
@@ -214,9 +221,14 @@ export function isDesktopCreditUsageEndpoint(file: string, literal: string): boo
 }
 
 /** Read the canonical origin from the module that owns it. */
-export async function canonicalCloudOrigin(root: string): Promise<string | undefined> {
-  const source = await readFile(join(root, CLOUD_ORIGIN_SOURCE), 'utf8')
-  return /const\s+DEFAULT_CLOUD_ORIGIN\s*=\s*'([^']+)'/.exec(source)?.[1]
+export const canonicalCloudOriginEffect = (root: string) =>
+  hostNative(() => readFile(join(root, CLOUD_ORIGIN_SOURCE), 'utf8')).pipe(
+    Effect.map((source) => /const\s+DEFAULT_CLOUD_ORIGIN\s*=\s*'([^']+)'/.exec(source)?.[1])
+  )
+
+/** Read the canonical origin from the module that owns it. */
+export function canonicalCloudOrigin(root: string): Promise<string | undefined> {
+  return runHostEffect(canonicalCloudOriginEffect(root))
 }
 
 function originOf(literal: string): string {
@@ -296,78 +308,93 @@ export function scanSource(
   return violations
 }
 
-async function* sourceFiles(directory: string): AsyncGenerator<string> {
-  let entries: Dirent[]
-  try {
-    entries = await readdir(directory, { withFileTypes: true })
-  } catch {
-    // A scanned path may be a file rather than a directory.
-    try {
-      const info = await stat(directory)
-      if (info.isFile() && SCAN_EXTENSIONS.some((extension) => directory.endsWith(extension))) {
-        yield directory
+/** Every scanned source file under a path, depth first; a scanned path may be a file itself. */
+function sourceFilesEffect(directory: string): Effect.Effect<string[]> {
+  return Effect.gen(function* () {
+    const entries = yield* hostNative(() => readdir(directory, { withFileTypes: true })).pipe(
+      Effect.orElseSucceed(() => undefined)
+    )
+    if (!entries) {
+      // A scanned path may be a file rather than a directory.
+      const info = yield* hostNative(() => stat(directory)).pipe(
+        Effect.orElseSucceed(() => undefined)
+      )
+      return info?.isFile() && SCAN_EXTENSIONS.some((extension) => directory.endsWith(extension))
+        ? [directory]
+        : []
+    }
+    const found: string[] = []
+    for (const entry of entries) {
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) {
+        if (SKIP_DIRECTORIES.has(entry.name)) continue
+        found.push(...(yield* sourceFilesEffect(path)))
+        continue
       }
-    } catch {
-      /* absent */
+      if (entry.isFile() && SCAN_EXTENSIONS.some((extension) => entry.name.endsWith(extension))) {
+        found.push(path)
+      }
     }
-    return
-  }
-  for (const entry of entries) {
-    const path = join(directory, entry.name)
-    if (entry.isDirectory()) {
-      if (SKIP_DIRECTORIES.has(entry.name)) continue
-      yield* sourceFiles(path)
-      continue
-    }
-    if (entry.isFile() && SCAN_EXTENSIONS.some((extension) => entry.name.endsWith(extension))) {
-      yield path
-    }
-  }
+    return found
+  })
 }
 
 /** Scan the desktop shell for origin literals outside the allowlist. */
-export async function scanDesktopOrigins(
+export const scanDesktopOriginsEffect = (
+  root: string,
+  canonical: string | undefined
+): Effect.Effect<OriginViolation[], HostOperationFailure> =>
+  Effect.gen(function* () {
+    const violations: OriginViolation[] = []
+    for (const scanRoot of SCAN_ROOTS) {
+      for (const path of yield* sourceFilesEffect(join(root, scanRoot))) {
+        // Test files and fixtures name hostile origins on purpose.
+        const segments = relative(root, path).split(sep)
+        const name = segments.at(-1) ?? ''
+        if (
+          segments.includes('tests') ||
+          /\.test\.[cm]?[jt]sx?$/.test(name) ||
+          /\.spec\.[cm]?[jt]sx?$/.test(name)
+        ) {
+          continue
+        }
+        const file = segments.join('/')
+        // The packaged evidence lane's scripts name hostile SSRF targets on
+        // purpose (the refusal matrix proves the gate rejects them); they are
+        // offline proof tooling, never shipped in the shell.
+        if (file.startsWith('apps/desktop/shell/scripts/packaged-')) continue
+        const source = yield* hostNative(() => readFile(path, 'utf8'))
+        violations.push(...scanSource(source, file, allowedOriginsFor(file, canonical)))
+      }
+    }
+    return violations
+  })
+
+/** Scan the desktop shell for origin literals outside the allowlist. */
+export function scanDesktopOrigins(
   root: string,
   canonical: string | undefined
 ): Promise<OriginViolation[]> {
-  const violations: OriginViolation[] = []
-  for (const scanRoot of SCAN_ROOTS) {
-    for await (const path of sourceFiles(join(root, scanRoot))) {
-      // Test files and fixtures name hostile origins on purpose.
-      const segments = relative(root, path).split(sep)
-      const name = segments.at(-1) ?? ''
-      if (
-        segments.includes('tests') ||
-        /\.test\.[cm]?[jt]sx?$/.test(name) ||
-        /\.spec\.[cm]?[jt]sx?$/.test(name)
-      ) {
-        continue
-      }
-      const file = segments.join('/')
-      // The packaged evidence lane's scripts name hostile SSRF targets on
-      // purpose (the refusal matrix proves the gate rejects them); they are
-      // offline proof tooling, never shipped in the shell.
-      if (file.startsWith('apps/desktop/shell/scripts/packaged-')) continue
-      violations.push(
-        ...scanSource(await readFile(path, 'utf8'), file, allowedOriginsFor(file, canonical))
-      )
-    }
-  }
-  return violations
+  return runHostEffect(scanDesktopOriginsEffect(root, canonical))
 }
+
+/** The command: prints every violation and fails, or names the canonical origin. */
+export const mainEffect = (root: string) =>
+  Effect.gen(function* () {
+    const canonical = yield* canonicalCloudOriginEffect(root)
+    const violations = yield* scanDesktopOriginsEffect(root, canonical)
+    if (violations.length > 0) {
+      for (const violation of violations) {
+        console.error(`${violation.file}:${violation.line} ${violation.literal}`)
+      }
+      console.error(`check-desktop-origins: ${violations.length} origin violation(s)`)
+      process.exit(1)
+    }
+    console.log(`check-desktop-origins: ok (canonical origin ${canonical})`)
+  })
 
 // `node scripts/checks/check-desktop-origins.ts` runs the scan; importing the module
 // from the boundary gate only reads its exports.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const root = resolve(fileURLToPath(import.meta.url), '../../..')
-  const canonical = await canonicalCloudOrigin(root)
-  const violations = await scanDesktopOrigins(root, canonical)
-  if (violations.length > 0) {
-    for (const violation of violations) {
-      console.error(`${violation.file}:${violation.line} ${violation.literal}`)
-    }
-    console.error(`check-desktop-origins: ${violations.length} origin violation(s)`)
-    process.exit(1)
-  }
-  console.log(`check-desktop-origins: ok (canonical origin ${canonical})`)
+  await runHostMain(mainEffect(resolve(fileURLToPath(import.meta.url), '../../..')))
 }

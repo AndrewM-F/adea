@@ -3,6 +3,16 @@ import { join, relative } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { existsSync, realpathSync } from 'node:fs'
+import { Effect } from 'effect'
+
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+  runHostSync,
+} from '../tooling/host-effect.ts'
 
 export function simPayloadOffenders(paths: readonly string[]): string[] {
   return paths.filter((path) => {
@@ -19,61 +29,87 @@ export function simPayloadOffenders(paths: readonly string[]): string[] {
   })
 }
 
-export async function inspectClient(
+const refuse = (message: string) => Effect.fail(new HostOperationFailure(new Error(message)))
+
+export const inspectClientEffect = (root: string) =>
+  Effect.gen(function* () {
+    const paths: string[] = []
+    let bytes = 0
+    const visit = (directory: string): Effect.Effect<void, HostOperationFailure> =>
+      Effect.gen(function* () {
+        for (const entry of yield* hostNative(() => readdir(directory, { withFileTypes: true }))) {
+          const path = join(directory, entry.name)
+          const stat = yield* hostNative(() => lstat(path))
+          if (stat.isSymbolicLink())
+            return yield* refuse('Desktop client must not contain symlinks')
+          if (stat.isDirectory()) yield* visit(path)
+          else if (stat.isFile()) {
+            paths.push(relative(root, path))
+            bytes += stat.size
+          }
+        }
+      })
+    yield* visit(root)
+    if (!paths.includes('index.html')) return yield* refuse('Desktop client is missing index.html')
+    const offenders = simPayloadOffenders(paths)
+    if (offenders.length)
+      return yield* refuse(`Desktop contains Sim payload: ${offenders.join(', ')}`)
+    return { files: paths.length, bytes, simPayloadFiles: 0 }
+  })
+
+export function inspectClient(
   root: string
 ): Promise<{ files: number; bytes: number; simPayloadFiles: number }> {
-  const paths: string[] = []
-  let bytes = 0
-  async function visit(directory: string): Promise<void> {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name)
-      const stat = await lstat(path)
-      if (stat.isSymbolicLink()) throw new Error('Desktop client must not contain symlinks')
-      if (stat.isDirectory()) await visit(path)
-      else if (stat.isFile()) {
-        paths.push(relative(root, path))
-        bytes += stat.size
-      }
-    }
-  }
-  await visit(root)
-  if (!paths.includes('index.html')) throw new Error('Desktop client is missing index.html')
-  const offenders = simPayloadOffenders(paths)
-  if (offenders.length) throw new Error(`Desktop contains Sim payload: ${offenders.join(', ')}`)
-  return { files: paths.length, bytes, simPayloadFiles: 0 }
+  return runHostEffect(inspectClientEffect(root))
 }
 
-export function inspectArchive(archive: string): { files: number; simPayloadFiles: number } {
-  const result = spawnSync('tar', ['--zstd', '-tf', archive], {
-    encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
+export const inspectArchiveEffect = (archive: string) =>
+  Effect.gen(function* () {
+    const result = yield* hostSync(() =>
+      spawnSync('tar', ['--zstd', '-tf', archive], {
+        encoding: 'utf8',
+        maxBuffer: 32 * 1024 * 1024,
+      })
+    )
+    if (result.error || result.status !== 0)
+      return yield* refuse('Could not list installed desktop archive')
+    const paths = result.stdout.split('\n').filter(Boolean)
+    if (!paths.includes('Adea.app/Contents/Resources/app/client/index.html')) {
+      return yield* refuse('Installed desktop archive is missing client/index.html')
+    }
+    const offenders = simPayloadOffenders(paths)
+    if (offenders.length)
+      return yield* refuse(`Desktop contains Sim payload: ${offenders.join(', ')}`)
+    return { files: paths.length, simPayloadFiles: 0 }
   })
-  if (result.error || result.status !== 0)
-    throw new Error('Could not list installed desktop archive')
-  const paths = result.stdout.split('\n').filter(Boolean)
-  if (!paths.includes('Adea.app/Contents/Resources/app/client/index.html')) {
-    throw new Error('Installed desktop archive is missing client/index.html')
-  }
-  const offenders = simPayloadOffenders(paths)
-  if (offenders.length) throw new Error(`Desktop contains Sim payload: ${offenders.join(', ')}`)
-  return { files: paths.length, simPayloadFiles: 0 }
+
+export function inspectArchive(archive: string): { files: number; simPayloadFiles: number } {
+  return runHostSync(inspectArchiveEffect(archive))
 }
+
+/** The command: `<--client|--archive> PATH`; prints the inspection, or the refusal with exit 1. */
+export const mainEffect = (argv: readonly string[]) =>
+  Effect.gen(function* () {
+    const [mode, target] = argv
+    if (!target || mode === undefined || !['--client', '--archive'].includes(mode)) {
+      return yield* refuse('usage: check-desktop-sim-payload.ts <--client|--archive> PATH')
+    }
+    const inspected =
+      mode === '--client' ? yield* inspectClientEffect(target) : yield* inspectArchiveEffect(target)
+    console.log(JSON.stringify(inspected))
+  }).pipe(
+    Effect.catch(({ original }) =>
+      Effect.sync(() => {
+        console.error(original instanceof Error ? original.message : original)
+        process.exitCode = 1
+      })
+    )
+  )
 
 if (
   process.argv[1] &&
   existsSync(process.argv[1]) &&
   realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
-  const [mode, target] = process.argv.slice(2)
-  try {
-    if (!target || mode === undefined || !['--client', '--archive'].includes(mode)) {
-      throw new Error('usage: check-desktop-sim-payload.ts <--client|--archive> PATH')
-    }
-    console.log(
-      JSON.stringify(mode === '--client' ? await inspectClient(target) : inspectArchive(target))
-    )
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error)
-    process.exitCode = 1
-  }
+  await runHostMain(mainEffect(process.argv.slice(2)))
 }

@@ -10,9 +10,12 @@
 // `scripts/checks/theme-color-boundary.test.ts` runs it in the validation lane and
 // exercises the scanner itself, so the gate cannot pass by scanning nothing.
 
+import { Effect } from 'effect'
 import type { Dirent } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
+
+import { HostOperationFailure, hostNative, runHostEffect } from '../../tooling/host-effect.ts'
 
 /** A source root the scanner reads, and the extensions it reads there. */
 export interface ScanRoot {
@@ -274,7 +277,8 @@ function scanCssSource(source: string, file: string): ColorViolation[] {
       }
     }
   }
-  return [...byLine.values()].toSorted((left, right) => left.line - right.line)
+  // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+  return [...byLine.values()].sort((left, right) => left.line - right.line)
 }
 
 function isColorProperty(property: string): boolean {
@@ -511,27 +515,37 @@ function stripLineComments(source: string): string {
   return result
 }
 
-async function* sourceFiles(
+/** The directory's entries, or none when it cannot be read. */
+const readEntries = (directory: string): Effect.Effect<Dirent[] | undefined> =>
+  hostNative(() => readdir(directory, { withFileTypes: true })).pipe(
+    Effect.orElseSucceed(() => undefined)
+  )
+
+/**
+ * Every source file under a directory with one of the extensions, in directory order. `first`
+ * stops at the first match, for a check that only asks whether there is one.
+ */
+function sourceFilesEffect(
   directory: string,
-  extensions: readonly string[]
-): AsyncGenerator<string> {
-  let entries: Dirent[]
-  try {
-    entries = await readdir(directory, { withFileTypes: true })
-  } catch {
-    return
-  }
-  for (const entry of entries) {
-    const path = join(directory, entry.name)
-    if (entry.isDirectory()) {
-      if (SKIP_DIRECTORIES.has(entry.name)) continue
-      yield* sourceFiles(path, extensions)
-      continue
+  extensions: readonly string[],
+  first = false
+): Effect.Effect<string[]> {
+  return Effect.gen(function* () {
+    const entries = yield* readEntries(directory)
+    if (!entries) return []
+    const found: string[] = []
+    for (const entry of entries) {
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) {
+        if (SKIP_DIRECTORIES.has(entry.name)) continue
+        found.push(...(yield* sourceFilesEffect(path, extensions, first)))
+      } else if (entry.isFile() && extensions.some((extension) => entry.name.endsWith(extension))) {
+        found.push(path)
+      }
+      if (first && found.length > 0) return found
     }
-    if (entry.isFile() && extensions.some((extension) => entry.name.endsWith(extension))) {
-      yield path
-    }
-  }
+    return found
+  })
 }
 
 /**
@@ -541,51 +555,69 @@ async function* sourceFiles(
  * newly added local source stylesheet cannot evade the gate before it is added
  * to Git.
  */
-export async function findScanInventoryGaps(
+export const findScanInventoryGapsEffect = (
+  root: string,
+  scanRoots: readonly ScanRoot[] = SCAN_ROOTS
+) =>
+  Effect.gen(function* () {
+    const missingRoots: string[] = []
+    const emptyRoots: string[] = []
+
+    for (const scanRoot of scanRoots) {
+      const directory = join(root, scanRoot.directory)
+      const entries = yield* readEntries(directory)
+      if (!entries) {
+        missingRoots.push(scanRoot.directory)
+        continue
+      }
+
+      if (entries.length === 0) {
+        emptyRoots.push(scanRoot.directory)
+        continue
+      }
+
+      const eligibleFiles = yield* sourceFilesEffect(directory, scanRoot.extensions, true)
+      if (eligibleFiles.length === 0) emptyRoots.push(scanRoot.directory)
+    }
+
+    const uncoveredStyles: string[] = []
+    for (const collection of ['packages', 'apps']) {
+      // Desktop hosts can nest their sources (apps/desktop/shell/src). Searching
+      // only apps/*/src would silently miss a new stylesheet in those hosts.
+      for (const path of yield* sourceFilesEffect(
+        join(root, collection),
+        SOURCE_STYLESHEET_EXTENSIONS
+      )) {
+        const file = relative(root, path).split(sep).join('/')
+        if (!file.split('/').slice(0, -1).includes('src')) continue
+        const extension = SOURCE_STYLESHEET_EXTENSIONS.find((suffix) => file.endsWith(suffix))
+        if (extension !== '.css' || !isCoveredSource(file, extension, scanRoots)) {
+          uncoveredStyles.push(file)
+        }
+      }
+    }
+
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    uncoveredStyles.sort()
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    missingRoots.sort()
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    emptyRoots.sort()
+    return { uncoveredStyles, missingRoots, emptyRoots } satisfies ScanInventoryGaps
+  })
+
+/**
+ * Report stylesheet sources outside the configured scan roots and roots that
+ * stopped resolving or no longer contain any files with their configured
+ * extensions. This inventory is intentionally based on the working tree, so a
+ * newly added local source stylesheet cannot evade the gate before it is added
+ * to Git.
+ */
+export function findScanInventoryGaps(
   root: string,
   scanRoots: readonly ScanRoot[] = SCAN_ROOTS
 ): Promise<ScanInventoryGaps> {
-  const missingRoots: string[] = []
-  const emptyRoots: string[] = []
-
-  for (const scanRoot of scanRoots) {
-    const directory = join(root, scanRoot.directory)
-    let entries: Dirent[]
-    try {
-      entries = await readdir(directory, { withFileTypes: true })
-    } catch {
-      missingRoots.push(scanRoot.directory)
-      continue
-    }
-
-    if (entries.length === 0) {
-      emptyRoots.push(scanRoot.directory)
-      continue
-    }
-
-    const eligibleFiles = sourceFiles(directory, scanRoot.extensions)
-    if ((await eligibleFiles.next()).done) emptyRoots.push(scanRoot.directory)
-  }
-
-  const uncoveredStyles: string[] = []
-  for (const collection of ['packages', 'apps']) {
-    // Desktop hosts can nest their sources (apps/desktop/shell/src). Searching
-    // only apps/*/src would silently miss a new stylesheet in those hosts.
-    for await (const path of sourceFiles(join(root, collection), SOURCE_STYLESHEET_EXTENSIONS)) {
-      const file = relative(root, path).split(sep).join('/')
-      if (!file.split('/').slice(0, -1).includes('src')) continue
-      const extension = SOURCE_STYLESHEET_EXTENSIONS.find((suffix) => file.endsWith(suffix))
-      if (extension !== '.css' || !isCoveredSource(file, extension, scanRoots)) {
-        uncoveredStyles.push(file)
-      }
-    }
-  }
-
-  return {
-    uncoveredStyles: uncoveredStyles.toSorted(),
-    missingRoots: missingRoots.toSorted(),
-    emptyRoots: emptyRoots.toSorted(),
-  }
+  return runHostEffect(findScanInventoryGapsEffect(root, scanRoots))
 }
 
 function isCoveredSource(file: string, extension: string, scanRoots: readonly ScanRoot[]): boolean {
@@ -603,52 +635,71 @@ function isCoveredSource(file: string, extension: string, scanRoots: readonly Sc
  * baseline applied. Returns both the offenders and the baseline entries that no
  * longer match their count.
  */
-export async function scanThemeColors(root: string): Promise<ThemeColorReport> {
-  const inventory = await findScanInventoryGaps(root)
-  if (
-    inventory.uncoveredStyles.length > 0 ||
-    inventory.missingRoots.length > 0 ||
-    inventory.emptyRoots.length > 0
-  ) {
-    const details = [
-      inventory.uncoveredStyles.length > 0
-        ? `uncovered product stylesheets: ${inventory.uncoveredStyles.join(', ')}`
-        : null,
-      inventory.missingRoots.length > 0
-        ? `missing configured scan roots: ${inventory.missingRoots.join(', ')}`
-        : null,
+export const scanThemeColorsEffect = (
+  root: string
+): Effect.Effect<ThemeColorReport, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const inventory = yield* findScanInventoryGapsEffect(root)
+    if (
+      inventory.uncoveredStyles.length > 0 ||
+      inventory.missingRoots.length > 0 ||
       inventory.emptyRoots.length > 0
-        ? `configured scan roots with no eligible sources: ${inventory.emptyRoots.join(', ')}`
-        : null,
-    ].filter((detail): detail is string => detail !== null)
-    throw new Error(`Theme color scan inventory is incomplete: ${details.join('; ')}`)
-  }
-
-  const counts = new Map<string, ColorViolation[]>()
-  for (const scanRoot of SCAN_ROOTS) {
-    for await (const path of sourceFiles(join(root, scanRoot.directory), scanRoot.extensions)) {
-      const file = relative(root, path).split(sep).join('/')
-      const source = await readFile(path, 'utf8')
-      const violations = scanSource(source, file)
-      if (violations.length > 0) counts.set(file, violations)
+    ) {
+      const details = [
+        inventory.uncoveredStyles.length > 0
+          ? `uncovered product stylesheets: ${inventory.uncoveredStyles.join(', ')}`
+          : null,
+        inventory.missingRoots.length > 0
+          ? `missing configured scan roots: ${inventory.missingRoots.join(', ')}`
+          : null,
+        inventory.emptyRoots.length > 0
+          ? `configured scan roots with no eligible sources: ${inventory.emptyRoots.join(', ')}`
+          : null,
+      ].filter((detail): detail is string => detail !== null)
+      return yield* Effect.fail(
+        new HostOperationFailure(
+          new Error(`Theme color scan inventory is incomplete: ${details.join('; ')}`)
+        )
+      )
     }
-  }
-  const baseline = new Map(BASELINE.map((entry) => [entry.file, entry.literals]))
-  const offBaseline: OffBaselineEntry[] = []
-  const stale: { file: string; literals: number }[] = []
 
-  for (const [file, violations] of counts) {
-    const allowed = baseline.get(file) ?? 0
-    const found = violations.reduce((total, violation) => total + violation.literals.length, 0)
-    const overriddenTokens = violations.flatMap((violation) => violation.overriddenTokens)
-    if (found > allowed || overriddenTokens.length > 0) {
-      offBaseline.push({ file, allowed, found, overriddenTokens, violations })
+    const counts = new Map<string, ColorViolation[]>()
+    for (const scanRoot of SCAN_ROOTS) {
+      for (const path of yield* sourceFilesEffect(
+        join(root, scanRoot.directory),
+        scanRoot.extensions
+      )) {
+        const file = relative(root, path).split(sep).join('/')
+        const source = yield* hostNative(() => readFile(path, 'utf8'))
+        const violations = scanSource(source, file)
+        if (violations.length > 0) counts.set(file, violations)
+      }
     }
-    if (found === allowed && overriddenTokens.length === 0) baseline.delete(file)
-  }
-  for (const [file, literals] of baseline) {
-    stale.push({ file, literals })
-  }
+    const baseline = new Map(BASELINE.map((entry) => [entry.file, entry.literals]))
+    const offBaseline: OffBaselineEntry[] = []
+    const stale: { file: string; literals: number }[] = []
 
-  return { offBaseline, stale }
+    for (const [file, violations] of counts) {
+      const allowed = baseline.get(file) ?? 0
+      const found = violations.reduce((total, violation) => total + violation.literals.length, 0)
+      const overriddenTokens = violations.flatMap((violation) => violation.overriddenTokens)
+      if (found > allowed || overriddenTokens.length > 0) {
+        offBaseline.push({ file, allowed, found, overriddenTokens, violations })
+      }
+      if (found === allowed && overriddenTokens.length === 0) baseline.delete(file)
+    }
+    for (const [file, literals] of baseline) {
+      stale.push({ file, literals })
+    }
+
+    return { offBaseline, stale }
+  })
+
+/**
+ * Every color literal in the component surface, grouped by file, with the
+ * baseline applied. Returns both the offenders and the baseline entries that no
+ * longer match their count.
+ */
+export function scanThemeColors(root: string): Promise<ThemeColorReport> {
+  return runHostEffect(scanThemeColorsEffect(root))
 }

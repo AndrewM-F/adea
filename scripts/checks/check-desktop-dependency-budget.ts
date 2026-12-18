@@ -1,6 +1,8 @@
+import { Effect } from 'effect'
 import { execFileSync } from 'node:child_process'
 
 import { mergeRequestChangedPaths } from '../ci/ci-changed-paths.ts'
+import { hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 type Env = Readonly<Record<string, string | undefined>>
 type RecordValue = Record<string, unknown>
@@ -31,8 +33,11 @@ export function isDesktopBudgetMergeRequest(env: Env): boolean {
 /** Retain workspace declarations, resolved rows (including aliases), and their placement. */
 export function desktopDependencySignature(text: string): string {
   const lock = record(Bun.JSONC.parse(text))
-  const workspaces = Object.entries(record(lock.workspaces)).toSorted()
-  const packages = Object.entries(record(lock.packages)).toSorted()
+  // Entries are built by this call, so sorting them in place is the same as `toSorted`.
+  // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+  const workspaces = Object.entries(record(lock.workspaces)).sort()
+  // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+  const packages = Object.entries(record(lock.packages)).sort()
   const rows = packages.filter(([key, value]) => {
     if (!Array.isArray(value) || typeof value[0] !== 'string')
       throw new Error('Unexpected Bun package row')
@@ -46,7 +51,8 @@ export function desktopDependencySignature(text: string): string {
         return deps === undefined
           ? []
           : Object.entries(record(deps))
-              .toSorted()
+              // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+              .sort()
               .filter(
                 ([key, value]) =>
                   relevant.test(key) ||
@@ -80,49 +86,58 @@ export function needsDesktopDependencyBudget(
 const git = (args: string[]) =>
   execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 20_000 })
 
-export function runDesktopDependencyBudget(
-  env: Env,
-  ports: {
-    readGit: typeof git
-    changedPaths: typeof mergeRequestChangedPaths
-    build: (env: Env) => number
-    log: (message: string) => void
-  } = {
-    readGit: git,
-    changedPaths: mergeRequestChangedPaths,
-    build: (buildEnv) =>
-      Bun.spawnSync(['bun', '--no-env-file', 'apps/desktop/scripts/client.ts'], {
-        env: buildEnv,
-        stdin: 'ignore',
-        stdout: 'inherit',
-        stderr: 'inherit',
-      }).exitCode ?? 1,
-    log: (message) => console.log(message),
-  }
-): number {
-  if (!isDesktopBudgetMergeRequest(env)) return 0
-  const head = env.CI_COMMIT_SHA
-  const base = env.CI_MERGE_REQUEST_DIFF_BASE_SHA
-  const needed = needsDesktopDependencyBudget(
-    () => {
-      if (
-        !head ||
-        !base ||
-        !exactSha.test(head) ||
-        !exactSha.test(base) ||
-        ports.readGit(['rev-parse', 'HEAD']).trim() !== head
+/** What the budget check reads and runs, so a test can hand it its own. */
+type BudgetPorts = {
+  readGit: typeof git
+  changedPaths: typeof mergeRequestChangedPaths
+  build: (env: Env) => number
+  log: (message: string) => void
+}
+
+const defaultPorts: BudgetPorts = {
+  readGit: git,
+  changedPaths: mergeRequestChangedPaths,
+  build: (buildEnv) =>
+    Bun.spawnSync(['bun', '--no-env-file', 'apps/desktop/scripts/client.ts'], {
+      env: buildEnv,
+      stdin: 'ignore',
+      stdout: 'inherit',
+      stderr: 'inherit',
+    }).exitCode ?? 1,
+  log: (message) => console.log(message),
+}
+
+export const runDesktopDependencyBudgetEffect = (env: Env, ports: BudgetPorts = defaultPorts) =>
+  Effect.gen(function* () {
+    if (!isDesktopBudgetMergeRequest(env)) return 0
+    const head = env.CI_COMMIT_SHA
+    const base = env.CI_MERGE_REQUEST_DIFF_BASE_SHA
+    const needed = yield* hostSync(() =>
+      needsDesktopDependencyBudget(
+        () => {
+          if (
+            !head ||
+            !base ||
+            !exactSha.test(head) ||
+            !exactSha.test(base) ||
+            ports.readGit(['rev-parse', 'HEAD']).trim() !== head
+          )
+            throw new Error('Unable to bind checkout to the exact MR head')
+          return ports.changedPaths(env)
+        },
+        (side) => ports.readGit(['show', `${side === 'base' ? base : head}:bun.lock`])
       )
-        throw new Error('Unable to bind checkout to the exact MR head')
-      return ports.changedPaths(env)
-    },
-    (side) => ports.readGit(['show', `${side === 'base' ? base : head}:bun.lock`])
-  )
-  if (!needed) {
-    ports.log('Desktop dependency budget: no UI or Lucide resolution changes.')
-    return 0
-  }
-  ports.log('Desktop dependency budget: checking the exact hosted client bundle.')
-  return ports.build({ ...env, ADEA_DESKTOP_RELEASE_BUILD: 'true' })
+    )
+    if (!needed) {
+      ports.log('Desktop dependency budget: no UI or Lucide resolution changes.')
+      return 0
+    }
+    ports.log('Desktop dependency budget: checking the exact hosted client bundle.')
+    return yield* hostSync(() => ports.build({ ...env, ADEA_DESKTOP_RELEASE_BUILD: 'true' }))
+  })
+
+export function runDesktopDependencyBudget(env: Env, ports: BudgetPorts = defaultPorts): number {
+  return runHostSync(runDesktopDependencyBudgetEffect(env, ports))
 }
 
 if (import.meta.main) process.exitCode = runDesktopDependencyBudget(process.env)
