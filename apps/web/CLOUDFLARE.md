@@ -132,6 +132,11 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    `bindings.secret()` declarations retain them on subsequent cf deployments.
    Public origins, provider, signer key ID and issuer are text bindings, mirrored
    in `wrangler.jsonc`. Never put credential values in either configuration.
+   The Control Plane origin is private: `CONTROL_PLANE_API` is a Workers VPC
+   service binding (`octy-control-api`, a Cloudflare Tunnel to control-api's
+   `.railway.internal` host and port), and `CONTROL_PLANE_ORIGIN` names that host
+   over plain HTTP. It needs control-api listening on IPv6 (`::`). It is not
+   `remote`, so local sessions and CI builds never reach it and fail closed.
    Follow the production rotation checklist
    and [signer runbook](../../docs/control-plane-credentials.md).
    `ADEA_ALLOWED_EMAILS`, when configured, restricts sign-in/workspace access and

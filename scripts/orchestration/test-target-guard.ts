@@ -67,6 +67,7 @@ export const PRODUCTION_TARGET_HOSTS: readonly string[] = [
   'octy-web.adea-ai.workers.dev',
   'agent-sim.adea-ai.workers.dev',
   'control-planecontrol-api-production.up.railway.app',
+  'control-planecontrol-api.railway.internal',
 ]
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
