@@ -1499,8 +1499,12 @@ export function registerTerminalRuntime(
         if (readmitted.ok) writeState.fence = readmitted.fence
       }
       if (!writeState.fence || !authority.admitChunk(writeState.fence).ok) {
-        session.close('stale_generation', 'input writer no longer owns the terminal')
-        writeSessions.delete(grant.grantId)
+        // Inert, not ended: the chunk never reaches the program, and the stream stays open so the
+        // writer owns the terminal again once the other owner lets go (above). A pane writes on
+        // its own while another one owns the terminal (a focus change, an answer to the program's
+        // cursor query), and ending its stream on that left the main window's terminal and Chat
+        // unable to type after a pop-out closed, until a reload (omarchy device re-run, Dec 18):
+        // the client takes a stale_generation close as final.
         return
       }
       try {

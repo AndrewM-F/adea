@@ -1355,12 +1355,18 @@ export function ChatView(props: ChatViewProps): JSX.Element {
             <Show
               when={!wrapsTerminal() || followsLog()}
               fallback={
-                <TuiTranscript
-                  resetKey={scopeKey}
-                  turns={tui.turns()}
-                  onPress={tui.press}
-                  onResend={(turnId) => void tui.resend(turnId)}
-                />
+                <>
+                  <TuiTranscript
+                    resetKey={scopeKey}
+                    turns={tui.turns()}
+                    onPress={tui.press}
+                    onResend={(turnId) => void tui.resend(turnId)}
+                  />
+                  {/* Switch agent and Compare open over a chat that reads its agent's screen too:
+                      mounted only beside the structured transcript, Compare did nothing in a
+                      terminal session whose agent log had no turns yet (omarchy, Dec 18). */}
+                  {agentActions.dialogs()}
+                </>
               }
             >
               <ChatTranscript

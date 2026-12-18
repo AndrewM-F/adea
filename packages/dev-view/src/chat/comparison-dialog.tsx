@@ -31,6 +31,7 @@ import { createMemo, createSignal, createUniqueId, For, onSettled, Show, untrack
 import { type JSX } from '@solidjs/web'
 
 import type { DevRuntimeService } from '../platform'
+import { createPoll } from '../polling'
 import { readWorktreeBase, type WorktreeBase } from './model/agent-worktrees'
 import type { AgentChoices, AgentTarget } from './model/agent-switch'
 import {
@@ -506,6 +507,15 @@ function tests(evidence: CandidateEvidence): string {
   return counts.length > 0 ? `${reported.status} (${counts.join(', ')})` : reported.status
 }
 
+/** How often an open comparison with a candidate still on its way is read again. */
+const COMPARISON_LIVE_MS = 3_000
+const LIVE_STATUSES: ReadonlySet<CandidateStatus> = new Set(['starting', 'working', 'needs_input'])
+
+/** Whether any candidate may still change on its own, so the table keeps reading. */
+function comparisonLive(evidence: readonly CandidateEvidence[] | undefined): boolean {
+  return evidence?.some((item) => LIVE_STATUSES.has(item.status)) ?? false
+}
+
 function ComparisonView(props: {
   id: string
   model: ComparisonDialogProps['model']
@@ -542,6 +552,14 @@ function ComparisonView(props: {
   // The first read starts once the view is mounted: a signal written while the component body
   // runs is a write in an owned scope, which Solid 2 refuses, and the table stayed on its skeleton.
   onSettled(() => void refresh())
+  // While a candidate is still on its way (starting, working, waiting for approval) the table is
+  // read again on its own, so its rows follow the agents: the omarchy re-run (Dec 18) saw every
+  // row stay at "Starting · 0s" until Refresh. Once every candidate settled, reading stops.
+  createPoll(
+    () => (reading() ? undefined : refresh()),
+    () => (comparisonLive(evidence()) ? COMPARISON_LIVE_MS : false),
+    { immediate: false }
+  )
 
   const act = async (label: string, run: () => Promise<void>) => {
     setPending(label)

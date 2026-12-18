@@ -346,6 +346,11 @@ export function runningCliAgent(input: {
    * read the same report, so all of them name the same agent.
    */
   foreground?: string
+  /**
+   * The shell is still at the prompt the host's harness was typed at, so the harness runs there
+   * (a shell whose hooks swallow the "command started" mark, systemd's OSC 3008 PS0 on Arch).
+   */
+  atProgramPrompt?: boolean
 }): CliAgent | undefined {
   const running = input.block?.state === 'running'
   const fromForeground = input.foreground ? cliAgentOfProcess(input.foreground) : undefined
@@ -359,6 +364,11 @@ export function runningCliAgent(input: {
   // still has the host's harness in front. Claude Code's foreground is its versioned install
   // (`2.1.346`), which names no agent: while one is in front it is the host's harness, and the
   // pane's header said "Terminal" (adea#399).
+  // Still at the prompt the harness was typed at, whatever Core names in front (Claude Code's
+  // versioned file, `node` for Pi or Codex, or no report at all) and wherever the shell missed
+  // its start: the session was launched as that harness, and its run is live in this terminal.
+  // The !1819 rule alone left the header at "Terminal" on the same Arch device (Dec 18 re-run).
+  if (input.atProgramPrompt) return fromForeground ?? input.program
   const foreground = input.foreground?.trim().split(/[\\/]/).pop()
   return fromForeground ?? (foreground && VERSION_FILE.test(foreground) ? input.program : undefined)
 }

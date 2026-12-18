@@ -559,12 +559,37 @@ export function TerminalPane(props: TerminalPaneProps) {
   createEffect(foregroundProgram, (program) => {
     untrack(() => props.onForeground)?.(program)
   })
+  /** The host's harness, until it quit back to its shell. */
+  const program = () => (props.agentProgram && !programQuit() ? props.agentProgram : undefined)
+  /**
+   * The prompt the host's harness was typed at, for a shell that never reported its start: the
+   * first prompt seen while a live host run named the harness and nothing was reported running.
+   * Its shell draws its next prompt only once the harness quit.
+   */
+  const [programPrompt, setProgramPrompt] = createSignal<number>()
+  createEffect(
+    () => ({
+      agent: program(),
+      block: gridBlocks() ? currentBlock() : undefined,
+    }),
+    ({ agent, block }) => {
+      if (!agent) {
+        setProgramPrompt(undefined)
+        return
+      }
+      if (untrack(programPrompt) === undefined && block?.state === 'prompt')
+        setProgramPrompt(block.id)
+    }
+  )
   const runningAgent = createMemo(() =>
     runningCliAgent({
       block: currentBlock(),
       shellReports: gridBlocks(),
-      ...(props.agentProgram && !programQuit() ? { program: props.agentProgram } : {}),
+      ...(program() ? { program: program() } : {}),
       ...(foregroundProgram() ? { foreground: foregroundProgram() } : {}),
+      ...(programPrompt() !== undefined && currentBlock()?.id === programPrompt()
+        ? { atProgramPrompt: true }
+        : {}),
     })
   )
   /**

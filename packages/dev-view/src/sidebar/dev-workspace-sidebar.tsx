@@ -1403,7 +1403,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    */
   let runsRereadAt = Number.NEGATIVE_INFINITY
   const menuRunsRead = createLatest()
-  const rereadRunsForMenu = () => {
+  const rereadRunsForMenu = (leafId: string) => {
     const scope = props.scope
     if (!production() || !scope || !props.onWakeSession) return
     const now = Date.now()
@@ -1413,6 +1413,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     void listDevHarnessRuns(props.runtime, scope).then((fresh) => {
       if (fresh && current()) setRuns(fresh)
     })
+    // Whether anything was asked in the session (`hasActivity`) comes with the session list, which
+    // is read only when it changes here, and the host sets it on the first prompt without saying
+    // so. A session listed before its first prompt read "Nothing was asked in this session yet"
+    // and offered no Sleep until a reload, with its agent idle and resumable (omarchy device
+    // re-run, Dec 18, after !1821). The list is read again too while the row says nothing was asked.
+    const sessions = source().targets.get(leafId)?.sessions ?? []
+    if (sessions.length === 1 && sessions[0]!.hasActivity !== true) void props.onBindingsChanged()
   }
   const wakeLeaf = (leafId: string) => {
     const session = sleepingSessionOf(leafId)
@@ -1817,7 +1824,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     projectRowMenu,
     leafMenu,
     leafMenuOpened: (leaf) => {
-      if (sleepPlanOf(leaf.id) !== undefined) rereadRunsForMenu()
+      if (sleepPlanOf(leaf.id) !== undefined) rereadRunsForMenu(leaf.id)
     },
     leafNoun,
   }
@@ -4156,7 +4163,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               onSelect={selectTab}
               onIntent={prefetchLeaf}
               onMenuOpen={(leafId) => {
-                if (sleepPlanOf(leafId) !== undefined) rereadRunsForMenu()
+                if (sleepPlanOf(leafId) !== undefined) rereadRunsForMenu(leafId)
               }}
               onClose={closeTab}
               {...(production()

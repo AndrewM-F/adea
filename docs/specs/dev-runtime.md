@@ -5125,8 +5125,9 @@ Core accepts input only through an attached viewer channel. The backend writes
 through the newest attached viewer, or through a silent, drained attach it opens
 for the purpose, so prompt delivery works with no window open. Every write is
 fenced by the terminal's input authority (one writer at a time; a displaced
-writer's later chunks are inert while another owner holds the terminal, and
-re-take it once that owner has let go). `interrupt` presses the program's stop key;
+writer's later chunks are dropped, without ending its stream, while another
+owner holds the terminal, and re-take it once that owner has let go; a closed
+pop-out window's streams end with it). `interrupt` presses the program's stop key;
 `terminate` and `kill` both end the program with Core's escalation. Core has
 no per-signal delivery, so the contract's finer signals map to those two.
 
@@ -8330,8 +8331,9 @@ split is explicit and scoped to the harness kind:
   authority. The host acquires the session's live terminal as the
   `prompt_delivery` input source at the terminal's current generation — the
   TerminalInputAuthority single-writer contract: an equal-generation takeover
-  atomically displaces the current writer (a user's write stream is rejected
-  on its next chunk, before the PTY, while the delivery holds the terminal),
+  atomically displaces the current writer (a user's write stream's chunks are
+  dropped before the PTY, its stream left open, while the delivery holds the
+  terminal),
   every chunk is re-admitted against the fence so a partial prompt cannot cross
   an ownership change, and the fence is released after the submit. A displaced
   write stream whose next chunk finds no owner (the delivery, or a pop-out
@@ -11435,6 +11437,28 @@ explicit spawn timeout for the same reason.
 Post-baseline contract changes are recorded here so issue mirrors and audits
 can distinguish intentional spec evolution from drift:
 
+- **2026-12-18 — A displaced terminal writer keeps its stream; a closed
+  pop-out's streams end; Sleep and the agent's name follow the session; Compare
+  follows its candidates (adea#394, adea#399, adea#402, adea#404).** A write
+  stream whose input another owner holds drops its chunks before the PTY and
+  stays open, instead of being ended: a pane writes on its own while another
+  owns the terminal (a focus report, an answer to a cursor query), and the
+  client takes a `stale_generation` close as final, so after a pop-out window
+  closed the main window's terminal and Chat could not type until a reload.
+  Closing a pop-out window ends the streams its pages attached before its
+  channels are revoked. A session row's or tab's menu reads the session list
+  again while it says nothing was asked in the session, since the host records
+  the first prompt (`hasActivity`) without telling the page. A terminal pane
+  names the host's harness while its shell is still at the prompt the harness
+  was typed at, whatever Core names in front. Compare's dialogs open over a
+  chat that reads its agent's screen, and an open comparison reads its
+  candidates again every 3 s while one is starting, working or waiting for
+  approval. Pinned by `apps/desktop/tests/terminal-channel.test.ts`,
+  `apps/desktop/tests/shell-channel.test.ts`,
+  `packages/dev-view/tests/sidebar-sleep-menu.test.tsx`,
+  `packages/dev-view/tests/terminal-pane-foreground-agent.test.tsx`,
+  `packages/dev-view/tests/chat-agent-actions.test.tsx` and
+  `packages/dev-view/tests/chat-comparison-dialog.test.tsx`.
 - **2026-12-18 — Sleep follows the agent, woken chats keep their history,
   a displaced terminal writer recovers (adea#394, adea#395).** A session row's
   or tab's menu reads the harness runs again when it opens, so Sleep follows the

@@ -1219,6 +1219,87 @@ describe('channel gateway', () => {
     ws.close()
   })
 
+  // Omarchy device re-run (Dec 18): after a pop-out window closed, the main window could not
+  // type into the session until a reload. Closing the window revoked its channels but left the
+  // streams its page had attached running, so its terminal input stream could keep the terminal's
+  // input. The window's streams now end with it, which lets the terminal's input go.
+  test("a closed pop-out window's streams end with it; the main window's stay", async () => {
+    const ended: string[] = []
+    gateway.registerStreamHandler('terminal-bytes-v1', (session) => {
+      session.onClose = () => ended.push(session.grant.resource.id)
+    })
+    const attachStream = async (bootstrapValue: string, terminalId: string) => {
+      const ws = new WebSocket(`ws://${SHELL_HOST}:${server!.port}/__adea/channel`, {
+        headers: { Origin: origin },
+      })
+      const messages: unknown[] = []
+      const waiters: ((data: unknown) => void)[] = []
+      ws.addEventListener('message', (event) => {
+        const waiter = waiters.shift()
+        if (waiter) waiter(event.data)
+        else messages.push(event.data)
+      })
+      const closed = new Promise<number>((resolve) =>
+        ws.addEventListener('close', (event) => resolve(event.code))
+      )
+      await new Promise<void>((resolve, reject) => {
+        ws.addEventListener('open', () => resolve())
+        ws.addEventListener('error', () => reject(new Error('websocket failed')))
+      })
+      // oxlint-disable-next-line require-await
+      const next = async () =>
+        new Promise<unknown>((resolve) => {
+          if (messages.length > 0) resolve(messages.shift())
+          else waiters.push(resolve)
+        })
+      ws.send(
+        JSON.stringify({
+          schemaVersion: 1,
+          method: 'dev.runtime.handshake.v1',
+          requestId: randomUUID(),
+          bootstrap: bootstrapValue,
+          supportedProtocolVersions: ['1'],
+          nonce: Buffer.from(randomUUID()).toString('base64url'),
+          issuedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 30_000).toISOString(),
+        })
+      )
+      const reply = JSON.parse((await next()) as string).reply
+      expect(reply.ok).toBe(true)
+      const identity = { channelId: reply.channelId, clientCredentialId: reply.clientCredentialId }
+      const grant = authority.mintStreamGrant({
+        identity,
+        protocol: 'terminal-bytes-v1',
+        scope: SCOPE,
+        resource: { kind: 'terminal', id: terminalId, generation: 1 },
+        direction: 'write',
+        maxFrameBytes: 256,
+      })
+      const attach = {
+        schemaVersion: 1,
+        grantId: grant.grantId,
+        requestId: randomUUID(),
+        nonce: Buffer.from(randomUUID()).toString('base64url'),
+        fromSequence: '0',
+        proof: '',
+      }
+      attach.proof = createHmac('sha256', Buffer.from(reply.clientSecret, 'base64url'))
+        .update(devStreamAttachProofMessage({ channelId: identity.channelId, attach }))
+        .digest('base64url')
+      ws.send(JSON.stringify({ method: 'dev.runtime.stream.attach.v1', attach }))
+      await next()
+      return { ws, closed }
+    }
+    const main = await attachStream(bootstrap(), 'terminal-main')
+    const popOut = await attachStream(authority.issueWindowBootstrap('pop-1'), 'terminal-pop')
+    expect(gateway.closeWindowStreams('pop-1')).toBe(1)
+    expect(await popOut.closed).toBe(1008)
+    expect(ended).toEqual(['terminal-pop'])
+    expect(gateway.closeWindowStreams('pop-1')).toBe(0)
+    main.ws.close()
+    await main.closed
+  })
+
   const evaluate = (
     EventSourceClass: unknown,
     request: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch> = fetch

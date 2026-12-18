@@ -12,7 +12,7 @@ import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { flush } = await import('solid-js')
+const { createSignal, flush } = await import('solid-js')
 const { DevWorkspaceSidebar } = await import('../src/sidebar/dev-workspace-sidebar')
 
 afterAll(() => GlobalRegistrator.unregister())
@@ -176,6 +176,141 @@ test("a session's menu offers Sleep once its agent waits, though the runs were r
     }
     expect(enabled).toBe(true)
     expect(sleepItem()?.textContent).toContain('Sleep')
+    await closeMenus()
+  } finally {
+    dispose()
+    container.remove()
+    tabsMount.remove()
+  }
+})
+
+const promptedBinding = (hasActivity: boolean) => ({
+  id: PROJECT,
+  name: 'App',
+  repository: 'repo-1',
+  repoIds: ['repo-1'],
+  branch: 'main',
+  source: 'local_repo' as const,
+  version: 1,
+  sessions: [
+    {
+      id: 'ses-1',
+      title: 'Claude Code',
+      worktreeId: 'wt-1',
+      state: 'active',
+      generation: 2,
+      hasActivity,
+      executionMode: 'worktree' as const,
+    },
+  ],
+})
+const idleRunExecute = async (command: DevCommand): Promise<DevReply> => {
+  const base = { schemaVersion: 1 as const, operation: command.operation, requestId: '' }
+  const ok = (value: unknown) => ({ ...base, ok: true, value }) as DevReply
+  if (command.operation === 'dev.harness.runs')
+    return ok({
+      items: [
+        {
+          id: 'run-1',
+          runtimeSessionId: 'ses-1',
+          terminalId: 'term-1',
+          version: 4,
+          startedAt: '2026-12-18T10:00:00.000Z',
+          state: 'awaiting_input',
+          reopensInTerminal: true,
+        },
+      ],
+    })
+  if (command.operation === 'dev.worktree.list')
+    return ok({
+      items: [
+        {
+          id: 'wt-main',
+          projectId: PROJECT,
+          kind: 'primary',
+          repoId: 'repo-1',
+          headRef: 'refs/heads/main',
+          generation: 1,
+          version: 1,
+        },
+        {
+          id: 'wt-1',
+          projectId: PROJECT,
+          kind: 'managed',
+          provenance: 'adea',
+          repoId: 'repo-1',
+          branchRef: 'refs/heads/adea/task-1',
+          generation: 1,
+          version: 1,
+        },
+      ],
+    })
+  return ok({ items: [] })
+}
+
+// Omarchy device re-run (Dec 18, after !1821): Sleep was still missing from the session menus
+// until a reload, while the runtime listed the run as idle and resumable. Re-reading the runs was
+// not enough: whether anything was asked in the session (`hasActivity`) comes with the session
+// list, which the host changes on the first prompt without telling the page, and the sidebar's copy
+// still said nothing was asked. Opening the menu now reads the session list again as well.
+test("a session's menu offers Sleep once it was prompted, though the session list was read before", async () => {
+  localStorage.clear()
+  // Listed before the first prompt; the host has recorded the prompt since.
+  const [bindings, setBindings] = createSignal([promptedBinding(false)])
+  let projectionReads = 0
+  const container = document.createElement('div')
+  const tabsMount = document.createElement('div')
+  document.body.append(container, tabsMount)
+  const dispose = render(
+    () => (
+      <DevWorkspaceSidebar
+        runtime={{ execute: idleRunExecute } as never}
+        scope={SCOPE}
+        bindings={bindings() as never}
+        bindingsLoaded
+        host={{
+          activeWorkspaceId: SCOPE.workspaceId,
+          projects: [{ id: PROJECT, name: 'App', sortOrder: 0 }],
+        }}
+        selectedProjectId={PROJECT}
+        selectedSessionId="ses-1"
+        compactOpen={false}
+        onOpenChange={() => undefined}
+        wideViewportAtLoad
+        sessionTabsMount={tabsMount}
+        onSelectSession={() => undefined}
+        onBindingsChanged={async () => {
+          projectionReads += 1
+          setBindings([promptedBinding(true)])
+        }}
+        onWakeSession={() => undefined}
+        announce={() => undefined}
+      />
+    ),
+    container
+  )
+  try {
+    let tab: HTMLElement | null = null
+    for (let tick = 0; tick < 60; tick += 1) {
+      await wait(5)
+      tab = tabsMount.querySelector<HTMLElement>('[data-dev-session-tab="wt-1"]')
+      if (tab) break
+    }
+    expect(tab).not.toBeNull()
+    await wait(50)
+    await rightClick(tab!)
+    let enabled = false
+    for (let tick = 0; tick < 40 && !enabled; tick += 1) {
+      await wait(5)
+      flush()
+      const item = sleepItem()
+      enabled =
+        item !== null &&
+        !item.hasAttribute('data-disabled') &&
+        item.getAttribute('aria-disabled') !== 'true'
+    }
+    expect(projectionReads).toBeGreaterThan(0)
+    expect(enabled).toBe(true)
     await closeMenus()
   } finally {
     dispose()

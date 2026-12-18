@@ -1207,8 +1207,38 @@ describe('terminal runtime over the m10 gate', () => {
     )
     await Bun.sleep(100)
     expect(readFileSync(harness.log, 'utf8')).toBe('from-b\n')
-    expect(streamA.closes.join(' ')).toContain('stale_generation')
+    // Inert, not ended: A owns the terminal again once B lets go (the test below).
+    expect(streamA.closes).toEqual([])
     expect(streamB.closes).toEqual([])
+  })
+
+  // Omarchy device re-run (Dec 18, after !1821): the main window's terminal still could not type
+  // after a pop-out closed. While the pop-out owned the input, the main window's pane wrote on its
+  // own (a focus report as the pop-out took focus, an answer to the program's cursor query), and
+  // that write ended its stream: the client takes a stale_generation close as final, so nothing
+  // the main window typed afterwards, nor Chat's send, reached the program until a reload.
+  test('a writer that writes while displaced keeps its stream and types again once the owner closes', async () => {
+    const harness = await makeHarness({ shell: RECORD_INPUT })
+    const terminalId = await harness.createTerminal()
+    await until(() => existsSync(harness.log), 'the recording shell')
+    const main = harness.openStream(await writeGrant(harness, terminalId))
+    const popOut = harness.openStream(await writeGrant(harness, terminalId))
+    // The main window's focus-out report while the pop-out owns the input: dropped.
+    main.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('\x1b[O') })
+    popOut.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('popped\n') })
+    await until(
+      () => readFileSync(harness.log, 'utf8').includes('popped') || undefined,
+      'the pop-out write'
+    )
+    expect(main.closes).toEqual([])
+    popOut.end()
+    main.send({ type: 'input', sequence: '4', generation: 1, bytes: encoder.encode('main\n') })
+    await until(
+      () => readFileSync(harness.log, 'utf8').includes('main') || undefined,
+      'the main window write'
+    )
+    expect(readFileSync(harness.log, 'utf8')).toBe('popped\nmain\n')
+    expect(main.closes).toEqual([])
   })
 
   // Omarchy device run (Dec 18): a session popped out and its window closed; the main window's
