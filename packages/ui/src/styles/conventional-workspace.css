@@ -275,8 +275,20 @@
   min-height: 0;
   flex: 0 1 auto;
   flex-direction: column;
+  /* Bleed to the rail's edges so the scrollbar sits flush against the siderail
+     border instead of inset inside the icon column. */
+  margin-inline: calc(var(--spacing) * -2);
+  padding-inline-start: calc(var(--spacing) * 2);
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-gutter: auto;
+  scrollbar-width: thin;
+}
+/* Keep the icon column at the exact same width as Search, App Library, and
+   Plugins so icons never shift horizontally when the scrollbar appears. */
+.global-rail__destinations > [data-slot='side-rail-section'] {
+  width: calc(var(--rail-width) - var(--spacing) * 4);
+  flex-shrink: 0;
 }
 .global-rail__library {
   display: flex;
