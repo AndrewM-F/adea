@@ -37,7 +37,7 @@ const CortanaAddOnCard = lazy(() =>
 /**
  * One launchpad tile (the KiroCrew library pattern): the app's mark, its
  * name, and a status caption, with the sidebar toggle riding the icon's
- * corner (an installed app's Uninstall beside it) and Open as the tile's own
+ * corner (an installed app's Uninstall below it) and Open as the tile's own
  * action. The shared rail order also drives these tiles, so enabled
  * destinations keep the same placement in both views.
  */
