@@ -126,3 +126,34 @@ test('a session status change still reaches its row', () => {
   expect(row(container, 'a')).toBe(a)
   expect(a?.hasAttribute('data-pinned')).toBe(true)
 })
+
+// adea#394 (omarchy, Dec 18): a session row's Sleep depends on what its agent is doing now, which
+// the host reads only now and then. The adapter hears when a row's menu opens, so it can read it
+// again while the menu shows.
+test("opening a row's menu tells the adapter, which may read the menu's facts again", () => {
+  const opened: string[] = []
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  disposers.push(
+    render(
+      () => (
+        <NavLeafTree
+          label="Projects"
+          projects={[project([leaf('a'), leaf('b')])]}
+          adapter={{ ...createViewAdapter(), leafMenuOpened: (opening) => opened.push(opening.id) }}
+          groupBy="project"
+          onSelectLeaf={() => undefined}
+          onLeafMenuAction={() => undefined}
+          onProjectMenuAction={() => undefined}
+        />
+      ),
+      container
+    )
+  )
+  flush()
+  row(container, 'b')!.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 4, clientY: 4 })
+  )
+  flush()
+  expect(opened).toEqual(['b'])
+})

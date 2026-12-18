@@ -56,6 +56,29 @@ const DEFINITE_REFUSALS = new Set([
   'idempotency_conflict',
 ])
 
+/** How long one queue command may take before the send gives up on its answer. */
+export const REVIEW_SEND_TIMEOUT_MS = 15_000
+
+/**
+ * `promise`, or a refusal once `ms` passed without an answer: a host that never answers ended a
+ * Send review with no word at all (omarchy device run, Dec 18). The command may still apply; the
+ * callers below treat a timeout as an unknown outcome, never as a refusal.
+ */
+function bounded<T>(promise: Promise<T>, ms: number | undefined): Promise<T> {
+  if (ms === undefined) return promise
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          Object.assign(new Error('The session did not answer in time.'), { code: 'timeout' })
+        ),
+      ms
+    )
+  })
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
+
 function holds(snapshot: FollowUpQueueSnapshot, messageId: string): boolean {
   return snapshot.items.some((item) => item.id === messageId)
 }
@@ -66,8 +89,16 @@ export async function sendReview(input: {
   text: string
   messageId: string
   idempotencyKey: string
+  /** Bounds each queue command; absent, the port's own bounds hold. */
+  timeoutMs?: number
 }): Promise<ReviewSendOutcome> {
-  const { port, identity, messageId } = input
+  const { identity, messageId } = input
+  const port: FollowUpQueuePort = {
+    ...input.port,
+    read: (who) => bounded(input.port.read(who), input.timeoutMs),
+    enqueue: (who, request) => bounded(input.port.enqueue(who, request), input.timeoutMs),
+    deliver: (who, request) => bounded(input.port.deliver(who, request), input.timeoutMs),
+  }
   let snapshot: FollowUpQueueSnapshot
   try {
     snapshot = await port.read(identity)

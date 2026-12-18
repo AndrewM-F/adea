@@ -317,7 +317,11 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     const menuLabel = () => `${props.adapter.leafNoun(leaf())} options for ${label().text}`
     const menuItems = () => props.adapter.leafMenu(leaf())
     const canArchive = () => menuItems().some((item) => item.id === 'archive' && !item.disabled)
-    const [menuOpen, setMenuOpen] = createSignal(false)
+    const [menuOpen, setMenuOpenSignal] = createSignal(false)
+    const setMenuOpen = (open: boolean) => {
+      setMenuOpenSignal(open)
+      if (open) props.adapter.leafMenuOpened?.(leaf())
+    }
     // The ⋯ menu mounts on first use of the row (see row-actions).
     const actions = createRowActions()
     // TreeRow reads `leading` and `trailing` twice (to test them and to insert
@@ -447,7 +451,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
         data-leaf-kind={leaf().kind}
         data-pinned={leaf().pinned ? '' : undefined}
         title={props.adapter.leafSecondary(leaf())}
-        onContextMenu={(event) =>
+        onContextMenu={(event) => {
+          // A native menu takes the items as they are now; the adapter hears of it all the same.
+          if (!props.portalMount && menuItems().length > 0) props.adapter.leafMenuOpened?.(leaf())
           rowContextMenu(
             event,
             menuItems(),
@@ -457,7 +463,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
               setMenuOpen(true)
             }
           )
-        }
+        }}
         onDblClick={() => {
           // Renamed like a tab: a double-click opens the row's Rename, when it has one.
           if (menuItems().some((item) => item.id === 'rename' && !item.disabled))

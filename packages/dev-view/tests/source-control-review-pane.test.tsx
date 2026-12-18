@@ -204,6 +204,9 @@ async function addNoteOnHunk(container: HTMLElement, text: string) {
 const isDisabled = (element: HTMLButtonElement) =>
   element.disabled || element.getAttribute('aria-disabled') === 'true'
 
+const refusals = () =>
+  toasts.filter((title) => title.startsWith('Review not sent to Fix login')).length
+
 const sendButton = (root: ParentNode) =>
   [...root.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === 'Send')
 
@@ -270,6 +273,28 @@ describe('review notes in the Source Control pane', () => {
     expect(
       Object.keys(localStorage).some((key) => key.startsWith('adea.dev-review-notes.v1:'))
     ).toBe(false)
+  })
+
+  // Omarchy device run (Dec 18): Send review to an idle Pi TUI, then a retry, said nothing at
+  // all. The outcome was a notice signal that only toasted a text that changed, so a send that
+  // ended as the one before it was silent. Each send now says how it ended.
+  test('every send says how it ended, also when it ends as the last one did', async () => {
+    const { runtime } = fakeRuntime({ refuseEnqueue: () => true })
+    const { container } = mount(runtime)
+    await addNoteOnHunk(container, 'Name the magic number')
+    const openSend = () =>
+      [...container.querySelectorAll('button')].find((entry) =>
+        entry.textContent?.includes('Send review')
+      )!
+    const before = refusals()
+    for (const attempt of [1, 2]) {
+      await until(() => !isDisabled(openSend()), 'Send review to be enabled')
+      openSend().click()
+      await until(() => sendButton(document.body) !== undefined, 'the send dialog')
+      sendButton(document.body)!.click()
+      await until(() => refusals() === before + attempt, `refusal ${attempt}`)
+    }
+    expect(container.textContent).toContain('Name the magic number')
   })
 
   test('with two live sessions on the worktree nothing is sent until one is chosen', async () => {

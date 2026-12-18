@@ -1741,7 +1741,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       worktreeRoot: cwd,
     })
     const live = () => input.resolveSession(session.id) ?? session
+    // A resumed conversation's earlier turns, recorded as its history (adea#394): they say nothing
+    // about the run now, so they move no run state and reach no turn hook.
+    let replaying = false
     const moveRun = (to: HarnessRunState) => {
+      if (replaying) return
       const current = runs.get(run.id)
       if (!current || current.state === to || RUN_TERMINAL_STATES.includes(current.state)) return
       if (!canTransitionRun(current.state, to)) return
@@ -1756,6 +1760,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const userKey = run.nativeConversationId ?? format
     const record = (item: NativeTranscriptItem) => {
       recordItem(item)
+      if (replaying) return
       input.onNativeTranscriptItem?.({
         runtimeSessionId: session.id,
         harnessRunId: run.id,
@@ -1878,7 +1883,20 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         tailNativeTranscript({
           locate: nativeTranscriptLocator(format, { cwds, conversationId, env }),
           ...(options.fromEnd
-            ? { fromEnd: true }
+            ? {
+                fromEnd: true,
+                // Woken from sleep, or reopened by a later launch, the session is a new
+                // generation whose chat would start empty: the conversation so far is replayed
+                // into it as its history, so the chat shows what the TUI shows (adea#394).
+                onHistory: (line: string) => {
+                  replaying = true
+                  try {
+                    for (const item of mapper.line(line)) if (item.kind !== 'settings') record(item)
+                  } finally {
+                    replaying = false
+                  }
+                },
+              }
             : {
                 recorded: (line: string) => {
                   const id = nativeTranscriptUserId(format, line)
@@ -1889,6 +1907,13 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           // when the session starts. Recorded as the newest fact, so the composer shows it.
           onSkipped: (line) => mapper.skip(line),
           onStarted: () => {
+            // The history's last turn end, held for the log to go quiet, is history too.
+            replaying = true
+            try {
+              for (const item of mapper.settle()) record(item)
+            } finally {
+              replaying = false
+            }
             for (const item of mapper.settings()) record(item)
           },
           onFound: (file) => {

@@ -602,6 +602,43 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
 // Dec 12: "I restarted Adea and the chat view broke". The host side holds: a run whose terminal
 // outlived the app (Herdr Core keeps it) is reconciled on start and its log followed again, so what
 // the harness says after the restart is recorded. (The chat's own window is the renderer's part.)
+describe('a reopened conversation', () => {
+  // Omarchy device run (Dec 18, adea#394): a woken session's chat showed only the turn after it
+  // woke; the turns before it slept were only in the TUI. Waking reopens the conversation in a new
+  // run and session generation, whose log was read from its end. Its earlier turns are now
+  // recorded as the new generation's history, and they move no run state.
+  test('Pi: a woken session shows the turns from before it slept, then the new one', async () => {
+    const agent = mkdtempSync(join(tmpdir(), 'adea-pi-agent-'))
+    dirs.push(agent)
+    const harness = fixture('pi', { acp: false, env: { PI_CODING_AGENT_DIR: agent } })
+    const first = await harness.launch({ attachTerminal: true })
+    const folder = join(agent, 'sessions', piSessionFolder(harness.dataDir))
+    mkdirSync(folder, { recursive: true })
+    const log = join(folder, `2026-12-10T00-00-00-000Z_${first.nativeConversationId}.jsonl`)
+    writeFileSync(
+      log,
+      line({ type: 'session', id: first.nativeConversationId, cwd: harness.dataDir }) +
+        piTurn(1, 'before sleep')
+    )
+    await until(async () => kinds(await harness.history(), first.id).includes('turn.result'))
+    harness.quit(first)
+    const woken = await harness.launch({ attachTerminal: true, resumeFromHarnessRunId: first.id })
+    expect(harness.session().generation).toBeGreaterThan(first.generation)
+    await until(async () => prompts(await harness.history()).includes('before sleep'))
+    // History alone leaves the reopened agent where it started: its turn is not run again.
+    expect(kinds(await harness.history(), woken.id)).not.toContain('run.ready')
+    appendFileSync(log, piTurn(2, 'after waking'))
+    await until(async () => prompts(await harness.history()).includes('after waking'))
+    expect(prompts(await harness.history())).toEqual(['before sleep', 'after waking'])
+    expect(
+      harness.nativeItems.filter(
+        (event) => event.harnessRunId === woken.id && event.item.kind === 'user'
+      ).length
+    ).toBe(1)
+    harness.quit(woken)
+  })
+})
+
 describe('after an app restart', () => {
   test('Pi: a run whose terminal outlived the app is followed again', async () => {
     const before = mkdtempSync(join(tmpdir(), 'adea-pi-agent-'))

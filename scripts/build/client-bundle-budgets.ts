@@ -802,8 +802,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 3,011,363 gzip / 714 files, then 8,865,275 / 3,012,486 / 714 (+4,005 / +1,123, no new files).
 // Startup and every view stay inside their caps. The total grows by exactly its measured delta,
 // gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 18 2026 11:10Z with `bun apps/desktop/scripts/client.ts` on main dd71651c plus
+// the omarchy re-run fixes (a session menu reads the runs again for Sleep, Send review says how
+// every attempt ended and bounds its queue commands): 8,865,275 raw / 3,012,486 gzip / 714 files,
+// then 8,866,436 / 3,012,932 / 714 (+1,161 / +446, no new files). Startup and every view stay
+// inside their caps. The total grows by exactly its measured delta, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_865_275, gzipBytes: 3_012_608, fileCount: 714 },
+  total: { rawBytes: 8_866_436, gzipBytes: 3_013_120, fileCount: 714 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

@@ -239,6 +239,8 @@ const SessionGroupsSection = lazy(() =>
 )
 /** Why Sleep is shown disabled: the agent is in a turn (adea#394). */
 const SLEEP_BUSY_TOOLTIP = 'Agent is busy'
+/** A menu opened again within this long reuses the run list the last one read. */
+const MENU_RUNS_REREAD_MS = 1_000
 
 /** A host refusal of a sleep that a turn started in between explains: the agent is busy. */
 function sleepRefusedBusy(result: Readonly<{ code?: string; message: string }>): boolean {
@@ -1393,6 +1395,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     await props.onBindingsChanged()
     void refresh()
   }
+  /**
+   * A row's or tab's menu opened: the run list is read again, so its Sleep follows the agent's turn
+   * as it is now. The list is otherwise read only when the session list changes, and a device run
+   * (omarchy, Dec 18) found Sleep missing on every idle Pi row: the list was read while each agent
+   * was still starting, before its conversation could reopen, and never again (adea#394).
+   */
+  let runsRereadAt = Number.NEGATIVE_INFINITY
+  const menuRunsRead = createLatest()
+  const rereadRunsForMenu = () => {
+    const scope = props.scope
+    if (!production() || !scope || !props.onWakeSession) return
+    const now = Date.now()
+    if (now - runsRereadAt < MENU_RUNS_REREAD_MS) return
+    runsRereadAt = now
+    const current = menuRunsRead.begin()
+    void listDevHarnessRuns(props.runtime, scope).then((fresh) => {
+      if (fresh && current()) setRuns(fresh)
+    })
+  }
   const wakeLeaf = (leafId: string) => {
     const session = sleepingSessionOf(leafId)
     if (session) props.onWakeSession?.(session.id)
@@ -1795,6 +1816,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     projectMenu,
     projectRowMenu,
     leafMenu,
+    leafMenuOpened: (leaf) => {
+      if (sleepPlanOf(leaf.id) !== undefined) rereadRunsForMenu()
+    },
     leafNoun,
   }
 
@@ -4131,6 +4155,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               activeId={selectedLeafId() ?? undefined}
               onSelect={selectTab}
               onIntent={prefetchLeaf}
+              onMenuOpen={(leafId) => {
+                if (sleepPlanOf(leafId) !== undefined) rereadRunsForMenu()
+              }}
               onClose={closeTab}
               {...(production()
                 ? { onRename: renameTab, onDeleteWorktree: deleteClosedWorktree }

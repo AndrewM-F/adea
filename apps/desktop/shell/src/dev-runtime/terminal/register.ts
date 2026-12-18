@@ -1484,6 +1484,20 @@ export function registerTerminalRuntime(
         writeSessions.delete(grant.grantId)
         return
       }
+      // A writer whose ownership was taken by one that has since let go (a pop-out window that
+      // closed, a prompt or review note typed into the agent) owns the terminal again: nobody
+      // else holds it. Ending its stream instead left the main window's terminal and Chat unable
+      // to type until a reload (omarchy device run, Dec 18). A writer another live one displaced
+      // stays inert, as before.
+      if (
+        writeSessions.get(grant.grantId) === writeState &&
+        writeState.fence &&
+        !authority.admitChunk(writeState.fence).ok &&
+        authority.snapshot().owner === null
+      ) {
+        const readmitted = authority.admit('terminal_user', grant.resource.generation)
+        if (readmitted.ok) writeState.fence = readmitted.fence
+      }
       if (!writeState.fence || !authority.admitChunk(writeState.fence).ok) {
         session.close('stale_generation', 'input writer no longer owns the terminal')
         writeSessions.delete(grant.grantId)
