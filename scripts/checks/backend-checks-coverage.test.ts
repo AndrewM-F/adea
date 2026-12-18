@@ -48,18 +48,20 @@ test('every workspace manifest is covered exactly once by the backend checks', a
 
   const uncovered = workspaces.filter((dir) => !covered.includes(dir))
   const duplicated = covered.filter((dir, index) => covered.indexOf(dir) !== index)
-  // The host preflight is deliberately a checked tooling target, not a workspace.
-  const host = entries.find((entry) => entry.id === 'sim-host-preflight')
-  expect(host).toMatchObject({
+  // Host tooling targets (the sim-host preflight, the release scripts) are deliberately checked
+  // tooling targets, not workspaces. Each runs on Node under tsconfig.host.json.
+  type HostEntry = Entry & { runtime?: string; tsconfig?: string; effect?: boolean }
+  const hosts = (entries as HostEntry[]).filter((entry) => entry.tsconfig === 'tsconfig.host.json')
+  expect(hosts.find((entry) => entry.id === 'sim-host-preflight')).toMatchObject({
     root: 'scripts/build',
-    runtime: 'node',
-    tsconfig: 'tsconfig.host.json',
-    effect: true,
   })
-  await expect(readFile(join(root, 'tsconfig.host.json'), 'utf8')).resolves.toContain(
-    'scripts/build'
-  )
-  const dangling = covered.filter((dir) => dir !== host!.root && !workspaces.includes(dir))
+  const hostConfig = await readFile(join(root, 'tsconfig.host.json'), 'utf8')
+  for (const host of hosts) {
+    expect(host).toMatchObject({ runtime: 'node', tsconfig: 'tsconfig.host.json', effect: true })
+    expect(hostConfig).toContain(`${host.root}/`)
+  }
+  const hostRoots = hosts.map((entry) => entry.root)
+  const dangling = covered.filter((dir) => !hostRoots.includes(dir) && !workspaces.includes(dir))
   expect({ uncovered, duplicated, dangling }).toEqual({
     uncovered: [],
     duplicated: [],

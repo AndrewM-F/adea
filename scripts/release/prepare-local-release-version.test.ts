@@ -52,11 +52,15 @@ function refs({
 }
 
 describe('prepareLocalReleaseVersion', () => {
-  test('dry run validates exact current main and leaves version files unchanged', () => {
+  test('dry run validates exact current main and leaves version files unchanged', async () => {
     const rootDir = fixture()
     try {
       const before = readFileSync(join(rootDir, 'package.json'), 'utf8')
-      const result = prepareLocalReleaseVersion({ rootDir, version: '0.113.0', runGit: refs() })
+      const result = await prepareLocalReleaseVersion({
+        rootDir,
+        version: '0.113.0',
+        runGit: refs(),
+      })
       expect(result).toMatchObject({
         source: 'abc123',
         previousVersion: '0.112.0',
@@ -68,27 +72,27 @@ describe('prepareLocalReleaseVersion', () => {
     }
   })
 
-  test('rejects a dirty source tree', () => {
+  test('rejects a dirty source tree', async () => {
     const rootDir = fixture()
     try {
-      expect(() =>
+      await expect(
         prepareLocalReleaseVersion({
           rootDir,
           version: '0.113.0',
           runGit: refs({ dirty: ' M package.json' }),
         })
-      ).toThrow('working tree must be clean')
+      ).rejects.toThrow('working tree must be clean')
     } finally {
       rmSync(rootDir, { recursive: true, force: true })
     }
   })
 
-  test('rejects invalid versions before reading git state', () => {
+  test('rejects invalid versions before reading git state', async () => {
     const rootDir = fixture()
     try {
-      expect(() =>
+      await expect(
         prepareLocalReleaseVersion({ rootDir, version: 'v0.113.0', runGit: refs() })
-      ).toThrow('expected a stable x.y.z')
+      ).rejects.toThrow('expected a stable x.y.z')
     } finally {
       rmSync(rootDir, { recursive: true, force: true })
     }
@@ -106,51 +110,51 @@ describe('prepareLocalReleaseVersion', () => {
       )
   })
 
-  test('rejects local and remote tag collisions and stale main', () => {
+  test('rejects local and remote tag collisions and stale main', async () => {
     const rootDir = fixture()
     try {
-      expect(() =>
+      await expect(
         prepareLocalReleaseVersion({
           rootDir,
           version: '0.113.0',
           runGit: refs({ collision: true }),
         })
-      ).toThrow('release tag v0.113.0 already exists')
-      expect(() =>
+      ).rejects.toThrow('release tag v0.113.0 already exists')
+      await expect(
         prepareLocalReleaseVersion({
           rootDir,
           version: '0.113.0',
           runGit: refs({ localTag: true }),
         })
-      ).toThrow('local release tag v0.113.0 already exists')
-      expect(() =>
+      ).rejects.toThrow('local release tag v0.113.0 already exists')
+      await expect(
         prepareLocalReleaseVersion({ rootDir, version: '0.113.0', runGit: refs({ stale: true }) })
-      ).toThrow('exact current origin/main')
+      ).rejects.toThrow('exact current origin/main')
     } finally {
       rmSync(rootDir, { recursive: true, force: true })
     }
   })
 
-  test('fails closed if remote refs cannot be verified or version is not forward', () => {
+  test('fails closed if remote refs cannot be verified or version is not forward', async () => {
     const rootDir = fixture()
     try {
-      expect(() =>
+      await expect(
         prepareLocalReleaseVersion({
           rootDir,
           version: '0.113.0',
           runGit: (_root, args) =>
             args[0] === 'status' ? '' : args[0] === 'rev-parse' ? 'abc123' : '',
         })
-      ).toThrow('could not verify origin/main')
-      expect(() =>
+      ).rejects.toThrow('could not verify origin/main')
+      await expect(
         prepareLocalReleaseVersion({ rootDir, version: '0.112.0', runGit: refs() })
-      ).toThrow('must be greater than current')
+      ).rejects.toThrow('must be greater than current')
     } finally {
       rmSync(rootDir, { recursive: true, force: true })
     }
   })
 
-  test('rejects malformed changelog headings before writing any version files', () => {
+  test('rejects malformed changelog headings before writing any version files', async () => {
     for (const heading of ['# Changelog Archive\n', '# Changelog', '# Changes\n']) {
       for (const apply of [false, true]) {
         const rootDir = fixture()
@@ -164,9 +168,9 @@ describe('prepareLocalReleaseVersion', () => {
             'CHANGELOG.md',
           ]
           const before = paths.map((path) => readFileSync(join(rootDir, path), 'utf8'))
-          expect(() =>
+          await expect(
             prepareLocalReleaseVersion({ rootDir, version: '0.113.0', apply, runGit: refs() })
-          ).toThrow('CHANGELOG.md does not start with the expected heading')
+          ).rejects.toThrow('CHANGELOG.md does not start with the expected heading')
           expect(paths.map((path) => readFileSync(join(rootDir, path), 'utf8'))).toEqual(before)
         } finally {
           rmSync(rootDir, { recursive: true, force: true })
@@ -175,10 +179,10 @@ describe('prepareLocalReleaseVersion', () => {
     }
   })
 
-  test('apply updates manifest, all configured package versions and changelog', () => {
+  test('apply updates manifest, all configured package versions and changelog', async () => {
     const rootDir = fixture()
     try {
-      prepareLocalReleaseVersion({ rootDir, version: '0.113.0', apply: true, runGit: refs() })
+      await prepareLocalReleaseVersion({ rootDir, version: '0.113.0', apply: true, runGit: refs() })
       for (const path of [
         'package.json',
         'packages/types/package.json',
@@ -192,7 +196,7 @@ describe('prepareLocalReleaseVersion', () => {
       const replacementTokens = refs({ subjects: 'feat: literal $& and $1 tokens' })
       const tokenRoot = fixture()
       try {
-        prepareLocalReleaseVersion({
+        await prepareLocalReleaseVersion({
           rootDir: tokenRoot,
           version: '0.113.0',
           apply: true,
@@ -209,13 +213,13 @@ describe('prepareLocalReleaseVersion', () => {
     }
   })
 
-  test('refuses a manifest without a root version and an extra file it cannot rewrite', () => {
+  test('refuses a manifest without a root version and an extra file it cannot rewrite', async () => {
     const rootDir = fixture()
     try {
       writeFileSync(join(rootDir, '.release-please-manifest.json'), '{"packages/x": "1.0.0"}\n')
-      expect(() =>
+      await expect(
         prepareLocalReleaseVersion({ rootDir, version: '0.113.0', runGit: refs() })
-      ).toThrow('Release Please root version is missing from manifest')
+      ).rejects.toThrow('Release Please root version is missing from manifest')
 
       writeFileSync(join(rootDir, '.release-please-manifest.json'), '{".": "0.112.0"}\n')
       writeFileSync(
@@ -224,33 +228,38 @@ describe('prepareLocalReleaseVersion', () => {
           'extra-files': [{ type: 'toml', path: 'Cargo.toml', jsonpath: '$.version' }],
         })
       )
-      expect(() =>
+      await expect(
         prepareLocalReleaseVersion({ rootDir, version: '0.113.0', runGit: refs() })
-      ).toThrow('unsupported Release Please extra-file mapping: Cargo.toml')
+      ).rejects.toThrow('unsupported Release Please extra-file mapping: Cargo.toml')
     } finally {
       rmSync(rootDir, { recursive: true, force: true })
     }
   })
 
-  test('refuses a package whose version has drifted from the manifest, writing nothing', () => {
+  test('refuses a package whose version has drifted from the manifest, writing nothing', async () => {
     const rootDir = fixture()
     try {
       const drifted = join(rootDir, 'apps/desktop/package.json')
       writeFileSync(drifted, `${JSON.stringify({ name: 'desktop', version: '0.111.0' })}\n`)
       const manifest = readFileSync(join(rootDir, '.release-please-manifest.json'), 'utf8')
-      expect(() =>
-        prepareLocalReleaseVersion({ rootDir, version: '0.113.0', apply: true, runGit: refs() })
-      ).toThrow('apps/desktop/package.json version 0.111.0 does not match manifest 0.112.0')
+      await expect(
+        prepareLocalReleaseVersion({
+          rootDir,
+          version: '0.113.0',
+          apply: true,
+          runGit: refs(),
+        })
+      ).rejects.toThrow('apps/desktop/package.json version 0.111.0 does not match manifest 0.112.0')
       expect(readFileSync(join(rootDir, '.release-please-manifest.json'), 'utf8')).toBe(manifest)
     } finally {
       rmSync(rootDir, { recursive: true, force: true })
     }
   })
 
-  test('a release with no commits since the last tag says so in its notes', () => {
+  test('a release with no commits since the last tag says so in its notes', async () => {
     const rootDir = fixture()
     try {
-      const plan = prepareLocalReleaseVersion({
+      const plan = await prepareLocalReleaseVersion({
         rootDir,
         version: '0.112.1',
         apply: true,
@@ -276,11 +285,11 @@ describe('prepareLocalReleaseVersion', () => {
     }
   })
 
-  test('the default git runner reads the real repository and reports its failure', () => {
+  test('the default git runner reads the real repository and reports its failure', async () => {
     const rootDir = fixture()
     try {
       // Not a git repository: the real `git status` fails, and its message is the error.
-      expect(() => prepareLocalReleaseVersion({ rootDir, version: '0.113.0' })).toThrow(
+      await expect(prepareLocalReleaseVersion({ rootDir, version: '0.113.0' })).rejects.toThrow(
         /not a git repository/
       )
     } finally {

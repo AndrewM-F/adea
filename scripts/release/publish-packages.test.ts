@@ -36,9 +36,9 @@ describe('GitLab shared package publishing contract', () => {
       'node scripts/release/publish-build-plan.ts build "$NPM_PUBLICATION_PLAN"'
     )
     expect(job).toContain('bun scripts/release/publish-packages.ts')
-    expect(read('scripts/release/publish-packages.ts')).toContain(
-      'readBuildPlan(repoRoot, process.env.NPM_PUBLICATION_PLAN)'
-    )
+    const script = read('scripts/release/publish-packages.ts')
+    expect(script).toContain('plan: string | undefined = process.env.NPM_PUBLICATION_PLAN')
+    expect(script).toContain('readBuildPlan(repoRoot, plan)')
   })
 
   test('inherits GitLab trusted publishing and main-branch admission without local overrides', () => {
@@ -58,8 +58,8 @@ describe('published package version safety', () => {
     const script = read('scripts/release/publish-packages.ts')
     expect(script).toContain('const spec = version ? `${name}@${version}` : name')
     expect(script).toContain("const field = version ? 'version' : 'dist-tags.latest'")
-    expect(script).toContain('const exactVersion = await registryVersion(name, version)')
-    expect(script).toContain('await registryVersion(name, version)) === version')
+    expect(script).toContain('const exactVersion = yield* registryVersion(name, version)')
+    expect(script).toContain('(yield* registryVersion(name, version)) === version')
   })
 
   test('skips an exact version even when latest has moved on', () => {

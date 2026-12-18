@@ -13,6 +13,9 @@
     "scripts/build/build-windows-electrobun-extractor.ts",
     "scripts/tooling/host-effect.ts",
     "scripts/tooling/host-command.ts",
-    "scripts/tooling/host-http.ts"
+    "scripts/tooling/host-http.ts",
+    "scripts/release/prepare-local-release-version.ts",
+    "scripts/release/publish-packages.ts",
+    "scripts/release/package-channels.ts"
   ]
 }

@@ -24,6 +24,14 @@ import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { lstat, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { Effect } from 'effect'
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+} from '../tooling/host-effect.ts'
 
 export const root = resolve(import.meta.dir, '../..')
 export const rolloutPath = join(root, 'apps/desktop/release-policy/channel-rollout.json')
@@ -152,16 +160,25 @@ export async function rehearse(out?: string, dir = toolsDir): Promise<string[]> 
 
 type State = RolloutChannel['state']
 type PlanRow = { status: string; reason?: string; files?: string[] }
-const json = async <T>(path: string): Promise<T> => JSON.parse(await readFile(path, 'utf8')) as T
-const readPlan = async (dir: string) =>
-  existsSync(join(dir, 'package-channels.json'))
-    ? json<{ channels: Record<string, PlanRow> }>(join(dir, 'package-channels.json'))
-    : undefined
-const sha256File = async (path: string) => {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest('hex')
-}
+const json = <T>(path: string): Effect.Effect<T, HostOperationFailure> =>
+  hostNative(() => readFile(path, 'utf8')).pipe(
+    Effect.flatMap((text) => hostSync(() => JSON.parse(text) as T))
+  )
+const readPlan = (dir: string) =>
+  hostSync(() => existsSync(join(dir, 'package-channels.json'))).pipe(
+    Effect.flatMap((present) =>
+      present
+        ? json<{ channels: Record<string, PlanRow> }>(join(dir, 'package-channels.json'))
+        : Effect.succeed(undefined)
+    )
+  )
+/** The file's stream is destroyed if hashing is interrupted, so no descriptor outlives the plan. */
+const sha256File = (path: string) =>
+  hostNative(async (signal) => {
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(path, { signal })) hash.update(chunk)
+    return hash.digest('hex')
+  })
 
 // Where each channel's files go once it is live, and the credential that publication needs.
 const DESTINATIONS: Record<ChannelId, { publisher: string; credential?: string }> = {
@@ -202,13 +219,16 @@ export type PublishRow = {
   blockedBy: string[]
 }
 
-async function describeFiles(dir: string, names: string[]) {
-  const files: PublishFile[] = []
-  for (const path of names) {
-    const full = join(dir, path)
-    files.push({ path, size: (await lstat(full)).size, sha256: await sha256File(full) })
-  }
-  return files
+function describeFiles(dir: string, names: string[]) {
+  return Effect.gen(function* () {
+    const files: PublishFile[] = []
+    for (const path of names) {
+      const full = join(dir, path)
+      const { size } = yield* hostNative(() => lstat(full))
+      files.push({ path, size, sha256: yield* sha256File(full) })
+    }
+    return files
+  })
 }
 
 /**
@@ -218,66 +238,80 @@ async function describeFiles(dir: string, names: string[]) {
  * writes `<stage-dir>/publish-plan.json`. Files the planner rendered but nothing signed or built yet
  * are listed with source `plan`; only `stage` files can be published.
  */
-export async function publishPlan(
+export function publishPlanEffect(
+  stageDir: string,
+  env: Record<string, string | undefined> = process.env,
+  given?: Rollout
+) {
+  return Effect.gen(function* () {
+    const rollout = given ?? (yield* hostNative(() => loadPolicies())).rollout
+    const summary = yield* json<{ tag: string; phase: string; channels: Outcome[] }>(
+      join(stageDir, 'channels.json')
+    )
+    const plan = yield* readPlan(join(stageDir, 'plan'))
+    const rows: PublishRow[] = []
+    for (const channel of rollout.channels) {
+      const staged = summary.channels.find((row) => row.id === channel.id)
+      const planned = plan?.channels[channel.id]
+      const destination = DESTINATIONS[channel.id]
+      let source: PublishRow['source'] = 'none'
+      let files: PublishFile[] = []
+      if (staged?.status === 'staged' && staged.files?.length) {
+        source = 'stage'
+        files = yield* describeFiles(join(stageDir, channel.id), staged.files)
+      } else if (planned?.status === 'planned' && planned.files?.length) {
+        source = 'plan'
+        files = yield* describeFiles(join(stageDir, 'plan', channel.id), planned.files)
+      }
+      const blockedBy: string[] = []
+      if (channel.state !== 'live')
+        blockedBy.push(`channel is ${channel.state}: ${channel.waitingOn.join('; ')}`)
+      if (source !== 'stage')
+        blockedBy.push(
+          staged?.reason
+            ? `not staged: ${staged.reason}`
+            : `not staged (${staged?.status ?? 'absent'})`
+        )
+      if (channel.id === 'winget')
+        blockedBy.push('published only by a reviewed catalog pull request')
+      if (channel.id === 'pacman' || channel.id === 'aur')
+        blockedBy.push('published by the release lane, not this script')
+      if (env.ADEA_CHANNELS_PUBLISH !== '1') blockedBy.push('ADEA_CHANNELS_PUBLISH is not 1')
+      if (destination.credential && !env[destination.credential])
+        blockedBy.push(`${destination.credential} is not set`)
+      rows.push({
+        id: channel.id,
+        state: channel.state,
+        track: channel.track,
+        repository: channel.repository,
+        publisher: destination.publisher,
+        source,
+        files,
+        action: blockedBy.length ? 'blocked' : 'would-publish',
+        blockedBy,
+      })
+    }
+    const result = {
+      schema: 'adea-channel-publish-plan/v1',
+      tag: summary.tag,
+      phase: summary.phase,
+      dryRun: true,
+      channels: rows,
+    }
+    yield* hostNative(() =>
+      writeFile(join(stageDir, 'publish-plan.json'), `${JSON.stringify(result, null, 2)}\n`)
+    )
+    return result
+  })
+}
+
+/** Promise form of {@link publishPlanEffect}, for callers outside Effect. */
+export function publishPlan(
   stageDir: string,
   env: Record<string, string | undefined> = process.env,
   rollout?: Rollout
 ) {
-  rollout ??= (await loadPolicies()).rollout
-  const summary = await json<{ tag: string; phase: string; channels: Outcome[] }>(
-    join(stageDir, 'channels.json')
-  )
-  const plan = await readPlan(join(stageDir, 'plan'))
-  const rows: PublishRow[] = []
-  for (const channel of rollout.channels) {
-    const staged = summary.channels.find((row) => row.id === channel.id)
-    const planned = plan?.channels[channel.id]
-    const destination = DESTINATIONS[channel.id]
-    let source: PublishRow['source'] = 'none'
-    let files: PublishFile[] = []
-    if (staged?.status === 'staged' && staged.files?.length) {
-      source = 'stage'
-      files = await describeFiles(join(stageDir, channel.id), staged.files)
-    } else if (planned?.status === 'planned' && planned.files?.length) {
-      source = 'plan'
-      files = await describeFiles(join(stageDir, 'plan', channel.id), planned.files)
-    }
-    const blockedBy: string[] = []
-    if (channel.state !== 'live')
-      blockedBy.push(`channel is ${channel.state}: ${channel.waitingOn.join('; ')}`)
-    if (source !== 'stage')
-      blockedBy.push(
-        staged?.reason
-          ? `not staged: ${staged.reason}`
-          : `not staged (${staged?.status ?? 'absent'})`
-      )
-    if (channel.id === 'winget') blockedBy.push('published only by a reviewed catalog pull request')
-    if (channel.id === 'pacman' || channel.id === 'aur')
-      blockedBy.push('published by the release lane, not this script')
-    if (env.ADEA_CHANNELS_PUBLISH !== '1') blockedBy.push('ADEA_CHANNELS_PUBLISH is not 1')
-    if (destination.credential && !env[destination.credential])
-      blockedBy.push(`${destination.credential} is not set`)
-    rows.push({
-      id: channel.id,
-      state: channel.state,
-      track: channel.track,
-      repository: channel.repository,
-      publisher: destination.publisher,
-      source,
-      files,
-      action: blockedBy.length ? 'blocked' : 'would-publish',
-      blockedBy,
-    })
-  }
-  const result = {
-    schema: 'adea-channel-publish-plan/v1',
-    tag: summary.tag,
-    phase: summary.phase,
-    dryRun: true,
-    channels: rows,
-  }
-  await writeFile(join(stageDir, 'publish-plan.json'), `${JSON.stringify(result, null, 2)}\n`)
-  return result
+  return runHostEffect(publishPlanEffect(stageDir, env, rollout))
 }
 
 /** Pushes a staged cask to the Adea tap. Live channel, explicit opt-in and token required. */
@@ -286,46 +320,55 @@ export async function publishTap(stageDir: string, env: Env = process.env, rollo
   return tools().publishTap(rolloutPath, stageDir, env, policies)
 }
 
-/** Runs one command line; returns the process exit code. */
-export async function main(argv: readonly string[]): Promise<number> {
+/** Runs one command line; its value is the process exit code. */
+export function mainEffect(argv: readonly string[]): Effect.Effect<number> {
   const [command, ...args] = argv
   const option = (name: string) => {
     const at = args.indexOf(name)
     return at === -1 ? undefined : args[at + 1]
   }
-  try {
+  return Effect.gen(function* () {
     if (command === 'check') {
-      const problems = await tools().checkRollout(await loadPolicies())
+      const policies = yield* hostNative(() => loadPolicies())
+      const problems = yield* hostNative(() => tools().checkRollout(policies))
       for (const problem of problems) console.error(problem)
       return problems.length ? 1 : 0
     }
     if (command === 'commands') {
-      console.log(JSON.stringify(liveCommands((await loadPolicies()).rollout), null, 2))
+      const { rollout } = yield* hostNative(() => loadPolicies())
+      console.log(JSON.stringify(liveCommands(rollout), null, 2))
       return 0
     }
     if (command === 'stage' && args[0] && args[1]) {
       const receipts = option('--receipts')
       const feed = option('--feed')
-      const summary = await stage({
-        tag: args[0],
-        out: resolve(args[1]),
-        phase: option('--phase') ?? 'preflight',
-        ...(feed ? { feed: feed.startsWith('https://') ? feed : resolve(feed) } : {}),
-        ...(receipts ? { receipts: resolve(receipts) } : {}),
-      })
+      const summary = yield* hostNative((signal) =>
+        stage(
+          {
+            tag: args[0],
+            out: resolve(args[1]),
+            phase: option('--phase') ?? 'preflight',
+            ...(feed ? { feed: feed.startsWith('https://') ? feed : resolve(feed) } : {}),
+            ...(receipts ? { receipts: resolve(receipts) } : {}),
+          },
+          process.env,
+          // The release-tag lookup is cancelled with the command.
+          (url, init) => fetch(url, { ...init, signal: init.signal ?? signal })
+        )
+      )
       for (const row of summary.channels)
         console.log(`${row.id}: ${row.status}${row.reason ? ` (${row.reason})` : ''}`)
       return summary.channels.some((row) => row.status === 'failed') ? 1 : 0
     }
     if (command === 'rehearse') {
-      const problems = await rehearse(args[0] && resolve(args[0]))
+      const problems = yield* hostNative(() => rehearse(args[0] && resolve(args[0])))
       for (const problem of problems) console.error(problem)
       if (!problems.length) console.log('PASS: every package channel plans from Daily and Stable')
       return problems.length ? 1 : 0
     }
     if (command === 'publish' && args[0]) {
       const stageDir = resolve(args[0])
-      const plan = await publishPlan(stageDir)
+      const plan = yield* publishPlanEffect(stageDir)
       for (const row of plan.channels)
         console.log(
           `${row.id}: ${row.action} (${row.source}, ${row.files.length} files)${
@@ -339,21 +382,42 @@ export async function main(argv: readonly string[]): Promise<number> {
       // Homebrew is the one channel this script publishes; the rest stay with their publishers.
       const homebrew = plan.channels.find((row) => row.id === 'homebrew')
       if (homebrew?.action === 'would-publish')
-        console.log(JSON.stringify(await publishTap(stageDir)))
+        console.log(JSON.stringify(yield* hostNative(() => publishTap(stageDir))))
       return 0
     }
     if (command === 'publish-tap' && args[0]) {
-      console.log(JSON.stringify(await publishTap(resolve(args[0]))))
+      console.log(JSON.stringify(yield* hostNative(() => publishTap(resolve(args[0])))))
       return 0
     }
     console.error(
       'Usage: package-channels.ts check | commands | stage <tag> <out> [--phase preflight|published-stable] [--feed <url|dir>] [--receipts <dir>] | publish <stage-dir> [--execute] | publish-tap <stage-dir> | rehearse [<out>]'
     )
     return 2
-  } catch (error) {
-    console.error(String((error as Error).message ?? error))
-    return 1
-  }
+  }).pipe(
+    Effect.catch((failure) =>
+      Effect.sync(() => {
+        const error = failure instanceof HostOperationFailure ? failure.original : failure
+        console.error(String((error as Error).message ?? error))
+        return 1
+      })
+    )
+  )
 }
 
-if (import.meta.main) process.exit(await main(process.argv.slice(2)))
+/** Runs one command line; returns the process exit code. */
+export function main(argv: readonly string[]): Promise<number> {
+  return runHostEffect(mainEffect(argv))
+}
+
+if (import.meta.main) {
+  let code = 1
+  await runHostMain(
+    mainEffect(process.argv.slice(2)).pipe(
+      Effect.map((exit) => {
+        code = exit
+      })
+    )
+  )
+  // Release-tools may leave handles open (keep-alive sockets); the command's code ends the run.
+  process.exit(process.exitCode ?? code)
+}

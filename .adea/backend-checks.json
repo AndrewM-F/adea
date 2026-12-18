@@ -15,6 +15,13 @@
       "runtime": "node",
       "tsconfig": "tsconfig.host.json",
       "effect": true
+    },
+    {
+      "id": "release-host",
+      "root": "scripts/release",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
     }
   ],
   "protected": [
