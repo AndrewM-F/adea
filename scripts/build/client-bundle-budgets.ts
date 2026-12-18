@@ -821,8 +821,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // pane and tab are named for its live run's harness): 8,867,101 raw / 3,013,246 gzip / 714 files,
 // then 8,868,624 / 3,013,764 / 714 (+1,523 / +518, no new files). Startup and every view stay
 // inside their caps. The total grows by exactly its measured delta, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 18 2026 16:10Z with `bun apps/desktop/scripts/client.ts` on main 6975967e with
+// and without the conversation-delete fix (!1830: a delete sent from the undo toast's cleanup goes
+// out on the next microtask): 8,868,624 raw / 3,013,764 gzip / 714 files, then 8,868,646 /
+// 3,013,643 / 714 (+22 / -121, no new files). Startup and every view stay inside their caps. The
+// total raw cap grows by exactly its measured delta; the gzip cap already covers it.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_868_624, gzipBytes: 3_014_400, fileCount: 714 },
+  total: { rawBytes: 8_868_646, gzipBytes: 3_014_400, fileCount: 714 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
