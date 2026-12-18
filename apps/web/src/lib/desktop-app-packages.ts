@@ -261,6 +261,7 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
         on,
         ...(session ? { session } : {}),
       }),
+    setUpWindowsSandbox: () => invoke<AppPackagesState>('app_packages_set_up_windows_sandbox'),
     addLink: (url: string) => invoke<AppPackageLinkResult>('app_packages_add_link', { url }),
     // The desktop's own folder picker; the shell reads the folder, the window only names it.
     async stageFolder() {

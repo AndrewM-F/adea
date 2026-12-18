@@ -678,8 +678,34 @@ export function AppPackagesSection(props: {
       }
     )
 
+  // Windows: downloaded apps' helpers run unsandboxed until the owner sets up the sandbox account.
+  const setUpWindowsSandbox = () =>
+    run(
+      'windows-sandbox',
+      () => props.service.setUpWindowsSandbox!(),
+      async () => {
+        if (state()?.windowsSandbox === 'ready')
+          setNotice("The Windows sandbox is set up. Downloaded apps' helpers now run inside it.")
+        else
+          setFailure("The Windows sandbox isn't set up. Downloaded apps keep running without it.")
+      }
+    )
+
   const linkButton = () => (
     <div class="ms-auto flex items-center gap-2">
+      <Show when={props.service.setUpWindowsSandbox && state()?.windowsSandbox === 'needs-setup'}>
+        <ActionButton
+          variant="outline"
+          size="sm"
+          tooltip="Run downloaded apps' helpers in a locked-down Windows account. Windows asks for admin approval once."
+          disabled={busy() !== undefined}
+          data-app-packages-windows-sandbox="needs-setup"
+          onClick={() => void setUpWindowsSandbox()}
+        >
+          <ShieldCheck aria-hidden="true" />
+          Set up the Windows sandbox
+        </ActionButton>
+      </Show>
       <Show when={props.service.setSafeMode && state()?.safeMode}>
         <ActionButton
           variant="outline"

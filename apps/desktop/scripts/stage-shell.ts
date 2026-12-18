@@ -15,7 +15,7 @@ import {
 
 import { hostedIntelVoiceRoot } from './hosted-intel-voice-root.mjs'
 import { coreTarget, readCorePin, stageHerdrCore } from './herdr-core.ts'
-import { readSandboxToolsPin, stageSandboxTools } from './sandbox-tools.ts'
+import { readSandboxToolsPin, stageSandboxTools, stageSrtWin } from './sandbox-tools.ts'
 import { stageVoicePackageHelper as stageVoicePackage, type VoiceRun } from './voice-package.ts'
 
 const desktopRoot = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -58,6 +58,22 @@ export async function stageShellBuildInputs(
     console.warn(`sandbox tools: not bundled (${(error as Error).message})`)
     rmSync(sandboxTools, { recursive: true, force: true })
     mkdirSync(sandboxTools, { recursive: true })
+  }
+  // Windows: the sandbox runtime's srt-win.exe, which runs those processes as a separate account
+  // once the owner sets it up (App Library). Without it they run unsandboxed, as before.
+  const target = env.ADEA_CORE_TARGET || coreTarget()
+  try {
+    stageSrtWin({
+      target,
+      directory: sandboxTools,
+      runtimeRoot: dirname(
+        createRequire(join(desktopRoot, 'package.json')).resolve(
+          '@anthropic-ai/sandbox-runtime/package.json'
+        )
+      ),
+    })
+  } catch (error) {
+    console.warn(`srt-win: not bundled (${(error as Error).message})`)
   }
   // The framework's post-exit update helper (run by shell/src/bun/index.ts).
   mkdirSync(join(shellRoot, 'build'), { recursive: true })

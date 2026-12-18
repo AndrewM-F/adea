@@ -67,11 +67,13 @@ import {
   watchPersonalApps,
   writePersonalAppsGuide,
 } from './personal-apps'
-import { resolveSandboxTools } from './sandbox-tools'
+import { resolveSandboxTools, resolveSrtWin } from './sandbox-tools'
 import {
   createSidecarSandbox,
+  SidecarSandboxSkipped,
   sidecarRunsUnsandboxed,
   type SidecarSandbox,
+  type WindowsSandboxState,
 } from './sidecar-sandbox'
 import { APP_STORAGE_FILE, createAppStorage } from './storage'
 import {
@@ -158,6 +160,12 @@ export type AppLibraryState = Readonly<{
    * (`--safe-mode`), so the App Library can't turn it off.
    */
   safeMode: Readonly<{ on: boolean; forced: boolean }>
+  /**
+   * Windows: whether downloaded apps' helpers run in the sandbox account (`ready`), or wait for
+   * the one-time setup (`needs-setup`, App Library › Set up the Windows sandbox). Absent elsewhere
+   * and until known.
+   */
+  windowsSandbox?: WindowsSandboxState
   /** Apps a catalog revoked and this machine removed (data kept), with the catalog's reason. */
   revoked: readonly Readonly<{ id: string; reason: string; removedByAdea?: true }>[]
 }>
@@ -473,7 +481,16 @@ export function createAppPackagesHost(
         : createSidecarSandbox({
             appsRoot: options.root,
             findTools: () => resolveSandboxTools({ entryDir: import.meta.dir }),
+            findSrtWin: () => resolveSrtWin({ entryDir: import.meta.dir }),
+            ...(options.execPath ? { execPath: options.execPath } : {}),
           })
+  let windowsSandbox: WindowsSandboxState | undefined
+  void sandbox?.windows
+    ?.status()
+    .then((next) => {
+      windowsSandbox = next
+    })
+    .catch(() => undefined)
   const installer = createAppInstaller({
     root: options.root,
     fetch: options.fetch,
@@ -515,10 +532,13 @@ export function createAppPackagesHost(
     string,
     {
       app: string
+      project?: string
       root?: string
       state: SidecarState
       process?: SidecarProcess
       ready: Promise<SidecarState>
+      /** Windows: runs unsandboxed until the computer's sandbox is set up. */
+      awaitsSandbox?: true
     }
   >()
 
@@ -945,6 +965,7 @@ export function createAppPackagesHost(
         ...(policy.invalid ? { invalid: true as const } : {}),
       },
       safeMode: { on: safeModeOn, forced: options.safeMode === true },
+      ...(windowsSandbox ? { windowsSandbox } : {}),
       revoked: installer.revokedRemovals(),
     }
   }
@@ -1612,12 +1633,16 @@ export function createAppPackagesHost(
     })
     const record: {
       app: string
+      project?: string
       root?: string
       state: SidecarState
       process?: SidecarProcess
       ready: Promise<SidecarState>
+      /** Windows: runs unsandboxed until the computer's sandbox is set up. */
+      awaitsSandbox?: true
     } = {
       app: app.id,
+      ...(project ? { project } : {}),
       ...(root ? { root } : {}),
       state: { status: 'starting' },
       ready: Promise.resolve({ status: 'starting' }),
@@ -1644,10 +1669,15 @@ export function createAppPackagesHost(
             dataDir,
             ...(root ? { projectRoot: root } : {}),
           })
-        } catch {
-          // Missing tools, an unsupported kernel or a refused policy: fail closed.
-          record.state = { status: 'failed', message: 'sandbox_unavailable' }
-          return record.state
+        } catch (error) {
+          // Windows, not set up or a grant the sandbox account can't serve yet: as before.
+          if (error instanceof SidecarSandboxSkipped) {
+            record.awaitsSandbox = error.detail === 'needs-setup' ? true : undefined
+          } else {
+            // Missing tools, an unsupported kernel or a refused policy: fail closed.
+            record.state = { status: 'failed', message: 'sandbox_unavailable' }
+            return record.state
+          }
         }
         if (sidecars.get(key) !== record) {
           launch.release?.()
@@ -1754,6 +1784,20 @@ export function createAppPackagesHost(
     return servers
   }
 
+  /**
+   * Windows: sets up the sandbox account and its firewall filter (one admin prompt), then starts
+   * the helpers that ran unsandboxed while it waited again, inside it.
+   */
+  async function setUpWindowsSandbox(): Promise<AppLibraryState> {
+    if (!sandbox?.windows) throw new Error('windows_sandbox_unsupported')
+    windowsSandbox = await sandbox.windows.setUp()
+    if (windowsSandbox === 'ready') {
+      const waiting = Array.from(sidecars.values()).filter((record) => record.awaitsSandbox)
+      for (const record of waiting) void restartSidecar(record.app, record.project)
+    }
+    return state()
+  }
+
   function stopSidecars(id?: string): void {
     for (const [key, record] of sidecars) {
       if (id !== undefined && !key.startsWith(`${id}\u0000`)) continue
@@ -1785,6 +1829,7 @@ export function createAppPackagesHost(
     setEnabled,
     setFullAccess,
     setSafeMode,
+    setUpWindowsSandbox,
     exportPackage,
     /** Starts installing personal apps as they change (`personalRoot`); returns the stop. */
     watchPersonal,
@@ -1853,6 +1898,7 @@ export function appPackagesCommands(
       if (typeof args?.on !== 'boolean') throw new Error('on_invalid')
       return host.setSafeMode(args.on, args.session === true)
     },
+    app_packages_set_up_windows_sandbox: () => host.setUpWindowsSandbox().catch(refusal),
     app_packages_set_full_access: (args) => {
       if (typeof args?.on !== 'boolean') throw new Error('on_invalid')
       try {

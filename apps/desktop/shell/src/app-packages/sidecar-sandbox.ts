@@ -3,8 +3,15 @@
 // what the user's account can, except secret, credential and socket folders and the rest of
 // Adea's data; it writes only its app's data folder, its own run and cache folders, and the open
 // project when it holds `project-files`; and it reaches the network only through a local proxy
-// that lets through the hosts its grants name. Windows sidecars run as before until the
-// AppContainer helper lands.
+// that lets through the hosts its grants name.
+//
+// Windows (the runtime's srt-win backend, set up once from the App Library with one admin prompt):
+// the sidecar runs as a separate local account that can read none of the owner's files, only
+// Adea's copy of Bun, the installed packages and the sidecar preload, and can write only its own
+// app's data folder (other apps' are denied per sidecar). A firewall filter leaves that account
+// only the proxy. Until the computer is set up, when the account can't start, and for what it can't
+// do yet (a project folder, a `config:` or `socket:` grant, `network:direct`), the sidecar runs as
+// before, unsandboxed.
 //
 // Sidecars serve their view's API on a loopback port. Inside the sandbox that port is out of
 // Adea's reach (Linux gives the sidecar its own network namespace; macOS refuses the bind), so a
@@ -12,9 +19,20 @@
 // instead, and Adea bridges a loopback port of its own to that socket. The preload reports the
 // bridge's port as the server's, so the ready line, and every app, stay as they are.
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import type { AppPermissionGrant } from './manifest'
 
@@ -113,7 +131,7 @@ const CACHE_ENV: Readonly<Record<string, string>> = {
   XDG_CACHE_HOME: 'xdg',
 }
 
-type SidecarSandboxPlatform = 'darwin' | 'linux'
+type SidecarSandboxPlatform = 'darwin' | 'linux' | 'win32'
 
 /** @public The test-suite sandbox tests import this. */
 export type SidecarPolicyInput = Readonly<{
@@ -308,7 +326,11 @@ export function confineReadyInfo(
       : undefined
   const path =
     env && typeof env === 'object' ? (env as Record<string, unknown>)[LAUNCH_SOCKET_ENV] : undefined
-  if (typeof path !== 'string' || !path.startsWith(`${input.runDir}/`) || path.includes('/../'))
+  if (
+    typeof path !== 'string' ||
+    !(path.startsWith(`${input.runDir}/`) || path.startsWith(`${input.runDir}\\`)) ||
+    /[\\/]\.\.([\\/]|$)/.test(path)
+  )
     return rest
   return {
     ...rest,
@@ -376,9 +398,21 @@ type SandboxedSidecar = Readonly<{
   release(): void
 }>
 
+/**
+ * Windows: whether this computer has the sandbox account and firewall filter sidecars run under.
+ * `unavailable`: this build carries no srt-win, or it couldn't answer.
+ */
+export type WindowsSandboxState = 'ready' | 'needs-setup' | 'unavailable'
+
 export type SidecarSandbox = Readonly<{
-  /** Null where sidecars run unsandboxed (Windows until AppContainer lands). */
+  /** Null where sidecars run unsandboxed (other platforms). */
   platform: SidecarSandboxPlatform | null
+  /** Windows only: reads and sets up this computer's sandbox (one admin prompt). */
+  windows?: Readonly<{
+    status(): Promise<WindowsSandboxState>
+    /** Runs the one-time setup; resolves `needs-setup` when the admin prompt was declined. */
+    setUp(): Promise<WindowsSandboxState>
+  }>
   wrap(
     input: Readonly<{
       argv: readonly string[]
@@ -402,6 +436,82 @@ class SidecarSandboxUnavailable extends Error {
   }
 }
 
+/**
+ * Windows: this sidecar runs unsandboxed, as before the sandbox, because the computer isn't set up,
+ * the sandbox account can't start, or it can't do what the grants need yet. The host runs it as is.
+ */
+export class SidecarSandboxSkipped extends Error {
+  constructor(readonly detail: string) {
+    super('sandbox_skipped')
+  }
+}
+
+/**
+ * Windows: why a sidecar can't run as the sandbox account yet, or undefined when it can.
+ * @public The test-suite sandbox tests import this.
+ */
+export function windowsSandboxSkipReason(
+  grants: readonly AppPermissionGrant[],
+  projectRoot?: string
+): string | undefined {
+  // The account writes only roots granted for the whole session, so not a project folder.
+  if (projectRoot && grants.includes('project-files')) return 'project-files'
+  // Raw connections past the proxy: the firewall filter leaves the account nothing but the proxy.
+  if (grants.includes('network:direct')) return 'network:direct'
+  // The owner's own folders and service sockets, which the account can't open.
+  return grants.find((grant) => grant.startsWith('config:') || grant.startsWith('socket:'))
+}
+
+/** Variables the sandbox account keeps its own of: the runtime's proxy settings and its profile. */
+const WINDOWS_RUNTIME_ENV = new Set([
+  'path',
+  'pathext',
+  'http_proxy',
+  'https_proxy',
+  'ftp_proxy',
+  'all_proxy',
+  'no_proxy',
+  'grpc_proxy',
+  'rsync_proxy',
+  'node_use_env_proxy',
+  'node_extra_ca_certs',
+  'ssl_cert_file',
+  'requests_ca_bundle',
+  'curl_ca_bundle',
+  // The account's own profile, not the owner's (which it can't read).
+  'home',
+  'user',
+  'logname',
+  'userprofile',
+  'appdata',
+  'localappdata',
+  'homedrive',
+  'homepath',
+  'username',
+])
+
+/**
+ * srt-win's argv with the sidecar's variables added as `--env` pairs: its command starts with a
+ * fresh environment of the sandbox account's, plus only these.
+ * @public The test-suite sandbox tests import this.
+ */
+export function withWindowsEnv(
+  argv: readonly string[],
+  env: Readonly<Record<string, string>>
+): string[] {
+  const end = argv.indexOf('--')
+  if (end < 0) throw new Error('srt-win argv has no command separator')
+  const pairs = Object.entries(env)
+    .filter(([name]) => !WINDOWS_RUNTIME_ENV.has(name.toLowerCase()))
+    .flatMap(([name, value]) => ['--env', `${name}=${value}`])
+  return [...argv.slice(0, end), ...pairs, ...argv.slice(end)]
+}
+
+type WindowsSandboxApi = Pick<
+  typeof import('@anthropic-ai/sandbox-runtime'),
+  'checkWindowsSandboxStatusAsync' | 'installWindowsSandboxAsync' | 'resolveSrtWin'
+>
+
 type SandboxRuntime = typeof import('@anthropic-ai/sandbox-runtime').SandboxManager
 
 export type SidecarSandboxOptions = Readonly<{
@@ -416,11 +526,31 @@ export type SidecarSandboxOptions = Readonly<{
   /** Linux tools not given in `tools`, looked up once when the sandbox first starts. */
   findTools?: () => Readonly<{ bwrap?: string; socat?: string; rg?: string }>
   runtime?: () => Promise<SandboxRuntime>
+  /** Windows: srt-win.exe (sandbox-tools.ts `resolveSrtWin`), looked up when first needed. */
+  findSrtWin?: () => string | undefined
+  windowsApi?: () => Promise<WindowsSandboxApi>
+  /** The Bun sidecars run on; this process's by default. Windows runs a copy of it. */
+  execPath?: string
 }>
+
+/** Copies `from` to `to` when the copy is missing or older; a copy still running stays. */
+function refreshCopy(from: string, to: string): void {
+  const source = statSync(from)
+  const copy = existsSync(to) ? statSync(to) : undefined
+  if (copy && copy.size === source.size && copy.mtimeMs >= source.mtimeMs) return
+  try {
+    rmSync(to, { force: true })
+    copyFileSync(from, to)
+  } catch (error) {
+    // A sidecar still running the old copy holds it open: keep that one until the next start.
+    if (!existsSync(to)) throw new SidecarSandboxSkipped(`failed: ${(error as Error).message}`)
+  }
+}
 
 export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSandbox {
   const os = options.platform ?? process.platform
-  const platform: SidecarSandboxPlatform | null = os === 'darwin' || os === 'linux' ? os : null
+  const platform: SidecarSandboxPlatform | null =
+    os === 'darwin' || os === 'linux' || os === 'win32' ? os : null
   const home = options.home ?? homedir()
   const sandboxDir = join(options.appsRoot, '.sandbox')
   // The preload sits in a folder of its own that every sidecar may read: Bun reads the folder a
@@ -428,7 +558,60 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
   const runtimeDir = join(sandboxDir, 'runtime')
   const preload = join(runtimeDir, 'sidecar-preload.js')
   const relay = join(sandboxDir, 'launch-relay.js')
+  const dataRoot = join(options.appsRoot, 'data')
+  const packagesRoot = join(options.appsRoot, 'packages')
+  const execPath = options.execPath ?? process.execPath
+  /** Windows: the copy of Bun sidecars run on, in a folder the sandbox account may read. */
+  const windowsBun = join(runtimeDir, 'bun.exe')
+  /** Windows: the copy of srt-win.exe the runtime starts, which it also starts as the account. */
+  const windowsSrtWin = join(runtimeDir, 'srt-win.exe')
   let ready: Promise<SandboxRuntime> | undefined
+
+  let srtWinPath: string | undefined
+  const findSrtWin = () => (srtWinPath ??= options.findSrtWin?.())
+  const windowsApi = () =>
+    options.windowsApi?.() ??
+    (import('@anthropic-ai/sandbox-runtime') as Promise<WindowsSandboxApi>)
+
+  async function windowsStatus(): Promise<WindowsSandboxState> {
+    const path = findSrtWin()
+    if (!path) return 'unavailable'
+    try {
+      const api = await windowsApi()
+      const status = await api.checkWindowsSandboxStatusAsync({
+        srtWin: api.resolveSrtWin({ path }),
+      })
+      // Without elevation the filter list reads as `cannot-read`; only `absent` is known missing.
+      return status.user.provisioned && status.user.credPresent && status.wfp.state !== 'absent'
+        ? 'ready'
+        : 'needs-setup'
+    } catch {
+      return 'unavailable'
+    }
+  }
+
+  async function windowsSetUp(): Promise<WindowsSandboxState> {
+    const path = findSrtWin()
+    if (!path) return 'unavailable'
+    const api = await windowsApi()
+    // The owner's profile stays closed to the account: sidecars get only what Adea grants.
+    const result = await api.installWindowsSandboxAsync({
+      srtWin: api.resolveSrtWin({ path }),
+      skipProfileGrant: true,
+    })
+    if (result.cancelled) return 'needs-setup'
+    await close()
+    const state = await windowsStatus()
+    if (state !== 'ready') return state
+    // An installed account isn't yet a working one: start it now, so a computer that refuses its
+    // sign-in says so here, not with helpers quietly running as before.
+    try {
+      await started()
+      return 'ready'
+    } catch {
+      return 'unavailable'
+    }
+  }
 
   let found: Readonly<{ bwrap?: string; socat?: string; rg?: string }> | undefined
   function tool(name: 'bwrap' | 'socat' | 'rg'): string | undefined {
@@ -450,6 +633,48 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
         .map(([name]) => name)
       if (missing.length > 0) throw new SidecarSandboxUnavailable(`missing ${missing.join(', ')}`)
     }
+    mkdirSync(runtimeDir, { recursive: true })
+    for (const [path, source] of [
+      [preload, SIDECAR_PRELOAD],
+      [relay, SIDECAR_LAUNCH_RELAY],
+    ] as const) {
+      rmSync(path, { force: true })
+      writeFileSync(path, source)
+      chmodSync(path, 0o444)
+    }
+    if (platform === 'win32') {
+      const srtWin = findSrtWin()
+      if (!srtWin) throw new SidecarSandboxSkipped('no srt-win')
+      const state = await windowsStatus()
+      if (state !== 'ready') throw new SidecarSandboxSkipped(state)
+      // The account's grants hold for the session: srt-win takes no per-command allows. It starts
+      // srt-win.exe itself and Bun as the account, which may read neither where they're installed:
+      // under the owner's profile, or hard-linked from a package cache there (a hard link keeps the
+      // profile's permissions). Granting a folder rewrites its permissions, which the owner may not
+      // hold either (a tool manager's, Program Files), so both run as copies in Adea's own folder.
+      mkdirSync(dataRoot, { recursive: true })
+      mkdirSync(packagesRoot, { recursive: true })
+      refreshCopy(execPath, windowsBun)
+      refreshCopy(srtWin, windowsSrtWin)
+      // A set-up account that still can't start (its egress fence fails to verify, Windows refuses
+      // the sign-in) leaves helpers running as they did before the sandbox, as on a machine
+      // without it, rather than stopping every downloaded app.
+      try {
+        await runtime.initialize({
+          network: { allowedDomains: [], deniedDomains: [...ALWAYS_DENIED_HOSTS] },
+          filesystem: {
+            denyRead: [],
+            allowRead: [packagesRoot, runtimeDir],
+            allowWrite: [dataRoot],
+            denyWrite: [],
+          },
+          windows: { srtWin: { path: windowsSrtWin } },
+        } as Parameters<SandboxRuntime['initialize']>[0])
+      } catch (error) {
+        throw new SidecarSandboxSkipped(`failed: ${(error as Error).message}`)
+      }
+      return runtime
+    }
     await runtime.initialize({
       network: {
         allowedDomains: [],
@@ -467,15 +692,6 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
     } as Parameters<SandboxRuntime['initialize']>[0])
     const check = runtime.checkDependencies(linuxTools ? { command: linuxTools.rg! } : undefined)
     if (check.errors.length > 0) throw new SidecarSandboxUnavailable(check.errors.join('; '))
-    mkdirSync(runtimeDir, { recursive: true })
-    for (const [path, source] of [
-      [preload, SIDECAR_PRELOAD],
-      [relay, SIDECAR_LAUNCH_RELAY],
-    ] as const) {
-      rmSync(path, { force: true })
-      writeFileSync(path, source)
-      chmodSync(path, 0o444)
-    }
     return runtime
   }
 
@@ -515,15 +731,24 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
     return turn
   }
 
-  async function wrap(input: Parameters<SidecarSandbox['wrap']>[0]): Promise<SandboxedSidecar> {
-    if (!platform) throw new SidecarSandboxUnavailable('unsupported platform')
+  function started(): Promise<SandboxRuntime> {
     ready ??= start().catch((error: unknown) => {
       ready = undefined
-      throw error instanceof SidecarSandboxUnavailable
+      throw error instanceof SidecarSandboxUnavailable || error instanceof SidecarSandboxSkipped
         ? error
         : new SidecarSandboxUnavailable((error as Error).message)
     })
-    const runtime = await ready
+    return ready
+  }
+
+  async function wrap(input: Parameters<SidecarSandbox['wrap']>[0]): Promise<SandboxedSidecar> {
+    if (!platform) throw new SidecarSandboxUnavailable('unsupported platform')
+    if (platform === 'win32') {
+      const skip = windowsSandboxSkipReason(input.grants, input.projectRoot)
+      if (skip) throw new SidecarSandboxSkipped(skip)
+    }
+    const runtime = await started()
+    if (platform === 'win32') return wrapWindows(runtime, input)
     // The real path: macOS matches sandbox rules on it, and its temporary folder is a symlink.
     const runDir = realpathSync(mkdtempSync(join(options.tmp ?? tmpdir(), 'adea-')))
     const cacheDir = join(sandboxDir, 'cache', input.appId)
@@ -617,12 +842,89 @@ export function createSidecarSandbox(options: SidecarSandboxOptions): SidecarSan
     }
   }
 
+  // Windows: the session grants the account every app's data folder, so each sidecar is denied the
+  // others'. Its run and cache folders sit in its own, short enough for a unix socket path. The
+  // command srt-win runs is Bun with the preload; the sidecar's variables ride as `--env` pairs.
+  async function wrapWindows(
+    runtime: SandboxRuntime,
+    input: Parameters<SidecarSandbox['wrap']>[0]
+  ): Promise<SandboxedSidecar> {
+    mkdirSync(input.dataDir, { recursive: true })
+    const runDir = mkdtempSync(join(input.dataDir, '.run-'))
+    const cacheDir = join(input.dataDir, '.cache')
+    mkdirSync(cacheDir, { recursive: true })
+    const own = basename(input.dataDir)
+    const others = readdirSync(dataRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name !== own)
+      .map((entry) => join(dataRoot, entry.name))
+    const policy = sidecarPolicy({
+      platform: 'win32',
+      home,
+      grants: input.grants,
+      adeaData: dirname(options.appsRoot),
+      packageDir: input.packageDir,
+      dataDir: input.dataDir,
+      cacheDir,
+      runDir,
+      readFiles: [runtimeDir],
+    })
+    const socket = join(runDir, 'api.sock')
+    const bridge = startSocketBridge(socket)
+    const commandId = randomBytes(16).toString('base64url')
+    runtime.registerCommandNetworkLists(commandId, { allowedDomains: [...policy.allowedDomains] })
+    let released = false
+    const release = () => {
+      if (released) return
+      released = true
+      bridge.stop()
+      runtime.unregisterCommandNetworkLists(commandId)
+      rmSync(runDir, { recursive: true, force: true })
+    }
+    try {
+      const [runtimeBin, ...rest] = input.argv
+      const last = rest.pop()
+      if (!runtimeBin || last === undefined) throw new Error('sidecar command is empty')
+      const wrapped = await runtime.wrapWithSandboxArgv(
+        last,
+        { exe: windowsBun, args: ['--preload', preload, ...rest] },
+        {
+          network: { allowedDomains: [], deniedDomains: [...policy.deniedDomains] },
+          filesystem: { denyRead: others, allowWrite: [], denyWrite: others },
+        } as Parameters<SandboxRuntime['wrapWithSandboxArgv']>[2],
+        undefined,
+        input.cwd,
+        { commandId }
+      )
+      const argv = withWindowsEnv(wrapped.argv, {
+        ...input.env,
+        ...policy.env,
+        ADEA_SIDECAR_SOCKET: socket,
+        ADEA_SIDECAR_PORT: String(bridge.port),
+      })
+      const env: Record<string, string> = {}
+      for (const [name, value] of Object.entries(wrapped.env)) {
+        if (typeof value === 'string') env[name] = value
+      }
+      const confine = (info: Readonly<Record<string, unknown>>) =>
+        confineReadyInfo(info, { runDir, execPath: runtimeBin, relay })
+      return { argv, env, confine, release }
+    } catch (error) {
+      release()
+      throw new SidecarSandboxUnavailable((error as Error).message)
+    }
+  }
+
   async function close(): Promise<void> {
-    const started = ready
+    const current = ready
     ready = undefined
-    const runtime = await started?.catch(() => undefined)
+    const runtime = await current?.catch(() => undefined)
     await runtime?.reset()
   }
 
-  return { platform, wrap, close }
+  return {
+    platform,
+    ...(platform === 'win32' ? { windows: { status: windowsStatus, setUp: windowsSetUp } } : {}),
+    wrap,
+    close,
+  }
 }

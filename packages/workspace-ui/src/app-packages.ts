@@ -69,6 +69,11 @@ export type AppPackagesState = Readonly<{
   policy?: Readonly<{ managed: boolean; fullAccess: boolean; invalid?: true }>
   /** Safe mode: every app but ADEA's own is off. `forced` when ADEA started with it. */
   safeMode?: Readonly<{ on: boolean; forced: boolean }>
+  /**
+   * Windows: whether downloaded apps' helpers run in the sandbox (`ready`) or wait for its one-time
+   * setup (`needs-setup`). Absent elsewhere.
+   */
+  windowsSandbox?: 'ready' | 'needs-setup' | 'unavailable'
   /** Apps a catalog revoked and this machine removed (their data kept), with the reason. */
   revoked: readonly Readonly<{ id: string; reason: string; removedByAdea?: true }>[]
 }>
@@ -134,6 +139,11 @@ export type AppPackagesLibraryService = Readonly<{
    * Absent where the shell has no safe mode.
    */
   setSafeMode?(on: boolean, session?: boolean): Promise<AppPackagesState>
+  /**
+   * Windows: sets up the sandbox downloaded apps' helpers run in (one admin prompt). Absent where
+   * the shell has no such setup.
+   */
+  setUpWindowsSandbox?(): Promise<AppPackagesState>
   /** A catalog or package link the owner pasted. */
   addLink(url: string): Promise<AppPackageLinkResult>
   /**

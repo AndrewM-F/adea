@@ -1,11 +1,12 @@
-// Stages the Linux sandbox tools for the shell build: static bwrap, socat and rg, which the OS
+// Stages the sandbox tools for the shell build. Linux: static bwrap, socat and rg, which the OS
 // sandbox around downloaded apps' background processes needs. The Linux release build makes the
 // archive from pinned sources (scripts/release/sandbox-tools/build.sh, run by
 // scripts/release/build-hosted-desktop.sh) and names it in ADEA_SANDBOX_TOOLS_ARCHIVE. It is kept
 // only when it is the version this app pins (shell/src/app-packages/sandbox-tools-pin.json) and
 // every binary matches the archive's own SHA256SUMS, and is unpacked beside a record of each
-// binary's digest. Without an archive, and on other platforms, the directory is left empty: the
-// app then uses the system's tools, or runs those processes not at all when they are missing.
+// binary's digest. Without an archive the app uses the system's tools, or runs those processes not
+// at all when they are missing. Windows: srt-win.exe from the sandbox runtime package
+// (`stageSrtWin`). Other platforms get an empty directory.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -110,4 +111,36 @@ export function readSandboxToolsPin(shellRoot: string): SandboxToolsPin {
   return JSON.parse(
     readFileSync(join(shellRoot, 'src', 'app-packages', 'sandbox-tools-pin.json'), 'utf8')
   ) as SandboxToolsPin
+}
+
+/** srt-win's folder in the sandbox runtime package for a Windows target. */
+const SRT_WIN_ARCH: Readonly<Record<string, string>> = {
+  'windows-x86_64': 'x64',
+  'windows-aarch64': 'arm64',
+}
+
+/**
+ * Windows: copies the sandbox runtime's srt-win.exe (the broker that runs downloaded apps'
+ * background processes as the sandbox account) into `directory`, beside a record of its digest the
+ * app checks before running it. `runtimeRoot` is the installed @anthropic-ai/sandbox-runtime
+ * package. Other targets get nothing; returns the staged path.
+ */
+export function stageSrtWin({
+  target,
+  directory,
+  runtimeRoot,
+}: Readonly<{ target: string; directory: string; runtimeRoot: string }>): string | undefined {
+  const arch = SRT_WIN_ARCH[target]
+  if (!arch) return undefined
+  const source = join(runtimeRoot, 'vendor', 'srt-win', arch, 'srt-win.exe')
+  if (!existsSync(source)) throw new Error(`The sandbox runtime has no srt-win.exe for ${target}`)
+  mkdirSync(directory, { recursive: true })
+  const path = join(directory, 'srt-win.exe')
+  const bytes = readFileSync(source)
+  writeFileSync(path, bytes)
+  writeFileSync(
+    join(directory, 'srt-win.json'),
+    `${JSON.stringify({ target, sha256: digest(bytes) }, null, 2)}\n`
+  )
+  return path
 }
