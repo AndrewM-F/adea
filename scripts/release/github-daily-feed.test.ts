@@ -7,9 +7,12 @@ import {
   publicFeed,
   r2Store,
   releaseDocument,
-} from './github-daily-feed.mjs'
+  type PublicRead,
+  type ReadPublic,
+  type ReleaseStore,
+} from './github-daily-feed.ts'
 
-const sha = (text) => createHash('sha256').update(text).digest('hex')
+const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
 const descriptor = '{"signed":"daily"}'
 const tag = 'v0.160.0'
 const source = 'a'.repeat(40)
@@ -21,8 +24,13 @@ const assets = [
 ]
 const at = '2026-12-15T08:40:00.000Z'
 
-function memoryStore(objects = {}) {
-  const writes = []
+interface MemoryStore extends ReleaseStore {
+  objects: Record<string, string>
+  writes: string[]
+}
+
+function memoryStore(objects: Record<string, string> = {}): MemoryStore {
+  const writes: string[] = []
   return {
     objects,
     writes,
@@ -37,9 +45,9 @@ function memoryStore(objects = {}) {
 }
 
 // A public feed that serves what the store holds, as the site does after deployment.
-function publicFrom(store, { stale = false } = {}) {
-  const reads = []
-  const read = async (path, headers = {}) => {
+function publicFrom(store: MemoryStore, { stale = false } = {}): ReadPublic & { reads: string[] } {
+  const reads: string[] = []
+  const read = async (path: string, headers: Record<string, string> = {}): Promise<PublicRead> => {
     reads.push(path)
     if (path.endsWith('/release.json')) {
       const text = store.objects[path]
@@ -62,7 +70,11 @@ function publicFrom(store, { stale = false } = {}) {
   return read
 }
 
-const run = (store, readPublic, extra = {}) =>
+const run = (
+  store: MemoryStore,
+  readPublic: ReadPublic,
+  extra: Partial<Parameters<typeof advanceGithubDaily>[0]> = {}
+) =>
   advanceGithubDaily({
     app: 'adea',
     tag,
@@ -93,7 +105,7 @@ test('writes release.json and the ledger, verifies them publicly, and moves Dail
   assert.equal(pointer.tag, tag)
   assert.equal(pointer.channel, 'daily')
   assert.deepEqual(
-    pointer.assets.map(({ name }) => name),
+    pointer.assets.map(({ name }: { name: string }) => name),
     assets.map(({ name }) => name).toSorted()
   )
   assert.deepEqual(readPublic.reads, [
@@ -119,7 +131,7 @@ test('keeps the previous pointer when adea.dev does not serve the new assets', a
 
 test('refuses a tampered descriptor and an existing release.json with other assets', async () => {
   const store = memoryStore()
-  const tampered = async (path, headers) =>
+  const tampered: ReadPublic = async (path, headers) =>
     path.endsWith('daily-linux-x64.json')
       ? { status: 200, headers: new Headers(), bytes: new TextEncoder().encode('{"x":1}') }
       : publicFrom(store)(path, headers)
@@ -158,7 +170,7 @@ test('rows and ledger are validated', () => {
     { app: 'adea', tag, sourceSha: source, publishedAt: at }
   )
   assert.deepEqual(
-    JSON.parse(ledger).releases.map(({ tag: listed }) => listed),
+    JSON.parse(ledger ?? 'null').releases.map(({ tag: listed }: { tag: string }) => listed),
     [tag, 'v0.144.1']
   )
   assert.equal(
@@ -173,8 +185,8 @@ test('rows and ledger are validated', () => {
 
 test('the R2 store needs all three protected credentials', () => {
   assert.throws(() => r2Store({}), /Missing protected R2/)
-  const made = []
-  function Client(options) {
+  const made: { bucket?: string; endpoint?: string }[] = []
+  function Client(options: { bucket?: string; endpoint?: string }) {
     made.push(options)
   }
   r2Store(
@@ -190,9 +202,9 @@ test('the R2 store needs all three protected credentials', () => {
 })
 
 test('the public reader asks adea.dev without following redirects', async () => {
-  const seen = []
+  const seen: [string, RequestRedirect | undefined, string | undefined][] = []
   const read = publicFeed(async (url, init) => {
-    seen.push([url, init.redirect, init.headers.range])
+    seen.push([url, init.redirect, (init.headers as Record<string, string>).range])
     return new Response('{}', { status: 200 })
   })
   const { status } = await read('adea/v0.160.0/release.json', { range: 'bytes=0-0' })

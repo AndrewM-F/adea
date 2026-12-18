@@ -10,20 +10,51 @@ export const hostedDesktopPlatforms = Object.freeze([
   'windows-x64',
   'linux-x64',
   'linux-arm64',
-])
+] as const)
 
 export const previewReleasePolicy = 'github-unsigned-preview'
+
+/** A discovery descriptor the release config publishes for one channel and platform. */
+export interface ReleaseDescriptor {
+  channel: string
+  platform: string
+  arch: string
+  allowedPayloads: string[]
+}
+
+/**
+ * The parts of apps/desktop/release-config.json this module reads and rewrites. Every other
+ * field is carried through unchanged.
+ */
+export interface DesktopReleaseConfig {
+  appId?: string
+  dailyReleaseProfile?: string
+  platforms: Record<string, string[]>
+  commandArtifacts: { cli: { appId?: string; platforms: Record<string, string> } }
+  releaseAssets: string[]
+  dailyDiscoveryAssets: string[]
+  stableDiscoveryAssets: string[]
+  descriptors: Record<string, ReleaseDescriptor>
+  releaseWorkflows?: unknown
+  dailyRequiredDownloadAssets?: string[]
+}
+
+/** The admission evidence that authorizes the unsigned GitHub preview route. */
+export interface PreviewAuthorization {
+  releasePolicy?: unknown
+  previewExpiresAt?: unknown
+}
 
 // This proof must already be bound to an exact protected GitLab tag/job/commit by the caller.
 // It is not a workflow input or an environment-variable waiver. It names the unsigned GitHub
 // route and carries no time window: the daily release is authorized by fleet qualification of
 // its exact commit, not by a deadline.
-export function assertPreviewAuthorization(proof) {
+export function assertPreviewAuthorization(proof: PreviewAuthorization | null | undefined): void {
   if (proof?.releasePolicy !== previewReleasePolicy || Object.hasOwn(proof, 'previewExpiresAt'))
     throw new Error('Exact GitHub unsigned preview authorization is absent')
 }
 
-export function githubReleaseConfig(legacy) {
+export function githubReleaseConfig<Config extends DesktopReleaseConfig>(legacy: Config): Config {
   const desktop = 'Adea-{tag}'
   if (
     legacy.appId !== 'dev.adea.desktop' ||
@@ -51,15 +82,16 @@ export function githubReleaseConfig(legacy) {
     hostedDesktopPlatforms.map((platform) => [platform, 'adea-cli-{tag}-' + platform + '.tar.gz'])
   )
   for (const platform of ['macos-x64', 'linux-arm64']) {
-    for (const channel of ['daily', 'stable']) {
+    for (const channel of ['daily', 'stable'] as const) {
       const [os, arch] = platform === 'macos-x64' ? ['darwin', 'x64'] : ['linux', 'arm64']
-      for (const [prefix, allowedPayloads] of [
+      const payloads: [string, string[]][] = [
         ['', [config.platforms[platform][1]]],
         ['cli-', [config.commandArtifacts.cli.platforms[platform]]],
-      ]) {
+      ]
+      for (const [prefix, allowedPayloads] of payloads) {
         const name = prefix + channel + '-' + platform + '.json'
         config.releaseAssets.push(name)
-        config[channel + 'DiscoveryAssets'].push(name)
+        config[`${channel}DiscoveryAssets`].push(name)
         config.descriptors[name] = { channel, platform: os, arch, allowedPayloads }
       }
     }
@@ -69,7 +101,10 @@ export function githubReleaseConfig(legacy) {
 
 // Electrobun produces an intermediate Setup ZIP. This shape is used ONLY for staging and
 // read-only inspection, never for final GitHub asset selection or Stable promotion.
-export function githubPreviewStageConfig(legacy, proof) {
+export function githubPreviewStageConfig<Config extends DesktopReleaseConfig>(
+  legacy: Config,
+  proof: PreviewAuthorization | null | undefined
+): Config {
   assertPreviewAuthorization(proof)
   const config = githubReleaseConfig(legacy)
   config.dailyReleaseProfile = 'desktop-v1'
@@ -80,8 +115,8 @@ export function githubPreviewStageConfig(legacy, proof) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 2) throw new Error('Usage: bun scripts/github-release-config.mjs')
-  const legacy = JSON.parse(
+  if (process.argv.length !== 2) throw new Error('Usage: bun scripts/github-release-config.ts')
+  const legacy: DesktopReleaseConfig = JSON.parse(
     await readFile(new URL('../release-config.json', import.meta.url), 'utf8')
   )
   console.log(JSON.stringify(githubReleaseConfig(legacy), null, 2))

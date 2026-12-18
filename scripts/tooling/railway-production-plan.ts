@@ -2,7 +2,7 @@
 //
 // The plan answers one question: what is the production target right now, and
 // is that answer good enough to act on? It answers it from two sources - the
-// repository's own declaration in .railway/production-source.cjs and a live read
+// repository's own declaration in .railway/production-source.ts and a live read
 // of the deployment - and it refuses rather than guess.
 //
 // Nothing in this module runs a Railway command. The live read is injected by
@@ -36,7 +36,7 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import type { ProductionSourceDeclaration } from '../../.railway/production-source.cjs'
+import type { ProductionSourceDeclaration } from '../../.railway/production-source.ts'
 
 /** The live reads the plan makes, and the shape each one reads. */
 export type LiveReadKind = 'status' | 'deployments'
@@ -110,7 +110,7 @@ export interface ProductionPlan {
 }
 
 /** The declaration this repository ships, relative to the repository root. */
-const PRODUCTION_SOURCE_PATH = '.railway/production-source.cjs'
+const PRODUCTION_SOURCE_PATH = '.railway/production-source.ts'
 
 /** The fixed codes a refusal carries. */
 export const REFUSAL_CODES = Object.freeze({

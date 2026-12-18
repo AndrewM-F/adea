@@ -6,13 +6,15 @@ import { resolve } from 'node:path'
 import {
   assertPreviewAuthorization,
   githubReleaseConfig,
-} from '../../apps/desktop/scripts/github-release-config.mjs'
+  type DesktopReleaseConfig,
+  type PreviewAuthorization,
+} from '../../apps/desktop/scripts/github-release-config.ts'
 
 import {
   assertReviewedIntelCapsuleVerifier,
   hostedIntelVoiceRoot,
   intelVoicePins,
-} from '../../apps/desktop/scripts/hosted-intel-voice-root.mjs'
+} from '../../apps/desktop/scripts/hosted-intel-voice-root.ts'
 
 const targets = new Map([
   ['linux-x64', 'linux/x64'],
@@ -22,8 +24,89 @@ const targets = new Map([
   ['windows-x64', 'win32/x64'],
 ])
 
-function requireCondition(value, message) {
+function requireCondition(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message)
+}
+
+/** The release a GitHub dispatch names: its tag, source commit and GitLab pipeline. */
+export interface DispatchIdentity {
+  tag: string
+  sourceSha: string
+  gitlabPipelineId: string
+}
+
+/** How a GitLab read is made; `fetch` in production, a fake in the tests. */
+export type GitlabRequest = (
+  url: string,
+  init: { redirect: 'error'; signal: AbortSignal }
+) => Promise<Response>
+
+/** How the retry backoff waits. */
+export type Wait = (ms: number) => Promise<void>
+
+/** The admission receipt the GitLab release admission job publishes. */
+export interface AdmissionReceipt extends PreviewAuthorization {
+  schema?: string
+  app?: string
+  sourceSha?: string
+  tag?: string
+  projectId?: number
+  pipelineId?: number
+  jobId?: number
+  qualification?: string
+  qualificationPipelineId?: number
+  artifactRecipient: string
+}
+
+interface GitlabTag {
+  name?: string
+  protected?: boolean
+  commit?: { id?: string }
+}
+
+interface GitlabPipeline {
+  id?: number
+  project_id?: number
+  ref?: string
+  sha?: string
+}
+
+interface GitlabJob {
+  id: number
+  name?: string
+  status?: string
+  allow_failure?: boolean
+  pipeline?: { id?: number }
+  commit?: { id?: string }
+  artifacts?: { file_type?: string }[]
+}
+
+/** The pins of one Voice helper archive for one platform. */
+export type VoicePin = {
+  file: string
+  sha256: string
+  codeSha256: string
+  executableSha256?: string
+  bytes?: number
+}
+
+/** apps/desktop/voice-helpers.lock.json: pins by helper, then by platform. */
+export interface VoiceLock {
+  helpers: Record<string, Record<string, VoicePin>>
+}
+
+/** The parts of a release config the hosted release plan checks. */
+export interface ReleasePlanConfig {
+  dailyReleaseProfile?: string
+  platforms?: Record<string, string[]>
+  commandArtifacts?: { cli?: { platforms?: Record<string, string> } }
+}
+
+/** One sealed release artifact. */
+export interface SealedAsset {
+  name: string
+  size: number
+  sha256: string
 }
 
 // Hosted runners have had a GitLab API read stall until the client gave up, after a long
@@ -32,11 +115,16 @@ function requireCondition(value, message) {
 // final, and the last failure names the request it was for.
 const GITLAB_READ_TIMEOUT_MS = 30_000
 const GITLAB_READ_BACKOFF_MS = [2_000, 5_000, 15_000, 30_000]
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+const sleep: Wait = (ms) => new Promise((done) => setTimeout(done, ms))
 
-export async function readGitlab(url, refusal, request = fetch, wait = sleep) {
+export async function readGitlab(
+  url: string,
+  refusal: string,
+  request: GitlabRequest = fetch,
+  wait: Wait = sleep
+): Promise<string> {
   for (let attempt = 1; ; attempt++) {
-    let reason
+    let reason: string
     try {
       const response = await request(url, {
         redirect: 'error',
@@ -47,8 +135,9 @@ export async function readGitlab(url, refusal, request = fetch, wait = sleep) {
       reason = 'answered HTTP ' + response.status
       await response.body?.cancel().catch(() => {})
     } catch (error) {
-      if (!(error instanceof TypeError) && error?.name !== 'TimeoutError') throw error
-      reason = error.name === 'TimeoutError' ? 'timed out' : 'connection failed'
+      const name = (error as { name?: unknown } | null | undefined)?.name
+      if (!(error instanceof TypeError) && name !== 'TimeoutError') throw error
+      reason = name === 'TimeoutError' ? 'timed out' : 'connection failed'
     }
     if (attempt > GITLAB_READ_BACKOFF_MS.length)
       throw new Error(`${refusal}: GitLab ${reason} after ${attempt} attempts (${url})`)
@@ -56,13 +145,15 @@ export async function readGitlab(url, refusal, request = fetch, wait = sleep) {
   }
 }
 
-export function readDispatch(env) {
-  const { RELEASE_TAG: tag, SOURCE_SHA: sourceSha, GITLAB_PIPELINE_ID: gitlabPipelineId } = env
+export function readDispatch(env: NodeJS.ProcessEnv): DispatchIdentity {
+  const tag = env.RELEASE_TAG ?? ''
+  const sourceSha = env.SOURCE_SHA ?? ''
+  const gitlabPipelineId = env.GITLAB_PIPELINE_ID ?? ''
   requireCondition(
-    /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(tag ?? '') &&
+    /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(tag) &&
       tag.length <= 50 &&
-      /^[0-9a-f]{40}$/.test(sourceSha ?? '') &&
-      /^[1-9]\d{0,19}$/.test(gitlabPipelineId ?? ''),
+      /^[0-9a-f]{40}$/.test(sourceSha) &&
+      /^[1-9]\d{0,19}$/.test(gitlabPipelineId),
     'Invalid release dispatch identity'
   )
   requireCondition(
@@ -75,9 +166,13 @@ export function readDispatch(env) {
   return { tag, sourceSha, gitlabPipelineId }
 }
 
-export async function verifyGitlabTag(identity, request = fetch, wait = sleep) {
+export async function verifyGitlabTag(
+  identity: DispatchIdentity,
+  request: GitlabRequest = fetch,
+  wait: Wait = sleep
+): Promise<void> {
   const url = 'https://gitlab.com/api/v4/projects/88672280/repository/tags/' + identity.tag
-  const tag = JSON.parse(
+  const tag: GitlabTag = JSON.parse(
     await readGitlab(url, 'Cannot verify the GitLab release ref', request, wait)
   )
   requireCondition(
@@ -86,13 +181,17 @@ export async function verifyGitlabTag(identity, request = fetch, wait = sleep) {
   )
 }
 
-export async function verifyGitlabAdmission(identity, request = fetch, wait = sleep) {
+export async function verifyGitlabAdmission(
+  identity: DispatchIdentity,
+  request: GitlabRequest = fetch,
+  wait: Wait = sleep
+): Promise<AdmissionReceipt> {
   const base = 'https://gitlab.com/api/v4/projects/88672280/pipelines/' + identity.gitlabPipelineId
-  const get = async (suffix) =>
+  const get = async (suffix: string): Promise<unknown> =>
     JSON.parse(
       await readGitlab(base + suffix, 'Cannot verify the GitLab admission pipeline', request, wait)
     )
-  const pipeline = await get('')
+  const pipeline = (await get('')) as GitlabPipeline
   requireCondition(
     String(pipeline.id) === identity.gitlabPipelineId &&
       pipeline.project_id === 88672280 &&
@@ -100,7 +199,7 @@ export async function verifyGitlabAdmission(identity, request = fetch, wait = sl
       pipeline.sha === identity.sourceSha,
     'GitLab pipeline is not the admitted tag/source'
   )
-  const jobs = await get('/jobs?per_page=100')
+  const jobs = (await get('/jobs?per_page=100')) as GitlabJob[]
   requireCondition(Array.isArray(jobs) && jobs.length < 100, 'Unbounded GitLab release job listing')
   const matches = jobs.filter(({ name }) => name === 'desktop-github-release-admission')
   const job = matches[0]
@@ -123,7 +222,7 @@ export async function verifyGitlabAdmission(identity, request = fetch, wait = sl
     wait
   )
   requireCondition(body.length <= 16_384, 'Oversized GitLab admission receipt')
-  const receipt = JSON.parse(body)
+  const receipt: AdmissionReceipt = JSON.parse(body)
   requireCondition(
     receipt.schema === 'adea/hosted-desktop-admission/v1' &&
       receipt.app === 'adea' &&
@@ -134,7 +233,7 @@ export async function verifyGitlabAdmission(identity, request = fetch, wait = sl
       receipt.jobId === job.id &&
       receipt.qualification === 'passed' &&
       Number.isSafeInteger(receipt.qualificationPipelineId) &&
-      receipt.qualificationPipelineId > 0 &&
+      (receipt.qualificationPipelineId ?? 0) > 0 &&
       typeof receipt.artifactRecipient === 'string' &&
       /^age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1952}$/.test(receipt.artifactRecipient),
     'GitLab admission receipt did not bind this exact source and encryption recipient'
@@ -143,8 +242,8 @@ export async function verifyGitlabAdmission(identity, request = fetch, wait = sl
   return receipt
 }
 
-export function expectedAssets(tag, platform) {
-  requireCondition(targets.has(platform), 'Unknown platform')
+export function expectedAssets(tag: string, platform: string | undefined): string[] {
+  if (platform === undefined || !targets.has(platform)) throw new Error('Unknown platform')
   const stem = 'Adea-' + tag + '-' + platform
   const app = platform.startsWith('macos-')
     ? [stem + '.dmg', stem + '.app.tar.zst']
@@ -154,7 +253,12 @@ export function expectedAssets(tag, platform) {
   return [...app, 'adea-cli-' + tag + '-' + platform + '.tar.gz'].toSorted()
 }
 
-export function assertReleasePlan(config, voice, version, tag) {
+export function assertReleasePlan(
+  config: ReleasePlanConfig,
+  voice: VoiceLock,
+  version: string,
+  tag: string
+): void {
   requireCondition(version === tag.slice(1), 'Release tag and desktop manifest version differ')
   const absent = [...targets.keys()].filter(
     (p) => !Array.isArray(config.platforms?.[p]) || !config.commandArtifacts?.cli?.platforms?.[p]
@@ -166,16 +270,19 @@ export function assertReleasePlan(config, voice, version, tag) {
   requireCondition(
     config.dailyReleaseProfile === 'desktop-v2' &&
       [...targets.keys()].every((platform) => {
-        const [installer, archive] = config.platforms[platform]
+        // The absence check above has already refused a platform without both lists.
+        const assets = config.platforms?.[platform] ?? []
+        const cli = config.commandArtifacts?.cli?.platforms?.[platform] ?? ''
+        const [installer, archive] = assets
         const expected = expectedAssets('{tag}', platform)
         return (
-          config.platforms[platform].length === 2 &&
+          assets.length === 2 &&
           expected.includes(archive) &&
           archive.endsWith('.tar.zst') &&
           expected.includes(installer) &&
           !installer.endsWith('-Setup.zip') &&
-          expected.includes(config.commandArtifacts.cli.platforms[platform]) &&
-          config.commandArtifacts.cli.platforms[platform].startsWith('adea-cli-')
+          expected.includes(cli) &&
+          cli.startsWith('adea-cli-')
         )
       }),
     'Full-platform Daily download policy is missing'
@@ -194,11 +301,15 @@ export function assertReleasePlan(config, voice, version, tag) {
   }
 }
 
-export async function seal(directory, env, host = process) {
+export async function seal(
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  host: { platform: string; arch: string } = process
+): Promise<void> {
   const identity = readDispatch(env)
   const platform = env.DESKTOP_PLATFORM
   requireCondition(
-    targets.get(platform) === host.platform + '/' + host.arch,
+    targets.get(platform ?? '') === host.platform + '/' + host.arch,
     'Build must run natively on its declared platform'
   )
   requireCondition(
@@ -209,7 +320,7 @@ export async function seal(directory, env, host = process) {
   const names = expectedAssets(identity.tag, platform)
   const found = (await readdir(directory)).toSorted()
   requireCondition(found.join('\n') === names.join('\n'), 'Incomplete or unexpected artifact set')
-  const assets = []
+  const assets: SealedAsset[] = []
   for (const name of names) {
     const path = resolve(directory, name)
     const stat = await lstat(path)
@@ -251,11 +362,11 @@ export async function seal(directory, env, host = process) {
   })
 }
 
-async function readDesktopManifest(name) {
+async function readDesktopManifest(name: string): Promise<unknown> {
   return JSON.parse(await readFile('apps/desktop/' + name, 'utf8'))
 }
 
-async function main(args, env) {
+async function main(args: readonly string[], env: NodeJS.ProcessEnv): Promise<void> {
   const identity = readDispatch(env)
   const local = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' })
   requireCondition(
@@ -264,20 +375,22 @@ async function main(args, env) {
   )
   if (args[0] === 'seal' && args.length === 2) return seal(args[1], env)
   requireCondition(args[0] === 'preflight' && args.length === 1, 'Expected preflight or seal')
-  const [config, voice, manifest] = await Promise.all([
+  const [config, voice, manifest] = (await Promise.all([
     readDesktopManifest('release-config.json'),
     readDesktopManifest('voice-helpers.lock.json'),
     readDesktopManifest('package.json'),
-  ])
+  ])) as [DesktopReleaseConfig, VoiceLock, { version: string }]
   assertReviewedIntelCapsuleVerifier()
   for (const [helper, expected] of Object.entries(intelVoicePins))
     voice.helpers[helper]['macos-x64'] = expected
   if (env.DESKTOP_PLATFORM === 'macos-x64') {
     const intelRoot = hostedIntelVoiceRoot(env)
     requireCondition(intelRoot, 'Missing exact verified Intel Voice capsule')
-    const lock = JSON.parse(await readFile(resolve(intelRoot, 'voice-helpers.lock.json'), 'utf8'))
+    const lock: VoiceLock = JSON.parse(
+      await readFile(resolve(intelRoot, 'voice-helpers.lock.json'), 'utf8')
+    )
     for (const [helper, expected] of Object.entries(intelVoicePins)) {
-      const actual = lock.helpers?.[helper]?.['macos-x64']
+      const actual: Record<string, unknown> | undefined = lock.helpers?.[helper]?.['macos-x64']
       requireCondition(
         actual && Object.entries(expected).every(([name, value]) => actual[name] === value),
         'Intel Voice capsule does not match approved executable and archive pins'

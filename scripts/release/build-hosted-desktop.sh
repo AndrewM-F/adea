@@ -14,7 +14,7 @@ for name in DESKTOP_UPDATE_SIGNING_KEY_B64 MACOS_SIGNING_P12_B64 ADEA_GITHUB_REL
   [ -z "${!name:-}" ] || { echo "Forbidden credential in build environment: $name" >&2; exit 1; }
 done
 
-bun scripts/release/hosted-desktop-evidence.mjs preflight
+bun scripts/release/hosted-desktop-evidence.ts preflight
 output="$root/desktop-hosted-output"
 [ ! -e "$output" ] || { echo 'Output must be new' >&2; exit 1; }
 if [[ "$DESKTOP_PLATFORM" == windows-x64 ]]; then
@@ -75,4 +75,4 @@ case "$DESKTOP_PLATFORM" in
 esac
 cd "$root"
 printf '%s\n' 'Hosted desktop: seal verified output'
-bun scripts/release/hosted-desktop-evidence.mjs seal "$output"
+bun scripts/release/hosted-desktop-evidence.ts seal "$output"

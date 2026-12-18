@@ -18,30 +18,95 @@ const TAG = /^v(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})$/
 const SHA = /^[0-9a-f]{40}$/
 const DIGEST = /^[0-9a-f]{64}$/
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$/
-const APPS = { adea: 'Adea', cortana: 'Cortana' }
-const require = (test, message) => {
+const APPS = { adea: 'Adea', cortana: 'Cortana' } as const
+type App = keyof typeof APPS
+
+/** A release asset as the caller lists it, before it is checked. */
+export interface AssetInput {
+  name?: string
+  size?: number
+  sha256?: string
+}
+
+/** One checked row of release.json. */
+export interface AssetRow {
+  name: string
+  size: number
+  sha256: string
+}
+
+/** One row of the release ledger. */
+export interface LedgerRow {
+  tag?: string
+  kind?: string
+  version?: string
+  sourceSha?: string
+  publishedAt?: string
+}
+
+/** The metadata store for the release bucket. */
+export interface ReleaseStore {
+  read(key: string): Promise<string | null>
+  write(key: string, text: string): Promise<void>
+}
+
+/** One anonymous read of the public feed. */
+export interface PublicRead {
+  status: number
+  headers: Headers
+  bytes: Uint8Array
+}
+
+export type ReadPublic = (path: string, headers?: Record<string, string>) => Promise<PublicRead>
+
+/** The S3 client constructor this script needs: Bun's, or a test double. */
+export type S3ClientConstructor = new (options: {
+  accessKeyId?: string
+  secretAccessKey?: string
+  endpoint: string
+  bucket: string
+  region: string
+}) => {
+  file(key: string): { exists(): Promise<boolean>; text(): Promise<string> }
+  write(key: string, text: string, options: { type: string }): Promise<unknown>
+}
+
+function require(test: unknown, message: string): asserts test {
   if (!test) throw new Error(message)
 }
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
-const version = (tag) => TAG.exec(tag)?.slice(1).map(Number) ?? null
-const newer = (a, b) => {
-  const [x, y] = [version(a), version(b)]
+const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
+const version = (tag: string): number[] | null => TAG.exec(tag)?.slice(1).map(Number) ?? null
+// Only called with tags that already matched TAG.
+const newer = (a: string, b: string): number => {
+  const [x, y] = [version(a) ?? [], version(b) ?? []]
   return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
 }
 
 /** The release.json bytes for a published tag: rows sorted by name, one per asset. */
-export function releaseDocument({ tag, publishedAt, assets }) {
+export function releaseDocument({
+  tag,
+  publishedAt,
+  assets,
+}: {
+  tag?: string
+  publishedAt?: string
+  assets?: readonly AssetInput[]
+}): string {
   require(TAG.test(tag ?? ''), 'Invalid release tag')
   require(Number.isFinite(Date.parse(publishedAt ?? '')), 'Invalid publication time')
   require(Array.isArray(assets) && assets.length > 0, 'A release needs assets')
   const rows = assets
     .map(({ name, size, sha256: digest }) => ({ name, size, sha256: digest }))
-    .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    // Rows without a name sort as the JavaScript comparison leaves them; the check below refuses them.
+    .toSorted((a, b) => {
+      const [x, y] = [a.name as string, b.name as string]
+      return x < y ? -1 : x > y ? 1 : 0
+    })
   for (const [index, row] of rows.entries()) {
     require(NAME.test(row.name ?? '') &&
       row.name !== 'release.json' &&
       Number.isSafeInteger(row.size) &&
-      row.size > 0 &&
+      (row.size ?? 0) > 0 &&
       DIGEST.test(row.sha256 ?? ''), `Invalid release asset row ${row.name}`)
     require(index === 0 || rows[index - 1].name !== row.name, `Duplicate release asset ${row.name}`)
   }
@@ -49,32 +114,45 @@ export function releaseDocument({ tag, publishedAt, assets }) {
 }
 
 /** The ledger with this release added once, newest first. */
-export function ledgerDocument(current, { app, tag, sourceSha, publishedAt }) {
-  const ledger = current === null ? { schema: 1, app, releases: [] } : JSON.parse(current)
+export function ledgerDocument(
+  current: string | null,
+  {
+    app,
+    tag,
+    sourceSha,
+    publishedAt,
+  }: { app: string; tag: string; sourceSha: string; publishedAt?: string }
+): string | null {
+  const ledger: { schema?: unknown; app?: unknown; releases?: unknown } | null =
+    current === null ? { schema: 1, app, releases: [] } : JSON.parse(current)
   require(ledger?.schema === 1 &&
     ledger.app === app &&
     Array.isArray(ledger.releases), 'The release ledger has an unexpected shape')
-  const listed = ledger.releases.filter((row) => row?.tag === tag)
+  const known = ledger.releases as (LedgerRow | null)[]
+  const listed = known.filter((row) => row?.tag === tag)
   require(listed.length <= 1, `The ledger lists ${tag} more than once`)
   if (listed.length === 1) {
-    require(listed[0].sourceSha === sourceSha, `The ledger names another commit for ${tag}`)
+    require(listed[0]?.sourceSha === sourceSha, `The ledger names another commit for ${tag}`)
     return null
   }
   const releases = [
-    ...ledger.releases,
+    ...known,
     { tag, kind: 'daily', version: tag.slice(1), sourceSha, publishedAt },
-  ].toSorted((a, b) => newer(b.tag, a.tag))
+  ].toSorted((a, b) => newer(b?.tag ?? '', a?.tag ?? ''))
   return JSON.stringify({ ...ledger, releases })
 }
 
 /** An R2 (S3 API) store for the release bucket, from the protected job's environment. */
-export function r2Store(env, Client = globalThis.Bun?.S3Client) {
+export function r2Store(
+  env: NodeJS.ProcessEnv,
+  Client: unknown = (globalThis as { Bun?: { S3Client?: unknown } }).Bun?.S3Client
+): ReleaseStore {
   const account = env.CLOUDFLARE_ACCOUNT_ID
   require(/^[0-9a-f]{32}$/.test(account ?? '') &&
     env.R2_ACCESS_KEY_ID &&
     env.R2_SECRET_ACCESS_KEY, 'Missing protected R2 release feed credentials (CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY)')
   require(typeof Client === 'function', 'This runtime has no S3 client')
-  const client = new Client({
+  const client = new (Client as S3ClientConstructor)({
     accessKeyId: env.R2_ACCESS_KEY_ID,
     secretAccessKey: env.R2_SECRET_ACCESS_KEY,
     endpoint: `https://${account}.r2.cloudflarestorage.com`,
@@ -94,7 +172,10 @@ export function r2Store(env, Client = globalThis.Bun?.S3Client) {
 }
 
 /** Anonymous reads of the public feed, as clients see it. */
-export function publicFeed(fetchImpl = fetch, feed = FEED) {
+export function publicFeed(
+  fetchImpl: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  feed = FEED
+): ReadPublic {
   return async (path, headers = {}) => {
     const response = await fetchImpl(feed + path, {
       headers: { 'cache-control': 'no-cache', ...headers },
@@ -106,22 +187,39 @@ export function publicFeed(fetchImpl = fetch, feed = FEED) {
   }
 }
 
-function sameAssets(served, expected) {
+function sameAssets(served: unknown, expected: readonly AssetRow[]): boolean {
   if (!Array.isArray(served) || served.length !== expected.length) return false
-  const byName = new Map(served.map((row) => [row?.name, row]))
+  const byName = new Map((served as (AssetInput | null)[]).map((row) => [row?.name, row] as const))
   return expected.every(
     (row) => byName.get(row.name)?.size === row.size && byName.get(row.name)?.sha256 === row.sha256
   )
 }
 
-async function verifyPublic({ app, tag, document, rows, readPublic, attempts, wait }) {
+async function verifyPublic({
+  app,
+  tag,
+  document,
+  rows,
+  readPublic,
+  attempts,
+  wait,
+}: {
+  app: App
+  tag: string
+  document: string
+  rows: readonly AssetRow[]
+  readPublic: ReadPublic
+  attempts: number
+  wait: (attempt: number) => Promise<unknown>
+}): Promise<void> {
   const title = APPS[app]
   const checks = [
     async () => {
       // The same assets, by name, size and digest. A pinned cohort may be served from the site's
       // own reviewed copy with other formatting.
       const { status, bytes } = await readPublic(`${app}/${tag}/release.json`)
-      const served = status === 200 ? JSON.parse(new TextDecoder().decode(bytes)) : null
+      const served: { tag?: unknown; assets?: unknown } | null =
+        status === 200 ? JSON.parse(new TextDecoder().decode(bytes)) : null
       return served?.tag === tag && sameAssets(served.assets, JSON.parse(document).assets)
     },
     ...rows
@@ -162,16 +260,28 @@ export async function advanceGithubDaily({
   log = console.log,
   attempts = 5,
   wait = (attempt) => new Promise((done) => setTimeout(done, 5000 * attempt)),
-}) {
+}: {
+  app: string
+  tag: string
+  sourceSha: string
+  publishedAt?: string
+  assets: readonly AssetInput[]
+  store: ReleaseStore
+  readPublic: ReadPublic
+  log?: (message: string) => void
+  attempts?: number
+  wait?: (attempt: number) => Promise<unknown>
+}): Promise<{ advanced: boolean; daily: string }> {
   require(Object.hasOwn(APPS, app), 'Unknown desktop app')
+  const desktop = app as App
   require(SHA.test(sourceSha ?? ''), 'Invalid source commit')
   const document = releaseDocument({ tag, publishedAt, assets })
-  const rows = JSON.parse(document).assets
+  const rows: AssetRow[] = JSON.parse(document).assets
   const releaseKey = `${app}/${tag}/release.json`
   const existing = await store.read(releaseKey)
   if (existing === null) await store.write(releaseKey, document)
   else {
-    const prior = JSON.parse(existing)
+    const prior: { publishedAt?: string } = JSON.parse(existing)
     // A rerun keeps the first publication time; any other difference is refused.
     require(releaseDocument({ tag, publishedAt: prior.publishedAt, assets }) ===
       existing, `${releaseKey} already exists with other assets`)
@@ -186,11 +296,16 @@ export async function advanceGithubDaily({
     publishedAt: JSON.parse(published).publishedAt,
   })
   if (ledger !== null) await store.write(ledgerKey, ledger)
-  await verifyPublic({ app, tag, document: published, rows, readPublic, attempts, wait })
+  await verifyPublic({ app: desktop, tag, document: published, rows, readPublic, attempts, wait })
   const channelKey = `${app}/channels/daily.json`
   const current = await store.read(channelKey)
-  const currentTag = current === null ? null : JSON.parse(current)?.tag
-  if (currentTag && TAG.test(currentTag) && newer(currentTag, tag) > 0) {
+  const currentTag: unknown = current === null ? null : JSON.parse(current)?.tag
+  if (
+    typeof currentTag === 'string' &&
+    currentTag &&
+    TAG.test(currentTag) &&
+    newer(currentTag, tag) > 0
+  ) {
     log(`Daily stays on ${currentTag}: it is newer than ${tag}`)
     return { advanced: false, daily: currentTag }
   }

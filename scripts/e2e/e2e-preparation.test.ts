@@ -164,7 +164,7 @@ test('interruption terminates descendants before they can write', async () => {
       [
         {
           command: process.execPath,
-          args: [join(import.meta.dir, 'fixtures/process-tree.mjs'), 'parent', started, late],
+          args: [join(import.meta.dir, 'fixtures/process-tree.ts'), 'parent', started, late],
         },
       ],
       controller.signal

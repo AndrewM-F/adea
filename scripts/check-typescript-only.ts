@@ -42,10 +42,6 @@ export const EXCEPTIONS: readonly { path: string; why: string }[] = [
     why: 'a Sim asset the browser loads by this exact name; packages/db ascertains it',
   },
   {
-    path: '.railway/production-source.cjs',
-    why: 'Railway reads this configuration by name',
-  },
-  {
     path: 'apps/web/postcss.config.mjs',
     why: 'PostCSS loads its configuration by name, before any TypeScript loader runs',
   },
@@ -58,7 +54,7 @@ export const EXCEPTIONS: readonly { path: string; why: string }[] = [
     why: 'a CommonJS resolver fixture: the test asserts CommonJS resolution',
   },
   {
-    path: 'scripts/unit-gate-fixtures/',
+    path: 'scripts/fixtures/unit-gate/',
     why: 'plain-JavaScript inputs for the task-gate test, which copies and runs them',
   },
 ]

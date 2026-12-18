@@ -1,7 +1,7 @@
 // The relay latency verdict of the #31 soak (box 5): every turn answered once over the window.
 import { describe, expect, test } from 'bun:test'
 
-import { LATENCY_COLUMNS, judgeRelayLatency, parseLatencyCsv } from './relay-latency-verdict.mjs'
+import { LATENCY_COLUMNS, judgeRelayLatency, parseLatencyCsv } from './relay-latency-verdict.ts'
 
 const START = 1_796_400_000
 const HALF_HOUR = 30 * 60

@@ -25,7 +25,7 @@ const resolverFixture = fileURLToPath(
   new URL('../fixtures/hutch-preflight-electrobun-resolver.cjs', import.meta.url)
 )
 const resolverChildFixture = fileURLToPath(
-  new URL('../fixtures/hutch-preflight-resolver-child.mjs', import.meta.url)
+  new URL('../fixtures/hutch-preflight-resolver-child.ts', import.meta.url)
 )
 const bounds = { timeoutMs: 1_200, terminationGraceMs: 50, reapTimeoutMs: 1_500 }
 

@@ -10,7 +10,7 @@ export const intelCapsuleVerifier = new URL(
   '../../../scripts/release/vendor/hosted-desktop/verify_intel_voice_capsule.py',
   import.meta.url
 )
-export function assertReviewedIntelCapsuleVerifier() {
+export function assertReviewedIntelCapsuleVerifier(): void {
   const digest = createHash('sha256').update(readFileSync(intelCapsuleVerifier)).digest('hex')
   if (digest !== '3c78ff8e20d96bea983ab39c1fa1469a3c07e7e5a725b277f6c2422c03e19496')
     throw new Error('Intel Voice verifier differs from reviewed Test Suite !1100')
@@ -34,9 +34,19 @@ export const intelVoicePins = {
   },
 }
 
-export function hostedIntelVoiceRoot(env = process.env, host = process) {
+/** The host facts the Intel-only check reads: its operating system and architecture. */
+export interface IntelVoiceHost {
+  platform: string
+  arch: string
+}
+
+export function hostedIntelVoiceRoot(
+  env: NodeJS.ProcessEnv = process.env,
+  host: IntelVoiceHost = process
+): string | undefined {
   const root = env.ADEA_VERIFIED_INTEL_VOICE_DIR
   if (!root) return undefined
+  const runnerTemp = env.RUNNER_TEMP ?? ''
   if (
     env.CI !== 'true' ||
     env.GITHUB_ACTIONS !== 'true' ||
@@ -45,11 +55,11 @@ export function hostedIntelVoiceRoot(env = process.env, host = process) {
     host.platform !== 'darwin' ||
     host.arch !== 'x64' ||
     !isAbsolute(root) ||
-    !isAbsolute(env.RUNNER_TEMP ?? '')
+    !isAbsolute(runnerTemp)
   )
     throw new Error('Unexpected Intel-only Voice cache context')
 
-  const task = join(realpathSync(env.RUNNER_TEMP), 'adea-intel-voice')
+  const task = join(realpathSync(runnerTemp), 'adea-intel-voice')
   const canonical = realpathSync(root)
   if (
     canonical !== root ||

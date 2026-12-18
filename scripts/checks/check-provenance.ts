@@ -6,15 +6,15 @@
 // shape no longer meets CFF 1.2.0; and a citation licence that disagrees with
 // the manifest.
 //
-// Run: bun scripts/checks/check-provenance.mjs
+// Run: bun scripts/checks/check-provenance.ts
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 const root = process.cwd()
-const failures = []
-const fail = (message) => failures.push(message)
+const failures: string[] = []
+const fail = (message: string) => failures.push(message)
 
 for (const file of ['NOTICE', 'CITATION.cff']) {
   if (!existsSync(join(root, file))) fail(`${file} is missing`)
@@ -27,7 +27,8 @@ if (failures.length) {
 const notice = readFileSync(join(root, 'NOTICE'), 'utf8')
 const citationText = readFileSync(join(root, 'CITATION.cff'), 'utf8')
 
-const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
+const git = (...args: string[]): string =>
+  execFileSync('git', args, { cwd: root, encoding: 'utf8' })
 
 // 1. Every repository-relative path named in NOTICE has to exist. Only tokens
 //    that start with a real top-level entry count as paths, so prose such as
@@ -39,7 +40,7 @@ const VERBATIM_BEGIN = '--- BEGIN VERBATIM UPSTREAM NOTICES ---'
 const VERBATIM_END = '--- END VERBATIM UPSTREAM NOTICES ---'
 
 const topLevel = new Set(git('ls-tree', '--name-only', 'HEAD').split('\n').filter(Boolean))
-const cited = new Set()
+const cited = new Set<string>()
 let verbatim = false
 let openMarkers = 0
 for (const line of notice.split('\n')) {
@@ -74,7 +75,7 @@ const scanned = git('ls-files')
   .split('\n')
   .filter((file) => file && extensions.test(file) && !file.startsWith('node_modules/'))
 
-const uncovered = []
+const uncovered: string[] = []
 for (const file of scanned) {
   // Only the head of a file, and only a real copyright statement: a bare
   // `copyright: string` property is a config field, not an attribution.
@@ -100,23 +101,35 @@ for (const file of scanned) {
 for (const entry of uncovered) fail(`third-party header not covered by NOTICE: ${entry}`)
 
 // 3. CITATION.cff parses and says what CFF 1.2.0 requires.
-let citation = {}
+/** The CITATION.cff fields this check reads. */
+interface Citation {
+  'cff-version'?: unknown
+  authors?: unknown
+  license?: unknown
+}
+interface CitationAuthor {
+  name?: unknown
+  'given-names'?: unknown
+  'family-names'?: unknown
+}
+let parsedCitation: unknown = {}
 try {
-  citation = Bun.YAML.parse(citationText)
+  parsedCitation = Bun.YAML.parse(citationText)
 } catch (error) {
-  fail(`CITATION.cff does not parse as YAML: ${error.message}`)
+  fail(`CITATION.cff does not parse as YAML: ${(error as Error).message}`)
 }
-if (!citation || typeof citation !== 'object') {
+if (!parsedCitation || typeof parsedCitation !== 'object') {
   fail('CITATION.cff is empty or is not a mapping')
-  citation = {}
+  parsedCitation = {}
 }
+const citation = parsedCitation as Citation
 for (const key of ['cff-version', 'message', 'title', 'authors', 'type', 'license']) {
   if (!(key in citation)) fail(`CITATION.cff is missing the required key ${key}`)
 }
 if ('cff-version' in citation && String(citation['cff-version']) !== '1.2.0') {
   fail('CITATION.cff must declare cff-version 1.2.0')
 }
-const authors = Array.isArray(citation.authors) ? citation.authors : []
+const authors: (CitationAuthor | null)[] = Array.isArray(citation.authors) ? citation.authors : []
 if (!authors.length) fail('CITATION.cff must name at least one author')
 for (const author of authors) {
   if (!author || (!author.name && !author['given-names'] && !author['family-names'])) {
@@ -127,10 +140,12 @@ for (const author of authors) {
 // 4. The citation licence and the manifest licence describe the same release.
 const manifests = ['package.json', 'packages/ui/package.json']
   .filter((file) => existsSync(join(root, file)))
-  .map((file) => JSON.parse(readFileSync(join(root, file), 'utf8')))
+  .map((file): { license?: unknown } => JSON.parse(readFileSync(join(root, file), 'utf8')))
   .filter((parsed) => typeof parsed.license === 'string')
 if (manifests.length && citation.license !== manifests[0].license) {
-  fail(`CITATION.cff license is ${citation.license}, the manifest says ${manifests[0].license}`)
+  fail(
+    `CITATION.cff license is ${String(citation.license)}, the manifest says ${String(manifests[0].license)}`
+  )
 }
 
 if (failures.length) {

@@ -47,7 +47,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: '1.4.5'
-      - run: bun scripts/release/hosted-desktop-evidence.mjs preflight
+      - run: bun scripts/release/hosted-desktop-evidence.ts preflight
 
   build:
     name: Build Adea ${{ matrix.platform }}
@@ -95,7 +95,7 @@ jobs:
         shell: bash
         run: bash scripts/release/build-hosted-desktop.sh
       - name: Encrypt complete staging output to the admitted GitLab recipient
-        run: bun scripts/release/hosted-desktop-transport.mjs
+        run: bun scripts/release/hosted-desktop-transport.ts
       - name: Hand off only ciphertext for protected qualification
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -130,12 +130,12 @@ jobs:
         run: |
           for tool in cmake zstd codesign hdiutil; do command -v "$tool"; done
       - name: Verify the production Intel Voice helper asset
-        run: bun scripts/release/hosted-intel-voice.mjs
+        run: bun scripts/release/hosted-intel-voice.ts
       - name: Build and verify staged desktop files
         shell: bash
         run: bash scripts/release/build-hosted-desktop.sh
       - name: Encrypt complete staging output to the admitted GitLab recipient
-        run: bun scripts/release/hosted-desktop-transport.mjs
+        run: bun scripts/release/hosted-desktop-transport.ts
       - name: Hand off only ciphertext for protected qualification
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -146,4 +146,4 @@ jobs:
           retention-days: 1
       - name: Remove the Intel Voice build inputs
         if: always()
-        run: bun scripts/release/hosted-intel-voice.mjs --cleanup
+        run: bun scripts/release/hosted-intel-voice.ts --cleanup

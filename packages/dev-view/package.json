@@ -336,7 +336,7 @@
     "dev": "vite build --watch",
     "icons:generate": "bun scripts/generate-app-icons.ts",
     "lint": "oxlint",
-    "test": "bun ../../scripts/ci/dev-view-test-junit.mjs",
+    "test": "bun ../../scripts/ci/dev-view-test-junit.ts",
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {

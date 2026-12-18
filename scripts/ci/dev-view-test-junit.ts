@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'no
 import { dirname, join, resolve } from 'node:path'
 import { parseJunit } from '../evidence/junit.ts'
 
-export function testCommand(extra, timeout) {
+export function testCommand(extra: readonly string[], timeout?: string): string[] {
   return [
     'test',
     '--isolate',
@@ -17,14 +17,14 @@ export function testCommand(extra, timeout) {
   ]
 }
 
-export function junitTarget(extra) {
+export function junitTarget(extra: readonly string[]): string | undefined {
   // The qualification task passes exactly these flags. Leave filtered, watch and interactive
   // invocations unchanged, and do not reinterpret an explicit --shard from a caller.
   if (extra.length !== 2 || extra[0] !== '--reporter=junit') return
   return /^--reporter-outfile=(.+)$/.exec(extra[1])?.[1]
 }
 
-export function mergeReports(documents) {
+export function mergeReports(documents: readonly string[]): string {
   if (documents.length !== 2) throw new Error('Expected both Dev View JUnit reports')
   let total = 0
   const bodies = documents.map((xml) => {
@@ -33,7 +33,7 @@ export function mergeReports(documents) {
         xml
       )
     const verified = document && parseJunit(xml)
-    if (!verified) throw new Error('Invalid Dev View JUnit shard report')
+    if (!document || !verified) throw new Error('Invalid Dev View JUnit shard report')
     total += verified.passCount + verified.failCount
     return document[1]
   })
@@ -42,7 +42,7 @@ export function mergeReports(documents) {
   return merged
 }
 
-function child(extra) {
+function child(extra: readonly string[]): number {
   const result = Bun.spawnSync(
     [process.execPath, ...testCommand(extra, process.env['ADEA_TEST_TIMEOUT_MS'])],
     { stdio: ['inherit', 'inherit', 'inherit'] }
@@ -51,7 +51,10 @@ function child(extra) {
   return result.exitCode ?? 1
 }
 
-export function run(extra, test = child) {
+export function run(
+  extra: readonly string[],
+  test: (extra: readonly string[]) => number = child
+): number {
   const target = junitTarget(extra)
   if (!target) return test(extra)
   const dest = resolve(target)

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { junitTarget, mergeReports, run, testCommand } from './dev-view-test-junit.mjs'
+import { junitTarget, mergeReports, run, testCommand } from './dev-view-test-junit.ts'
 import { parseJunit } from '../evidence/evidence-manifest.ts'
 
 const xml = (file: string, detail = '') => `<?xml version="1.0" encoding="UTF-8"?>

@@ -19,7 +19,7 @@ import {
   launcherUsesLinuxActivation,
   linuxInstanceActivationBytes,
 } from '../shell/scripts/package-linux-instance-activation'
-import { hostedIntelVoiceRoot } from './hosted-intel-voice-root.mjs'
+import { hostedIntelVoiceRoot } from './hosted-intel-voice-root.ts'
 import { machoCodeDigest } from './macho-code-digest.ts'
 import { assertReleaseTarget } from './verify-release-target.ts'
 

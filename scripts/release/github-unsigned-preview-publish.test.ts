@@ -9,7 +9,9 @@ import {
   authorizePreview,
   publishPreview,
   stagePreview,
-} from './github-unsigned-preview-publish.mjs'
+  type PreviewAsset,
+  type PublishPorts,
+} from './github-unsigned-preview-publish.ts'
 
 const tag = 'v0.152.0'
 const source = 'a'.repeat(40)
@@ -42,7 +44,7 @@ const platforms = {
   'macos-x64': ['.dmg', '.app.tar.zst'],
   'windows-x64': ['-Setup.exe', '.tar.zst'],
 }
-const assetBody = (name) => Buffer.from('fixture bytes for ' + name)
+const assetBody = (name: string): Buffer => Buffer.from('fixture bytes for ' + name)
 const fixture = {
   schema: 'adea/hosted-desktop-intake/v1',
   app: 'adea',
@@ -122,7 +124,7 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
     assert.equal(prepared.assets.length, 18)
     const receiptName = `Adea-${tag}-installer-receipt.json`
     const receiptBytes = await readFile(join(out, receiptName))
-    const receipt = JSON.parse(receiptBytes)
+    const receipt = JSON.parse(receiptBytes.toString('utf8'))
     assert.deepEqual(receipt, {
       schema: 'adea/github-installer-receipt/v1',
       app: 'adea',
@@ -151,25 +153,29 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
       assert.equal(doc.descriptor.sourceSha, source)
       assert.equal(doc.descriptor.channel, 'daily')
     }
-    const remote = new Map()
-    const writes = []
-    let release = null
+    type Row = Record<string, unknown> & { body?: string }
+    type Payload = { draft?: unknown; prerelease?: unknown; make_latest?: unknown }
+    const remote = new Map<string, PreviewAsset & { id: number; state: string; digest: string }>()
+    const writes: [string, string, Payload][] = []
+    // Assigned inside the fake GitHub port, so it is not narrowed to null here.
+    let release = null as Row | null
     let replaceId = false
-    const opts = {
+    const opts: PublishPorts = {
       context,
       prepared,
       active: () => {},
       async gh(method, path, body) {
-        if (method !== 'GET') writes.push([method, path, body])
+        if (method !== 'GET') writes.push([method, path, body as Payload])
         if (path === `/commits/${tag}`) return { sha: source }
         if (path === `/git/ref/tags/${tag}`)
           return { ref: `refs/tags/${tag}`, object: { type: 'commit', sha: source } }
         if (path === `/releases/tags/${tag}`) return release
         if (path === '/releases?per_page=100&page=1') return []
-        if (path === '/releases' && method === 'POST') return (release = { ...body, id: 55 })
+        if (path === '/releases' && method === 'POST')
+          return (release = { ...(body as Row), id: 55 })
         if (path === '/releases/55/assets?per_page=100') return [...remote.values()]
         if (path === '/releases/55' && method === 'PATCH')
-          return (release = { ...release, ...body })
+          return (release = { ...release, ...(body as Row) })
         assert.fail('unexpected GitHub call')
       },
       async upload(releaseId, asset) {
@@ -190,7 +196,7 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
     const result = await publishPreview(opts)
     assert.equal(result.releaseId, 55)
     assert.equal(result.assets.length, 18)
-    assert(release.body.split('\n').includes(`<!-- adea-gitlab-installer-mirror:${source} -->`))
+    assert(release?.body?.split('\n').includes(`<!-- adea-gitlab-installer-mirror:${source} -->`))
     assert.deepEqual(
       writes.map(([method, _path, payload]) => [
         method,

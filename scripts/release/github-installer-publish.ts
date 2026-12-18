@@ -5,28 +5,83 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { buildBom, stripJsonc } from './generate-sbom.mjs'
-import { feed, installerReceipt, releaseIdentity, repository } from './github-installer-plan.mjs'
+import { buildBom, stripJsonc } from './generate-sbom.ts'
+import {
+  feed,
+  installerReceipt,
+  releaseIdentity,
+  repository,
+  type DailyGate,
+  type ReleaseAsset,
+  type ReleaseLedger,
+  type ReleaseManifest,
+} from './github-installer-plan.ts'
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
+
+/** A GitHub release as the REST API returns it, before it is checked. */
+export interface GithubRelease {
+  id?: number
+  tag_name?: string
+  body?: string
+  draft?: boolean
+  prerelease?: boolean
+  assets?: unknown
+}
+
+/** One stored asset of a GitHub release, before it is checked. */
+export interface GithubAsset {
+  name?: string
+  state?: string
+  size?: number
+  digest?: string
+}
+
+/** A file this job wrote itself, with the asset it is published as. */
+export interface PublishedFile {
+  file: string
+  asset: ReleaseAsset
+}
+
+/** Calls the GitHub REST API; with optional set, a 404 answers null. */
+export type GithubCall = (
+  method: string,
+  path: string,
+  body?: unknown,
+  optional?: boolean
+) => Promise<unknown>
+
+export interface MirrorOptions {
+  tag: string
+  source: string
+  assets: readonly ReleaseAsset[]
+  receipt?: PublishedFile
+  sbom?: PublishedFile
+  gh: GithubCall
+  readPublic: (path: string) => Promise<unknown>
+  upload: (id: number, asset: ReleaseAsset, file: string) => Promise<void>
+  prepare: (asset: ReleaseAsset) => Promise<string>
+}
 
 const repoApi = `https://api.github.com/repos/${repository}`
 const timeout = () => AbortSignal.timeout(300_000)
-const assert = (condition, reason) => {
+function assert(condition: unknown, reason: string): asserts condition {
   if (!condition) throw new Error(reason)
 }
-const request = (url, args) => fetch(url, { redirect: 'error', signal: timeout(), ...args })
-async function json(url, args) {
+const request = (url: string, args?: RequestInit): Promise<Response> =>
+  fetch(url, { redirect: 'error', signal: timeout(), ...args })
+async function json(url: string, args?: RequestInit): Promise<unknown> {
   const r = await request(url, args)
   assert(r.ok, `Release service returned HTTP ${r.status}`)
   return r.json()
 }
 
-async function download(url, file, asset) {
+async function download(url: string, file: string, asset: ReleaseAsset): Promise<void> {
   const r = await request(url)
   assert(r.ok && r.body, `Installer download failed (HTTP ${r.status})`)
   let size = 0
   const digest = createHash('sha256')
   const measure = new Transform({
-    transform(chunk, _, done) {
+    transform(chunk: Buffer, _, done) {
       size += chunk.length
       if (size > asset.size) return done(new Error('Installer exceeds its declared size'))
       digest.update(chunk)
@@ -34,7 +89,7 @@ async function download(url, file, asset) {
     },
   })
   await pipeline(
-    Readable.fromWeb(r.body),
+    Readable.fromWeb(r.body as unknown as NodeReadableStream<Uint8Array>),
     measure,
     createWriteStream(file, { flags: 'wx', mode: 0o600 })
   )
@@ -54,24 +109,24 @@ export async function mirrorPublish({
   readPublic,
   upload,
   prepare,
-}) {
+}: MirrorOptions): Promise<void> {
   const marker = `<!-- adea-gitlab-installer-mirror:${source} -->`
-  const commit = await gh('GET', `/commits/${tag}`)
+  const commit = (await gh('GET', `/commits/${tag}`)) as { sha?: unknown } | null
   assert(commit?.sha === source, 'GitHub has not mirrored the exact protected GitLab tag')
-  const tagRef = await gh('GET', `/git/ref/tags/${tag}`)
+  const tagRef = (await gh('GET', `/git/ref/tags/${tag}`)) as { ref?: unknown } | null
   assert(tagRef?.ref === `refs/tags/${tag}`, 'GitHub tag is missing')
-  let known = await gh('GET', `/releases/tags/${tag}`, null, true)
+  let known = (await gh('GET', `/releases/tags/${tag}`, null, true)) as GithubRelease | null
   // The by-tag API is for published releases. Find our exact earlier draft on retry.
   if (!known) {
     for (let page = 1; page <= 10; page++) {
-      const rows = await gh('GET', `/releases?per_page=100&page=${page}`)
+      const rows: unknown = await gh('GET', `/releases?per_page=100&page=${page}`)
       assert(Array.isArray(rows) && rows.length <= 100, 'Invalid GitHub release page')
-      const matching = rows.filter((x) => x.tag_name === tag)
+      const matching = (rows as GithubRelease[]).filter((x) => x.tag_name === tag)
       assert(
         matching.length <= 1 && !(known && matching.length),
         'GitHub tag has ambiguous releases'
       )
-      known ??= matching[0]
+      known ??= matching[0] ?? null
       if (rows.length < 100) break
       assert(page < 10, 'GitHub draft lookup exceeded its bound')
     }
@@ -79,23 +134,25 @@ export async function mirrorPublish({
   const body = `Verified Adea installers built by GitLab for ${tag}.\n\n[Source release](https://gitlab.com/adea-ai/ade/adea/-/releases/${tag})\n\n${marker}`
   const row =
     known ??
-    (await gh('POST', '/releases', {
+    ((await gh('POST', '/releases', {
       tag_name: tag,
       name: `Adea ${tag} Daily`,
       body,
       draft: true,
       prerelease: true,
       make_latest: 'false',
-    }))
+    })) as GithubRelease | null)
   assert(
     row?.tag_name === tag &&
+      row.id !== undefined &&
       Number.isSafeInteger(row.id) &&
       row.id > 0 &&
       typeof row.body === 'string' &&
       row.body.split('\n').includes(marker),
     'Refusing to modify a GitHub release not owned by this mirror job'
   )
-  const expected = new Map(assets.map((a) => [a.name, a]))
+  const releaseId = row.id
+  const expected = new Map<string, ReleaseAsset>(assets.map((a) => [a.name, a]))
   if (receipt) {
     assert(
       receipt.asset.name === `Adea-${tag}-installer-receipt.json` &&
@@ -112,13 +169,14 @@ export async function mirrorPublish({
     )
     expected.set(sbom.asset.name, sbom.asset)
   }
-  const verifiedAssets = (rows) => {
+  const verifiedAssets = (rows: unknown): Set<string> => {
     assert(Array.isArray(rows) && rows.length < 100, 'Unbounded GitHub asset list')
-    const present = new Set()
-    for (const r of rows) {
-      const a = expected.get(r.name)
+    const present = new Set<string>()
+    for (const r of rows as GithubAsset[]) {
+      const a = expected.get(r.name ?? '')
       assert(
         a &&
+          r.name !== undefined &&
           !present.has(r.name) &&
           r.state === 'uploaded' &&
           r.size === a.size &&
@@ -130,11 +188,11 @@ export async function mirrorPublish({
     return present
   }
   const checkRemote = async () =>
-    verifiedAssets(await gh('GET', `/releases/${row.id}/assets?per_page=100`))
-  const verifyPublic = async (prerelease) => {
-    const publicRelease = await readPublic(`/releases/tags/${tag}`)
+    verifiedAssets(await gh('GET', `/releases/${releaseId}/assets?per_page=100`))
+  const verifyPublic = async (prerelease: boolean | undefined): Promise<void> => {
+    const publicRelease = (await readPublic(`/releases/tags/${tag}`)) as GithubRelease | null
     assert(
-      publicRelease?.id === row.id &&
+      publicRelease?.id === releaseId &&
         publicRelease.tag_name === tag &&
         publicRelease.draft === false &&
         publicRelease.prerelease === prerelease,
@@ -153,23 +211,24 @@ export async function mirrorPublish({
   }
   assert(row.draft === true && row.prerelease === true, 'Unexpected release publication state')
   // Verify every missing installer before sending any bytes to GitHub.
-  const prepared = []
+  const prepared: [ReleaseAsset, string][] = []
   for (const a of assets) {
     if (!existing.has(a.name)) prepared.push([a, await prepare(a)])
   }
   if (receipt && !existing.has(receipt.asset.name)) prepared.push([receipt.asset, receipt.file])
   if (sbom && !existing.has(sbom.asset.name)) prepared.push([sbom.asset, sbom.file])
-  for (const [a, file] of prepared) await upload(row.id, a, file)
+  for (const [a, file] of prepared) await upload(releaseId, a, file)
   assert(
     (await checkRemote()).size === expected.size,
     'GitHub has not verified the full installer set'
   )
-  assert((await gh('GET', `/commits/${tag}`))?.sha === source, 'GitHub tag changed during upload')
-  const result = await gh('PATCH', `/releases/${row.id}`, {
+  const recheck = (await gh('GET', `/commits/${tag}`)) as { sha?: unknown } | null
+  assert(recheck?.sha === source, 'GitHub tag changed during upload')
+  const result = (await gh('PATCH', `/releases/${releaseId}`, {
     draft: false,
     prerelease: true,
     make_latest: 'false',
-  })
+  })) as GithubRelease | null
   assert(
     result?.tag_name === tag && result.draft === false && result.prerelease === true,
     'GitHub prerelease did not publish'
@@ -177,18 +236,18 @@ export async function mirrorPublish({
   await verifyPublic(true)
 }
 
-async function main() {
+async function main(): Promise<void> {
   const { tag, source } = releaseIdentity(process.env)
   const token = process.env.ADEA_GITHUB_RELEASE_TOKEN
   assert(token, 'Missing protected GitHub release credential')
-  const gate = JSON.parse(await readFile('desktop-lane/evidence/gate.json', 'utf8'))
+  const gate: DailyGate = JSON.parse(await readFile('desktop-lane/evidence/gate.json', 'utf8'))
   const lock = JSON.parse(stripJsonc(await readFile('bun.lock', 'utf8')))
   const pkg = JSON.parse(await readFile('package.json', 'utf8'))
-  const [ledger, daily, release] = await Promise.all(
+  const [ledger, daily, release] = (await Promise.all(
     ['index.json', 'channels/daily.json', `${tag}/release.json`].map((path) =>
       json(feed + path, { cache: 'no-store' })
     )
-  )
+  )) as [ReleaseLedger, ReleaseManifest, ReleaseManifest]
   const metadata = installerReceipt({
     tag,
     source,
@@ -209,7 +268,7 @@ async function main() {
     const receiptPath = join(scratch, name)
     const bytes = Buffer.from(`${JSON.stringify(metadata)}\n`)
     await writeFile(receiptPath, bytes, { flag: 'wx', mode: 0o600 })
-    const receipt = {
+    const receipt: PublishedFile = {
       file: receiptPath,
       asset: { name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') },
     }
@@ -217,7 +276,7 @@ async function main() {
     const sbomPath = join(scratch, sbomName)
     const sbomBytes = Buffer.from(`${JSON.stringify(buildBom({ lock, manifest: pkg }), null, 2)}\n`)
     await writeFile(sbomPath, sbomBytes, { flag: 'wx', mode: 0o600 })
-    const sbom = {
+    const sbom: PublishedFile = {
       file: sbomPath,
       asset: {
         name: sbomName,
@@ -240,6 +299,7 @@ async function main() {
           if (response.status !== 404 || attempt === 2) return null
           await new Promise((resolve) => setTimeout(resolve, 2_000))
         }
+        return null
       },
       gh: async (method, path, body, optional = false) => {
         const r = await request(repoApi + path, {
@@ -263,7 +323,7 @@ async function main() {
           headers: {
             ...headers,
             'content-type':
-              a.name === receipt.asset.name || a.name === sbom?.asset.name
+              a.name === receipt.asset.name || a.name === sbom.asset.name
                 ? 'application/json'
                 : 'application/octet-stream',
             'content-length': String(a.size),

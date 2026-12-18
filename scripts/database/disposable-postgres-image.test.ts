@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { captureProvisioningImage, startFromCaptureImage } from '../smoke/capture-provisioning.ts'
-import { ensureSmokeImage } from '../smoke/disposable-postgres-image.mjs'
+import { ensureSmokeImage } from '../smoke/disposable-postgres-image.ts'
 
 const ok = { status: 0, stdout: '', stderr: '' }
 const missing = { status: 1, stdout: '', stderr: 'No such image' }

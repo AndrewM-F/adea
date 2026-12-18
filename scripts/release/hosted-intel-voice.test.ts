@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { hostedIntelVoiceRoot } from '../../apps/desktop/scripts/hosted-intel-voice-root.mjs'
+import { hostedIntelVoiceRoot } from '../../apps/desktop/scripts/hosted-intel-voice-root.ts'
 
 test('the SDK override is absent elsewhere and refused outside the trusted Intel job', () => {
   expect(hostedIntelVoiceRoot({})).toBeUndefined()
