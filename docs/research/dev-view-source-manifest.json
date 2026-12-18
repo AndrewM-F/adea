@@ -938,6 +938,50 @@
           "action": "Restore the selected donor transcript composition rather than replacing flat rows with a generic bubble alone. Translate ordered turn/tool disclosure, stable settled-row identity, explicit disclosure pins and host-controlled restoration, bounded purpose/output detail and truthful tool state. Read the full selected units and nearest tests before implementation; record differences between the embed grouping and dashboard grouping. Preserve always-visible approval/question/error/result and interactive payload paths. Count distinct calls only when the host provides canonical call identity; do not count request/completion rows as two calls or infer completed delivery from an idle session. Applications own bounded redacted runtime projection, generation/event identity, permission resolution promises, file/clipboard authority and durable disclosure. React/Redux/Framer Motion, Kiro protocol parsing, router/store and privileged services are excluded from shared UI. Default donor tool folds unmount noninteractive tool rows; interim/collapseAll retains hidden prose, and interactive payloads are excluded from folding. Any intentional mounted-content refinement needs explicit tests. Generic MessageRow is not evidence that this composition is implemented. The shared renderer is implemented by UI PR #50 (bb3a5d9a362cb30a920c33ce834772f63183c51d) and available in the currently consumed public @adea-ai/ui@0.70.2. Adea ChatTranscript mounts TranscriptComposition with stable host row IDs and canonical reset scope; runtimeTranscriptRows deliberately leaves rows backed by opaque runtime payloads visible and unfolded. The existing packed transcript lane covers both published entry conditions and browser engines. Native structured-event production, evidence-bound fold eligibility and packaged real-session acceptance remain pending under #717; see docs/evidence/donor-ui-runtime-event-boundary.md. Preserve the original source/test handoff for future host-classified composition."
         }
       ]
+    },
+    "control-plane-215-portable-handoff": {
+      "issue": 215,
+      "destinations": [
+        "packages/dev-view/src/chat/model/portable-handoff.ts",
+        "packages/dev-view/tests/chat-portable-handoff.test.ts",
+        "docs/specs/dev-runtime.md"
+      ],
+      "instruction": "control-plane#215 (adea-ai/ade/control-plane on GitLab), applied to adea#399's portable context handoff. The handoff units postdate the t3code donor revision, so each unit names its own revision; every port stays plain TypeScript in Effect-free dev-view.",
+      "units": [
+        {
+          "donor": "t3code",
+          "revision": "a4eb11a6a2d85af7295838f3bbadacd1de7293c7",
+          "source": [
+            "apps/server/src/orchestration-v2/ContextHandoffDelivery.ts",
+            "apps/server/src/orchestration-v2/ContextHandoffService.ts"
+          ],
+          "tests": ["apps/server/src/orchestration-v2/ContextHandoffBudget.test.ts"],
+          "action": "Copy/translate: quoteSlashCommands and its regex (ContextHandoffDelivery.ts:16-20), applied to all carried history text and never to the new request, made idempotent for already-quoted commands; the compactText high-surrogate guard (ContextHandoffService.ts:115-123) in clip(). Translate the #48992 regression case (ContextHandoffBudget.test.ts:718) into chat-portable-handoff.test.ts."
+        },
+        {
+          "donor": "t3code",
+          "revision": "a4eb11a6a2d85af7295838f3bbadacd1de7293c7",
+          "source": [
+            "packages/provider-core/src/server/handoffBudget.ts",
+            "apps/server/src/orchestration-v2/ContextHandoffService.ts"
+          ],
+          "tests": [
+            "apps/server/src/orchestration-v2/ContextHandoffBudget.test.ts",
+            "apps/server/src/orchestration-v2/ContextHandoffService.test.ts"
+          ],
+          "action": "Adapt, concept only: budget in UTF-8 bytes and subtract the new request before sizing (handoffBudget.ts:104-141), reserve the omission list at its widest before choosing (selectHistory :276-296), add each item once (:267, :297-308); read an earlier handoff's prompt as inherited history instead of nesting it (readInheritedHandoffItems, ContextHandoffService.ts:156-236). Adea has no native occupancy, attachments, work reserve or ancestor store: the 64 KiB initialPrompt bound and the 20% share replace them, and the recorded handoff prompt is unwrapped to its objective and New request. Test ideas from ContextHandoffBudget.test.ts:291 and :306 and ContextHandoffService.test.ts:303, with Adea fixtures."
+        },
+        {
+          "donor": "t3code",
+          "revision": "067434642d2b6aa825b2a558a988c9abf0e3f714",
+          "source": [
+            "packages/provider-core/src/server/handoffBudget.ts",
+            "packages/contracts/src/orchestrationV2.ts"
+          ],
+          "tests": ["apps/server/src/orchestration-v2/ContextHandoffBudget.test.ts"],
+          "action": "Adapt: isInstruction (selectHistory) and isCompactionCommandMessage keep a bare /compact out of the first and latest user slots. Adea widens it to one-line harness commands (/compact, /model, /effort, /thinking, /review, /clear and the like) and any bare /word, plus a status request an earlier handoff sent; they stay in Recent turns. Test idea from the 'reserves the latest user slot' cases (ContextHandoffBudget.test.ts:243-290), with Adea fixtures."
+        }
+      ]
     }
   },
   "dependencyPolicy": "Manifests are review inputs, not dependency grants. Classify every selected unit import as standard, local-translated, existing Adea dependency, or proposed dependency. Do not add a donor package/runtime transitively; any proposed dependency requires exact version, license, distribution impact, security review, and same-change lockfile evidence.",

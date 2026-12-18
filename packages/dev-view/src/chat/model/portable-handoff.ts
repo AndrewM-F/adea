@@ -6,19 +6,25 @@
 // as left out, never copied. The person's new prompt is carried exactly as typed.
 //
 // The composition is pure: the dialog previews exactly the text the launch sends.
+//
+// Portions adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.; see NOTICE), revisions
+// a4eb11a6 and 0674346: the byte budget, the instruction-slot classifier, slash-command quoting
+// in carried history, unwrapping an earlier handoff, and surrogate-safe clipping.
 import { redactDisplay, type ChatTranscriptItem } from '../presentation'
 import type { ChatResult } from './results'
 import type { ChatTurn, ChatTurnEntry } from './turns'
 
 /** `dev.session.launchHarness` takes an `initialPrompt` of at most 64 KiB. */
 export const HANDOFF_HOST_PROMPT_BYTES = 65_536
+// The budget is in UTF-8 bytes, the unit of the host's bound. The `_CHARS` names predate that;
+// for ASCII the two agree, and for other scripts bytes are the pessimistic measure.
 /** The handoff never takes the whole launch prompt: the target needs room for its own work. */
 export const HANDOFF_MAX_CHARS = 48_000
 export const HANDOFF_MIN_CHARS = 4_000
 /** Used when the target's context window is not known. */
 export const HANDOFF_DEFAULT_CHARS = 24_000
-/** A rough, conservative characters-per-token figure for sizing against a context window. */
-const CHARS_PER_TOKEN = 3
+/** A rough, conservative bytes-per-token figure for sizing against a context window. */
+const BYTES_PER_TOKEN = 3
 /** The share of the target's context window the handoff may take. */
 const CONTEXT_SHARE = 0.2
 
@@ -30,12 +36,12 @@ const TURN_ASSISTANT_CHARS = 3_000
 const PLAN_ITEMS = 20
 const FILE_PATHS = 50
 
-/** The character budget for a handoff into a target whose context window is `contextTokens`. */
+/** The UTF-8 byte budget for a handoff into a target whose context window is `contextTokens`. */
 export function handoffBudget(contextTokens?: number): number {
   if (contextTokens === undefined || !Number.isFinite(contextTokens) || contextTokens <= 0)
     return HANDOFF_DEFAULT_CHARS
-  const chars = Math.floor(contextTokens * CHARS_PER_TOKEN * CONTEXT_SHARE)
-  return Math.min(HANDOFF_MAX_CHARS, Math.max(HANDOFF_MIN_CHARS, chars))
+  const bytes = Math.floor(contextTokens * BYTES_PER_TOKEN * CONTEXT_SHARE)
+  return Math.min(HANDOFF_MAX_CHARS, Math.max(HANDOFF_MIN_CHARS, bytes))
 }
 
 export type HandoffParty = Readonly<{
@@ -56,12 +62,16 @@ export type PortableHandoffInput = Readonly<{
   newPrompt: string
   /** The transcript window holds the whole conversation; false names unloaded history as omitted. */
   historyComplete: boolean
-  /** Character budget for everything but the new prompt; see `handoffBudget`. */
+  /**
+   * UTF-8 byte budget for the carried context (see `handoffBudget`). The envelope and the new
+   * prompt are outside it, and the whole prompt still fits the host's 64 KiB bound.
+   */
   budgetChars?: number
 }>
 
 export type HandoffOmissionKind =
   | 'earlier_turns'
+  | 'inherited_handoff'
   | 'later_turns'
   | 'unloaded_history'
   | 'reasoning'
@@ -104,14 +114,87 @@ export const HANDOFF_END = '[End of ADEA context handoff]'
 const utf8 = new TextEncoder()
 const byteLength = (text: string) => utf8.encode(text).byteLength
 
+// T3 Code ContextHandoffDelivery.ts:16-20 @ a4eb11a6. Some harnesses (Antigravity) run a known
+// slash command found anywhere in the prompt, so a word joiner after the slash keeps one that is
+// only quoted in history inert. A first word with a second slash is a path, not a command. Unlike
+// the donor, a command already quoted (an earlier handoff's history) is not quoted twice.
+const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/\u2060][^\s/]*(?:\s|$))/gu
+const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, '/\u2060')
+
+/** The first `end` UTF-16 units, one fewer when the cut would split a surrogate pair. */
+function headOf(text: string, end: number): string {
+  // T3 Code ContextHandoffService.ts:115-123 @ a4eb11a6 (`compactText`).
+  const last = text.charCodeAt(end - 1)
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)
+}
+
+/** History text, redacted again, clipped to `limit` and with its slash commands quoted. */
 function clip(text: string, limit: number): { text: string; cut: boolean } {
   const trimmed = text.trim()
   // Redact again on the way out: the projection already redacted for display, and this text leaves
   // the app for another provider.
   const safe = redactDisplay(trimmed, limit, { layout: true })
-  return safe.truncated || trimmed.length > limit
-    ? { text: `${safe.text.slice(0, Math.max(0, limit - 1)).trimEnd()}…`, cut: true }
-    : { text: safe.text, cut: false }
+  const cut = safe.truncated || trimmed.length > limit
+  const kept = cut
+    ? `${headOf(safe.text, Math.min(safe.text.length, Math.max(0, limit - 1))).trimEnd()}…`
+    : headOf(safe.text, safe.text.length)
+  return { text: quoteSlashCommands(kept), cut }
+}
+
+// Commands that steer the old harness (compaction, model, effort, review, session control). They
+// stay in Recent turns, but carry no instruction for the target. Adapted from T3 Code's
+// `isInstruction` (handoffBudget.ts @ 0674346), which skips a bare `/compact`; Adea also types
+// `/model`, `/effort` and `/thinking` into live TUIs itself (live-session-commands.ts).
+const CONTROL_COMMAND =
+  /^\/(?:clear|new|reset|resume|compact|model|effort|thinking|fast|review|security-review|init|help|cost|usage|status|context|config|settings|permissions|approvals|login|logout|exit|quit|memory|agents|mcp|hooks|doctor|undo|rewind|diff|copy|export|theme|vim|terminal-setup|ide|add-dir|statusline|output-style)(?=\s|$)/i
+/** A bare `/word` line with nothing after it. A first word with a second slash is a path. */
+const BARE_SLASH_COMMAND = /^\/[^\s/]+$/
+
+/** One line that only runs a harness command: it fills no objective or instruction slot. */
+export function isControlCommand(text: string): boolean {
+  const line = text.trim()
+  if (line.includes('\n')) return false
+  return BARE_SLASH_COMMAND.test(line) || CONTROL_COMMAND.test(line)
+}
+
+/** What a session launched by an earlier handoff recorded as its first prompt, unwrapped. */
+type InheritedHandoff = Readonly<{
+  /** The earlier handoff's own initial objective, when its prompt carried one. */
+  objective?: string
+  /** What the person asked the earlier target; absent when the recorded prompt was cut short. */
+  request?: string
+}>
+
+const OBJECTIVE_HEADING = '## Initial objective\n'
+const REQUEST_HEADING = '## New request\n'
+/** What can follow the objective in a handoff prompt; an objective may hold headings of its own. */
+const NEXT_AFTER_OBJECTIVE =
+  /\n\n(?:## (?:Latest user instructions|Plan and results|Changed files the previous agent reported|Recent turns|Not included)\n|\[End of ADEA context handoff\])/
+
+/**
+ * Reads a recorded prompt that is itself an ADEA handoff (A to B, now B to C), so the next
+ * handoff carries its objective and request instead of nesting the whole envelope. Adapted from
+ * T3 Code's inherited handoff history (ContextHandoffService.ts:156-236 @ a4eb11a6).
+ */
+function inheritedHandoff(text: string): InheritedHandoff | undefined {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith(HANDOFF_BEGIN)) return undefined
+  // The outermost request follows the last end marker; an older prompt may still nest others.
+  const tail = `${HANDOFF_END}\n\n${REQUEST_HEADING}`
+  const at = trimmed.lastIndexOf(tail)
+  const envelope = at < 0 ? trimmed : trimmed.slice(0, at)
+  const request = at < 0 ? undefined : trimmed.slice(at + tail.length)
+  const start = envelope.indexOf(`\n\n${OBJECTIVE_HEADING}`)
+  let objective: string | undefined
+  if (start >= 0) {
+    const body = envelope.slice(start + 2 + OBJECTIVE_HEADING.length)
+    const next = body.search(NEXT_AFTER_OBJECTIVE)
+    objective = (next < 0 ? body : body.slice(0, next)).trim() || undefined
+  }
+  return {
+    ...(objective !== undefined ? { objective } : {}),
+    ...(request !== undefined && request.trim() !== '' ? { request } : {}),
+  }
 }
 
 const userText = (item: ChatTranscriptItem | undefined): string | undefined => {
@@ -203,11 +286,67 @@ function filesText(facts: ResultFacts): string | undefined {
   return lines.join('\n')
 }
 
+const SECTION_TITLES: Readonly<Record<HandoffSectionKind, string>> = {
+  objective: 'Initial objective',
+  constraints: 'Latest user instructions',
+  results: 'Plan and results',
+  files: 'Changed files the previous agent reported',
+  recent: 'Recent turns',
+}
+const SECTION_ORDER: readonly HandoffSectionKind[] = [
+  'objective',
+  'constraints',
+  'results',
+  'files',
+  'recent',
+]
+/** A section's heading line plus the blank line that separates it from the one before. */
+const sectionOverhead = (kind: HandoffSectionKind) => byteLength(`## ${SECTION_TITLES[kind]}\n`) + 2
+const renderOmissions = (omitted: readonly HandoffOmission[]) =>
+  omitted.length > 0
+    ? `## Not included\n${omitted.map((entry) => `- ${entry.label}`).join('\n')}`
+    : ''
+
+/** A turn as the handoff reads it: an earlier handoff's prompt is unwrapped to what it asked. */
+type ReadTurn = Readonly<{
+  turn: ChatTurn
+  /** 1-based position among all turns, as `### Turn n` shows it. */
+  number: number
+  asked?: string
+  answered?: string
+  /** It carries a user instruction: not a harness command, nor a status request a handoff sent. */
+  instruction: boolean
+  inherited?: InheritedHandoff
+}>
+
+function readTurn(turn: ChatTurn, index: number): ReadTurn {
+  const raw = userText(turn.user)
+  const answered = assistantText(turn.entries)
+  const inherited = raw === undefined ? undefined : inheritedHandoff(raw)
+  const asked = inherited ? inherited.request : raw
+  const instruction =
+    asked !== undefined &&
+    !isControlCommand(asked) &&
+    !(inherited !== undefined && asked.trim() === HANDOFF_DEFAULT_REQUEST)
+  return {
+    turn,
+    number: index + 1,
+    ...(asked !== undefined ? { asked } : {}),
+    ...(answered !== undefined ? { answered } : {}),
+    instruction,
+    ...(inherited ? { inherited } : {}),
+  }
+}
+
 /**
  * Composes the bounded handoff prompt. Sections are chosen by priority (the initial objective, the
  * latest user constraints, plan and results, changed files, then the newest turns) until the budget
  * is spent, and drawn in reading order. Everything left out is named in the prompt itself and in
  * `omitted`, so the provenance the person sees and the target reads agree.
+ *
+ * The budget and the host bound are in UTF-8 bytes. The envelope, the list of what was left out
+ * (reserved at its widest) and the new prompt are measured first, so the prompt is refused only
+ * when the new prompt alone cannot fit the host's bound; long history is cut instead.
  */
 export function composePortableHandoff(input: PortableHandoffInput): PortableHandoff {
   const budget = input.budgetChars ?? HANDOFF_DEFAULT_CHARS
@@ -237,129 +376,72 @@ export function composePortableHandoff(input: PortableHandoffInput): PortableHan
     }
 
   const request = input.newPrompt.trim() === '' ? HANDOFF_DEFAULT_REQUEST : input.newPrompt
-  let truncatedTexts = 0
-  const take = (text: string, limit: number) => {
-    const clipped = clip(text, limit)
-    if (clipped.cut) truncatedTexts += 1
-    return clipped.text
-  }
-
-  let remaining = budget
-  const chosen = new Map<HandoffSectionKind, string>()
-  const fits = (kind: HandoffSectionKind, text: string | undefined): boolean => {
-    if (text === undefined || text === '') return false
-    const cost = text.length + 32
-    if (cost > remaining) return false
-    remaining -= cost
-    chosen.set(kind, text)
-    return true
-  }
-
-  const included = new Set<string>()
-  const first = prompted[0]
-  const objective = first ? take(userText(first.user)!, OBJECTIVE_CHARS) : undefined
-  if (first && fits('objective', objective)) included.add(first.id)
-
-  const constraintTurns = prompted.slice(1).slice(-CONSTRAINT_TURNS)
-  if (constraintTurns.length > 0) {
-    // Newest first matters most; keep as many as fit, drawn oldest first.
-    const lines: string[] = []
-    for (const turn of constraintTurns.toReversed()) {
-      const line = `- ${take(userText(turn.user)!, CONSTRAINT_CHARS).replace(/\n/g, '\n  ')}`
-      if (line.length + 1 > remaining - 32) break
-      lines.unshift(line)
-      remaining -= line.length + 1
-      included.add(turn.id)
-    }
-    if (lines.length > 0) chosen.set('constraints', lines.join('\n'))
-  }
-
-  const facts = resultFacts(considered)
-  fits('results', resultsText(facts))
-  fits('files', filesText(facts))
-
-  // The newest turns, as many as the rest of the budget allows.
-  const recent: string[] = []
-  for (let index = considered.length - 1; index >= 0; index -= 1) {
-    const turn = considered[index]!
-    const asked = userText(turn.user)
-    const answered = assistantText(turn.entries)
-    if (asked === undefined && answered === undefined) continue
-    const block = [
-      `### Turn ${index + 1}`,
-      ...(asked !== undefined ? [`User: ${take(asked, TURN_USER_CHARS)}`] : []),
-      ...(answered !== undefined ? [`Assistant: ${take(answered, TURN_ASSISTANT_CHARS)}`] : []),
-    ].join('\n')
-    if (block.length + 2 > remaining - 32) break
-    remaining -= block.length + 2
-    recent.unshift(block)
-    included.add(turn.id)
-  }
-  if (recent.length > 0) chosen.set('recent', recent.join('\n\n'))
-
-  const turnsWithContent = considered.filter(
-    (turn) => userText(turn.user) !== undefined || assistantText(turn.entries) !== undefined
+  const read = considered.map(readTurn)
+  const withContent = read.filter(
+    (entry) =>
+      entry.asked !== undefined || entry.answered !== undefined || entry.inherited !== undefined
   )
-  const omitted: HandoffOmission[] = []
-  const notIncluded = turnsWithContent.filter((turn) => !included.has(turn.id)).length
-  if (notIncluded > 0)
-    omitted.push({
-      kind: 'earlier_turns',
-      count: notIncluded,
-      label: `${plural(notIncluded, 'earlier turn', 'earlier turns')} did not fit the budget`,
-    })
-  const later = all.length - considered.length
-  if (later > 0)
-    omitted.push({
-      kind: 'later_turns',
-      count: later,
-      label: `${plural(later, 'turn', 'turns')} after the fork point`,
-    })
-  if (!input.historyComplete)
-    omitted.push({
-      kind: 'unloaded_history',
-      count: 1,
-      label: 'Older history that was not loaded in this window',
-    })
-  const reasoning = considered.reduce(
-    (count, turn) =>
-      count +
-      turn.entries.filter((entry) => entry.type === 'reasoning' || entry.type === 'method').length,
-    0
-  )
-  if (reasoning > 0)
-    omitted.push({
-      kind: 'reasoning',
-      count: reasoning,
-      label: `${plural(reasoning, 'reasoning summary', 'reasoning summaries')} (never handed off)`,
-    })
-  const calls = considered.reduce(
-    (count, turn) => count + turn.entries.filter((entry) => entry.type === 'call').length,
-    0
-  )
-  if (calls > 0)
-    omitted.push({
-      kind: 'tool_output',
-      count: calls,
-      label: `Input and output of ${plural(calls, 'tool call', 'tool calls')}`,
-    })
-  if (truncatedTexts > 0)
-    omitted.push({
-      kind: 'truncated_text',
-      count: truncatedTexts,
-      label: `${plural(truncatedTexts, 'message was', 'messages were')} shortened`,
-    })
+  const inheritedCount = read.filter((entry) => entry.inherited !== undefined).length
 
-  const sections: HandoffSection[] = []
-  const add = (kind: HandoffSectionKind, title: string) => {
-    const text = chosen.get(kind)
-    if (text !== undefined) sections.push({ kind, title, text })
+  // What is left out, but for the two counts selection decides: earlier turns and shortened texts.
+  const omissionsFor = (notIncluded: number, truncated: number): HandoffOmission[] => {
+    const omitted: HandoffOmission[] = []
+    if (notIncluded > 0)
+      omitted.push({
+        kind: 'earlier_turns',
+        count: notIncluded,
+        label: `${plural(notIncluded, 'earlier turn', 'earlier turns')} did not fit the budget`,
+      })
+    if (inheritedCount > 0)
+      omitted.push({
+        kind: 'inherited_handoff',
+        count: inheritedCount,
+        label: `The rest of ${plural(inheritedCount, 'earlier handoff summary', 'earlier handoff summaries')} (only the objective and what was asked are carried)`,
+      })
+    const later = all.length - considered.length
+    if (later > 0)
+      omitted.push({
+        kind: 'later_turns',
+        count: later,
+        label: `${plural(later, 'turn', 'turns')} after the fork point`,
+      })
+    if (!input.historyComplete)
+      omitted.push({
+        kind: 'unloaded_history',
+        count: 1,
+        label: 'Older history that was not loaded in this window',
+      })
+    const reasoning = considered.reduce(
+      (count, turn) =>
+        count +
+        turn.entries.filter((entry) => entry.type === 'reasoning' || entry.type === 'method')
+          .length,
+      0
+    )
+    if (reasoning > 0)
+      omitted.push({
+        kind: 'reasoning',
+        count: reasoning,
+        label: `${plural(reasoning, 'reasoning summary', 'reasoning summaries')} (never handed off)`,
+      })
+    const calls = considered.reduce(
+      (count, turn) => count + turn.entries.filter((entry) => entry.type === 'call').length,
+      0
+    )
+    if (calls > 0)
+      omitted.push({
+        kind: 'tool_output',
+        count: calls,
+        label: `Input and output of ${plural(calls, 'tool call', 'tool calls')}`,
+      })
+    if (truncated > 0)
+      omitted.push({
+        kind: 'truncated_text',
+        count: truncated,
+        label: `${plural(truncated, 'message was', 'messages were')} shortened`,
+      })
+    return omitted
   }
-  add('objective', 'Initial objective')
-  add('constraints', 'Latest user instructions')
-  add('results', 'Plan and results')
-  add('files', 'Changed files the previous agent reported')
-  add('recent', 'Recent turns')
 
   const header = [
     HANDOFF_BEGIN,
@@ -370,20 +452,129 @@ export function composePortableHandoff(input: PortableHandoffInput): PortableHan
       ? `Forked after turn ${considered.length} of ${all.length}.`
       : `Switched after turn ${all.length}.`,
   ].join('\n')
+  const requestBlock = `${REQUEST_HEADING}${request}`
+  // Every text that may be shortened: the objective, three instructions and each turn's two sides.
+  const mostShortened = 1 + CONSTRAINT_TURNS + 2 * considered.length
+  const widestOmissions = renderOmissions(omissionsFor(withContent.length, mostShortened))
+  // Header, body, omissions, end marker and request are joined by blank lines.
+  const envelope =
+    byteLength(header) +
+    byteLength(widestOmissions) +
+    byteLength(HANDOFF_END) +
+    byteLength(requestBlock) +
+    4 * 2
+  if (envelope > HANDOFF_HOST_PROMPT_BYTES)
+    return {
+      ok: false,
+      reason: 'prompt_too_long',
+      message: `The new prompt is too long to send with the handoff: the launch prompt holds ${HANDOFF_HOST_PROMPT_BYTES / 1024} KiB. Shorten it.`,
+    }
+
+  let truncatedTexts = 0
+  let remaining = Math.min(Math.max(0, budget), HANDOFF_HOST_PROMPT_BYTES - envelope)
+  const chosen = new Map<HandoffSectionKind, string>()
+  /** Takes a whole section when it fits; a shortened text counts only once it is carried. */
+  const fits = (kind: HandoffSectionKind, text: string | undefined, shortened = false): boolean => {
+    if (text === undefined || text === '') return false
+    const cost = sectionOverhead(kind) + byteLength(text)
+    if (cost > remaining) return false
+    remaining -= cost
+    chosen.set(kind, text)
+    if (shortened) truncatedTexts += 1
+    return true
+  }
+
+  const included = new Set<string>()
+  /** Turns whose user text the objective or the instructions already show. */
+  const shownAbove = new Set<string>()
+
+  // The objective: the first instruction, or what an earlier handoff named as its objective when
+  // that comes first.
+  const origin = read.find((entry) => entry.instruction || entry.inherited?.objective !== undefined)
+  const inheritedObjective = origin?.inherited?.objective
+  const objectiveText = inheritedObjective ?? (origin?.instruction ? origin.asked : undefined)
+  if (origin && objectiveText !== undefined) {
+    const objective = clip(objectiveText, OBJECTIVE_CHARS)
+    if (fits('objective', objective.text, objective.cut)) {
+      included.add(origin.turn.id)
+      if (inheritedObjective === undefined) shownAbove.add(origin.turn.id)
+    }
+  }
+
+  const constraintTurns = read
+    // The turn the objective came from is not an instruction too, unless an earlier handoff named
+    // the objective: then what that handoff asked is the latest instruction it carries.
+    .filter((entry) => entry.instruction && !(entry === origin && inheritedObjective === undefined))
+    .slice(-CONSTRAINT_TURNS)
+  if (constraintTurns.length > 0) {
+    // Newest first matters most; keep as many as fit, drawn oldest first.
+    const lines: string[] = []
+    for (const entry of constraintTurns.toReversed()) {
+      const clipped = clip(entry.asked!, CONSTRAINT_CHARS)
+      const line = `- ${clipped.text.replace(/\n/g, '\n  ')}`
+      const cost = byteLength(line) + (lines.length === 0 ? sectionOverhead('constraints') : 1)
+      if (cost > remaining) break
+      lines.unshift(line)
+      remaining -= cost
+      if (clipped.cut) truncatedTexts += 1
+      included.add(entry.turn.id)
+      shownAbove.add(entry.turn.id)
+    }
+    if (lines.length > 0) chosen.set('constraints', lines.join('\n'))
+  }
+
+  const facts = resultFacts(considered)
+  fits('results', resultsText(facts))
+  fits('files', filesText(facts))
+
+  // The newest turns, as many as the rest of the budget allows. A user text already shown above is
+  // not repeated; its reply still is.
+  const recent: string[] = []
+  for (const entry of withContent.toReversed()) {
+    const asked =
+      entry.asked === undefined
+        ? undefined
+        : shownAbove.has(entry.turn.id)
+          ? { text: '(see above)', cut: false }
+          : clip(entry.asked, TURN_USER_CHARS)
+    const answered =
+      entry.answered === undefined ? undefined : clip(entry.answered, TURN_ASSISTANT_CHARS)
+    if (asked === undefined && answered === undefined) continue
+    const block = [
+      `### Turn ${entry.number}`,
+      ...(asked !== undefined ? [`User: ${asked.text}`] : []),
+      ...(answered !== undefined ? [`Assistant: ${answered.text}`] : []),
+    ].join('\n')
+    const cost = byteLength(block) + (recent.length === 0 ? sectionOverhead('recent') : 2)
+    if (cost > remaining) break
+    remaining -= cost
+    recent.unshift(block)
+    if (asked?.cut) truncatedTexts += 1
+    if (answered?.cut) truncatedTexts += 1
+    included.add(entry.turn.id)
+  }
+  if (recent.length > 0) chosen.set('recent', recent.join('\n\n'))
+
+  const notIncluded = withContent.filter((entry) => !included.has(entry.turn.id)).length
+  const omitted = omissionsFor(notIncluded, truncatedTexts)
+
+  const sections: HandoffSection[] = []
+  for (const kind of SECTION_ORDER) {
+    const text = chosen.get(kind)
+    if (text !== undefined) sections.push({ kind, title: SECTION_TITLES[kind], text })
+  }
+
   const body = sections.map((section) => `## ${section.title}\n${section.text}`).join('\n\n')
-  const omissions =
-    omitted.length > 0
-      ? `## Not included\n${omitted.map((entry) => `- ${entry.label}`).join('\n')}`
-      : ''
-  const prompt = [header, body, omissions, HANDOFF_END, `## New request\n${request}`]
+  const prompt = [header, body, renderOmissions(omitted), HANDOFF_END, requestBlock]
     .filter((part) => part !== '')
     .join('\n\n')
   const bytes = byteLength(prompt)
+  // Unreachable by construction; kept so a later change to the accounting cannot pass the bound.
   if (bytes > HANDOFF_HOST_PROMPT_BYTES)
     return {
       ok: false,
       reason: 'prompt_too_long',
-      message: 'The new prompt is too long to send with the handoff. Shorten it.',
+      message: 'The handoff does not fit the launch prompt. Shorten the new prompt.',
     }
   return {
     ok: true,
@@ -391,7 +582,7 @@ export function composePortableHandoff(input: PortableHandoffInput): PortableHan
     bytes,
     sections,
     includedTurns: included.size,
-    consideredTurns: turnsWithContent.length,
+    consideredTurns: withContent.length,
     omitted,
     request,
   }
