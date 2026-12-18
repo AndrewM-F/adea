@@ -848,13 +848,21 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 714 files, then 8,878,088 / 3,016,674 / 714 (+7,057 / +1,829, no new files). Startup and every
 // view stay inside their caps. The total grows by exactly its measured delta, gzip rounded up to
 // 256 bytes.
+//
+// Re-measured Dec 18 2026 22:05Z with `bun apps/desktop/scripts/client.ts` on main aa5a186a, after
+// the app rail icon, Esc cancelling a capture and the App Library's Update all with its action
+// row: 8,879,454 raw / 3,016,913 gzip / 714 files against the 8,878,166 / 3,016,960 / 714 cap
+// (+1,288 raw, no new files), and an App Library route of 16,979 raw / 6,102 gzip against its
+// 16,528 / 6,112 cap (+451 raw). Startup and every other view stay inside their caps. The total
+// and App Library raw caps grow by exactly their measured deltas; both gzip caps already cover
+// the build.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_878_166, gzipBytes: 3_016_960, fileCount: 714 },
+  total: { rawBytes: 8_879_454, gzipBytes: 3_016_960, fileCount: 714 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
-    appLibrary: { rawBytes: 16_528, gzipBytes: 6_112 },
+    appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
