@@ -260,8 +260,8 @@
   display: flex;
   min-width: 0;
 }
-/* Keep Search + its divider pinned above and the footer (App Library,
-   Plugins, Account) pinned below; only the workspace/installed apps
+/* Keep Search + its divider pinned above and App Library + its divider
+   pinned below; only the workspace/installed apps between the two dividers
    scroll vertically when the rail fills up. */
 [data-slot='shell-rail-content'] {
   overflow-y: hidden;
@@ -273,10 +273,16 @@
 .global-rail__destinations {
   display: flex;
   min-height: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   overflow-x: hidden;
   overflow-y: auto;
+}
+.global-rail__library {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 0.5);
 }
 
 /* Drag-and-drop reorder slots. The insertion indicator is a 3px bar that
