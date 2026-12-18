@@ -428,9 +428,10 @@ deployment sets `ADEA_GUEST_SHARES=enabled`. Production sets it (`apps/web/wrang
   links there, and deleting the owner's account revokes all of them. The guest page re-checks every
   minute while it shows, so it stops showing within a minute. What the guest already read or
   copied cannot be recalled, and the owner's dialog says so.
-- **Expiry and retention.** There is no scheduler on the relay, so the owner's list sweeps, a
-  bounded batch at a time: it drops expired ciphertext, the suggestions of ended shares and the
-  ones the owner already decided, and deletes share rows 30 days after they ended
+- **Expiry and retention.** The Worker's hourly cron (`17 * * * *`, production only) sweeps a
+  bounded batch at a time until a batch comes back short, and the owner's list sweeps one batch
+  too: it drops expired ciphertext, the suggestions of ended shares and the ones the owner already
+  decided, and deletes share rows 30 days after they ended
   (`GUEST_SHARE_RETENTION_MS`). A guest's open of an expired share drops that share's ciphertext
   itself.
 - **Suggestions.** Only when the owner allowed them, from the bound browser, while the owner still

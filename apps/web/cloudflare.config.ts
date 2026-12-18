@@ -1,4 +1,4 @@
-import { bindings, defineConfig, exports } from 'cf/config'
+import { bindings, defineConfig, exports, triggers } from 'cf/config'
 
 // Deploy source of truth for `cf deploy --prebuilt`. The Vite plugin keeps
 // reading wrangler.jsonc at build time (configPath); the emitted
@@ -134,6 +134,12 @@ export function previewEnv(source: EnvSource = process.env) {
   }
 }
 
+/**
+ * When the Worker's `scheduled` handler sweeps ended guest links (#409, src/server/guest-share-sweep.ts):
+ * hourly, off the top of the hour. Production only; wrangler.jsonc's `triggers.crons` matches it.
+ */
+export const GUEST_SHARE_SWEEP_SCHEDULE = '17 * * * *'
+
 /** The guest link routes' per-address budget; wrangler.jsonc's `ratelimits` entry matches it. */
 export const GUEST_SHARE_LIMIT = { namespace: '4090', simple: { limit: 30, period: 60 } } as const
 
@@ -221,6 +227,10 @@ export default defineConfig(({ isPreview, mode }) => {
       // The live product Custom Domain is declared only for production. A Preview may not claim
       // the production hostname.
       domains: preview ? undefined : ['octy.ink'],
+      // The guest link sweep (#409). Production only: a Preview runs no cron.
+      triggers: preview
+        ? undefined
+        : [triggers.scheduled({ schedule: GUEST_SHARE_SWEEP_SCHEDULE })],
       // Keep production's existing Preview URL setting.
       previewUrls: preview ? undefined : true,
       // Console diagnostics only: no per-request invocation log (country, headers, full URL), no

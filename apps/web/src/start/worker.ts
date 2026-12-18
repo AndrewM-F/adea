@@ -60,7 +60,7 @@ prepareDatabaseMetadata()
  * (the decision travels on an internal header that inbound requests cannot
  * forge because it is stripped first).
  */
-export default createServerEntry({
+const serverEntry = createServerEntry({
   async fetch(request, opts) {
     captureWorkerBindings(env)
     // Post-response work (Control Plane project-state initialization) keeps
@@ -174,3 +174,18 @@ export default createServerEntry({
     }
   },
 })
+
+export default {
+  fetch: serverEntry.fetch,
+  /**
+   * The hourly cron (`triggers` in wrangler.jsonc and cloudflare.config.ts): sweeps ended guest
+   * links so their ciphertext does not outlive expiry on an idle relay (adea#409, F1). Loaded on
+   * first use, like the relay connect path, so it adds nothing to isolate startup.
+   */
+  async scheduled(_controller: unknown, workerEnv: unknown): Promise<void> {
+    captureWorkerBindings(workerEnv)
+    await hydrateSecretStoreBindings(workerEnv)
+    const { runScheduledGuestShareSweep } = await import('../server/guest-share-sweep')
+    await runScheduledGuestShareSweep()
+  },
+}

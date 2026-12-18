@@ -90,6 +90,10 @@
       "simple": { "limit": 30, "period": 60 },
     },
   ],
+  // The hourly guest link sweep (#409, src/server/guest-share-sweep.ts): drops expired ciphertext
+  // and ended links' suggestions and rows. Mirrored in cloudflare.config.ts
+  // (`GUEST_SHARE_SWEEP_SCHEDULE`).
+  "triggers": { "crons": ["17 * * * *"] },
   // Console diagnostics only (error codes, statuses, request ids). Cloudflare would otherwise keep
   // an invocation log per request with the visitor's country, headers and full URL, and a trace
   // of every subrequest. Both stay off, query strings are redacted from what remains, and nothing

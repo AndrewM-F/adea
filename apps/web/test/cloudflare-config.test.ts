@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import config, { previewEnv, productionEnv } from '../cloudflare.config'
+import config, { GUEST_SHARE_SWEEP_SCHEDULE, previewEnv, productionEnv } from '../cloudflare.config'
 import { GUEST_REQUESTS_PER_MINUTE } from '../src/server/guest-share-request'
 
 type Resolved = {
@@ -258,6 +258,34 @@ describe('cloudflare.config.ts preview isolation', () => {
         simple: { limit: GUEST_REQUESTS_PER_MINUTE, period: 60 },
       },
     ])
+  })
+
+  test('the guest link sweep runs hourly in production, in both configs, and never on a Preview', async () => {
+    const production = evaluate({ isPreview: false, mode: undefined }) as unknown as {
+      worker: { triggers?: unknown }
+    }
+    expect(production.worker.triggers).toEqual([
+      { type: 'scheduled', schedule: GUEST_SHARE_SWEEP_SCHEDULE },
+    ])
+    expect(GUEST_SHARE_SWEEP_SCHEDULE).toBe('17 * * * *')
+    const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
+    const wrangler = JSON.parse(
+      text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
+    ) as { triggers?: unknown }
+    expect(wrangler.triggers).toEqual({ crons: [GUEST_SHARE_SWEEP_SCHEDULE] })
+    const before = Object.fromEntries(Object.keys(selection).map((key) => [key, process.env[key]]))
+    try {
+      Object.assign(process.env, selection)
+      const preview = evaluate({ isPreview: true, mode: 'preview' }) as unknown as {
+        worker: { triggers?: unknown }
+      }
+      expect(preview.worker.triggers).toBeUndefined()
+    } finally {
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
   })
 
   test('the Worker runs next to the production database, in both configs', async () => {

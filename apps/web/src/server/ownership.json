@@ -74,6 +74,7 @@
   "group-member-machine-route.ts": "effect-helper",
   "group-standing-read.ts": "promise-legacy",
   "guest-share-request.ts": "boundary-route-helper",
+  "guest-share-sweep.ts": "effect-helper",
   "lead-input-provenance.ts": "test-only",
   "lead-product-reader.ts": "promise-legacy",
   "lead-product-service-auth.ts": "promise-legacy",
