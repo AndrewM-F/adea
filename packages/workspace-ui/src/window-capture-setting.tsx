@@ -3,7 +3,6 @@ import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 
 import {
@@ -107,6 +106,9 @@ export function WindowCaptureSetting(props: { service: WindowCaptureService }) {
         <SettingsRow
           label="Capture a window"
           help="Pick another app's window and review the image before it joins a chat draft. Nothing is sent on its own."
+          // The notice sits under the label, where the row wraps it. In the control column it
+          // widened that column until the label broke one word per line under its help icon.
+          description={windowCaptureNotice(current())}
         >
           <div class="flex flex-col items-end gap-2">
             <div class="flex items-center gap-3">
@@ -150,13 +152,6 @@ export function WindowCaptureSetting(props: { service: WindowCaptureService }) {
                 children={false}
               />
             </div>
-            <Show when={windowCaptureNotice(current())}>
-              {(text) => (
-                <Text variant="caption" tone="muted" role="status">
-                  {text()}
-                </Text>
-              )}
-            </Show>
             <Show
               when={current().permission === 'denied' || current().permission === 'not_determined'}
             >

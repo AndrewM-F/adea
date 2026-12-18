@@ -185,6 +185,17 @@ describe('Capture a window', () => {
     })
     await waitFor(() => view.button('Open System Settings') !== undefined, 'the settings button')
     expect(view.container.textContent).toContain('needs Screen Recording')
+    // The notice is the row's description, under the label, not in the control column: there it
+    // widened the controls until the label broke one word per line under its help icon.
+    const label = view.container.querySelector('[data-slot="settings-row-label"]')!
+    const notice = [...view.container.querySelectorAll('p')].find((p) =>
+      p.textContent?.includes('needs Screen Recording')
+    )!
+    expect(notice.id).toBe(label.id.replace(/-label$/, '-description'))
+    expect(notice.closest('[data-slot="settings-row-control"]')).toBeNull()
+    expect(label.parentElement!.querySelector('[data-slot="settings-row-help"]')).not.toBeNull()
+    expect(label.parentElement!.contains(notice)).toBe(false)
+    expect(view.select()!.getAttribute('aria-describedby')).toContain(notice.id)
     view.button('Open System Settings')!.click()
     await waitFor(() => opened === 1, 'the pane to open')
   })
