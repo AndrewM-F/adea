@@ -27,7 +27,7 @@
 // asks (`mcpServers`), and at startup (`startMcpSidecars`) only when the network policy allows
 // background work. Turning an app off (`setEnabled`) stops it and keeps it from being offered.
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
@@ -60,6 +60,12 @@ import {
   type AppManifestSetting,
   type AppPermissionGrant,
 } from './manifest'
+import {
+  folderFingerprint,
+  personalAppFolders,
+  watchPersonalApps,
+  writePersonalAppsGuide,
+} from './personal-apps'
 import { resolveSandboxTools } from './sandbox-tools'
 import {
   createSidecarSandbox,
@@ -146,6 +152,11 @@ export type AppLibraryState = Readonly<{
   apps: readonly AppLibraryApp[]
   /** The organization's app policy, when one is installed on this computer. */
   policy: Readonly<{ managed: boolean; fullAccess: boolean; invalid?: true }>
+  /**
+   * Safe mode: every app but Adea's own is off. `forced` when ADEA was started with it
+   * (`--safe-mode`), so the App Library can't turn it off.
+   */
+  safeMode: Readonly<{ on: boolean; forced: boolean }>
   /** Apps a catalog revoked and this machine removed (data kept), with the catalog's reason. */
   revoked: readonly Readonly<{ id: string; reason: string; removedByAdea?: true }>[]
 }>
@@ -246,6 +257,13 @@ const SECRET_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
 const SECRET_MAX_BYTES = 16 * 1024
 /** Apps the owner turned off: their sidecars are not started for agents. */
 const APPS_OFF_FILE = 'apps-off.json'
+/** Present while safe mode is on (the App Library's switch); survives restarts until turned off. */
+const SAFE_MODE_FILE = 'safe-mode'
+/**
+ * What the window hears when personal apps change on disk, to load them again.
+ * @public The test-suite personal apps tests import this.
+ */
+export const APP_PACKAGES_CHANGED_EVENT = 'app-packages-changed'
 
 /**
  * The variable a sidecar reads secret `key` from: `apiKey` and `api_key` are both
@@ -435,6 +453,15 @@ export function createAppPackagesHost(
      * The organization's policy file; the platform's (`appPolicyPath`) by default, null for none.
      */
     policyPath?: string | null
+    /**
+     * The owner's personal apps folder (`~/.adea/apps`, personal-apps.ts): each app folder in it
+     * installs as their own and installs again when it changes. None by default.
+     */
+    personalRoot?: string | null
+    /** Started with safe mode (`--safe-mode`): only Adea's own apps load or run. */
+    safeMode?: boolean
+    /** Tells the window something changed (`APP_PACKAGES_CHANGED_EVENT`). */
+    publish?: (event: string, payload: unknown) => void
   }>
 ) {
   const sandbox =
@@ -469,6 +496,11 @@ export function createAppPackagesHost(
       ? appPolicyPath(process.platform, options.env ?? process.env)
       : options.policyPath
   const policy: AppPolicy = policyPath ? readAppPolicy(policyPath) : UNMANAGED_POLICY
+  const safeModeFile = join(options.root, SAFE_MODE_FILE)
+  let safeModeOn = options.safeMode === true || existsSync(safeModeFile)
+  const personalRoot = options.personalRoot ?? null
+  /** Each personal app folder's fingerprint when it was last installed (or found broken). */
+  const personalSeen = new Map<string, string>()
   const catalogs = new Map<string, Readonly<{ catalog: CatalogBody; verified: boolean }>>()
   const refreshing = new Map<string, Promise<void>>()
   const knownRevocations = new Map<string, readonly CatalogRevocation[]>()
@@ -688,6 +720,107 @@ export function createAppPackagesHost(
       trust.trustPublisher(trustKey(source, publisher, origin))
   }
 
+  /** In safe mode only Adea's own apps load, run or serve agents. */
+  function suppressed(app: Pick<InstalledApp, 'source'>): boolean {
+    return safeModeOn && app.source !== 'adea'
+  }
+
+  /** Turns safe mode on or off. On, every app but Adea's own stops now and stays off. */
+  function setSafeMode(on: boolean): AppLibraryState {
+    if (!on && options.safeMode) throw new Error('safe_mode_forced')
+    if (on) writeFileDurably(safeModeFile, '1\n')
+    else rmSync(safeModeFile, { force: true })
+    safeModeOn = on
+    if (on) for (const app of installer.list()) if (app.source !== 'adea') stopSidecars(app.id)
+    return state()
+  }
+
+  /** A folder install from inside the personal apps folder. */
+  function personal(app: Pick<InstalledApp, 'source' | 'origin'>): boolean {
+    return (
+      personalRoot !== null &&
+      app.source === LOCAL_SOURCE_ID &&
+      app.origin !== undefined &&
+      cwdWithin(app.origin, personalRoot) &&
+      app.origin !== personalRoot
+    )
+  }
+
+  /**
+   * Installs each personal app folder that changed since it was last seen, with everything it
+   * asks for (the owner's own code), and removes the ones whose folder is gone. A folder that
+   * doesn't make a valid package is skipped and its last good install stays. Returns the ids that
+   * changed.
+   */
+  function syncPersonalApps(): string[] {
+    if (personalRoot === null) return []
+    const changed: string[] = []
+    const folders = personalAppFolders(personalRoot)
+    for (const dir of folders) {
+      const fingerprint = folderFingerprint(dir)
+      if (personalSeen.get(dir) === fingerprint) continue
+      personalSeen.set(dir, fingerprint)
+      let staged: StagedPackage
+      try {
+        staged = installer.stageFolder(dir)
+      } catch {
+        continue
+      }
+      const { manifest } = staged
+      const mine = installer.get(manifest.id)
+      if (
+        // An app from a catalog, or another personal folder with the same id, keeps its place.
+        (mine &&
+          (mine.source !== LOCAL_SOURCE_ID ||
+            mine.sha256 === staged.sha256 ||
+            (personal(mine) && mine.origin !== dir))) ||
+        !policyAllows(policy, LOCAL_SOURCE_ID, manifest.id) ||
+        adeaRevocation(manifest.id, manifest.version) ||
+        compareSemver(manifest.minAdea, options.adeaVersion) > 0
+      ) {
+        installer.discardStaged(staged.token)
+        continue
+      }
+      stopSidecars(manifest.id)
+      try {
+        installer.commitStaged(staged.token, {
+          source: LOCAL_SOURCE_ID,
+          grants: manifest.permissions,
+        })
+      } catch {
+        continue
+      }
+      if (!mine) setEnabled(manifest.id, true)
+      changed.push(manifest.id)
+    }
+    const present = new Set(folders)
+    for (const dir of personalSeen.keys()) if (!present.has(dir)) personalSeen.delete(dir)
+    for (const app of installer.list()) {
+      if (!personal(app) || present.has(app.origin!)) continue
+      stopSidecars(app.id)
+      installer.uninstall(app.id, { keepData: true })
+      changed.push(app.id)
+    }
+    return changed
+  }
+
+  /**
+   * Writes the agent guide into the personal apps folder and installs what changes there, telling
+   * the window to load it. Returns the stop function.
+   */
+  function watchPersonal(): () => void {
+    if (personalRoot === null) return () => undefined
+    try {
+      writePersonalAppsGuide(personalRoot)
+    } catch {
+      // A folder ADEA can't write to still works for apps the owner puts there.
+    }
+    return watchPersonalApps(personalRoot, () => {
+      const ids = syncPersonalApps()
+      if (ids.length > 0) options.publish?.(APP_PACKAGES_CHANGED_EVENT, { ids })
+    })
+  }
+
   /** Reads every source's catalog. Called when the App Library opens and by actions. */
   async function refresh(): Promise<AppLibraryState> {
     await Promise.all(sources.list().map((source) => refreshSource(source)))
@@ -772,6 +905,7 @@ export function createAppPackagesHost(
         fullAccess: policy.fullAccess,
         ...(policy.invalid ? { invalid: true as const } : {}),
       },
+      safeMode: { on: safeModeOn, forced: options.safeMode === true },
       revoked: installer.revokedRemovals(),
     }
   }
@@ -1098,13 +1232,14 @@ export function createAppPackagesHost(
 
   /** Installed module apps whose files still verify, for the window to import. */
   async function loadable(): Promise<readonly LoadableApp[]> {
+    syncPersonalApps()
     await readLoadRevocations(installedModules())
     return installedModules().flatMap((app) => {
       const entry = app.manifest.module?.entry
       if (app.manifest.kind !== 'module' || !entry || app.manifest.sdk === undefined) return []
       if (adeaRevocation(app.id, app.version) || sourceRevocation(app.source, app.id, app.version))
         return []
-      if (!policyAllows(policy, app.source, app.id)) return []
+      if (!policyAllows(policy, app.source, app.id) || suppressed(app)) return []
       if (!installer.verify(app.id).ok) return []
       const beside = `${entry.slice(0, -'.js'.length)}.css`
       const css =
@@ -1112,14 +1247,17 @@ export function createAppPackagesHost(
       const base = `${APP_ROUTE_PREFIX}${app.id}/${app.version}/`
       const runtime = runtimeOf(app)
       const file = (path: string) => base + path.split('/').map(encodeURIComponent).join('/')
+      // A folder install can change without a new version (personal apps reinstall on every
+      // edit): its module and stylesheet URLs carry the package hash so the window imports anew.
+      const revision = app.source === LOCAL_SOURCE_ID ? `?rev=${app.sha256.slice(0, 16)}` : ''
       return [
         {
           id: app.id,
           version: app.version,
           name: app.manifest.name,
           sdk: app.manifest.sdk,
-          url: base + entry.split('/').map(encodeURIComponent).join('/'),
-          ...(css ? { css: base + css.split('/').map(encodeURIComponent).join('/') } : {}),
+          url: file(entry) + revision,
+          ...(css ? { css: file(css) + revision } : {}),
           base,
           grants: app.grants,
           ...(app.manifest.settings ? { settings: app.manifest.settings } : {}),
@@ -1361,7 +1499,8 @@ export function createAppPackagesHost(
         (app) =>
           app.manifest.sidecar?.scope === 'app' &&
           app.grants.includes('mcp-server') &&
-          !off.has(app.id)
+          !off.has(app.id) &&
+          !suppressed(app)
       )
   }
 
@@ -1394,6 +1533,7 @@ export function createAppPackagesHost(
       !app ||
       !sidecar ||
       off.has(id) ||
+      suppressed(app) ||
       !policyAllows(policy, app.source, id) ||
       adeaRevocation(id, app.version) ||
       sourceRevocation(app.source, id, app.version)
@@ -1567,7 +1707,8 @@ export function createAppPackagesHost(
         if (!cwd || !cwdWithin(cwd, record.root)) continue
       }
       if (off.has(record.app)) continue
-      if (!installer.get(record.app)?.grants.includes('mcp-server')) continue
+      const app = installer.get(record.app)
+      if (!app?.grants.includes('mcp-server') || suppressed(app)) continue
       const stdio = stdioServer(record.state.info)
       if (stdio) servers.push({ name: record.app.replaceAll('.', '-'), ...stdio })
     }
@@ -1604,6 +1745,9 @@ export function createAppPackagesHost(
     secrets,
     setEnabled,
     setFullAccess,
+    setSafeMode,
+    /** Starts installing personal apps as they change (`personalRoot`); returns the stop. */
+    watchPersonal,
     sidecarState,
     startSidecar,
     restartSidecar,
@@ -1665,6 +1809,10 @@ export function appPackagesCommands(
       host
         .update(stringArg(args, 'id'), args?.grants === undefined ? [] : grantsFrom(args.grants))
         .catch(refusal),
+    app_packages_set_safe_mode: (args) => {
+      if (typeof args?.on !== 'boolean') throw new Error('on_invalid')
+      return host.setSafeMode(args.on)
+    },
     app_packages_set_full_access: (args) => {
       if (typeof args?.on !== 'boolean') throw new Error('on_invalid')
       try {

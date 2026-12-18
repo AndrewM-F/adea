@@ -7,6 +7,7 @@ import {
   createAppPackagesHost,
 } from '../app-packages/host'
 import { allowOpaqueFrame, isFramedPageRequest } from '../app-packages/frame'
+import { defaultPersonalAppsRoot } from '../app-packages/personal-apps'
 import { insertHeadScripts, serveDesktopClient } from '../client-assets'
 import {
   proxyClientDevRequest,
@@ -952,7 +953,13 @@ const appPackages = createAppPackagesHost({
       return undefined
     }
   },
+  // Apps the owner or their agent writes in ~/.adea/apps install as their own and reload live.
+  personalRoot: clientOnly ? null : defaultPersonalAppsRoot(),
+  // `--safe-mode` (or ADEA_SAFE_MODE=1) starts with every app but ADEA's own off.
+  safeMode: process.argv.includes('--safe-mode') || process.env.ADEA_SAFE_MODE === '1',
+  publish: (event, payload) => gateway.publish(event, payload),
 })
+if (!clientOnly) appPackages.watchPersonal()
 // Agents get installed apps' MCP servers without the apps being opened: those sidecars start a
 // little after boot, unless background network is off (../network-policy.ts); then the first
 // harness launch that asks starts them.

@@ -18,11 +18,12 @@ import type {
 import type { AppSettingField } from '@adea-ai/app-sdk/settings'
 import type { AppDefinition } from '@adea-ai/app-sdk/define'
 import type { AppDescriptor } from '@adea-ai/app-sdk/frame-protocol'
-import { invoke, pickDesktopFolder } from './desktop-bridge'
+import { invoke, listen, pickDesktopFolder } from './desktop-bridge'
 
 const loaded = new Map<string, LoadableAppPackage>()
 const unloading = new Map<string, Promise<void>>()
 let sharedExposed: Promise<void> | undefined
+let listening = false
 
 /**
  * Publishes the modules installed apps share with the shell, once. On demand: a window with no
@@ -36,6 +37,13 @@ function exposeShared(): Promise<void> {
 }
 
 async function load(): Promise<readonly string[]> {
+  if (!listening) {
+    listening = true
+    // Personal apps (~/.adea/apps) install again when their files change; load the new build.
+    void listen('app-packages-changed', () => void load().catch(() => undefined)).catch(
+      () => undefined
+    )
+  }
   const apps = await invoke<readonly LoadableAppPackage[]>('app_packages_loadable')
   const appIds = new Set(apps.map((app) => app.id))
   await Promise.all([...loaded.keys()].filter((id) => !appIds.has(id)).map(unload))
@@ -49,7 +57,8 @@ async function load(): Promise<readonly string[]> {
   for (const app of apps) {
     await unloading.get(app.id)
     const current = loaded.get(app.id)
-    if (current?.version === app.version) {
+    // A folder install's URLs carry its package hash, so an edit without a new version reloads.
+    if (current?.version === app.version && current.url === app.url) {
       loaded.set(app.id, app)
       continue
     }
@@ -246,6 +255,7 @@ export function createDesktopAppPackages(devRuntime: DevRuntimeService): AppPack
       invoke<AppPackagesState>('app_packages_update', { id, ...(grants ? { grants } : {}) }),
     setFullAccess: (id: string, on: boolean) =>
       invoke<AppPackagesState>('app_packages_set_full_access', { id, on }),
+    setSafeMode: (on: boolean) => invoke<AppPackagesState>('app_packages_set_safe_mode', { on }),
     addLink: (url: string) => invoke<AppPackageLinkResult>('app_packages_add_link', { url }),
     // The desktop's own folder picker; the shell reads the folder, the window only names it.
     async stageFolder() {

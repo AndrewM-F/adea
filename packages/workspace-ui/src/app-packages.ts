@@ -67,6 +67,8 @@ export type AppPackagesState = Readonly<{
   apps: readonly AppPackage[]
   /** The organization's app policy, when one is installed. Absent from older shells. */
   policy?: Readonly<{ managed: boolean; fullAccess: boolean; invalid?: true }>
+  /** Safe mode: every app but ADEA's own is off. `forced` when ADEA started with it. */
+  safeMode?: Readonly<{ on: boolean; forced: boolean }>
   /** Apps a catalog revoked and this machine removed (their data kept), with the reason. */
   revoked: readonly Readonly<{ id: string; reason: string; removedByAdea?: true }>[]
 }>
@@ -127,6 +129,8 @@ export type AppPackagesLibraryService = Readonly<{
    * process without the sandbox) from the next start. Absent where the shell has no switch.
    */
   setFullAccess?(id: string, on: boolean): Promise<AppPackagesState>
+  /** Turns safe mode on or off. Absent where the shell has no safe mode. */
+  setSafeMode?(on: boolean): Promise<AppPackagesState>
   /** A catalog or package link the owner pasted. */
   addLink(url: string): Promise<AppPackageLinkResult>
   /**
@@ -322,6 +326,8 @@ export function appPackageFailureCopy(code: string): string {
       return 'This app is larger than ADEA allows. Nothing was installed.'
     case 'blocked_by_policy':
       return "Your organization doesn't allow this app."
+    case 'safe_mode_forced':
+      return 'ADEA was started in safe mode. Restart it normally to turn safe mode off.'
     default:
       return "That didn't work. Nothing changed. Try again."
   }
