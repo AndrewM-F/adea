@@ -119,7 +119,16 @@ describe('Dev sidebar runtime reads', () => {
           version: 4,
           terminalId: 'term',
           nativeConversationId: 'conv-1',
+          reopensInTerminal: true,
           pendingApprovals: [],
+        },
+        // A recorded conversation id alone is not enough: the host says whether it reopens.
+        {
+          id: 'r4',
+          runtimeSessionId: 'u',
+          state: 'awaiting_input',
+          terminalId: 'term',
+          nativeConversationId: 'conv-2',
         },
       ],
     }))
@@ -133,6 +142,7 @@ describe('Dev sidebar runtime reads', () => {
         terminalId: 'term',
         resumable: true,
       },
+      { id: 'r4', runtimeSessionId: 'u', state: 'awaiting_input', terminalId: 'term' },
     ])
   })
 

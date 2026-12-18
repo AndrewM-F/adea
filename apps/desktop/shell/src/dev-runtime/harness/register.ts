@@ -3326,10 +3326,19 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         .toSorted((left, right) => (right.startedAt ?? '').localeCompare(left.startedAt ?? ''))
       const cursor = typeof body.cursor === 'string' ? (body.cursor as string) : undefined
       const seeked = cursor ? itemsAll.filter((run) => (run.startedAt ?? '') < cursor) : itemsAll
-      // Held permission requests ride along as a host projection; they are never stored.
+      // Held permission requests ride along as a host projection; they are never stored. So does
+      // whether the run's conversation reopens in a terminal: the rule `dev.session.sleep` checks,
+      // so a client offers Sleep only where the host would take it.
       const items = seeked.slice(0, limit).map((run) => {
         const pendingApprovals = approvals.pendingFor(run.id)
-        return pendingApprovals.length > 0 ? { ...run, pendingApprovals } : run
+        const reopens = RUN_ACTIVE_STATES.includes(run.state) && canReopenInTerminal(run)
+        return pendingApprovals.length > 0 || reopens
+          ? {
+              ...run,
+              ...(pendingApprovals.length > 0 ? { pendingApprovals } : {}),
+              ...(reopens ? { reopensInTerminal: true as const } : {}),
+            }
+          : run
       })
       return {
         items,

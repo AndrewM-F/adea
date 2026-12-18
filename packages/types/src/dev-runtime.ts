@@ -1724,6 +1724,13 @@ export type HarnessRun = Readonly<{
    * (`dev.session.answerHarnessApproval`).
    */
   pendingApprovals?: readonly HarnessPendingApproval[]
+  /**
+   * The harness can reopen this run's conversation in a new terminal: its installation resumes
+   * conversations and the run recorded an id that harness takes. Projected by `dev.harness.runs`
+   * from the same rule `dev.session.sleep` checks, never stored, so a client offers Sleep only for
+   * a run the host would put to sleep.
+   */
+  reopensInTerminal?: true
 }>
 
 /** One permission request a structured run's harness is waiting on (see `HarnessRun`). */
@@ -5201,9 +5208,12 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'providerProfileId',
         'diagnostics',
         'pendingApprovals',
+        'reopensInTerminal',
       ],
       path
     )
+    if (item.reopensInTerminal !== undefined && item.reopensInTerminal !== true)
+      fail(`${path}.reopensInTerminal`, 'expected true')
     if (item.pendingApprovals !== undefined) {
       if (!Array.isArray(item.pendingApprovals) || item.pendingApprovals.length > 8)
         fail(`${path}.pendingApprovals`, 'expected at most 8 pending approvals')

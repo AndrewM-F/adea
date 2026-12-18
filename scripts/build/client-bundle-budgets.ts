@@ -730,18 +730,29 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // main 33c8efc: before 8,825,750 raw / 2,999,253 gzip / 709 files, after 8,827,180 / 2,999,939
 // (+1,430 / +686, no new files). Startup 1,385,835 / 492,464 (+599 / +265) and every view stay
 // inside their caps. Only the gzip total grows: measured value rounded up to the next 256 bytes.
+//
+// Re-measured Dec 18 2026 for the Dev device-check fixes (session group crash, pop-out draft
+// conflicts and live model settings, Sleep's host rule and busy state, Providers loading) with
+// `bun run test:bundle:dev-view` on main c13c34f, which already measures over its caps:
+// 8,834,938 raw / 3,001,834 gzip / 709 files, Dev View shell 513,551 / 188,781, Dev terminal
+// 1,132,631 / 358,824, Dev editor 897,562 / 315,201. With the fixes: 8,837,566 / 3,002,563
+// (+2,628 / +729, no new files), Dev View shell 514,306 / 188,990 (+755 / +209), Dev terminal
+// 1,133,386 / 359,030 (+755 / +206), Dev editor 898,317 / 315,409 (+755 / +208): the shared live
+// settings module and the sleep busy state ride in the Dev shell. Startup 1,386,458 / 492,634
+// (+179 / +52) and the other views stay inside their caps. Caps are the measured values, gzip
+// total rounded up to the next 256-byte boundary.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_832_702, gzipBytes: 3_000_064, fileCount: 709 },
+  total: { rawBytes: 8_837_566, gzipBytes: 3_002_624, fileCount: 709 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
     appLibrary: { rawBytes: 16_528, gzipBytes: 6_112 },
-    devShell: { rawBytes: 513_511, gzipBytes: 188_770 },
+    devShell: { rawBytes: 514_306, gzipBytes: 188_990 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_132_559, gzipBytes: 358_787 },
-    devEditor: { rawBytes: 897_522, gzipBytes: 315_188 },
+    devTerminal: { rawBytes: 1_133_386, gzipBytes: 359_030 },
+    devEditor: { rawBytes: 898_317, gzipBytes: 315_409 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }

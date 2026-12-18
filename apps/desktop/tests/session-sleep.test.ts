@@ -72,6 +72,11 @@ describe('session sleep recheck (adea#394)', () => {
     )
     expect(sessionSleepRefusal(facts({ run: { ...run, version: 6 } }))?.code).toBe('stale_version')
     expect(sessionSleepRefusal(facts({ run: { ...run, id: 'run_2' } }))?.code).toBe('stale_version')
+    // A turn that started since the plan: the person is told the agent is busy (device check,
+    // Dec 18: "the agent changed since the session was planned to sleep").
+    expect(
+      sessionSleepRefusal(facts({ run: { ...run, version: 6, state: 'working' } }))?.message
+    ).toBe('the agent is busy')
     expect(sessionSleepRefusal(facts({ run: undefined }))?.code).toBe('not_found')
     expect(
       sessionSleepRefusal(facts({ run: { ...run, runtimeSessionId: 'rs_other' } }))?.code

@@ -61,6 +61,13 @@ export function sessionSleepRefusal(facts: SessionSleepFacts): Refusal | undefin
     return refuse('stale_generation', 'the session changed since it was planned to sleep')
   if (!run || run.runtimeSessionId !== session.id)
     return refuse('not_found', 'the agent run is not this session’s')
+  // A turn that started since the plan moves the run: say what the person can act on.
+  if (
+    run.id === expected.harnessRunId &&
+    run.version !== expected.runVersion &&
+    run.state !== 'awaiting_input'
+  )
+    return refuse('stale_version', 'the agent is busy')
   if (run.id !== expected.harnessRunId || run.version !== expected.runVersion)
     return refuse('stale_version', 'the agent changed since the session was planned to sleep')
   if (run.alongside === true)

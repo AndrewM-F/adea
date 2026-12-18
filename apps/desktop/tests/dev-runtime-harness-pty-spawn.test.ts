@@ -394,6 +394,14 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
         launched.nativeConversationId,
       ])
       expect(realpathSync(spawned.cwd)).toBe(realpathSync(WORKTREE_ROOT))
+      // The run list says the conversation reopens in a terminal: the rule session sleep checks,
+      // so the client offers Sleep only where the host would take it.
+      const listedRuns = okValue(
+        await channel.execute(
+          commandFor('dev.harness.runs', SCOPE_A, { runtimeSessionId: session.id, limit: 20 })
+        )
+      ) as unknown as { items: Array<{ id: string; reopensInTerminal?: true }> }
+      expect(listedRuns.items.find((run) => run.id === launched.id)?.reopensInTerminal).toBe(true)
 
       // The run's terminal is a first-class terminal on the session.
       const terminals = okValue(
