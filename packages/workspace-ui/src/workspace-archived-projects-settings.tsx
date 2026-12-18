@@ -61,6 +61,7 @@ export function WorkspaceArchivedProjectsSettings(props: {
     <SettingsRow
       label="Archived projects"
       help={`Projects in ${props.workspace.name} that were archived. Restore one to bring it back.`}
+      orientation="vertical"
     >
       <div class="flex flex-col gap-2">
         <Show

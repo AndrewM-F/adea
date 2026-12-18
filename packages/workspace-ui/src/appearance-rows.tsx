@@ -113,7 +113,6 @@ export function GlobalAppearanceRows() {
           <AppearanceSettingsRow
             title="Window Opacity"
             icon={<Blend />}
-            compact
             description={
               state().choice === 'system' && state().systemSource === 'omarchy'
                 ? 'Following Omarchy'

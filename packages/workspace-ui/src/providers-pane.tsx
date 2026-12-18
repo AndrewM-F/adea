@@ -1223,18 +1223,22 @@ function ProviderRow(props: {
   return (
     <div
       data-slot="provider-row"
-      class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+      class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4"
     >
-      <div class="flex min-w-0 items-center gap-3">
+      <div class="flex min-w-0 flex-auto items-center gap-3">
         <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
           <ProviderMark providerId={props.providerId} name={props.name} class="size-4" />
         </span>
-        <div class="flex min-w-0 flex-col gap-0.5">
+        <div class="flex min-w-0 flex-auto flex-col gap-0.5">
           <span class="truncate text-sm font-medium">{props.name}</span>
-          <span class="truncate text-sm text-muted-foreground">{props.description}</span>
+          <span class="truncate text-sm text-muted-foreground contain-inline-size">
+            {props.description}
+          </span>
         </div>
       </div>
-      {props.children}
+      <div class="ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+        {props.children}
+      </div>
     </div>
   )
 }

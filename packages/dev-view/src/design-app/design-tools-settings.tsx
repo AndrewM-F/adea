@@ -9,6 +9,7 @@ import { emptyDesignState } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import {
   Dialog,
   DialogContent,
@@ -46,11 +47,9 @@ export function DesignToolsSettings(props: DesignToolsSettingsProps) {
       when={ready() && props.runtime}
       fallback={
         <SettingsSection title="Design tools">
-          <SettingsRow label="Status">
-            <span role="status" class="text-sm text-muted-foreground">
-              Design tools need Adea Desktop on this computer.
-            </span>
-          </SettingsRow>
+          <EmptyDescription role="status">
+            Design tools need Adea Desktop on this computer.
+          </EmptyDescription>
         </SettingsSection>
       }
     >

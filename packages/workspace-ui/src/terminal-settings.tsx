@@ -146,7 +146,7 @@ export function TerminalAppearanceRows(props: { runtime?: DevRuntimeService }) {
           }}
         />
       </AppearanceSettingsRow>
-      <AppearanceSettingsRow title="Cursor" icon={<TextCursor />} compact>
+      <AppearanceSettingsRow title="Cursor" icon={<TextCursor />}>
         {/* One line beside the title: the style as three glyph buttons, then Blink. It wraps
             under the title only when the panel is too narrow for both. */}
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2">

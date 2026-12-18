@@ -38,7 +38,11 @@ export function WorkspaceArchivedSettings(props: { client: AgentHqApiClient }) {
   }
 
   return (
-    <SettingsRow label="Archived workspaces" help="Hidden workspaces you own.">
+    <SettingsRow
+      label="Archived workspaces"
+      help="Hidden workspaces you own."
+      orientation="vertical"
+    >
       <div class="flex flex-col gap-2">
         <Show
           when={!archived.isPending}

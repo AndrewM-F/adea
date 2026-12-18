@@ -1,9 +1,9 @@
 // Settings › Notifications › Permission, exercised as a person uses it: the OS answer in one
-// word, Open System Settings only when notifications are off, Send test with its outcome on the
-// same line, and a fresh read when the window comes back from System Settings. The DOM is
+// word, Open System Settings only when notifications are off, Send test with its outcome as a
+// toast, and a fresh read when the window comes back from System Settings. The DOM is
 // registered before the components load because Solid's browser build decides what it is when it
 // is imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type {
@@ -14,6 +14,27 @@ import type {
 
 GlobalRegistrator.register()
 
+// Record toast titles instead of mounting a toaster; the real module goes back afterwards.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const toasts: string[] = []
+let toastId = 0
+const shown = (title: string) => {
+  toasts.push(title)
+  return ++toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: () => undefined,
+  },
+}))
+
 const { render } = await import('@solidjs/web')
 const { NotificationPermissionSetting, notificationStatusText, notificationTestText } =
   await import('../../src/notification-permission-setting')
@@ -22,8 +43,10 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  toasts.length = 0
 })
 afterAll(async () => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -157,14 +180,14 @@ describe('Notifications › Permission', () => {
     expect(button('Send test')).toBeDefined()
   })
 
-  test('Send test reports its outcome inline and reads the status again', async () => {
+  test('Send test reports its outcome in a toast and reads the status again', async () => {
     const { value, calls } = service({
       current: () => ({ state: 'not_determined', canOpenSettings: true }),
     })
     const { container, button } = mount(value)
     await waitFor(() => container.textContent!.includes('Not asked yet'), 'the status')
     button('Send test')!.click()
-    await waitFor(() => container.textContent!.includes('Sent.'), 'the outcome')
+    await waitFor(() => toasts.includes('Sent.'), 'the outcome')
     await waitFor(() => calls.filter((call) => call === 'status').length >= 2, 'a fresh read')
     expect(calls).toContain('sendTest')
   })
@@ -175,10 +198,10 @@ describe('Notifications › Permission', () => {
         throw new Error('bridge down')
       },
     })
-    const { container, button } = mount(value)
+    const { button } = mount(value)
     await waitFor(() => button('Send test') !== undefined, 'Send test')
     button('Send test')!.click()
-    await waitFor(() => container.textContent!.includes('Could not send.'), 'the failure')
+    await waitFor(() => toasts.includes('Could not send.'), 'the failure')
   })
 
   test('coming back to the window reads the status again', async () => {

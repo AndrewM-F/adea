@@ -17,6 +17,7 @@ import {
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { useQueryClient } from '@tanstack/solid-query'
+import { notify } from '@adea-ai/app-ui/lib/notify'
 import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -61,7 +62,6 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
   const [state, setState] = createSignal<Readonly<{ status: string; enabled: boolean }>>()
   const [unavailable, setUnavailable] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
-  const [failed, setFailed] = createSignal(false)
   const read = async (workspaceId: string) => {
     try {
       const next = await props.client.piHostSwitch(workspaceId)
@@ -90,7 +90,6 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
   )
   const toggle = async (enabled: boolean) => {
     setBusy(true)
-    setFailed(false)
     try {
       setState(await props.client.setPiHostEnabled(props.workspaceId, enabled))
       // The keys and models live behind the host: read them again for its new state.
@@ -99,7 +98,7 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
         queryKey: modelConnectionsQueryKeys.all(props.workspaceId),
       })
     } catch {
-      setFailed(true)
+      notify('error', 'Couldn’t change it. Try again.', { key: 'octy-pi-host' })
     } finally {
       setBusy(false)
     }
@@ -110,21 +109,10 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
       <SettingsRow
         label="Run Octy on this computer"
         help="Turn off to stop Octy’s Pi host here. Octy can’t run turns on this computer while it is off."
+        description={unavailable() ? 'Needs Adea Desktop on this computer.' : undefined}
       >
         <div class="flex items-center gap-2">
-          <Show
-            when={!unavailable()}
-            fallback={
-              <span role="status" class="text-sm text-muted-foreground">
-                Needs Adea Desktop on this computer.
-              </span>
-            }
-          >
-            <Show when={failed()}>
-              <span role="status" class="text-xs text-destructive">
-                Couldn’t change it. Try again.
-              </span>
-            </Show>
+          <Show when={!unavailable()}>
             <StatusChip tone={chip().tone} label={chip().label} data-pi-host-status="" />
             <Switch
               checked={state()?.enabled ?? true}
@@ -202,13 +190,11 @@ export function OctyRunsOnSection(props: {
   const [machines, setMachines] = createSignal<readonly OctyHostMachine[]>([])
   const [thisDeviceId, setThisDeviceId] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
-  const [failed, setFailed] = createSignal(false)
   const request = <T,>(path: string, init: RequestInit) => props.client.relayJson<T>(path, init)
   createEffect(
     () => props.workspaceId,
     (workspaceId) => {
       setHost(undefined)
-      setFailed(false)
       void (async () => {
         const { readOctyHost } = await import('@adea-ai/api-client/relay-machines')
         const [read, nodes, device] = await Promise.all([
@@ -258,14 +244,13 @@ export function OctyRunsOnSection(props: {
     const next = option.value
     if (next === host()) return
     setBusy(true)
-    setFailed(false)
     try {
       const { writeOctyHost } = await import('@adea-ai/api-client/relay-machines')
       const saved = await writeOctyHost(request, props.workspaceId, next)
       setHost(saved.host)
       chooseMachine(props.workspaceId, saved.host)
     } catch {
-      setFailed(true)
+      notify('error', 'Couldn’t change it. Only workspace admins can.', { key: 'octy-runs-on' })
     } finally {
       setBusy(false)
     }
@@ -274,11 +259,6 @@ export function OctyRunsOnSection(props: {
     <SettingsSection title="Runs on" help={RUNS_ON_HELP}>
       <SettingsRow label="Octy machine" help="Every member’s Octy turns run here.">
         <div class="flex items-center gap-2">
-          <Show when={failed()}>
-            <span role="status" class="text-xs text-destructive">
-              Couldn’t change it. Only workspace admins can.
-            </span>
-          </Show>
           <Select<HostChoice>
             options={options()}
             value={selected()}
@@ -359,8 +339,13 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
   }
   return (
     <SettingsSection title="Who pays" help={PAYER_HELP}>
-      <SettingsRow label="Default payer" help="Used for every Octy turn in this workspace.">
-        <div class="flex w-58 max-w-full flex-col gap-1">
+      <SettingsRow
+        label="Default payer"
+        help="Used for every Octy turn in this workspace."
+        description={conflict() ?? undefined}
+        data-payer-conflict={conflict() ? '' : undefined}
+      >
+        <div class="flex w-58 max-w-full">
           <Select<PayerChoice>
             options={options()}
             value={selected()}
@@ -395,13 +380,6 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
             </SelectTrigger>
             <SelectContent />
           </Select>
-          <p
-            role="status"
-            class={conflict() ? 'text-xs text-warning' : 'sr-only'}
-            data-payer-conflict={conflict() ? '' : undefined}
-          >
-            {conflict()}
-          </p>
         </div>
       </SettingsRow>
     </SettingsSection>
