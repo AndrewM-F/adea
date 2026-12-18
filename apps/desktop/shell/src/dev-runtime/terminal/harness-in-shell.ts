@@ -47,6 +47,27 @@ export function harnessCommandLine(input: {
 }
 
 /**
+ * The longest harness line typed at a prompt, in bytes. A terminal in canonical mode reads at most
+ * MAX_CANON bytes a line (1024 on macOS); past it zsh got a line cut mid-string and waited for its
+ * closing quote, so the harness never started (Andrew, Dec 18: OpenPencil's `--mcp-config`).
+ */
+export const HARNESS_TYPED_LINE_MAX_BYTES = 768
+
+/**
+ * The line to type for `line`: itself when it fits, else `. <script>` for a script holding it. The
+ * script removes itself first and is sourced, so the harness still runs in the prompt's shell and
+ * the wrapper's events report its start and exit as they would for the typed line.
+ */
+export function typedHarnessLine(
+  line: string,
+  script: Readonly<{ path: string; write: (content: string) => void }>
+): string {
+  if (new TextEncoder().encode(line).length <= HARNESS_TYPED_LINE_MAX_BYTES) return line
+  script.write(`rm -f -- ${shellWord(script.path)}\n${line}\n`)
+  return `. ${shellWord(script.path)}`
+}
+
+/**
  * The command name a harness runs by inside a sandbox: the sandbox has its own install, so never
  * the host's executable path. The harness's family names it first (`claude` for `claude-code`):
  * the host's executable is discovered through links to its real file, and Claude Code's own

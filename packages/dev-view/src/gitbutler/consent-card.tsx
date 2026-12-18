@@ -316,6 +316,7 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
                   <AccordionContent>
                     <ul class="dev-gitbutler-consent__points">
                       <li>Agents work side by side on their own branches.</li>
+                      <li>Agent edits are committed to their branch after each turn.</li>
                       <li>Stack branches without merge conflicts.</li>
                       <li>Undo any operation.</li>
                     </ul>

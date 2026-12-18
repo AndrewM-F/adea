@@ -3,7 +3,15 @@
 // gets them as its only `--mcp-config` servers, and terminal Claude Code and Codex get them as
 // per-launch flags. The saved state decodes strictly, so a damaged file hands no launch a server.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -16,6 +24,14 @@ import {
   tomlString,
 } from '../shell/src/dev-runtime/harness/mcp-servers'
 import { createDesignStore } from '../shell/src/dev-runtime/design/store'
+import {
+  removeSessionLaunchFiles,
+  writeSessionLaunchFile,
+} from '../shell/src/dev-runtime/harness/launch-files'
+import {
+  HARNESS_TYPED_LINE_MAX_BYTES,
+  harnessCommandLine,
+} from '../shell/src/dev-runtime/terminal/harness-in-shell'
 
 const homes: string[] = []
 afterEach(() => {
@@ -147,6 +163,43 @@ describe('Design MCP servers in harness launches', () => {
     for (const family of ['pi', 'opencode', 'gemini', undefined])
       expect(terminalMcpArgs(family, [figma, board])).toEqual([])
     expect(terminalMcpArgs('codex', [])).toEqual([])
+  })
+
+  test('terminal Claude Code reads its MCP document from a 0600 session file', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-mcp-file-'))
+    try {
+      // OpenPencil's community server: a long stdio env that inline made zsh's line cut mid-string.
+      const pencil = {
+        name: 'community-open-pencil',
+        command: '/Applications/Adea (Dev).app/Contents/Resources/bun',
+        args: ['/Users/someone/Library/Application Support/Adea (Dev)/apps/open-pencil/mcp.mjs'],
+        env: Object.fromEntries(
+          Array.from({ length: 12 }, (_, i) => [`OPENPENCIL_SETTING_${i}`, 'x'.repeat(60)])
+        ),
+      }
+      const args = terminalMcpArgs('claude-code', [figma, board, pencil], (json) =>
+        writeSessionLaunchFile(dataDir, 'session-1', '.mcp.json', json)
+      )
+      expect(args[0]).toBe('--mcp-config')
+      const path = args[1]!
+      expect(path.startsWith(join(dataDir, 'dev-runtime', 'harness', 'launch', 'session-1'))).toBe(
+        true
+      )
+      expect(statSync(path).mode & 0o777).toBe(0o600)
+      expect(Object.keys(JSON.parse(readFileSync(path, 'utf8')).mcpServers)).toEqual([
+        'figma',
+        'adea-design',
+        'community-open-pencil',
+      ])
+      const line = harnessCommandLine({ executable: '/usr/local/bin/claude', args })
+      expect(new TextEncoder().encode(line).length).toBeLessThan(HARNESS_TYPED_LINE_MAX_BYTES)
+      // A session id no folder name can carry keeps the document inline.
+      expect(writeSessionLaunchFile(dataDir, '../x', '.mcp.json', '{}')).toBeUndefined()
+      removeSessionLaunchFiles(dataDir, 'session-1')
+      expect(existsSync(path)).toBe(false)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
   })
 
   test('Codex gets one mcp_servers override; the isolation keeps a name both use', () => {

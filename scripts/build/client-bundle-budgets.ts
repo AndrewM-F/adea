@@ -741,18 +741,24 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // settings module and the sleep busy state ride in the Dev shell. Startup 1,386,458 / 492,634
 // (+179 / +52) and the other views stay inside their caps. Caps are the measured values, gzip
 // total rounded up to the next 256-byte boundary.
+//
+// Re-measured Dec 18 2026 for the session-commit / MCP-launch fixes (review-note keys stay in the
+// note, the Git bar names the session's GitButler branch, the auto-commit line in GitButler's
+// Learn more) with `bun run test:bundle:dev-view`, before and after on the same machine: total
+// +674 raw / +322 gzip / +1 file, Dev View shell +144 / +195, Dev terminal +144 / +192, Dev editor
+// +144 / +195. Each cap grows by exactly its measured delta, gzip total rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_837_566, gzipBytes: 3_002_624, fileCount: 709 },
+  total: { rawBytes: 8_838_240, gzipBytes: 3_003_136, fileCount: 710 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 330_100, gzipBytes: 127_600 },
     appLibrary: { rawBytes: 16_528, gzipBytes: 6_112 },
-    devShell: { rawBytes: 514_306, gzipBytes: 188_990 },
+    devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_133_386, gzipBytes: 359_030 },
-    devEditor: { rawBytes: 898_317, gzipBytes: 315_409 },
+    devTerminal: { rawBytes: 1_133_530, gzipBytes: 359_222 },
+    devEditor: { rawBytes: 898_461, gzipBytes: 315_604 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }

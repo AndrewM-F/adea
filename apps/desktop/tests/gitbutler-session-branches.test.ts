@@ -13,6 +13,12 @@ import {
   sessionBranchRule,
   toolCallPaths,
 } from '../shell/src/gitbutler/session-branches'
+import {
+  turnShare,
+  nodeSessionFiles,
+  replayChange,
+  type SessionFiles,
+} from '../shell/src/gitbutler/agent-hunks'
 
 const fixtures = join(import.meta.dir, '..', 'shell', 'src', 'gitbutler', 'fixtures')
 
@@ -259,7 +265,27 @@ describe('session branch coordinator', () => {
   test('a failed edit claims nothing; the same file edited successfully is committed', async () => {
     const dirty = ['preexisting.txt']
     const { cli, commits } = fakeCli(() => dirty)
-    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    // The file had the person's change before; the agent's turn adds one line of its own.
+    const text = new Map([['preexisting.txt', 'one\ntwo\nhuman\n']])
+    const files: SessionFiles = {
+      read: async (_repo, path) => text.get(path),
+      committed: async () => 'one\ntwo\n',
+      write: async (_repo, path, content) => {
+        text.set(path, content)
+      },
+    }
+    const committedText: string[] = []
+    const commit = cli.commit
+    const coordinator = createSessionBranchCoordinator({
+      cli: () => ({
+        ...cli,
+        commit: async (...args) => {
+          committedText.push(text.get('preexisting.txt')!)
+          return commit(...args)
+        },
+      }),
+      files,
+    })
     await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Editor' })
     await coordinator.turnStarted('a')
     await edit(coordinator, 'a', 'e-1', '/repo/preexisting.txt', 'failed')
@@ -268,11 +294,37 @@ describe('session branch coordinator', () => {
     })
     await coordinator.turnStarted('a')
     await edit(coordinator, 'a', 'e-2', '/repo/preexisting.txt')
+    text.set('preexisting.txt', 'agent\none\ntwo\nhuman\n')
     expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
       kind: 'committed',
       paths: ['preexisting.txt'],
     })
     expect(commits).toEqual([{ branch: 'adea/editor', paths: ['preexisting.txt'] }])
+    // Only the agent's line was committed; the person's line is back, uncommitted.
+    expect(committedText).toEqual(['agent\none\ntwo\n'])
+    expect(text.get('preexisting.txt')).toBe('agent\none\ntwo\nhuman\n')
+  })
+
+  test('a file with changes the turn cannot be told apart from stays uncommitted', async () => {
+    const { cli, commits } = fakeCli(() => ['notes.txt'])
+    // The person changed the line the agent then changed again.
+    const text = new Map([['notes.txt', 'mine\n']])
+    const coordinator = createSessionBranchCoordinator({
+      cli: () => cli,
+      files: {
+        read: async (_repo, path) => text.get(path),
+        committed: async () => 'x\n',
+        write: async () => {},
+      },
+    })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Notes' })
+    await coordinator.turnStarted('a')
+    await edit(coordinator, 'a', 'n-1', '/repo/notes.txt')
+    text.set('notes.txt', 'agent\n')
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    expect(commits).toEqual([])
   })
 
   test('overlapping turns leave hookless writes uncommitted, whichever finishes last', async () => {
@@ -476,4 +528,84 @@ describe.skipIf(real.state !== 'installed')('real GitButler', () => {
     // Both sessions stayed in this one checkout: no worktrees were made.
     expect(git(repo, 'worktree', 'list').trim().split('\n')).toHaveLength(1)
   }, 60_000)
+})
+
+describe('the turn’s own hunks in a real checkout', () => {
+  test('math.js: the person’s appended line stays out of the agent’s change', async () => {
+    const repo = tempDir()
+    const run = (...args: string[]) =>
+      spawnSync('git', args, {
+        cwd: repo,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 't',
+          GIT_AUTHOR_EMAIL: 't@example.com',
+          GIT_COMMITTER_NAME: 't',
+          GIT_COMMITTER_EMAIL: 't@example.com',
+        },
+      })
+    run('init', '-q')
+    const committed = 'export const add = (a, b) => a + b\nexport const div = (a, b) => a / b\n'
+    writeFileSync(join(repo, 'math.js'), committed)
+    run('add', 'math.js')
+    run('commit', '-q', '-m', 'init')
+    // The person appends a line outside the agent; then the agent's turn changes div.
+    const before = `${committed}// mine\n`
+    writeFileSync(join(repo, 'math.js'), before)
+    const snapshot = await nodeSessionFiles.read(repo, 'math.js')
+    writeFileSync(join(repo, 'math.js'), before.replace('a / b', '(b === 0 ? NaN : a / b)'))
+    const share = await turnShare(nodeSessionFiles, repo, 'math.js', snapshot)
+    expect(share).toEqual({
+      kind: 'split',
+      after: `${committed.replace('a / b', '(b === 0 ? NaN : a / b)')}// mine\n`,
+      agentOnly: committed.replace('a / b', '(b === 0 ? NaN : a / b)'),
+    })
+    // A file HEAD does not have is never split: it waits for the person.
+    writeFileSync(join(repo, 'new.js'), 'x\n')
+    expect(await turnShare(nodeSessionFiles, repo, 'new.js', 'y\n')).toEqual({ kind: 'none' })
+    // A turn whose write came before its starting state was read commits as before.
+    expect(await turnShare(nodeSessionFiles, repo, 'new.js', 'x\n')).toEqual({ kind: 'whole' })
+  })
+})
+
+describe('replaying a turn’s change on the committed file', () => {
+  test('hunks land beside the person’s lines; one over them refuses', () => {
+    const committed = 'a\nb\nc\nd\n'
+    const before = 'a\nb\nc\nd\nmine\n'
+    expect(replayChange(before, 'a\nB\nc\nd\nmine\n', committed)).toBe('a\nB\nc\nd\n')
+    expect(replayChange(before, 'top\na\nb\nc\nd\nmine\n', committed)).toBe('top\na\nb\nc\nd\n')
+    // A line added after only the person's lines has no place of its own in the committed file.
+    expect(replayChange(before, `${before}end\n`, committed)).toBeUndefined()
+    // The person changed b; the agent changed it again: not the agent's alone.
+    expect(replayChange('a\nB\nc\nd\n', 'a\nBB\nc\nd\n', committed)).toBeUndefined()
+    expect(replayChange(before, 'a\nb\nd\nmine\n', committed)).toBe('a\nb\nd\n')
+    expect(replayChange('', 'x\n', '')).toBe('x\n')
+  })
+
+  test('random edits on either side keep the person’s lines out', () => {
+    let seed = 7
+    const rand = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return seed % n
+    }
+    for (let round = 0; round < 200; round++) {
+      const base = Array.from({ length: 6 + rand(30) }, (_, i) => `line ${i}\n`)
+      // The person changes the first half, the agent the second: they never touch the same line.
+      const half = Math.floor(base.length / 2)
+      const human = [...base]
+      // At least one untouched line (`half`) always sits between the two.
+      human.splice(rand(half - 1), rand(3), ...Array.from({ length: rand(3) }, (_, i) => `h${i}\n`))
+      const offset = human.length - base.length
+      const agentAt = half + 1 + rand(base.length - half - 1)
+      const agent = [...human]
+      const replaced = Math.min(rand(3), base.length - agentAt)
+      const added = Array.from({ length: rand(3) }, (_, i) => `a${round}-${i}\n`)
+      agent.splice(agentAt + offset, replaced, ...added)
+      const expected = [...base]
+      expected.splice(agentAt, replaced, ...added)
+      const got = replayChange(human.join(''), agent.join(''), base.join(''))
+      expect(got).toBe(expected.join(''))
+    }
+  })
 })

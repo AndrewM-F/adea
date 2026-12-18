@@ -105,6 +105,7 @@ import {
   terminalMcpArgs,
   type HarnessMcpServer,
 } from './mcp-servers'
+import { removeSessionLaunchFiles, writeSessionLaunchFile } from './launch-files'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import {
   createNativeTranscriptMapper,
@@ -2627,7 +2628,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
             ? terminalMcpArgs(
                 installation.family,
                 (await designMcpFor(isolationCwd, alongside ? undefined : params.session.id))
-                  .mcpServers ?? []
+                  .mcpServers ?? [],
+                (json) =>
+                  writeSessionLaunchFile(input.dataDir, params.session.id, '.mcp.json', json)
               )
             : []),
           ...(openCodeServer ? ['--port', String(openCodeServer.port)] : []),
@@ -4023,6 +4026,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
    * app quit: a whole agent runtime (often 150-400 MB) per closed session tab.
    */
   async function endSessionLanes(runtimeSessionId: string, detail: string): Promise<void> {
+    removeSessionLaunchFiles(input.dataDir, runtimeSessionId)
     const live = lane
       .list({ runtimeSessionId })
       .filter((connection) => connection.state === 'ready' || connection.state === 'connecting')

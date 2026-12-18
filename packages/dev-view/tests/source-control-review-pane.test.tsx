@@ -183,6 +183,14 @@ async function addNoteOnHunk(container: HTMLElement, text: string) {
   expect(container.querySelector('[data-review-composer]')?.textContent).toContain('Lines 11–12')
   expect(container.querySelectorAll('.dev-sc__diff-line--marked').length).toBe(3)
   const field = container.querySelector<HTMLTextAreaElement>('[aria-label^="Review note on"]')!
+  // Typed keys stay in the note: j, k, n and p are diff navigation everywhere else in the diff.
+  field.focus()
+  for (const key of ['n', 'j', 'k', 'p', 'ArrowDown']) {
+    const typed = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    field.dispatchEvent(typed)
+    expect(typed.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(field)
+  }
   field.value = text
   field.dispatchEvent(new Event('input', { bubbles: true }))
   const add = [...container.querySelectorAll('button')].find(

@@ -21,8 +21,10 @@ import {
   guestHarnessCommand,
   guestHarnessLine,
   harnessCommandLine,
+  HARNESS_TYPED_LINE_MAX_BYTES,
   sandboxHarnessLine,
   shellWord,
+  typedHarnessLine,
 } from '../shell/src/dev-runtime/terminal/harness-in-shell'
 
 const KEY = '0123456789abcdef'.repeat(2)
@@ -279,4 +281,42 @@ test('pi is fetched into a sandbox that lacks it, once; other harnesses are type
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+describe('a harness line too long for one terminal line', () => {
+  test('is sourced from a self-removing script; a short line is typed as it is', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-typed-line-'))
+    try {
+      const path = join(dir, 'launch.sh')
+      const written: string[] = []
+      const script = { path, write: (content: string) => written.push(content) }
+      expect(typedHarnessLine('claude --resume abc', script)).toBe('claude --resume abc')
+      expect(written).toEqual([])
+      // Codex's inline `-c mcp_servers={…}` has no file form; the whole line moves instead.
+      const long = harnessCommandLine({
+        executable: '/opt/codex',
+        args: ['-c', `mcp_servers={pencil={command="/opt/bun",env={K="${'v'.repeat(1500)}"}}}`],
+      })
+      const typed = typedHarnessLine(long, {
+        path,
+        write: (content) => writeFileSync(path, content, { mode: 0o600 }),
+      })
+      expect(typed).toBe(`. ${path}`)
+      expect(encoder.encode(typed).length).toBeLessThan(HARNESS_TYPED_LINE_MAX_BYTES)
+      expect(readFileSync(path, 'utf8')).toBe(`rm -f -- ${path}\n${long}\n`)
+      // Sourced by a POSIX shell, it runs the line and leaves no file behind.
+      const bin = join(dir, 'codex')
+      writeFileSync(bin, '#!/bin/sh\nprintf "%s" "$2" | wc -c\n')
+      chmodSync(bin, 0o755)
+      const sourced = typedHarnessLine(long.replace('/opt/codex', bin), {
+        path,
+        write: (content) => writeFileSync(path, content, { mode: 0o600 }),
+      })
+      const run = spawnSync('sh', ['-c', sourced], { encoding: 'utf8' })
+      expect(run.stdout.trim()).toBe(String(long.length - "/opt/codex -c ''".length))
+      expect(() => readFileSync(path)).toThrow()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
