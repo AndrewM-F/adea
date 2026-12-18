@@ -37,11 +37,60 @@ export const ZIG_VERSION = '0.17.0'
 // STATUS_ILLEGAL_INSTRUCTION (exit 29) on the qualifying runner, so every Windows
 // binary targets a fixed baseline instead.
 export const ZIG_WINDOWS_TARGET = ['-Dtarget=x86_64-windows-gnu', '-Dcpu=x86_64_v2']
-const ZIG_WINDOWS_X64_URL = 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip'
+const ZIG_WINDOWS_X64_FILE = 'zig-x86_64-windows-0.17.0.zip'
 const ZIG_WINDOWS_X64_SHA256 = 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428'
 const ZIG_WINDOWS_X64_SIZE = 100_268_137
 
 const ELECTROBUN_SOURCE_URL = 'https://github.com/blackboardsh/electrobun.git'
+
+// ziglang.org throttles CI traffic: GitHub's Windows runner fetched the 100 MB archive at about
+// 90 KB/s (18.6 min for v0.164.1), and the Zig project asks automated downloads to use the
+// community mirrors it lists in https://ziglang.org/download/community-mirrors.txt. The archive
+// is pinned by size and SHA-256, so a mirror can only serve ziglang.org's exact bytes. The same
+// list is in @adea-ai/app-framework-release-tools (zigArchiveSources) for the Setup.exe stage.
+export const ZIG_COMMUNITY_MIRRORS = [
+  'https://pkg.hexops.org/zig',
+  'https://zig.linus.dev/zig',
+  'https://zig.squirl.dev',
+  'https://zig.mirror.mschae23.de/zig',
+  'https://ziglang.freetls.fastly.net',
+  'https://zig.tilok.dev',
+  'https://zig-mirror.tsimnet.eu/zig',
+  'https://pkg.earth/zig',
+  'https://fs.liujiacai.net/zigbuilds',
+  'https://zig.chainsafe.dev',
+  'https://zig.savalione.com',
+  'https://zig.bcr.ist',
+  'https://zig.vortan.dev/zig',
+  'https://pkg.alexrp.com/zig',
+] as const
+const ZIG_MIRROR_ATTEMPTS = 4
+const ZIG_MIRROR_TIMEOUT_MS = 6 * 60_000
+const ZIG_OFFICIAL_TIMEOUT_MS = 25 * 60_000
+
+export interface ZigSource {
+  readonly url: string
+  readonly host: string
+  readonly timeoutMs: number
+}
+
+/** A few mirrors from a random start (Zig asks clients to spread load), then ziglang.org last. */
+export function zigArchiveSources(random: () => number = Math.random): readonly ZigSource[] {
+  const count = ZIG_COMMUNITY_MIRRORS.length
+  const start = Math.min(count - 1, Math.floor(random() * count))
+  const mirrors = Array.from({ length: Math.min(ZIG_MIRROR_ATTEMPTS, count) }, (_, index) => {
+    const url = `${ZIG_COMMUNITY_MIRRORS[(start + index) % count]}/${ZIG_WINDOWS_X64_FILE}?source=adea-release`
+    return { url, host: new URL(url).hostname, timeoutMs: ZIG_MIRROR_TIMEOUT_MS }
+  })
+  return [
+    ...mirrors,
+    {
+      url: `https://ziglang.org/download/${ZIG_VERSION}/${ZIG_WINDOWS_X64_FILE}`,
+      host: 'ziglang.org',
+      timeoutMs: ZIG_OFFICIAL_TIMEOUT_MS,
+    },
+  ]
+}
 
 /** The part of `native-devkit.json` this build reads. */
 export interface WindowsDevkitManifest {
@@ -329,24 +378,25 @@ export interface PinnedZigOptions {
   expectedSha256?: string
   signal?: AbortSignal
 }
-export function downloadPinnedZigEffect(
+function downloadZigFromSourceEffect(
   archivePath: string,
+  source: ZigSource,
   {
     fetchImpl = fetch,
     expectedSize = ZIG_WINDOWS_X64_SIZE,
     expectedSha256 = ZIG_WINDOWS_X64_SHA256,
-  }: PinnedZigOptions = {}
+  }: PinnedZigOptions
 ) {
   return Effect.scoped(
     Effect.gen(function* () {
       const { response, abort } = yield* scopedHostResponse((signal) =>
-        fetchImpl(ZIG_WINDOWS_X64_URL, { redirect: 'follow', signal })
+        fetchImpl(source.url, { redirect: 'follow', signal })
       )
       const body = yield* hostSync(() => {
         if (!response.ok || !response.body)
           throw new Error(`Could not download pinned Zig ${ZIG_VERSION}`)
-        if (new URL(response.url).hostname !== 'ziglang.org')
-          throw new Error('Pinned Zig download redirected away from ziglang.org')
+        if (new URL(response.url).hostname !== source.host)
+          throw new Error(`Pinned Zig download redirected away from ${source.host}`)
         if (typeof response.body !== 'object' || !('getReader' in response.body))
           throw new Error('Pinned Zig download did not return a readable body')
         return response.body as ReadableStream<Uint8Array>
@@ -401,6 +451,48 @@ export function downloadPinnedZigEffect(
       yield* Effect.uninterruptible(hostNative(() => link(temporary, archivePath)))
     })
   )
+}
+
+/**
+ * Download the pinned Zig archive from the first source that delivers the verified bytes. A failed
+ * source leaves nothing at `archivePath` (bytes are linked in only after they verify), a source
+ * that takes longer than its bound is skipped, and interruption is never retried.
+ */
+export function downloadPinnedZigEffect(
+  archivePath: string,
+  options: PinnedZigOptions = {},
+  sources: readonly ZigSource[] = zigArchiveSources()
+) {
+  return Effect.gen(function* () {
+    const reasons: string[] = []
+    for (const source of sources) {
+      const result = yield* downloadZigFromSourceEffect(archivePath, source, options).pipe(
+        Effect.timeoutOrElse({
+          duration: source.timeoutMs,
+          orElse: () =>
+            Effect.fail(
+              new HostOperationFailure(new Error(`Pinned Zig download timed out from ${source.host}`))
+            ),
+        }),
+        Effect.map(() => true as const),
+        Effect.catch((failure) =>
+          Effect.sync(() => {
+            const original = failure.original
+            reasons.push(
+              `${source.host}: ${original instanceof Error ? original.message : String(original)}`
+            )
+            return false as const
+          })
+        )
+      )
+      if (result) return
+    }
+    return yield* Effect.fail(
+      new HostOperationFailure(
+        new Error(`Pinned Zig download failed from every source (${reasons.join('; ')})`)
+      )
+    )
+  })
 }
 export const downloadPinnedZig = (
   archivePath: string,
