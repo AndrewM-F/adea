@@ -37,6 +37,7 @@
 // remove anything remains with the operator who holds it, applied to the
 // eligible items after reading every reason.
 
+import { Effect } from 'effect'
 import { realpathSync } from 'node:fs'
 
 import {
@@ -51,6 +52,7 @@ import {
   type ResourceIdentity,
   type LeaseRecord as LaneLeaseRecord,
 } from '../ci/integration-resource-lease.ts'
+import { hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 /** What may be done with one stale worktree. */
 export const REUSE_DECISION = {
@@ -946,13 +948,16 @@ export function planWorktreeReuse({
 }
 
 /** Resolve existing paths to their filesystem identity before comparing them. */
+const physicalPathOfEffect = (path: unknown) =>
+  typeof path !== 'string' || path === ''
+    ? Effect.succeed(null)
+    : hostSync((): string | null => realpathSync(path)).pipe(
+        // A path that does not resolve has no identity to compare.
+        Effect.orElseSucceed(() => null)
+      )
+
 function physicalPathOf(path: unknown): string | null {
-  if (typeof path !== 'string' || path === '') return null
-  try {
-    return realpathSync(path)
-  } catch {
-    return null
-  }
+  return runHostSync(physicalPathOfEffect(path))
 }
 
 /** The plain-language reason for a set of refusals. */

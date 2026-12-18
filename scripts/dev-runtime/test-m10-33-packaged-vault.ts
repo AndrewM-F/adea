@@ -15,6 +15,9 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { Data, Effect } from 'effect'
+
+import { HostOperationFailure, hostSync, runHostMain } from '../tooling/host-effect.ts'
 
 const repoRoot = resolve(import.meta.dir, '../..')
 const defaultBundle = join(repoRoot, 'apps/desktop/shell/build/stable-macos-arm64/Adea.app')
@@ -74,19 +77,23 @@ export interface VaultLaneArguments {
   readonly selfTest: boolean
 }
 
-function cleanupSecuritySlots(base: string): boolean {
-  let succeeded = true
-  for (const suffix of ['journey', 'journey.bun', 'denied', 'locked', 'mismatch']) {
-    const service = `${base}.${suffix}`
-    const result = spawnSync(
-      '/usr/bin/security',
-      ['delete-generic-password', '-s', service, '-a', 'master-key-v1'],
-      { stdio: 'ignore', timeout: CLEANUP_TIMEOUT_MS }
-    )
-    if (result.error || (result.status !== 0 && result.status !== 44)) succeeded = false
-  }
-  return succeeded
-}
+/** Deletes every keychain slot the probe may have created; false when one could not be deleted. */
+const cleanupSecuritySlots = (base: string) =>
+  Effect.gen(function* () {
+    let succeeded = true
+    for (const suffix of ['journey', 'journey.bun', 'denied', 'locked', 'mismatch']) {
+      const service = `${base}.${suffix}`
+      const result = yield* hostSync(() =>
+        spawnSync(
+          '/usr/bin/security',
+          ['delete-generic-password', '-s', service, '-a', 'master-key-v1'],
+          { stdio: 'ignore', timeout: CLEANUP_TIMEOUT_MS }
+        )
+      )
+      if (result.error || (result.status !== 0 && result.status !== 44)) succeeded = false
+    }
+    return succeeded
+  })
 
 const cleanupProbe = String.raw`
 const base = process.env.ADEA_M10_VAULT_SERVICE_ID
@@ -107,43 +114,44 @@ for (const suffix of names) {
 }
 `
 
-function usage(): never {
-  console.error(
-    'usage: bun scripts/dev-runtime/test-m10-33-packaged-vault.ts [--app-bundle <Adea.app>] [--artifact <path>] [--source-commit <sha>] [--self-test]'
-  )
-  process.exit(2)
-}
+/** An argument the lane does not take; the lane prints its usage and exits 2. */
+class UsageError extends Data.TaggedError('UsageError')<{}> {}
 
-function parseArgs(): VaultLaneArguments {
-  let appBundle = defaultBundle
-  let artifact = defaultArtifact
-  let sourceCommit: string | undefined
-  let selfTest = false
-  for (let index = 2; index < process.argv.length; index += 1) {
-    const flag = process.argv[index]
-    const value = process.argv[index + 1]
-    if (flag === '--app-bundle' && value) {
-      appBundle = resolve(value)
-      index += 1
-    } else if (flag === '--artifact' && value) {
-      artifact = resolve(value)
-      index += 1
-    } else if (flag === '--source-commit' && value) {
-      sourceCommit = value
-      index += 1
-    } else if (flag === '--self-test') {
-      selfTest = true
-    } else {
-      usage()
+const USAGE =
+  'usage: bun scripts/dev-runtime/test-m10-33-packaged-vault.ts [--app-bundle <Adea.app>] [--artifact <path>] [--source-commit <sha>] [--self-test]'
+
+const parseArgs = (argv: readonly string[]) =>
+  Effect.gen(function* () {
+    let appBundle = defaultBundle
+    let artifact = defaultArtifact
+    let sourceCommit: string | undefined
+    let selfTest = false
+    for (let index = 0; index < argv.length; index += 1) {
+      const flag = argv[index]
+      const value = argv[index + 1]
+      if (flag === '--app-bundle' && value) {
+        appBundle = resolve(value)
+        index += 1
+      } else if (flag === '--artifact' && value) {
+        artifact = resolve(value)
+        index += 1
+      } else if (flag === '--source-commit' && value) {
+        sourceCommit = value
+        index += 1
+      } else if (flag === '--self-test') {
+        selfTest = true
+      } else {
+        return yield* Effect.fail(new UsageError())
+      }
     }
-  }
-  return {
-    appBundle,
-    artifact,
-    sourceCommit: sourceCommit ?? run('git', ['rev-parse', 'HEAD'], 5_000).stdout.trim(),
-    selfTest,
-  }
-}
+    return {
+      appBundle,
+      artifact,
+      sourceCommit:
+        sourceCommit ?? (yield* runEffect('git', ['rev-parse', 'HEAD'], 5_000)).stdout.trim(),
+      selfTest,
+    } satisfies VaultLaneArguments
+  })
 
 function run(
   command: string,
@@ -165,34 +173,54 @@ function run(
   return result
 }
 
-function sha256(file: string): string {
-  const hash = createHash('sha256')
-  hash.update(readFileSync(file))
-  return hash.digest('hex')
-}
+const runEffect = (...args: Parameters<typeof run>) => hostSync(() => run(...args))
 
-function resolveRuntime(appBundle: string): ResolvedRuntime {
-  const directRuntime = join(appBundle, 'Contents/MacOS/bun')
-  if (existsSync(directRuntime)) return { runtimePath: directRuntime, appRoot: appBundle }
-  const resources = join(appBundle, 'Contents/Resources')
-  const archives = existsSync(resources)
-    ? readdirSync(resources)
-        .filter((name) => name.endsWith('.tar.zst'))
-        .map((name) => join(resources, name))
-    : []
-  if (archives.length !== 1) throw new Error('app bundle has no unique payload archive')
-  const extractDir = mkdtempSync(join(tmpdir(), 'adea-m10-33-vault-payload-'))
-  try {
-    run('tar', ['--zstd', '-xf', archives[0], '-C', extractDir], 120_000)
+const sha256 = (file: string) =>
+  hostSync(() => {
+    const hash = createHash('sha256')
+    hash.update(readFileSync(file))
+    return hash.digest('hex')
+  })
+
+/** A disposable directory, removed when the scope that made it closes. */
+const scratchDirectory = (prefix: string) =>
+  Effect.acquireRelease(
+    hostSync(() => mkdtempSync(join(tmpdir(), prefix))),
+    (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true }))
+  )
+
+/**
+ * The app's Bun executable. A stable payload is extracted into a directory the surrounding scope
+ * removes, so it outlives the probe and the cleanup that run with it.
+ */
+const resolveRuntime = (appBundle: string) =>
+  Effect.gen(function* () {
+    const directRuntime = join(appBundle, 'Contents/MacOS/bun')
+    if (yield* hostSync(() => existsSync(directRuntime)))
+      return { runtimePath: directRuntime, appRoot: appBundle } satisfies ResolvedRuntime
+    const resources = join(appBundle, 'Contents/Resources')
+    const archives = yield* hostSync(() =>
+      existsSync(resources)
+        ? readdirSync(resources)
+            .filter((name) => name.endsWith('.tar.zst'))
+            .map((name) => join(resources, name))
+        : []
+    )
+    if (archives.length !== 1)
+      return yield* Effect.fail(new Error('app bundle has no unique payload archive'))
+    const extractDir = yield* scratchDirectory('adea-m10-33-vault-payload-')
+    yield* runEffect('tar', ['--zstd', '-xf', archives[0], '-C', extractDir], 120_000)
     const extractedApp = join(extractDir, 'Adea.app')
     const runtimePath = join(extractedApp, 'Contents/MacOS/bun')
-    if (!existsSync(runtimePath)) throw new Error('payload has no Bun executable')
-    return { runtimePath, appRoot: extractedApp, archivePath: archives[0], extractDir }
-  } catch (error) {
-    rmSync(extractDir, { recursive: true, force: true })
-    throw error
-  }
-}
+    if (!(yield* hostSync(() => existsSync(runtimePath))))
+      return yield* Effect.fail(new Error('payload has no Bun executable'))
+    return {
+      runtimePath,
+      appRoot: extractedApp,
+      archivePath: archives[0],
+      extractDir,
+    } satisfies ResolvedRuntime
+  })
 
 function relativeArtifactPath(file: string): string {
   const value = relative(repoRoot, file)
@@ -287,106 +315,172 @@ function runSelfTest(): void {
   throw new Error('packaged vault cleanup assertion self-test failed')
 }
 
-async function main(): Promise<void> {
-  const { appBundle, artifact, sourceCommit, selfTest } = parseArgs()
-  if (selfTest) {
-    runSelfTest()
-    return
-  }
-  if (process.platform !== 'darwin') throw new Error('packaged vault evidence requires macOS')
-  if (!/^[0-9a-f]{7,40}$/.test(sourceCommit)) throw new Error('invalid source commit')
-  if (!existsSync(appBundle)) throw new Error('app bundle does not exist')
-
-  const probeDir = mkdtempSync(join(tmpdir(), 'adea-m10-33-vault-probe-'))
-  let resolved: ResolvedRuntime | undefined
-  let serviceId: string | undefined
-  let artifactValue: VaultEvidenceArtifact | undefined
-  let primaryError: Error | undefined
-  try {
-    const probePath = join(probeDir, 'packaged-vault-smoke.js')
-    run(
-      'bun',
-      [
-        'build',
-        'apps/desktop/shell/scripts/packaged-vault-smoke.ts',
-        '--outfile',
-        probePath,
-        '--target=bun',
-        '--minify',
-      ],
-      60_000
-    )
-    resolved = resolveRuntime(appBundle)
-    serviceId = `com.adea.m10.vault.${randomUUID()}`
-    artifactValue = {
-      schemaVersion: 1,
-      lane: 'm10-33-packaged-vault-evidence',
-      status: 'failed',
-      sourceCommit,
-      bundle: {
-        kind: resolved.archivePath ? 'stable-payload' : 'direct-bundle',
-        app: relativeArtifactPath(resolved.appRoot),
-        archiveSha256: resolved.archivePath ? sha256(resolved.archivePath) : null,
-        runtimeSha256: sha256(resolved.runtimePath),
-      },
-      probe: { probeSha256: sha256(probePath) },
-      cleanup: { attempted: false, succeeded: false },
-    }
-    const result = run(resolved.runtimePath, [probePath], PROBE_TIMEOUT_MS, undefined, {
-      ADEA_M10_VAULT_SERVICE_ID: serviceId,
-    })
-    const probe = JSON.parse(result.stdout) as EvidenceLike & Record<string, unknown>
-    artifactValue.probe = { ...probe, probeSha256: sha256(probePath) }
-    assertEvidence(probe)
-    artifactValue.status = 'passed'
-  } catch (error) {
-    primaryError = error instanceof Error ? error : new Error('packaged vault probe failed')
-  } finally {
-    if (serviceId && resolved?.runtimePath) {
-      const securityCleanup = cleanupSecuritySlots(serviceId)
-      let bundledCleanup = false
-      try {
-        run(resolved.runtimePath, ['-'], CLEANUP_TIMEOUT_MS, cleanupProbe, {
-          ADEA_M10_VAULT_SERVICE_ID: serviceId,
-        })
-        bundledCleanup = true
-      } catch {
-        bundledCleanup = false
-      }
-      if (artifactValue) {
-        artifactValue.cleanup = {
-          attempted: true,
-          securityCliSucceeded: securityCleanup,
-          bundledRuntimeSucceeded: bundledCleanup,
-          succeeded: securityCleanup && bundledCleanup,
-        }
-        if (!artifactValue.cleanup.succeeded) artifactValue.status = 'failed'
-        try {
-          assertCleanupSucceeded(artifactValue.cleanup)
-        } catch (error) {
-          primaryError = appendFailure(primaryError, error as Error)
-        }
-      }
-    }
-    if (artifactValue) {
-      try {
-        mkdirSync(dirname(artifact), { recursive: true })
-        writeFileSync(artifact, `${JSON.stringify(artifactValue, null, 2)}\n`, { mode: 0o600 })
-      } catch {
-        primaryError = appendFailure(primaryError, new Error('evidence artifact write failed'))
-      }
-    }
-    if (resolved?.extractDir) rmSync(resolved.extractDir, { recursive: true, force: true })
-    rmSync(probeDir, { recursive: true, force: true })
-  }
-  if (primaryError) throw primaryError
-  console.log('M10-33 PACKAGED VAULT EVIDENCE PASS')
-  console.log(JSON.stringify(artifactValue))
+/** The original failure a host operation carried, or the failure itself. */
+function original(failure: unknown): unknown {
+  return failure instanceof HostOperationFailure ? failure.original : failure
 }
 
-main().catch((error) => {
-  console.error(
-    `M10-33 PACKAGED VAULT EVIDENCE FAIL: ${error instanceof Error ? error.message : 'unknown error'}`
+const mainEffect = (argv: readonly string[]) =>
+  Effect.gen(function* () {
+    const { appBundle, artifact, sourceCommit, selfTest } = yield* parseArgs(argv)
+    if (selfTest) {
+      yield* hostSync(runSelfTest)
+      return
+    }
+    if (process.platform !== 'darwin')
+      return yield* Effect.fail(new Error('packaged vault evidence requires macOS'))
+    if (!/^[0-9a-f]{7,40}$/.test(sourceCommit))
+      return yield* Effect.fail(new Error('invalid source commit'))
+    if (!(yield* hostSync(() => existsSync(appBundle))))
+      return yield* Effect.fail(new Error('app bundle does not exist'))
+
+    // The scope removes the extracted payload, then the probe directory, after the cleanup below.
+    const outcome = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const probeDir = yield* scratchDirectory('adea-m10-33-vault-probe-')
+        let resolved: ResolvedRuntime | undefined
+        let serviceId: string | undefined
+        let artifactValue: VaultEvidenceArtifact | undefined
+        let primaryError: Error | undefined
+
+        const probe = Effect.gen(function* () {
+          const probePath = join(probeDir, 'packaged-vault-smoke.js')
+          yield* runEffect(
+            'bun',
+            [
+              'build',
+              'apps/desktop/shell/scripts/packaged-vault-smoke.ts',
+              '--outfile',
+              probePath,
+              '--target=bun',
+              '--minify',
+            ],
+            60_000
+          )
+          const runtime = yield* resolveRuntime(appBundle)
+          resolved = runtime
+          const service = `com.adea.m10.vault.${randomUUID()}`
+          serviceId = service
+          const evidence: VaultEvidenceArtifact = {
+            schemaVersion: 1,
+            lane: 'm10-33-packaged-vault-evidence',
+            status: 'failed',
+            sourceCommit,
+            bundle: {
+              kind: runtime.archivePath ? 'stable-payload' : 'direct-bundle',
+              app: relativeArtifactPath(runtime.appRoot),
+              archiveSha256: runtime.archivePath ? yield* sha256(runtime.archivePath) : null,
+              runtimeSha256: yield* sha256(runtime.runtimePath),
+            },
+            probe: { probeSha256: yield* sha256(probePath) },
+            cleanup: { attempted: false, succeeded: false },
+          }
+          artifactValue = evidence
+          const result = yield* runEffect(
+            runtime.runtimePath,
+            [probePath],
+            PROBE_TIMEOUT_MS,
+            undefined,
+            {
+              ADEA_M10_VAULT_SERVICE_ID: service,
+            }
+          )
+          const reported = yield* hostSync(
+            () => JSON.parse(result.stdout) as EvidenceLike & Record<string, unknown>
+          )
+          evidence.probe = { ...reported, probeSha256: yield* sha256(probePath) }
+          yield* hostSync(() => assertEvidence(reported))
+          evidence.status = 'passed'
+        }).pipe(
+          Effect.catch((failure) =>
+            Effect.sync(() => {
+              const error = original(failure)
+              primaryError =
+                error instanceof Error ? error : new Error('packaged vault probe failed')
+            })
+          )
+        )
+
+        // The keychain slots are deleted and the evidence written even when the probe failed or the
+        // lane is interrupted.
+        const cleanup = Effect.gen(function* () {
+          if (serviceId && resolved?.runtimePath) {
+            const securityCleanup = yield* cleanupSecuritySlots(serviceId).pipe(
+              Effect.orElseSucceed(() => false)
+            )
+            const runtimePath = resolved.runtimePath
+            const service = serviceId
+            const bundledCleanup = yield* runEffect(
+              runtimePath,
+              ['-'],
+              CLEANUP_TIMEOUT_MS,
+              cleanupProbe,
+              {
+                ADEA_M10_VAULT_SERVICE_ID: service,
+              }
+            ).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false)
+            )
+            if (artifactValue) {
+              artifactValue.cleanup = {
+                attempted: true,
+                securityCliSucceeded: securityCleanup,
+                bundledRuntimeSucceeded: bundledCleanup,
+                succeeded: securityCleanup && bundledCleanup,
+              }
+              if (!artifactValue.cleanup.succeeded) artifactValue.status = 'failed'
+              const cleanupEvidence = artifactValue.cleanup
+              yield* hostSync(() => assertCleanupSucceeded(cleanupEvidence)).pipe(
+                Effect.catch((failure) =>
+                  Effect.sync(() => {
+                    primaryError = appendFailure(primaryError, original(failure) as Error)
+                  })
+                )
+              )
+            }
+          }
+          if (artifactValue) {
+            const evidence = artifactValue
+            yield* hostSync(() => {
+              mkdirSync(dirname(artifact), { recursive: true })
+              writeFileSync(artifact, `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o600 })
+            }).pipe(
+              Effect.catch(() =>
+                Effect.sync(() => {
+                  primaryError = appendFailure(
+                    primaryError,
+                    new Error('evidence artifact write failed')
+                  )
+                })
+              )
+            )
+          }
+        })
+
+        yield* probe.pipe(Effect.ensuring(cleanup))
+        return { artifactValue, primaryError }
+      })
+    )
+    if (outcome.primaryError) return yield* Effect.fail(outcome.primaryError)
+    console.log('M10-33 PACKAGED VAULT EVIDENCE PASS')
+    console.log(JSON.stringify(outcome.artifactValue))
+  }).pipe(
+    Effect.catch((failure) =>
+      failure instanceof UsageError
+        ? Effect.sync(() => {
+            console.error(USAGE)
+            process.exitCode = 2
+          })
+        : Effect.fail(failure)
+    )
   )
-  process.exitCode = 1
-})
+
+if (import.meta.main) {
+  await runHostMain(mainEffect(process.argv.slice(2))).catch((error: unknown) => {
+    console.error(
+      `M10-33 PACKAGED VAULT EVIDENCE FAIL: ${error instanceof Error ? error.message : 'unknown error'}`
+    )
+    process.exitCode = 1
+  })
+}
