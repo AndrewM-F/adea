@@ -504,6 +504,8 @@ export function frameAppDefinition(
   source: FrameSource,
   options: Readonly<{
     icon?: string
+    /** Optional monochrome SVG icon used on the siderail. */
+    railIcon?: string
     /** The manifest's settings, checked by the shell; preferred to the app's own claim. */
     settings?: AppDefinition['settings']
     /** The host a command runs under; by default the one the window names
@@ -512,6 +514,7 @@ export function frameAppDefinition(
   }> = {}
 ): AppDefinition {
   const icon = frameAppIcon(options.icon)
+  const railIcon = options.railIcon ? frameAppIcon(options.railIcon) : undefined
   const view = (region: FrameRegion) => () =>
     Promise.resolve(() => <AppFrame source={source} region={region} />)
   const settings = options.settings ?? descriptor.settings
@@ -521,6 +524,7 @@ export function frameAppDefinition(
     description: descriptor.description,
     ...(descriptor.railLabel ? { railLabel: descriptor.railLabel } : {}),
     icon,
+    ...(railIcon ? { railIcon } : {}),
     layout:
       descriptor.sidebar || descriptor.utilities
         ? { sidebar: Boolean(descriptor.sidebar), utilities: Boolean(descriptor.utilities) }

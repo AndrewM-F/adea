@@ -12,7 +12,10 @@ import { type JSX } from '@solidjs/web'
 import { findWorkspaceApp, type WorkspaceAppId } from './workspace-apps'
 
 /** Icons and labels come from each app's definition (built-in in `packages/apps`, or installed). */
-const viewIcon = (view: string) => findWorkspaceApp(view)?.icon as typeof Home | undefined
+const viewIcon = (view: string) => {
+  const app = findWorkspaceApp(view)
+  return (app?.railIcon ?? app?.icon) as typeof Home | undefined
+}
 const viewLabel = (view: string) => findWorkspaceApp(view)?.railLabel ?? view
 
 /**

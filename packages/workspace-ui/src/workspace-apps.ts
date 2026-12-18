@@ -32,6 +32,8 @@ export type WorkspaceApp = Readonly<{
   view: WorkspaceView
   layout: WorkspaceViewLayout
   icon: AppDefinition['icon']
+  /** Optional monochrome icon used on the siderail instead of `icon`. */
+  railIcon?: AppDefinition['railIcon']
   /** The SDK definition the entry comes from (`@adea-ai/apps`, or an installed package). */
   definition: AppDefinition
   /** Built into ADEA, or installed from an app source (no services, only granted permissions). */
@@ -57,6 +59,7 @@ function workspaceAppFrom(definition: AppDefinition, origin: AppOrigin = 'built-
     view: definition.surface,
     layout: definition.layout,
     icon: definition.icon,
+    ...(definition.railIcon ? { railIcon: definition.railIcon } : {}),
     definition,
     origin,
   })

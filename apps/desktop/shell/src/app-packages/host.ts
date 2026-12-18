@@ -197,6 +197,8 @@ export type LoadableApp = Readonly<{
   frame?: string
   /** The package's icon file, when it has one. */
   icon?: string
+  /** Optional monochrome SVG icon used on the siderail. */
+  railIcon?: string
 }>
 
 export type SidecarState =
@@ -1324,6 +1326,7 @@ export function createAppPackagesHost(
           runtime,
           ...(runtime === 'frame' ? { frame: base + FRAME_DOCUMENT } : {}),
           ...(app.manifest.icon ? { icon: file(app.manifest.icon) } : {}),
+          ...(app.manifest.railIcon ? { railIcon: file(app.manifest.railIcon) } : {}),
         },
       ]
     })

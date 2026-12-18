@@ -97,6 +97,8 @@ export type AppManifest = Readonly<{
   minAdea: string
   /** Optional icon file inside the package (svg or png). */
   icon?: string
+  /** Optional monochrome SVG icon inside the package used on the siderail. */
+  railIcon?: string
   /** The app's settings, declared without running it. */
   settings?: readonly AppManifestSetting[]
 }>
@@ -371,6 +373,7 @@ export function parseAppManifest(raw: unknown): AppManifest | AppManifestRefusal
     'permissions',
     'minAdea',
     'icon',
+    'railIcon',
     'settings',
   ]
   if (!onlyKeys(raw, keys)) return refuse('root')
@@ -384,6 +387,11 @@ export function parseAppManifest(raw: unknown): AppManifest | AppManifestRefusal
   if (!isSemver(raw.minAdea)) return refuse('minAdea')
   if (raw.icon !== undefined && (!isPackagePath(raw.icon) || !/\.(svg|png)$/.test(raw.icon)))
     return refuse('icon')
+  if (
+    raw.railIcon !== undefined &&
+    (!isPackagePath(raw.railIcon) || !raw.railIcon.endsWith('.svg'))
+  )
+    return refuse('railIcon')
 
   let module: AppManifest['module']
   if (raw.kind === 'module') {
@@ -449,6 +457,7 @@ export function parseAppManifest(raw: unknown): AppManifest | AppManifestRefusal
     permissions: Object.freeze([...(raw.permissions as AppPermissionGrant[])]),
     minAdea: raw.minAdea,
     ...(raw.icon ? { icon: raw.icon } : {}),
+    ...(raw.railIcon ? { railIcon: raw.railIcon } : {}),
     ...(settings ? { settings: Object.freeze(settings) } : {}),
   })
 }

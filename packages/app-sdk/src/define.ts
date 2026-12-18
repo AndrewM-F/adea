@@ -99,6 +99,8 @@ export type AppDefinition = Readonly<{
   railLabel?: string
   /** The rail and App Library icon. */
   icon: AppIcon
+  /** Optional monochrome icon used on the siderail instead of `icon`. */
+  railIcon?: AppIcon
   layout: AppLayout
   surface: AppSurface
   /**

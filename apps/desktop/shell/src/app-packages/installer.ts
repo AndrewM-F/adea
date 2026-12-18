@@ -222,6 +222,7 @@ function readPackageManifest(
     manifest.module?.css,
     manifest.sidecar?.command[0],
     manifest.icon,
+    manifest.railIcon,
   ].filter((path): path is string => path !== undefined)
   for (const path of required)
     if (!isPackagePath(path) || !paths.includes(path))
@@ -250,7 +251,7 @@ function makeDirectory(path: string, mode: number): void {
  * icon, license texts and docs, as adea-app-pack does; any other folder is the package itself.
  * Hidden entries, `node_modules` and links are left out; nothing outside the folder is read.
  */
-function folderFiles(root: string, icon: string | undefined): Map<string, string> {
+function folderFiles(root: string, icons: readonly string[]): Map<string, string> {
   const files = new Map<string, string>()
   let bytes = 0
   const add = (path: string, full: string) => {
@@ -276,7 +277,8 @@ function folderFiles(root: string, icon: string | undefined): Map<string, string
   if (existsSync(dist) && lstatSync(dist).isDirectory()) {
     add(APP_MANIFEST_FILE, join(root, APP_MANIFEST_FILE))
     for (const name of FOLDER_DOCS) if (existsSync(join(root, name))) add(name, join(root, name))
-    if (icon && isPackagePath(icon)) {
+    for (const icon of icons) {
+      if (!isPackagePath(icon)) continue
       const iconParts = icon.split('/')
       let parent = root
       for (const part of iconParts.slice(0, -1)) {
@@ -495,13 +497,16 @@ export function createAppInstaller(
     } catch {
       throw new InstallError('folder_invalid', 'no adea-app.json')
     }
-    const icon =
+    const icons =
       typeof manifestRaw === 'object' && manifestRaw !== null
-        ? (manifestRaw as { icon?: unknown }).icon
-        : undefined
+        ? [
+            (manifestRaw as { icon?: unknown }).icon,
+            (manifestRaw as { railIcon?: unknown }).railIcon,
+          ].filter((value): value is string => typeof value === 'string')
+        : []
     const work = join(tmpRoot, `folder-${randomBytes(6).toString('hex')}`)
     try {
-      const sources = folderFiles(path, typeof icon === 'string' ? icon : undefined)
+      const sources = folderFiles(path, icons)
       const unpacked = join(work, 'package')
       mkdirSync(unpacked, { recursive: true, mode: 0o700 })
       for (const [packagePath, full] of sources) {
