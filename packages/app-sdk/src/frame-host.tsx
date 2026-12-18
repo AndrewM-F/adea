@@ -452,16 +452,44 @@ export async function describeFrameApp(
   return checkDescriptor(answer.descriptor, source.id)
 }
 
-/** An icon drawn from the app's package file, or a package glyph when it has none. */
+const isSvgIcon = (url: string): boolean => /\.svg(?:[?#]|$)/i.test(url)
+
+/**
+ * An icon drawn from the app's package file, or a package glyph when it has none.
+ * SVG glyphs are drawn in `currentColor` through a mask so they follow light/dark
+ * themes and active/hover states on the siderail, App Library tiles, widgets and Settings.
+ */
 export function frameAppIcon(url: string | undefined): AppIcon {
   if (!url) return Package
+  if (isSvgIcon(url)) {
+    const mask = `url("${encodeURI(url)}")`
+    return (props) => (
+      <span
+        aria-hidden="true"
+        data-app-icon="glyph"
+        class={
+          props.class
+            ? `inline-block size-4 shrink-0 bg-current mask-(--app-icon) mask-contain mask-center mask-no-repeat ${props.class}`
+            : 'inline-block size-4 shrink-0 bg-current mask-(--app-icon) mask-contain mask-center mask-no-repeat'
+        }
+        ref={(element) => {
+          element.style.setProperty('--app-icon', mask)
+          if (props.size !== undefined) {
+            element.style.width = `${props.size}px`
+            element.style.height = `${props.size}px`
+          }
+        }}
+      />
+    )
+  }
   return (props) => (
     <img
       src={url}
       alt=""
-      width={props.size ?? 16}
-      height={props.size ?? 16}
-      class={props.class}
+      data-app-icon="image"
+      width={props.size ?? 20}
+      height={props.size ?? 20}
+      class={props.class ? `shrink-0 object-contain ${props.class}` : 'shrink-0 object-contain'}
       draggable={false}
     />
   )

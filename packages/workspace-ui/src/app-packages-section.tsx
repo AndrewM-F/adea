@@ -9,6 +9,7 @@ import { Download, Info, Link, Package, Trash2 } from '@lucide/solid'
 import { type JSX } from '@solidjs/web'
 import {
   createEffect,
+  createMemo,
   createSignal,
   For,
   Match,
@@ -16,7 +17,10 @@ import {
   onSettled,
   Show,
   Switch,
+  type Accessor,
 } from 'solid-js'
+
+import { keyedRows } from './keyed-rows'
 
 import {
   APP_PACKAGE_FULL_ACCESS_COPY,
@@ -43,6 +47,126 @@ const SOURCE_COPY: Readonly<Record<string, string>> = {
 const PROGRESS_POLL_MS = 400
 
 const failureCode = (error: unknown) => (error instanceof Error ? error.message : '')
+
+function sameAppPackage(left: AppPackage, right: AppPackage): boolean {
+  return (
+    left.id === right.id &&
+    left.source === right.source &&
+    left.name === right.name &&
+    left.publisher === right.publisher &&
+    left.description === right.description &&
+    left.kind === right.kind &&
+    left.verified === right.verified &&
+    left.origin === right.origin &&
+    left.icon === right.icon &&
+    left.iconKind === right.iconKind &&
+    left.updateAvailable === right.updateAvailable &&
+    left.available?.version === right.available?.version &&
+    left.available?.bytes === right.available?.bytes &&
+    left.available?.unpackedBytes === right.available?.unpackedBytes &&
+    left.installed?.version === right.installed?.version &&
+    left.progress?.bytes === right.progress?.bytes &&
+    left.progress?.total === right.progress?.total &&
+    left.permissions.length === right.permissions.length &&
+    left.permissions.every((permission, index) => permission === right.permissions[index])
+  )
+}
+
+function AppPackageTile(props: {
+  app: Accessor<AppPackage>
+  inDiscovery: boolean
+  busy: Accessor<string | undefined>
+  onInstall(app: AppPackage): void
+  onUpdate(app: AppPackage): void
+  onRemove(app: AppPackage): void
+}): JSX.Element {
+  return (
+    <div
+      class="workspace-app-library__tile"
+      data-app-package={props.app().id}
+      data-enabled={props.app().installed ? 'true' : 'false'}
+    >
+      <div class="workspace-app-library__tile-media">
+        <AppPackageIcon app={props.app()} size="tile" />
+        <Show when={!props.app().installed && props.app().available}>
+          <ActionButton
+            variant="outline"
+            size="icon-xs"
+            class="absolute -top-1.5 -end-1.5"
+            aria-label={`Install ${props.app().name}`}
+            tooltip={props.app().description}
+            disabled={props.busy() !== undefined}
+            onClick={() => props.onInstall(props.app())}
+          >
+            <Download aria-hidden="true" />
+          </ActionButton>
+        </Show>
+      </div>
+      <span class="workspace-app-library__tile-name">{props.app().name}</span>
+      <span class="workspace-app-library__tile-caption">{caption(props.app())}</span>
+      {/* A discovery heading says once that its apps are unreviewed, not on every tile. */}
+      <Show when={!props.app().verified && !props.inDiscovery}>
+        <span class="workspace-app-library__tile-caption" data-unverified="">
+          Unverified
+        </span>
+      </Show>
+      <Show when={props.app().installed}>
+        <div class="flex items-center justify-center gap-1">
+          <Show when={props.app().updateAvailable}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={props.busy() !== undefined}
+              onClick={() => props.onUpdate(props.app())}
+            >
+              Update
+            </Button>
+          </Show>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={props.busy() !== undefined}
+            onClick={() => props.onRemove(props.app())}
+          >
+            Uninstall
+          </Button>
+        </div>
+      </Show>
+    </div>
+  )
+}
+
+/**
+ * Keyed grid of installable app tiles. Each poll or install completion returns fresh
+ * `AppPackage` objects from the shell; keying by `(source, id)` with field-level equality keeps
+ * untouched tiles and their icons mounted instead of tearing down and reloading the whole grid.
+ */
+function AppPackageGrid(props: {
+  apps: Accessor<readonly AppPackage[]>
+  inDiscovery: boolean
+  busy: Accessor<string | undefined>
+  onInstall(app: AppPackage): void
+  onUpdate(app: AppPackage): void
+  onRemove(app: AppPackage): void
+}): JSX.Element {
+  const rows = keyedRows(props.apps, (app) => `${app.source}:${app.id}`, sameAppPackage)
+  return (
+    <div class="workspace-app-library__grid">
+      <For each={rows()}>
+        {(row) => (
+          <AppPackageTile
+            app={row.item}
+            inDiscovery={props.inDiscovery}
+            busy={props.busy}
+            onInstall={props.onInstall}
+            onUpdate={props.onUpdate}
+            onRemove={props.onRemove}
+          />
+        )}
+      </For>
+    </div>
+  )
+}
 
 function caption(app: AppPackage): string {
   if (app.progress) {
@@ -387,12 +511,13 @@ export function AppPackagesSection(props: {
    * What the lists show: apps to install, and installed ones that aren't in the grid (one that
    * failed to load), so they can still be updated or removed.
    */
-  const apps = () =>
+  const apps = createMemo(() =>
     (state()?.apps ?? []).filter(
       (app) =>
         !(app.installed && props.isLoaded?.(app.id)) &&
         `${app.name} ${app.publisher} ${app.description}`.toLowerCase().includes(query())
     )
+  )
   const appSourceKind = (app: AppPackage) =>
     state()?.sources.find((source) => source.id === app.source)?.kind
   const isAdeaSource = (app: AppPackage) => app.source === 'adea' || appSourceKind(app) === 'adea'
@@ -451,67 +576,6 @@ export function AppPackagesSection(props: {
         )}
       </Show>
       <Show when={linkHost() === input.kind}>{linkButton()}</Show>
-    </div>
-  )
-
-  const tile = (app: AppPackage, inDiscovery: boolean) => (
-    <div
-      class="workspace-app-library__tile"
-      data-app-package={app.id}
-      data-enabled={app.installed ? 'true' : 'false'}
-    >
-      <div class="workspace-app-library__tile-media">
-        <AppPackageIcon app={app} size="tile" />
-        <Show when={!app.installed && app.available}>
-          <ActionButton
-            variant="outline"
-            size="icon-xs"
-            class="absolute -top-1.5 -end-1.5"
-            aria-label={`Install ${app.name}`}
-            tooltip={app.description}
-            disabled={busy() !== undefined}
-            onClick={() => setConsent({ app })}
-          >
-            <Download aria-hidden="true" />
-          </ActionButton>
-        </Show>
-      </div>
-      <span class="workspace-app-library__tile-name">{app.name}</span>
-      <span class="workspace-app-library__tile-caption">{caption(app)}</span>
-      {/* A discovery heading says once that its apps are unreviewed, not on every tile. */}
-      <Show when={!app.verified && !inDiscovery}>
-        <span class="workspace-app-library__tile-caption" data-unverified="">
-          Unverified
-        </span>
-      </Show>
-      <Show when={app.installed}>
-        <div class="flex items-center justify-center gap-1">
-          <Show when={app.updateAvailable}>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy() !== undefined}
-              onClick={() => void update(app)}
-            >
-              Update
-            </Button>
-          </Show>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy() !== undefined}
-            onClick={() => setRemoving(app)}
-          >
-            Uninstall
-          </Button>
-        </div>
-      </Show>
-    </div>
-  )
-
-  const grid = (list: readonly AppPackage[], inDiscovery: boolean): JSX.Element => (
-    <div class="workspace-app-library__grid">
-      <For each={list}>{(app) => tile(app, inDiscovery)}</For>
     </div>
   )
 
@@ -576,7 +640,14 @@ export function AppPackagesSection(props: {
                     </Text>
                   }
                 >
-                  {grid(listings(), true)}
+                  <AppPackageGrid
+                    apps={listings}
+                    inDiscovery={true}
+                    busy={busy}
+                    onInstall={(app) => setConsent({ app })}
+                    onUpdate={(app) => void update(app)}
+                    onRemove={(app) => setRemoving(app)}
+                  />
                 </Show>
               </section>
             </Show>
@@ -591,7 +662,14 @@ export function AppPackagesSection(props: {
             title: 'Added catalogs',
             kind: 'added',
           })}
-          {grid(added(), false)}
+          <AppPackageGrid
+            apps={added}
+            inDiscovery={false}
+            busy={busy}
+            onInstall={(app) => setConsent({ app })}
+            onUpdate={(app) => void update(app)}
+            onRemove={(app) => setRemoving(app)}
+          />
         </section>
       </Show>
 
