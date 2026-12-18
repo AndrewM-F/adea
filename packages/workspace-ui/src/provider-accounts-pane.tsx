@@ -109,9 +109,9 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                   <li
                     data-slot="provider-account-row"
                     data-profile-id={profile.id}
-                    class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                    class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4"
                   >
-                    <div class="flex min-w-0 flex-1 items-center gap-3">
+                    <div class="flex min-w-0 flex-auto items-center gap-3">
                       <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted">
                         <HarnessMark
                           harnessId={profile.family}
@@ -119,7 +119,7 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                           class="size-4"
                         />
                       </span>
-                      <div class="flex min-w-0 flex-1 flex-col gap-1">
+                      <div class="flex min-w-0 flex-auto flex-col gap-1">
                         <span class="truncate text-sm font-medium">
                           {profile.label}
                           <span class="text-muted-foreground">
@@ -127,12 +127,12 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                             {harnessDisplayName(profile.family)}
                           </span>
                         </span>
-                        <span class="text-sm text-pretty text-muted-foreground">
+                        <span class="text-sm text-pretty text-muted-foreground contain-inline-size">
                           {providerAccountSummary(profile, profiles())}
                         </span>
                       </div>
                     </div>
-                    <div class="flex shrink-0 items-center gap-2">
+                    <div class="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
                       <Show
                         when={confirming() === profile.id}
                         fallback={

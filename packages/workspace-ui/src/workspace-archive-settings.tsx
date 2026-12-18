@@ -73,8 +73,12 @@ export function WorkspaceArchiveSettings(props: {
   }
 
   return (
-    <SettingsRow label="Archive workspace" help="Hides it for all members. History is kept.">
-      <div class="flex flex-col gap-2">
+    <SettingsRow
+      label="Archive workspace"
+      help="Hides it for all members. History is kept."
+      orientation="vertical"
+    >
+      <div class="flex flex-col items-start gap-2">
         <Show
           when={target()}
           fallback={

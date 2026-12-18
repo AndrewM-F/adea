@@ -2,6 +2,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { lazy, Loading, Show } from 'solid-js'
 
 import type { WorkspacePlatformServices } from './platform'
@@ -347,11 +348,9 @@ export function MachineConnectionsBody(props: {
         when={props.services?.serviceClis}
         fallback={
           <SettingsSection title="Command-line tools">
-            <SettingsRow label="Status">
-              <span role="status" class="text-sm text-muted-foreground">
-                Command-line tools need Adea Desktop on this computer.
-              </span>
-            </SettingsRow>
+            <EmptyDescription role="status">
+              Command-line tools need Adea Desktop on this computer.
+            </EmptyDescription>
           </SettingsSection>
         }
       >

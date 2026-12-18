@@ -257,9 +257,9 @@ export function UsageLimitsPane(props: {
                 data-slot="usage-limit-row"
                 data-provider={account.provider}
                 data-profile-id={account.profileId}
-                class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4"
               >
-                <div class="flex min-w-0 flex-1 items-center gap-3">
+                <div class="flex min-w-0 flex-auto items-center gap-3">
                   <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
                     <ProviderMark
                       providerId={MARKS[account.provider]}
@@ -267,7 +267,7 @@ export function UsageLimitsPane(props: {
                       class="size-4"
                     />
                   </span>
-                  <div class="flex min-w-0 flex-1 flex-col gap-1">
+                  <div class="flex min-w-0 flex-auto flex-col gap-1">
                     <span class="truncate text-sm font-medium">
                       {account.label}
                       <Show when={account.profileLabel}>
@@ -275,7 +275,7 @@ export function UsageLimitsPane(props: {
                       </Show>
                     </span>
                     <span
-                      class="text-sm text-pretty text-muted-foreground"
+                      class="text-sm text-pretty text-muted-foreground contain-inline-size"
                       title={
                         account.fetchedAt
                           ? `Read ${new Date(account.fetchedAt).toLocaleString()}`
@@ -286,7 +286,10 @@ export function UsageLimitsPane(props: {
                     </span>
                     <Show when={usageLimitDetail(account)}>
                       {(detail) => (
-                        <span class="text-xs text-muted-foreground" data-slot="usage-limit-detail">
+                        <span
+                          class="text-xs text-muted-foreground contain-inline-size"
+                          data-slot="usage-limit-detail"
+                        >
                           {detail()}
                         </span>
                       )}
@@ -308,7 +311,7 @@ export function UsageLimitsPane(props: {
                     </Show>
                   </div>
                 </div>
-                <div class="flex shrink-0 items-center gap-2">
+                <div class="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
                   <Show
                     when={
                       props.service.renew &&

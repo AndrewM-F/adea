@@ -1,6 +1,6 @@
+import { notify } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, onSettled, Show } from 'solid-js'
 
 import { ExternalAppIcon } from './external-app-icon'
@@ -28,18 +28,16 @@ function DefaultAppSetting(props: {
 }) {
   const [state, setState] = createSignal<InstalledApps | undefined>()
   const [busy, setBusy] = createSignal(false)
-  const [failed, setFailed] = createSignal(false)
   onSettled(() => {
     void props.service.get().then(setState, () => setState(undefined))
   })
   const choose = async (select: HTMLSelectElement) => {
     const value = select.value
     setBusy(true)
-    setFailed(false)
     try {
       setState(await props.service.set(value === NONE ? null : value))
     } catch {
-      setFailed(true)
+      notify('error', 'Could not change this.', { key: `default-app:${props.label}` })
       // The list shows what the person picked; put it back on what is saved.
       select.value = state()?.selected ?? NONE
     } finally {
@@ -49,21 +47,13 @@ function DefaultAppSetting(props: {
   return (
     <Show when={state()}>
       {(current) => (
-        <SettingsRow label={props.label} help={props.help}>
-          <Show
-            when={current().installed.length > 0}
-            fallback={
-              <Text variant="caption" tone="muted">
-                {props.none}
-              </Text>
-            }
-          >
+        <SettingsRow
+          label={props.label}
+          help={props.help}
+          description={current().installed.length > 0 ? undefined : props.none}
+        >
+          <Show when={current().installed.length > 0}>
             <div class="flex items-center gap-3">
-              <Show when={failed()}>
-                <Text variant="caption" tone="muted" role="status">
-                  Could not change this.
-                </Text>
-              </Show>
               <ExternalAppIcon
                 app={current().installed.find((editor) => editor.id === current().selected)}
               />

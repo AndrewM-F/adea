@@ -329,15 +329,15 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                             data-workflow-id={workflow.workflowId}
                             class="flex flex-col gap-3 p-4"
                           >
-                            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                              <div class="flex min-w-0 flex-1 flex-col gap-1">
+                            <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+                              <div class="flex min-w-0 flex-auto flex-col gap-1">
                                 <span class="truncate text-sm font-medium">
                                   {workflow.spec.name}
                                   <span class="text-muted-foreground">
                                     {` · v${workflow.version}`}
                                   </span>
                                 </span>
-                                <span class="text-sm text-pretty text-muted-foreground">
+                                <span class="text-sm text-pretty text-muted-foreground contain-inline-size">
                                   {[
                                     stepCount(workflow.spec.steps.length),
                                     workflow.spec.schedule
@@ -349,7 +349,7 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                   ].join(' · ')}
                                 </span>
                               </div>
-                              <div class="flex shrink-0 flex-wrap items-center gap-2">
+                              <div class="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
                                 <Show when={workflowTrust(workflow) === 'approved'}>
                                   <Badge variant="success">Approved</Badge>
                                 </Show>
@@ -649,7 +649,11 @@ function StepWorkerRow(props: {
       {(worker) => (
         <SettingsRow
           label="Agent steps"
-          description="Agent steps run here as Dev sessions in this checkout. Open one in Dev to read or continue it."
+          description={
+            (props.checkouts ?? []).length === 0
+              ? 'Agent steps run here as Dev sessions in this checkout. Add a project in Dev to choose one.'
+              : 'Agent steps run here as Dev sessions in this checkout. Open one in Dev to read or continue it.'
+          }
         >
           <div class="flex flex-col items-end gap-1">
             <NativeSelect
@@ -660,9 +664,6 @@ function StepWorkerRow(props: {
               options={options()}
               onChange={(event) => props.onChoose(event.currentTarget.value || null)}
             />
-            <Show when={(props.checkouts ?? []).length === 0}>
-              <span class="text-sm text-muted-foreground">Add a project in Dev to choose one.</span>
-            </Show>
             <Show
               when={worker().current}
               fallback={
