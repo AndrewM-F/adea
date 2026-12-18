@@ -815,8 +815,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // terminal-driven chat and follows its candidates live): 8,866,436 raw / 3,012,932 gzip / 714
 // files, then 8,867,101 / 3,013,246 / 714 (+665 / +314, no new files). Startup and every view stay
 // inside their caps. The total grows by exactly its measured delta, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 18 2026 13:10Z with `bun apps/desktop/scripts/client.ts` on main 7757fe9c and on
+// main plus the third omarchy re-run fixes (Compare starts the model its picker shows, a session's
+// pane and tab are named for its live run's harness): 8,867,101 raw / 3,013,246 gzip / 714 files,
+// then 8,868,624 / 3,013,764 / 714 (+1,523 / +518, no new files). Startup and every view stay
+// inside their caps. The total grows by exactly its measured delta, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_867_101, gzipBytes: 3_013_632, fileCount: 714 },
+  total: { rawBytes: 8_868_624, gzipBytes: 3_014_400, fileCount: 714 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

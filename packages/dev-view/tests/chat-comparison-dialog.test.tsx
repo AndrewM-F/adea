@@ -328,3 +328,127 @@ test('the table follows candidates on their way without Refresh', async () => {
     host.remove()
   }
 }, 10_000)
+
+// Omarchy device re-run (Dec 18, main at 7757fe9c): Candidate 1's picker showed "Haiku", and the
+// candidate's Claude started with no --model and its row read "Harness default". The dialog is
+// driven as a person drives it: the themed list opens on mousedown and a row is clicked.
+/** Pi (no model to pick) and Claude Code (two). */
+const compareChoices = async () => ({
+  agentProfile: { id: 'profile-1', version: 1 },
+  harnesses: [
+    { installationId: 'pi-1', family: 'pi', name: 'Pi', acp: false, models: [] },
+    {
+      installationId: 'claude-1',
+      family: 'claude-code',
+      name: 'Claude Code',
+      acp: true,
+      models: [
+        { id: 'sonnet', displayName: 'Sonnet' },
+        { id: 'haiku', displayName: 'Haiku' },
+      ],
+    },
+  ],
+})
+
+function newComparison() {
+  const storage = new Map<string, string>()
+  const journal = createSessionLineageStore({
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => void storage.set(key, value),
+  })
+  let made = 0
+  const runtime = {
+    execute: async (command: DevCommand) => {
+      switch (command.operation) {
+        case 'dev.worktree.list':
+          return {
+            ok: true,
+            value: { items: [{ id: 'worktree-src', generation: 1, projectId: 'project-a' }] },
+          }
+        case 'dev.git.status':
+          return { ok: true, value: { headSha: 'feedface0123456789', entries: [] } }
+        case 'dev.worktree.create':
+          return { ok: true, value: { worktree: { id: `wt-new-${made++}` } } }
+        default:
+          return { ok: true, value: {} }
+      }
+    },
+  }
+  const created: Array<Record<string, unknown>> = []
+  const model = {
+    create: async (input: Record<string, unknown>) => {
+      created.push(input)
+      return conversation(`candidate-${created.length}`)
+    },
+    runs: async () => [],
+    cancel: async () => conversation('x'),
+    attach: async (id: string) => conversation(id),
+    archive: async (id: string) => conversation(id, true),
+  }
+  document.body.innerHTML = ''
+  const root = document.createElement('div')
+  document.body.append(root)
+  render(
+    () => (
+      <ComparisonDialog
+        conversation={conversation('session-src') as never}
+        initialBrief="Write answer.txt"
+        model={model as never}
+        runtime={runtime as never}
+        choices={compareChoices}
+        journal={journal}
+        onOpen={() => {}}
+        onClose={() => {}}
+      />
+    ),
+    root
+  )
+  return { created }
+}
+
+const picker = (label: string) =>
+  document.querySelector(`select[aria-label="${label}"]`) as HTMLSelectElement
+
+/** Opens the select's themed list and clicks the row for `value`, as a person does. */
+async function pick(select: HTMLSelectElement, value: string) {
+  // happy-dom leaves `size` unset; a browser's single-line select has 0.
+  Object.defineProperty(select, 'size', { value: 0, configurable: true })
+  select.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+  await flush()
+  const row = document.querySelector<HTMLElement>(
+    `[data-slot="native-select-item"][data-value="${value}"]`
+  )
+  if (!row) throw new Error(`no ${value} row`)
+  row.click()
+  await flush()
+}
+
+test('a model picked from the list reaches the candidate’s launch', async () => {
+  const { created } = newComparison()
+  await flush()
+  await pick(picker('Candidate 1 agent'), 'claude-1')
+  await pick(picker('Candidate 1 model'), 'haiku')
+  expect(picker('Candidate 1 model').value).toBe('haiku')
+  ;(document.querySelector('[data-comparison-launch]') as HTMLButtonElement).click()
+  await flush(40)
+  expect(created).toHaveLength(2)
+  expect(created[0]).toMatchObject({
+    harnessInstallationId: 'claude-1',
+    modelId: 'haiku',
+    attachTerminal: false,
+  })
+  expect(created[0]).not.toHaveProperty('harnessDefaultModel')
+  expect(created[1]).toMatchObject({ harnessInstallationId: 'claude-1', harnessDefaultModel: true })
+})
+
+test('a picker that shows a model its row never took starts that model', async () => {
+  const { created } = newComparison()
+  await flush()
+  // Pi, then Claude Code. Candidate 2's picker shows Haiku, but no change event reached its row.
+  picker('Candidate 2 model').value = 'haiku'
+  ;(document.querySelector('[data-comparison-launch]') as HTMLButtonElement).click()
+  await flush(40)
+  expect(created).toHaveLength(2)
+  expect(created[0]).toMatchObject({ harnessInstallationId: 'pi-1', harnessDefaultModel: true })
+  expect(created[1]).toMatchObject({ harnessInstallationId: 'claude-1', modelId: 'haiku' })
+})

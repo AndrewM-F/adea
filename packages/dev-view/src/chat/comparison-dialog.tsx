@@ -250,10 +250,55 @@ function NewComparison(
     setComparisonId(crypto.randomUUID())
   }
 
+  let root: HTMLDivElement | undefined
+  /**
+   * The candidates as their pickers show them. The comparison starts with what the person sees:
+   * a model picker that shows a model its row does not hold (a change event that never reached
+   * the row) is taken at its word. On the omarchy device (Dec 18) a candidate whose picker showed
+   * Haiku started Claude with no --model, and the run read "Harness default".
+   */
+  const shownCandidates = (loaded: AgentChoices): readonly AgentTarget[] =>
+    candidates().map((candidate, index) => {
+      const picker = root?.querySelector<HTMLSelectElement>(
+        `[data-comparison-candidate="${index}"] select[data-comparison-model]`
+      )
+      const shown = picker?.value
+      if (shown === undefined || shown === (candidate.modelId ?? HARNESS_DEFAULT)) return candidate
+      const harness = loaded.harnesses.find(
+        (entry) => entry.installationId === candidate.installationId
+      )
+      if (shown !== HARNESS_DEFAULT && !harness?.models.some((model) => model.id === shown))
+        return candidate
+      console.warn(
+        `[compare] candidate ${index + 1} picker shows ${shown || 'Harness default'} but its row held ${candidate.modelId ?? 'Harness default'}; starting what the picker shows`
+      )
+      const { modelId: _held, ...rest } = candidate
+      return shown === HARNESS_DEFAULT ? rest : { ...rest, modelId: shown }
+    })
+
   const launch = async () => {
-    const current = plan()
     const loaded = choices()
-    if (!current?.ok || !loaded || busy()) return
+    const read = base()
+    if (!loaded || !read || busy()) return
+    const shown = shownCandidates(loaded)
+    let id = comparisonId()
+    // Read back from the pickers: a different set of candidates is a different comparison.
+    if (shown.some((candidate, index) => candidate !== candidates()[index])) {
+      id = crypto.randomUUID()
+      setCandidates(shown)
+      setComparisonId(id)
+    }
+    const current = planComparison(
+      {
+        source: props.conversation,
+        brief: brief(),
+        candidates: shown,
+        ...(read.headSha ? { baseSha: read.headSha } : {}),
+        ...(read.dirtyEntries !== undefined ? { dirtyEntries: read.dirtyEntries } : {}),
+      },
+      loaded
+    )
+    if (!current.ok) return
     setBusy(true)
     setError(undefined)
     try {
@@ -261,7 +306,7 @@ function NewComparison(
         { model: props.model, runtime: props.runtime, journal: props.journal, choices: loaded },
         props.conversation,
         current,
-        comparisonId()
+        id
       )
       props.onLaunched(record.id)
     } catch (failure) {
@@ -272,7 +317,11 @@ function NewComparison(
   }
 
   return (
-    <div class="flex flex-col gap-4" data-comparison-new="">
+    <div
+      class="flex flex-col gap-4"
+      data-comparison-new=""
+      ref={(element: HTMLDivElement) => (root = element)}
+    >
       <div class="flex flex-col gap-2">
         <Label for={briefId}>Task</Label>
         <Textarea
@@ -331,6 +380,7 @@ function NewComparison(
                     <div class="flex flex-1 flex-col gap-1">
                       <NativeSelect
                         aria-label={`Candidate ${index + 1} model`}
+                        data-comparison-model=""
                         value={candidate().modelId ?? HARNESS_DEFAULT}
                         options={[
                           { value: HARNESS_DEFAULT, label: 'Harness default' },

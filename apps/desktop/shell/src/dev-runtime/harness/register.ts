@@ -140,6 +140,8 @@ import { SESSION_SLEEPING, sessionSleepRefusal } from './session-sleep'
 import type { FollowUpAttachmentReader } from './follow-ups'
 
 export type HarnessRuntimeInput = {
+  /** The app log: each launch's lane, model and argv flags, for a device run to read. */
+  log?: (line: string) => void
   /** Absent in production until a native/ACP adapter proves restore support. */
   checkpointRestoreAdapter?: CheckpointRestoreAdapter
   checkpointRestoreTimeoutMs?: number
@@ -526,6 +528,13 @@ type ProviderHandler = (
 
 export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRuntimeRegistration {
   const now = input.now ?? Date.now
+  const log = (line: string): void => {
+    try {
+      input.log?.(line)
+    } catch {
+      // A log that fails never costs a launch.
+    }
+  }
   const lane = createAcpLane({
     assertSessionInputAvailable: (id) => checkpoints.assertInputAvailable(id),
     scope: input.scope,
@@ -2494,6 +2503,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       active.agentProfile.id === params.agentProfileId &&
       active.agentProfile.version === params.agentProfileVersion
     ) {
+      // Answered with the live run as it is: a model or level this launch asked for is not
+      // applied to it. Said in the app log, since nothing else would show where the model went.
+      if (
+        (params.modelId !== undefined && params.modelId !== active.modelId) ||
+        (params.effort !== undefined && params.effort !== active.effort)
+      )
+        log(
+          `dev harness: launch session=${params.session.id.slice(0, 8)} answered with live run ${active.id.slice(0, 8)} (model=${active.modelId ?? '(harness default)'}); asked model=${params.modelId ?? '(harness default)'} was not applied`
+        )
       return active
     }
     if (active) {
@@ -2513,6 +2531,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const optionsVerdict = checkLaunchOptions(installation.family, options)
     if (!optionsVerdict.ok) throw devError('invalid_state', optionsVerdict.message)
     const attachTerminal = params.attachTerminal
+    // Which lane runs it and with which model, as the request asked: a device run reads whether a
+    // chosen model reached the host at all (adea#402: a Compare candidate's Claude started with no
+    // --model and nothing said where the model went).
+    log(
+      `dev harness: launch session=${params.session.id.slice(0, 8)} family=${installation.family ?? 'unknown'} lane=${attachTerminal === true ? 'terminal' : installation.acpAvailability === 'available' ? 'structured' : 'none'} model=${params.modelId ?? '(harness default)'}${params.effort !== undefined ? ` effort=${params.effort}` : ''}${params.resumeFromHarnessRunId !== undefined ? ' resume' : ''}${params.alongside === true ? ' alongside' : ''}`
+    )
     const resume =
       params.resumeFromHarnessRunId === undefined
         ? undefined
@@ -2564,6 +2588,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       )
     }
     const existingLane = lane.readyFor(params.session.id)
+    // A ready connection is reused as it is: it was started with its own model, never this one.
+    if (attachTerminal !== true && existingLane && (params.modelId ?? params.effort) !== undefined)
+      log(
+        `dev harness: launch session=${params.session.id.slice(0, 8)} reuses connection ${existingLane.id.slice(0, 8)}; its process keeps the model it started with`
+      )
     if (
       attachTerminal !== true &&
       existingLane &&

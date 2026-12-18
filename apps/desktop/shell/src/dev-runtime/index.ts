@@ -299,6 +299,11 @@ export type DevRuntimeHost = Readonly<{
 
 export type CreateDevRuntimeHostInput = {
   authority: ChannelAuthority
+  /**
+   * The app log (`logs/shell.log`). Diagnostic lines a device run reads: each harness launch's
+   * lane and model, terminal input ownership changes, and what each terminal has in front.
+   */
+  log?: (line: string) => void
   /** Full-duplex gateway for stream protocols (terminal/browser/device). */
   gateway?: ChannelGateway
   dataDir: string
@@ -1351,6 +1356,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   const terminal =
     input.core && input.scope && input.gateway
       ? registerTerminalRuntime({
+          ...(input.log ? { log: input.log } : {}),
           resolveSessionGeneration: (id) => projectSession?.getSession(id)?.generation,
           // Only a line to an agent running in that terminal is a prompt (archive-policy.ts).
           onSessionInput: (id, terminalId) => {
@@ -1684,6 +1690,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   harness = input.scope
     ? registerHarnessRuntime({
         authority: input.authority,
+        ...(input.log ? { log: input.log } : {}),
         designMcpServers: designStore.mcpServers,
         ...(input.trustHarnessFolders ? { trustFolder: trustHarnessFolder } : {}),
         ...(input.appMcpServers ? { appMcpServers: input.appMcpServers } : {}),

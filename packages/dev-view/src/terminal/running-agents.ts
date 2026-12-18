@@ -248,3 +248,28 @@ export function runningTerminalDetail(terminalId: string | undefined): string | 
     command ? commandWords(command)[0]?.split('/').pop() : undefined,
   ])
 }
+
+const [sessionHarnesses, setSessionHarnesses] = createCurrentSignal<ReadonlyMap<string, CliAgent>>(
+  new Map()
+)
+
+/**
+ * The harness a session was launched as, while its run is live: Claude Code on its stream-json
+ * lane, OpenCode over ACP, or a harness started in one of its terminals. A pane and a tab are
+ * named for it whatever their terminal's foreground says: a structured session's terminal runs
+ * a plain shell, and its pane and tab read "Terminal" (omarchy device re-run, Dec 18).
+ */
+export function sessionHarnessAgent(runtimeSessionId: string | undefined): CliAgent | undefined {
+  return runtimeSessionId === undefined ? undefined : sessionHarnesses().get(runtimeSessionId)
+}
+
+/** Called with every session's live harness each time the host's runs are read. */
+export function reportSessionHarnesses(next: ReadonlyMap<string, CliAgent>): void {
+  const current = sessionHarnesses()
+  if (
+    current.size === next.size &&
+    [...next].every(([id, agent]) => current.get(id)?.id === agent.id)
+  )
+    return
+  setSessionHarnesses(next)
+}

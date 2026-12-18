@@ -163,13 +163,15 @@ import {
   writeNewSessionFolder,
   type DevStartFolder,
 } from './start-folders'
-import { commandProgramName } from '../terminal/agents'
+import { cliAgentNamed, commandProgramName, type CliAgent } from '../terminal/agents'
 import {
+  reportSessionHarnesses,
   runningSessionAgent,
   runningTerminalAgent,
   runningTerminalCommand,
   runningTerminalDetail,
   runningTerminalProgram,
+  sessionHarnessAgent,
 } from '../terminal/running-agents'
 import { terminalShellName } from '../terminal/terminal-shells'
 import { needsYouUnseen, reportNeedsYou } from '../layout/needs-you'
@@ -621,6 +623,30 @@ function message(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
 }
 
+/** Run states that no longer name a session's harness. */
+const ENDED_RUN_STATES: ReadonlySet<string> = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+  'disconnected',
+])
+
+/** Each session's own live harness run, named by the harness the host launched it as. */
+export function sessionHarnessesOf(runs: readonly DevNavRun[]): ReadonlyMap<string, CliAgent> {
+  const named = new Map<string, CliAgent>()
+  for (const run of runs) {
+    if (run.alongside === true || ENDED_RUN_STATES.has(run.state) || !run.harnessName) continue
+    named.set(
+      run.runtimeSessionId,
+      cliAgentNamed(run.harnessName) ?? {
+        id: run.harnessName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        name: run.harnessName,
+      }
+    )
+  }
+  return named
+}
+
 /** Rows read from the runtime are plain JSON data: equal text means nothing to redraw. */
 function samePlainRows<T>(left: readonly T[], right: readonly T[]): boolean {
   if (left === right) return true
@@ -937,6 +963,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   // Fixture statuses come from the session badges; production reads runs.
   const effectiveRuns = () => (props.fixture ? fixtureRuns(props.bindings) : runs())
+  // Each session's live harness, for every pane and tab that names its session: a structured
+  // session (Claude Code over stream-json) runs a plain shell in its terminal, so the foreground
+  // names nothing and its pane and tab read "Terminal" (omarchy device re-run, Dec 18).
+  createEffect(runs, (current) => reportSessionHarnesses(sessionHarnessesOf(current)))
 
   // A machine this workspace turned off (Settings › Workspaces › Machines) leaves its sidebar and
   // its Add folder choices; the machine itself and its folders stay as they are.
@@ -3692,7 +3722,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       }
       const target = source().targets.get(leaf.id)
       const runtimeSessionIds = target?.sessions.map((session) => session.id) ?? []
-      const agent = runningSessionAgent(runtimeSessionIds)
+      // The session's own harness when its terminals name none (a structured lane's plain shell).
+      const launchedAs = runtimeSessionIds
+        .map((id) => sessionHarnessAgent(id))
+        .find((found) => found !== undefined)
+      const agent = runningSessionAgent(runtimeSessionIds) ?? launchedAs
       // A Sandbox session's panes run in its guest: the hover card shows the guest folder and
       // the machine the sandbox is on, never the host checkout it was cloned from (#336 Q11).
       const sandboxSession = target?.sessions[0]?.executionMode === 'sandbox'
@@ -3705,7 +3739,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       const panes = (sessionPanes(runtimeSessionIds) ?? []).map((pane): DevSessionTabPane => {
         const paneAgent = runningTerminalAgent(pane.terminalId)
         const runningCommand = runningTerminalCommand(pane.terminalId)
-        const paneProgram = paneAgent ?? runningTerminalProgram(pane.terminalId)
+        const paneProgram = paneAgent ?? runningTerminalProgram(pane.terminalId) ?? launchedAs
         // What the app shows (Neovim's file, an agent's task), unless the person named the pane.
         const detail =
           paneProgram && pane.title === undefined

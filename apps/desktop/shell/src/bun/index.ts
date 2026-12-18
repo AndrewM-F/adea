@@ -1120,8 +1120,12 @@ const appWindows = createAppWindows({
   workspaceId: () => identity.currentScope().workspaceId,
   log: shellLog,
   onClosed: (id) => {
-    gateway.closeWindowStreams(id)
-    authority.revokeWindowChannels(id)
+    const streams = gateway.closeWindowStreams(id)
+    const channels = authority.revokeWindowChannels(id)
+    // A device run reads this to tell a close that never arrived from one that ended nothing.
+    shellLog(
+      `desktop shell: pop-out window ${id} closed; ended ${streams} stream(s), revoked ${channels} channel(s)`
+    )
     if (lastFocusedAppWindow === id) lastFocusedAppWindow = 'main'
   },
   construct: ({ id, url, title, frame }) => {
@@ -1587,6 +1591,8 @@ function composeHost(scope = identity.currentScope()): {
       return createDevRuntimeHost({
         authority: registered.authority,
         gateway: registered.gateway,
+        // Launch, input ownership and foreground lines a device run reads (adea#402, adea#404).
+        log: shellLog,
         dataDir: DATA_DIR,
         credentialStore,
         directMachines,
@@ -1636,7 +1642,7 @@ function composeHost(scope = identity.currentScope()): {
         // Harnesses with a structured stream (OpenCode over ACP, Claude Code over stream-json) run as
         // their own process and stream their replies.
         acpDriver: createFamilyDriver(
-          { 'claude-code': createClaudeStreamDriver() },
+          { 'claude-code': createClaudeStreamDriver({ log: shellLog }) },
           createStdioAcpDriver()
         ),
         approvalVerifier,
