@@ -448,6 +448,20 @@ export type DevSessionChatTarget = Readonly<{
    * terminal named, only flips it; the pane picks up the run's terminal as it does for any run.
    */
   showAgentTerminal?(terminalId?: string): void
+  /**
+   * Shows another session of this workspace that the chat just made or reopened (a switch's, a
+   * fork's, a comparison candidate's): selected and drawn at once, before the projection lists it,
+   * as a session started from the sidebar is (adea#399). Absent in a pane's own chat.
+   */
+  openSession?(
+    session: Readonly<{
+      projectId: string
+      runtimeSessionId: string
+      worktreeId: string
+      repoId: string
+      generation: number
+    }>
+  ): void
 }>
 
 /** The read capability each utility pane depends on for its provider state. */
@@ -1383,6 +1397,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           return crumb?.projectId === projectId ? crumb.branch : undefined
         },
         showAgentTerminal: (terminalId?: string) => showAgentTerminal(runtimeSessionId, terminalId),
+        openSession: (session) =>
+          selectSession(session.projectId, session.runtimeSessionId, {
+            session: {
+              worktreeId: session.worktreeId,
+              repoId: session.repoId,
+              generation: session.generation,
+            },
+          }),
       }
     },
     {

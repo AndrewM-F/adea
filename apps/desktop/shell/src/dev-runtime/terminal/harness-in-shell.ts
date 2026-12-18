@@ -54,15 +54,18 @@ export function harnessCommandLine(input: {
 export const HARNESS_TYPED_LINE_MAX_BYTES = 768
 
 /**
- * The line to type for `line`: itself when it fits, else `. <script>` for a script holding it. The
- * script removes itself first and is sourced, so the harness still runs in the prompt's shell and
- * the wrapper's events report its start and exit as they would for the typed line.
+ * The line to type for `line`: itself when it fits on one line, else `. <script>` for a script
+ * holding it. The script removes itself first and is sourced, so the harness still runs in the
+ * prompt's shell and the wrapper's events report its start and exit as they would for the typed
+ * line. A line break inside a quoted argument (a harness's first prompt) would be typed as Enter,
+ * so such a line always goes through the script.
  */
 export function typedHarnessLine(
   line: string,
   script: Readonly<{ path: string; write: (content: string) => void }>
 ): string {
-  if (new TextEncoder().encode(line).length <= HARNESS_TYPED_LINE_MAX_BYTES) return line
+  if (new TextEncoder().encode(line).length <= HARNESS_TYPED_LINE_MAX_BYTES && !/[\r\n]/.test(line))
+    return line
   script.write(`rm -f -- ${shellWord(script.path)}\n${line}\n`)
   return `. ${shellWord(script.path)}`
 }

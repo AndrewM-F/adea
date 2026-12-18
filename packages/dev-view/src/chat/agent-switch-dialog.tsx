@@ -53,6 +53,13 @@ export type AgentSwitchDialogProps = Readonly<{
   journal?: SessionLineageStore
   /** The switch or fork happened: the host shows the conversation the agent now runs in. */
   onDone: (conversation: ChatConversation) => void
+  /**
+   * The source session moves to a new generation while this runs (its agent is stopped): `true`
+   * before the stop, `false` once the switch settles. The source chat expects it meanwhile.
+   */
+  onSourceMoving?: (moving: boolean) => void
+  /** The source session as the host has it after its agent was stopped. */
+  onSourceChanged?: (conversation: ChatConversation) => void
   onClose: () => void
 }>
 
@@ -166,9 +173,17 @@ export function AgentSwitchDialog(props: AgentSwitchDialogProps): JSX.Element {
     if (!current || !reviewed || !loaded || !ready()) return
     setBusy(true)
     setError(undefined)
+    const moving = current.kind !== 'refused' && current.needsStop
+    if (moving) props.onSourceMoving?.(true)
     try {
       const result = await executeAgentSwitch(
-        { model: props.model, runtime: props.runtime, journal, choices: loaded },
+        {
+          model: props.model,
+          runtime: props.runtime,
+          journal,
+          choices: loaded,
+          ...(props.onSourceChanged ? { onSourceStopped: props.onSourceChanged } : {}),
+        },
         reviewed,
         current,
         { key: key(), confirmStop: confirmStop() }
@@ -178,6 +193,7 @@ export function AgentSwitchDialog(props: AgentSwitchDialogProps): JSX.Element {
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The switch failed.')
     } finally {
+      if (moving) props.onSourceMoving?.(false)
       setBusy(false)
     }
   }

@@ -338,6 +338,42 @@ describe('executeAgentSwitch', () => {
     expect(deps.journal.originOf(scope, 'session-new')?.key).toBe('k1')
   })
 
+  test('stopping the source hands the source chat its new generation before the new session starts', async () => {
+    // adea#399 device run: the source chat read "This transcript belongs to an older runtime
+    // generation." after a switch, because stopping its agent moved the session on.
+    const live = run({ state: 'working' })
+    const { deps, calls } = harness({ runs: [live] })
+    let stopped = false
+    const attach = deps.model.attach
+    const seen: Array<{ generation: number; createdYet: boolean }> = []
+    const result = await executeAgentSwitch(
+      {
+        ...deps,
+        model: {
+          ...deps.model,
+          attach: async (id) => {
+            const attached = await attach(id)
+            return id === 'session-a' && stopped ? { ...attached, generation: 3 } : attached
+          },
+          cancel: async (id, runId) => {
+            stopped = true
+            return deps.model.cancel(id, runId)
+          },
+        },
+        onSourceStopped: (stoppedSource) =>
+          seen.push({
+            generation: stoppedSource.generation,
+            createdYet: calls.some((call) => call.startsWith('create')),
+          }),
+      },
+      request({ sourceRun: live }),
+      planAgentSwitch(request({ sourceRun: live }), choices),
+      { key: 'moving', confirmStop: true }
+    )
+    expect(seen).toEqual([{ generation: 3, createdYet: false }])
+    expect(result.conversation.runtimeSessionId).toBe('session-new')
+  })
+
   test('a fork into a new worktree starts it at the source checkout’s exact commit', async () => {
     const { deps, created, commands } = harness()
     const req = request({ mode: 'fork', forkTurnId: 'prompt-1', worktree: 'new' })

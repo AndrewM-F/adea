@@ -8283,7 +8283,14 @@ launched with the same brief; launches run one after another, a refusal
 `auth_required` read as refused; `capability_unavailable` as not supported) or
 failure marks only that candidate, and nothing reruns on its own. Starting the
 same comparison again retries only candidates that did not launch, under the
-same keys. The comparison is journaled on this device and reopens after a
+same keys. A candidate asks for approval as any session does: Claude Code's
+structured lane runs with `--permission-prompt-tool stdio`, so a tool use that
+needs approval is held as a host approval in that candidate's session (or
+runs at once with Skip permission prompts), never refused unasked
+(adea#402). After a switch or fork the Dev view selects and draws the new
+session before the projection lists it, and the source chat follows its own
+session into the generation the stop moved it to instead of reporting a
+stale generation. The comparison is journaled on this device and reopens after a
 restart; its table is read from the host each time: run state and elapsed
 time (`dev.harness.runs`), provider-reported usage and test runs from the
 session's newest history page (`dev.session.history`), and changes
@@ -8315,6 +8322,16 @@ split is explicit and scoped to the harness kind:
   and the provenance event dedupes on `host:prompt:<runId>`, so a retried
   launch never re-delivers; reconcile/retry after ambiguity is a caller
   decision.
+- **Terminal launches whose CLI takes a first prompt** (Claude Code, Codex
+  and Pi positionally, Gemini CLI `--prompt-interactive=`, OpenCode
+  `--prompt=`) get the prompt as the last argument of the harness's own
+  command line instead, outside a Sandbox session: typed, the prompt reached
+  the login shell the harness is typed into before the harness had started
+  (adea#399). A line with a line break, or over 768 bytes, is sourced from a
+  self-removing owner-only script rather than typed. A positional prompt that
+  starts with `-` is typed as above. The host records ONE `turn.user_input`
+  provenance event with transport `launch_argv`, the terminal id and
+  generation and the byte count, deduped on `host:prompt:<runId>`.
 - **ACP-launched harnesses** never use this path: while a live ACP lane is
   bound to the session, the host hands the prompt to the lane adapter through
   the typed handoff (`lane.deliverPrompt` — run id, session id, connection id
@@ -11398,6 +11415,16 @@ explicit spawn timeout for the same reason.
 Post-baseline contract changes are recorded here so issue mirrors and audits
 can distinguish intentional spec evolution from drift:
 
+- **2026-12-18 — Handoffs reach terminal harnesses; candidates ask for
+  approval (adea#399, adea#402).** A terminal launch's `initialPrompt` is
+  passed on the harness's command line where its CLI takes one (`turn.user_input`
+  transport `launch_argv`); Claude Code's structured lane holds tool approvals
+  for the person (`--permission-prompt-tool stdio`) instead of refusing them;
+  the handoff carries each turn's reply, never its stop reason. Pinned by
+  `apps/desktop/tests/dev-runtime-harness-pty-spawn.test.ts`,
+  `apps/desktop/tests/claude-stream-driver.test.ts`,
+  `packages/dev-view/tests/chat-portable-handoff.test.ts` and
+  `packages/dev-view/tests/chat-agent-actions.test.tsx`.
 - **2026-12-15 — Switch agent, Fork from turn and Compare agents (adea#399,
   adea#402).** Dev view chat composes existing operations into a reviewed
   native resume or bounded portable context handoff, a fork from a finished

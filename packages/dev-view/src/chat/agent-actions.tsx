@@ -29,6 +29,11 @@ export type AgentActionsHost = Readonly<{
   runtime?: DevRuntimeService
   /** Another conversation (a switch's, a fork's, a candidate's, an original) should be shown. */
   onOpenConversation?: (conversation: ChatConversation) => void
+  /**
+   * This conversation moved to a new generation under a switch (its agent was stopped): the host
+   * shows it as it now is, so the chat follows the session instead of reading as replaced.
+   */
+  onConversationChanged?: (conversation: ChatConversation) => void
 }>
 
 type Model = Partial<
@@ -54,6 +59,9 @@ export function createAgentActions(input: {
   const [version, setVersion] = createSignal(0)
   onCleanup(journal.subscribe(() => setVersion((value) => value + 1)))
   const [dialog, setDialog] = createSignal<Dialog>()
+  // A switch is stopping this conversation's agent: its stream ending on a newer generation is
+  // expected, not news (adea#399).
+  const [moving, setMoving] = createSignal(false)
 
   const ready = () => {
     const model = input.model()
@@ -175,6 +183,8 @@ export function createAgentActions(input: {
                 choices={deps.choices}
                 journal={journal}
                 onDone={open}
+                onSourceMoving={setMoving}
+                onSourceChanged={(changed) => input.host().onConversationChanged?.(changed)}
                 onClose={close}
               />
             </Show>
@@ -189,6 +199,8 @@ export function createAgentActions(input: {
     header,
     subtitle,
     dialogs,
+    /** A switch is moving this conversation to a new generation. */
+    moving,
     forkFromTurn: (turnId: string) => setDialog({ kind: 'fork', turnId }),
   }
 }

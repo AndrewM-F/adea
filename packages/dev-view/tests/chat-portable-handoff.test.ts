@@ -211,6 +211,48 @@ describe('composePortableHandoff', () => {
     expect(handoff.prompt).toContain(CONSTRAINT)
     expect(handoff.prompt).toContain('Assistant: Noted.')
   })
+
+  test('carries the reply, never the stop reason a turn result sends with it', () => {
+    // A real harness ends each reply with `turn.result { summary: 'end_turn' }`: the device run of
+    // Dec 18 handed off "Assistant: end_turn" for every turn.
+    let seq = 0
+    const event = (kind: string, payload: unknown, id: string) =>
+      ({
+        schemaVersion: 1,
+        eventId: id,
+        runtimeSessionId: 'session-r',
+        harnessRunId: 'run-r',
+        generation: 1,
+        seq: String(++seq),
+        occurredAt: '2026-12-18T05:00:00Z',
+        receivedAt: '2026-12-18T05:00:00Z',
+        source: 'native',
+        sourceEventId: `s${seq}`,
+        confidence: 'authoritative',
+        classification: 'restricted_local',
+        kind,
+        payload,
+      }) as RuntimeEvent
+    const events = [
+      event('turn.user_input', { text: 'Port the parser.' }, 'p1'),
+      event('turn.assistant_delta', { messageId: 'm1', deltaIndex: 0, text: 'Ported it.' }, 'd1'),
+      event(
+        'turn.assistant_message',
+        { messageId: 'm1', supersedes: 'deltas', text: 'Ported it to the new module.' },
+        'a1'
+      ),
+      event('turn.result', { messageId: 'm1', summary: 'end_turn' }, 'r1'),
+      event('turn.user_input', { text: CONSTRAINT }, 'p2'),
+      event('turn.assistant_message', { messageId: 'm2', text: 'Billing stays as it is.' }, 'a2'),
+      event('turn.result', { messageId: 'm2', summary: 'end_turn' }, 'r2'),
+    ]
+    const turns = buildChatTurns(projectTranscriptEvents(events)).turns
+    const handoff = composePortableHandoff(base({ turns }))
+    if (!handoff.ok) throw new Error(handoff.message)
+    expect(handoff.prompt).toContain('Assistant: Ported it to the new module.')
+    expect(handoff.prompt).toContain('Assistant: Billing stays as it is.')
+    expect(handoff.prompt).not.toContain('end_turn')
+  })
 })
 
 describe('handoffBudget', () => {

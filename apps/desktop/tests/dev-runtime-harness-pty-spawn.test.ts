@@ -768,6 +768,67 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
     }
   }, 60_000)
 
+  test('a terminal launch hands its first prompt to the harness on its command line, never typed', async () => {
+    // adea#399 device run (Dec 18): a switch or fork into Pi or Codex started the TUI with an empty
+    // prompt. The prompt had been typed into the terminal before the harness was running.
+    const shell = await boot()
+    try {
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      const installationId = await installPi(channel, shell)
+      const handoff = '[ADEA context handoff]\nFrom: Claude Code\n\n## New request\nGo on.'
+      const launched = okValue(
+        await channel.execute(
+          launchCommand(session, installationId, { attachTerminal: true, initialPrompt: handoff })
+        )
+      ) as unknown as { id: string; terminalId: string; nativeConversationId: string }
+      // The prompt is the last argument, after every flag.
+      expect(shell.coreTerminals()[0]!.argv).toEqual([
+        shell.piExecutable,
+        '--session-id',
+        launched.nativeConversationId,
+        handoff,
+      ])
+      // Recorded once, as the run's first message, with the transport that carried it.
+      const prompts = shell
+        .host()
+        .harness!.events.read(session.id)
+        .filter((event) => event.sourceEventId === `host:prompt:${launched.id}`)
+      expect(prompts).toHaveLength(1)
+      expect(prompts[0]).toMatchObject({ kind: 'turn.user_input' })
+      expect(prompts[0]!.payload).toMatchObject({
+        harnessRunId: launched.id,
+        transport: 'launch_argv',
+        terminalId: launched.terminalId,
+        bytes: new TextEncoder().encode(handoff).byteLength,
+      })
+
+      // A prompt a CLI would read as a flag is not put on its command line.
+      const second = okValue(
+        await channel.execute(
+          commandFor('dev.session.create', SCOPE_A, {
+            projectId: PROJECT_ID,
+            repoId: REPO_ID,
+            worktreeId: WORKTREE_ID,
+          })
+        )
+      ) as unknown as { id: string; generation: number }
+      okValue(
+        await channel.execute(
+          launchCommand(second, installationId, {
+            attachTerminal: true,
+            initialPrompt: '--help me',
+          })
+        )
+      )
+      expect(shell.coreTerminals()).toHaveLength(2)
+      for (const terminal of shell.coreTerminals()) expect(terminal.argv).not.toContain('--help me')
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   test('a launch adds the launch defaults set in Settings, and a flag a shell would misread is refused', async () => {
     const shell = await boot()
     try {

@@ -319,4 +319,28 @@ describe('a harness line too long for one terminal line', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  test('a short line with a line break in it (a first prompt) is sourced, and reaches the harness whole', () => {
+    // Typed, the break would be Enter at the shell's prompt (adea#399: a handoff to Codex or Pi).
+    const dir = mkdtempSync(join(tmpdir(), 'adea-typed-line-'))
+    try {
+      const path = join(dir, 'launch.sh')
+      const bin = join(dir, 'pi')
+      writeFileSync(bin, '#!/bin/sh\nprintf "%s" "$1"\n')
+      chmodSync(bin, 0o755)
+      const prompt = "[ADEA context handoff]\nIt's the 'parser' work.\n\n## New request\nGo on."
+      const line = harnessCommandLine({ executable: bin, args: [prompt] })
+      expect(encoder.encode(line).length).toBeLessThan(HARNESS_TYPED_LINE_MAX_BYTES)
+      const typed = typedHarnessLine(line, {
+        path,
+        write: (content) => writeFileSync(path, content, { mode: 0o600 }),
+      })
+      expect(typed).toBe(`. ${path}`)
+      const run = spawnSync('sh', ['-c', typed], { encoding: 'utf8' })
+      expect(run.stdout).toBe(prompt)
+      expect(() => readFileSync(path)).toThrow()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

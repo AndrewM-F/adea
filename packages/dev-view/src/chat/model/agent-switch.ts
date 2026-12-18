@@ -230,6 +230,11 @@ export type AgentSwitchDeps = Readonly<{
   journal: SessionLineageStore
   choices: AgentChoices
   now?: () => Date
+  /**
+   * The source's agent was stopped for the switch: the session as the host now has it, in its new
+   * generation, so the source chat follows it instead of reading as replaced (adea#399).
+   */
+  onSourceStopped?: (conversation: ChatConversation) => void
   /** How long a stopped agent gets to end before the switch gives up. Default 5 s. */
   stopTimeoutMs?: number
   stopIntervalMs?: number
@@ -338,7 +343,12 @@ export async function executeAgentSwitch(
   deps.journal.putTransition(transition)
 
   try {
-    if (plan.needsStop && latest) await stopAndWait(deps, sessionId, latest.id)
+    if (plan.needsStop && latest) {
+      await stopAndWait(deps, sessionId, latest.id)
+      // Stopping moved the source session to a new generation. Re-read, the source chat follows it.
+      const stopped = await deps.model.attach(sessionId).catch(() => undefined)
+      if (stopped) deps.onSourceStopped?.(stopped)
+    }
     const profile = deps.choices.agentProfile
     const launchCommon = {
       agentProfileId: profile.id,

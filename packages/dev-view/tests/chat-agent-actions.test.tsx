@@ -76,9 +76,17 @@ const button = (label: string) =>
     (candidate) => candidate.textContent?.trim() === label
   ) as HTMLButtonElement | undefined
 
-function mount(options: { withAgents: boolean; id?: string }) {
+function mount(options: {
+  withAgents: boolean
+  id?: string
+  /** The session's run is working; stopping it moves the session to generation 3. */
+  working?: boolean
+  onRestarted?: (conversation: { runtimeSessionId: string; generation: number }) => void
+  onOpenConversation?: (conversation: { runtimeSessionId: string }) => void
+}) {
   const host = document.createElement('div')
   document.body.append(host)
+  let runState = options.working ? 'working' : 'completed'
   const model = {
     openTranscript: async () => ({
       state: () => transcriptWindow(events, { ...identity, fromSequence: '1', limit: 1_000 }),
@@ -89,8 +97,11 @@ function mount(options: { withAgents: boolean; id?: string }) {
       close: () => {},
     }),
     send: async () => {},
-    cancel: async () => conversation(),
-    runState: async () => 'completed' as const,
+    cancel: async () => {
+      runState = 'cancelled'
+      return conversation()
+    },
+    runState: async () => runState as never,
     runs: async () => [
       {
         id: 'run-a',
@@ -98,14 +109,18 @@ function mount(options: { withAgents: boolean; id?: string }) {
         runtimeSessionId: 'session-a',
         installationId: 'claude-1',
         agentProfile: { id: 'profile-1', version: 1 },
-        state: 'completed',
+        state: runState,
+        startedAt: '2026-12-15T10:00:00Z',
         generation: 2,
         version: 1,
       },
     ],
     create: async () => conversation('session-new'),
     relaunch: async () => conversation(),
-    attach: async (id: string) => conversation(id),
+    attach: async (id: string) =>
+      id === 'session-a' && runState === 'cancelled'
+        ? { ...conversation(id), generation: 3 }
+        : conversation(id),
     archive: async () => conversation(),
   }
   const dispose = render(
@@ -118,6 +133,10 @@ function mount(options: { withAgents: boolean; id?: string }) {
               agentChoices: choices as never,
               runtime: { execute: async () => ({ ok: false }) } as never,
             }
+          : {})}
+        {...(options.onRestarted ? { onRestarted: options.onRestarted as never } : {})}
+        {...(options.onOpenConversation
+          ? { onOpenConversation: options.onOpenConversation as never }
           : {})}
       />
     ),
@@ -191,6 +210,37 @@ test('a conversation a handoff made says where it came from', async () => {
     expect(marker?.textContent).toContain('Forked from “Cache work” at turn 1')
     expect(marker?.textContent).toContain('Context handoff from Claude Code to Codex')
     expect(marker?.textContent).toContain('1 reasoning summary (never handed off)')
+  } finally {
+    view.dispose()
+  }
+})
+
+test('a switch that stops the working agent hands the chat its new generation and opens the new session', async () => {
+  // adea#399 device run: the source chat stayed on screen, "Disconnected", under a persistent
+  // "This transcript belongs to an older runtime generation." toast, and the new session never
+  // opened.
+  const restarted: Array<{ runtimeSessionId: string; generation: number }> = []
+  const opened: string[] = []
+  const view = mount({
+    withAgents: true,
+    working: true,
+    onRestarted: (next) => restarted.push(next),
+    onOpenConversation: (next) => opened.push(next.runtimeSessionId),
+  })
+  try {
+    await flush()
+    view.button('Switch agent')!.click()
+    await flush(12)
+    const stop = document.querySelector('[data-agent-switch-stop]')
+    expect(stop).not.toBeNull()
+    ;(stop!.querySelector('input[type=checkbox]') as HTMLInputElement).click()
+    await flush()
+    document.querySelector<HTMLButtonElement>('[data-agent-switch-confirm]')!.click()
+    await flush(20)
+    expect(restarted.map((next) => [next.runtimeSessionId, next.generation])).toEqual([
+      ['session-a', 3],
+    ])
+    expect(opened).toEqual(['session-new'])
   } finally {
     view.dispose()
   }
