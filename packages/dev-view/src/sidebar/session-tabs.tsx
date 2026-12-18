@@ -103,6 +103,8 @@ export type DevSessionTabsProps = Readonly<{
   onSelect(id: string): void
   /** A hover or focus on a tab: the host may get its session ready to show. */
   onIntent?: (id: string) => void
+  /** The tab's menu opened: what its items depend on can be read again while it shows. */
+  onMenuOpen?: (id: string) => void
   /**
    * Closes the session: one with activity moves to Settings › Archived sessions, one without is
    * deleted.
@@ -274,6 +276,7 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                         if (open) {
                           leftDuringMenu = false
                           hush()
+                          props.onMenuOpen?.(tab().id)
                         } else if (leftDuringMenu) setHushed(false)
                       }}
                     >

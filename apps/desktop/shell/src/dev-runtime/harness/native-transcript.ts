@@ -816,10 +816,22 @@ async function eachLine(
  * left for the file the harness now writes (Pi starts a new file on /new, /fork, /clone and
  * /resume), which is followed the same way. Polls; a log that never appears is never read.
  */
+/**
+ * The most of a resumed log replayed as its history: the newest turns of a long conversation,
+ * well past what the event log keeps of one session.
+ */
+const HISTORY_REPLAY_MAX_BYTES = 4 * 1024 * 1024
+
 export function tailNativeTranscript(input: {
   locate: () => string | undefined
   /** Skip what the log already holds when it is found (a resumed conversation). */
   fromEnd?: boolean
+  /**
+   * With `fromEnd`: what the log already holds is handed to `onHistory` first (at most its last
+   * `HISTORY_REPLAY_MAX_BYTES`), so a resumed conversation's chat shows the turns before it. Read
+   * live afterwards from the end, as `fromEnd` alone.
+   */
+  onHistory?: (line: string) => void
   /** Whether a line's content is already recorded: reading starts at the last such line. */
   recorded?: (line: string) => boolean
   onSkipped?: (line: string) => void
@@ -854,6 +866,13 @@ export function tailNativeTranscript(input: {
       size = 0
     }
     let start = fromEnd ? size : 0
+    if (fromEnd && input.onHistory && size > 0) {
+      const onHistory = input.onHistory
+      const from = Math.max(0, size - HISTORY_REPLAY_MAX_BYTES)
+      await eachLine(found, size, (text, at) => {
+        if (at >= from) onHistory(text)
+      })
+    }
     if (!fromEnd && input.recorded && size > 0) {
       const recorded = input.recorded
       await eachLine(found, size, (text, at) => {

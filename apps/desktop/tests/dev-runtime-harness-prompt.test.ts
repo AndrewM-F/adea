@@ -1115,17 +1115,25 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
         expect(delivered).toMatchObject({ ok: true, terminalGeneration: terminal.generation })
         await waitFor(() => stdin().toString('utf8') === 'fenced prompt\n')
 
-        // …and the superseded writer's chunk is rejected before the PTY.
+        // …and lets go of it after the submit. The writer it displaced owns the terminal again on
+        // its next chunk: nobody else holds it. Ending that stream left the window's terminal and
+        // Chat unable to type until a reload (omarchy device run, Dec 18). A writer another live
+        // writer displaced stays inert (terminal-channel.test.ts).
         scriptedSession.onFrame?.({
           type: 'input',
           sequence: '1',
           generation: terminal.generation,
-          bytes: new TextEncoder().encode('user typing'),
+          bytes: new TextEncoder().encode('user typing\n'),
         })
-        expect(scriptedSession.closed).toMatchObject({ code: 'stale_generation' })
-        // Quiet period for a negative check: the rejected chunk must never reach the PTY.
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        expect(stdin().toString('utf8')).toBe('fenced prompt\n')
+        if (testRestoreFence) {
+          // A writer the pending restore ended stays ended: it renews its grant instead.
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          expect(stdin().toString('utf8')).toBe('fenced prompt\n')
+        } else {
+          await waitFor(() => stdin().toString('utf8') === 'fenced prompt\nuser typing\n')
+          expect(scriptedSession.closed).toBeUndefined()
+        }
+        const typedBefore = stdin().toString('utf8')
 
         // A follow-up typed into the agent's TUI (#395): many lines as one paste, then Enter.
         const typed = await registration.deliverTyped({
@@ -1138,7 +1146,7 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
         await waitFor(() => stdin().toString('utf8').includes('note two'))
         await waitFor(() => stdin().toString('utf8').endsWith('\x1b[201~\r'))
         expect(stdin().toString('utf8')).toBe(
-          'fenced prompt\n\x1b[200~note one\nnote two\x1b[201~\r'
+          `${typedBefore}\x1b[200~note one\nnote two\x1b[201~\r`
         )
         // A replaced terminal takes nothing.
         expect(

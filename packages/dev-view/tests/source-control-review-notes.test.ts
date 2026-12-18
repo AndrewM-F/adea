@@ -483,6 +483,8 @@ describe('the message', () => {
   })
 })
 
+const neverAnswers = () => new Promise<never>(() => undefined)
+
 function port(overrides: Partial<FollowUpQueuePort>, calls: string[] = []): FollowUpQueuePort {
   return {
     read: async () => {
@@ -518,6 +520,26 @@ describe('sending through the follow-up queue', () => {
       messageId: 'review-1',
       idempotencyKey: 'key-1',
     })
+
+  // Omarchy device run (Dec 18): a Send review that never got an answer said nothing at all.
+  test('a queue that never answers ends the send as not sent, with the reason', async () => {
+    const outcome = await sendReview({
+      port: port({ read: neverAnswers }),
+      identity,
+      text: 'Review',
+      messageId: 'review-1',
+      idempotencyKey: 'key-1',
+      timeoutMs: 20,
+    })
+    expect(outcome).toEqual({
+      kind: 'failed',
+      code: 'timeout',
+      message: 'The session did not answer in time.',
+    })
+    expect(reviewOutcomeText(outcome, 'Pi', 1)).toBe(
+      'Review not sent to Pi: The session did not answer in time.'
+    )
+  })
 
   test('enqueues once and delivers when the agent is waiting', async () => {
     const calls: string[] = []

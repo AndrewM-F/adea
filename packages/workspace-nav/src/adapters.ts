@@ -115,6 +115,11 @@ export type ViewAdapter = Readonly<{
    */
   projectRowMenu?(project: NavProject): readonly NavMenuItem[]
   leafMenu(leaf: NavLeaf): readonly NavMenuItem[]
+  /**
+   * The leaf's ⋯ or right-click menu opened. The menu reads `leafMenu` while it is open, so an
+   * adapter can read what its items depend on again here and the open menu follows.
+   */
+  leafMenuOpened?(leaf: NavLeaf): void
 }>
 
 /**

@@ -19,7 +19,7 @@ import type {
 import type { SandboxGitIndexInput } from '@adea-ai/types/sandbox-guest-operations'
 import { chordCaps, matchShortcut } from '../shortcuts'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { createNoticeToast, notifySuccess } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notify, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import {
   ArrowUp,
   Check,
@@ -679,12 +679,34 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     setReviewDialog({ target: resolution.target, composed })
   }
 
+  /**
+   * What a Send review came to, as a toast every time: a retry that ends the same way says so
+   * again (the notice signal only toasted a text that changed, so a second attempt said nothing).
+   * Only a delivered review is success; anything it did not hand over says why.
+   */
+  const reviewToast = (tone: 'success' | 'warning' | 'error', text: string) => {
+    setReviewNotice(undefined)
+    notify(tone, text, { key: 'source-control-review' })
+  }
+
   /** Sends the composed review to the session it was composed for, and only that one. */
   async function sendReviewNow(): Promise<void> {
     const dialog = reviewDialog()
+    if (!dialog || reviewSending()) return
     const activeScope = scope()
     const key = notesKey()
-    if (!dialog || !dialog.composed.ok || !activeScope || !key || reviewSending()) return
+    // A Send that cannot start says why, never nothing (omarchy device run, Dec 18).
+    if (!dialog.composed.ok) {
+      reviewToast('error', 'Review not sent: no note is ready to send.')
+      return
+    }
+    if (!activeScope || !key) {
+      reviewToast(
+        'error',
+        `Review not sent to ${dialog.target.title}: this folder's runtime is not connected.`
+      )
+      return
+    }
     const resolution = reviewResolution()
     if (
       resolution.kind !== 'resolved' ||
@@ -692,16 +714,16 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       resolution.target.generation !== dialog.target.generation
     ) {
       setReviewDialog(undefined)
-      setReviewNotice('The session changed before sending. Check the target and send again.')
+      reviewToast('error', 'The session changed before sending. Check the target and send again.')
       return
     }
     const composed = dialog.composed
     setReviewSending(true)
     try {
-      const [{ sendReview, reviewOutcomeText }, { createFollowUpQueuePort }] = await Promise.all([
-        import('./review-send'),
-        import('../chat/model/follow-ups'),
-      ])
+      const [
+        { sendReview, reviewOutcomeText, REVIEW_SEND_TIMEOUT_MS },
+        { createFollowUpQueuePort },
+      ] = await Promise.all([import('./review-send'), import('../chat/model/follow-ups')])
       const id = crypto.randomUUID()
       const outcome = await sendReview({
         port: createFollowUpQueuePort(props.runtime, activeScope),
@@ -712,6 +734,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         text: composed.text,
         messageId: `review-${id}`,
         idempotencyKey: `review-${id}`,
+        timeoutMs: REVIEW_SEND_TIMEOUT_MS,
       })
       if (outcome.kind !== 'failed') {
         // Only the acknowledged revisions clear; the draft may have moved on
@@ -724,10 +747,14 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
             acknowledgeNotes(loadReviewNotes(reviewStorage(), key, new Date()), composed.sent)
           )
       }
-      setReviewNotice(reviewOutcomeText(outcome, dialog.target.title, composed.sent.length))
+      reviewToast(
+        outcome.kind === 'delivered' ? 'success' : outcome.kind === 'queued' ? 'warning' : 'error',
+        reviewOutcomeText(outcome, dialog.target.title, composed.sent.length)
+      )
       setReviewDialog(undefined)
     } catch (error) {
-      setReviewNotice(
+      reviewToast(
+        'error',
         `Review not sent: ${error instanceof Error ? error.message : 'unknown error'}`
       )
     } finally {

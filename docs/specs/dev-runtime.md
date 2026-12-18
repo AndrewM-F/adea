@@ -5125,7 +5125,8 @@ Core accepts input only through an attached viewer channel. The backend writes
 through the newest attached viewer, or through a silent, drained attach it opens
 for the purpose, so prompt delivery works with no window open. Every write is
 fenced by the terminal's input authority (one writer at a time; a displaced
-writer's later chunks are inert). `interrupt` presses the program's stop key;
+writer's later chunks are inert while another owner holds the terminal, and
+re-take it once that owner has let go). `interrupt` presses the program's stop key;
 `terminate` and `kill` both end the program with Core's escalation. Core has
 no per-signal delivery, so the contract's finer signals map to those two.
 
@@ -8330,9 +8331,11 @@ split is explicit and scoped to the harness kind:
   `prompt_delivery` input source at the terminal's current generation — the
   TerminalInputAuthority single-writer contract: an equal-generation takeover
   atomically displaces the current writer (a user's write stream is rejected
-  on its next chunk, before the PTY), every chunk is re-admitted against the
-  fence so a partial prompt cannot cross an ownership change, and the fence is
-  released after the submit. Delivery is ONE bounded submit — the verbatim
+  on its next chunk, before the PTY, while the delivery holds the terminal),
+  every chunk is re-admitted against the fence so a partial prompt cannot cross
+  an ownership change, and the fence is released after the submit. A displaced
+  write stream whose next chunk finds no owner (the delivery, or a pop-out
+  window's writer, let go) owns the terminal again instead of being ended. Delivery is ONE bounded submit — the verbatim
   prompt plus a single Enter terminator, written in ≤1 KiB revalidated chunks;
   no shell interpolation, no bracketed-paste rewriting, no retry. It happens
   exactly once per run: the idempotent-launch early return precedes delivery
@@ -11432,6 +11435,24 @@ explicit spawn timeout for the same reason.
 Post-baseline contract changes are recorded here so issue mirrors and audits
 can distinguish intentional spec evolution from drift:
 
+- **2026-12-18 — Sleep follows the agent, woken chats keep their history,
+  a displaced terminal writer recovers (adea#394, adea#395).** A session row's
+  or tab's menu reads the harness runs again when it opens, so Sleep follows the
+  agent's turn as it is now rather than the run list read when the session list
+  last changed. A conversation a terminal launch reopens (wake, Continue in CLI,
+  a native resume) records the harness log's earlier turns, at most its last
+  4 MiB, as the new generation's native history: they move no run state and
+  reach no turn hook. A terminal write stream whose input ownership was taken by
+  a writer that has since let go (a closed pop-out window, a typed prompt or
+  review note) owns the terminal again on its next input instead of being ended;
+  one displaced by a live writer stays inert. Send review says how every attempt
+  ended, bounds each queue command at 15 s and never returns silently. Pinned by
+  `apps/desktop/tests/terminal-channel.test.ts`,
+  `apps/desktop/tests/harness-native-transcript.test.ts`,
+  `packages/dev-view/tests/sidebar-sleep-menu.test.tsx`,
+  `packages/dev-view/tests/source-control-review-pane.test.tsx`,
+  `packages/dev-view/tests/source-control-review-notes.test.ts` and
+  `packages/workspace-nav/tests/unit/nav-leaf-tree-live.test.tsx`.
 - **2026-12-18 — Handoffs reach terminal harnesses; candidates ask for
   approval (adea#399, adea#402).** A terminal launch's `initialPrompt` is
   passed on the harness's command line where its CLI takes one (`turn.user_input`

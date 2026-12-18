@@ -231,6 +231,8 @@ async function makeHarness(
     frames: DevStreamFrame[]
     send: (frame: DevStreamFrame) => void
     closes: string[]
+    /** The client goes away (a pop-out window closed). */
+    end: () => void
   } {
     const frames: DevStreamFrame[] = []
     const closes: string[] = []
@@ -250,6 +252,7 @@ async function makeHarness(
       frames,
       closes,
       send: (frame) => session.onFrame?.(frame),
+      end: () => session.onClose?.(),
     }
   }
 
@@ -1206,6 +1209,31 @@ describe('terminal runtime over the m10 gate', () => {
     expect(readFileSync(harness.log, 'utf8')).toBe('from-b\n')
     expect(streamA.closes.join(' ')).toContain('stale_generation')
     expect(streamB.closes).toEqual([])
+  })
+
+  // Omarchy device run (Dec 18): a session popped out and its window closed; the main window's
+  // terminal then refused every keystroke and Chat's "The terminal did not take the message."
+  // The pop-out's writer had taken the input and let go of it as it closed, and the main window's
+  // writer was ended on its next keystroke instead of owning the terminal again.
+  test('a writer displaced by one that has since closed owns the terminal again', async () => {
+    const harness = await makeHarness({ shell: RECORD_INPUT })
+    const terminalId = await harness.createTerminal()
+    await until(() => existsSync(harness.log), 'the recording shell')
+    const main = harness.openStream(await writeGrant(harness, terminalId))
+    const popOut = harness.openStream(await writeGrant(harness, terminalId))
+    popOut.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('popped\n') })
+    await until(
+      () => readFileSync(harness.log, 'utf8').includes('popped') || undefined,
+      'the pop-out write'
+    )
+    popOut.end()
+    main.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('main\n') })
+    await until(
+      () => readFileSync(harness.log, 'utf8').includes('main') || undefined,
+      'the main window write'
+    )
+    expect(readFileSync(harness.log, 'utf8')).toBe('popped\nmain\n')
+    expect(main.closes).toEqual([])
   })
 
   test('write grants carry generation-stamped input to the program', async () => {
