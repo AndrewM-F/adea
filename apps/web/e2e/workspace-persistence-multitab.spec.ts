@@ -70,13 +70,14 @@ test('same-owner tabs preserve divergent drafts across reload without exposing a
   await page.reload()
   await expect(page.getByTestId('persistence-ready')).toHaveText('ready')
   await expect(page.getByRole('textbox', { name: 'Shared channel draft' })).toHaveValue(DRAFT_TWO)
-  await expect(page.getByTestId('draft-conflicts').locator('li')).toHaveText(
-    [DRAFT_ONE, DRAFT_TWO].toSorted()
-  )
+  // A reloaded tab is a new window that has edited nothing, so it lists no conflict of its own;
+  // both divergent drafts stay preserved in storage for the owner.
+  await expect(page.getByTestId('draft-conflicts').locator('li')).toHaveCount(0)
 
   const snapshotA = await readOwner(page, OWNER_A)
   const snapshotB = await readOwner(ownerBTab, OWNER_B)
   expect(snapshotA.candidates.toSorted()).toEqual([DRAFT_ONE, DRAFT_TWO].toSorted())
+  expect(snapshotA.conflicts.toSorted()).toEqual([DRAFT_ONE, DRAFT_TWO].toSorted())
   expect(JSON.stringify(snapshotA)).not.toContain(DRAFT_B)
   expect(JSON.stringify(snapshotB)).not.toContain(DRAFT_ONE)
   expect(JSON.stringify(snapshotB)).not.toContain(DRAFT_TWO)
