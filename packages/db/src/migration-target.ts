@@ -3,10 +3,14 @@ import { readFileSync } from 'node:fs'
 
 import { readDatabaseUrl, isLoopbackDatabaseHost, type DatabaseEnvironment } from './config'
 
-// Public CA obtained through authenticated Railway SSH, verified through the existing proxy.
+// Production migrations reach Postgres through Cloudflare Access rather than a public Railway TCP
+// proxy: `cloudflared access tcp --hostname pg-migrate.adea.dev --url 127.0.0.1:25432` listens on
+// this loopback port and forwards over the Railway private network. TLS still runs end to end with
+// Postgres, so the peer is verified as `servername` with the reviewed CA (obtained through
+// authenticated Railway SSH), never by the loopback hostname.
 export const PRODUCTION_MIGRATION_TARGET = Object.freeze({
-  host: 'altaria.proxy.rlwy.net',
-  port: 44407,
+  host: '127.0.0.1',
+  port: 25432,
   database: 'railway',
   role: 'adea_prod_migration',
   servername: 'postgres.railway.internal',
@@ -16,8 +20,16 @@ export const PRODUCTION_MIGRATION_TARGET = Object.freeze({
 export function migrationConnection(environment: DatabaseEnvironment = process.env) {
   const connectionUrl = readDatabaseUrl(environment, 'DATABASE_MIGRATION_URL')
   const url = new URL(connectionUrl)
-  if (isLoopbackDatabaseHost(url.hostname)) return { connectionUrl, options: {} }
   const target = PRODUCTION_MIGRATION_TARGET
+  // The production tunnel also listens on loopback. A loopback URL is disposable only when it is
+  // neither on the tunnel port nor for the production role, so production can never skip TLS.
+  if (
+    isLoopbackDatabaseHost(url.hostname) &&
+    Number(url.port || 5432) !== target.port &&
+    decodeURIComponent(url.username) !== target.role
+  ) {
+    return { connectionUrl, options: {} }
+  }
   if (
     url.hostname !== target.host ||
     Number(url.port || 5432) !== target.port ||
