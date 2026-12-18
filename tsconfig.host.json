@@ -16,6 +16,9 @@
     "scripts/tooling/host-http.ts",
     "scripts/release/prepare-local-release-version.ts",
     "scripts/release/publish-packages.ts",
-    "scripts/release/package-channels.ts"
+    "scripts/release/package-channels.ts",
+    "scripts/ci/ci-postgres-service.ts",
+    "scripts/ci/require-junit-reports.ts",
+    "scripts/ci/ci-fresh-account-acceptance.ts"
   ]
 }

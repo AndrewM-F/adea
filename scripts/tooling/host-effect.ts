@@ -48,6 +48,11 @@ function unwrap<A, E>(exit: Exit.Exit<A, E>): A {
   throw Cause.squash(exit.cause)
 }
 
+/** A synchronous host program for synchronous callers, failing with the original error. */
+export function runHostSync<A, E>(program: Effect.Effect<A, E>): A {
+  return unwrap(Effect.runSyncExit(program))
+}
+
 export async function runHostEffect<A, E>(
   program: Effect.Effect<A, E>,
   signal?: AbortSignal

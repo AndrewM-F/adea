@@ -10,9 +10,12 @@
 // imports the acceptance lane's proof and provenance checks, so a receipt
 // qualifies here exactly when it qualifies there.
 
+import { Effect } from 'effect'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 import {
   classifyDisposableProofEvidence,
@@ -245,21 +248,38 @@ export interface GatedAcceptance {
  * Gates the receipt the lane printed and writes the artifact the job
  * publishes. A refused receipt fails the job: the artifact is not written.
  */
-export function gateAcceptanceReceipt(options: GateAcceptanceOptions = {}): GatedAcceptance {
-  const output = options.output ?? readFileSync(resolve(options.receiptFile as string), 'utf8')
-  const receipt = parseAcceptanceReceipt(output)
-  const proven = assertFreshAccountReceipt(receipt, { expectedSha: options.expectedSha })
-  const artifact = buildFreshAccountArtifact(receipt, {
-    environment: options.environment,
-    head: options.expectedSha,
-    runId: options.runId,
-    workflow: options.workflow,
-    repository: options.repository,
+export const gateAcceptanceReceiptEffect = (options: GateAcceptanceOptions = {}) =>
+  Effect.gen(function* () {
+    const output =
+      options.output ??
+      (yield* hostSync(() => readFileSync(resolve(options.receiptFile as string), 'utf8')))
+    const gated = yield* hostSync((): GatedAcceptance => {
+      const receipt = parseAcceptanceReceipt(output)
+      const proven = assertFreshAccountReceipt(receipt, { expectedSha: options.expectedSha })
+      const artifact = buildFreshAccountArtifact(receipt, {
+        environment: options.environment,
+        head: options.expectedSha,
+        runId: options.runId,
+        workflow: options.workflow,
+        repository: options.repository,
+      })
+      return { receipt, artifact, proven }
+    })
+    const artifactFile = options.artifactFile
+    if (artifactFile) {
+      yield* hostSync(() =>
+        writeFileSync(resolve(artifactFile), `${JSON.stringify(gated.artifact, null, 2)}\n`)
+      )
+    }
+    return gated
   })
-  if (options.artifactFile) {
-    writeFileSync(resolve(options.artifactFile), `${JSON.stringify(artifact, null, 2)}\n`)
-  }
-  return { receipt, artifact, proven }
+
+/**
+ * Gates the receipt the lane printed and writes the artifact the job
+ * publishes. A refused receipt fails the job: the artifact is not written.
+ */
+export function gateAcceptanceReceipt(options: GateAcceptanceOptions = {}): GatedAcceptance {
+  return runHostSync(gateAcceptanceReceiptEffect(options))
 }
 
 /** The seams the program reports through, so a test can run it without a console. */
@@ -275,17 +295,19 @@ export interface AcceptanceMainOptions {
  * The program never throws out of here. A refused receipt is a failed job, a
  * missing argument is a usage error, and a proof of the exact head is a pass.
  */
-export function main(argv: readonly string[], options: AcceptanceMainOptions = {}): number {
-  const environment = options.environment ?? process.env
-  const log = options.log ?? console.log
-  const fail = options.fail ?? console.error
-  const [receiptFile, expectedSha, artifactFile] = argv
-  if (!receiptFile || !expectedSha || !artifactFile) {
-    fail('usage: ci-fresh-account-acceptance.ts <receipt-file> <expected-head-sha> <artifact-file>')
-    return 2
-  }
-  try {
-    const { artifact, proven } = gateAcceptanceReceipt({
+export const mainEffect = (argv: readonly string[], options: AcceptanceMainOptions = {}) =>
+  Effect.gen(function* () {
+    const environment = options.environment ?? process.env
+    const log = options.log ?? console.log
+    const fail = options.fail ?? console.error
+    const [receiptFile, expectedSha, artifactFile] = argv
+    if (!receiptFile || !expectedSha || !artifactFile) {
+      fail(
+        'usage: ci-fresh-account-acceptance.ts <receipt-file> <expected-head-sha> <artifact-file>'
+      )
+      return 2
+    }
+    return yield* gateAcceptanceReceiptEffect({
       receiptFile,
       expectedSha,
       artifactFile,
@@ -293,22 +315,31 @@ export function main(argv: readonly string[], options: AcceptanceMainOptions = {
       runId: environment.GITHUB_RUN_ID ?? environment.CI_PIPELINE_ID,
       workflow: environment.GITHUB_WORKFLOW ?? environment.CI_JOB_NAME,
       repository: environment.GITHUB_REPOSITORY ?? environment.CI_PROJECT_PATH,
-    })
-    log(
-      'the fresh-account acceptance receipt was gated: ' +
-        JSON.stringify({
-          head: proven.checkout.sha,
-          evidence: artifact.evidence,
-          laneEvidence: artifact.laneEvidence,
-          accounts: proven.journey.accounts,
-          exchanges: proven.journey.exchanges,
+    }).pipe(
+      Effect.map(({ artifact, proven }) => {
+        log(
+          'the fresh-account acceptance receipt was gated: ' +
+            JSON.stringify({
+              head: proven.checkout.sha,
+              evidence: artifact.evidence,
+              laneEvidence: artifact.laneEvidence,
+              accounts: proven.journey.accounts,
+              exchanges: proven.journey.exchanges,
+            })
+        )
+        return 0
+      }),
+      Effect.catch(({ original }) =>
+        Effect.sync(() => {
+          fail(original instanceof Error ? original.message : String(original))
+          return 1
         })
+      )
     )
-    return 0
-  } catch (error) {
-    fail(error instanceof Error ? error.message : String(error))
-    return 1
-  }
+  })
+
+export function main(argv: readonly string[], options: AcceptanceMainOptions = {}): number {
+  return runHostSync(mainEffect(argv, options))
 }
 
 // The job runs this module with Node, whose `import.meta.main` is absent
