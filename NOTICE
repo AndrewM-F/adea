@@ -90,7 +90,9 @@ ships a NOTICE file, its attribution is reproduced in Appendix B.
    Copyright (c) 2026 T3 Tools Inc.
    Revisions 9b419ae7f490f6e7a626c151ea2c251f47e06882 (SSH config),
    b883156e269de2002873aebdef6019f336b687a7 (new-thread page),
-   63130cf7 (work log), 5211acfe95a0c6d82a60e2524b5e46b47fe67a3e (installers)
+   63130cf7 (work log), 5211acfe95a0c6d82a60e2524b5e46b47fe67a3e (installers),
+   a4eb11a6a2d85af7295838f3bbadacd1de7293c7 (context handoff),
+   067434642d2b6aa825b2a558a988c9abf0e3f714 (handoff instruction slots)
    Portions:
      apps/web/src/components/dev-session-launch.tsx
        composer surface, branch toolbar
@@ -116,6 +118,10 @@ ships a NOTICE file, its attribution is reproduced in Appendix B.
      apps/desktop/shell/src/dev-runtime/projects/create-new.ts
      apps/desktop/shell/src/dev-runtime/browser/port-inventory.ts,
      apps/desktop/shell/src/dev-runtime/browser/cookie-import.ts
+     packages/dev-view/src/chat/model/portable-handoff.ts
+       slash-command quoting in carried history and surrogate-safe clipping;
+       the byte budget, instruction slots and chained-handoff unwrapping
+       are adapted
 
 4. KiroCrew          Apache-2.0
    https://github.com/kirodotdev/KiroCrew

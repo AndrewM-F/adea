@@ -8262,14 +8262,30 @@ already display-redacted and drops `credential`-classified events, and is
 redacted again on the way out. In priority order it carries the initial
 objective, the latest user instructions, the latest plan and test-run results
 and changed-file paths the producer reported, then the newest turns as the
-budget allows (20% of the target model's context window at 3 characters per
-token, clamped to 4,000–48,000 characters; 24,000 when the window is unknown),
+budget allows (20% of the target model's context window at 3 UTF-8 bytes per
+token, clamped to 4,000–48,000 bytes; 24,000 when the window is unknown),
 followed by the person's new prompt exactly as typed (or, when empty, a
-request for a status report that changes no files). Reasoning summaries,
-method steps, tool-call input/output, earlier unloaded history and later
-turns of a fork are never carried; the prompt and the review both list what
-was left out and how much. A prompt over the 64 KiB `initialPrompt` bound is
-refused before anything runs.
+request for a status report that changes no files). A one-line harness command
+(`/compact`, `/model`, `/effort`, `/thinking`, `/review`, `/clear` and the
+like, or any bare `/word`) is never the objective or a user instruction; it
+stays in the recent turns. The objective and instructions are not repeated
+there: their turns read `User: (see above)` with the reply kept. Every slash
+command in carried text (never in the new prompt) gets a word joiner (U+2060)
+after its `/`, so a target that runs commands found anywhere in its prompt
+does not run one that is only quoted. Clipping never splits a surrogate pair.
+A turn that is itself an earlier handoff prompt (it starts with the
+`[ADEA context handoff]` marker: a session launched by a handoff records it as
+its first prompt) is unwrapped, so chained handoffs never nest: its
+`## New request` is that turn's user text, its `## Initial objective` is the
+objective unless an earlier prompt precedes it, a status request it sent is no
+instruction, and the rest of its summary is listed as left out. Reasoning
+summaries, method steps, tool-call input/output, earlier unloaded history and
+later turns of a fork are never carried; the prompt and the review both list
+what was left out and how much. The header, the new prompt and the list of
+what was left out (reserved at its widest) are measured first and the history
+fills what remains of the 64 KiB `initialPrompt` bound, so a long new prompt
+shortens the history; only a new prompt that cannot fit the bound with the
+header is refused, before anything runs.
 
 Before dispatch the session is re-read: a different generation, or a newer
 own run than the one reviewed, is `stale_generation` and nothing is
@@ -11440,6 +11456,19 @@ explicit spawn timeout for the same reason.
 Post-baseline contract changes are recorded here so issue mirrors and audits
 can distinguish intentional spec evolution from drift:
 
+- **2026-12-18: Portable handoffs are budgeted in bytes and do not nest
+  (adea#399, control-plane#215).** The handoff budget and every section's
+  cost are UTF-8 bytes, and the history fills only what the header, the new
+  prompt and the widest list of what was left out leave of the 64 KiB
+  `initialPrompt` bound, so CJK history into a large-context target and a long
+  new prompt are no longer refused; only a new prompt that cannot fit is.
+  One-line harness commands fill no objective or instruction slot, slash
+  commands in carried text are quoted with a word joiner, the objective and
+  instructions are not repeated in the recent turns, clipping keeps surrogate
+  pairs whole, and an earlier handoff prompt in the history is unwrapped to
+  its objective and request (left out: `inherited_handoff`). Adapted from T3
+  Code (see `NOTICE`). Pinned by
+  `packages/dev-view/tests/chat-portable-handoff.test.ts`.
 - **2026-12-18 — The person typing owns a terminal; a session is named for
   the harness it was launched as; Compare starts the model its picker shows;
   launch, input ownership and foreground lines in the app log (adea#402,
