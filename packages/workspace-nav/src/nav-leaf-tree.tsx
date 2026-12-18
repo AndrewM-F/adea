@@ -32,6 +32,7 @@ import {
   type LeafStatus,
   type NavGroupMode,
   type NavGrouping,
+  type NavHost,
   type NavLeaf,
   type NavProject,
 } from './model'
@@ -117,6 +118,10 @@ function RowName(props: { text: string; mono?: boolean; fileRows?: boolean }) {
     </Show>
   )
 }
+/** A leaf's host when it is another machine; this computer's rows carry no mark. */
+const remoteHost = (host: NavHost | undefined) =>
+  host && host.kind !== 'this-computer' ? host : undefined
+
 const leafKey = (id: string) => `leaf:${id}`
 const groupKey = (status: LeafStatus) => `group:${status}`
 
@@ -379,8 +384,11 @@ export function NavLeafTree(props: NavLeafTreeProps) {
         </Show>
         <PinMark pinned={leaf().pinned} />
         <LeafUnread leaf={leaf()} />
-        {/* Which machine the folder is on; it stays while the row's actions show. */}
-        <Show when={leaf().host}>
+        {/* Which machine the folder is on, only where nothing else says it: under its project the
+            project row's icon (and a session's execution mode icon) already names the machine, and
+            this computer is the default, so a flat grouping marks only another machine's rows. It
+            stays while the row's actions show. */}
+        <Show when={showProject ? remoteHost(leaf().host) : undefined}>
           {(host) => <FolderHostMark host={host()} tooltip={props.tooltips !== false} />}
         </Show>
         {/* A leaf with nothing to offer gets no empty menu trigger. */}

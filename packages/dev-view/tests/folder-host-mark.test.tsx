@@ -97,34 +97,54 @@ describe('FolderHostMark', () => {
   })
 })
 
+/** A leaf's host mark in the nav tree, or null. */
+function markOf(container: HTMLElement, id: string) {
+  return container.querySelector(`[data-leaf-id="${id}"] [data-slot="folder-host-mark"]`)
+}
+
 describe('host marks in the nav tree', () => {
-  test('a leaf with a host shows its mark; a leaf without one shows none', () => {
-    const project: NavProject = {
-      id: 'p',
-      name: 'Project',
-      source: 'local_repo',
-      sortOrder: 0,
-      leaves: [
-        {
-          id: 'wt-1',
-          kind: 'worktree',
-          projectId: 'p',
-          branchRef: 'feat',
-          status: 'idle',
-          lastActivityAt: '2026-12-02T00:00:00.000Z',
-          host: devbox,
-        },
-        {
-          id: 'wt-2',
-          kind: 'worktree',
-          projectId: 'p',
-          branchRef: 'fix',
-          status: 'idle',
-          lastActivityAt: '2026-12-01T00:00:00.000Z',
-        },
-      ],
-    }
-    const { container, dispose } = mount(() => (
+  const here: NavHost = {
+    kind: 'this-computer',
+    title: 'This computer',
+    label: 'On this computer · macOS',
+    off: false,
+  }
+  const project: NavProject = {
+    id: 'p',
+    name: 'Project',
+    source: 'local_repo',
+    sortOrder: 0,
+    leaves: [
+      {
+        id: 'wt-1',
+        kind: 'worktree',
+        projectId: 'p',
+        branchRef: 'feat',
+        status: 'idle',
+        lastActivityAt: '2026-12-02T00:00:00.000Z',
+        host: devbox,
+      },
+      {
+        id: 'wt-2',
+        kind: 'worktree',
+        projectId: 'p',
+        branchRef: 'fix',
+        status: 'idle',
+        lastActivityAt: '2026-12-01T00:00:00.000Z',
+        host: here,
+      },
+      {
+        id: 'wt-3',
+        kind: 'worktree',
+        projectId: 'p',
+        branchRef: 'docs',
+        status: 'idle',
+        lastActivityAt: '2026-11-30T00:00:00.000Z',
+      },
+    ],
+  }
+  const nav = (groupBy: 'project' | 'recent') =>
+    mount(() => (
       <WorkspaceNav
         tree={{
           activeWorkspaceId: 'w',
@@ -139,17 +159,23 @@ describe('host marks in the nav tree', () => {
             },
           ],
         }}
-        groupBy="project"
+        groupBy={groupBy}
         onGroupByChange={() => {}}
         onSelectLeaf={() => {}}
         tooltips={false}
       />
     ))
-    const marked = container.querySelector('[data-leaf-id="wt-1"] [data-slot="folder-host-mark"]')
-    expect(marked?.textContent).toBe('On devbox · Linux · reachable')
-    expect(
-      container.querySelector('[data-leaf-id="wt-2"] [data-slot="folder-host-mark"]')
-    ).toBeNull()
+  test('under its project no row repeats the machine: the project row names it', () => {
+    const { container, dispose } = nav('project')
+    expect(container.querySelectorAll('[data-slot="folder-host-mark"]')).toHaveLength(0)
+    dispose()
+  })
+
+  test("a flat grouping marks only another machine's rows", () => {
+    const { container, dispose } = nav('recent')
+    expect(markOf(container, 'wt-1')?.textContent).toBe('On devbox · Linux · reachable')
+    expect(markOf(container, 'wt-2')).toBeNull()
+    expect(markOf(container, 'wt-3')).toBeNull()
     dispose()
   })
 })
