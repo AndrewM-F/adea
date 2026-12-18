@@ -12,31 +12,45 @@
 //
 // Exit code is the child's, so CI semantics are unchanged.
 
-const argv = process.argv.slice(2)
-const sep = argv.indexOf('--')
-if (sep === -1) {
-  console.error('usage: run-with-defaults.ts VAR=default [VAR=default ...] -- command [args...]')
-  process.exit(2)
-}
+import { Effect } from 'effect'
 
-for (const spec of argv.slice(0, sep)) {
-  const eq = spec.indexOf('=')
-  if (eq === -1) {
-    console.error(`expected VAR=default, got ${spec}`)
-    process.exit(2)
-  }
-  const key = spec.slice(0, eq)
-  const fallback = spec.slice(eq + 1)
-  if (!process.env[key]) process.env[key] = fallback
-}
+import { hostSync, runHostSync } from '../tooling/host-effect.ts'
 
-const command: string[] = argv
-  .slice(sep + 1)
-  .map((arg) => arg.replace(/\{([A-Z_][A-Z0-9_]*)\}/g, (_, key: string) => process.env[key] ?? ''))
+/** Applies the defaults, substitutes the placeholders and returns the command's exit code. */
+const runWithDefaultsEffect = (argv: readonly string[]) =>
+  Effect.gen(function* () {
+    const sep = argv.indexOf('--')
+    if (sep === -1) {
+      console.error(
+        'usage: run-with-defaults.ts VAR=default [VAR=default ...] -- command [args...]'
+      )
+      return 2
+    }
 
-const child = Bun.spawnSync(command, {
-  stdio: ['inherit', 'inherit', 'inherit'],
-  env: process.env,
-})
+    for (const spec of argv.slice(0, sep)) {
+      const eq = spec.indexOf('=')
+      if (eq === -1) {
+        console.error(`expected VAR=default, got ${spec}`)
+        return 2
+      }
+      const key = spec.slice(0, eq)
+      const fallback = spec.slice(eq + 1)
+      if (!process.env[key]) process.env[key] = fallback
+    }
 
-process.exit(child.exitCode ?? 1)
+    const command: string[] = argv
+      .slice(sep + 1)
+      .map((arg) =>
+        arg.replace(/\{([A-Z_][A-Z0-9_]*)\}/g, (_, key: string) => process.env[key] ?? '')
+      )
+
+    const child = yield* hostSync(() =>
+      Bun.spawnSync(command, {
+        stdio: ['inherit', 'inherit', 'inherit'],
+        env: process.env,
+      })
+    )
+    return child.exitCode ?? 1
+  })
+
+process.exit(runHostSync(runWithDefaultsEffect(process.argv.slice(2))))
