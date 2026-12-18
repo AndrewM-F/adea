@@ -863,8 +863,13 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // (main alone already 82 raw / 34 gzip over the cap above, from the App Library tile changes),
 // then 8,881,174 / 3,017,537 / 714 (+1,638 / +543, no new files). Startup and every view stay
 // inside their caps. The total is set to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 18 2026 22:47Z in CI build job #19136303386 on chore/bump-adea-ui-0.181.14
+// (@adea-ai/ui 0.181.14 adds ActionButton `loading` prop and icon-size spinner replacement):
+// 8,881,361 raw / 3,017,368 gzip / 714 files against the 8,881,174 / 3,017,728 / 714 cap
+// (+187 raw, gzip within cap, no new files). Startup and every view stay inside their caps.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_881_174, gzipBytes: 3_017_728, fileCount: 714 },
+  total: { rawBytes: 8_881_361, gzipBytes: 3_017_728, fileCount: 714 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
