@@ -1298,6 +1298,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     !utilityOwner
       .utilityPreferences()
       .some((item) => item.side === 'left' && item.visible && item.fullWidth)
+  const sidebarApp = () => (sidebarOpen() ? regionApp() : undefined)
   // The open app's right utilities while they are open: Dev's shared utility host (unless a left
   // pane fills the frame), or Threads beside Agent and Virtual.
   const utilitiesApp = () =>
@@ -3414,6 +3415,24 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   ),
               })}
             >
+              {/* The open app's left sidebar region when the app declares one (e.g. installed apps
+                  with `layout.sidebar`). Built-in apps that draw their own sidebar inside main
+                  leave `definition.sidebar` unset. */}
+              <Show when={sidebarApp()?.definition.sidebar} keyed>
+                {(_loader) => {
+                  const app = untrack(sidebarApp)!
+                  return (
+                    <div class="workspace-contextual-sidebar-pane">
+                      <AppRegion
+                        app={app.definition}
+                        region="sidebar"
+                        host={appHostFor(app)}
+                        loading={() => null}
+                      />
+                    </div>
+                  )
+                }}
+              </Show>
               <div class="workspace-contextual-utility-frame__view">
                 {/* Each view loads behind its own boundary: a view that suspends (its code
                     loading the first time it opens) shows its own fallback, and never takes a

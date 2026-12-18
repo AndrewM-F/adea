@@ -162,13 +162,6 @@ export async function loadAppModule(
     throw new AppModuleError(
       `a mode can only open an app of the same publisher, not ${definition.modeOf.app}`
     )
-  // The shell mounts an installed app's main and utilities regions beside Dev's frame. It has no
-  // place for an installed app's own left sidebar yet, so that layout is refused here, with the
-  // reason, rather than drawn as a toggle that opens nothing.
-  if (definition.layout.sidebar || definition.sidebar)
-    throw new AppModuleError(
-      'installed apps cannot use a sidebar region yet; put it in main or in utilities'
-    )
   if (definition.surface !== 'dev')
     throw new AppModuleError(`installed apps use the dev surface, not ${definition.surface}`)
   return definition

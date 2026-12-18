@@ -521,9 +521,13 @@ export function frameAppDefinition(
     description: descriptor.description,
     ...(descriptor.railLabel ? { railLabel: descriptor.railLabel } : {}),
     icon,
-    layout: descriptor.utilities ? { sidebar: false, utilities: true } : fullWidth,
+    layout:
+      descriptor.sidebar || descriptor.utilities
+        ? { sidebar: Boolean(descriptor.sidebar), utilities: Boolean(descriptor.utilities) }
+        : fullWidth,
     surface: 'dev',
     ...(descriptor.main ? { main: view({ kind: 'main' }) } : {}),
+    ...(descriptor.sidebar ? { sidebar: view({ kind: 'sidebar' }) } : {}),
     ...(descriptor.utilities ? { utilities: view({ kind: 'utilities' }) } : {}),
     ...(settings?.length ? { settings } : {}),
     ...(descriptor.widgets.length

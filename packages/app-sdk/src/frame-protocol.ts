@@ -24,6 +24,7 @@ export const FRAME_BOOT_MESSAGE = 'adea-app-frame-boot'
 /** What a frame document shows. `describe` and `command` frames are hidden and short-lived. */
 export type FrameRegion =
   | Readonly<{ kind: 'main' }>
+  | Readonly<{ kind: 'sidebar' }>
   | Readonly<{ kind: 'utilities' }>
   | Readonly<{ kind: 'widget'; id: string }>
   | Readonly<{ kind: 'settings-page'; id: string }>
@@ -168,6 +169,7 @@ export type AppDescriptor = Readonly<{
   layout: AppLayout
   surface: AppSurface
   main: boolean
+  sidebar?: boolean
   utilities: boolean
   settings?: readonly AppSettingField[]
   widgets: readonly Readonly<{
@@ -242,9 +244,13 @@ export function checkDescriptor(value: unknown, id: string): AppDescriptor {
     name: text('name', 40),
     description: text('description', 200),
     ...(typeof raw.railLabel === 'string' ? { railLabel: text('railLabel', 40) } : {}),
-    layout: { sidebar: false, utilities: Boolean(layout?.utilities) },
+    layout: {
+      sidebar: raw.sidebar === true && Boolean(layout?.sidebar),
+      utilities: Boolean(layout?.utilities),
+    },
     surface: 'dev',
     main: raw.main === true,
+    ...(raw.sidebar === true && Boolean(layout?.sidebar) ? { sidebar: true } : {}),
     utilities: raw.utilities === true && Boolean(layout?.utilities),
     ...(Array.isArray(raw.settings) ? { settings: raw.settings as AppSettingField[] } : {}),
     widgets: list('widgets', (item) => ({

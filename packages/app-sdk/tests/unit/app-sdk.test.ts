@@ -295,16 +295,16 @@ describe('shared modules', () => {
     ).rejects.toBeInstanceOf(AppModuleError)
   })
 
-  test('loadAppModule refuses an installed sidebar or a surface other than dev, with the reason', async () => {
+  test('loadAppModule allows installed sidebar and utilities regions, and refuses non-dev surfaces', async () => {
     const expected = { id: 'dev.example.notes', sdk: APP_SDK_MAJOR }
     const sidebar = app({
       id: 'dev.example.notes',
       layout: { sidebar: true, utilities: false },
       sidebar: main,
     })
-    await expect(
-      loadAppModule('/__apps/x', expected, importing({ default: sidebar }))
-    ).rejects.toThrow('installed apps cannot use a sidebar region yet')
+    expect(
+      (await loadAppModule('/__apps/x', expected, importing({ default: sidebar }))).sidebar
+    ).toBe(main)
     const utilities = app({
       id: 'dev.example.notes',
       layout: { sidebar: false, utilities: true },
