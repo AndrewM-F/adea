@@ -2,7 +2,6 @@ import type { WorkspaceSummary } from '@adea-ai/types'
 import { ariaKeyshortcuts, matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { shortcutAria, shortcutTooltip } from '@adea-ai/dev-view/shortcut-tooltip'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/side-rail'
 import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Home, LayoutGrid, Map, Plug } from '@lucide/solid'
@@ -122,6 +121,19 @@ export function globalWorkspaceRailSlots(props: {
     get footer() {
       return (
         <>
+          {/* App Library stays pinned directly above Plugins so scrolling a full
+            list of installed apps never pushes it off screen. */}
+          <SideRailItem
+            as="button"
+            type="button"
+            active={props.libraryActive}
+            aria-pressed={props.libraryActive ? 'true' : undefined}
+            label="App Library"
+            aria-label="App Library"
+            onClick={props.onOpenAppLibrary}
+          >
+            <LayoutGrid aria-hidden="true" />
+          </SideRailItem>
           <div
             class="global-rail__intent"
             onPointerEnter={() => props.onPanelIntent?.('plugins')}
@@ -153,7 +165,7 @@ export function globalWorkspaceRailSlots(props: {
     },
     get rail() {
       return (
-        <>
+        <div class="global-rail__destinations" data-slot="global-rail-destinations">
           <SideRailSection
             label="Workspace views"
             role="group"
@@ -260,22 +272,8 @@ export function globalWorkspaceRailSlots(props: {
                 )
               }}
             </For>
-            {/* App Library is the gateway to installed apps, not a workspace view;
-              the divider keeps the two groups apart like the search separator. */}
-            <Separator class="my-1" />
-            <SideRailItem
-              as="button"
-              type="button"
-              active={props.libraryActive}
-              aria-pressed={props.libraryActive ? 'true' : undefined}
-              label="App Library"
-              aria-label="App Library"
-              onClick={props.onOpenAppLibrary}
-            >
-              <LayoutGrid aria-hidden="true" />
-            </SideRailItem>
           </SideRailSection>
-        </>
+        </div>
       )
     },
   }
