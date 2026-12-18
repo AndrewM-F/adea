@@ -1,5 +1,74 @@
 # Changelog
 
+## [0.165.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.164.1...v0.165.0) (2026-12-18)
+
+
+### Features
+
+* **agents:** link Grok Bot and OpenAI dot in signed-in workspaces ([33c8efc](https://gitlab.com/adea-ai/ade/adea/commit/33c8efc58b5b81decab9b4cb9a52b6186472609b))
+* **app-library:** kanban.card slot drawn from an app's component tree ([c1f80aa](https://gitlab.com/adea-ai/ade/adea/commit/c1f80aabf02a2b0374c8b82573d1df42fc7f2125))
+* **app-library:** personal apps with live reload, agent guide and safe mode ([980e40d](https://gitlab.com/adea-ai/ade/adea/commit/980e40dca34d56137b6646bdc6dcf87dc817f3da))
+* **app-library:** publisher trust, Full access switch and app policy ([2e2b96e](https://gitlab.com/adea-ai/ade/adea/commit/2e2b96eddf07f0ed21b61f7ce960e756b24c2794))
+* **app-library:** sandbox downloaded apps' helpers on Windows ([cecaf40](https://gitlab.com/adea-ai/ade/adea/commit/cecaf40d1fc27e5785bc3592b1656f9da2225cae))
+* **app-library:** share an app as a package or by its link ([8a32e8d](https://gitlab.com/adea-ai/ade/adea/commit/8a32e8dfefed5a0eb872ff10077786f4af322de7))
+* **app-library:** Shift-at-start safe mode, top bar and file icon slots, no cloud metadata for network:* ([f425e55](https://gitlab.com/adea-ai/ade/adea/commit/f425e5506330cbe8a2a4cbc3ef820dcdded5b285))
+* **app-sdk:** enable left sidebar region for installed apps ([b4a01fc](https://gitlab.com/adea-ai/ade/adea/commit/b4a01fcc5991c776bceb6951b0eb76fb59b085cb))
+* **web:** sweep ended guest links on an hourly Worker cron ([#409](https://gitlab.com/adea-ai/ade/adea/issues/409) F1) ([c7f7161](https://gitlab.com/adea-ai/ade/adea/commit/c7f7161f1783a7f5b9d89f67cd9627a78e5326d1))
+* **workspace-ui:** label a used guest suggestion as guest-originated ([#409](https://gitlab.com/adea-ai/ade/adea/issues/409) F3) ([56a17a7](https://gitlab.com/adea-ai/ade/adea/commit/56a17a77aba64143c925be599171505734707878))
+
+
+### Bug Fixes
+
+* **app-library:** keep catalog tiles reactive on install and theme installed SVG icons ([4e93a8b](https://gitlab.com/adea-ai/ade/adea/commit/4e93a8b6a6e2d8a5f2d6883b4956467a7d7ea733))
+* **build:** make room in the desktop client cap for the Windows sandbox button ([d1f318b](https://gitlab.com/adea-ai/ade/adea/commit/d1f318bbf1c54402cf59977d647a5ba2e97b5fc9))
+* **build:** re-measure the desktop client total cap on main ([746fcaf](https://gitlab.com/adea-ai/ade/adea/commit/746fcaf6fd22200541ffe7acbef2648e4bf9af4d))
+* **deps:** update adea-ai design system ([3e892cc](https://gitlab.com/adea-ai/ade/adea/commit/3e892cc0918da5cd1a00a8daac1edcb30b977d56))
+* **deps:** update dependency @adea-ai/contracts to v5.4.2 ([a6ae422](https://gitlab.com/adea-ai/ade/adea/commit/a6ae422e1870208238e5176121eefea8faf1ccba))
+* **desktop:** Adea won't open (onCleanup inside onSettled at start) ([665e549](https://gitlab.com/adea-ai/ade/adea/commit/665e549ee0c1392441c95b6073cb36c5169d0c8b))
+* **desktop:** cancel window capture picker and toast on pop-out window limit ([2950438](https://gitlab.com/adea-ai/ade/adea/commit/295043804dd2a01da4d9c800318f34d0dd56dd8f))
+* **desktop:** preserve platform path boundaries in the sidecar relay ([a7e4333](https://gitlab.com/adea-ai/ade/adea/commit/a7e433385a68dfb83360530e7bbd174129b8814a))
+* **desktop:** task folder base and leftovers, prompt link draft, Linux editors and terminals ([0a1238e](https://gitlab.com/adea-ai/ade/adea/commit/0a1238e8be160770a6f36d62409d925b46c11906))
+* **dev-view:** compare, switch and fork follow-ups from the omarchy re-run ([dd71651](https://gitlab.com/adea-ai/ade/adea/commit/dd71651c998cc9acf476954958997fa170154225))
+* **dev-view:** device-check fixes for groups, pop-out drafts, sleep and providers ([1491d44](https://gitlab.com/adea-ai/ade/adea/commit/1491d443f00e46355e4920adb7667f30e7149649))
+* **dev-view:** drop the duplicate machine marks on Dev sidebar rows ([c13c34f](https://gitlab.com/adea-ai/ade/adea/commit/c13c34ff542f03a2ef1a03f39285a3c1a9328b6d))
+* **dev-view:** guard terminal attach files button against double-insert ([b713ba6](https://gitlab.com/adea-ai/ade/adea/commit/b713ba66ff3629283a87ddc356bd08e32b3a78db))
+* **dev-view:** pop a session out from its tab; unchecked harnesses never read Unhealthy ([12bfead](https://gitlab.com/adea-ai/ade/adea/commit/12bfeadb4313950efd564cc264420a0147562ca9))
+* **dev-view:** switch, fork and compare handoffs reach terminal agents, open the new session, and surface approvals ([725ee89](https://gitlab.com/adea-ai/ade/adea/commit/725ee892c6c304bee4bb7bda0c8c091d6d6efa23))
+* **dev:** compare starts the picked model, the typing pane owns input, sessions named by harness ([1202bb2](https://gitlab.com/adea-ai/ade/adea/commit/1202bb28cfa04a3b480fb0371dd59c85c7987595))
+* **dev:** MCP config via session file, agent-only session commits, note typing ([6036f14](https://gitlab.com/adea-ai/ade/adea/commit/6036f14aeea83b5607f8e708b2b839e2d5b8f213))
+* **dev:** pop-out leaves the main window typable, harness names on Arch, Sleep after the first prompt, live Compare ([7757fe9](https://gitlab.com/adea-ai/ade/adea/commit/7757fe9c5bf92a078433786b8418d7e5ac029f5d))
+* **dev:** Sleep in session menus, woken chats keep history, closed pop-out leaves terminal typable, Send review always answers ([5ca73a1](https://gitlab.com/adea-ai/ade/adea/commit/5ca73a10f2c2d80ddf379a9eeec9c698e9a86e49))
+* **dev:** woken chats follow their generation, idle sleep for the whole workspace, typed review notes, session toasts leave with their chat ([6ccdca0](https://gitlab.com/adea-ai/ade/adea/commit/6ccdca01ab92e3056ae983ebce43b981f8d838b3))
+* **release:** fetch pinned Zig from community mirrors on hosted Windows builds ([202d6fb](https://gitlab.com/adea-ai/ade/adea/commit/202d6fb4681cb651b45d9763122903cf21fe3c2b))
+* **ui:** align siderail scrollbar flush to rail edge without shifting icons ([1f0c840](https://gitlab.com/adea-ai/ade/adea/commit/1f0c840d619e89df8fd79df0a66f1207535bbdad))
+* **web:** export ShieldOff from the lucide dev shim ([991c94e](https://gitlab.com/adea-ai/ade/adea/commit/991c94eb67d7202ab21ab300bfa11f7710037e51))
+* **workspace-ui:** keep App Library in main rail below scrolling app list ([00c0c0d](https://gitlab.com/adea-ai/ade/adea/commit/00c0c0dccdb265da0bd2d8d8e14d7ec9a3490ef1))
+* **workspace-ui:** place installed app uninstall button below sidebar toggle ([ccb3614](https://gitlab.com/adea-ai/ade/adea/commit/ccb36145f9417303a875862b201875b4748057fb))
+* **workspace-ui:** scope siderail scroll to app list and pin App Library above Plugins ([991ec4f](https://gitlab.com/adea-ai/ade/adea/commit/991ec4f97df44a03c73739c7a995d9d75513725a))
+* **workspace-ui:** send a conversation delete outside the toast's cleanup ([7a0be49](https://gitlab.com/adea-ai/ade/adea/commit/7a0be49e7cf0d34c7151e5b570ce8920dfc068c5))
+
+
+### Documentation
+
+* **security:** guest access threat model ([#409](https://gitlab.com/adea-ai/ade/adea/issues/409)) ([07c81b7](https://gitlab.com/adea-ai/ade/adea/commit/07c81b70c485a14395c324892e091647c0dbc92a))
+
+
+### Tests
+
+* **checks:** mirror the grown Dev View gzip budget in its test ([75e795c](https://gitlab.com/adea-ai/ade/adea/commit/75e795c538b0512d625437edb9f59a423b1852a2))
+* **desktop:** align Git default and compressed bundle qualification contracts ([6975967](https://gitlab.com/adea-ai/ade/adea/commit/6975967e3f6d65e2176b53bb42ebaeba650b27d7))
+* **e2e:** a reloaded tab lists no conflict it did not write ([4e57c5f](https://gitlab.com/adea-ai/ade/adea/commit/4e57c5f43b209a1796a4f735ba0dc054691367e2))
+* **e2e:** find App Library below the rail's view group in the Rail page object ([e634033](https://gitlab.com/adea-ai/ade/adea/commit/e634033b2cb4e987183d181e26757a7e5982163c))
+* **e2e:** find the selected App Library outside the workspace views group ([18ccec0](https://gitlab.com/adea-ai/ade/adea/commit/18ccec07579a45b481bd58c58ba43d82c2f3d292))
+* **e2e:** give the navigation harness client canLinkExternalAgents ([f7efac4](https://gitlab.com/adea-ai/ade/adea/commit/f7efac421556cc20c8ec018580a93d401ea78a24))
+
+
+### Maintenance
+
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.17.10 ([293c18b](https://gitlab.com/adea-ai/ade/adea/commit/293c18bada707ee17afa48ad3cd6e2a244077869))
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.17.12 ([923c6b6](https://gitlab.com/adea-ai/ade/adea/commit/923c6b6f4ad01ffc8a5ac1fb6ec28c4230017953))
+* **tooling:** map the dev-view file-icons entry point ([8de58bb](https://gitlab.com/adea-ai/ade/adea/commit/8de58bb0ed76b34b7096c1477f31dd07b6df0cfe))
+
 ## [0.164.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.164.0...v0.164.1) (2026-12-17)
 
 
