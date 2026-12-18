@@ -868,8 +868,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // (@adea-ai/ui 0.181.14 adds ActionButton `loading` prop and icon-size spinner replacement):
 // 8,881,361 raw / 3,017,368 gzip / 714 files against the 8,881,174 / 3,017,728 / 714 cap
 // (+187 raw, gzip within cap, no new files). Startup and every view stay inside their caps.
+//
+// Re-measured Dec 18 2026 23:10Z with `bun apps/desktop/scripts/client.ts` on main 762bc5dd with
+// and without the workflows pane's phase B (adea#400: skipped runs with their reason, a step's
+// precheck, a schedule's late-run limit, restarted steps): 8,881,366 raw / 3,017,538 gzip / 714
+// files, then 8,884,821 / 3,018,560 / 714 (+3,455 / +1,022, no new files). Startup and every view
+// stay inside their caps. The total is set to the measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_881_361, gzipBytes: 3_017_728, fileCount: 714 },
+  total: { rawBytes: 8_884_821, gzipBytes: 3_018_752, fileCount: 714 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

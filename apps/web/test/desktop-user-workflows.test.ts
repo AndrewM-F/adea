@@ -223,3 +223,42 @@ test('typed outputs, approval deadlines and reasons are read (control-plane#216)
     decodeUserWorkflowRun({ ...run, steps: [{ ...run.steps[0], output: { title: { x: 1 } } }] })
   ).toThrow('corrupt_state')
 })
+
+test('a skipped run, its reason, folded due times and released attempts are read (adea#400)', () => {
+  const skipped = decodeUserWorkflowRun({
+    runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+    workflowId: stored.workflowId,
+    workspaceId: stored.workspaceId,
+    version: 2,
+    specDigest: DIGEST,
+    trigger: 'schedule',
+    state: 'skipped',
+    skipReason: 'expired',
+    coalesced: 3,
+    inputs: {},
+    requestedBy: 'schedule',
+    createdAt: '2026-12-16T02:00:01Z',
+    updatedAt: '2026-12-16T02:00:01Z',
+    scheduledFor: '2026-12-16T02:00:00Z',
+    steps: [{ stepId: 'check', kind: 'agent', state: 'skipped', attempts: 2, releases: 1 }],
+  })
+  expect(skipped).toMatchObject({
+    state: 'skipped',
+    skipReason: 'expired',
+    coalesced: 3,
+    steps: [{ state: 'skipped', attempts: 2, releases: 1 }],
+  })
+  expect(() =>
+    decodeUserWorkflowRun({ ...skipped, workspaceId: stored.workspaceId, skipReason: 'bored' })
+  ).toThrow('corrupt_state')
+  const gated = decodeUserWorkflow({
+    ...stored,
+    spec: {
+      ...stored.spec,
+      steps: [{ ...stored.spec.steps[0], continueIf: 'proceed' }],
+      schedule: { ...stored.spec.schedule, expireAfterMinutes: 30 },
+    },
+  })
+  expect(gated.spec.steps[0]!.continueIf).toBe('proceed')
+  expect(gated.spec.schedule?.expireAfterMinutes).toBe(30)
+})

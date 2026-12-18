@@ -16,6 +16,11 @@
 // deletes it. A missing or wrong file fails the step (STEP_OUTPUT_MISSING, STEP_OUTPUT_INVALID).
 // A run still working when the lease is about to lapse is reported failed (STEP_TIMED_OUT), so the
 // Control Plane can retry it within the step's maxAttempts; the session itself is left running.
+//
+// Quitting mid-step: `stop()` reports the attempt as STEP_WORKER_STOPPED, which the Control Plane
+// takes as the attempt handed back (it waits for a worker again without using up an attempt). The
+// claim is also written to the settings file while it runs, so when the app was killed before that
+// report went out, the next start hands it back the same way instead of leaving it to its lease.
 import {
   closeSync,
   constants,
@@ -75,7 +80,20 @@ type OutputField = Readonly<{
 }>
 type OutputValues = Readonly<Record<string, string | number | boolean>>
 
-type Settings = Readonly<{ v: 1; workspaces: Readonly<Record<string, { worktreeId: string }>> }>
+/** The attempt this machine holds, kept on disk until it is reported. */
+type Held = Readonly<{
+  workspaceId: string
+  runId: string
+  stepId: string
+  attempt: number
+  leaseExpiresAt: number
+}>
+
+type Settings = Readonly<{
+  v: 1
+  workspaces: Readonly<Record<string, { worktreeId: string }>>
+  held?: Held
+}>
 
 type Claim = Readonly<{
   runId: string
@@ -118,6 +136,30 @@ class StepFailure extends Error {
   }
 }
 
+function decodeHeld(value: unknown): Held | undefined {
+  if (
+    !isRecord(value) ||
+    typeof value.workspaceId !== 'string' ||
+    typeof value.runId !== 'string' ||
+    !RUN_ID.test(value.runId) ||
+    typeof value.stepId !== 'string' ||
+    !STEP_ID.test(value.stepId) ||
+    typeof value.attempt !== 'number' ||
+    !Number.isInteger(value.attempt) ||
+    value.attempt < 1 ||
+    typeof value.leaseExpiresAt !== 'number' ||
+    !Number.isFinite(value.leaseExpiresAt)
+  )
+    return undefined
+  return {
+    workspaceId: value.workspaceId,
+    runId: value.runId,
+    stepId: value.stepId,
+    attempt: value.attempt,
+    leaseExpiresAt: value.leaseExpiresAt,
+  }
+}
+
 function decodeSettings(value: unknown): Settings {
   if (!isRecord(value) || value.v !== 1 || !isRecord(value.workspaces))
     return { v: 1, workspaces: {} }
@@ -125,7 +167,8 @@ function decodeSettings(value: unknown): Settings {
   for (const [workspaceId, entry] of Object.entries(value.workspaces))
     if (isRecord(entry) && typeof entry.worktreeId === 'string' && entry.worktreeId.length > 0)
       workspaces[workspaceId] = { worktreeId: entry.worktreeId }
-  return { v: 1, workspaces }
+  const held = decodeHeld(value.held)
+  return { v: 1, workspaces, ...(held ? { held } : {}) }
 }
 
 /** The worker's choices kept in one owner-only file. */
@@ -474,11 +517,54 @@ export function createWorkflowStepWorker(options: {
     }
   }
 
+  /** Keeps (or clears) the attempt this machine holds in the settings file. */
+  const hold = (held: Held | undefined) => {
+    const { held: _previous, ...rest } = settings
+    settings = held ? { ...rest, held } : rest
+    try {
+      options.settings.save(settings)
+    } catch {
+      // Best effort: without it a killed app leaves the attempt to its lease, as before.
+    }
+  }
+
+  /**
+   * An attempt a previous run of the app held and never reported (it was killed mid-step): hand
+   * it back so the step waits for a worker again. Answers whether the worker may claim now.
+   */
+  const releaseLeftover = async (workspaceId: string): Promise<boolean> => {
+    const held = settings.held
+    if (!held) return true
+    // A lapsed lease, or another workspace's attempt, is the Control Plane's to settle.
+    if (held.leaseExpiresAt <= now() || held.workspaceId !== workspaceId) {
+      hold(undefined)
+      return true
+    }
+    try {
+      await options.lane.report(workspaceId, {
+        runId: held.runId,
+        stepId: held.stepId,
+        attempt: held.attempt,
+        outcome: 'failed',
+        failureCode: 'STEP_WORKER_STOPPED',
+        summary: 'The app quit while this step ran; the step waits for a worker again.',
+      })
+    } catch (error) {
+      // The host is not there yet: try again on the next pass. A refusal (the run moved on, was
+      // cancelled or settled) means there is nothing left to hand back.
+      if (!(error instanceof UserWorkflowRefusal) || !error.code.startsWith('USER_WORKFLOW_'))
+        return false
+    }
+    hold(undefined)
+    return true
+  }
+
   /** One pass: when idle and serving, claim a step and run it to its report. */
   const tick = async (): Promise<void> => {
     if (current || stopped) return
     const serve = serving()
     if (!serve) return
+    if (!(await releaseLeftover(serve.workspaceId))) return
     let raw: Record<string, unknown> | undefined
     try {
       raw = await options.lane.claim(serve.workspaceId)
@@ -493,6 +579,13 @@ export function createWorkflowStepWorker(options: {
       title: claim.title,
       startedAt: new Date(now()).toISOString(),
     }
+    hold({
+      workspaceId: serve.workspaceId,
+      runId: claim.runId,
+      stepId: claim.stepId,
+      attempt: claim.attempt,
+      leaseExpiresAt: claim.leaseExpiresAt,
+    })
     let result: Omit<UserWorkflowStepReport, 'runId' | 'stepId' | 'attempt'>
     try {
       result = await run(serve.scope, serve.worktreeId, claim)
@@ -507,8 +600,12 @@ export function createWorkflowStepWorker(options: {
         attempt: claim.attempt,
         ...result,
       })
-    } catch {
+      hold(undefined)
+    } catch (error) {
       // The lease lapsed or the run was cancelled meanwhile: the Control Plane already moved on.
+      // Only a host that never answered leaves the attempt held, for the next start to hand back.
+      if (error instanceof UserWorkflowRefusal && error.code.startsWith('USER_WORKFLOW_'))
+        hold(undefined)
     }
     last = {
       runId: claim.runId,
@@ -542,7 +639,7 @@ export function createWorkflowStepWorker(options: {
         if (!known) throw new UserWorkflowRefusal('invalid_request')
         workspaces[workspaceId] = { worktreeId: input.worktreeId }
       }
-      settings = { v: 1, workspaces }
+      settings = { ...settings, workspaces }
       options.settings.save(settings)
       return control.status(workspaceId)
     },

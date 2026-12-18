@@ -998,12 +998,19 @@ export type UserWorkflowStep = Readonly<{
   timeout?: Readonly<{ afterMinutes: number; onTimeout: 'fail' | 'reject' }>
   /** An approval step that needs a reason to reject. */
   reasonRequiredOn?: readonly 'reject'[]
+  /**
+   * An agent step's precheck: a required true-or-false output field. When the step reports it
+   * false, the later steps are skipped and the run ends skipped.
+   */
+  continueIf?: string
 }>
 
 export type UserWorkflowSchedule = Readonly<{
   cron: string
   timeZone: string
   overlap: 'skip' | 'queue'
+  /** A due time reached more than this many minutes late (the computer was off) is skipped. */
+  expireAfterMinutes?: number
 }>
 
 /** What a person authors; the Control Plane validates it again and versions every save. */
@@ -1030,7 +1037,19 @@ export type UserWorkflow = Readonly<{
   webhook?: Readonly<{ configuredAt: string }>
 }>
 
-export type UserWorkflowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+export type UserWorkflowRunState =
+  | 'queued'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+  | 'skipped'
+
+/**
+ * Why a run was skipped: a due time while a run was active (`overlap`), at the concurrency bound
+ * (`concurrency_limit`), reached too late (`expired`), or a precheck that said no (`precheck`).
+ */
+export type UserWorkflowSkipReason = 'overlap' | 'concurrency_limit' | 'expired' | 'precheck'
 
 /**
  * One step's evidence in a run. `waiting` is an agent step queued for a step worker, or an approval
@@ -1043,12 +1062,15 @@ export type UserWorkflowStepRunState =
   | 'succeeded'
   | 'failed'
   | 'cancelled'
+  | 'skipped'
 
 export type UserWorkflowStepRun = Readonly<{
   stepId: string
   kind: 'agent' | 'approval'
   state: UserWorkflowStepRunState
   attempts: number
+  /** Attempts a step worker handed back because the app quit mid-step; they are not counted. */
+  releases?: number
   startedAt?: string
   waitingSince?: string
   finishedAt?: string
@@ -1075,6 +1097,10 @@ export type UserWorkflowRun = Readonly<{
   /** Step evidence in definition order, once the run has started. */
   steps?: readonly UserWorkflowStepRun[]
   failure?: Readonly<{ stepId?: string; code: string }>
+  /** Why a `skipped` run did not run to the end. */
+  skipReason?: UserWorkflowSkipReason
+  /** Further due times this schedule run stands for (caught up on, or skipped alike). */
+  coalesced?: number
   finishedAt?: string
 }>
 

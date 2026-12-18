@@ -15,7 +15,10 @@ import { join } from 'node:path'
 
 import type { DevCommand, DevReply } from '../../../packages/types/src/dev-runtime'
 import type { PiDeviceLocalHost } from '../shell/src/pi-device/local-credentials'
-import type { UserWorkflowStepReport } from '../shell/src/pi-device/local-workflows'
+import {
+  UserWorkflowRefusal,
+  type UserWorkflowStepReport,
+} from '../shell/src/pi-device/local-workflows'
 import { createWorkflowStepWorker } from '../shell/src/pi-device/workflow-step-worker'
 
 const WORKSPACE = '0b5c1f7e-2d3a-4b6c-8d9e-0f1a2b3c4d5e'
@@ -45,6 +48,10 @@ function harness(
     root?: string
     /** What the agent does in the checkout when its session is launched. */
     onLaunch?: (command: DevCommand) => void
+    /** An attempt a previous run of the app held, as the settings file kept it. */
+    held?: unknown
+    /** What each report answers with: undefined accepts it. */
+    reportErrors?: (Error | undefined)[]
   } = {}
 ) {
   let clock = T0
@@ -53,6 +60,7 @@ function harness(
   const reports: UserWorkflowStepReport[] = []
   const commands: DevCommand[] = []
   const saved: unknown[] = []
+  const reportErrors = [...(options.reportErrors ?? [])]
   const host = {
     workspaceId: WORKSPACE,
     ready: () => true,
@@ -69,12 +77,22 @@ function harness(
     host: () => host,
     settings: {
       load: () =>
-        options.chosen ? { v: 1, workspaces: { [WORKSPACE]: { worktreeId: options.chosen } } } : {},
+        options.chosen
+          ? {
+              v: 1,
+              workspaces: { [WORKSPACE]: { worktreeId: options.chosen } },
+              ...(options.held ? { held: options.held } : {}),
+            }
+          : {},
       save: (value) => saved.push(value),
     },
     lane: {
       claim: async () => claims.shift() as Record<string, unknown> | undefined,
-      report: async (_workspaceId, report) => void reports.push(report),
+      report: async (_workspaceId, report) => {
+        const error = reportErrors.shift()
+        if (error) throw error
+        reports.push(report)
+      },
     },
     dev: {
       scope: () => ({ ...scope, workspaceId: options.scopeWorkspace ?? WORKSPACE }),
@@ -207,6 +225,60 @@ describe('the workflow step worker', () => {
     const none = harness({ chosen: 'wt_1', claims: [] })
     await none.worker.tick()
     expect(none.commands).toEqual([])
+  })
+
+  test('the attempt is kept on disk while it runs and cleared once reported', async () => {
+    const { worker, saved, reports } = harness({ chosen: 'wt_1' })
+    await worker.tick()
+    expect(reports).toHaveLength(1)
+    expect(saved[0]).toMatchObject({
+      held: { workspaceId: WORKSPACE, runId: RUN, stepId: 'build', attempt: 1 },
+    })
+    expect(saved.at(-1)).not.toHaveProperty('held')
+  })
+
+  test('an attempt a killed app held is handed back before the next claim', async () => {
+    const held = {
+      workspaceId: WORKSPACE,
+      runId: RUN,
+      stepId: 'build',
+      attempt: 2,
+      leaseExpiresAt: T0 + 10 * 60_000,
+    }
+    // The host is not up yet: the attempt stays held and nothing is claimed.
+    const early = harness({
+      chosen: 'wt_1',
+      held,
+      reportErrors: [new UserWorkflowRefusal('pi_device_unavailable')],
+    })
+    await early.worker.tick()
+    expect(early.reports).toEqual([])
+    expect(early.commands).toEqual([])
+    expect(early.saved).toEqual([])
+
+    const { worker, reports, saved } = harness({ chosen: 'wt_1', held, claims: [] })
+    await worker.tick()
+    expect(reports).toEqual([
+      {
+        runId: RUN,
+        stepId: 'build',
+        attempt: 2,
+        outcome: 'failed',
+        failureCode: 'STEP_WORKER_STOPPED',
+        summary: 'The app quit while this step ran; the step waits for a worker again.',
+      },
+    ])
+    expect(saved.at(-1)).not.toHaveProperty('held')
+
+    // A lapsed lease is left to the Control Plane: nothing is reported.
+    const lapsed = harness({
+      chosen: 'wt_1',
+      held: { ...held, leaseExpiresAt: T0 - 1 },
+      claims: [],
+    })
+    await lapsed.worker.tick()
+    expect(lapsed.reports).toEqual([])
+    expect(lapsed.saved.at(-1)).not.toHaveProperty('held')
   })
 
   test('the window lists checkouts and picks only one that exists here', async () => {
