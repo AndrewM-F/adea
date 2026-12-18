@@ -34,7 +34,7 @@ import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { agentChatChannel, conversationStranded } from './agent-view-surface'
 import { DEFAULT_DIRECT_TITLE } from './workspace-model'
 import type { NewConversationStart } from './new-conversation'
-import { newConversationRequests, takeNewConversationRequest } from './new-conversation-intent'
+import { createNewConversationIntake } from './new-conversation-intent'
 import {
   NEW_CONVERSATION_DRAFT,
   newConversationDraftAfterStart,
@@ -318,10 +318,16 @@ export function ConventionalWorkspaceShell(props: {
     if (window.matchMedia('(max-width: 48rem)').matches)
       workspaceStore.getState().setMobileSidebarOpen(false)
   }
-  // Virtual view's New conversation arrives here once the Agent view is showing.
-  createEffect(newConversationRequests, () => {
-    const request = takeNewConversationRequest()
-    if (request) openNewConversation(request.agentId)
+  // Virtual view's New conversation and a prompt link's draft arrive here once the Agent view is
+  // showing and has its workspace. An empty chat and a handed-over first message belong to the
+  // workspace they were started in, so a switch to another workspace closes them.
+  createNewConversationIntake({
+    workspaceId: () => controller.workspaceId,
+    open: openNewConversation,
+    onWorkspaceSwitch: () => {
+      setNewConversation(false)
+      openings.clear()
+    },
   })
   // Agent view's conversation page shows only a conversation the person opened: with none
   // selected, the selected one gone, or only a project conversation the workspace picked on its own
@@ -347,15 +353,6 @@ export function ConventionalWorkspaceShell(props: {
     }
     openNewConversation(agentId)
   }
-  // An empty chat and a handed-over first message belong to the workspace they were started in.
-  createEffect(
-    () => controller.workspaceId,
-    () => {
-      setNewConversation(false)
-      openings.clear()
-    },
-    { defer: true }
-  )
   const startConversation = async (start: NewConversationStart) => {
     const channel = start.groupAgentIds
       ? await controller.startGroup(start.groupAgentIds, {

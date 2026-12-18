@@ -234,11 +234,33 @@ export function registerRepoRuntime(input: {
       if (fallback?.exitCode === 0 && fallback.stdout.trim().length > 0)
         defaultRef = `refs/heads/${fallback.stdout.trim()}`
     }
+    if (defaultRef === undefined) defaultRef = await localDefaultRef(canonicalRoot)
     return {
       ...(remote !== undefined ? { remote } : {}),
       ...(remoteName !== undefined ? { remoteName } : {}),
       ...(defaultRef !== undefined ? { defaultRef } : {}),
     }
+  }
+
+  /**
+   * A repository with no remote HEAD and no configured default (a local `git init`): its own
+   * `main`, else its own `master`, else the branch its checkout is on. Without this the
+   * default was left out and every caller guessed `main`, which a `master` repository does not
+   * have (adea#401: a task folder's Preview refused it).
+   */
+  async function localDefaultRef(canonicalRoot: string): Promise<string | undefined> {
+    for (const name of ['main', 'master']) {
+      const found = await readGit(canonicalRoot, [
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        `refs/heads/${name}^{commit}`,
+      ])
+      if (found?.exitCode === 0) return `refs/heads/${name}`
+    }
+    const current = await readGit(canonicalRoot, ['symbolic-ref', '--quiet', 'HEAD'])
+    const ref = current?.exitCode === 0 ? current.stdout.trim() : ''
+    return ref.startsWith('refs/heads/') && ref.length > 'refs/heads/'.length ? ref : undefined
   }
 
   function readGit(canonicalRoot: string, args: string[]): Promise<GitRunResult | undefined> {

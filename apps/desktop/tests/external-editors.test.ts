@@ -50,8 +50,8 @@ describe('external editors', () => {
     expect(externalEditorBundle('zed', options)).toBe('/Applications/Zed Preview.app')
   })
 
-  test('offers nothing off macOS', () => {
-    expect(installedExternalEditors({ ...lookup, platform: 'linux' })).toEqual([])
+  test('offers no bundle off macOS and Linux', () => {
+    expect(installedExternalEditors({ ...lookup, platform: 'win32' })).toEqual([])
     expect(externalEditorBundle('cursor', { ...lookup, platform: 'win32' })).toBeUndefined()
   })
 

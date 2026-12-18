@@ -32,8 +32,9 @@ describe('external terminals', () => {
     expect(externalTerminalBundle('Terminal.app', lookup)).toBeUndefined()
   })
 
-  test('offers nothing off macOS', () => {
-    expect(installedExternalTerminals({ ...lookup, platform: 'linux' })).toEqual([])
+  test('offers no bundle off macOS (Linux has its own table, linux-apps.ts)', () => {
+    expect(installedExternalTerminals({ ...lookup, platform: 'win32' })).toEqual([])
+    expect(externalTerminalBundle('ghostty', { ...lookup, platform: 'linux' })).toBeUndefined()
     expect(externalTerminalBundle('terminal', { ...lookup, platform: 'win32' })).toBeUndefined()
   })
 

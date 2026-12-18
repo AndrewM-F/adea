@@ -774,8 +774,15 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // session opens, the source chat follows its new generation): 8,856,791 raw / 3,009,387 gzip / 712
 // files, then 8,857,586 / 3,009,582 / 712 (+795 / +195, no new files). Startup and every view stay
 // inside their caps. The total grows by exactly its measured delta, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 18 2026 06:40Z with `bun apps/desktop/scripts/client.ts` on main 725ee892 and on
+// main plus the omarchy task folder, prompt link draft and Linux editor/terminal fixes (adea#401
+// base branch and toast, adea#398 Open as draft waits for the Agent view's workspace): 8,857,586
+// raw / 3,009,582 gzip / 712 files, then 8,857,862 / 3,009,695 / 712 (+276 / +113, no new files).
+// Only the raw total is over its cap; it grows by exactly the delta. The gzip total stays inside
+// its cap, and startup and every view stay inside theirs.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_857_586, gzipBytes: 3_009_792, fileCount: 712 },
+  total: { rawBytes: 8_857_862, gzipBytes: 3_009_792, fileCount: 712 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
