@@ -110,7 +110,9 @@ export function judgeRelayLatency(
   const reasons: string[] = []
   const sorted = rows
     .flatMap((row) => (row.status === 'answered' && row.latencyMs !== null ? [row.latencyMs] : []))
-    .toSorted((left, right) => left - right)
+    // flatMap built this array, so sorting it in place is the same result as `toSorted`.
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    .sort((left, right) => left - right)
   const stats: LatencyStats = {
     turns: rows.length,
     answered: sorted.length,

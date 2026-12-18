@@ -113,6 +113,13 @@
       "runtime": "node",
       "tsconfig": "tsconfig.host.json",
       "effect": true
+    },
+    {
+      "id": "diagnostics-host",
+      "root": "scripts/diagnostics",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
     }
   ],
   "protected": [

@@ -93,6 +93,8 @@
     "scripts/checks/check-desktop-client-browser.ts",
     "scripts/checks/check-hosted-sim-desktop-client.ts",
     "scripts/apps/sign-app-catalog.ts",
-    "scripts/apps/crawl-app-catalog.ts"
+    "scripts/apps/crawl-app-catalog.ts",
+    "scripts/check-typescript-only.ts",
+    "scripts/diagnostics/relay-latency-probe.ts"
   ]
 }

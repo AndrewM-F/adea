@@ -17,9 +17,18 @@
 // `bunx playwright install chromium` once per machine.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomInt } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 
 import type { BrowserContext, BrowserType, Page } from '@playwright/test'
+import { Effect } from 'effect'
 
+import {
+  type HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+} from '../tooling/host-effect.ts'
 import { LATENCY_COLUMNS, judgeRelayLatency, parseLatencyCsv } from './relay-latency-verdict.ts'
 
 const USAGE = `usage:
@@ -58,17 +67,41 @@ function required(values: Options, name: string): string {
   return value
 }
 
-async function browser(profile: string): Promise<BrowserContext> {
-  let chromium: BrowserType
-  try {
-    ;({ chromium } = await import('@playwright/test'))
-  } catch {
-    // Outside a repo checkout the standalone package is enough; it is not a dependency here.
-    const standalone = 'playwright'
-    ;({ chromium } = (await import(standalone)) as typeof import('@playwright/test'))
-  }
-  return chromium.launchPersistentContext(profile, { headless: true })
+/** A persistent Chromium profile, closed when its scope ends. */
+function browserEffect(profile: string) {
+  return Effect.acquireRelease(
+    hostNative(async () => {
+      let chromium: BrowserType
+      try {
+        ;({ chromium } = await import('@playwright/test'))
+      } catch {
+        // Outside a repo checkout the standalone package is enough; it is not a dependency here.
+        const standalone = 'playwright'
+        ;({ chromium } = (await import(standalone)) as typeof import('@playwright/test'))
+      }
+      return chromium.launchPersistentContext(profile, { headless: true })
+    }),
+    (context) => hostNative(() => context.close()).pipe(Effect.orElseSucceed(() => undefined))
+  )
 }
+
+/**
+ * Browser work inside a profile's scope. An interrupt closes the context, so a pending Playwright
+ * wait fails at once instead of holding the shutdown until its own timeout.
+ */
+function inBrowser<A>(
+  context: BrowserContext,
+  operation: () => Promise<A>
+): Effect.Effect<A, HostOperationFailure> {
+  const close = () => void context.close().catch(() => undefined)
+  return hostNative((signal) => {
+    signal.addEventListener('abort', close, { once: true })
+    return operation().finally(() => signal.removeEventListener('abort', close))
+  })
+}
+
+const firstPage = (context: BrowserContext) =>
+  inBrowser(context, async () => context.pages()[0] ?? (await context.newPage()))
 
 async function signIn(page: Page, origin: string): Promise<void> {
   await page.goto(new URL('/sign-in', origin).toString())
@@ -82,50 +115,55 @@ async function signIn(page: Page, origin: string): Promise<void> {
   await page.waitForURL((url) => !url.pathname.startsWith('/sign-in'), { timeout: 30_000 })
 }
 
-async function setup(values: Options): Promise<number> {
-  const origin = values.get('origin') ?? 'https://octy.ink'
-  const context = await browser(required(values, 'profile'))
-  try {
-    const page = context.pages()[0] ?? (await context.newPage())
-    await signIn(page, origin)
-    await page.goto(new URL('/approvals', origin).toString())
-    const workspace = values.get('workspace')
-    const section = workspace
-      ? page.locator('section').filter({ hasText: workspace }).first()
-      : page.locator('body')
-    const ask = section.getByRole('button', { name: /^(Ask my devices|Ask again)$/ })
-    if (await ask.isVisible().catch(() => false)) await ask.click()
-    const code = section.getByText("This browser's code").locator('..').locator('.font-mono')
-    if (await code.isVisible().catch(() => false)) {
-      console.log(`browser code: ${(await code.textContent())?.trim()}`)
-      console.log('approve it on a manager machine: adea sessions approve <code>')
-    }
-    const match = section.getByRole('button', { name: 'The codes match' })
-    const deadline = Date.now() + 15 * 60_000
-    while (Date.now() < deadline) {
-      if (await match.isVisible().catch(() => false)) {
-        const primary = section.getByText('Workspace code').locator('..').locator('.font-mono')
-        console.log(`workspace code: ${(await primary.textContent())?.trim()}`)
-        console.log('confirming it: compare it with `adea status` on the approving machine')
-        await match.click()
+function setupEffect(values: Options): Effect.Effect<number, HostOperationFailure> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const origin = values.get('origin') ?? 'https://octy.ink'
+      const context = yield* browserEffect(yield* hostSync(() => required(values, 'profile')))
+      const page = yield* firstPage(context)
+      yield* inBrowser(context, () => signIn(page, origin))
+      yield* inBrowser(context, () => page.goto(new URL('/approvals', origin).toString()))
+      const workspace = values.get('workspace')
+      const section = workspace
+        ? page.locator('section').filter({ hasText: workspace }).first()
+        : page.locator('body')
+      const ask = section.getByRole('button', { name: /^(Ask my devices|Ask again)$/ })
+      yield* inBrowser(context, async () => {
+        if (await ask.isVisible().catch(() => false)) await ask.click()
+      })
+      const code = section.getByText("This browser's code").locator('..').locator('.font-mono')
+      yield* inBrowser(context, async () => {
+        if (await code.isVisible().catch(() => false)) {
+          console.log(`browser code: ${(await code.textContent())?.trim()}`)
+          console.log('approve it on a manager machine: adea sessions approve <code>')
+        }
+      })
+      const match = section.getByRole('button', { name: 'The codes match' })
+      const deadline = Date.now() + 15 * 60_000
+      while (Date.now() < deadline) {
+        const approved = yield* inBrowser(context, async () => {
+          if (await match.isVisible().catch(() => false)) {
+            const primary = section.getByText('Workspace code').locator('..').locator('.font-mono')
+            console.log(`workspace code: ${(await primary.textContent())?.trim()}`)
+            console.log('confirming it: compare it with `adea status` on the approving machine')
+            await match.click()
+          }
+          return section
+            .getByRole('status')
+            .filter({ hasText: /^Approved$/ })
+            .isVisible()
+            .catch(() => false)
+        })
+        if (approved) {
+          console.log('approved: this profile can now probe')
+          return 0
+        }
+        yield* Effect.sleep(5_000)
       }
-      if (
-        await section
-          .getByRole('status')
-          .filter({ hasText: /^Approved$/ })
-          .isVisible()
-          .catch(() => false)
-      ) {
-        console.log('approved: this profile can now probe')
-        return 0
-      }
-      await page.waitForTimeout(5_000)
-    }
-    console.error('not approved within 15 minutes')
-    return 1
-  } finally {
-    await context.close()
-  }
+      console.error('not approved within 15 minutes')
+      return 1
+    })
+  )
 }
 
 /** One turn: Enter to the answer showing, and how many times it shows once settled. */
@@ -156,80 +194,126 @@ async function turn(page: Page, values: Options, timeoutMs: number): Promise<Tur
   return { status: 'answered', latencyMs, answers: await answer.count() }
 }
 
-async function probe(values: Options): Promise<number> {
-  const csv = required(values, 'csv')
-  const every = Number(values.get('every') ?? 1800) * 1000
-  const duration = Number(values.get('duration') ?? 0) * 1000
-  const timeoutMs = Number(values.get('timeout') ?? 180) * 1000
-  if (!existsSync(csv)) writeFileSync(csv, `${LATENCY_COLUMNS.join(',')}\n`)
-  const machineLabel = required(values, 'machine').replaceAll(',', ' ')
-  const end = Date.now() + duration
-  let index = 0
-  for (;;) {
-    const at = Date.now()
-    index += 1
-    const context = await browser(required(values, 'profile'))
-    let result: TurnResult
-    try {
-      const page = context.pages()[0] ?? (await context.newPage())
-      result = await turn(page, values, timeoutMs)
-    } catch (error) {
-      result = { status: 'error', latencyMs: null, answers: 0 }
-      console.error(
-        `turn ${index}: ${error instanceof Error ? error.message.split('\n')[0] : error}`
+/** One turn in its own browser profile scope; a failed turn is recorded, not thrown. */
+function probeTurnEffect(
+  values: Options,
+  index: number,
+  timeoutMs: number
+): Effect.Effect<TurnResult, HostOperationFailure> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const context = yield* browserEffect(yield* hostSync(() => required(values, 'profile')))
+      return yield* firstPage(context).pipe(
+        Effect.flatMap((page) => inBrowser(context, () => turn(page, values, timeoutMs))),
+        Effect.catch((failure) =>
+          Effect.sync((): TurnResult => {
+            const error = failure.original
+            console.error(
+              `turn ${index}: ${error instanceof Error ? error.message.split('\n')[0] : error}`
+            )
+            return { status: 'error', latencyMs: null, answers: 0 }
+          })
+        )
       )
-    } finally {
-      await context.close()
-    }
-    const row = [
-      new Date(at).toISOString(),
-      Math.floor(at / 1000),
-      index,
-      machineLabel,
-      result.status,
-      result.latencyMs ?? '',
-      result.answers,
-    ]
-    appendFileSync(csv, `${row.join(',')}\n`)
-    console.log(row.join(','))
-    if (Date.now() + every > end) return 0
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, at + every - Date.now())))
-  }
-}
-
-function judge(values: Options): number {
-  const { rows, malformed } = parseLatencyCsv(readFileSync(required(values, 'csv'), 'utf8'))
-  const result = judgeRelayLatency(rows, {
-    ...(values.has('window') ? { windowSeconds: Number(values.get('window')) } : {}),
-    ...(values.has('every') ? { intervalSeconds: Number(values.get('every')) } : {}),
-  })
-  if (malformed.length > 0) {
-    result.verdict = 'fail'
-    result.reasons.unshift(`malformed rows: ${malformed.join(' ')}`)
-  }
-  const { stats } = result
-  console.log(`verdict: ${result.verdict.toUpperCase()}`)
-  console.log(
-    `turns ${stats.turns}, answered ${stats.answered}, span ${stats.spanSeconds} s, ` +
-      `p50 ${stats.p50Ms ?? '-'} ms, p95 ${stats.p95Ms ?? '-'} ms, max ${stats.maxMs ?? '-'} ms`
+    })
   )
-  for (const reason of result.reasons) console.log(`- ${reason}`)
-  return result.verdict === 'pass' ? 0 : result.verdict === 'fail' ? 1 : 2
 }
 
-const [command, ...rest] = process.argv.slice(2)
-try {
-  const values = options(rest)
-  const code =
-    command === 'setup'
-      ? await setup(values)
-      : command === 'probe'
-        ? await probe(values)
-        : command === 'judge'
-          ? judge(values)
-          : (console.error(USAGE), 64)
-  process.exit(code)
-} catch (error) {
-  console.error(error instanceof Error ? error.message : error)
-  process.exit(64)
+function probeEffect(values: Options): Effect.Effect<number, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const csv = yield* hostSync(() => required(values, 'csv'))
+    const every = Number(values.get('every') ?? 1800) * 1000
+    const duration = Number(values.get('duration') ?? 0) * 1000
+    const timeoutMs = Number(values.get('timeout') ?? 180) * 1000
+    yield* hostSync(() => {
+      if (!existsSync(csv)) writeFileSync(csv, `${LATENCY_COLUMNS.join(',')}\n`)
+    })
+    const machineLabel = (yield* hostSync(() => required(values, 'machine'))).replaceAll(',', ' ')
+    const end = Date.now() + duration
+    let index = 0
+    for (;;) {
+      const at = Date.now()
+      index += 1
+      const result = yield* probeTurnEffect(values, index, timeoutMs)
+      const row = [
+        new Date(at).toISOString(),
+        Math.floor(at / 1000),
+        index,
+        machineLabel,
+        result.status,
+        result.latencyMs ?? '',
+        result.answers,
+      ]
+      yield* hostSync(() => appendFileSync(csv, `${row.join(',')}\n`))
+      console.log(row.join(','))
+      if (Date.now() + every > end) return 0
+      yield* Effect.sleep(Math.max(0, at + every - Date.now()))
+    }
+  })
+}
+
+function judgeEffect(values: Options): Effect.Effect<number, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const text = yield* hostSync(() => readFileSync(required(values, 'csv'), 'utf8'))
+    const result = yield* hostSync(() => {
+      const { rows, malformed } = parseLatencyCsv(text)
+      const judged = judgeRelayLatency(rows, {
+        ...(values.has('window') ? { windowSeconds: Number(values.get('window')) } : {}),
+        ...(values.has('every') ? { intervalSeconds: Number(values.get('every')) } : {}),
+      })
+      if (malformed.length > 0) {
+        judged.verdict = 'fail'
+        judged.reasons.unshift(`malformed rows: ${malformed.join(' ')}`)
+      }
+      return judged
+    })
+    const { stats } = result
+    console.log(`verdict: ${result.verdict.toUpperCase()}`)
+    console.log(
+      `turns ${stats.turns}, answered ${stats.answered}, span ${stats.spanSeconds} s, ` +
+        `p50 ${stats.p50Ms ?? '-'} ms, p95 ${stats.p95Ms ?? '-'} ms, max ${stats.maxMs ?? '-'} ms`
+    )
+    for (const reason of result.reasons) console.log(`- ${reason}`)
+    return result.verdict === 'pass' ? 0 : result.verdict === 'fail' ? 1 : 2
+  })
+}
+
+/** The command: runs one subcommand and returns its exit status (64 for a usage or run error). */
+export function mainEffect(argv: readonly string[]): Effect.Effect<number> {
+  const [command, ...rest] = argv
+  return Effect.gen(function* () {
+    const values = yield* hostSync(() => options(rest))
+    if (command === 'setup') return yield* setupEffect(values)
+    if (command === 'probe') return yield* probeEffect(values)
+    if (command === 'judge') return yield* judgeEffect(values)
+    console.error(USAGE)
+    return 64
+  }).pipe(
+    Effect.catch((failure) =>
+      Effect.sync(() => {
+        const error = failure.original
+        console.error(error instanceof Error ? error.message : error)
+        return 64
+      })
+    )
+  )
+}
+
+/** Runs one command line; returns the process exit code. */
+export function main(argv: readonly string[]): Promise<number> {
+  return runHostEffect(mainEffect(argv))
+}
+
+// Node runs this file too (see the shebang), and its `import.meta.main` is absent before Node 24.
+const mainFlag: boolean | undefined = import.meta.main
+if (mainFlag ?? process.argv[1] === fileURLToPath(import.meta.url)) {
+  let code = 1
+  await runHostMain(
+    mainEffect(process.argv.slice(2)).pipe(
+      Effect.map((exit) => {
+        code = exit
+      })
+    )
+  )
+  process.exit(process.exitCode ?? code)
 }
