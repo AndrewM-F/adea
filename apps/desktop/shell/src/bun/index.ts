@@ -1311,7 +1311,12 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   // unavailable with its reason; nothing falls back to other speech code.
   voice: shellVoice,
   // Permissions › Screen Recording › Relaunch: macOS applies a new capture grant on next launch.
-  relaunchApp: createAppRelaunch({ quit: () => Utils.quit() }),
+  relaunchApp: createAppRelaunch({
+    quit: () => Utils.quit(),
+    ...(process.env.ADEA_CLIENT_DEV_URL
+      ? { restartShell: () => exitForRunnerRestart('shell') }
+      : {}),
+  }),
   // Adea (Dev) control plane: routes renderer replies back to pending UDS requests.
   onDevControlReply: (reply) => devControlUiBridge?.handleReply(reply) ?? false,
   // Settings › Notifications › Send test posts the way every other notification does.
@@ -1962,6 +1967,15 @@ wakeRelayApprovals = () => piDevice.wakeRelayApprovals()
 // the signal handler itself, then the app's launcher, then exits (shell-exit.ts).
 let devControlUiBridge: DevControlUiBridge | undefined
 let devControlServer: DevControlServer | undefined
+/** Developer app only: exit so `desktop:live` starts a new shell (or the whole app) again. */
+function exitForRunnerRestart(target: 'shell' | 'full'): never {
+  devControlServer?.close()
+  devControlUiBridge?.close()
+  instanceActivation?.close()
+  process.exit(
+    target === 'full' ? DEV_CONTROL_FULL_RESTART_EXIT_CODE : DEV_CONTROL_SHELL_RESTART_EXIT_CODE
+  )
+}
 if (process.env.ADEA_CLIENT_DEV_URL) {
   const controlSocket = devControlSocketPath(DATA_DIR)
   const devCheckout = process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd()
@@ -2004,14 +2018,7 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
           }
           return
         }
-        devControlServer?.close()
-        devControlUiBridge?.close()
-        instanceActivation?.close()
-        process.exit(
-          target === 'full'
-            ? DEV_CONTROL_FULL_RESTART_EXIT_CODE
-            : DEV_CONTROL_SHELL_RESTART_EXIT_CODE
-        )
+        exitForRunnerRestart(target)
       },
       runtimeScope: () => {
         try {
