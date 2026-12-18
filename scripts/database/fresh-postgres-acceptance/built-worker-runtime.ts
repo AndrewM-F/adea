@@ -21,8 +21,16 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { request as httpsRequest } from 'node:https'
 import { join, resolve } from 'node:path'
+import { Effect } from 'effect'
 
 import { BuiltWorkerFailure } from './built-worker-failures'
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostSync,
+} from '../../tooling/host-effect.ts'
 import type { BuiltWorkerRequest, BuiltWorkerResponse } from './built-worker-desktop-auth'
 
 /** The directory the web build writes its Worker into. */
@@ -114,31 +122,46 @@ const RUN_ONLY_ARTIFACT_FILES: readonly string[] = [
  * changed chunk, a changed asset or a changed configuration makes it a
  * different artifact.
  */
+export const artifactFingerprintEffect = (input: {
+  readonly directory: string
+  readonly configPath: string
+  readonly assetsDirectory?: string
+}): Effect.Effect<{ readonly digest: string; readonly files: number }, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const files = (yield* hostSync(() => listFiles(input.directory))).filter(
+      (file) => !RUN_ONLY_ARTIFACT_FILES.includes(file)
+    )
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    files.sort()
+    const assetsDirectory = input.assetsDirectory
+    const assets = assetsDirectory ? yield* hostSync(() => listFiles(assetsDirectory)) : []
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    assets.sort()
+    const hash = createHash('sha256')
+    hash.update('config\n')
+    hash.update(yield* hostSync(() => readFileSync(input.configPath)))
+    for (const file of files) {
+      hash.update('\nfile\n')
+      hash.update(file)
+      hash.update('\n')
+      hash.update(yield* hostSync(() => readFileSync(resolve(input.directory, file))))
+    }
+    for (const file of assets) {
+      hash.update('\nasset\n')
+      hash.update(file)
+      hash.update('\n')
+      hash.update(yield* hostSync(() => readFileSync(resolve(assetsDirectory!, file))))
+    }
+    return { digest: hash.digest('hex'), files: files.length + assets.length }
+  })
+
+/** {@link artifactFingerprintEffect} for synchronous callers. */
 export function artifactFingerprint(input: {
   readonly directory: string
   readonly configPath: string
   readonly assetsDirectory?: string
 }): { readonly digest: string; readonly files: number } {
-  const files = listFiles(input.directory)
-    .filter((file) => !RUN_ONLY_ARTIFACT_FILES.includes(file))
-    .toSorted()
-  const assets = input.assetsDirectory ? listFiles(input.assetsDirectory).toSorted() : []
-  const hash = createHash('sha256')
-  hash.update('config\n')
-  hash.update(readFileSync(input.configPath))
-  for (const file of files) {
-    hash.update('\nfile\n')
-    hash.update(file)
-    hash.update('\n')
-    hash.update(readFileSync(resolve(input.directory, file)))
-  }
-  for (const file of assets) {
-    hash.update('\nasset\n')
-    hash.update(file)
-    hash.update('\n')
-    hash.update(readFileSync(resolve(input.assetsDirectory!, file)))
-  }
-  return { digest: hash.digest('hex'), files: files.length + assets.length }
+  return runHostSync(artifactFingerprintEffect(input))
 }
 
 /** Every file of a directory, relative to it. */
@@ -156,36 +179,44 @@ function listFiles(directory: string, prefix = ''): string[] {
 }
 
 /** The built Worker of a checkout, or null when it has not been built. */
-export function builtWorkerArtifact(root: string): BuiltWorkerArtifact | null {
-  const configPath = resolve(root, BUILT_WORKER_CONFIG)
-  if (!existsSync(configPath)) return null
-  const directory = resolve(root, BUILT_WORKER_DIRECTORY)
-  let built: { main: string; assets?: { directory?: string } }
-  try {
-    built = JSON.parse(readFileSync(configPath, 'utf8')) as {
-      main: string
-      assets?: { directory?: string }
+export const builtWorkerArtifactEffect = (
+  root: string
+): Effect.Effect<BuiltWorkerArtifact | null, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const configPath = resolve(root, BUILT_WORKER_CONFIG)
+    if (!(yield* hostSync(() => existsSync(configPath)))) return null
+    const directory = resolve(root, BUILT_WORKER_DIRECTORY)
+    // A configuration that cannot be read or parsed means there is no build to reuse.
+    const parsed = yield* hostSync(() => ({
+      built: JSON.parse(readFileSync(configPath, 'utf8')) as {
+        main: string
+        assets?: { directory?: string }
+      },
+    })).pipe(Effect.orElseSucceed(() => null))
+    if (!parsed) return null
+    const { built } = parsed
+    const entry = resolve(directory, built.main)
+    if (!(yield* hostSync(() => existsSync(entry)))) return null
+    const assetsDirectory = built.assets?.directory
+      ? resolve(directory, built.assets.directory)
+      : undefined
+    const fingerprint = yield* artifactFingerprintEffect({
+      directory,
+      configPath,
+      assetsDirectory,
+    }).pipe(Effect.orElseSucceed(() => null))
+    if (!fingerprint) return null
+    return {
+      directory,
+      configPath,
+      digest: fingerprint.digest,
+      files: fingerprint.files,
     }
-  } catch {
-    return null
-  }
-  const entry = resolve(directory, built.main)
-  if (!existsSync(entry)) return null
-  const assetsDirectory = built.assets?.directory
-    ? resolve(directory, built.assets.directory)
-    : undefined
-  let fingerprint: { readonly digest: string; readonly files: number }
-  try {
-    fingerprint = artifactFingerprint({ directory, configPath, assetsDirectory })
-  } catch {
-    return null
-  }
-  return {
-    directory,
-    configPath,
-    digest: fingerprint.digest,
-    files: fingerprint.files,
-  }
+  })
+
+/** {@link builtWorkerArtifactEffect} for synchronous callers. */
+export function builtWorkerArtifact(root: string): BuiltWorkerArtifact | null {
+  return runHostSync(builtWorkerArtifactEffect(root))
 }
 
 /** The path of the provenance stamp of a checkout. */
@@ -194,21 +225,28 @@ export function buildProvenancePath(root: string): string {
 }
 
 /** The provenance stamp of a checkout, or null when there is none. */
+export const readBuildProvenanceEffect = (
+  root: string
+): Effect.Effect<BuildProvenance | null, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const path = buildProvenancePath(root)
+    if (!(yield* hostSync(() => existsSync(path)))) return null
+    // A stamp that cannot be read or parsed is no stamp.
+    return yield* hostSync((): BuildProvenance | null => {
+      const value = JSON.parse(readFileSync(path, 'utf8')) as Partial<BuildProvenance>
+      if (typeof value.sha !== 'string' || typeof value.digest !== 'string') return null
+      return {
+        sha: value.sha,
+        dirty: typeof value.dirty === 'boolean' ? value.dirty : null,
+        digest: value.digest,
+        builtAt: typeof value.builtAt === 'string' ? value.builtAt : '',
+      }
+    }).pipe(Effect.orElseSucceed(() => null))
+  })
+
+/** {@link readBuildProvenanceEffect} for synchronous callers. */
 export function readBuildProvenance(root: string): BuildProvenance | null {
-  const path = buildProvenancePath(root)
-  if (!existsSync(path)) return null
-  try {
-    const value = JSON.parse(readFileSync(path, 'utf8')) as Partial<BuildProvenance>
-    if (typeof value.sha !== 'string' || typeof value.digest !== 'string') return null
-    return {
-      sha: value.sha,
-      dirty: typeof value.dirty === 'boolean' ? value.dirty : null,
-      digest: value.digest,
-      builtAt: typeof value.builtAt === 'string' ? value.builtAt : '',
-    }
-  } catch {
-    return null
-  }
+  return runHostSync(readBuildProvenanceEffect(root))
 }
 
 /**
@@ -235,23 +273,38 @@ export function verifyBuildProvenance(input: {
   return true
 }
 
-/** Records that the built Worker on disk belongs to this checkout. */
-export function writeBuildProvenance(input: {
+/** The input of a provenance stamp. */
+type BuildProvenanceInput = {
   readonly root: string
   readonly artifact: BuiltWorkerArtifact
   readonly source: BuiltWorkerSource
   readonly builtAt?: string
-}): BuildProvenance {
-  const stamp: BuildProvenance = {
-    sha: input.source.sha,
-    dirty: input.source.dirty,
-    digest: input.artifact.digest,
-    builtAt: input.builtAt ?? new Date().toISOString(),
-  }
-  const path = buildProvenancePath(input.root)
-  mkdirSync(resolve(input.root, BUILT_WORKER_DIRECTORY), { recursive: true })
-  writeFileSync(path, `${JSON.stringify(stamp, null, 2)}\n`, { mode: 0o600 })
-  return stamp
+}
+
+/** Records that the built Worker on disk belongs to this checkout. */
+export const writeBuildProvenanceEffect = (
+  input: BuildProvenanceInput
+): Effect.Effect<BuildProvenance, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const stamp: BuildProvenance = {
+      sha: input.source.sha,
+      dirty: input.source.dirty,
+      digest: input.artifact.digest,
+      builtAt: input.builtAt ?? new Date().toISOString(),
+    }
+    const path = buildProvenancePath(input.root)
+    yield* hostSync(() =>
+      mkdirSync(resolve(input.root, BUILT_WORKER_DIRECTORY), { recursive: true })
+    )
+    yield* hostSync(() =>
+      writeFileSync(path, `${JSON.stringify(stamp, null, 2)}\n`, { mode: 0o600 })
+    )
+    return stamp
+  })
+
+/** {@link writeBuildProvenanceEffect} for synchronous callers. */
+export function writeBuildProvenance(input: BuildProvenanceInput): BuildProvenance {
+  return runHostSync(writeBuildProvenanceEffect(input))
 }
 
 /**
@@ -261,17 +314,29 @@ export function writeBuildProvenance(input: {
  * the production Worker and fails when the build fails. The qualification
  * never reports a Worker it did not build.
  */
-export function buildBuiltWorker(root: string): void {
-  const result = spawnSync('bun', ['run', '--cwd', 'apps/web', 'build'], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 1_800_000,
-    killSignal: 'SIGKILL',
+export const buildBuiltWorkerEffect = (
+  root: string
+): Effect.Effect<void, HostOperationFailure | BuiltWorkerFailure> =>
+  Effect.gen(function* () {
+    const result = yield* hostSync(() =>
+      spawnSync('bun', ['run', '--cwd', 'apps/web', 'build'], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 1_800_000,
+        killSignal: 'SIGKILL',
+      })
+    )
+    if (result.error || result.status !== 0) {
+      return yield* Effect.fail(
+        new BuiltWorkerFailure('build-failed', 'the web application build failed')
+      )
+    }
   })
-  if (result.error || result.status !== 0) {
-    throw new BuiltWorkerFailure('build-failed', 'the web application build failed')
-  }
+
+/** {@link buildBuiltWorkerEffect} for synchronous callers. */
+export function buildBuiltWorker(root: string): void {
+  runHostSync(buildBuiltWorkerEffect(root))
 }
 
 /** The configuration the local Worker runs with. */
@@ -298,12 +363,32 @@ export type LocalWorkerConfigInput = {
  * hosted Worker talks to. The qualification therefore drives the app's direct
  * connection path against the disposable instance it owns.
  */
+export const buildLocalWorkerConfigEffect = (
+  input: LocalWorkerConfigInput
+): Effect.Effect<Record<string, unknown>, HostOperationFailure> =>
+  hostSync(
+    () =>
+      JSON.parse(readFileSync(input.artifact.configPath, 'utf8')) as {
+        main: string
+        rules: unknown
+        assets: { directory: string } & Record<string, unknown>
+      }
+  ).pipe(Effect.map((built) => localWorkerConfig(input, built)))
+
+/** {@link buildLocalWorkerConfigEffect} for synchronous callers. */
 export function buildLocalWorkerConfig(input: LocalWorkerConfigInput): Record<string, unknown> {
-  const built = JSON.parse(readFileSync(input.artifact.configPath, 'utf8')) as {
-    main: string
-    rules: unknown
-    assets: { directory: string } & Record<string, unknown>
+  return runHostSync(buildLocalWorkerConfigEffect(input))
+}
+
+/** The local Worker configuration, from the configuration the build wrote. */
+function localWorkerConfig(
+  input: LocalWorkerConfigInput,
+  built: {
+    readonly main: string
+    readonly rules: unknown
+    readonly assets: { directory: string } & Record<string, unknown>
   }
+): Record<string, unknown> {
   return {
     ...COMPATIBILITY,
     name: 'adea-built-worker-desktop-auth',
@@ -422,24 +507,47 @@ const REAL_WORKER_DEPENDENCIES: WorkerStartDependencies = {
   sleep: (milliseconds) => new Promise((done) => setTimeout(done, milliseconds)),
 }
 
+/** What the built Worker is started with. */
+export type BuiltWorkerStartInput = {
+  readonly root: string
+  readonly artifact: BuiltWorkerArtifact
+  readonly config: Record<string, unknown>
+  readonly configPath: string
+  readonly port: number
+  readonly certificatePath: string
+  readonly keyPath: string
+  readonly persistDirectory: string
+}
+
 /** Starts the built Worker on the loopback interface. */
-export async function startBuiltWorker(
-  input: {
-    readonly root: string
-    readonly artifact: BuiltWorkerArtifact
-    readonly config: Record<string, unknown>
-    readonly configPath: string
-    readonly port: number
-    readonly certificatePath: string
-    readonly keyPath: string
-    readonly persistDirectory: string
-  },
+export const startBuiltWorkerEffect = (
+  input: BuiltWorkerStartInput,
+  dependencies: WorkerStartDependencies = REAL_WORKER_DEPENDENCIES
+): Effect.Effect<RunningBuiltWorker, HostOperationFailure> =>
+  Effect.gen(function* () {
+    yield* hostSync(() => mkdirSync(input.persistDirectory, { recursive: true }))
+    yield* hostSync(() =>
+      writeFileSync(input.configPath, JSON.stringify(input.config, null, 2), { mode: 0o600 })
+    )
+    const baseUrl = `https://127.0.0.1:${input.port}`
+    const child = yield* hostSync(() => spawnWorker(input, dependencies))
+    return superviseWorker(child, baseUrl, dependencies)
+  })
+
+/** {@link startBuiltWorkerEffect} for Promise callers. */
+export function startBuiltWorker(
+  input: BuiltWorkerStartInput,
   dependencies: WorkerStartDependencies = REAL_WORKER_DEPENDENCIES
 ): Promise<RunningBuiltWorker> {
-  mkdirSync(input.persistDirectory, { recursive: true })
-  writeFileSync(input.configPath, JSON.stringify(input.config, null, 2), { mode: 0o600 })
-  const baseUrl = `https://127.0.0.1:${input.port}`
-  const child = dependencies.spawn(
+  return runHostEffect(startBuiltWorkerEffect(input, dependencies))
+}
+
+/** Starts `wrangler dev --local` for the built Worker. */
+function spawnWorker(
+  input: BuiltWorkerStartInput,
+  dependencies: WorkerStartDependencies
+): WorkerChild {
+  return dependencies.spawn(
     [
       'x',
       'wrangler',
@@ -465,7 +573,14 @@ export async function startBuiltWorker(
       env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } as NodeJS.ProcessEnv,
     }
   )
+}
 
+/** The handle of a started Worker: its logs, its stop and its group's settlement. */
+function superviseWorker(
+  child: WorkerChild,
+  baseUrl: string,
+  dependencies: WorkerStartDependencies
+): RunningBuiltWorker {
   // The Worker's own output is kept for the failure evidence. The lines are
   // truncated, so a long line cannot grow the evidence without bound.
   const logs: string[] = []
@@ -510,43 +625,48 @@ export async function startBuiltWorker(
    * that still does not stop fails the run: the material it serves from must
    * not be removed while the process that reads it is alive.
    */
-  const stop = (): Promise<void> => {
-    if (stopping) return stopping
-    stopping = (async () => {
-      if (!child.pid) return
-      /**
-       * True once the process group is gone.
-       *
-       * The parent's exit is not the group's settlement: a launcher that
-       * exits before the stop is called can leave its descendants behind, and
-       * the material they read must not be removed while they are alive. The
-       * group is therefore checked even when the child has already exited.
-       */
-      const groupSettled = async (): Promise<boolean> => {
-        const deadline = dependencies.now() + GROUP_SETTLE_MS
-        for (;;) {
-          if (childExited && !dependencies.groupAlive(child.pid!)) return true
-          if (dependencies.now() >= deadline) return false
-          await dependencies.sleep(250)
-        }
+  const stopEffect = Effect.gen(function* () {
+    const pid = child.pid
+    if (!pid) return
+    /**
+     * True once the process group is gone.
+     *
+     * The parent's exit is not the group's settlement: a launcher that
+     * exits before the stop is called can leave its descendants behind, and
+     * the material they read must not be removed while they are alive. The
+     * group is therefore checked even when the child has already exited.
+     */
+    const groupSettled = Effect.gen(function* () {
+      const deadline = dependencies.now() + GROUP_SETTLE_MS
+      for (;;) {
+        if (childExited && !(yield* hostSync(() => dependencies.groupAlive(pid)))) return true
+        if (dependencies.now() >= deadline) return false
+        yield* hostNative(() => dependencies.sleep(250))
       }
-      const signal = (value: NodeJS.Signals): void => {
+    })
+    const signal = (value: NodeJS.Signals) =>
+      hostSync(() => {
         try {
-          dependencies.signal(child.pid!, value)
+          dependencies.signal(pid, value)
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
         }
-      }
-      requestStop()
-      signal('SIGTERM')
-      if (await groupSettled()) return
-      signal('SIGKILL')
-      if (await groupSettled()) return
-      throw new BuiltWorkerFailure(
+      })
+    yield* hostSync(requestStop)
+    yield* signal('SIGTERM')
+    if (yield* groupSettled) return
+    yield* signal('SIGKILL')
+    if (yield* groupSettled) return
+    return yield* Effect.fail(
+      new BuiltWorkerFailure(
         'worker-stop-failed',
         'the built Worker did not exit after it was stopped'
       )
-    })().catch((error: unknown) => {
+    )
+  })
+  const stop = (): Promise<void> => {
+    if (stopping) return stopping
+    stopping = runHostEffect(stopEffect).catch((error: unknown) => {
       // A stop that failed is not cached: a later stop tries again, because
       // the Worker may have exited in the meantime.
       stopping = undefined
@@ -571,44 +691,66 @@ export async function startBuiltWorker(
  * a running Worker, and the teardown must be able to stop it and to keep its
  * material.
  */
-export async function waitForWorkerReady(
+export const waitForWorkerReadyEffect = (
+  input: {
+    readonly worker: RunningBuiltWorker
+    readonly certificatePath: string
+  },
+  dependencies: WorkerStartDependencies = REAL_WORKER_DEPENDENCIES
+): Effect.Effect<void, HostOperationFailure | BuiltWorkerFailure> =>
+  Effect.gen(function* () {
+    const deadline = dependencies.now() + READINESS_TIMEOUT_MS
+    for (;;) {
+      const response = yield* hostNative(() =>
+        dependencies.request({
+          baseUrl: input.worker.baseUrl,
+          certificatePath: input.certificatePath,
+          request: { method: 'GET', path: '/api/web-entry' },
+        })
+      ).pipe(
+        // The Worker is not listening yet.
+        Effect.orElseSucceed(() => null)
+      )
+      if (response && response.status > 0) return
+      if (dependencies.now() >= deadline) {
+        // The Worker is stopped, but a stop that fails does not replace the
+        // reason the readiness failed: the run failed because the Worker did not
+        // answer, and the stop failure is its cause.
+        const stopped = yield* outcomeOf(hostNative(() => input.worker.stop()))
+        return yield* Effect.fail(
+          new BuiltWorkerFailure('worker-start-failed', 'the built Worker did not answer in time', {
+            cause: stopped.ok ? undefined : stopped.error,
+          })
+        )
+      }
+      yield* hostNative(() => dependencies.sleep(500))
+    }
+  })
+
+/** {@link waitForWorkerReadyEffect} for Promise callers. */
+export function waitForWorkerReady(
   input: {
     readonly worker: RunningBuiltWorker
     readonly certificatePath: string
   },
   dependencies: WorkerStartDependencies = REAL_WORKER_DEPENDENCIES
 ): Promise<void> {
-  const deadline = dependencies.now() + READINESS_TIMEOUT_MS
-  for (;;) {
-    try {
-      const response = await dependencies.request({
-        baseUrl: input.worker.baseUrl,
-        certificatePath: input.certificatePath,
-        request: { method: 'GET', path: '/api/web-entry' },
-      })
-      if (response.status > 0) return
-    } catch {
-      // The Worker is not listening yet.
-    }
-    if (dependencies.now() >= deadline) {
-      // The Worker is stopped, but a stop that fails does not replace the
-      // reason the readiness failed: the run failed because the Worker did not
-      // answer, and the stop failure is its cause.
-      let stopFailure: unknown
-      try {
-        await input.worker.stop()
-      } catch (error) {
-        stopFailure = error
-      }
-      throw new BuiltWorkerFailure(
-        'worker-start-failed',
-        'the built Worker did not answer in time',
-        { cause: stopFailure }
-      )
-    }
-    await dependencies.sleep(500)
-  }
+  return runHostEffect(waitForWorkerReadyEffect(input, dependencies))
 }
+
+/** The outcome of a host operation, with the original failure when it failed. */
+type Outcome<A> =
+  | { readonly ok: true; readonly value: A }
+  | { readonly ok: false; readonly error: unknown }
+
+/** Runs a host operation and reports how it settled instead of failing. */
+const outcomeOf = <A>(
+  operation: Effect.Effect<A, HostOperationFailure>
+): Effect.Effect<Outcome<A>> =>
+  operation.pipe(
+    Effect.map((value): Outcome<A> => ({ ok: true, value })),
+    Effect.catch((failure) => Effect.succeed<Outcome<A>>({ ok: false, error: failure.original }))
+  )
 
 /** One request against the running Worker. */
 export type WorkerRequestInput = {
@@ -657,30 +799,81 @@ const HTTPS_REQUEST_FACTORY: RequestFactory = (url, options, onResponse) =>
  * before it ends all settle the promise. A request that never settles would
  * hang the qualification instead of failing it.
  */
+export const workerRequestEffect = (
+  input: WorkerRequestInput,
+  options: WorkerRequestOptions = {}
+): Effect.Effect<BuiltWorkerResponse, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const certificate =
+      options.certificate ?? (yield* hostSync(() => readFileSync(input.certificatePath, 'utf8')))
+    return yield* Effect.callback<BuiltWorkerResponse, HostOperationFailure>((resume) => {
+      let handle: RequestHandle | undefined
+      const settle = sendWorkerRequest(
+        input,
+        options,
+        certificate,
+        (response) => resume(Effect.succeed(response)),
+        (error) => resume(Effect.fail(new HostOperationFailure(error))),
+        (opened) => {
+          handle = opened
+        }
+      )
+      // An interrupted request is destroyed, so its socket does not outlive the run.
+      return Effect.sync(() =>
+        settle(() => {
+          try {
+            handle?.destroy(new Error('the request was interrupted'))
+          } catch {
+            // The request is already gone.
+          }
+        })
+      )
+    })
+  })
+
+/** {@link workerRequestEffect} for Promise callers. */
 export function workerRequest(
   input: WorkerRequestInput,
-  options: {
-    readonly requester?: RequestFactory
-    readonly timeoutMs?: number
-    readonly certificate?: string
-  } = {}
+  options: WorkerRequestOptions = {}
 ): Promise<BuiltWorkerResponse> {
+  return runHostEffect(workerRequestEffect(input, options))
+}
+
+/** How one request is sent. */
+export type WorkerRequestOptions = {
+  readonly requester?: RequestFactory
+  readonly timeoutMs?: number
+  readonly certificate?: string
+}
+
+/**
+ * Opens one request and settles it exactly once through `ok` or `fail`.
+ *
+ * Returns the settlement, so an interruption can settle the request itself.
+ */
+function sendWorkerRequest(
+  input: WorkerRequestInput,
+  options: WorkerRequestOptions,
+  certificate: string,
+  ok: (response: BuiltWorkerResponse) => void,
+  fail: (error: unknown) => void,
+  opened: (handle: RequestHandle) => void
+): (complete: () => void) => void {
   const factory = options.requester ?? HTTPS_REQUEST_FACTORY
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS
   const headers: Record<string, string> = { ...input.request.headers }
   if (input.request.body !== undefined && headers['content-length'] === undefined) {
     headers['content-length'] = String(Buffer.byteLength(input.request.body))
   }
-  const certificate = options.certificate ?? readFileSync(input.certificatePath, 'utf8')
-  return new Promise<BuiltWorkerResponse>((ok, fail) => {
-    let settled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const settle = (complete: () => void): void => {
-      if (settled) return
-      settled = true
-      if (timer) clearTimeout(timer)
-      complete()
-    }
+  let settled = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const settle = (complete: () => void): void => {
+    if (settled) return
+    settled = true
+    if (timer) clearTimeout(timer)
+    complete()
+  }
+  try {
     const handle = factory(
       `${input.baseUrl}${input.request.path}`,
       { method: input.request.method, headers, ca: certificate },
@@ -731,6 +924,7 @@ export function workerRequest(
         })
       }
     )
+    opened(handle)
     handle.once('error', (error) => {
       settle(() => fail(error))
     })
@@ -745,7 +939,11 @@ export function workerRequest(
     }, timeoutMs)
     if (input.request.body !== undefined) handle.write(input.request.body)
     handle.end()
-  })
+  } catch (error) {
+    // A request that cannot be opened or written settles as a failure.
+    settle(() => fail(error))
+  }
+  return settle
 }
 
 /**
@@ -757,44 +955,54 @@ export function workerRequest(
  * files it serves from must not disappear while the process that reads them is
  * still alive.
  */
-export async function tearDownAfterWorker(input: {
+/** What the teardown is given. */
+export type TearDownInput = {
   readonly worker?: Pick<RunningBuiltWorker, 'stop' | 'requestStop'> | undefined
   readonly removeContainer: () => void
   readonly removeMaterial: () => void
   readonly onFailure?: (message: string) => void
-}): Promise<{
+}
+
+/** What the teardown removed. */
+export type TearDownVerdict = {
   readonly workerStopped: boolean
   readonly containerRemoved: boolean
   readonly materialRemoved: boolean
   readonly stopError?: unknown
-}> {
-  let workerStopped = true
-  let stopError: unknown
-  if (input.worker) {
-    try {
-      await input.worker.stop()
-    } catch (error) {
-      workerStopped = false
-      stopError = error
-      input.onFailure?.('the built Worker did not exit; its runtime material was kept')
+}
+
+export const tearDownAfterWorkerEffect = (
+  input: TearDownInput
+): Effect.Effect<TearDownVerdict, HostOperationFailure> =>
+  Effect.gen(function* () {
+    let workerStopped = true
+    let stopError: unknown
+    const worker = input.worker
+    if (worker) {
+      const stopped = yield* outcomeOf(hostNative(() => worker.stop()))
+      if (!stopped.ok) {
+        workerStopped = false
+        stopError = stopped.error
+        yield* hostSync(() =>
+          input.onFailure?.('the built Worker did not exit; its runtime material was kept')
+        )
+      }
     }
-  }
-  let containerRemoved = false
-  let containerError: unknown
-  try {
-    input.removeContainer()
-    containerRemoved = true
-  } catch (error) {
-    containerError = error
-  }
-  if (workerStopped) {
-    input.removeMaterial()
-    if (containerError !== undefined) throw containerError
-    return { workerStopped, containerRemoved, materialRemoved: true, stopError }
-  }
-  input.worker?.requestStop()
-  if (containerError !== undefined) throw containerError
-  return { workerStopped, containerRemoved, materialRemoved: false, stopError }
+    const removed = yield* outcomeOf(hostSync(input.removeContainer))
+    const containerRemoved = removed.ok
+    if (workerStopped) {
+      yield* hostSync(input.removeMaterial)
+      if (!removed.ok) return yield* Effect.fail(new HostOperationFailure(removed.error))
+      return { workerStopped, containerRemoved, materialRemoved: true, stopError }
+    }
+    yield* hostSync(() => input.worker?.requestStop())
+    if (!removed.ok) return yield* Effect.fail(new HostOperationFailure(removed.error))
+    return { workerStopped, containerRemoved, materialRemoved: false, stopError }
+  })
+
+/** {@link tearDownAfterWorkerEffect} for Promise callers. */
+export function tearDownAfterWorker(input: TearDownInput): Promise<TearDownVerdict> {
+  return runHostEffect(tearDownAfterWorkerEffect(input))
 }
 
 /**
@@ -819,13 +1027,30 @@ export function mayRemoveRuntimeMaterial(input: {
  * The certificate never leaves the machine: the instance is bound to loopback
  * and the material is removed with the run.
  */
+export const createLoopbackCertificateEffect = (
+  directory: string
+): Effect.Effect<{ certificatePath: string; keyPath: string }, HostOperationFailure | Error> =>
+  Effect.gen(function* () {
+    const certificatePath = join(directory, 'server.crt')
+    const keyPath = join(directory, 'server.key')
+    const result = yield* hostSync(() => opensslSelfSigned(certificatePath, keyPath))
+    if (result.error || result.status !== 0) {
+      return yield* Effect.fail(new Error('generating the loopback TLS material failed'))
+    }
+    return { certificatePath, keyPath }
+  })
+
+/** {@link createLoopbackCertificateEffect} for synchronous callers. */
 export function createLoopbackCertificate(directory: string): {
   certificatePath: string
   keyPath: string
 } {
-  const certificatePath = join(directory, 'server.crt')
-  const keyPath = join(directory, 'server.key')
-  const result = spawnSync(
+  return runHostSync(createLoopbackCertificateEffect(directory))
+}
+
+/** Mints the one-day certificate and its key with openssl. */
+function opensslSelfSigned(certificatePath: string, keyPath: string) {
+  return spawnSync(
     'openssl',
     [
       'req',
@@ -850,10 +1075,6 @@ export function createLoopbackCertificate(directory: string): {
     ],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 }
   )
-  if (result.error || result.status !== 0) {
-    throw new Error('generating the loopback TLS material failed')
-  }
-  return { certificatePath, keyPath }
 }
 
 /**
@@ -863,16 +1084,23 @@ export function createLoopbackCertificate(directory: string): {
  * container. A failure in any of them must not leave the material behind, so
  * the teardown runs before the failure is reported.
  */
-export async function runOwnedSetup<T>(input: {
+export const runOwnedSetupEffect = <T>(input: {
+  readonly setup: () => T | Promise<T>
+  readonly teardown: () => void
+}): Effect.Effect<T, HostOperationFailure> =>
+  hostNative(async () => input.setup()).pipe(
+    // A teardown that fails replaces the setup failure, as a thrown cleanup would.
+    Effect.catch((failure) =>
+      hostSync(input.teardown).pipe(Effect.flatMap(() => Effect.fail(failure)))
+    )
+  )
+
+/** {@link runOwnedSetupEffect} for Promise callers. */
+export function runOwnedSetup<T>(input: {
   readonly setup: () => T | Promise<T>
   readonly teardown: () => void
 }): Promise<T> {
-  try {
-    return await input.setup()
-  } catch (error) {
-    input.teardown()
-    throw error
-  }
+  return runHostEffect(runOwnedSetupEffect(input))
 }
 
 /**
@@ -998,18 +1226,21 @@ export function workerTransport(input: {
 }): (request: BuiltWorkerRequest) => Promise<BuiltWorkerResponse> {
   const spacing = input.spacingMs ?? 1_500
   let last = 0
-  return async (request) => {
-    const wait = spacing - (Date.now() - last)
-    if (wait > 0) await new Promise((done) => setTimeout(done, wait))
-    const response = await workerRequest(
-      {
-        baseUrl: input.baseUrl,
-        certificatePath: input.certificatePath,
-        request,
-      },
-      { requester: input.requester, timeoutMs: input.timeoutMs }
+  return (request) =>
+    runHostEffect(
+      Effect.gen(function* () {
+        const wait = spacing - (Date.now() - last)
+        if (wait > 0) yield* Effect.sleep(wait)
+        const response = yield* workerRequestEffect(
+          {
+            baseUrl: input.baseUrl,
+            certificatePath: input.certificatePath,
+            request,
+          },
+          { requester: input.requester, timeoutMs: input.timeoutMs }
+        )
+        last = Date.now()
+        return response
+      })
     )
-    last = Date.now()
-    return response
-  }
 }

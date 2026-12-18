@@ -14,9 +14,17 @@
 // credentials on an ephemeral loopback instance, and the receipt carries none
 // of them.
 
+import { Effect } from 'effect'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+} from '../tooling/host-effect.ts'
 
 import {
   captureProvisioningImage,
@@ -28,7 +36,7 @@ import {
   failureEvidence,
   LOOPBACK_HOST,
   PROOF_AUTH_SCHEMA,
-  runDisposablePostgresProof,
+  runDisposablePostgresProofEffect,
   type DisposableProofDependencies,
   type DisposableProofOptions,
   type ProofQueryResult,
@@ -41,8 +49,8 @@ import {
 import { applyAuthSchema } from '../../packages/auth/src/schema-init'
 import { classifyDisposableProofEvidence } from './fresh-postgres-acceptance/evidence.ts'
 import { assertDatabaseProof } from './fresh-postgres-acceptance/recovery.ts'
-import { readCheckoutProvenance } from './fresh-postgres-acceptance/provenance.ts'
-import { dbProofService } from './db-proof-service.ts'
+import { readCheckoutProvenanceEffect } from './fresh-postgres-acceptance/provenance.ts'
+import { dbProofServiceEffect } from './db-proof-service.ts'
 
 const dbRequire = createRequire(new URL('../../packages/db/package.json', import.meta.url))
 import type {
@@ -55,8 +63,6 @@ const postgres: PostgresFactory =
 
 /** The repository root, the working directory of every proof command. */
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url))
-/** The provenance of the checkout the proof runs in. */
-const provenance = readCheckoutProvenance(repositoryRoot)
 
 /** The base URL the auth initializer validates. It is never contacted. */
 const AUTH_BASE_URL = 'https://adea-ci.example.test'
@@ -189,6 +195,81 @@ function createCertificate(directory: string): void {
   }
 }
 
+/** A client of the application driver. */
+type PostgresClient = ReturnType<PostgresFactory>
+
+/** One client, ended however the work that uses it ends. */
+const withPostgres = <A, E>(
+  url: string,
+  end: (sql: PostgresClient) => Promise<void>,
+  use: (sql: PostgresClient) => Effect.Effect<A, E>
+) =>
+  Effect.acquireUseRelease(
+    hostSync(() => postgres(url, { max: 1, onnotice: () => {} })),
+    use,
+    (sql) => hostNative(() => end(sql))
+  )
+
+const provisionEffect = (input: {
+  adminUrl: string
+  authSchema: string
+  database: string
+  migrationRole: string
+  runtimeRole: string
+}) =>
+  Effect.gen(function* () {
+    yield* withPostgres(
+      input.adminUrl,
+      (admin) => admin.end(),
+      (admin) =>
+        Effect.gen(function* () {
+          yield* hostNative(() => ensureCanonicalRoles(admin))
+          yield* hostNative(() =>
+            createCanonicalDatabase(
+              admin,
+              (database) => {
+                const url = new URL(input.adminUrl)
+                url.pathname = `/${database}`
+                return url.toString()
+              },
+              input.database
+            )
+          )
+        })
+    )
+
+    // The auth schema belongs to the owned database, next to the application
+    // schema the canonical fixture created, because that is where the merged auth
+    // schema initializer creates the provider tables.
+    const ownedUrl = new URL(input.adminUrl)
+    ownedUrl.pathname = `/${input.database}`
+    yield* withPostgres(
+      ownedUrl.toString(),
+      (owned) => owned.end(),
+      (owned) =>
+        Effect.gen(function* () {
+          yield* hostNative(() =>
+            owned.unsafe(
+              `create schema if not exists ${input.authSchema} authorization ${input.migrationRole}`
+            )
+          )
+          yield* hostNative(() =>
+            owned.unsafe(`grant usage on schema ${input.authSchema} to ${input.runtimeRole}`)
+          )
+        })
+    )
+
+    const migrationUrl = canonicalUrl(input.adminUrl, input.database, input.migrationRole)
+    const runtimeUrl = canonicalUrl(input.adminUrl, input.database, input.runtimeRole)
+    return {
+      migrationRole: input.migrationRole,
+      migrationUrl,
+      runtimeRole: input.runtimeRole,
+      runtimeUrl,
+      unpooledUrl: runtimeUrl,
+    }
+  })
+
 /**
  * Creates the canonical roles and the owned database with the repository's
  * canonical boundary fixture, so the proof uses the same role attributes,
@@ -196,7 +277,7 @@ function createCertificate(directory: string): void {
  * schema is created here too, owned by the migration role, because the merged
  * auth schema initializer only ever creates tables inside an existing schema.
  */
-async function provision(input: {
+function provision(input: {
   adminUrl: string
   authSchema: string
   database: string
@@ -209,47 +290,18 @@ async function provision(input: {
   runtimeUrl: string
   unpooledUrl: string
 }> {
-  const admin = postgres(input.adminUrl, { max: 1, onnotice: () => {} })
-  try {
-    await ensureCanonicalRoles(admin)
-    await createCanonicalDatabase(
-      admin,
-      (database) => {
-        const url = new URL(input.adminUrl)
-        url.pathname = `/${database}`
-        return url.toString()
-      },
-      input.database
-    )
-  } finally {
-    await admin.end()
-  }
-
-  // The auth schema belongs to the owned database, next to the application
-  // schema the canonical fixture created, because that is where the merged auth
-  // schema initializer creates the provider tables.
-  const ownedUrl = new URL(input.adminUrl)
-  ownedUrl.pathname = `/${input.database}`
-  const owned = postgres(ownedUrl.toString(), { max: 1, onnotice: () => {} })
-  try {
-    await owned.unsafe(
-      `create schema if not exists ${input.authSchema} authorization ${input.migrationRole}`
-    )
-    await owned.unsafe(`grant usage on schema ${input.authSchema} to ${input.runtimeRole}`)
-  } finally {
-    await owned.end()
-  }
-
-  const migrationUrl = canonicalUrl(input.adminUrl, input.database, input.migrationRole)
-  const runtimeUrl = canonicalUrl(input.adminUrl, input.database, input.runtimeRole)
-  return {
-    migrationRole: input.migrationRole,
-    migrationUrl,
-    runtimeRole: input.runtimeRole,
-    runtimeUrl,
-    unpooledUrl: runtimeUrl,
-  }
+  return runHostEffect(provisionEffect(input))
 }
+
+const queryEffect = (url: string, statement: string, parameters?: readonly unknown[]) =>
+  withPostgres(
+    url,
+    (sql) => sql.end({ timeout: 5 }),
+    (sql) =>
+      // The seam carries its values untyped, because a proof command names them as plain values;
+      // the driver takes the serializable ones.
+      hostNative(() => sql.unsafe(statement, parameters as PostgresQueryParameters))
+  ).pipe(Effect.map((rows) => rows as unknown as ProofQueryResult))
 
 /**
  * Runs one statement against the disposable instance. The application driver is
@@ -257,20 +309,12 @@ async function provision(input: {
  * encrypts the connection and, like the hosted lane, does not verify the
  * disposable server's certificate.
  */
-async function query(
+function query(
   url: string,
   statement: string,
   parameters?: readonly unknown[]
 ): Promise<ProofQueryResult> {
-  const sql = postgres(url, { max: 1, onnotice: () => {} })
-  try {
-    // The seam carries its values untyped, because a proof command names them as plain values; the
-    // driver takes the serializable ones.
-    const rows = await sql.unsafe(statement, parameters as PostgresQueryParameters)
-    return rows as ProofQueryResult
-  } finally {
-    await sql.end({ timeout: 5 })
-  }
+  return runHostEffect(queryEffect(url, statement, parameters))
 }
 
 /** Runs one command of the ordered migration checks. */
@@ -335,38 +379,59 @@ const dependencies: DisposableProofDependencies = {
   sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
 }
 
-// In GitLab CI the job's own TLS PostgreSQL service replaces the container (no Docker socket).
-const service = dbProofService(process.env)
+/**
+ * The proof as the job runs it: it prints the receipt, or the reason it failed and exit code 1.
+ * The service description and the checkout provenance are read first; a malformed service
+ * description ends the command before the proof starts.
+ */
+export const mainEffect = (env: Record<string, string | undefined> = process.env) =>
+  Effect.gen(function* () {
+    /** The provenance of the checkout the proof runs in. */
+    const provenance = yield* readCheckoutProvenanceEffect(repositoryRoot)
+    // In GitLab CI the job's own TLS PostgreSQL service replaces the container (no Docker socket).
+    const service = yield* dbProofServiceEffect(env)
 
-const options: DisposableProofOptions = {
-  image: captureProvisioningImage,
-  authSchema: PROOF_AUTH_SCHEMA,
-  authBaseUrl: AUTH_BASE_URL,
-  authSecret: AUTH_SECRET,
-  authTrustedOrigin: AUTH_TRUSTED_ORIGIN,
-  // The receipt names the commit, the cleanliness and the source of the
-  // checkout that produced it, so the artifact it proves is reproducible. The
-  // proof runs the code of that same checkout, so the tree the code came from
-  // is the same tree.
-  checkout: provenance,
-  module: provenance,
-  // This run provisions a real disposable instance and proves against a real
-  // database, so it is real evidence: `ci` in CI and `local-disposable`
-  // everywhere else. It is never `simulated`.
-  evidence: classifyDisposableProofEvidence(process.env),
-  ...(service
-    ? { service: { adminUrl: service.tlsAdminUrl, certificatePath: service.certificatePath } }
-    : {}),
-}
+    const options: DisposableProofOptions = {
+      image: captureProvisioningImage,
+      authSchema: PROOF_AUTH_SCHEMA,
+      authBaseUrl: AUTH_BASE_URL,
+      authSecret: AUTH_SECRET,
+      authTrustedOrigin: AUTH_TRUSTED_ORIGIN,
+      // The receipt names the commit, the cleanliness and the source of the
+      // checkout that produced it, so the artifact it proves is reproducible. The
+      // proof runs the code of that same checkout, so the tree the code came from
+      // is the same tree.
+      checkout: provenance,
+      module: provenance,
+      // This run provisions a real disposable instance and proves against a real
+      // database, so it is real evidence: `ci` in CI and `local-disposable`
+      // everywhere else. It is never `simulated`.
+      evidence: classifyDisposableProofEvidence(env),
+      ...(service
+        ? { service: { adminUrl: service.tlsAdminUrl, certificatePath: service.certificatePath } }
+        : {}),
+    }
 
-try {
-  const receipt = await runDisposablePostgresProof(dependencies, options)
-  // The proof publishes a receipt the recovery procedure can consume. A
-  // receipt it cannot consume is not a receipt, and the proof fails rather
-  // than publishing one.
-  assertDatabaseProof(receipt)
-  console.log(`DISPOSABLE_POSTGRES_PROOF ${JSON.stringify(receipt)}`)
-} catch (error) {
-  console.error(error instanceof Error ? error.message : 'the disposable PostgreSQL proof failed')
-  process.exitCode = 1
-}
+    yield* Effect.gen(function* () {
+      const receipt = yield* runDisposablePostgresProofEffect(dependencies, options)
+      // The proof publishes a receipt the recovery procedure can consume. A
+      // receipt it cannot consume is not a receipt, and the proof fails rather
+      // than publishing one.
+      yield* hostSync(() => assertDatabaseProof(receipt))
+      console.log(`DISPOSABLE_POSTGRES_PROOF ${JSON.stringify(receipt)}`)
+    }).pipe(
+      Effect.catch((failure) =>
+        Effect.sync(() => {
+          const error = failure instanceof HostOperationFailure ? failure.original : failure
+          console.error(
+            error instanceof Error ? error.message : 'the disposable PostgreSQL proof failed'
+          )
+          process.exitCode = 1
+        })
+      )
+    )
+  })
+
+// The proof keeps its own signal handling (the owned-container teardown re-raises SIGINT and
+// SIGTERM), so the program runs without the CLI signal bridge.
+await runHostEffect(mainEffect())

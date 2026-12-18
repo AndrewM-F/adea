@@ -348,7 +348,9 @@ export function validateIssuedAuthorization(input: {
   if (`${parsed.protocol}//${parsed.host}${parsed.pathname}` !== DESKTOP_CALLBACK_URI) {
     return { ok: false, reason: 'the authorize route answered with another callback destination' }
   }
-  const names = [...parsed.searchParams.keys()].toSorted()
+  const names = [...parsed.searchParams.keys()]
+  // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+  names.sort()
   if (names.join(',') !== 'code,nonce,state') {
     return { ok: false, reason: 'the desktop callback carried unexpected parameters' }
   }

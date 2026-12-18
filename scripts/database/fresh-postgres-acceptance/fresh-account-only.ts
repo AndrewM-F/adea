@@ -9,8 +9,11 @@
 // names the rule is not a violation, and the SQL in a string literal is not
 // stripped, so a copy statement is a violation wherever it is written.
 
+import { Effect } from 'effect'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
+
+import { hostSync, runHostSync } from '../../tooling/host-effect.ts'
 
 /** The constructs the fresh-account rule and the lane scope name. */
 export type FreshAccountViolationKind =
@@ -517,16 +520,52 @@ export function railwaySourceViolations(path: string, text: string): FreshAccoun
  * The acceptance directory and the named lane files outside it. The lane
  * files are named, so the scope is explicit and a new one has to be added.
  */
+export const laneSourceFilesEffect = (root: string) =>
+  Effect.map(freshAccountScopeFilesEffect(root), (files) => {
+    for (const scoped of FRESH_ACCOUNT_SCOPED_FILES) {
+      if (!files.includes(scoped)) files.push(scoped)
+    }
+    // The array is built by this call, so sorting it in place is the same
+    // result as `toSorted`; the ES2022 library target has no `toSorted`.
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    return files.sort()
+  })
+
+/** The source files of this lane; see {@link laneSourceFilesEffect}. */
 export function laneSourceFiles(root: string): string[] {
-  const files = freshAccountScopeFiles(root)
-  for (const scoped of FRESH_ACCOUNT_SCOPED_FILES) {
-    if (!files.includes(scoped)) files.push(scoped)
-  }
-  // The array is built by this call, so sorting it in place is the same
-  // result as `toSorted`; the ES2022 library target has no `toSorted`.
-  // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
-  return files.sort()
+  return runHostSync(laneSourceFilesEffect(root))
 }
+
+/**
+ * Reads each file and collects what `violations` finds in it. A file that
+ * cannot be read is a violation: a source the gate cannot read is a source the
+ * gate cannot clear.
+ */
+const scanFilesEffect = (
+  root: string,
+  files: readonly string[],
+  violations: (path: string, text: string) => FreshAccountViolation[]
+) =>
+  Effect.gen(function* () {
+    const found: FreshAccountViolation[] = []
+    for (const relativePath of files) {
+      const text = yield* hostSync(() => readFileSync(join(root, relativePath), 'utf8')).pipe(
+        Effect.catch(({ original }) =>
+          Effect.sync(() => {
+            found.push({
+              path: relativePath,
+              kind: 'unreadable-source',
+              detail: 'the source could not be read',
+              evidence: original instanceof Error ? original.message : 'unknown error',
+            })
+            return undefined
+          })
+        )
+      )
+      if (text !== undefined) found.push(...violations(relativePath, text))
+    }
+    return found
+  })
 
 /**
  * Scans every lane source file for legacy provider coupling.
@@ -534,24 +573,22 @@ export function laneSourceFiles(root: string): string[] {
  * A file that cannot be read is a violation: a source the gate cannot read is
  * a source the gate cannot clear.
  */
+export const scanRailwaySourceScopeEffect = (root: string) =>
+  Effect.flatMap(laneSourceFilesEffect(root), (files) =>
+    scanFilesEffect(root, files, railwaySourceViolations)
+  )
+
+/** Scans every lane source file; see {@link scanRailwaySourceScopeEffect}. */
 export function scanRailwaySourceScope(root: string): FreshAccountViolation[] {
-  const violations: FreshAccountViolation[] = []
-  for (const relativePath of laneSourceFiles(root)) {
-    let text: string
-    try {
-      text = readFileSync(join(root, relativePath), 'utf8')
-    } catch (error) {
-      violations.push({
-        path: relativePath,
-        kind: 'unreadable-source',
-        detail: 'the source could not be read',
-        evidence: error instanceof Error ? error.message : 'unknown error',
-      })
-      continue
-    }
-    violations.push(...railwaySourceViolations(relativePath, text))
-  }
-  return violations
+  return runHostSync(scanRailwaySourceScopeEffect(root))
+}
+
+/** The one refusal that names every violation, so the whole set is fixed in one pass. */
+function refusal(prefix: string, violations: readonly FreshAccountViolation[]): Error {
+  const detail = violations
+    .map((violation) => violation.path + ': ' + violation.kind + ' (' + violation.detail + ')')
+    .join('; ')
+  return new Error(prefix + detail)
 }
 
 /**
@@ -559,15 +596,16 @@ export function scanRailwaySourceScope(root: string): FreshAccountViolation[] {
  *
  * The failure names every violation, so the whole set is fixed in one pass.
  */
+export const assertRailwaySourceInScopeEffect = (root: string) =>
+  Effect.flatMap(scanRailwaySourceScopeEffect(root), (violations) =>
+    violations.length > 0
+      ? Effect.fail(refusal('the lane scope still carries legacy provider coupling: ', violations))
+      : Effect.succeed(true as const)
+  )
+
+/** Fails when a lane source file carries legacy provider coupling. */
 export function assertRailwaySourceInScope(root: string): true {
-  const violations = scanRailwaySourceScope(root)
-  if (violations.length > 0) {
-    const detail = violations
-      .map((violation) => violation.path + ': ' + violation.kind + ' (' + violation.detail + ')')
-      .join('; ')
-    throw new Error('the lane scope still carries legacy provider coupling: ' + detail)
-  }
-  return true
+  return runHostSync(assertRailwaySourceInScopeEffect(root))
 }
 
 /**
@@ -970,27 +1008,32 @@ export function freshAccountOnlyViolations(path: string, text: string): FreshAcc
  * Every source file in the scope is scanned, so a new file is covered without
  * a list to keep in step with it. The excluded files are named above.
  */
-export function freshAccountScopeFiles(root: string): string[] {
-  const directory = join(root, FRESH_ACCOUNT_SCOPE)
-  const files: string[] = []
-  const walk = (current: string): void => {
-    for (const entry of readdirSync(current)) {
-      const absolute = join(current, entry)
-      const relativePath = relative(root, absolute).split(sep).join('/')
-      if (statSync(absolute).isDirectory()) {
-        walk(absolute)
-        continue
+export const freshAccountScopeFilesEffect = (root: string) =>
+  hostSync(() => {
+    const files: string[] = []
+    const walk = (current: string): void => {
+      for (const entry of readdirSync(current)) {
+        const absolute = join(current, entry)
+        const relativePath = relative(root, absolute).split(sep).join('/')
+        if (statSync(absolute).isDirectory()) {
+          walk(absolute)
+          continue
+        }
+        if (!/\.(ts|mjs)$/.test(entry)) continue
+        if (FRESH_ACCOUNT_SCAN_EXCLUSIONS.includes(relativePath)) continue
+        files.push(relativePath)
       }
-      if (!/\.(ts|mjs)$/.test(entry)) continue
-      if (FRESH_ACCOUNT_SCAN_EXCLUSIONS.includes(relativePath)) continue
-      files.push(relativePath)
     }
-  }
-  walk(directory)
-  // The array is built by this call, so sorting it in place is the same
-  // result as `toSorted`; the ES2022 library target has no `toSorted`.
-  // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
-  return files.sort()
+    walk(join(root, FRESH_ACCOUNT_SCOPE))
+    // The array is built by this call, so sorting it in place is the same
+    // result as `toSorted`; the ES2022 library target has no `toSorted`.
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    return files.sort()
+  })
+
+/** The scoped source files; see {@link freshAccountScopeFilesEffect}. */
+export function freshAccountScopeFiles(root: string): string[] {
+  return runHostSync(freshAccountScopeFilesEffect(root))
 }
 
 /**
@@ -999,24 +1042,14 @@ export function freshAccountScopeFiles(root: string): string[] {
  * A file that cannot be read is a violation: a source the gate cannot read is
  * a source the gate cannot clear.
  */
+export const scanFreshAccountScopeEffect = (root: string) =>
+  Effect.flatMap(freshAccountScopeFilesEffect(root), (files) =>
+    scanFilesEffect(root, files, freshAccountOnlyViolations)
+  )
+
+/** Scans the whole scope; see {@link scanFreshAccountScopeEffect}. */
 export function scanFreshAccountScope(root: string): FreshAccountViolation[] {
-  const violations: FreshAccountViolation[] = []
-  for (const relativePath of freshAccountScopeFiles(root)) {
-    let text: string
-    try {
-      text = readFileSync(join(root, relativePath), 'utf8')
-    } catch (error) {
-      violations.push({
-        path: relativePath,
-        kind: 'unreadable-source',
-        detail: 'the source could not be read',
-        evidence: error instanceof Error ? error.message : 'unknown error',
-      })
-      continue
-    }
-    violations.push(...freshAccountOnlyViolations(relativePath, text))
-  }
-  return violations
+  return runHostSync(scanFreshAccountScopeEffect(root))
 }
 
 /**
@@ -1024,13 +1057,16 @@ export function scanFreshAccountScope(root: string): FreshAccountViolation[] {
  *
  * The failure names every violation, so the whole set is fixed in one pass.
  */
+export const assertFreshAccountOnlyEffect = (root: string) =>
+  Effect.flatMap(scanFreshAccountScopeEffect(root), (violations) =>
+    violations.length > 0
+      ? Effect.fail(
+          refusal('the fresh-account acceptance scope breaks the fresh-account rule: ', violations)
+        )
+      : Effect.succeed(true as const)
+  )
+
+/** Fails when the scope carries a violation; see {@link assertFreshAccountOnlyEffect}. */
 export function assertFreshAccountOnly(root: string): true {
-  const violations = scanFreshAccountScope(root)
-  if (violations.length > 0) {
-    const detail = violations
-      .map((violation) => violation.path + ': ' + violation.kind + ' (' + violation.detail + ')')
-      .join('; ')
-    throw new Error('the fresh-account acceptance scope breaks the fresh-account rule: ' + detail)
-  }
-  return true
+  return runHostSync(assertFreshAccountOnlyEffect(root))
 }
