@@ -139,6 +139,7 @@
         "./source-control-app": "client",
         "./prerequisites": "client",
         "./gitbutler": "client",
+        "./file-icons": "client",
         "./usage-app": "client",
         "./design-app": "client",
         "./home-sources": "client",
