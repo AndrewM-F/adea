@@ -1091,8 +1091,10 @@ function DesktopWorkspace(props: {
           description: 'Apps you added or downloaded are off until ADEA quits.',
         })
     }
-    onCleanup(onStartupShift(() => void startSafe().catch(() => undefined)))
+    // Solid 2 forbids onCleanup inside onSettled; returning the stop function is its cleanup.
+    const stopShiftWatch = onStartupShift(() => void startSafe().catch(() => undefined))
     if (!shiftHeldAtStart()) void appPackages.load().catch(() => undefined)
+    return stopShiftWatch
   })
   onCleanup(() => voice.dispose())
   // The Dev session chat is off the first screen's path; fetch it once the workspace is idle so
