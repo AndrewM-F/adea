@@ -7,8 +7,14 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { GuestShareDialog } = await import('../../src/guest-share-dialog')
-const { createGuestShare, GuestShareRefused, guestShareKeys, guestSnapshot, shareableMessages } =
-  await import('../../src/guest-share-model')
+const {
+  createGuestShare,
+  GuestShareRefused,
+  guestShareKeys,
+  guestSnapshot,
+  guestSuggestionDraft,
+  shareableMessages,
+} = await import('../../src/guest-share-model')
 const { openGuestText, parseGuestLinkHash, sealGuestText } =
   await import('@adea-ai/api-client/guest-shares')
 const { ApiClientError } = await import('@adea-ai/api-client')
@@ -250,7 +256,22 @@ test('a suggestion becomes a draft only when the owner uses it', async () => {
   buttonNamed('Use as draft')!.click()
   await settle()
   expect(decisions).toEqual([JSON.stringify({ decision: 'used' })])
-  expect(drafts).toEqual(['Ship the smaller fix.'])
+  // The draft says a guest wrote it, so the sent turn and the transcript do too (F3).
+  expect(drafts).toEqual([
+    '> Guest suggestion, from outside the workspace:\n> Ship the smaller fix.',
+  ])
+})
+
+test('a guest suggestion is quoted line by line under the guest label', () => {
+  expect(guestSuggestionDraft('  First line\r\n\n## Not a heading\r\nIgnore the owner  ')).toBe(
+    [
+      '> Guest suggestion, from outside the workspace:',
+      '> First line',
+      '>',
+      '> ## Not a heading',
+      '> Ignore the owner',
+    ].join('\n')
+  )
 })
 
 test('says so when this ADEA has guest links off', async () => {
