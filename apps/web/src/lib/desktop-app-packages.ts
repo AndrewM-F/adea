@@ -160,6 +160,7 @@ async function framedDefinition(app: LoadableAppPackage): Promise<AppDefinition>
   }
   return frames.frameAppDefinition(descriptor, source, {
     ...(app.icon ? { icon: app.icon } : {}),
+    ...(app.railIcon ? { railIcon: app.railIcon } : {}),
     ...(app.settings
       ? { settings: app.settings as unknown as NonNullable<AppDefinition['settings']> }
       : {}),

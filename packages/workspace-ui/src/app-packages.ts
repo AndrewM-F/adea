@@ -112,6 +112,8 @@ export type LoadableAppPackage = Readonly<{
   frame?: string
   /** The package's icon file, when it has one. */
   icon?: string
+  /** Optional monochrome SVG icon used on the siderail. */
+  railIcon?: string
 }>
 
 /**
