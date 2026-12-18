@@ -23,6 +23,13 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { chromium, type Browser, type Page } from '@playwright/test'
+import { Effect } from 'effect'
+import {
+  hostNative,
+  hostSync,
+  runHostEffect,
+  type HostOperationFailure,
+} from '../tooling/host-effect.ts'
 
 /** The outcome of one UI row. `pending` is never a pass. */
 export type UiStatus = 'pass' | 'fail' | 'pending'
@@ -260,6 +267,26 @@ export type UiBrowserLauncher = () => Promise<UiBrowser>
 /** The default launcher: the browser the lane installs with Playwright. */
 const launchChromium: UiBrowserLauncher = () => chromium.launch()
 
+/** The UI rows as one scoped program: the screenshot directory, the browser and the rows. */
+export const runInstalledAppUiRowsEffect = (
+  origin: string,
+  artifactDirectory: string,
+  launchBrowser: UiBrowserLauncher = launchChromium
+): Effect.Effect<UiRow[], HostOperationFailure> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const screenshotDirectory = join(artifactDirectory, 'screenshots')
+      yield* hostSync(() => mkdirSync(screenshotDirectory, { recursive: true }))
+      // The browser is owned by this scope: it is closed however the rows end, and a failed
+      // close is reported as the original error.
+      const browser = yield* Effect.acquireRelease(
+        hostNative(() => launchBrowser()),
+        (opened) => Effect.promise(() => opened.close())
+      )
+      return yield* hostNative(() => driveUiRows(browser, origin, screenshotDirectory))
+    })
+  )
+
 /**
  * Runs the UI rows against an origin the installed application serves.
  *
@@ -270,15 +297,21 @@ const launchChromium: UiBrowserLauncher = () => chromium.launch()
  * `launchBrowser` defaults to Chromium. It is a seam for exercising the rows
  * against a fake page; the lane never passes one.
  */
-export async function runInstalledAppUiRows(
+export function runInstalledAppUiRows(
   origin: string,
   artifactDirectory: string,
   launchBrowser: UiBrowserLauncher = launchChromium
 ): Promise<UiRow[]> {
+  return runHostEffect(runInstalledAppUiRowsEffect(origin, artifactDirectory, launchBrowser))
+}
+
+/** The rows themselves, driven through one page of a browser the caller owns. */
+async function driveUiRows(
+  browser: UiBrowser,
+  origin: string,
+  screenshotDirectory: string
+): Promise<UiRow[]> {
   const rows: UiRow[] = []
-  const screenshotDirectory = join(artifactDirectory, 'screenshots')
-  mkdirSync(screenshotDirectory, { recursive: true })
-  const browser = await launchBrowser()
   const page = await browser.newPage({ viewport: { width: 1280, height: 840 } })
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(String(error).slice(0, 200)))
@@ -625,8 +658,6 @@ export async function runInstalledAppUiRows(
         evidence: 'installed-app-origin',
       })
     )
-  } finally {
-    await browser.close()
   }
 
   return rows
