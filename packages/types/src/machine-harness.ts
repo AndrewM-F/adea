@@ -37,8 +37,13 @@ export type MachineHarnessEntry = Readonly<{
   version?: string
   /** The newest published version, once an update check on that machine has read it. */
   latestVersion?: string
-  /** Installed but discovery reported it degraded or unhealthy. */
+  /** Installed and checked, but discovery reported it degraded or unhealthy. */
   health?: HarnessHealth
+  /**
+   * Found on disk but never run, so nothing is known of its health yet: startup discovery does not
+   * execute a CLI nobody asked about, and a Rescan (or the harness's first launch) checks it.
+   */
+  unchecked?: true
   /** True when discovery's read of it is older than its freshness window: Rescan to renew. */
   stale: boolean
   /** How an `available` harness installs: one click, from its homepage, or not at all. */
@@ -102,6 +107,18 @@ export function isNewerHarnessVersion(latest: string, installed: string): boolea
   return Boolean(leftBuild && rightBuild && leftBuild[2] !== rightBuild[2])
 }
 
+/**
+ * Whether discovery has checked an install by running it. The runtime's own rule (the one behind
+ * its "installation has not been checked yet" blocker): a checked install has a version from its
+ * `--version`, or was refused outright (`unhealthy`). An install only found on disk carries the
+ * placeholder health `degraded` (or `unknown`) and no version; that is not a fault.
+ */
+export function harnessInstallChecked(
+  item: Pick<RuntimeConnectionInventorySnapshot['items'][number], 'version' | 'health'>
+): boolean {
+  return item.version !== undefined || item.health === 'unhealthy'
+}
+
 /** The guest side until a sandbox provider can report what its guests hold. */
 export function guestHarnessInventoryUnavailable(machineId: FolderHostId): GuestHarnessInventory {
   return { side: 'guest', machineId, status: 'not_available', reason: 'no_sandbox_provider' }
@@ -143,7 +160,12 @@ export function buildHostHarnessInventory(input: {
       installationId: item.id,
       ...(item.version !== undefined ? { version: item.version } : {}),
       ...(latestVersion !== undefined ? { latestVersion } : {}),
-      ...(item.health === 'healthy' || item.health === 'unknown' ? {} : { health: item.health }),
+      // An install never run has no health to report: it reads "not checked", never "Unhealthy".
+      ...(!harnessInstallChecked(item)
+        ? { unchecked: true as const }
+        : item.health === 'healthy' || item.health === 'unknown'
+          ? {}
+          : { health: item.health }),
       stale: input.snapshot?.freshness[index] === 'stale',
       install: 'none',
       ...(newer && update?.update ? { update: update.update } : {}),

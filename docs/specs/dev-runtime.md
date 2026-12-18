@@ -2957,8 +2957,10 @@ every planned step, the read-only cleanup consequences and any blocker before
 `dev.worktree.cleanupCommit`). The
 checkout menu offers Copy path and Open in Finder only; Share stays out until
 leaf sharing ships and "Switch branch…" stays behind its flag. Where the host
-supplies `openInNewWindow` (desktop), session rows, rows with a session and
-project rows also offer "Open in new window", which asks the host to show that
+supplies `openInNewWindow` (desktop), session rows, rows with a session,
+project rows and (in the horizontal layout, where a project's sessions are its
+tabs and have no sidebar row) each live session tab also offer "Open in new
+window", which asks the host to show that
 session or project in a pop-out window
 ([desktop authentication](./desktop-auth.md#pop-out-windows-adea404)); Copy
 link leaves the pop-out's `adeaWindow` id out of the link. Project menus

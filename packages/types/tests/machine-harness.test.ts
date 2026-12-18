@@ -4,6 +4,7 @@ import type { RuntimeConnectionInventoryEntry } from '../src/dev-runtime'
 import {
   buildHostHarnessInventory,
   guestHarnessInventoryUnavailable,
+  harnessInstallChecked,
   isHarnessReadyOn,
   isNewerHarnessVersion,
 } from '../src/machine-harness'
@@ -83,6 +84,35 @@ describe('a machine’s host harness inventory', () => {
     expect(build('1.3.0')).toMatchObject({ latestVersion: '1.3.0', update: plan })
     expect(build('1.2.0')?.update).toBeUndefined()
     expect(isNewerHarnessVersion('0.10.0', '0.9.3')).toBe(true)
+  })
+
+  test('an install found on disk but never run reads not checked, never unhealthy', () => {
+    // Startup discovery does not execute CLIs: such an install has the placeholder health
+    // `degraded` and no version until a Rescan (omarchy device run, Dec 18: "Unhealthy" until
+    // Rescan while the runtime said "installation has not been checked yet").
+    const inventory = buildHostHarnessInventory({
+      machineId: 'local',
+      runtimeNodeId: 'node-1',
+      snapshot: {
+        items: [
+          entry('codex', { health: 'degraded' }),
+          entry('pi', { version: '1.2.0', health: 'degraded' }),
+          entry('claude-code', { health: 'unhealthy' }),
+        ],
+        freshness: ['fresh', 'fresh', 'fresh'],
+        observedAt: 'now',
+      },
+    })
+    const byId = new Map(inventory.entries.map((row) => [row.harnessId, row]))
+    expect(byId.get('codex')).toMatchObject({ state: 'installed', unchecked: true })
+    expect(byId.get('codex')?.health).toBeUndefined()
+    // Checked installs keep what the check found.
+    expect(byId.get('pi')).toMatchObject({ health: 'degraded' })
+    expect(byId.get('pi')?.unchecked).toBeUndefined()
+    expect(byId.get('claude-code')).toMatchObject({ health: 'unhealthy' })
+    expect(harnessInstallChecked({ health: 'degraded' })).toBe(false)
+    expect(harnessInstallChecked({ health: 'unknown' })).toBe(false)
+    expect(harnessInstallChecked({ health: 'degraded', version: '1.0.0' })).toBe(true)
   })
 
   test('sandbox guests are typed apart and not available yet', () => {

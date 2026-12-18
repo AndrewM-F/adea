@@ -282,6 +282,24 @@ describe('buildHarnessInventoryRows', () => {
     expect(rows[1]?.blockers).toEqual(['Codex 0.1 is too old'])
   })
 
+  test('an install found on disk but never run is not checked yet, never unhealthy', () => {
+    // Startup discovery does not run CLIs; such an install reports the placeholder `degraded` with
+    // no version until a rescan (omarchy device run, Dec 18).
+    const { version: _version, ...unprobed } = entry({ id: 'u', health: 'degraded' })
+    const rows = buildHarnessInventoryRows(
+      base([
+        unprobed,
+        entry({ id: 'd', health: 'degraded' }),
+        entry({ id: 'x', health: 'unhealthy' }),
+      ])
+    )
+    expect(rows.map((row) => [row.state, row.stateLabel, row.canMakeDeviceDefault])).toEqual([
+      ['unchecked', 'Not checked yet', false],
+      ['unhealthy', 'Unhealthy', false],
+      ['unhealthy', 'Unhealthy', false],
+    ])
+  })
+
   test('the device default is a family; a workspace default is a stored global preference', () => {
     const [row] = buildHarnessInventoryRows(
       base([entry()], {

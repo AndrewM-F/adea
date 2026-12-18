@@ -97,7 +97,23 @@ function InstalledActions(props: {
           </Button>
         </Show>
       </Show>
-      <Show when={props.entry.state === 'installed' && props.entry.health}>
+      {/* An install found on disk but never run is not checked yet, never a fault: it reads
+          Checking while a scan runs it, then what the check found. */}
+      <Show when={props.entry.unchecked}>
+        <Show
+          when={view().scanning}
+          fallback={
+            <span class="text-xs text-muted-foreground" data-harness-unchecked="">
+              Not checked yet
+            </span>
+          }
+        >
+          <Spinner size="inline" label={`Checking ${props.entry.displayName}`} />
+        </Show>
+      </Show>
+      <Show
+        when={props.entry.state === 'installed' && !props.entry.unchecked && props.entry.health}
+      >
         <span class="text-xs text-muted-foreground">Unhealthy</span>
       </Show>
       <Show when={props.entry.update && props.entry.latestVersion && writable()}>

@@ -25,7 +25,8 @@ const { noteDevProjects } = await import('../../src/dev-onboarding/progress')
 const { DevOnboarding } = await import('../../src/dev-onboarding/dev-onboarding')
 const { ExecutionStage, executionReadiness, modeChoices } =
   await import('../../src/dev-onboarding/execution-stage')
-const { agentStatus, bulkInstallable } = await import('../../src/dev-onboarding/agents-stage')
+const { agentStatus, bulkInstallable, needsCheck } =
+  await import('../../src/dev-onboarding/agents-stage')
 const { addProjectAdapter, firstProjectCaption } =
   await import('../../src/dev-onboarding/first-project')
 const { createPrerequisiteFleet } = await import('@adea-ai/dev-view/prerequisites')
@@ -536,6 +537,24 @@ describe('Which agents do you use?', () => {
     const controller = { viewFor: (id: string) => views[id] } as never
     expect(agentStatus(controller, 'local')).toEqual({ label: '1 installed', tone: 'success' })
     expect(agentStatus(controller, 'ssh:devbox').label).toBe('Not reachable')
+  })
+
+  test('an install found on disk but never run is checked when the step shows, never Unhealthy', () => {
+    // omarchy device run, Dec 18: harnesses read "Unhealthy" until Rescan while the runtime said
+    // "installation has not been checked yet". The step runs the check itself and reads Checking.
+    const unchecked = { ...claude('installed'), unchecked: true }
+    const views: Record<string, unknown> = {
+      local: view('local', [unchecked]),
+      'direct:a': view('direct:a', [claude('installed')]),
+      'direct:b': view('direct:b', [unchecked], 'view'),
+      'direct:c': { ...view('direct:c', [unchecked]), scanning: true },
+    }
+    const controller = { viewFor: (id: string) => views[id] } as never
+    expect(needsCheck(controller, 'local')).toBe(true)
+    expect(needsCheck(controller, 'direct:a')).toBe(false)
+    // A machine the person may only view is never run from here.
+    expect(needsCheck(controller, 'direct:b')).toBe(false)
+    expect(agentStatus(controller, 'direct:c')).toEqual({ label: 'Checking', tone: 'pending' })
   })
 
   test('a harness missing on several writable machines installs on all of them', () => {
