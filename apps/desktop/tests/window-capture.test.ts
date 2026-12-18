@@ -1,14 +1,17 @@
 // Window capture to a chat draft (adea#406): the per-platform picker choice, the opt-in shortcut,
 // the macOS Screen Recording gate, and the one-time, workspace-bound handover of the image.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  createPickerRunner,
   createWindowCaptureHost,
   pngSize,
+  WINDOW_CAPTURE_PICK_TIMEOUT_MS,
   WINDOW_CAPTURE_READY_EVENT,
+  WINDOW_CAPTURE_STATE_EVENT,
   windowCaptureMethod,
   type GlobalShortcuts,
   type WindowCapturePermission,
@@ -35,7 +38,7 @@ function harness(
     platform?: string
     env?: Record<string, string>
     permission?: WindowCapturePermission
-    picks?: 'window' | 'cancel' | 'timeout' | 'not-png'
+    picks?: 'window' | 'cancel' | 'timeout' | 'not-png' | 'no-file' | 'zero-bytes' | 'wait'
     shortcuts?: GlobalShortcuts
   } = {}
 ) {
@@ -43,17 +46,26 @@ function harness(
   dirs.push(dir)
   const published: { event: string; payload: unknown }[] = []
   const runs: (readonly string[])[] = []
+  const timeouts: number[] = []
   let workspace: string | undefined = 'ws_1'
-  const run: WindowCaptureRun = async (argv) => {
+  const run: WindowCaptureRun = async (argv, { timeoutMs, signal }) => {
     runs.push(argv)
+    timeouts.push(timeoutMs)
     const pick = options.picks ?? 'window'
-    if (pick === 'timeout') return { exitCode: null, timedOut: true, spawnFailed: false }
-    if (pick === 'cancel') return { exitCode: 1, timedOut: false, spawnFailed: false }
     const file =
       argv[0] === '/usr/bin/hyprshot'
         ? join(argv[argv.indexOf('-o') + 1]!, argv[argv.indexOf('-f') + 1]!)
         : argv.at(-1)!
-    writeFileSync(file, pick === 'not-png' ? 'hello' : png())
+    if (pick === 'wait') {
+      // A picker still up: it ends only when stopped, as a killed process does.
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+      writeFileSync(file, png())
+      return { exitCode: null, timedOut: false, spawnFailed: false }
+    }
+    if (pick === 'timeout') return { exitCode: null, timedOut: true, spawnFailed: false }
+    if (pick === 'cancel') return { exitCode: 1, timedOut: false, spawnFailed: false }
+    if (pick === 'no-file') return { exitCode: 0, timedOut: false, spawnFailed: false }
+    writeFileSync(file, pick === 'not-png' ? 'hello' : pick === 'zero-bytes' ? '' : png())
     return { exitCode: 0, timedOut: false, spawnFailed: false }
   }
   const host = createWindowCaptureHost({
@@ -73,6 +85,7 @@ function harness(
     host,
     dir,
     runs,
+    timeouts,
     published,
     setWorkspace: (value: string | undefined) => {
       workspace = value
@@ -146,11 +159,19 @@ describe('capture', () => {
       windowTitle: null,
       accessibilityStatus: 'unavailable',
     })
-    // The event names the capture and the window; it never carries pixels.
+    // The events name the capture and the window; they never carry pixels.
     expect(published).toEqual([
+      {
+        event: WINDOW_CAPTURE_STATE_EVENT,
+        payload: { capturing: true, windowId: 'win1', origin: 'settings' },
+      },
       {
         event: WINDOW_CAPTURE_READY_EVENT,
         payload: { captureId: result.captureId, windowId: 'win1' },
+      },
+      {
+        event: WINDOW_CAPTURE_STATE_EVENT,
+        payload: { capturing: false, windowId: 'win1', origin: 'settings', status: 'captured' },
       },
     ])
     // The picker's file is gone at once.
@@ -169,18 +190,47 @@ describe('capture', () => {
     }
   })
 
-  test('cancel, timeout and a non-image are reported and leave nothing behind', async () => {
+  test('cancel, timeout, no image and a non-image are reported and leave nothing behind', async () => {
     for (const [picks, status] of [
       ['cancel', 'cancelled'],
       ['timeout', 'timeout'],
       ['not-png', 'failed'],
+      // A clean exit without an image is reported, not taken for a cancel.
+      ['no-file', 'empty'],
+      ['zero-bytes', 'empty'],
     ] as const) {
       const { host, dir, published } = harness({ picks })
       expect(await host.capture()).toEqual({ status })
-      expect(published).toEqual([])
+      expect(published.map((entry) => entry.event)).not.toContain(WINDOW_CAPTURE_READY_EVENT)
+      expect(published.at(-1)).toEqual({
+        event: WINDOW_CAPTURE_STATE_EVENT,
+        payload: { capturing: false, windowId: 'win1', origin: 'settings', status },
+      })
       const tmp = join(dir, 'tmp')
       expect(existsSync(tmp) ? readdirSync(tmp) : []).toEqual([])
+      expect((await host.status()).capturing).toBe(false)
     }
+  })
+
+  test('the picker gets a bounded wait', async () => {
+    const { host, timeouts } = harness()
+    await host.capture()
+    expect(timeouts).toEqual([WINDOW_CAPTURE_PICK_TIMEOUT_MS])
+    expect(WINDOW_CAPTURE_PICK_TIMEOUT_MS).toBeLessThanOrEqual(60_000)
+  })
+
+  test('Cancel stops a pick in progress, offers nothing, and frees the controls', async () => {
+    const { host, dir, published } = harness({ picks: 'wait' })
+    expect(host.cancel()).toEqual({ cancelled: false })
+    const pending = host.capture()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect((await host.status()).capturing).toBe(true)
+    expect(await host.capture()).toEqual({ status: 'busy' })
+    expect(host.cancel()).toEqual({ cancelled: true })
+    expect(await pending).toEqual({ status: 'cancelled' })
+    expect((await host.status()).capturing).toBe(false)
+    expect(published.map((entry) => entry.event)).not.toContain(WINDOW_CAPTURE_READY_EVENT)
+    expect(readdirSync(join(dir, 'tmp'))).toEqual([])
   })
 
   test('an unsupported desktop or no workspace refuses before any picker', async () => {
@@ -261,13 +311,32 @@ describe('the opt-in shortcut', () => {
     )
   })
 
+  test('Escape is held only while the picker is up, and cancels it', async () => {
+    const { api, held } = shortcuts()
+    const { host, published } = harness({ shortcuts: api, picks: 'wait' })
+    expect(held.has('Escape')).toBe(false)
+    const pending = host.capture()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(held.has('Escape')).toBe(true)
+    held.get('Escape')!()
+    expect(await pending).toEqual({ status: 'cancelled' })
+    expect(held.has('Escape')).toBe(false)
+    expect(published.at(-1)?.payload).toMatchObject({ capturing: false, status: 'cancelled' })
+  })
+
   test('the shortcut starts a capture; the choice survives a restart', async () => {
     const { api, held } = shortcuts()
     const first = harness({ shortcuts: api })
     await first.host.setSettings({ enabled: true, shortcut: 'CommandOrControl+Shift+Semicolon' })
     held.get('CommandOrControl+Shift+Semicolon')!()
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(first.published.map((entry) => entry.event)).toEqual([WINDOW_CAPTURE_READY_EVENT])
+    expect(first.published.map((entry) => entry.event)).toEqual([
+      WINDOW_CAPTURE_STATE_EVENT,
+      WINDOW_CAPTURE_READY_EVENT,
+      WINDOW_CAPTURE_STATE_EVENT,
+    ])
+    // The shortcut's result is reported by the window, not by Settings.
+    expect(first.published[0]!.payload).toMatchObject({ capturing: true, origin: 'shortcut' })
     const restarted = createWindowCaptureHost({
       platform: 'darwin',
       env: {},
@@ -340,5 +409,104 @@ describe('shell commands', () => {
       ok: true,
       value: null,
     })
+    expect(await invoke('desktop_window_capture_cancel')).toEqual({
+      ok: true,
+      value: { cancelled: false },
+    })
+    expect(await bare('desktop_window_capture_cancel')).toEqual({
+      ok: true,
+      value: { cancelled: false },
+    })
+  })
+})
+
+// The production runner against real processes: the picker stands in as a shell that starts a
+// helper of its own, as hyprshot starts slurp and grim.
+describe.skipIf(process.platform === 'win32')('picker process lifecycle', () => {
+  function alive(pid: number): boolean {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  async function eventually(check: () => boolean) {
+    for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 20))
+    return check()
+  }
+  function picker(dir: string, body: string): string[] {
+    const pidFile = join(dir, 'helper.pid')
+    return ['/bin/sh', '-c', `sleep 30 & echo $! > ${pidFile}; ${body}`]
+  }
+  function helperPid(dir: string): number {
+    return Number(readFileSync(join(dir, 'helper.pid'), 'utf8').trim())
+  }
+
+  test('starts the picker and reports its exit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-picker-'))
+    dirs.push(dir)
+    const run = createPickerRunner()
+    const signal = new AbortController().signal
+    expect(await run(['/bin/sh', '-c', 'exit 0'], { timeoutMs: 5_000, signal })).toEqual({
+      exitCode: 0,
+      timedOut: false,
+      spawnFailed: false,
+    })
+    expect(await run(['/bin/sh', '-c', 'exit 1'], { timeoutMs: 5_000, signal })).toMatchObject({
+      exitCode: 1,
+      timedOut: false,
+    })
+    expect(await run([join(dir, 'missing-picker')], { timeoutMs: 5_000, signal })).toMatchObject({
+      spawnFailed: true,
+    })
+  })
+
+  test('cancel stops the picker and every helper in its process group', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-picker-'))
+    dirs.push(dir)
+    const controller = new AbortController()
+    const running = createPickerRunner({ graceMs: 200 })(picker(dir, 'sleep 30'), {
+      timeoutMs: 30_000,
+      signal: controller.signal,
+    })
+    expect(await eventually(() => existsSync(join(dir, 'helper.pid')))).toBe(true)
+    const helper = helperPid(dir)
+    expect(alive(helper)).toBe(true)
+    const started = Date.now()
+    controller.abort()
+    const outcome = await running
+    expect(outcome.timedOut).toBe(false)
+    expect(outcome.exitCode).not.toBe(0)
+    expect(Date.now() - started).toBeLessThan(5_000)
+    expect(await eventually(() => !alive(helper))).toBe(true)
+  })
+
+  test('the deadline stops a picker that ignores SIGTERM, helpers included', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-picker-'))
+    dirs.push(dir)
+    const outcome = await createPickerRunner({ graceMs: 200 })(
+      picker(dir, "trap '' TERM; sleep 30; sleep 30"),
+      { timeoutMs: 300, signal: new AbortController().signal }
+    )
+    expect(outcome).toMatchObject({ timedOut: true, spawnFailed: false })
+    expect(await eventually(() => !alive(helperPid(dir)))).toBe(true)
+  })
+
+  test('the host reports a real picker that exits cleanly without an image', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-picker-'))
+    dirs.push(dir)
+    const host = createWindowCaptureHost({
+      platform: 'linux',
+      env: { DISPLAY: ':0' },
+      which: (command) => (command === 'import' ? '/usr/bin/true' : undefined),
+      run: createPickerRunner(),
+      tempDir: join(dir, 'tmp'),
+      settingsFile: join(dir, 'window-capture.json'),
+      workspaceId: () => 'ws_1',
+      targetWindow: () => 'main',
+      publish: () => undefined,
+    })
+    expect(await host.capture()).toEqual({ status: 'empty' })
   })
 })

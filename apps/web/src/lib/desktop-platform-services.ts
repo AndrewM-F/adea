@@ -70,10 +70,53 @@ export const desktopWindowCaptureService: WindowCaptureService = Object.freeze({
   setSettings: (settings) =>
     invoke<WindowCaptureStatus>('desktop_window_capture_settings_set', settings),
   captureNow: () => invoke<WindowCaptureOutcome>('desktop_window_capture_start'),
+  cancel: async () => {
+    await invoke('desktop_window_capture_cancel')
+  },
+  watch: (listener) => watchWindowCapture((state) => listener(state.capturing)),
   openPermissionSettings: async () => {
     await invoke('desktop_permissions_open_settings', { permissionId: 'screen_recording' })
   },
 })
+
+/** A pick starting or ending in the shell (`desktop-window-capture-state`, adea#406). */
+export type WindowCaptureState = Readonly<{
+  capturing: boolean
+  /** The ADEA window the pick reports to. */
+  windowId: string
+  /** Who started it: the shortcut's result is the window's to report, Capture now's is Settings'. */
+  origin: 'shortcut' | 'settings'
+  /** How it ended; absent while it runs. */
+  status?: WindowCaptureOutcome['status']
+}>
+
+/** Follows picks as the shell announces them; returns the unsubscribe. */
+export function watchWindowCapture(listener: (state: WindowCaptureState) => void): () => void {
+  let stopped = false
+  let unlisten: (() => void) | undefined
+  void listen<Record<string, unknown> | null>('desktop-window-capture-state', (event) => {
+    const payload = event?.payload
+    if (stopped || !payload || typeof payload.capturing !== 'boolean') return
+    listener({
+      capturing: payload.capturing,
+      windowId: typeof payload.windowId === 'string' ? payload.windowId : 'main',
+      origin: payload.origin === 'shortcut' ? 'shortcut' : 'settings',
+      ...(typeof payload.status === 'string'
+        ? { status: payload.status as WindowCaptureOutcome['status'] }
+        : {}),
+    })
+  }).then(
+    (dispose) => {
+      if (stopped) dispose()
+      else unlisten = dispose
+    },
+    () => undefined
+  )
+  return () => {
+    stopped = true
+    unlisten?.()
+  }
+}
 
 /** The capture review's one-time handover and its discard. */
 export const desktopWindowCaptureReviewService: WindowCaptureReviewService = Object.freeze({

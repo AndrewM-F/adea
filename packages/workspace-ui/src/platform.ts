@@ -1209,9 +1209,33 @@ export type WindowCaptureOutcome = Readonly<{
     | 'busy'
     | 'timeout'
     | 'failed'
+    | 'empty'
     | 'too_large'
     | 'no_workspace'
 }>
+
+/** What a capture that handed nothing over reports, as a toast; undefined for none. */
+export function windowCaptureOutcomeText(outcome: WindowCaptureOutcome): string | undefined {
+  switch (outcome.status) {
+    case 'captured':
+    case 'cancelled':
+      return undefined
+    case 'permission_denied':
+      return 'Screen Recording is not allowed for ADEA.'
+    case 'busy':
+      return 'A window is already being picked.'
+    case 'timeout':
+      return 'No window was picked in time.'
+    case 'empty':
+      return 'No image was captured.'
+    case 'too_large':
+      return 'That capture is too large.'
+    case 'no_workspace':
+      return 'Open a workspace first.'
+    default:
+      return 'The window could not be captured.'
+  }
+}
 
 export type WindowCaptureService = Readonly<{
   status(): Promise<WindowCaptureStatus>
@@ -1222,6 +1246,10 @@ export type WindowCaptureService = Readonly<{
   }): Promise<WindowCaptureStatus>
   /** Opens the system's window picker now. */
   captureNow(): Promise<WindowCaptureOutcome>
+  /** Stops a pick in progress; the pending capture answers `cancelled`. */
+  cancel(): Promise<void>
+  /** Follows picks as they start and end, whoever started them; returns the unsubscribe. */
+  watch?(listener: (capturing: boolean) => void): () => void
   /** macOS: opens Privacy & Security › Screen Recording. */
   openPermissionSettings(): Promise<void>
 }>

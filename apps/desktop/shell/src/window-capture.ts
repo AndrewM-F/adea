@@ -15,12 +15,24 @@
 //   once and deleted at once, held in memory for at most ten minutes, handed to the renderer once
 //   (`take` deletes it) and only while the same workspace is selected. Events carry ids, never
 //   pixels. Nothing here is logged beyond fixed status words.
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+// - A pick can always be abandoned: Cancel in Settings, Escape (held as a global shortcut only while
+//   the picker is up, and in ADEA's own windows) and a bounded wait each stop the picker's whole
+//   process group, so a helper it started (hyprshot's slurp and grim) does not outlive it.
+// - macOS attributes Screen Recording to the app that launched ADEA (Terminal for a shell launch,
+//   ADEA itself from Finder or the Dock); the picker inherits that. A picker that exits cleanly
+//   without an image answers `empty`, never a silent cancel, so a missing grant is not invisible.
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { writeFileDurably } from './durable-file'
 
 export const WINDOW_CAPTURE_READY_EVENT = 'desktop-window-capture-ready'
+/**
+ * A pick started or ended: `{ capturing, windowId, origin, status? }`. `status` comes with the end;
+ * `origin` says whether the shortcut or Settings started it, so only one place reports the result.
+ */
+export const WINDOW_CAPTURE_STATE_EVENT = 'desktop-window-capture-state'
 
 /** The shortcuts a person may pick: fixed accelerators, so no renderer string reaches the OS. */
 export const WINDOW_CAPTURE_SHORTCUTS = [
@@ -77,13 +89,20 @@ export type WindowCaptureResult =
         | 'busy'
         | 'timeout'
         | 'failed'
+        | 'empty'
         | 'too_large'
         | 'no_workspace'
     }>
 
+export type WindowCaptureOrigin = 'shortcut' | 'settings'
+
+/**
+ * Runs the picker until it exits, `timeoutMs` passes, or `signal` aborts; the last two stop its
+ * whole process group. `timedOut` says the deadline stopped it.
+ */
 export type WindowCaptureRun = (
   argv: readonly string[],
-  options: Readonly<{ timeoutMs: number }>
+  options: Readonly<{ timeoutMs: number; signal: AbortSignal }>
 ) => Promise<Readonly<{ exitCode: number | null; timedOut: boolean; spawnFailed: boolean }>>
 
 /** A global-shortcut API (Electrobun's GlobalShortcut where the shell has it). */
@@ -93,7 +112,9 @@ export type GlobalShortcuts = Readonly<{
 }>
 
 const MAX_BYTES = 25 * 1024 * 1024
-const PICK_TIMEOUT_MS = 120_000
+/** Long enough to find a window, short enough that a forgotten picker does not hold Escape. */
+export const WINDOW_CAPTURE_PICK_TIMEOUT_MS = 60_000
+const CANCEL_KEY = 'Escape'
 const HELD_MS = 10 * 60_000
 const MAX_HELD = 4
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
@@ -106,6 +127,69 @@ export function pngSize(bytes: Uint8Array): { width: number; height: number } | 
   const width = view.getUint32(16)
   const height = view.getUint32(20)
   return width > 0 && height > 0 ? { width, height } : undefined
+}
+
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) return
+  try {
+    // Detached: the picker leads its own process group, so its helpers stop with it.
+    process.kill(-child.pid, signal)
+  } catch {
+    try {
+      child.kill(signal)
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/**
+ * The production picker runner: the picker leads a new process group with no stdio; a deadline or
+ * an abort sends the group SIGTERM, then SIGKILL after `graceMs` if anything is still running.
+ */
+export function createPickerRunner(options: Readonly<{ graceMs?: number }> = {}): WindowCaptureRun {
+  const graceMs = options.graceMs ?? 1_500
+  return (argv, { timeoutMs, signal }) =>
+    new Promise((resolve) => {
+      let child: ChildProcess
+      try {
+        child = spawn(argv[0]!, argv.slice(1), { detached: true, stdio: 'ignore' })
+      } catch {
+        resolve({ exitCode: null, timedOut: false, spawnFailed: true })
+        return
+      }
+      let timedOut = false
+      let stopping = false
+      let settled = false
+      let escalation: ReturnType<typeof setTimeout> | undefined
+      const stop = () => {
+        if (stopping) return
+        stopping = true
+        signalGroup(child, 'SIGTERM')
+        escalation = setTimeout(() => signalGroup(child, 'SIGKILL'), graceMs)
+      }
+      const deadline = setTimeout(() => {
+        timedOut = true
+        stop()
+      }, timeoutMs)
+      const onAbort = () => stop()
+      const finish = (result: Awaited<ReturnType<WindowCaptureRun>>) => {
+        if (settled) return
+        settled = true
+        clearTimeout(deadline)
+        if (escalation) clearTimeout(escalation)
+        signal.removeEventListener('abort', onAbort)
+        resolve(result)
+      }
+      child.once('error', () => finish({ exitCode: null, timedOut: false, spawnFailed: true }))
+      child.once('exit', (code) => {
+        // The leader is gone; anything it left in its group goes too when the pick was stopped.
+        if (stopping) signalGroup(child, 'SIGKILL')
+        finish({ exitCode: code, timedOut, spawnFailed: false })
+      })
+      if (signal.aborted) stop()
+      else signal.addEventListener('abort', onAbort, { once: true })
+    })
 }
 
 /** Which picker this desktop offers, or why none is offered. */
@@ -188,7 +272,7 @@ export function createWindowCaptureHost(input: {
   const now = input.now ?? (() => Date.now())
   const randomId = input.randomId ?? (() => crypto.randomUUID())
   const held = new Map<string, Held>()
-  let capturing = false
+  let pending: AbortController | undefined
   let registered: WindowCaptureShortcut | undefined
   let shortcutState: WindowCaptureStatus['shortcutState'] = 'off'
 
@@ -243,7 +327,7 @@ export function createWindowCaptureHost(input: {
     }
     let ok = false
     try {
-      ok = input.shortcuts.register(settings.shortcut, () => void capture())
+      ok = input.shortcuts.register(settings.shortcut, () => void capture('shortcut'))
     } catch {
       ok = false
     }
@@ -262,36 +346,92 @@ export function createWindowCaptureHost(input: {
       enabled: settings.enabled,
       shortcut: settings.shortcut,
       shortcutState,
-      capturing,
+      capturing: pending !== undefined,
     }
   }
 
-  async function capture(): Promise<WindowCaptureResult> {
-    if (capturing) return { status: 'busy' }
+  function announce(payload: Record<string, unknown>): void {
+    try {
+      input.publish(WINDOW_CAPTURE_STATE_EVENT, payload)
+    } catch {
+      // Settings still learns the state from `status`.
+    }
+  }
+
+  /** Escape stops the pick wherever focus is, held only while the picker is up. */
+  function holdCancelKey(cancel: () => void): () => void {
+    if (!input.shortcuts) return () => undefined
+    let ok = false
+    try {
+      ok = input.shortcuts.register(CANCEL_KEY, cancel)
+    } catch {
+      ok = false
+    }
+    return () => {
+      if (!ok) return
+      try {
+        input.shortcuts?.unregister(CANCEL_KEY)
+      } catch {
+        // Already released.
+      }
+    }
+  }
+
+  async function capture(origin: WindowCaptureOrigin = 'settings'): Promise<WindowCaptureResult> {
+    if (pending) return { status: 'busy' }
     const picker = method()
     if (!('method' in picker)) return { status: 'unsupported' }
     const workspaceId = input.workspaceId()
     if (!workspaceId) return { status: 'no_workspace' }
-    capturing = true
+    const controller = new AbortController()
+    pending = controller
+    const allowed = input.platform !== 'darwin' || (await permission()) === 'granted'
+    if (!allowed || controller.signal.aborted) {
+      pending = undefined
+      return { status: allowed ? 'cancelled' : 'permission_denied' }
+    }
+    const windowId = input.targetWindow()
+    announce({ capturing: true, windowId, origin })
+    const release = holdCancelKey(() => controller.abort())
+    let result: WindowCaptureResult = { status: 'failed' }
+    try {
+      result = await pick(picker, workspaceId, controller.signal)
+    } finally {
+      release()
+      pending = undefined
+      announce({ capturing: false, windowId, origin, status: result.status })
+    }
+    return result
+  }
+
+  async function pick(
+    picker: Readonly<{ method: WindowCaptureMethod; executable: string }>,
+    workspaceId: string,
+    signal: AbortSignal
+  ): Promise<WindowCaptureResult> {
     const id = randomId()
     const name = `adea-capture-${id}.png`
     const file = join(input.tempDir, name)
     try {
-      if ((await permission()) !== 'granted' && input.platform === 'darwin')
-        return { status: 'permission_denied' }
       mkdirSync(input.tempDir, { recursive: true, mode: 0o700 })
       const outcome = await input.run(
         pickerArgv(picker.method, picker.executable, file, input.tempDir, name),
-        { timeoutMs: PICK_TIMEOUT_MS }
+        { timeoutMs: WINDOW_CAPTURE_PICK_TIMEOUT_MS, signal }
       )
+      // Cancel and Escape stop the picker; whatever it may have written is not offered.
+      if (signal.aborted) return { status: 'cancelled' }
       if (outcome.timedOut) return { status: 'timeout' }
       if (outcome.spawnFailed) return { status: 'failed' }
-      // Escape in the picker leaves no file: the person changed their mind.
-      if (!existsSync(file)) return { status: 'cancelled' }
+      const size = existsSync(file) ? statSync(file).size : undefined
+      if (size === undefined || size === 0)
+        // Escape in the picker exits non-zero with no file: the person changed their mind. A
+        // clean exit with nothing written is a failure to report (a grant macOS has not applied
+        // to the picker, a full disk), not a cancel.
+        return outcome.exitCode === 0 ? { status: 'empty' } : { status: 'cancelled' }
+      if (size > MAX_BYTES) return { status: 'too_large' }
       const bytes = new Uint8Array(readFileSync(file))
-      if (bytes.byteLength > MAX_BYTES) return { status: 'too_large' }
-      const size = pngSize(bytes)
-      if (!size) return { status: 'failed' }
+      const dimensions = pngSize(bytes)
+      if (!dimensions) return { status: 'failed' }
       // The workspace may have changed while the picker was up: the capture is not offered then.
       if (input.workspaceId() !== workspaceId) return { status: 'no_workspace' }
       sweep()
@@ -302,7 +442,7 @@ export function createWindowCaptureHost(input: {
       }
       const metadata: WindowCaptureMetadata = {
         capturedAt: new Date(now()).toISOString(),
-        ...size,
+        ...dimensions,
         bytes: bytes.byteLength,
         method: picker.method,
         appName: null,
@@ -320,7 +460,6 @@ export function createWindowCaptureHost(input: {
       return { status: 'failed' }
     } finally {
       rmSync(file, { force: true })
-      capturing = false
     }
   }
 
@@ -341,7 +480,13 @@ export function createWindowCaptureHost(input: {
 
   return {
     status,
-    capture,
+    capture: () => capture('settings'),
+    /** Stops a pick in progress (Settings' Cancel, Escape in an ADEA window). */
+    cancel(): Readonly<{ cancelled: boolean }> {
+      if (!pending) return { cancelled: false }
+      pending.abort()
+      return { cancelled: true }
+    },
     /** Saves the opt-in and the shortcut, then takes or releases the shortcut. */
     async setSettings(raw: unknown): Promise<WindowCaptureStatus> {
       const value = (raw ?? {}) as Record<string, unknown>
@@ -373,6 +518,7 @@ export function createWindowCaptureHost(input: {
     },
     /** Releases the shortcut (quit). */
     dispose(): void {
+      pending?.abort()
       settings = { ...settings, enabled: false }
       applyShortcut()
       held.clear()

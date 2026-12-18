@@ -62,25 +62,50 @@ export async function openExternalUrl(url: string): Promise<void> {
   await invoke('shell_open_external', { url })
 }
 
-/**
- * Shows a Dev project or session in a native window of its own (`desktop_window_open`, adea#404).
- * An open one is brought forward instead. Rejects with the shell's code: `app_window_limit` when
- * six are open, `app_window_unavailable` before a workspace is selected.
- */
-export async function openDesktopWindow(target: {
+export type DesktopWindowTarget = {
   kind: 'project' | 'session'
   projectId: string
   sessionId?: string
   title: string
-}): Promise<void> {
-  await invoke('desktop_window_open', target)
+}
+
+/**
+ * Shows a Dev project or session in a native window of its own (`desktop_window_open`, adea#404).
+ * An open one is brought forward instead. Rejects with the shell's code: `app_window_limit` at the
+ * pop-out cap, `app_window_unavailable` before a workspace is selected, and `app_window_timeout`
+ * when the shell has not answered within `timeoutMs`, so a stalled request is never silent.
+ */
+export async function openDesktopWindow(
+  target: DesktopWindowTarget,
+  timeoutMs = 10_000
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      invoke('desktop_window_open', target),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('app_window_timeout')), timeoutMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** The words for a window that could not be opened. */
 export function desktopWindowOpenFailure(caught: unknown): string {
   const code = caught instanceof Error ? caught.message : ''
-  if (code.includes('app_window_limit')) return 'Six windows are open. Close one to open another.'
-  return 'Couldn’t open a new window. Try again.'
+  if (code.includes('app_window_limit')) return 'Too many windows open. Close one first.'
+  return 'Couldn’t open a new window.'
+}
+
+/** "Open in new window": opens it, or says in a toast why it could not. */
+export function openDesktopWindowOrToast(
+  target: DesktopWindowTarget,
+  toast: (message: string) => void,
+  open: typeof openDesktopWindow = openDesktopWindow
+): void {
+  void open(target).catch((caught: unknown) => toast(desktopWindowOpenFailure(caught)))
 }
 
 /**

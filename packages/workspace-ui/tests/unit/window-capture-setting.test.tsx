@@ -1,11 +1,33 @@
 // Settings › App › Capture a window (adea#406), used as a person uses it: the opt-in switch, the
-// fixed shortcut list, Capture now, and the honest notices for what stands in the way.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+// fixed shortcut list, Capture now and its Cancel, and the honest notices for what stands in the
+// way. Outcomes are toasts.
+import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { WindowCaptureService, WindowCaptureStatus } from '../../src/platform'
 
 GlobalRegistrator.register()
+
+// Record toast titles instead of mounting a toaster; the real module goes back afterwards.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const toasts: string[] = []
+let toastId = 0
+const shown = (title: string) => {
+  toasts.push(title)
+  return ++toastId
+}
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    error: shown,
+    warning: shown,
+    info: shown,
+    success: shown,
+    dismiss: () => undefined,
+  },
+}))
 
 const { render } = await import('@solidjs/web')
 const { WindowCaptureSetting, windowCaptureNotice, windowCaptureShortcutLabel } =
@@ -15,8 +37,10 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  toasts.length = 0
 })
 afterAll(async () => {
+  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -62,6 +86,7 @@ describe('Capture a window', () => {
         return current
       },
       captureNow: async () => ({ status: 'cancelled' }),
+      cancel: async () => undefined,
       openPermissionSettings: async () => undefined,
     })
     await waitFor(() => view.toggle() !== null, 'the switch')
@@ -78,19 +103,73 @@ describe('Capture a window', () => {
     ])
   })
 
-  test('Capture now reports why nothing was captured', async () => {
+  test('Capture now reports why nothing was captured, as a toast', async () => {
+    for (const [status, text] of [
+      ['timeout', 'No window was picked in time.'],
+      ['empty', 'No image was captured.'],
+    ] as const) {
+      const view = mount({
+        status: async () => READY,
+        setSettings: async () => READY,
+        captureNow: async () => ({ status }),
+        cancel: async () => undefined,
+        openPermissionSettings: async () => undefined,
+      })
+      await waitFor(() => view.button('Capture now') !== undefined, 'Capture now')
+      view.button('Capture now')!.click()
+      await waitFor(() => toasts.includes(text), `the ${status} toast`)
+      expect(view.container.textContent).not.toContain(text)
+      for (const dispose of disposers.splice(0)) dispose()
+    }
+  })
+
+  test('while a window is picked, Capture now becomes Cancel, which stops the pick', async () => {
+    let finish: ((value: { status: 'cancelled' }) => void) | undefined
+    let cancelled = 0
     const view = mount({
       status: async () => READY,
       setSettings: async () => READY,
-      captureNow: async () => ({ status: 'timeout' }),
+      captureNow: () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+      cancel: async () => {
+        cancelled += 1
+        finish?.({ status: 'cancelled' })
+      },
       openPermissionSettings: async () => undefined,
     })
     await waitFor(() => view.button('Capture now') !== undefined, 'Capture now')
     view.button('Capture now')!.click()
-    await waitFor(
-      () => view.container.textContent?.includes('No window was picked in time.') === true,
-      'the timeout note'
-    )
+    await waitFor(() => view.button('Cancel') !== undefined, 'Cancel')
+    expect(view.button('Capture now')).toBeUndefined()
+    view.button('Cancel')!.click()
+    await waitFor(() => view.button('Capture now') !== undefined, 'Capture now again')
+    expect(cancelled).toBe(1)
+    // A cancel is the person's own choice: nothing to report.
+    expect(toasts).toEqual([])
+  })
+
+  test('a pick the shortcut started shows Cancel, and follows the shell as it ends', async () => {
+    let current: WindowCaptureStatus = { ...READY, capturing: true }
+    let notifyChange: ((capturing: boolean) => void) | undefined
+    const view = mount({
+      status: async () => current,
+      setSettings: async () => current,
+      captureNow: async () => ({ status: 'busy' }),
+      cancel: async () => undefined,
+      watch: (listener) => {
+        notifyChange = listener
+        return () => {
+          notifyChange = undefined
+        }
+      },
+      openPermissionSettings: async () => undefined,
+    })
+    await waitFor(() => view.button('Cancel') !== undefined, 'Cancel')
+    current = READY
+    notifyChange!(false)
+    await waitFor(() => view.button('Capture now') !== undefined, 'Capture now')
   })
 
   test('without Screen Recording it says so and offers System Settings', async () => {
@@ -99,6 +178,7 @@ describe('Capture a window', () => {
       status: async () => ({ ...READY, permission: 'denied' }),
       setSettings: async () => READY,
       captureNow: async () => ({ status: 'permission_denied' }),
+      cancel: async () => undefined,
       openPermissionSettings: async () => {
         opened += 1
       },
@@ -119,6 +199,7 @@ describe('Capture a window', () => {
       }),
       setSettings: async () => READY,
       captureNow: async () => ({ status: 'unsupported' }),
+      cancel: async () => undefined,
       openPermissionSettings: async () => undefined,
     })
     await waitFor(() => view.toggle() !== null, 'the switch')

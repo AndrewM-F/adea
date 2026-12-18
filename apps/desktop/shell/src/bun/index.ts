@@ -40,9 +40,9 @@ import {
   shellRouteIdleTimeoutSeconds,
 } from '../cloud-proxy'
 import { appWindowIdOf, createAppWindows, type AppWindowFrame } from '../app-windows'
-import { createWindowCaptureHost } from '../window-capture'
+import { createPickerRunner, createWindowCaptureHost } from '../window-capture'
 import { electrobunDisplays, electrobunGlobalShortcuts } from '../app-window-native'
-import { createHostCommandRunner, createMacPermissionService } from '../desktop-permissions'
+import { createMacPermissionService } from '../desktop-permissions'
 import { envPath } from '../env-path'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
 import { installStandardApplicationMenu, menuActionHandler, menuVariantFrom } from '../native-menu'
@@ -1182,7 +1182,7 @@ const windowCapture = createWindowCaptureHost({
   env: process.env,
   which: (command) =>
     Bun.which(command, { PATH: envPath(process.env, process.platform) }) ?? undefined,
-  run: (argv, { timeoutMs }) => createHostCommandRunner({ timeoutMs })(argv),
+  run: createPickerRunner(),
   tempDir: join(DATA_DIR, 'desktop-state', 'window-capture'),
   settingsFile: join(DATA_DIR, 'desktop-state', 'window-capture.json'),
   screenRecording: async () => {
