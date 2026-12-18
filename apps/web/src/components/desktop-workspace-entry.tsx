@@ -27,7 +27,13 @@ import { devPullStatus } from '../lib/dev-pull'
 import { showChatConversation } from '../lib/dev-chat-open'
 import type { StartSurfaceSettingsProps } from '@adea-ai/workspace-ui/start-surface-settings'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { invoke, listen, openExternalUrl, pickDesktopFolder } from '../lib/desktop-bridge'
+import {
+  currentDesktopWindow,
+  invoke,
+  listen,
+  openExternalUrl,
+  pickDesktopFolder,
+} from '../lib/desktop-bridge'
 import {
   createDesktopAccountDeletion,
   DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE,
@@ -954,6 +960,27 @@ function DesktopWorkspace(props: {
     retrySelection: () => props.devScope.select(props.devScopeWorkspaceId),
     expectedWorkspaceId: props.devScopeWorkspaceId,
   })
+  // Idle sleep (adea#394) plans for the whole workspace, whichever view is shown: it ran only
+  // while Dev view's sidebar was mounted, so a window left on the Agent view slept nothing. The
+  // main window plans; the session Dev view has selected counts as on screen.
+  if (typeof window !== 'undefined' && currentDesktopWindow() === 'main') {
+    let stopIdleSleep: (() => void) | undefined
+    let stopped = false
+    void import('@adea-ai/dev-view/idle-sleep').then(({ startIdleSessionSleep }) => {
+      if (stopped) return
+      stopIdleSleep = startIdleSessionSleep({
+        runtime: devRuntime,
+        shownSessionIds: () => {
+          const selected = workspaceStore.getState().selectedRuntimeSessionId
+          return new Set(selected ? [selected] : [])
+        },
+      })
+    })
+    onCleanup(() => {
+      stopped = true
+      stopIdleSleep?.()
+    })
+  }
   const connections = createDesktopWorkspaceConnectionsService(devRuntime)
   const appPackages = createDesktopAppPackages(devRuntime)
   const nativeSessionInventoryDiagnostics = createMemo(() => {

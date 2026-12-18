@@ -312,8 +312,9 @@ export function createChatTranscriptNoticeToasts(
   > &
     Readonly<{
       /**
-       * The session is moving to a new generation on purpose (a switch stopped its agent): the
-       * chat follows it there, so the older generation is not news (adea#399).
+       * The session is moving to a new generation on purpose (a switch stopped its agent, or it
+       * was woken from sleep): the chat follows it there, so the older generation is not news
+       * (adea#399, adea#394).
        */
       generationMoving?: boolean
     }>,

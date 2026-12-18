@@ -71,6 +71,19 @@ export function typedHarnessLine(
 }
 
 /**
+ * What types `message` into an agent's own TUI (a follow-up, a review note) and submits it. The
+ * TUI reads raw input, not a shell line, so the line limit above does not apply and no script is
+ * sourced: a message of more than one line goes in as one bracketed paste (Pi, Claude Code, Codex
+ * and OpenCode all read one), so its newlines are not read as Enter; one line is typed as it is.
+ * The Enter is written apart from the body, after the TUI has taken it.
+ */
+export function agentMessageInput(message: string): Readonly<{ body: string; submit: string }> {
+  // A carriage return inside the body would submit early, and an escape could leave the paste.
+  const text = message.replace(/\r\n?/g, '\n').replaceAll('\x1b', '')
+  return { body: text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text, submit: '\r' }
+}
+
+/**
  * The command name a harness runs by inside a sandbox: the sandbox has its own install, so never
  * the host's executable path. The harness's family names it first (`claude` for `claude-code`):
  * the host's executable is discovered through links to its real file, and Claude Code's own

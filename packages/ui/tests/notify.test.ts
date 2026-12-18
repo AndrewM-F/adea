@@ -35,8 +35,9 @@ afterAll(() => {
   void mock.module(TOAST_MODULE, () => realToastModule)
 })
 
-const { NOTIFY_ERROR_DURATION_MS, dismissNotice, notifyError, notifyInfo } =
+const { NOTIFY_ERROR_DURATION_MS, createNoticeToast, dismissNotice, notifyError, notifyInfo } =
   await import('../src/lib/notify')
+const { createRoot, createSignal, flush } = await import('solid-js')
 
 beforeEach(() => {
   calls.length = 0
@@ -64,5 +65,24 @@ describe('notify', () => {
     expect(calls.at(-1)).toMatchObject({ kind: 'dismiss', id: calls[2]!.id })
     dismissNotice('recovery')
     expect(calls.filter((call) => call.kind === 'dismiss')).toHaveLength(2)
+  })
+
+  // Device run 2026-12-18: a chat's persistent "older runtime generation" toast stayed on screen
+  // after the person switched to another session's tab.
+  test('a persistent notice goes with the component that shows it; a passing one stays', () => {
+    const [message] = createSignal<string | undefined>('Transcript is stale')
+    const dispose = createRoot((disposeRoot) => {
+      createNoticeToast(message, { key: 'session-a-stale', persistent: true })
+      createNoticeToast(() => 'Saved', { key: 'session-a-saved', tone: 'success' })
+      return disposeRoot
+    })
+    flush()
+    const stale = calls.find((call) => call.title === 'Transcript is stale')!
+    const saved = calls.find((call) => call.title === 'Saved')!
+    dispose()
+    expect(calls.filter((call) => call.kind === 'dismiss').map((call) => call.id)).toEqual([
+      stale.id,
+    ])
+    expect(saved.id).toBeDefined()
   })
 })

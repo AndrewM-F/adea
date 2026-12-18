@@ -1,13 +1,20 @@
 // #1393: the existing M10 session capability admits every queue action. No UI
 // callback, PTY readiness guess, or enqueue-time authority drives later sends.
 import { createHash } from 'node:crypto'
-import type { RuntimeSession, Scope } from '../../../../../../packages/types/src/dev-runtime'
+import type {
+  HarnessRun,
+  RuntimeSession,
+  Scope,
+} from '../../../../../../packages/types/src/dev-runtime'
 import type { ChannelAuthority } from '../channel/authority'
 import { ACP_PROMPT_IMAGE, type AcpLane } from './acp-lane'
 import { EVENT_PAGE_MAX, type SessionEventLog } from './events'
 import type { RunHistoryStore } from './runs'
 import { RUN_ACTIVE_STATES } from './status'
 import { createFollowUpQueue, type FollowUpAttachmentReader } from './follow-ups'
+
+/** The delivery binding of a run that takes follow-ups typed into its terminal. */
+const TYPED_BINDING = 'terminal:'
 
 function queueSourceEventId(payload: {
   runtimeSessionId: string
@@ -28,8 +35,32 @@ export function registerFollowUpQueue(input: {
   events: SessionEventLog
   lane: AcpLane
   structuredDelivery: boolean
+  /**
+   * #395: types a message into the agent TUI of a run launched in a terminal, the one way such a
+   * run takes a follow-up (it has no structured lane). Absent on hosts without a terminal runtime.
+   */
+  typedDelivery?: Readonly<{
+    alive: (terminalId: string, generation: number | undefined) => boolean | undefined
+    deliver: (request: {
+      runtimeSessionId: string
+      terminalId: string
+      terminalGeneration: number
+      text: string
+    }) => Promise<{ ok: true; bytes: number } | { ok: false; code: string; message: string }>
+  }>
   readAttachments?: () => FollowUpAttachmentReader | undefined
 }) {
+  /**
+   * The terminal a run's agent TUI takes typed follow-ups in, as the delivery binding names it:
+   * only a run that has no structured lane, runs in its own live terminal, and is the session's.
+   */
+  const typedBinding = (run: HarnessRun | undefined): string | undefined => {
+    const typed = input.typedDelivery
+    if (!typed || !run || run.alongside === true) return undefined
+    if (run.terminalId === undefined || run.terminalGeneration === undefined) return undefined
+    if (typed.alive(run.terminalId, run.terminalGeneration) !== true) return undefined
+    return `${TYPED_BINDING}${run.terminalGeneration}:${run.terminalId}`
+  }
   const readAttachments = input.readAttachments
   const queue = createFollowUpQueue({
     dataDir: input.dataDir,
@@ -77,6 +108,19 @@ export function registerFollowUpQueue(input: {
           ? candidate
           : undefined
       const connection = input.lane.readyFor(id)
+      // A run with no structured lane takes the message typed into its TUI (#395).
+      const typed = connection === undefined ? typedBinding(run) : undefined
+      if (typed)
+        return {
+          generation: session.generation,
+          archived: session.archived,
+          runId: run!.id,
+          runVersion: run!.version,
+          state: run!.state,
+          deliverySupported: true,
+          deliveryBinding: typed,
+          imageDelivery: false,
+        }
       return {
         generation: session.generation,
         archived: session.archived,
@@ -150,6 +194,26 @@ export function registerFollowUpQueue(input: {
       const lane = input.lane.readyFor(runtimeSessionId)
       const run = input.runs.get(runId)
       const session = input.resolveSession(runtimeSessionId)
+      if (deliveryBinding?.startsWith(TYPED_BINDING)) {
+        if (
+          lane ||
+          !input.typedDelivery ||
+          !run ||
+          run.runtimeSessionId !== runtimeSessionId ||
+          run.state !== 'awaiting_input' ||
+          session?.activeHarnessRunId !== runId ||
+          session.generation !== generation ||
+          typedBinding(run) !== deliveryBinding
+        )
+          return { ok: false }
+        const typed = await input.typedDelivery.deliver({
+          runtimeSessionId,
+          terminalId: run.terminalId!,
+          terminalGeneration: run.terminalGeneration!,
+          text,
+        })
+        return { ok: typed.ok }
+      }
       if (
         !lane ||
         !input.structuredDelivery ||

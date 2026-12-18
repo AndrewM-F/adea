@@ -38,7 +38,12 @@ function boot(
     timeoutMs?: number
   },
   /** Capabilities of a discovered installation the rig can run under (see `discover`). */
-  discovered?: readonly string[]
+  discovered?: readonly string[],
+  /** The terminal runtime's typed delivery into an agent TUI (#395). */
+  typed?: Readonly<{
+    alive: NonNullable<Parameters<typeof registerHarnessRuntime>[0]['terminalAlive']>
+    deliver: NonNullable<Parameters<typeof registerHarnessRuntime>[0]['deliverTyped']>
+  }>
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-follow-up-gate-'))
   if (withKey) {
@@ -158,6 +163,7 @@ function boot(
           ],
         }
       : {}),
+    ...(typed ? { terminalAlive: typed.alive, deliverTyped: typed.deliver } : {}),
     checkpointRestoreAdapter: restore?.adapter,
     checkpointRestoreTimeoutMs: restore?.timeoutMs,
     getSessionRestoreCommit: (id) => restoreCommits.get(id),
@@ -539,6 +545,72 @@ describe('follow-up production registration and M10 gate', () => {
       for (const event of s.host.events.events())
         expect(decodeRuntimeEvent(event, { source: 'host' }).kind).toBe('queue.updated')
       expect(s.deliveries).toEqual([])
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  // Device run 2026-12-18 (#395): a review note for a live, idle Pi TUI stayed queued with "The
+  // agent can't take messages right now": only a structured (ACP) lane counted as a delivery
+  // transport. A run launched in its own terminal now takes the message typed into its TUI.
+  test('a terminal-launched run takes a follow-up typed into its TUI once it waits for input', async () => {
+    const typedInto: Array<Record<string, unknown>> = []
+    let alive = true
+    const s = boot(false, true, undefined, undefined, {
+      alive: (terminalId, generation) => alive && terminalId === 'terminal-1' && generation === 3,
+      deliver: async (request) => {
+        typedInto.push(request)
+        return { ok: true, bytes: new TextEncoder().encode(request.text).byteLength }
+      },
+    })
+    try {
+      s.host.history.replace({
+        ...s.host.history.get('run-1')!,
+        terminalId: 'terminal-1',
+        terminalGeneration: 3,
+      })
+      const queued = value(
+        await s.execute(
+          s.command({
+            ...s.target,
+            action: 'enqueue',
+            expectedVersion: 0,
+            messageId: 'review-1',
+            text: 'src/a.ts:3 rename this\nsrc/b.ts:9 and this',
+          })
+        )
+      )
+      // Working: the message waits; it is not "unavailable".
+      expect(queued.delivery).toBe('busy')
+      value(
+        await s.execute(
+          s.command(
+            { ...s.target, harnessRunId: 'run-1', state: 'awaiting_input', source: 'native' },
+            'dev.harness.runStatus'
+          )
+        )
+      )
+      expect(value(await s.execute(s.command({ ...s.target, action: 'read' }))).delivery).toBe(
+        'ready'
+      )
+      const sent = value(
+        await s.execute(s.command({ ...s.target, action: 'deliver', expectedVersion: 1 }))
+      )
+      expect(sent.lastDelivery).toEqual({ messageId: 'review-1', status: 'accepted' })
+      expect(sent.items).toEqual([])
+      expect(typedInto).toEqual([
+        {
+          runtimeSessionId: 'session-1',
+          terminalId: 'terminal-1',
+          terminalGeneration: 3,
+          text: 'src/a.ts:3 rename this\nsrc/b.ts:9 and this',
+        },
+      ])
+      // A terminal that is gone takes nothing: the queue says so instead of typing into it.
+      alive = false
+      expect(value(await s.execute(s.command({ ...s.target, action: 'read' }))).delivery).toBe(
+        'unavailable'
+      )
     } finally {
       s.cleanup()
     }
