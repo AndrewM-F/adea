@@ -1113,8 +1113,12 @@ export type UserWorkflowRun = Readonly<{
   createdAt: string
   updatedAt: string
   scheduledFor?: string
-  /** Present while the run is paused: no further step starts until it resumes. */
-  paused?: Readonly<{ at: string }>
+  /**
+   * Present while the run is paused: no further step starts until it resumes. `budget` is a pause
+   * the agent host made because the workspace's spend budget was used up when an agent step was
+   * due; it resumes only once the budget allows.
+   */
+  paused?: Readonly<{ at: string; budget?: true }>
   /** Step evidence in definition order, once the run has started. */
   steps?: readonly UserWorkflowStepRun[]
   failure?: Readonly<{ stepId?: string; code: string }>

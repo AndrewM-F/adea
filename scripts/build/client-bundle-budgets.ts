@@ -888,8 +888,16 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 8,884,821 raw / 3,018,332 gzip / 714 files, then 8,893,275 / 3,021,523 / 715 (+8,454 / +3,191,
 // one new file). Startup and every view stay inside their caps. The total is set to the measured
 // build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 18 2026 23:40Z with `bun apps/desktop/scripts/client.ts` on main 6297391f with
+// and without the workflows budget display (adea#400: a budget-paused run, a schedule run refused
+// for budget, and its toast text): main alone measures 8,897,695 raw / 3,023,381 gzip / 716 files,
+// already over the cap above because the guest link and usage limits raises each measured a main
+// without the other (+4,420 raw is the guest link chunk). With this change 8,898,158 / 3,023,533 /
+// 716 (+463 / +152, no new files). Startup and every view stay inside their caps. The total is set
+// to the measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_893_275, gzipBytes: 3_021_568, fileCount: 715 },
+  total: { rawBytes: 8_898_158, gzipBytes: 3_023_616, fileCount: 716 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

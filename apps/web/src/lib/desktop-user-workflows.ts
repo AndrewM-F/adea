@@ -30,6 +30,8 @@ const RUN_STATES: readonly UserWorkflowRunState[] = [
   'cancelled',
   'skipped',
 ]
+/** Who the agent host names as having paused a run whose agent step met a used-up budget. */
+const BUDGET_PAUSER = 'workspace-budget'
 const SKIP_REASONS: readonly UserWorkflowSkipReason[] = [
   'overlap',
   'concurrency_limit',
@@ -232,7 +234,15 @@ export function decodeUserWorkflowRun(value: unknown): UserWorkflowRun {
     createdAt: text(item.createdAt),
     updatedAt: text(item.updatedAt),
     ...texts(item, ['scheduledFor', 'finishedAt'] as const),
-    ...(paused ? { paused: { at: text(paused.at) } } : {}),
+    ...(paused
+      ? {
+          paused: {
+            at: text(paused.at),
+            // The agent host names itself as the pauser when the spend budget is used up.
+            ...(paused.by === BUDGET_PAUSER ? { budget: true as const } : {}),
+          },
+        }
+      : {}),
     ...(Array.isArray(item.steps) ? { steps: item.steps.map(decodeStepRun) } : {}),
     ...(failure
       ? {

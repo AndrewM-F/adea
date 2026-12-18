@@ -735,3 +735,86 @@ test('history says why a run was skipped and how many due times it stands for', 
     'Too many webhook deliveries'
   )
 })
+
+test('history says when the workspace budget stopped a run, and a refused resume is toasted', async () => {
+  const calls: string[] = []
+  const { container, button } = mount(
+    service(
+      {
+        runs: async () => [
+          run({
+            trigger: 'schedule',
+            state: 'failed',
+            failure: { code: 'WORKSPACE_BUDGET_EXHAUSTED' },
+            coalesced: 2,
+            scheduledFor: '2026-12-15T12:00:00Z',
+          }),
+          run({
+            runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CE',
+            paused: { at: '2026-12-15T10:06:00Z', budget: true },
+            steps: [{ stepId: 'triage', kind: 'agent', state: 'waiting', attempts: 0 }],
+          }),
+        ],
+        resume: async (_workspace, runId) => {
+          calls.push(`resume:${runId}`)
+          throw new Error('USER_WORKFLOW_BUDGET_EXHAUSTED')
+        },
+      },
+      calls
+    )
+  )
+  await settle()
+  button('History').click()
+  await settle()
+  const entries = [...container.querySelectorAll('[data-slot="user-workflow-run"]')]
+  expect(entries[0]!.textContent).toContain("Not started: the workspace's spend budget was used up")
+  expect(entries[0]!.textContent).toContain('3 due times were not started')
+  expect(entries[1]!.textContent).toContain('Paused')
+  expect(entries[1]!.textContent).toContain("Paused: the workspace's spend budget is used up.")
+  button('Resume', entries[1]!).click()
+  await settle()
+  expect(calls).toEqual(['resume:uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CE'])
+  expect(recordedTitles()).toContain(
+    "The workspace's spend budget is used up, so no agent step can start."
+  )
+  // A person's own pause has no budget line.
+  expect(model.runSkipDetail(run({ paused: { at: '2026-12-15T10:06:00Z' } }))).toBe('')
+})
+
+test('names, prompts and evidence render as text, never as markup (secrets canary)', async () => {
+  const markup = '<img src=x onerror="globalThis.adeaWorkflowCanary=1">'
+  const { container, button } = mount(
+    service({
+      list: async () => [
+        workflow({
+          spec: {
+            ...workflow().spec,
+            name: `Triage ${markup}`,
+            steps: [{ id: 'triage', title: markup, kind: 'agent', prompt: markup, maxAttempts: 1 }],
+          },
+        }),
+      ],
+      runs: async () => [
+        run({
+          failure: { code: markup, stepId: 'triage' },
+          steps: [
+            {
+              stepId: 'triage',
+              kind: 'agent',
+              state: 'failed',
+              attempts: 1,
+              summary: markup,
+              failureCode: 'STEP_FAILED',
+            },
+          ],
+        }),
+      ],
+    })
+  )
+  await settle()
+  button('History').click()
+  await settle()
+  expect(container.querySelector('img')).toBeNull()
+  expect(container.textContent).toContain(markup)
+  expect((globalThis as { adeaWorkflowCanary?: number }).adeaWorkflowCanary).toBeUndefined()
+})
