@@ -2,6 +2,7 @@ import type { WorkspaceSummary } from '@adea-ai/types'
 import { ariaKeyshortcuts, matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { shortcutAria, shortcutTooltip } from '@adea-ai/dev-view/shortcut-tooltip'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/side-rail'
 import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Home, LayoutGrid, Map, Plug } from '@lucide/solid'
@@ -121,19 +122,6 @@ export function globalWorkspaceRailSlots(props: {
     get footer() {
       return (
         <>
-          {/* App Library stays pinned directly above Plugins so scrolling a full
-            list of installed apps never pushes it off screen. */}
-          <SideRailItem
-            as="button"
-            type="button"
-            active={props.libraryActive}
-            aria-pressed={props.libraryActive ? 'true' : undefined}
-            label="App Library"
-            aria-label="App Library"
-            onClick={props.onOpenAppLibrary}
-          >
-            <LayoutGrid aria-hidden="true" />
-          </SideRailItem>
           <div
             class="global-rail__intent"
             onPointerEnter={() => props.onPanelIntent?.('plugins')}
@@ -165,115 +153,134 @@ export function globalWorkspaceRailSlots(props: {
     },
     get rail() {
       return (
-        <div class="global-rail__destinations" data-slot="global-rail-destinations">
-          <SideRailSection
-            label="Workspace views"
-            role="group"
-            aria-label="Workspace views"
-            data-reordering={draggingId() !== undefined ? 'true' : undefined}
-          >
-            <Show when={props.onOpenHome}>
-              {(openHome) => (
-                <SideRailItem
-                  as="button"
-                  type="button"
-                  active={props.homeActive}
-                  aria-pressed={props.homeActive ? 'true' : undefined}
-                  label="Home"
-                  aria-label="Home"
-                  shortcut={railGoShortcut(1).shortcut}
-                  keyshortcuts={railGoShortcut(1).keyshortcuts}
-                  onClick={() => openHome()()}
-                >
-                  <Home aria-hidden="true" />
-                </SideRailItem>
-              )}
-            </Show>
-            <For each={props.views}>
-              {(view, index) => {
-                const railPosition = () => index() + 1 + (props.onOpenHome ? 1 : 0)
-                const Icon = viewIcon(view) ?? Map
-                const active = () =>
-                  !props.libraryActive && !props.homeActive && props.view === view
-                const onIntent = () => props.onViewIntent?.(view)
-                const rowId = `rail-view:${view}`
-                const isNew = () => props.newViews?.includes(view) === true
-                return (
-                  <div
-                    class="global-rail__intent global-rail__slot"
-                    data-drop-position={dropTargetId() === view ? dropPosition() : undefined}
-                    data-drop-target={dropTargetId() === view ? 'true' : undefined}
-                    onPointerEnter={onIntent}
-                    onFocusIn={onIntent}
-                    onDragOver={(event) => {
-                      if (draggingId() === undefined || draggingId() === view) return
-                      event.preventDefault()
-                      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-                      setDropTargetId(view)
-                      const rect = event.currentTarget.getBoundingClientRect()
-                      setDropPosition(
-                        event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
-                      )
-                    }}
-                    onDrop={(event) => {
-                      const dragged = draggingId()
-                      if (dragged === undefined || dragged === view || !props.reorder) return
-                      event.preventDefault()
-                      const rect = event.currentTarget.getBoundingClientRect()
-                      const position =
-                        event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
-                      setAnnouncement(props.reorder.onDrop(dragged, view, position))
-                      setDraggingId(undefined)
-                      setDropTargetId(undefined)
-                      setDropPosition(undefined)
-                    }}
+        <>
+          <div class="global-rail__destinations" data-slot="global-rail-destinations">
+            <SideRailSection
+              label="Workspace views"
+              role="group"
+              aria-label="Workspace views"
+              data-reordering={draggingId() !== undefined ? 'true' : undefined}
+            >
+              <Show when={props.onOpenHome}>
+                {(openHome) => (
+                  <SideRailItem
+                    as="button"
+                    type="button"
+                    active={props.homeActive}
+                    aria-pressed={props.homeActive ? 'true' : undefined}
+                    label="Home"
+                    aria-label="Home"
+                    shortcut={railGoShortcut(1).shortcut}
+                    keyshortcuts={railGoShortcut(1).keyshortcuts}
+                    onClick={() => openHome()()}
                   >
-                    <SideRailItem
-                      as="button"
-                      type="button"
-                      active={active()}
-                      aria-pressed={active() ? 'true' : undefined}
-                      label={viewLabel(view)}
-                      aria-label={viewLabel(view)}
-                      shortcut={railGoShortcut(railPosition()).shortcut}
-                      keyshortcuts={railGoShortcut(railPosition()).keyshortcuts}
-                      aria-description={
-                        [isNew() ? 'New' : '', reorderable() ? railReorderHint() : '']
-                          .filter(Boolean)
-                          .join('. ') || undefined
-                      }
-                      badge={isNew() ? <DotBadge data-slot="rail-new-dot" /> : undefined}
-                      data-new={isNew() ? 'true' : undefined}
-                      data-row-id={rowId}
-                      draggable={reorderable() ? 'true' : 'false'}
-                      onClick={() => props.onViewChange(view)}
-                      onKeyDown={(event) =>
-                        props.reorder &&
-                        railReorderKeyDown(event, rowId, (direction) =>
-                          setAnnouncement(props.reorder!.onMove(view, direction))
+                    <Home aria-hidden="true" />
+                  </SideRailItem>
+                )}
+              </Show>
+              <For each={props.views}>
+                {(view, index) => {
+                  const railPosition = () => index() + 1 + (props.onOpenHome ? 1 : 0)
+                  const Icon = viewIcon(view) ?? Map
+                  const active = () =>
+                    !props.libraryActive && !props.homeActive && props.view === view
+                  const onIntent = () => props.onViewIntent?.(view)
+                  const rowId = `rail-view:${view}`
+                  const isNew = () => props.newViews?.includes(view) === true
+                  return (
+                    <div
+                      class="global-rail__intent global-rail__slot"
+                      data-drop-position={dropTargetId() === view ? dropPosition() : undefined}
+                      data-drop-target={dropTargetId() === view ? 'true' : undefined}
+                      onPointerEnter={onIntent}
+                      onFocusIn={onIntent}
+                      onDragOver={(event) => {
+                        if (draggingId() === undefined || draggingId() === view) return
+                        event.preventDefault()
+                        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+                        setDropTargetId(view)
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        setDropPosition(
+                          event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
                         )
-                      }
-                      onDragStart={(event) => {
-                        setDraggingId(view)
-                        setDropTargetId(undefined)
-                        setDropPosition(undefined)
-                        event.dataTransfer?.setData('text/plain', viewLabel(view))
-                        if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
                       }}
-                      onDragEnd={() => {
+                      onDrop={(event) => {
+                        const dragged = draggingId()
+                        if (dragged === undefined || dragged === view || !props.reorder) return
+                        event.preventDefault()
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        const position =
+                          event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+                        setAnnouncement(props.reorder.onDrop(dragged, view, position))
                         setDraggingId(undefined)
                         setDropTargetId(undefined)
                         setDropPosition(undefined)
                       }}
                     >
-                      <Icon aria-hidden="true" />
-                    </SideRailItem>
-                  </div>
-                )
-              }}
-            </For>
-          </SideRailSection>
-        </div>
+                      <SideRailItem
+                        as="button"
+                        type="button"
+                        active={active()}
+                        aria-pressed={active() ? 'true' : undefined}
+                        label={viewLabel(view)}
+                        aria-label={viewLabel(view)}
+                        shortcut={railGoShortcut(railPosition()).shortcut}
+                        keyshortcuts={railGoShortcut(railPosition()).keyshortcuts}
+                        aria-description={
+                          [isNew() ? 'New' : '', reorderable() ? railReorderHint() : '']
+                            .filter(Boolean)
+                            .join('. ') || undefined
+                        }
+                        badge={isNew() ? <DotBadge data-slot="rail-new-dot" /> : undefined}
+                        data-new={isNew() ? 'true' : undefined}
+                        data-row-id={rowId}
+                        draggable={reorderable() ? 'true' : 'false'}
+                        onClick={() => props.onViewChange(view)}
+                        onKeyDown={(event) =>
+                          props.reorder &&
+                          railReorderKeyDown(event, rowId, (direction) =>
+                            setAnnouncement(props.reorder!.onMove(view, direction))
+                          )
+                        }
+                        onDragStart={(event) => {
+                          setDraggingId(view)
+                          setDropTargetId(undefined)
+                          setDropPosition(undefined)
+                          event.dataTransfer?.setData('text/plain', viewLabel(view))
+                          if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+                        }}
+                        onDragEnd={() => {
+                          setDraggingId(undefined)
+                          setDropTargetId(undefined)
+                          setDropPosition(undefined)
+                        }}
+                      >
+                        <Icon aria-hidden="true" />
+                      </SideRailItem>
+                    </div>
+                  )
+                }}
+              </For>
+            </SideRailSection>
+          </div>
+          {/* App Library is the gateway to installed apps, not a workspace view;
+            the divider keeps the two groups apart like the search separator,
+            and stays pinned below the scrolling destinations when the rail fills. */}
+          <div class="global-rail__library">
+            <Separator class="my-1" />
+            <SideRailItem
+              as="button"
+              type="button"
+              active={props.libraryActive}
+              aria-pressed={props.libraryActive ? 'true' : undefined}
+              label="App Library"
+              aria-label="App Library"
+              onClick={props.onOpenAppLibrary}
+            >
+              <LayoutGrid aria-hidden="true" />
+            </SideRailItem>
+          </div>
+        </>
       )
     },
   }
