@@ -19,6 +19,7 @@ import {
   type AdminCorrelation,
   type ControlPlaneHopDependencies,
 } from './control-plane-client'
+import { controlPlaneFetch } from './control-plane-transport'
 import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 type RegisteredRuntimeNode = Omit<ApiRuntimeNodeConnectionsResponse['node'], 'deviceOnline'>
@@ -104,7 +105,7 @@ export function listNodeRuntimeConnectionsEffect(
           const combined = init?.signal
             ? AbortSignal.any([requestSignal, init.signal])
             : requestSignal
-          return (dependencies.fetch ?? globalThis.fetch)(requestInfo, {
+          return (dependencies.fetch ?? controlPlaneFetch())(requestInfo, {
             ...init,
             signal: combined,
           })

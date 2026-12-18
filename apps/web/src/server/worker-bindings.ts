@@ -29,6 +29,8 @@ export interface WorkerBindings {
   HYPERDRIVE?: { connectionString?: string | undefined }
   /** The per-address budget of the guest link routes (`server/effect/guest-shares`, #409). */
   GUEST_SHARE_LIMITER?: GuestShareLimiter
+  /** The Workers VPC service that reaches the Control Plane privately (`server/control-plane-transport`). */
+  CONTROL_PLANE_API?: { fetch: typeof fetch }
 }
 
 let bindings: WorkerBindings | undefined

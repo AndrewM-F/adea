@@ -133,8 +133,12 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   seconds. An incompatible, malformed, or miscorrelated response is unavailable;
   upstream error text and validation details never reach clients or logs.
   `CONTROL_PLANE_ORIGIN` is a root origin without credentials, path, query,
-  or fragment. HTTPS is required, with loopback HTTP allowed only outside
-  production. The SDK and its runtime schemas are blocked from browser bundles.
+  or fragment. Production requires HTTPS, or plain HTTP to a `.railway.internal`
+  host when the Worker has the `CONTROL_PLANE_API` Workers VPC service binding,
+  which then carries every request for that host over the private tunnel
+  (`apps/web/src/server/control-plane-transport.ts`). Without the binding such an
+  origin fails closed. Loopback HTTP is allowed only outside production. The SDK
+  and its runtime schemas are blocked from browser bundles.
   These pins cover administration today; execution submission, Local IPC,
   and remote relay integration remain M11 work.
 

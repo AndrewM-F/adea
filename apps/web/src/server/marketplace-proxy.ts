@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { Data, Effect, Result } from 'effect'
 
 import { RuntimeConfig, runtimeConfigLayer } from './effect/runtime-config'
+import { controlPlaneFetch, controlPlaneOriginAllowed } from './control-plane-transport'
 import { runEffectPromise } from './effect/promise-boundary'
 import { readHttpResponseJsonEffect, scopedHttpResponse } from './effect/http-response'
 
@@ -453,12 +454,12 @@ function controlPlaneHop(
         try: () => new URL(path, origin.endsWith('/') ? origin : `${origin}/`),
         catch: () => new MarketplaceControlPlaneNotConfigured(),
       })
-      if (url.protocol !== 'https:' && environment.NODE_ENV === 'production')
+      if (!controlPlaneOriginAllowed(url, environment))
         return yield* Effect.fail(new MarketplaceControlPlaneNotConfigured())
       const unavailable = () =>
         new MarketplaceControlPlaneUnavailable({ message: 'Control Plane is unavailable' })
       const owned = yield* scopedHttpResponse((signal) =>
-        fetch(url, {
+        controlPlaneFetch()(url, {
           body: JSON.stringify(body),
           headers: {
             Accept: 'application/json',

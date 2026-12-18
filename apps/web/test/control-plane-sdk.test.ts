@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
 import { commandEnvelope, postControlPlane, readEnvelope } from '../src/server/control-plane-client'
+import { captureWorkerBindings } from '../src/server/worker-bindings'
 
 const requestId = 'req_01JABCDEF0123456789ABCDEFG'
 const traceId = 'trc_01JABCDEF0123456789ABCDEFG'
@@ -151,6 +152,40 @@ describe('published SDK administration boundary', () => {
       ).rejects.toMatchObject({ code: 'CONTROL_PLANE_UNAVAILABLE' })
     }
     expect(calls).toBe(0)
+  })
+
+  test('reaches a private origin through the CONTROL_PLANE_API binding, and only with it', async () => {
+    const privateOrigin = 'http://control-plane.railway.internal:8080'
+    const sent: string[] = []
+    const { fetch: _injected, ...dependencies } = hop(
+      () => Response.json(response()),
+      privateOrigin
+    )
+    try {
+      // Without the binding the private origin is refused before anything is sent.
+      captureWorkerBindings(undefined)
+      await expect(
+        postControlPlane(credential, path, request(), dependencies, operation)
+      ).rejects.toMatchObject({ code: 'CONTROL_PLANE_UNAVAILABLE' })
+
+      captureWorkerBindings({
+        CONTROL_PLANE_API: {
+          async fetch(this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+            if (this === undefined) throw new TypeError('Illegal invocation')
+            sent.push(String(input))
+            expect(init?.redirect).toBe('manual')
+            return Response.json(response())
+          },
+        },
+      })
+      expect(await postControlPlane(credential, path, request(), dependencies, operation)).toEqual({
+        usedBytes: 0,
+        quotaBytes: 1024,
+      })
+      expect(sent).toEqual([`${privateOrigin}${path}`])
+    } finally {
+      captureWorkerBindings(undefined)
+    }
   })
 
   test('refuses a secret-bearing response without logging its validation details', async () => {
