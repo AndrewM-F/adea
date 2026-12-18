@@ -1,6 +1,9 @@
+import { Effect } from 'effect'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { hostNative, runHostEffect, runHostMain } from '../tooling/host-effect.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -34,7 +37,7 @@ type LaneSummary = Omit<LaneSummaryInput, 'startedAt' | 'dir' | 'stamp'> & {
  * verification (#1037 — a 2-minute canary overwrote a finished 27-hour
  * acceptance summary before it was archived).
  */
-export async function writeLaneSummary(
+export const writeLaneSummaryEffect = (
   lane: string,
   {
     command,
@@ -44,25 +47,47 @@ export async function writeLaneSummary(
     dir = 'artifacts/dev-runtime',
     stamp,
   }: LaneSummaryInput
-): Promise<string> {
-  const target = path.join(root, dir)
-  await mkdir(target, { recursive: true })
-  const summaryPath = path.join(target, `${lane}-summary.json`)
-  const summary: LaneSummary = {
-    lane,
-    command,
-    status,
-    startedAt: startedAt.toISOString(),
-    finishedAt: new Date().toISOString(),
-    durationMs: Math.max(0, Date.now() - startedAt.getTime()),
-    details,
-  }
-  await writeFile(summaryPath, `${JSON.stringify(summary, null, 2)}\n`)
-  console.log(`${lane} lane ${status}; summary artifact: ${path.relative(root, summaryPath)}`)
-  if (stamp) {
-    const stampedPath = path.join(target, `${lane}-summary-${stamp}.json`)
-    await writeFile(stampedPath, `${JSON.stringify(summary, null, 2)}\n`)
-    console.log(`${lane} lane stamped artifact: ${path.relative(root, stampedPath)}`)
-  }
-  return summaryPath
+) =>
+  Effect.gen(function* () {
+    const target = path.join(root, dir)
+    yield* hostNative(() => mkdir(target, { recursive: true }))
+    const summaryPath = path.join(target, `${lane}-summary.json`)
+    const summary: LaneSummary = {
+      lane,
+      command,
+      status,
+      startedAt: startedAt.toISOString(),
+      finishedAt: new Date().toISOString(),
+      durationMs: Math.max(0, Date.now() - startedAt.getTime()),
+      details,
+    }
+    yield* hostNative(() => writeFile(summaryPath, `${JSON.stringify(summary, null, 2)}\n`))
+    console.log(`${lane} lane ${status}; summary artifact: ${path.relative(root, summaryPath)}`)
+    if (stamp) {
+      const stampedPath = path.join(target, `${lane}-summary-${stamp}.json`)
+      yield* hostNative(() => writeFile(stampedPath, `${JSON.stringify(summary, null, 2)}\n`))
+      console.log(`${lane} lane stamped artifact: ${path.relative(root, stampedPath)}`)
+    }
+    return summaryPath
+  })
+
+/** Promise form of {@link writeLaneSummaryEffect}, for the lanes that are not on Effect. */
+export function writeLaneSummary(lane: string, input: LaneSummaryInput): Promise<string> {
+  return runHostEffect(writeLaneSummaryEffect(lane, input))
+}
+
+/**
+ * Runs a lane whose value is its exit code. SIGINT and SIGTERM interrupt it and wait for its
+ * finalizers (130 and 143); otherwise the process exits with the lane's own code.
+ */
+export async function runLaneMain<E>(program: Effect.Effect<number, E>): Promise<never> {
+  let exitCode = 1
+  await runHostMain(
+    program.pipe(
+      Effect.map((code) => {
+        exitCode = code
+      })
+    )
+  )
+  return process.exit(process.exitCode ?? exitCode)
 }
