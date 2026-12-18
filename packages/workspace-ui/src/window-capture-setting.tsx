@@ -1,13 +1,14 @@
+import { notify } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createSignal, onSettled, Show } from 'solid-js'
+import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 
 import {
   WINDOW_CAPTURE_SHORTCUTS,
-  type WindowCaptureOutcome,
+  windowCaptureOutcomeText,
   type WindowCaptureService,
   type WindowCaptureShortcut,
   type WindowCaptureStatus,
@@ -59,63 +60,47 @@ export function windowCaptureNotice(status: WindowCaptureStatus): string | undef
   return undefined
 }
 
-/** What a manual capture reports, when it did not hand a capture over. */
-export function windowCaptureOutcomeText(outcome: WindowCaptureOutcome): string | undefined {
-  switch (outcome.status) {
-    case 'captured':
-    case 'cancelled':
-      return undefined
-    case 'permission_denied':
-      return 'Screen Recording is not allowed for ADEA.'
-    case 'busy':
-      return 'A window is already being picked.'
-    case 'timeout':
-      return 'No window was picked in time.'
-    case 'too_large':
-      return 'That capture is too large.'
-    case 'no_workspace':
-      return 'Open a workspace first.'
-    default:
-      return 'The window could not be captured.'
-  }
-}
-
 /**
  * Settings › App › Capture a window (adea#406): the opt-in shortcut and its key, Capture now, and
  * what stands in the way (an unsupported desktop, Screen Recording, a shortcut another app holds).
- * A capture is reviewed before it joins a chat draft; nothing is sent on its own.
+ * While a window is being picked, Capture now becomes Cancel. Outcomes are toasts. A capture is
+ * reviewed before it joins a chat draft; nothing is sent on its own.
  */
 export function WindowCaptureSetting(props: { service: WindowCaptureService }) {
   const [status, setStatus] = createSignal<WindowCaptureStatus | undefined>()
   const [busy, setBusy] = createSignal(false)
-  const [note, setNote] = createSignal<string | undefined>()
+  const [picking, setPicking] = createSignal(false)
   const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+  const refresh = () => void props.service.status().then(setStatus, () => undefined)
   onSettled(() => {
     void props.service.status().then(setStatus, () => setStatus(undefined))
   })
+  // A pick the shortcut starts or ends while Settings is open shows here as well.
+  const unwatch = props.service.watch?.(() => refresh())
+  onCleanup(() => unwatch?.())
   const save = async (enabled: boolean, shortcut: WindowCaptureShortcut) => {
     setBusy(true)
-    setNote(undefined)
     try {
       setStatus(await props.service.setSettings({ enabled, shortcut }))
     } catch {
-      setNote('Could not change this.')
+      notify('error', 'Could not change this.', { key: 'window-capture' })
     } finally {
       setBusy(false)
     }
   }
   const captureNow = async () => {
-    setBusy(true)
-    setNote(undefined)
+    setPicking(true)
     try {
-      setNote(windowCaptureOutcomeText(await props.service.captureNow()))
+      const text = windowCaptureOutcomeText(await props.service.captureNow())
+      if (text) notify('error', text, { key: 'window-capture' })
     } catch {
-      setNote('The window could not be captured.')
+      notify('error', 'The window could not be captured.', { key: 'window-capture' })
     } finally {
-      setBusy(false)
-      void props.service.status().then(setStatus, () => undefined)
+      setPicking(false)
+      refresh()
     }
   }
+  const cancel = () => void props.service.cancel().catch(() => undefined)
   return (
     <Show when={status()}>
       {(current) => (
@@ -138,15 +123,24 @@ export function WindowCaptureSetting(props: { service: WindowCaptureService }) {
                     void save(true, event.currentTarget.value as WindowCaptureShortcut)
                   }
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={busy() || current().capturing}
-                  onClick={() => void captureNow()}
+                <Show
+                  when={picking() || current().capturing}
+                  fallback={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy()}
+                      onClick={() => void captureNow()}
+                    >
+                      Capture now
+                    </Button>
+                  }
                 >
-                  Capture now
-                </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={cancel}>
+                    Cancel
+                  </Button>
+                </Show>
               </Show>
               <Switch
                 checked={current().enabled}
@@ -156,7 +150,7 @@ export function WindowCaptureSetting(props: { service: WindowCaptureService }) {
                 children={false}
               />
             </div>
-            <Show when={note() ?? windowCaptureNotice(current())}>
+            <Show when={windowCaptureNotice(current())}>
               {(text) => (
                 <Text variant="caption" tone="muted" role="status">
                   {text()}

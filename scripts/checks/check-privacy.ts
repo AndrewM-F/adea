@@ -224,6 +224,7 @@ export const CHILD_PROCESS_EXEMPT: Readonly<Record<string, string>> = {
   'apps/desktop/shell/src/supervision/capture.ts': 'ps or PowerShell process queries',
   'apps/desktop/shell/src/system-theme.ts': 'gsettings',
   'apps/desktop/shell/src/url-scheme.ts': 'xdg-mime and reg',
+  'apps/desktop/shell/src/window-capture.ts': 'screencapture, hyprshot or ImageMagick import',
   'apps/desktop/shell/src/windows-owner-acl.ts': 'icacls',
   // Adea's own programs: they send no telemetry (docs/privacy.md).
   'apps/desktop/shell/src/cortana-add-on/host.ts': 'Cortana',

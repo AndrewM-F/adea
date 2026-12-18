@@ -1226,6 +1226,7 @@ export function createCommandSurface(
       if (!options?.windowCapture) throw new Error('window_capture_unavailable')
       return options.windowCapture.capture()
     },
+    desktop_window_capture_cancel: () => options?.windowCapture?.cancel() ?? { cancelled: false },
     desktop_window_capture_take: (args) => {
       if (!options?.windowCapture) throw new Error('window_capture_unavailable')
       return options.windowCapture.take(args?.captureId)

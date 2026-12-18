@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test'
 import { getTableConfig } from 'drizzle-orm/pg-core'
 
-import { externalAgentProjection } from '../../src/external-agent-projection'
+import {
+  externalAgentProjection,
+  externalAgentProjectionFromJoin,
+} from '../../src/external-agent-projection'
 import {
   externalAgentBindings,
   externalAgentConnections,
@@ -112,4 +115,13 @@ test('a bound agent shows its link, its setup and no group support in a signed-i
   expect(
     externalAgentProjection({ provider: 'grok_bot', state: 'revoked', setupDone: false })
   ).toMatchObject({ state: 'revoked', webhookSet: false, groups: false })
+})
+
+test('a joined row projects only when the agent has a binding', () => {
+  expect(
+    externalAgentProjectionFromJoin({ provider: 'openai_dot', state: 'ready', setupDone: false })
+  ).toMatchObject({ provider: 'openai_dot', state: 'ready', webhookSet: false, groups: false })
+  expect(
+    externalAgentProjectionFromJoin({ provider: null, state: null, setupDone: null })
+  ).toBeUndefined()
 })

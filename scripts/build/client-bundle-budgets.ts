@@ -724,8 +724,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 2,999,698 gzip / 709 files, Dev View shell 513,511 / 188,770 (+982 raw), Dev terminal
 // 1,132,559 / 358,787, Dev editor 897,522 / 315,188. Startup and the other views stay inside their
 // caps. Caps are the measured values, gzip total rounded up to the next 256-byte boundary.
+//
+// Re-measured Dec 18 2026 for window capture Cancel and Escape, its outcome toasts, and the
+// pop-out window-limit toast (adea#406, adea#404) with `bun apps/desktop/scripts/client.ts` on
+// main 33c8efc: before 8,825,750 raw / 2,999,253 gzip / 709 files, after 8,827,180 / 2,999,939
+// (+1,430 / +686, no new files). Startup 1,385,835 / 492,464 (+599 / +265) and every view stay
+// inside their caps. Only the gzip total grows: measured value rounded up to the next 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_832_702, gzipBytes: 2_999_808, fileCount: 709 },
+  total: { rawBytes: 8_832_702, gzipBytes: 3_000_064, fileCount: 709 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
