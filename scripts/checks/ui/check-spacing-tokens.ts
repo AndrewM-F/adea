@@ -14,8 +14,16 @@
 // after converting a file. `scripts/checks/spacing-token-boundary.test.ts` runs this
 // in the validation lane and exercises the scanner itself.
 
+import { Effect } from 'effect'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
+
+import {
+  type HostOperationFailure,
+  hostNative,
+  runHostEffect,
+  runHostMain,
+} from '../../tooling/host-effect.ts'
 
 /** Source surfaces to scan, matching the theme color contract. */
 export const SCAN_ROOTS = [
@@ -54,32 +62,41 @@ export function scanSource(text: string): string[] {
   return findings
 }
 
-async function* walk(directory: string): AsyncGenerator<string> {
-  let entries
-  try {
-    entries = await readdir(directory, { withFileTypes: true })
-  } catch {
-    return
-  }
-  for (const entry of entries) {
-    if (SKIP_DIRECTORIES.has(entry.name)) continue
-    const path = join(directory, entry.name)
-    if (entry.isDirectory()) yield* walk(path)
-    else yield path
-  }
+/** Every file under a directory, depth first; nothing when the directory cannot be read. */
+function walkEffect(directory: string): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const entries = yield* hostNative(() => readdir(directory, { withFileTypes: true })).pipe(
+      Effect.orElseSucceed(() => undefined)
+    )
+    if (!entries) return []
+    const paths: string[] = []
+    for (const entry of entries) {
+      if (SKIP_DIRECTORIES.has(entry.name)) continue
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) paths.push(...(yield* walkEffect(path)))
+      else paths.push(path)
+    }
+    return paths
+  })
 }
 
 /** Per-file literal counts across the scan roots. */
-export async function scanRepository(root: string): Promise<Map<string, string[]>> {
-  const counts = new Map<string, string[]>()
-  for (const scanRoot of SCAN_ROOTS) {
-    for await (const path of walk(join(root, scanRoot))) {
-      if (!path.endsWith('.css')) continue
-      const findings = scanSource(await readFile(path, 'utf8'))
-      if (findings.length > 0) counts.set(relative(root, path).split(sep).join('/'), findings)
+export const scanRepositoryEffect = (root: string) =>
+  Effect.gen(function* () {
+    const counts = new Map<string, string[]>()
+    for (const scanRoot of SCAN_ROOTS) {
+      for (const path of yield* walkEffect(join(root, scanRoot))) {
+        if (!path.endsWith('.css')) continue
+        const findings = scanSource(yield* hostNative(() => readFile(path, 'utf8')))
+        if (findings.length > 0) counts.set(relative(root, path).split(sep).join('/'), findings)
+      }
     }
-  }
-  return counts
+    return counts
+  })
+
+/** Per-file literal counts across the scan roots. */
+export function scanRepository(root: string): Promise<Map<string, string[]>> {
+  return runHostEffect(scanRepositoryEffect(root))
 }
 
 /** One file over its ceiling. */
@@ -103,36 +120,51 @@ export function compareToBaseline(
   return over
 }
 
-/** Checks (or with `--write-baseline` rewrites) the baseline; resolves to the exit code. */
-export async function main(root = process.cwd(), argv = process.argv) {
-  const counts = await scanRepository(root)
-  if (argv.includes('--write-baseline')) {
-    const baseline = Object.fromEntries(
-      [...counts]
-        // The array is built by this call, so sorting it in place is the same
-        // result as `toSorted`; the ES2022 library target has no `toSorted`.
-        // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([file, f]) => [file, f.length])
+/** Checks (or with `--write-baseline` rewrites) the baseline; succeeds with the exit code. */
+export const mainEffect = (root = process.cwd(), argv = process.argv) =>
+  Effect.gen(function* () {
+    const counts = yield* scanRepositoryEffect(root)
+    if (argv.includes('--write-baseline')) {
+      const baseline = Object.fromEntries(
+        [...counts]
+          // The array is built by this call, so sorting it in place is the same
+          // result as `toSorted`; the ES2022 library target has no `toSorted`.
+          // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([file, f]) => [file, f.length])
+      )
+      yield* hostNative(() =>
+        writeFile(join(root, BASELINE_PATH), `${JSON.stringify(baseline, null, 2)}\n`)
+      )
+      console.log(`spacing tokens: baseline written for ${counts.size} files`)
+      return 0
+    }
+    const baseline: Record<string, number> = JSON.parse(
+      yield* hostNative(() => readFile(join(root, BASELINE_PATH), 'utf8'))
     )
-    await writeFile(join(root, BASELINE_PATH), `${JSON.stringify(baseline, null, 2)}\n`)
-    console.log(`spacing tokens: baseline written for ${counts.size} files`)
-    return 0
-  }
-  const baseline: Record<string, number> = JSON.parse(
-    await readFile(join(root, BASELINE_PATH), 'utf8')
-  )
-  const over = compareToBaseline(counts, baseline)
-  if (over.length === 0) {
-    console.log('spacing tokens: no new literal spacing')
-    return 0
-  }
-  for (const { file, allowed, found, findings } of over) {
-    console.error(`${file}: ${found} literal spacing values (ceiling ${allowed})`)
-    for (const finding of findings) console.error(`  ${finding}`)
-  }
-  console.error('Use calc(var(--spacing) * n) or a --control-padding-* / --pane-padding-* token.')
-  return 1
+    const over = compareToBaseline(counts, baseline)
+    if (over.length === 0) {
+      console.log('spacing tokens: no new literal spacing')
+      return 0
+    }
+    for (const { file, allowed, found, findings } of over) {
+      console.error(`${file}: ${found} literal spacing values (ceiling ${allowed})`)
+      for (const finding of findings) console.error(`  ${finding}`)
+    }
+    console.error('Use calc(var(--spacing) * n) or a --control-padding-* / --pane-padding-* token.')
+    return 1
+  })
+
+/** Checks (or with `--write-baseline` rewrites) the baseline; resolves to the exit code. */
+export function main(root = process.cwd(), argv = process.argv): Promise<number> {
+  return runHostEffect(mainEffect(root, argv))
 }
 
-if (import.meta.main) process.exitCode = await main()
+if (import.meta.main)
+  await runHostMain(
+    mainEffect().pipe(
+      Effect.map((code) => {
+        process.exitCode = code
+      })
+    )
+  )

@@ -1,7 +1,10 @@
+import { Effect } from 'effect'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
+
+import { hostNative, hostSync, runHostEffect, runHostMain } from '../tooling/host-effect.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 // The desktop client is the build that carries the workspace: the octy.ink build (apps/web/dist)
@@ -187,28 +190,40 @@ export function inspectDevViewChunks(chunks: readonly DevViewChunk[]): DevViewMe
   return { entry, layout }
 }
 
-export async function inspectDevViewAssets(directory = assets): Promise<DevViewMeasurement> {
-  const files = await readdir(directory)
-  const scripts = files.filter((file) => file.endsWith('.js'))
-  const contents = await Promise.all(
-    scripts.map(async (file) => {
-      const source = await readFile(path.join(directory, file), 'utf8')
-      return {
-        file,
-        source,
-        bytes: (await stat(path.join(directory, file))).size,
-        gzipBytes: gzipSync(source).byteLength,
-      }
-    })
-  )
-  const { entry, layout } = inspectDevViewChunks(contents)
-  const totalBytes = entry.bytes + layout.bytes
-  console.log(
-    `Dev View entry: ${entry.file} (${entry.bytes} bytes, ${entry.gzipBytes} gzip); layout renderer: ${layout.file} (${layout.bytes} bytes, ${layout.gzipBytes} gzip); combined: ${totalBytes} bytes, ${entry.gzipBytes + layout.gzipBytes} gzip`
-  )
-  return { entry, layout }
+export const inspectDevViewAssetsEffect = (directory = assets) =>
+  Effect.gen(function* () {
+    const files = yield* hostNative(() => readdir(directory))
+    const scripts = files.filter((file) => file.endsWith('.js'))
+    const contents = yield* Effect.all(
+      scripts.map((file) =>
+        Effect.gen(function* () {
+          const source = yield* hostNative(() => readFile(path.join(directory, file), 'utf8'))
+          return {
+            file,
+            source,
+            bytes: (yield* hostNative(() => stat(path.join(directory, file)))).size,
+            gzipBytes: gzipSync(source).byteLength,
+          }
+        })
+      ),
+      { concurrency: 'unbounded' }
+    )
+    const { entry, layout } = yield* hostSync(() => inspectDevViewChunks(contents))
+    const totalBytes = entry.bytes + layout.bytes
+    console.log(
+      `Dev View entry: ${entry.file} (${entry.bytes} bytes, ${entry.gzipBytes} gzip); layout renderer: ${layout.file} (${layout.bytes} bytes, ${layout.gzipBytes} gzip); combined: ${totalBytes} bytes, ${entry.gzipBytes + layout.gzipBytes} gzip`
+    )
+    return { entry, layout }
+  })
+
+export function inspectDevViewAssets(directory = assets): Promise<DevViewMeasurement> {
+  return runHostEffect(inspectDevViewAssetsEffect(directory))
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await inspectDevViewAssets(process.argv[2] ? path.resolve(process.argv[2]) : undefined)
+  await runHostMain(
+    inspectDevViewAssetsEffect(process.argv[2] ? path.resolve(process.argv[2]) : undefined).pipe(
+      Effect.asVoid
+    )
+  )
 }

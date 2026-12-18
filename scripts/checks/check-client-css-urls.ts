@@ -5,9 +5,18 @@
 // never reached the output silently degrades to a fallback (the self-hosted
 // fonts were missing this way). This check runs after the client build.
 
+import { Effect } from 'effect'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+} from '../tooling/host-effect.ts'
 
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s][^)]*?))\s*\)/g
 
@@ -42,14 +51,17 @@ export function cssUrls(css: string): string[] {
   return urls
 }
 
-async function stylesheets(directory: string): Promise<string[]> {
-  const found: string[] = []
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name)
-    if (entry.isDirectory()) found.push(...(await stylesheets(path)))
-    else if (entry.isFile() && entry.name.endsWith('.css')) found.push(path)
-  }
-  return found
+function stylesheetsEffect(directory: string): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const found: string[] = []
+    const entries = yield* hostNative(() => readdir(directory, { withFileTypes: true }))
+    for (const entry of entries) {
+      const path = join(directory, entry.name)
+      if (entry.isDirectory()) found.push(...(yield* stylesheetsEffect(path)))
+      else if (entry.isFile() && entry.name.endsWith('.css')) found.push(path)
+    }
+    return found
+  })
 }
 
 /**
@@ -57,56 +69,85 @@ async function stylesheets(directory: string): Promise<string[]> {
  * emitted file. Root-relative references resolve against the client root;
  * relative ones against their stylesheet.
  */
-export async function unresolvedCssUrls(root: string): Promise<MissingCssUrl[]> {
-  const clientRoot = resolve(root)
-  const missing: MissingCssUrl[] = []
-  for (const sheet of await stylesheets(clientRoot)) {
-    const css = await readFile(sheet, 'utf8')
-    for (const reference of new Set(cssUrls(css))) {
-      if (external(reference)) continue
-      const path = reference.replace(/[?#].*$/, '')
-      let decoded: string
-      try {
-        decoded = decodeURIComponent(path)
-      } catch {
-        decoded = path
-      }
-      const target = decoded.startsWith('/')
-        ? join(clientRoot, decoded)
-        : resolve(dirname(sheet), decoded)
-      const inside = target === clientRoot || target.startsWith(clientRoot + sep)
-      if (!inside || !existsSync(target) || !statSync(target).isFile()) {
-        missing.push({ stylesheet: relative(clientRoot, sheet), url: reference })
+export const unresolvedCssUrlsEffect = (root: string) =>
+  Effect.gen(function* () {
+    const clientRoot = resolve(root)
+    const missing: MissingCssUrl[] = []
+    for (const sheet of yield* stylesheetsEffect(clientRoot)) {
+      const css = yield* hostNative(() => readFile(sheet, 'utf8'))
+      for (const reference of new Set(cssUrls(css))) {
+        if (external(reference)) continue
+        const path = reference.replace(/[?#].*$/, '')
+        let decoded: string
+        try {
+          decoded = decodeURIComponent(path)
+        } catch {
+          decoded = path
+        }
+        const target = decoded.startsWith('/')
+          ? join(clientRoot, decoded)
+          : resolve(dirname(sheet), decoded)
+        const inside = target === clientRoot || target.startsWith(clientRoot + sep)
+        const emitted =
+          inside && (yield* hostSync(() => existsSync(target) && statSync(target).isFile()))
+        if (!emitted) {
+          missing.push({ stylesheet: relative(clientRoot, sheet), url: reference })
+        }
       }
     }
-  }
-  return missing
+    return missing
+  })
+
+/**
+ * The `url()` references in the client's stylesheets that do not resolve to an
+ * emitted file. Root-relative references resolve against the client root;
+ * relative ones against their stylesheet.
+ */
+export function unresolvedCssUrls(root: string): Promise<MissingCssUrl[]> {
+  return runHostEffect(unresolvedCssUrlsEffect(root))
 }
 
 /**
  * Runs the check as a command: `--client PATH`. Reports through `io` and
  * returns the process exit code.
  */
-export async function main(argv: readonly string[], io: CommandIo = console): Promise<number> {
-  const [mode, target] = argv
-  try {
+export const mainEffect = (argv: readonly string[], io: CommandIo = console) =>
+  Effect.gen(function* () {
+    const [mode, target] = argv
     if (mode !== '--client' || !target) {
-      throw new Error('usage: check-client-css-urls.ts --client PATH')
+      return yield* Effect.fail(
+        new HostOperationFailure(new Error('usage: check-client-css-urls.ts --client PATH'))
+      )
     }
-    const missing = await unresolvedCssUrls(target)
+    const missing = yield* unresolvedCssUrlsEffect(target)
     if (missing.length > 0) {
-      throw new Error(
-        `Client stylesheets reference files the build did not emit:\n${missing
-          .map(({ stylesheet, url }) => `  ${stylesheet}: ${url}`)
-          .join('\n')}`
+      return yield* Effect.fail(
+        new HostOperationFailure(
+          new Error(
+            `Client stylesheets reference files the build did not emit:\n${missing
+              .map(({ stylesheet, url }) => `  ${stylesheet}: ${url}`)
+              .join('\n')}`
+          )
+        )
       )
     }
     io.log(JSON.stringify({ cssUrls: 'resolved' }))
     return 0
-  } catch (error) {
-    io.error(error instanceof Error ? error.message : error)
-    return 1
-  }
+  }).pipe(
+    Effect.catch(({ original }) =>
+      Effect.sync(() => {
+        io.error(original instanceof Error ? original.message : original)
+        return 1
+      })
+    )
+  )
+
+/**
+ * Runs the check as a command: `--client PATH`. Reports through `io` and
+ * returns the process exit code.
+ */
+export function main(argv: readonly string[], io: CommandIo = console): Promise<number> {
+  return runHostEffect(mainEffect(argv, io))
 }
 
 if (
@@ -114,5 +155,11 @@ if (
   existsSync(process.argv[1]) &&
   realpathSync(process.argv[1]) === realpathSync(import.meta.filename)
 ) {
-  process.exitCode = await main(process.argv.slice(2))
+  await runHostMain(
+    mainEffect(process.argv.slice(2)).pipe(
+      Effect.map((code) => {
+        process.exitCode = code
+      })
+    )
+  )
 }

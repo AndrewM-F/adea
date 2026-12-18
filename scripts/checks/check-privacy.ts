@@ -2,8 +2,17 @@
 // only the hosts docs/privacy.md lists, and reads another tool's sign-in only where that page says.
 // Part of `bun run lint`, so ready merge request checks run it. A failure names the file and line; the fix
 // is either to drop the call or, when it is needed, to list it on docs/privacy.md in the same change.
+import { Effect } from 'effect'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+} from '../tooling/host-effect.ts'
 
 const root = join(import.meta.dir, '../..')
 
@@ -87,13 +96,15 @@ const RESERVED_HOST = /(^|\.)(example(\.com|\.org|\.net)?|invalid|localhost|test
 
 export type Finding = { file: string; line: number; message: string }
 
-function trackedFiles(): string[] {
-  const run = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: root })
-  if (run.exitCode !== 0) throw new Error('git ls-files failed')
+const trackedFilesEffect = Effect.gen(function* () {
+  const run = yield* hostSync(() => Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: root }))
+  if (run.exitCode !== 0)
+    return yield* Effect.fail(new HostOperationFailure(new Error('git ls-files failed')))
   return new TextDecoder().decode(run.stdout).split('\0').filter(Boolean)
-}
+})
 
 const read = (file: string) => readFileSync(join(root, file), 'utf8')
+const readEffect = (file: string) => hostSync(() => read(file))
 
 const isComment = (line: string) => /^\s*(\/\/|\/?\*|#|<!--)/.test(line)
 
@@ -366,13 +377,19 @@ export function parseJsonc(text: string): unknown {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'))
 }
 
-async function workerConfigs(): Promise<WorkerConfig[]> {
-  const { default: cloudflare } = await import('../../apps/web/cloudflare.config.ts')
-  const deployed = await cloudflare({ isPreview: false, mode: 'production' })
-  const { createSimHostDeploymentConfig } =
-    await import('../build/write-sim-host-wrangler-config.ts')
-  return [
-    { file: 'apps/web/wrangler.jsonc', config: parseJsonc(read('apps/web/wrangler.jsonc')) },
+const workerConfigsEffect = Effect.gen(function* () {
+  const { default: cloudflare } = yield* hostNative(
+    () => import('../../apps/web/cloudflare.config.ts')
+  )
+  const deployed = yield* hostNative(async () =>
+    cloudflare({ isPreview: false, mode: 'production' })
+  )
+  const { createSimHostDeploymentConfig } = yield* hostNative(
+    () => import('../build/write-sim-host-wrangler-config.ts')
+  )
+  const wrangler = yield* readEffect('apps/web/wrangler.jsonc')
+  return yield* hostSync((): WorkerConfig[] => [
+    { file: 'apps/web/wrangler.jsonc', config: parseJsonc(wrangler) },
     { file: 'apps/web/cloudflare.config.ts', config: deployed.worker },
     {
       file: 'scripts/build/write-sim-host-wrangler-config.ts',
@@ -382,30 +399,34 @@ async function workerConfigs(): Promise<WorkerConfig[]> {
         SIM_EXPORT_PREFIX: 'privacy-check',
       }),
     },
-  ]
-}
+  ])
+})
 
-export async function main(): Promise<number> {
-  const files = trackedFiles()
-  const page = readPrivacyPage(read('docs/privacy.md'))
-  const manifests = files
-    .filter((file) => file === 'package.json' || /(^|\/)package\.json$/.test(file))
-    .filter((file) => !/(^|\/)(fixtures|test-fixtures|node_modules)\//.test(file))
-    .map((file) => ({ file, text: read(file) }))
-  const sources = files
-    .filter(
-      (file) =>
-        EXTRA_SOURCE.includes(file) ||
-        (SOURCE_ROOTS.some((dir) => file.startsWith(`${dir}/`)) &&
-          SOURCE_FILE.test(file) &&
-          !NOT_SHIPPED.test(file))
-    )
-    .map((file) => ({ file, text: read(file) }))
+export const mainEffect = Effect.gen(function* () {
+  const files = yield* trackedFilesEffect
+  const page = readPrivacyPage(yield* readEffect('docs/privacy.md'))
+  const manifests = yield* hostSync(() =>
+    files
+      .filter((file) => file === 'package.json' || /(^|\/)package\.json$/.test(file))
+      .filter((file) => !/(^|\/)(fixtures|test-fixtures|node_modules)\//.test(file))
+      .map((file) => ({ file, text: read(file) }))
+  )
+  const sources = yield* hostSync(() =>
+    files
+      .filter(
+        (file) =>
+          EXTRA_SOURCE.includes(file) ||
+          (SOURCE_ROOTS.some((dir) => file.startsWith(`${dir}/`)) &&
+            SOURCE_FILE.test(file) &&
+            !NOT_SHIPPED.test(file))
+      )
+      .map((file) => ({ file, text: read(file) }))
+  )
   const findings = [
     ...checkDependencies(manifests),
     ...checkSource(sources, page),
     ...checkChildProcesses(sources),
-    ...checkWorkerLogging(await workerConfigs()),
+    ...checkWorkerLogging(yield* workerConfigsEffect),
   ]
   for (const reader of page.readers)
     if (!files.includes(reader))
@@ -420,6 +441,20 @@ export async function main(): Promise<number> {
     `check:privacy: ${sources.length} source files and ${manifests.length} manifests match docs/privacy.md`
   )
   return 0
+})
+
+export function main(): Promise<number> {
+  return runHostEffect(mainEffect)
 }
 
-if (import.meta.main) process.exit(await main())
+if (import.meta.main) {
+  let code = 1
+  await runHostMain(
+    mainEffect.pipe(
+      Effect.map((exit) => {
+        code = exit
+      })
+    )
+  )
+  process.exit(process.exitCode ?? code)
+}

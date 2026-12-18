@@ -27,11 +27,13 @@
 // own into the coverage gate. The contract's rules are pinned against its
 // source instead, so the two cannot drift apart unnoticed.
 
+import { Effect } from 'effect'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { assertReproducibleProvenance } from '../../database/fresh-postgres-acceptance/provenance.ts'
+import { hostSync, runHostSync } from '../../tooling/host-effect.ts'
 
 type BuiltWorkerAssertion = {
   name: string
@@ -319,18 +321,35 @@ export function assertBuiltWorkerReceipt(
  * Gates the receipt the qualification printed and writes the artifact the job
  * publishes. A refused receipt fails the job: the artifact is not written.
  */
+export const gateBuiltWorkerReceiptEffect = (options: GateBuiltWorkerOptions) =>
+  Effect.gen(function* () {
+    const output =
+      'output' in options
+        ? options.output
+        : yield* hostSync(() => readFileSync(resolve(options.receiptFile), 'utf8'))
+    const gated = yield* hostSync(() => {
+      const receipt = parseBuiltWorkerReceipt(output)
+      const proven = assertBuiltWorkerReceipt(receipt, { expectedSha: options.expectedSha })
+      return { receipt, proven }
+    })
+    const artifactFile = options.artifactFile
+    if (artifactFile) {
+      yield* hostSync(() =>
+        writeFileSync(resolve(artifactFile), `${JSON.stringify(gated.receipt, null, 2)}\n`)
+      )
+    }
+    return gated
+  })
+
+/**
+ * Gates the receipt the qualification printed and writes the artifact the job
+ * publishes. A refused receipt fails the job: the artifact is not written.
+ */
 export function gateBuiltWorkerReceipt(options: GateBuiltWorkerOptions): {
   receipt: BuiltWorkerReceipt
   proven: BuiltWorkerProof
 } {
-  const output =
-    'output' in options ? options.output : readFileSync(resolve(options.receiptFile), 'utf8')
-  const receipt = parseBuiltWorkerReceipt(output)
-  const proven = assertBuiltWorkerReceipt(receipt, { expectedSha: options.expectedSha })
-  if (options.artifactFile) {
-    writeFileSync(resolve(options.artifactFile), `${JSON.stringify(receipt, null, 2)}\n`)
-  }
-  return { receipt, proven }
+  return runHostSync(gateBuiltWorkerReceiptEffect(options))
 }
 
 /**
@@ -339,38 +358,56 @@ export function gateBuiltWorkerReceipt(options: GateBuiltWorkerOptions): {
  * The program never throws out of here. A refused receipt is a failed job, a
  * missing argument is a usage error, and a proof of the exact head is a pass.
  */
-export function main(argv: readonly string[], options: BuiltWorkerGateRunOptions = {}): number {
-  const log = options.log ?? console.log
-  const fail = options.fail ?? console.error
-  const [receiptFile, expectedSha, artifactFile] = argv
-  if (!receiptFile || !expectedSha || !artifactFile) {
-    fail(
-      'usage: ci-built-worker-desktop-auth.ts <receipt-file> <expected-head-sha> <artifact-file>'
-    )
-    return 2
-  }
-  try {
-    const { receipt, proven } = gateBuiltWorkerReceipt({
+export const mainEffect = (argv: readonly string[], options: BuiltWorkerGateRunOptions = {}) =>
+  Effect.gen(function* () {
+    const log = options.log ?? console.log
+    const fail = options.fail ?? console.error
+    const [receiptFile, expectedSha, artifactFile] = argv
+    if (!receiptFile || !expectedSha || !artifactFile) {
+      fail(
+        'usage: ci-built-worker-desktop-auth.ts <receipt-file> <expected-head-sha> <artifact-file>'
+      )
+      return 2
+    }
+    return yield* gateBuiltWorkerReceiptEffect({
       receiptFile,
       expectedSha,
       artifactFile,
-    })
-    log(
-      'the built-Worker desktop-auth receipt was gated: ' +
-        JSON.stringify({
-          head: proven.checkout.sha,
-          evidence: receipt.evidence,
-          artifact: proven.artifact.digest,
-          assertions: receipt.passed,
+    }).pipe(
+      Effect.map(({ receipt, proven }) => {
+        log(
+          'the built-Worker desktop-auth receipt was gated: ' +
+            JSON.stringify({
+              head: proven.checkout.sha,
+              evidence: receipt.evidence,
+              artifact: proven.artifact.digest,
+              assertions: receipt.passed,
+            })
+        )
+        return 0
+      }),
+      Effect.catch(({ original }) =>
+        Effect.sync(() => {
+          fail(original instanceof Error ? original.message : String(original))
+          return 1
         })
+      )
     )
-    return 0
-  } catch (error) {
-    fail(error instanceof Error ? error.message : String(error))
-    return 1
-  }
+  })
+
+/**
+ * The gate as the job runs it: the exit code the job sees.
+ *
+ * The program never throws out of here. A refused receipt is a failed job, a
+ * missing argument is a usage error, and a proof of the exact head is a pass.
+ */
+export function main(argv: readonly string[], options: BuiltWorkerGateRunOptions = {}): number {
+  return runHostSync(mainEffect(argv, options))
 }
 
-if (import.meta.main ?? process.argv[1] === fileURLToPath(import.meta.url)) {
+// The job runs this module with Node, whose `import.meta.main` is absent
+// before Node 24, so the fallback names the entry point as well.
+const mainFlag: boolean | undefined = import.meta.main
+if (mainFlag ?? process.argv[1] === fileURLToPath(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2))
 }

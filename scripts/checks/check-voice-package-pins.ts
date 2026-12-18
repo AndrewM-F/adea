@@ -1,4 +1,7 @@
+import { Effect } from 'effect'
 import { join } from 'node:path'
+
+import { hostNative, hostSync, runHostEffect, runHostMain } from '../tooling/host-effect.ts'
 
 const framework = '@adea-ai/app-framework'
 const voice = '@adea-ai/voice'
@@ -63,10 +66,24 @@ export function checkVoicePins(
   }
 }
 
-if (import.meta.main) {
-  const installed = await Bun.file(join('node_modules', framework, 'package.json')).json()
-  const desktop = await Bun.file(join(apps[0], 'package.json')).json()
-  const web = await Bun.file(join(apps[1], 'package.json')).json()
-  const lock = Bun.JSONC.parse(await Bun.file('bun.lock').text()) as DependencyLock
-  checkVoicePins(installed, { 'apps/desktop': desktop, 'apps/web': web }, lock)
+const readJson = (path: string) => hostNative((): Promise<Manifest> => Bun.file(path).json())
+
+/** Reads the installed Framework, both app manifests and the lock, and checks their pins. */
+export const checkInstalledVoicePinsEffect = (root = '.') =>
+  Effect.gen(function* () {
+    const installed = yield* readJson(join(root, 'node_modules', framework, 'package.json'))
+    const desktop = yield* readJson(join(root, apps[0], 'package.json'))
+    const web = yield* readJson(join(root, apps[1], 'package.json'))
+    const lockText = yield* hostNative(() => Bun.file(join(root, 'bun.lock')).text())
+    const lock = Bun.JSONC.parse(lockText) as DependencyLock
+    yield* hostSync(() =>
+      checkVoicePins(installed, { 'apps/desktop': desktop, 'apps/web': web }, lock)
+    )
+  })
+
+/** Reads the installed Framework, both app manifests and the lock, and checks their pins. */
+export function checkInstalledVoicePins(root = '.'): Promise<void> {
+  return runHostEffect(checkInstalledVoicePinsEffect(root))
 }
+
+if (import.meta.main) await runHostMain(checkInstalledVoicePinsEffect())
