@@ -1,6 +1,8 @@
 // Ensure the smoke proof can run independently on a clean Docker host. Pulls
 // use the same pinned digest, fallback policy and total budget as provisioning.
 import { spawnSync } from 'node:child_process'
+import { Effect } from 'effect'
+import { HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 import {
   captureProvisioningImage,
   startFromCaptureImage,
@@ -38,33 +40,48 @@ export type ImageStart = (
 ) => ImageCommandResult
 
 /** The image to use: the local canonical one, or the mirror the pull landed on. */
-export function ensureSmokeImage({
+export const ensureSmokeImageEffect = ({
   spawn = spawnSync,
   // The seams read only the status, stderr and error of a spawn result; the real start delivers all of it.
   start = startFromCaptureImage as unknown as ImageStart,
-}: { spawn?: ImageSpawn; start?: ImageStart } = {}): string {
-  const inspect = spawn('docker', ['image', 'inspect', captureProvisioningImage], {
-    encoding: 'utf8',
-    killSignal: 'SIGKILL',
-    timeout: 30_000,
-  })
-  if (inspect.error) throw inspect.error
-  if (inspect.status === 0) return captureProvisioningImage
+}: { spawn?: ImageSpawn; start?: ImageStart } = {}) =>
+  Effect.gen(function* () {
+    const inspect = yield* hostSync(() =>
+      spawn('docker', ['image', 'inspect', captureProvisioningImage], {
+        encoding: 'utf8',
+        killSignal: 'SIGKILL',
+        timeout: 30_000,
+      })
+    )
+    if (inspect.error) return yield* Effect.fail(new HostOperationFailure(inspect.error))
+    if (inspect.status === 0) return captureProvisioningImage
 
-  let selected: string | undefined
-  const result = start((image, remainingMs) => {
-    if (remainingMs <= 0) return { status: 1, stdout: '', stderr: 'image pull deadline expired' }
-    const pulled = spawn('docker', ['pull', image], {
-      encoding: 'utf8',
-      killSignal: 'SIGKILL',
-      timeout: remainingMs,
-    })
-    if (!pulled.error && pulled.status === 0) selected = image
-    return pulled
+    let selected: string | undefined
+    const result = yield* hostSync(() =>
+      start((image, remainingMs) => {
+        if (remainingMs <= 0)
+          return { status: 1, stdout: '', stderr: 'image pull deadline expired' }
+        const pulled = spawn('docker', ['pull', image], {
+          encoding: 'utf8',
+          killSignal: 'SIGKILL',
+          timeout: remainingMs,
+        })
+        if (!pulled.error && pulled.status === 0) selected = image
+        return pulled
+      })
+    )
+    if (result.error) return yield* Effect.fail(new HostOperationFailure(result.error))
+    if (result.status !== 0 || !selected) {
+      return yield* Effect.fail(
+        new HostOperationFailure(
+          new Error(`smoke image pull failed: ${result.stderr?.trim() || `exit ${result.status}`}`)
+        )
+      )
+    }
+    return selected
   })
-  if (result.error) throw result.error
-  if (result.status !== 0 || !selected) {
-    throw new Error(`smoke image pull failed: ${result.stderr?.trim() || `exit ${result.status}`}`)
-  }
-  return selected
+
+/** The image to use: the local canonical one, or the mirror the pull landed on. */
+export function ensureSmokeImage(options: { spawn?: ImageSpawn; start?: ImageStart } = {}): string {
+  return runHostSync(ensureSmokeImageEffect(options))
 }

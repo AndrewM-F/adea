@@ -8,7 +8,9 @@
 // Docker and the child are injectable, so the failure paths run without Docker in the unit lane.
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { Effect, Result } from 'effect'
 
+import { HostOperationFailure, hostSync, runHostEffect } from '../tooling/host-effect.ts'
 import { startFromCaptureImage } from './capture-provisioning.ts'
 
 /** Every wait the lifecycle is bounded by, in milliseconds. */
@@ -105,17 +107,38 @@ function spawnHelperChild(childPath: string): HelperChild {
   return Bun.spawn([process.execPath, childPath], { stderr: 'inherit', stdout: 'pipe' })
 }
 
-// Rejects when the work outlives its bound. The timer is cleared either way, so a finished wait keeps nothing alive.
-async function within<Value>(work: Promise<Value>, ms: number, what: string): Promise<Value> {
-  let timer
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} did not finish within ${ms} ms`)), ms)
+/** The error an operation failed with, as the host boundary keeps it. */
+const failWith = (error: unknown) => Effect.fail(new HostOperationFailure(error))
+
+// A promise the lifecycle waits on without owning: an interrupted wait leaves it running, as a lost
+// race does, so a child that never answers cannot hold the bound open.
+function settled<Value>(work: () => Promise<Value>): Effect.Effect<Value, HostOperationFailure> {
+  return Effect.callback<Value, HostOperationFailure>((resume) => {
+    let pending: Promise<Value>
+    try {
+      pending = work()
+    } catch (error) {
+      return resume(failWith(error))
+    }
+    pending.then(
+      (value) => resume(Effect.succeed(value)),
+      (error) => resume(failWith(error))
+    )
   })
-  try {
-    return await Promise.race([work, deadline])
-  } finally {
-    clearTimeout(timer)
-  }
+}
+
+// Fails when the work outlives its bound. The timer is cleared either way, so a finished wait keeps nothing alive.
+function within<Value>(
+  work: Effect.Effect<Value, HostOperationFailure>,
+  ms: number,
+  what: string
+): Effect.Effect<Value, HostOperationFailure> {
+  return work.pipe(
+    Effect.timeoutOrElse({
+      duration: ms,
+      orElse: () => failWith(new Error(`${what} did not finish within ${ms} ms`)),
+    })
+  )
 }
 
 // Reads one child's stdout as complete lines. A line is complete only once its newline has arrived, so a name split
@@ -151,26 +174,46 @@ function lineReader(stream: ReadableStream<Uint8Array>) {
 // Stops the child this module spawned, and nothing else. SIGTERM lets the helper remove its own instance. A child
 // that has not exited within the bound is killed with SIGKILL, and that is a failure, because the helper cannot
 // remove its instance after SIGKILL. The wait after SIGKILL is bounded too.
-async function stopChild(child: HelperChild, bounds: SmokeBounds): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return
-  child.kill('SIGTERM')
-  try {
-    await within(child.exited, bounds.stopAfterTermMs, 'the helper child after SIGTERM')
-  } catch (termError) {
-    child.kill('SIGKILL')
-    try {
-      await within(child.exited, bounds.stopAfterKillMs, 'the helper child after SIGKILL')
-    } catch (killError) {
-      throw new AggregateError(
-        [termError, killError],
-        'the helper child did not exit, even after SIGKILL',
-        { cause: killError }
+function stopChild(
+  child: HelperChild,
+  bounds: SmokeBounds
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    if (child.exitCode !== null || child.signalCode !== null) return
+    yield* hostSync(() => child.kill('SIGTERM'))
+    const term = yield* Effect.result(
+      within(
+        settled(() => child.exited),
+        bounds.stopAfterTermMs,
+        'the helper child after SIGTERM'
+      )
+    )
+    if (Result.isSuccess(term)) return
+    const termError = term.failure.original
+    yield* hostSync(() => child.kill('SIGKILL'))
+    const kill = yield* Effect.result(
+      within(
+        settled(() => child.exited),
+        bounds.stopAfterKillMs,
+        'the helper child after SIGKILL'
+      )
+    )
+    if (Result.isFailure(kill)) {
+      const killError = kill.failure.original
+      return yield* failWith(
+        new AggregateError(
+          [termError, killError],
+          'the helper child did not exit, even after SIGKILL',
+          { cause: killError }
+        )
       )
     }
-    throw new Error(`${(termError as Error).message}; the child was killed with SIGKILL`, {
-      cause: termError,
-    })
-  }
+    return yield* failWith(
+      new Error(`${(termError as Error).message}; the child was killed with SIGKILL`, {
+        cause: termError,
+      })
+    )
+  })
 }
 
 // Docker's answer for a container that does not exist, naming that container. Only this answer proves absence. Any
@@ -188,27 +231,14 @@ function failureText(result: DockerResult): string {
   )
 }
 
-// Runs the lifecycle and returns what it observed. It throws the failure when the run fails, and throws the failure
-// together with every cleanup error when cleanup fails too.
-export async function runOwnedSmoke({
+// Runs the lifecycle and returns what it observed. It fails with the failure when the run fails, and with the
+// failure together with every cleanup error when cleanup fails too.
+export const runOwnedSmokeEffect = ({
   childPath,
   docker = dockerCommand,
   spawnChild = spawnHelperChild,
   bounds = smokeBounds,
-}: OwnedSmokeOptions = {}): Promise<OwnedSmokeObservation> {
-  const sentinel = `adea-capture-prov-${randomBytes(6).toString('hex')}`
-  const observed: OwnedSmokeObservation = {
-    sentinel,
-    ownedVolumes: [],
-    sentinelVolumes: [],
-    pendingVolumes: [],
-  }
-  const cleanupErrors: unknown[] = []
-  let child: HelperChild | undefined
-  let childStopAttempted = false
-  let ownedName: string | undefined
-  let failure: unknown
-
+}: OwnedSmokeOptions = {}): Effect.Effect<OwnedSmokeObservation, HostOperationFailure> => {
   // Inspection finds the container present, finds it absent, or fails. Only Docker's absent-container answer for this
   // name counts as absent. Every other failure throws, so a failing Docker can never pass for a removed container.
   const inspect = (name: string, format?: string): { present: boolean; stdout: string } => {
@@ -284,19 +314,6 @@ export async function runOwnedSmoke({
     if (failures.length > 0) throw failures[0]
     return gone
   }
-  // Recovers the volumes of one container before anything removes it.
-  //
-  // A container that is not there contributes nothing, and a known identity is
-  // never replaced by an empty list. An inspection that cannot be trusted is a
-  // failure: an unknown volume is never an absent one.
-  const recoverVolumes = (name: string, known: string[]): void => {
-    try {
-      const volumes = containerVolumes(name)
-      if (volumes.length > 0) known.push(...volumes.filter((volume) => !known.includes(volume)))
-    } catch (error) {
-      cleanupErrors.push(error)
-    }
-  }
   // Whether every tracked volume is confirmed still there. An inspection that
   // could not be trusted fails the run, the same way.
   const volumesConfirmedPresent = (volumes: readonly string[]): boolean => {
@@ -329,63 +346,106 @@ export async function runOwnedSmoke({
     if (result.status === 0 || absentAnswer(result, name)) return
     throw new Error(`removing ${name} failed: ${failureText(result)}`)
   }
-  const startSentinel = (): void => {
-    // The sentinel pulls the same pinned image as the helper, so it takes the same registry fallback.
-    const result = startFromCaptureImage(
-      // The injected runner answers the fields the lifecycle reads; a spawn result carries them
-      // too, so the image fallback can read it as one.
-      (image: string, remainingMs: number) =>
-        docker(
-          ['run', '-d', '--name', sentinel, '--entrypoint', 'sleep', image, '600'],
-          Math.max(1, Math.min(bounds.startSentinelMs, remainingMs))
-        ) as SpawnSyncReturns<string>,
-      { budgetMs: bounds.startSentinelMs }
-    )
-    if (result.error)
-      throw new Error(`starting the sentinel container failed: ${result.error.message}`)
-    if (result.status !== 0) {
-      // A start that fails after the container was created leaves that container and its
-      // volume behind, so the provenance is recovered before the cleanup removes it.
-      recoverVolumes(sentinel, observed.sentinelVolumes)
-      throw new Error(`starting the sentinel container failed: ${failureText(result)}`)
+  return Effect.gen(function* () {
+    const sentinel = `adea-capture-prov-${randomBytes(6).toString('hex')}`
+    const observed: OwnedSmokeObservation = {
+      sentinel,
+      ownedVolumes: [],
+      sentinelVolumes: [],
+      pendingVolumes: [],
     }
-    // The sentinel's own volumes are captured the moment it exists, so an early failure in the child
-    // still leaves the cleanup with the identity it has to remove.
-    observed.sentinelVolumes = containerVolumes(sentinel)
-  }
+    const cleanupErrors: unknown[] = []
+    let child: HelperChild | undefined
+    let childStopAttempted = false
+    let ownedName: string | undefined
+    let failure: unknown
 
-  try {
-    startSentinel()
-    child = spawnChild(childPath as string)
-    const lines = lineReader(child.stdout)
-    ownedName = (
-      await within(
-        lines('OWNED', ownedLine),
+    // Recovers the volumes of one container before anything removes it.
+    //
+    // A container that is not there contributes nothing, and a known identity is
+    // never replaced by an empty list. An inspection that cannot be trusted is a
+    // failure: an unknown volume is never an absent one.
+    const recoverVolumes = (name: string, known: string[]): void => {
+      try {
+        const volumes = containerVolumes(name)
+        if (volumes.length > 0) known.push(...volumes.filter((volume) => !known.includes(volume)))
+      } catch (error) {
+        cleanupErrors.push(error)
+      }
+    }
+    const startSentinel = Effect.gen(function* () {
+      // The sentinel pulls the same pinned image as the helper, so it takes the same registry fallback.
+      const result = yield* hostSync(() =>
+        startFromCaptureImage(
+          // The injected runner answers the fields the lifecycle reads; a spawn result carries them
+          // too, so the image fallback can read it as one.
+          (image: string, remainingMs: number) =>
+            docker(
+              ['run', '-d', '--name', sentinel, '--entrypoint', 'sleep', image, '600'],
+              Math.max(1, Math.min(bounds.startSentinelMs, remainingMs))
+            ) as SpawnSyncReturns<string>,
+          { budgetMs: bounds.startSentinelMs }
+        )
+      )
+      if (result.error)
+        return yield* failWith(
+          new Error(`starting the sentinel container failed: ${result.error.message}`)
+        )
+      if (result.status !== 0) {
+        // A start that fails after the container was created leaves that container and its
+        // volume behind, so the provenance is recovered before the cleanup removes it.
+        recoverVolumes(sentinel, observed.sentinelVolumes)
+        return yield* failWith(
+          new Error(`starting the sentinel container failed: ${failureText(result)}`)
+        )
+      }
+      // The sentinel's own volumes are captured the moment it exists, so an early failure in the child
+      // still leaves the cleanup with the identity it has to remove.
+      observed.sentinelVolumes = yield* hostSync(() => containerVolumes(sentinel))
+    })
+
+    const lifecycle = Effect.gen(function* () {
+      yield* startSentinel
+      const started = yield* hostSync(() => spawnChild(childPath as string))
+      child = started
+      const lines = lineReader(started.stdout)
+      const owned = (yield* within(
+        settled(() => lines('OWNED', ownedLine)),
         bounds.ownedMs,
         'the helper child naming its instance'
+      ))[1]
+      ownedName = owned
+      observed.owned = owned
+      const ready = (yield* within(
+        settled(() => lines('READY', readyLine)),
+        bounds.readyMs,
+        'the helper child becoming ready'
+      ))[1]
+      if (ready !== owned)
+        return yield* failWith(
+          new Error(`the helper child named ${owned} and then reported ${ready}`)
+        )
+      observed.running = yield* hostSync(() => isRunning(owned))
+      // The owned container's volumes are read while it still exists, so its identity is known before
+      // anything stops or removes it.
+      observed.ownedVolumes = yield* hostSync(() => containerVolumes(owned))
+      childStopAttempted = true
+      yield* stopChild(started, bounds)
+      observed.signal = started.signalCode
+      observed.removed = !(yield* hostSync(() => exists(owned)))
+      // The helper took its own container's anonymous volume with it, and left the sentinel's volume alone.
+      observed.ownedVolumeRemoved = yield* hostSync(() =>
+        volumesConfirmedGone(observed.ownedVolumes)
       )
-    )[1]
-    observed.owned = ownedName
-    const ready = (
-      await within(lines('READY', readyLine), bounds.readyMs, 'the helper child becoming ready')
-    )[1]
-    if (ready !== ownedName)
-      throw new Error(`the helper child named ${ownedName} and then reported ${ready}`)
-    observed.running = isRunning(ownedName)
-    // The owned container's volumes are read while it still exists, so its identity is known before
-    // anything stops or removes it.
-    observed.ownedVolumes = containerVolumes(ownedName)
-    childStopAttempted = true
-    await stopChild(child, bounds)
-    observed.signal = child.signalCode
-    observed.removed = !exists(ownedName)
-    // The helper took its own container's anonymous volume with it, and left the sentinel's volume alone.
-    observed.ownedVolumeRemoved = volumesConfirmedGone(observed.ownedVolumes)
-    observed.sentinelVolumeKept = volumesConfirmedPresent(observed.sentinelVolumes)
-    observed.sentinelRunning = isRunning(sentinel)
-  } catch (error) {
-    failure = error
-  } finally {
+      observed.sentinelVolumeKept = yield* hostSync(() =>
+        volumesConfirmedPresent(observed.sentinelVolumes)
+      )
+      observed.sentinelRunning = yield* hostSync(() => isRunning(sentinel))
+    })
+
+    const outcome = yield* Effect.result(lifecycle)
+    if (Result.isFailure(outcome)) failure = outcome.failure.original
+    // The cleanup below runs on every path, and each of its failures is kept.
     // The owned container's volumes are recovered before the child is stopped, because the
     // child removes its own instance on SIGTERM and the identity would be lost with it.
     if (ownedName !== undefined) recoverVolumes(ownedName, observed.ownedVolumes)
@@ -394,35 +454,26 @@ export async function runOwnedSmoke({
     // The child goes first, so the helper can remove its own instance on SIGTERM. Then both removals run, even
     // when an earlier step failed, and each failure is kept.
     if (child !== undefined && !childStopAttempted) {
-      try {
-        await stopChild(child, bounds)
-      } catch (error) {
-        cleanupErrors.push(error)
-      }
+      const stopped = yield* Effect.result(stopChild(child, bounds))
+      if (Result.isFailure(stopped)) cleanupErrors.push(stopped.failure.original)
     }
     if (ownedName !== undefined) {
       // The owned container's volumes were recovered before the child was stopped, so the
       // identity it owned is known here even when the child removed it.
-      try {
-        removeNamed(ownedName)
-      } catch (error) {
-        cleanupErrors.push(error)
-      }
+      const owned = ownedName
+      const removed = yield* Effect.result(hostSync(() => removeNamed(owned)))
+      if (Result.isFailure(removed)) cleanupErrors.push(removed.failure.original)
     }
-    try {
-      removeNamed(sentinel)
-    } catch (error) {
-      cleanupErrors.push(error)
-    }
+    const removedSentinel = yield* Effect.result(hostSync(() => removeNamed(sentinel)))
+    if (Result.isFailure(removedSentinel)) cleanupErrors.push(removedSentinel.failure.original)
     // The volumes of both containers are this lifecycle's own, so it removes them by the identity it tracked.
     const volumes = [
       ...new Set([...(observed.ownedVolumes ?? []), ...(observed.sentinelVolumes ?? [])]),
     ]
     for (const volume of volumes) {
-      try {
-        removeVolume(volume)
-      } catch (error) {
-        cleanupErrors.push(error)
+      const removed = yield* Effect.result(hostSync(() => removeVolume(volume)))
+      if (Result.isFailure(removed)) {
+        cleanupErrors.push(removed.failure.original)
         // The identity is retained, so a later attempt takes it.
         observed.pendingVolumes.push(volume)
       }
@@ -430,22 +481,31 @@ export async function runOwnedSmoke({
     // A volume that could not be removed is retried once, and it stays pending when it still fails.
     const stillPending: string[] = []
     for (const volume of observed.pendingVolumes) {
-      try {
-        removeVolume(volume)
-      } catch (error) {
-        cleanupErrors.push(error)
+      const removed = yield* Effect.result(hostSync(() => removeVolume(volume)))
+      if (Result.isFailure(removed)) {
+        cleanupErrors.push(removed.failure.original)
         stillPending.push(volume)
       }
     }
     observed.pendingVolumes = stillPending
-  }
 
-  if (failure === undefined && cleanupErrors.length === 0) return observed
-  if (cleanupErrors.length === 0) throw failure
-  if (failure === undefined)
-    throw new AggregateError(cleanupErrors, 'capture provisioning smoke cleanup failed')
-  throw new AggregateError(
-    [failure, ...cleanupErrors],
-    'capture provisioning smoke failed, and its cleanup failed too'
-  )
+    if (failure === undefined && cleanupErrors.length === 0) return observed
+    if (cleanupErrors.length === 0) return yield* failWith(failure)
+    if (failure === undefined)
+      return yield* failWith(
+        new AggregateError(cleanupErrors, 'capture provisioning smoke cleanup failed')
+      )
+    return yield* failWith(
+      new AggregateError(
+        [failure, ...cleanupErrors],
+        'capture provisioning smoke failed, and its cleanup failed too'
+      )
+    )
+  })
+}
+
+// Runs the lifecycle and returns what it observed. It throws the failure when the run fails, and throws the failure
+// together with every cleanup error when cleanup fails too.
+export function runOwnedSmoke(options: OwnedSmokeOptions = {}): Promise<OwnedSmokeObservation> {
+  return runHostEffect(runOwnedSmokeEffect(options))
 }

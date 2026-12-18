@@ -22,12 +22,12 @@
 // 1 = lane/infrastructure failure; 2 = completed with `--strict` and at least
 // one serious/critical violation remains.
 
-// The root tsconfig targets ES2022; these scripts sort arrays and need the ES2023 array lib for `toSorted`.
-/// <reference lib="es2023.array" />
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import type { Page } from '@playwright/test'
+import { Effect } from 'effect'
+import { HostOperationFailure, hostNative, hostSync, runHostMain } from '../tooling/host-effect.ts'
 
 const require = createRequire(import.meta.url)
 // `@playwright/test` is the workspace's pinned Playwright entry point; its
@@ -145,59 +145,81 @@ function scanAxe({ tags, scopeSelector }: AxeScanArgs): AxeRunOutcome | Promise<
   })
 }
 
-async function runAxe(
+function runAxe(
   page: Page,
   label: string,
   options: { scopeSelector?: string } = {}
-): Promise<SurfaceResult> {
-  const result: AxeRunOutcome = await page.evaluate(scanAxe, {
-    tags: WCAG_TAGS,
-    scopeSelector: options.scopeSelector ?? null,
+): Effect.Effect<SurfaceResult, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const result: AxeRunOutcome = yield* hostNative(() =>
+      page.evaluate(scanAxe, {
+        tags: WCAG_TAGS,
+        scopeSelector: options.scopeSelector ?? null,
+      })
+    )
+    if ('error' in result)
+      return yield* Effect.fail(new HostOperationFailure(new Error(`${label}: ${result.error}`)))
+
+    const violations = result.violations.map((violation) => ({
+      id: violation.id,
+      impact: violation.impact ?? null,
+      help: violation.help,
+      wcag: violation.tags.filter((tag) => tag.startsWith('wcag')),
+      nodes: violation.nodes.slice(0, MAX_NODES_PER_VIOLATION).map((node) => ({
+        target: node.target,
+        html: node.html.slice(0, 300),
+      })),
+      nodeCount: violation.nodes.length,
+    }))
+
+    const counts: ImpactCounts = { critical: 0, serious: 0, moderate: 0, minor: 0 }
+    for (const violation of violations) {
+      if (violation.impact && counts[violation.impact] !== undefined)
+        counts[violation.impact] += violation.nodeCount
+    }
+    return {
+      surface: label,
+      url: page.url(),
+      violationCount: violations.length,
+      counts,
+      violations,
+    }
   })
-  if ('error' in result) throw new Error(`${label}: ${result.error}`)
-
-  const violations = result.violations.map((violation) => ({
-    id: violation.id,
-    impact: violation.impact ?? null,
-    help: violation.help,
-    wcag: violation.tags.filter((tag) => tag.startsWith('wcag')),
-    nodes: violation.nodes.slice(0, MAX_NODES_PER_VIOLATION).map((node) => ({
-      target: node.target,
-      html: node.html.slice(0, 300),
-    })),
-    nodeCount: violation.nodes.length,
-  }))
-
-  const counts: ImpactCounts = { critical: 0, serious: 0, moderate: 0, minor: 0 }
-  for (const violation of violations) {
-    if (violation.impact && counts[violation.impact] !== undefined)
-      counts[violation.impact] += violation.nodeCount
-  }
-  return { surface: label, url: page.url(), violationCount: violations.length, counts, violations }
 }
 
 /** axe injects per document: every `goto` needs a fresh injection. */
-async function injectAxe(page: Page, axeBundle: string): Promise<void> {
-  if (!existsSync(axeBundle)) throw new Error(`axe-core bundle not found at ${axeBundle}`)
-  await page.addScriptTag({ path: axeBundle })
-  await page.evaluate(() => (window as unknown as { readonly axe: AxeRunner }).axe)
+function injectAxe(page: Page, axeBundle: string): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    if (!(yield* hostSync(() => existsSync(axeBundle))))
+      return yield* Effect.fail(
+        new HostOperationFailure(new Error(`axe-core bundle not found at ${axeBundle}`))
+      )
+    yield* hostNative(async () => {
+      await page.addScriptTag({ path: axeBundle })
+      await page.evaluate(() => (window as unknown as { readonly axe: AxeRunner }).axe)
+    })
+  })
 }
 
-async function gotoAndWait(
+function gotoAndWait(
   page: Page,
   path: string,
   readySelector: string,
   axeBundle: string
-): Promise<void> {
-  await page.goto(path)
-  await page.locator(readySelector).first().waitFor({ state: 'visible', timeout: 60_000 })
-  // Give lazy panes a moment to mount so axe sees the settled surface; the
-  // wait is bounded so a chatty HMR socket cannot stall the lane.
-  await page.waitForLoadState('networkidle', { timeout: 4_000 }).catch(() => {})
-  await injectAxe(page, axeBundle)
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    yield* hostNative(async () => {
+      await page.goto(path)
+      await page.locator(readySelector).first().waitFor({ state: 'visible', timeout: 60_000 })
+      // Give lazy panes a moment to mount so axe sees the settled surface; the
+      // wait is bounded so a chatty HMR socket cannot stall the lane.
+      await page.waitForLoadState('networkidle', { timeout: 4_000 }).catch(() => {})
+    })
+    yield* injectAxe(page, axeBundle)
+  })
 }
 
-async function main(): Promise<number> {
+const mainEffect = Effect.gen(function* () {
   const baseUrl = argValue('--base-url', 'http://127.0.0.1:3123').replace(/\/$/, '')
   const artifactPath = argValue('--artifact', 'artifacts/a11y/axe-dev-view.json')
   const strict = process.argv.includes('--strict')
@@ -206,130 +228,145 @@ async function main(): Promise<number> {
   const axeBundle = resolve(dirname(require.resolve('axe-core')), 'axe.min.js')
   const axeVersion = require('axe-core/package.json').version
 
-  const results = []
+  const results: SurfaceResult[] = []
   const startedAt = new Date().toISOString()
-  const browser = await chromium.launch({ headless })
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
-  const page = await context.newPage()
-
-  try {
-    // Surface 1 — chat workspace (the default view, guest mode).
-    await gotoAndWait(page, `${baseUrl}/?view=agent`, 'main', axeBundle)
-    results.push(await runAxe(page, 'chat'))
-
-    // Surface 2 — Dev View with the integrated terminal pane (fixture mode).
-    await gotoAndWait(page, `${baseUrl}/?view=dev&devE2e=preserved`, 'main', axeBundle)
-    await page
-      .getByRole('region', { name: 'Developer workspace panes' })
-      .waitFor({ state: 'visible', timeout: 60_000 })
-    await page
-      .getByRole('region', { name: /Integrated terminal/ })
-      .first()
-      .waitFor({ state: 'visible', timeout: 60_000 })
-    results.push(await runAxe(page, 'dev-view-terminal'))
-
-    // Surface 3 — Dev View at the narrow end of the viewport matrix, sidebar
-    // visible. The narrow layout may start with the sidebar collapsed. The
-    // toggle renames between its expand and collapse variants the moment the
-    // store flips, so match the variant-agnostic anchored name.
-    await page.setViewportSize({ width: 320, height: 900 })
-    // The shared workspace sidebar (ADR 0011): workspace › project › checkout
-    // and worktrees, presented as the contextual sheet at this width.
-    const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
-    if (!(await sidebar.isVisible().catch(() => false))) {
-      await page
-        .getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
-        .click({ timeout: 15_000 })
-    }
-    await sidebar.waitFor({ state: 'visible', timeout: 15_000 })
-    // The sidebar and topbar controls animate (transform/size transitions);
-    // an axe snapshot taken mid-transition measures a control at its
-    // in-flight geometry and reports a target-size violation the settled
-    // layout does not have. Let the transitions finish before scanning.
-    //
-    // Only animations that can end are waited for. A looping one, such as the
-    // status spinner on a running worktree row (`animate-spin`, infinite), has
-    // no settled state and changes no layout, so waiting for it hangs the lane
-    // forever. The wait is also bounded: if a finite animation does not end,
-    // the lane fails and names it instead of scanning an unsettled surface.
-    await page.evaluate(
-      () =>
-        new Promise((done, fail) => {
-          const deadline = performance.now() + 10_000
-          const settled = () => {
-            const pending = document
-              .getAnimations()
-              .filter(
-                (animation) =>
-                  animation.playState === 'running' &&
-                  animation.effect?.getComputedTiming().endTime !== Infinity
-              )
-            if (pending.length === 0) {
-              done(undefined)
-              return
-            }
-            if (performance.now() > deadline) {
-              fail(
-                new Error(
-                  `animations still running after 10 s: ${pending
-                    .map(
-                      (animation) =>
-                        (animation as CSSAnimation).animationName ??
-                        (animation as CSSTransition).transitionProperty ??
-                        animation.id
-                    )
-                    .join(', ')}`
-                )
-              )
-              return
-            }
-            requestAnimationFrame(settled)
-          }
-          requestAnimationFrame(settled)
-        })
-    )
-    await page.waitForTimeout(400)
-    results.push(await runAxe(page, 'dev-view-narrow-320'))
-
-    // Surface 4 — Settings dialog, every rendered tab, including Permissions.
-    // Scoped to the dialog so findings name the settings surface, not the page
-    // behind it (already covered above).
-    //
-    // Interaction defect observed while automating this (#filed): clicking the
-    // already-selected "Account & app" tab trigger dismisses the whole dialog,
-    // so the lane audits the selected tab as rendered and only clicks the
-    // other tab triggers. The dialog can also dismiss mid-scan, so each step
-    // re-opens it when needed instead of failing the lane.
-    await page.setViewportSize({ width: 1280, height: 900 })
-    await gotoAndWait(page, `${baseUrl}/?view=agent`, 'main', axeBundle)
-    const dialog = page.getByRole('dialog', { name: 'Settings' })
-    const openSettings = async () => {
-      await page.getByRole('button', { name: 'User settings' }).click()
-      await page.getByRole('menuitem', { name: 'Settings' }).click()
-      await dialog.waitFor({ state: 'visible', timeout: 15_000 })
-    }
-    await openSettings()
-    const auditSettingsTab = async (name: string) => {
-      const tab = dialog.getByRole('tab', { name })
-      const selected = (await tab.getAttribute('aria-selected')) === 'true'
-      if (!selected) await tab.click()
-      await page.waitForTimeout(400)
-      if (!(await dialog.isVisible().catch(() => false))) {
-        await openSettings()
-        if (!selected) await dialog.getByRole('tab', { name }).click()
-        await page.waitForTimeout(400)
-      }
-      results.push(
-        await runAxe(page, `settings/${slug(name)}`, { scopeSelector: '[role="dialog"]' })
+  // The browser is this lane's own: it is closed however the scans end.
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* Effect.acquireRelease(
+        hostNative(() => chromium.launch({ headless })),
+        (launched) => hostNative(() => launched.close()).pipe(Effect.ignore)
       )
-    }
-    const tabLocators = await dialog.getByRole('tab').all()
-    const renderedTabs = []
-    for (const tab of tabLocators) renderedTabs.push((await tab.textContent())?.trim() ?? '')
-    for (const name of renderedTabs.filter(Boolean)) await auditSettingsTab(name)
-  } finally {
-    await browser.close()
-  }
+      const page = yield* hostNative(async () => {
+        const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+        return context.newPage()
+      })
+      // Surface 1 — chat workspace (the default view, guest mode).
+      yield* gotoAndWait(page, `${baseUrl}/?view=agent`, 'main', axeBundle)
+      results.push(yield* runAxe(page, 'chat'))
+
+      // Surface 2 — Dev View with the integrated terminal pane (fixture mode).
+      yield* gotoAndWait(page, `${baseUrl}/?view=dev&devE2e=preserved`, 'main', axeBundle)
+      yield* hostNative(async () => {
+        await page
+          .getByRole('region', { name: 'Developer workspace panes' })
+          .waitFor({ state: 'visible', timeout: 60_000 })
+        await page
+          .getByRole('region', { name: /Integrated terminal/ })
+          .first()
+          .waitFor({ state: 'visible', timeout: 60_000 })
+      })
+      results.push(yield* runAxe(page, 'dev-view-terminal'))
+
+      // Surface 3 — Dev View at the narrow end of the viewport matrix, sidebar
+      // visible. The narrow layout may start with the sidebar collapsed. The
+      // toggle renames between its expand and collapse variants the moment the
+      // store flips, so match the variant-agnostic anchored name.
+      yield* hostNative(async () => {
+        await page.setViewportSize({ width: 320, height: 900 })
+        // The shared workspace sidebar (ADR 0011): workspace › project › checkout
+        // and worktrees, presented as the contextual sheet at this width.
+        const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
+        if (!(await sidebar.isVisible().catch(() => false))) {
+          await page
+            .getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
+            .click({ timeout: 15_000 })
+        }
+        await sidebar.waitFor({ state: 'visible', timeout: 15_000 })
+        // The sidebar and topbar controls animate (transform/size transitions);
+        // an axe snapshot taken mid-transition measures a control at its
+        // in-flight geometry and reports a target-size violation the settled
+        // layout does not have. Let the transitions finish before scanning.
+        //
+        // Only animations that can end are waited for. A looping one, such as the
+        // status spinner on a running worktree row (`animate-spin`, infinite), has
+        // no settled state and changes no layout, so waiting for it hangs the lane
+        // forever. The wait is also bounded: if a finite animation does not end,
+        // the lane fails and names it instead of scanning an unsettled surface.
+        await page.evaluate(
+          () =>
+            new Promise((done, fail) => {
+              const deadline = performance.now() + 10_000
+              const settled = () => {
+                const pending = document
+                  .getAnimations()
+                  .filter(
+                    (animation) =>
+                      animation.playState === 'running' &&
+                      animation.effect?.getComputedTiming().endTime !== Infinity
+                  )
+                if (pending.length === 0) {
+                  done(undefined)
+                  return
+                }
+                if (performance.now() > deadline) {
+                  fail(
+                    new Error(
+                      `animations still running after 10 s: ${pending
+                        .map(
+                          (animation) =>
+                            (animation as CSSAnimation).animationName ??
+                            (animation as CSSTransition).transitionProperty ??
+                            animation.id
+                        )
+                        .join(', ')}`
+                    )
+                  )
+                  return
+                }
+                requestAnimationFrame(settled)
+              }
+              requestAnimationFrame(settled)
+            })
+        )
+        await page.waitForTimeout(400)
+      })
+      results.push(yield* runAxe(page, 'dev-view-narrow-320'))
+
+      // Surface 4 — Settings dialog, every rendered tab, including Permissions.
+      // Scoped to the dialog so findings name the settings surface, not the page
+      // behind it (already covered above).
+      //
+      // Interaction defect observed while automating this (#filed): clicking the
+      // already-selected "Account & app" tab trigger dismisses the whole dialog,
+      // so the lane audits the selected tab as rendered and only clicks the
+      // other tab triggers. The dialog can also dismiss mid-scan, so each step
+      // re-opens it when needed instead of failing the lane.
+      yield* hostNative(() => page.setViewportSize({ width: 1280, height: 900 }))
+      yield* gotoAndWait(page, `${baseUrl}/?view=agent`, 'main', axeBundle)
+      const dialog = page.getByRole('dialog', { name: 'Settings' })
+      const openSettings = async () => {
+        await page.getByRole('button', { name: 'User settings' }).click()
+        await page.getByRole('menuitem', { name: 'Settings' }).click()
+        await dialog.waitFor({ state: 'visible', timeout: 15_000 })
+      }
+      yield* hostNative(() => openSettings())
+      const auditSettingsTab = (name: string) =>
+        Effect.gen(function* () {
+          yield* hostNative(async () => {
+            const tab = dialog.getByRole('tab', { name })
+            const selected = (await tab.getAttribute('aria-selected')) === 'true'
+            if (!selected) await tab.click()
+            await page.waitForTimeout(400)
+            if (!(await dialog.isVisible().catch(() => false))) {
+              await openSettings()
+              if (!selected) await dialog.getByRole('tab', { name }).click()
+              await page.waitForTimeout(400)
+            }
+          })
+          results.push(
+            yield* runAxe(page, `settings/${slug(name)}`, { scopeSelector: '[role="dialog"]' })
+          )
+        })
+      const renderedTabs = yield* hostNative(async () => {
+        const tabLocators = await dialog.getByRole('tab').all()
+        const names = []
+        for (const tab of tabLocators) names.push((await tab.textContent())?.trim() ?? '')
+        return names
+      })
+      for (const name of renderedTabs.filter(Boolean)) yield* auditSettingsTab(name)
+    })
+  )
 
   const completedAt = new Date().toISOString()
   const totals = { critical: 0, serious: 0, moderate: 0, minor: 0 }
@@ -355,7 +392,8 @@ async function main(): Promise<number> {
       }
     }
   }
-  const ruleList = [...ruleClasses.values()].toSorted(
+  // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target; a fresh copy
+  const ruleList = [...ruleClasses.values()].sort(
     (a, b) =>
       IMPACT_ORDER.indexOf(a.impact) - IMPACT_ORDER.indexOf(b.impact) || a.id.localeCompare(b.id)
   )
@@ -384,8 +422,10 @@ async function main(): Promise<number> {
     blockingViolations: blocking,
   }
 
-  mkdirSync(resolve(artifactPath, '..'), { recursive: true })
-  writeFileSync(artifactPath, `${JSON.stringify(artifact, null, 2)}\n`)
+  yield* hostSync(() => {
+    mkdirSync(resolve(artifactPath, '..'), { recursive: true })
+    writeFileSync(artifactPath, `${JSON.stringify(artifact, null, 2)}\n`)
+  })
 
   console.log(`A11Y-AXE ${blocking > 0 ? 'FINDINGS' : 'CLEAN'}`)
   console.log(`artifact: ${artifactPath}`)
@@ -407,6 +447,6 @@ async function main(): Promise<number> {
 
   if (strict && blocking > 0) return 2
   return 0
-}
+})
 
-process.exit(await main())
+await runHostMain(mainEffect.pipe(Effect.flatMap((code) => Effect.sync(() => process.exit(code)))))
