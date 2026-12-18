@@ -24,8 +24,11 @@
 //          [--min-pi-host workspace-v9.1.1] [--expect-pi-host workspace-vX.Y.Z] [--repo <dir>]
 //          [--feed-index <index.json>]
 
+import { Effect } from 'effect'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+
+import { type HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 export const PIN_PATH = 'apps/desktop/shell/src/pi-device/pi-host-pin.json'
 export const DEFAULT_BASE = 'origin/main'
@@ -95,9 +98,11 @@ export function feedSourceSha(
   return { value: sha }
 }
 
-function git(repo: string, args: readonly string[]): { ok: boolean; out: string } {
-  const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
-  return { ok: result.status === 0, out: (result.stdout ?? '').trim() }
+function git(repo: string, args: readonly string[]) {
+  return hostSync(() => {
+    const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
+    return { ok: result.status === 0, out: (result.stdout ?? '').trim() }
+  })
 }
 
 /** What one build check is asked for. */
@@ -111,71 +116,77 @@ export interface BuildCheckOptions {
 }
 
 /** Runs every check and returns the facts plus the list of failures (empty means pass). */
-export function checkBuild({
+export const checkBuildEffect = ({
   repo = '.',
   tag,
   base = DEFAULT_BASE,
   minPiHost = DEFAULT_MIN_PI_HOST,
   expectPiHost,
   feedIndex,
-}: BuildCheckOptions): BuildCheckResult {
-  const problems = []
-  const minimum = parseRelease(minPiHost)
-  if (!minimum) problems.push(`--min-pi-host ${minPiHost} is not a workspace-vX.Y.Z release`)
-  let commit = git(repo, ['rev-parse', '--verify', '--quiet', `${tag}^{commit}`])
-  let source = 'tag'
-  if ((!commit.ok || commit.out === '') && feedIndex !== undefined) {
-    const sha = feedSourceSha(feedIndex, tag)
-    if (sha.problem) return { tag, base, pass: false, problems: [...problems, sha.problem] }
-    commit = git(repo, ['rev-parse', '--verify', '--quiet', `${sha.value}^{commit}`])
-    if (!commit.ok || commit.out !== sha.value)
-      return {
-        tag,
-        base,
-        pass: false,
-        problems: [...problems, `feed source ${sha.value} for ${tag} is not in this repository`],
-      }
-    source = 'feed'
-  }
-  if (!commit.ok || commit.out === '') {
-    return { tag, base, pass: false, problems: [...problems, `tag ${tag} does not resolve`] }
-  }
-  const baseCommit = git(repo, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`])
-  if (!baseCommit.ok || baseCommit.out === '') problems.push(`base ${base} does not resolve`)
-  else if (!git(repo, ['merge-base', '--is-ancestor', commit.out, baseCommit.out]).ok)
-    problems.push(`tag ${tag} (${commit.out}) is not on ${base}: it was cut from another line`)
-
-  const shown = git(repo, ['show', `${commit.out}:${PIN_PATH}`])
-  let pin: PiHostPin | undefined
-  if (!shown.ok) problems.push(`tag ${tag} has no ${PIN_PATH}`)
-  else {
-    try {
-      pin = JSON.parse(shown.out) as PiHostPin
-    } catch {
-      problems.push(`${PIN_PATH} at ${tag} is not JSON`)
+}: BuildCheckOptions): Effect.Effect<BuildCheckResult, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const problems: string[] = []
+    const minimum = parseRelease(minPiHost)
+    if (!minimum) problems.push(`--min-pi-host ${minPiHost} is not a workspace-vX.Y.Z release`)
+    let commit = yield* git(repo, ['rev-parse', '--verify', '--quiet', `${tag}^{commit}`])
+    let source = 'tag'
+    if ((!commit.ok || commit.out === '') && feedIndex !== undefined) {
+      const sha = feedSourceSha(feedIndex, tag)
+      if (sha.problem) return { tag, base, pass: false, problems: [...problems, sha.problem] }
+      commit = yield* git(repo, ['rev-parse', '--verify', '--quiet', `${sha.value}^{commit}`])
+      if (!commit.ok || commit.out !== sha.value)
+        return {
+          tag,
+          base,
+          pass: false,
+          problems: [...problems, `feed source ${sha.value} for ${tag} is not in this repository`],
+        }
+      source = 'feed'
     }
-  }
-  if (pin) {
-    const release = parseRelease(pin.release)
-    if (!release)
-      problems.push(`pinned pi-host release ${String(pin.release)} is not workspace-vX.Y.Z`)
-    else if (minimum && compareReleases(release, minimum) < 0)
-      problems.push(`pinned pi-host ${pin.release} is older than ${minPiHost}`)
-    if (typeof pin.sha256 !== 'string' || !SHA256.test(pin.sha256))
-      problems.push('pinned pi-host sha256 is not 64 lowercase hex characters')
-    if (expectPiHost !== undefined && pin.release !== expectPiHost)
-      problems.push(`pinned pi-host ${pin.release} is not the expected ${expectPiHost}`)
-  }
-  return {
-    tag,
-    commit: commit.out,
-    source,
-    base,
-    baseCommit: baseCommit.out,
-    piHost: pin ? { release: pin.release, sha256: pin.sha256 } : undefined,
-    pass: problems.length === 0,
-    problems,
-  }
+    if (!commit.ok || commit.out === '') {
+      return { tag, base, pass: false, problems: [...problems, `tag ${tag} does not resolve`] }
+    }
+    const baseCommit = yield* git(repo, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`])
+    if (!baseCommit.ok || baseCommit.out === '') problems.push(`base ${base} does not resolve`)
+    else if (!(yield* git(repo, ['merge-base', '--is-ancestor', commit.out, baseCommit.out])).ok)
+      problems.push(`tag ${tag} (${commit.out}) is not on ${base}: it was cut from another line`)
+
+    const shown = yield* git(repo, ['show', `${commit.out}:${PIN_PATH}`])
+    let pin: PiHostPin | undefined
+    if (!shown.ok) problems.push(`tag ${tag} has no ${PIN_PATH}`)
+    else {
+      try {
+        pin = JSON.parse(shown.out) as PiHostPin
+      } catch {
+        problems.push(`${PIN_PATH} at ${tag} is not JSON`)
+      }
+    }
+    if (pin) {
+      const release = parseRelease(pin.release)
+      if (!release)
+        problems.push(`pinned pi-host release ${String(pin.release)} is not workspace-vX.Y.Z`)
+      else if (minimum && compareReleases(release, minimum) < 0)
+        problems.push(`pinned pi-host ${pin.release} is older than ${minPiHost}`)
+      if (typeof pin.sha256 !== 'string' || !SHA256.test(pin.sha256))
+        problems.push('pinned pi-host sha256 is not 64 lowercase hex characters')
+      if (expectPiHost !== undefined && pin.release !== expectPiHost)
+        problems.push(`pinned pi-host ${pin.release} is not the expected ${expectPiHost}`)
+    }
+    return {
+      tag,
+      commit: commit.out,
+      source,
+      base,
+      baseCommit: baseCommit.out,
+      piHost: pin ? { release: pin.release, sha256: pin.sha256 } : undefined,
+      pass: problems.length === 0,
+      problems,
+    }
+  })
+
+/** Runs every check and returns the facts plus the list of failures (empty means pass). */
+export function checkBuild(options: BuildCheckOptions): BuildCheckResult {
+  return runHostSync(checkBuildEffect(options))
 }
 
 function parseArgs(argv: readonly string[]): {
@@ -214,35 +225,50 @@ function parseArgs(argv: readonly string[]): {
   return { ...options, tag: positional[0] }
 }
 
-export function main(
+type MainIo = {
+  stdout: { write: (chunk: string) => unknown }
+  stderr: { write: (chunk: string) => unknown }
+}
+
+export const mainEffect = (
   argv: readonly string[],
-  io: {
-    stdout: { write: (chunk: string) => unknown }
-    stderr: { write: (chunk: string) => unknown }
-  } = { stdout: process.stdout, stderr: process.stderr }
-): number {
-  let options: ReturnType<typeof parseArgs>
-  try {
-    options = parseArgs(argv)
-  } catch (error) {
-    io.stderr.write(
-      `${(error as Error).message}\nusage: live-run-build-check.ts <tag> [--base origin/main] [--min-pi-host workspace-v9.1.1] [--expect-pi-host <release>] [--repo <dir>] [--feed-index <index.json>]\n`
-    )
-    return 2
-  }
-  const { feedIndexPath, ...rest } = options
-  let feedIndex: string | undefined
-  if (feedIndexPath !== undefined) {
+  io: MainIo = { stdout: process.stdout, stderr: process.stderr }
+) =>
+  Effect.gen(function* () {
+    let options: ReturnType<typeof parseArgs>
     try {
-      feedIndex = readFileSync(feedIndexPath, 'utf8')
-    } catch {
-      io.stderr.write(`cannot read --feed-index ${feedIndexPath}\n`)
+      options = parseArgs(argv)
+    } catch (error) {
+      io.stderr.write(
+        `${(error as Error).message}\nusage: live-run-build-check.ts <tag> [--base origin/main] [--min-pi-host workspace-v9.1.1] [--expect-pi-host <release>] [--repo <dir>] [--feed-index <index.json>]\n`
+      )
       return 2
     }
-  }
-  const result = checkBuild({ ...rest, ...(feedIndex !== undefined ? { feedIndex } : {}) })
-  io.stdout.write(`${JSON.stringify(result)}\n`)
-  return result.pass ? 0 : 1
+    const { feedIndexPath, ...rest } = options
+    let feedIndex: string | undefined
+    if (feedIndexPath !== undefined) {
+      const read = yield* hostSync(() => readFileSync(feedIndexPath, 'utf8')).pipe(
+        Effect.orElseSucceed(() => undefined)
+      )
+      if (read === undefined) {
+        io.stderr.write(`cannot read --feed-index ${feedIndexPath}\n`)
+        return 2
+      }
+      feedIndex = read
+    }
+    const result = yield* checkBuildEffect({
+      ...rest,
+      ...(feedIndex !== undefined ? { feedIndex } : {}),
+    })
+    io.stdout.write(`${JSON.stringify(result)}\n`)
+    return result.pass ? 0 : 1
+  })
+
+export function main(
+  argv: readonly string[],
+  io: MainIo = { stdout: process.stdout, stderr: process.stderr }
+): number {
+  return runHostSync(mainEffect(argv, io))
 }
 
 if (import.meta.main) process.exit(main(process.argv.slice(2)))

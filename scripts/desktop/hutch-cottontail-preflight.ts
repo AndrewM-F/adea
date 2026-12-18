@@ -3,7 +3,14 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
 import { captureCommand, type CommandResult } from '../ci/docker-pull-backoff.ts'
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+} from '../tooling/host-effect.ts'
 
 /** The environment a preflight resolution reads, as the job hands it over. */
 export type HutchEnvironment = Record<string, string | undefined>
@@ -65,6 +72,12 @@ function isWithin(parent: string, candidate: string): boolean {
   return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path))
 }
 
+/** A refusal with the message the caller reads. */
+const refuse = (message: string) => Effect.fail(new HostOperationFailure(new Error(message)))
+
+/** Fails with exactly this error value, so the Promise callers see it unchanged. */
+const failWith = (error: unknown) => Effect.fail(new HostOperationFailure(error))
+
 export interface ResolvePairedHutchOptions {
   resolver: HutchResolver
   environment: HutchEnvironment
@@ -80,59 +93,72 @@ export interface ResolvedPairedHutch {
   environment: HutchEnvironment
 }
 
-export async function resolvePairedHutch({
+export const resolvePairedHutchEffect = ({
   resolver,
   environment,
   platform = process.platform,
   arch = process.arch,
   userHome = homedir(),
-}: ResolvePairedHutchOptions): Promise<ResolvedPairedHutch> {
-  const target = nativeLinuxTarget(platform, arch)
-  if (resolver.ELECTROBUN_VERSION !== expectedElectrobunVersion)
-    throw new Error(`Release requires Electrobun ${expectedElectrobunVersion}`)
-  if (resolver.PAIRED_HUTCH_VERSION !== expectedHutchVersion)
-    throw new Error(`Release requires paired Hutch ${expectedHutchVersion}`)
-  if (environment.DASH_ARTIFACTS_BASE_URL !== canonicalArtifactsBaseUrl)
-    throw new Error(
-      `Cottontail preflight requires the canonical artifact host ${canonicalArtifactsBaseUrl}`
+}: ResolvePairedHutchOptions): Effect.Effect<ResolvedPairedHutch, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const target = yield* hostSync(() => nativeLinuxTarget(platform, arch))
+    if (resolver.ELECTROBUN_VERSION !== expectedElectrobunVersion)
+      return yield* refuse(`Release requires Electrobun ${expectedElectrobunVersion}`)
+    if (resolver.PAIRED_HUTCH_VERSION !== expectedHutchVersion)
+      return yield* refuse(`Release requires paired Hutch ${expectedHutchVersion}`)
+    if (environment.DASH_ARTIFACTS_BASE_URL !== canonicalArtifactsBaseUrl)
+      return yield* refuse(
+        `Cottontail preflight requires the canonical artifact host ${canonicalArtifactsBaseUrl}`
+      )
+    if (
+      environment.ELECTROBUN_RELEASES_BASE_URL &&
+      environment.ELECTROBUN_RELEASES_BASE_URL !== canonicalReleasesBaseUrl
     )
-  if (
-    environment.ELECTROBUN_RELEASES_BASE_URL &&
-    environment.ELECTROBUN_RELEASES_BASE_URL !== canonicalReleasesBaseUrl
-  )
-    throw new Error(`Hutch releases must come from ${canonicalReleasesBaseUrl}`)
-  if (environment.ELECTROBUN_HUTCH_BINARY)
-    throw new Error('Cottontail preflight rejects ELECTROBUN_HUTCH_BINARY overrides')
-  if (!environment.HUTCH_HOME || !isAbsolute(environment.HUTCH_HOME))
-    throw new Error('Cottontail preflight requires a run-owned absolute HUTCH_HOME')
+      return yield* refuse(`Hutch releases must come from ${canonicalReleasesBaseUrl}`)
+    if (environment.ELECTROBUN_HUTCH_BINARY)
+      return yield* refuse('Cottontail preflight rejects ELECTROBUN_HUTCH_BINARY overrides')
+    if (!environment.HUTCH_HOME || !isAbsolute(environment.HUTCH_HOME))
+      return yield* refuse('Cottontail preflight requires a run-owned absolute HUTCH_HOME')
 
-  const pairedEnvironment = {
-    ...resolver.environmentWithPairedDefaults(environment),
-    DASH_ARTIFACTS_BASE_URL: canonicalArtifactsBaseUrl,
-    ELECTROBUN_RELEASES_BASE_URL: canonicalReleasesBaseUrl,
-    HUTCH_DEFAULT_CLI: expectedHutchVersion,
-    HUTCH_DEFAULT_ELECTROBUN: expectedElectrobunVersion,
-  }
-  const cacheRoot = resolver.downloadedHutchRoot(pairedEnvironment, platform, userHome, target)
-  const binary = await resolver.resolveHutchBinary({
-    environment: pairedEnvironment,
-    platform,
-    arch,
-    userHome,
-    installHutch: async () => {
-      throw new Error('Global Hutch installer fallback is disabled during release preflight')
-    },
+    const pairedEnvironment = {
+      ...(yield* hostSync(() => resolver.environmentWithPairedDefaults(environment))),
+      DASH_ARTIFACTS_BASE_URL: canonicalArtifactsBaseUrl,
+      ELECTROBUN_RELEASES_BASE_URL: canonicalReleasesBaseUrl,
+      HUTCH_DEFAULT_CLI: expectedHutchVersion,
+      HUTCH_DEFAULT_ELECTROBUN: expectedElectrobunVersion,
+    }
+    const cacheRoot = yield* hostSync(() =>
+      resolver.downloadedHutchRoot(pairedEnvironment, platform, userHome, target)
+    )
+    const binary = yield* hostNative(() =>
+      resolver.resolveHutchBinary({
+        environment: pairedEnvironment,
+        platform,
+        arch,
+        userHome,
+        installHutch: async () => {
+          throw new Error('Global Hutch installer fallback is disabled during release preflight')
+        },
+      })
+    )
+    const expectedBinary = join(cacheRoot, 'bin', 'hutch')
+    if (resolve(binary) !== resolve(expectedBinary))
+      return yield* refuse('Electrobun did not resolve the verified paired Hutch cache executable')
+    const resolvedVersion = yield* hostSync(() =>
+      resolver.hutchBinaryVersion(binary, pairedEnvironment)
+    )
+    if (resolvedVersion !== expectedHutchVersion)
+      return yield* refuse(
+        `Resolved Hutch ${resolvedVersion ?? 'unknown'}; expected ${expectedHutchVersion}`
+      )
+
+    return { binary, args: cottontailPreflightArgs, environment: pairedEnvironment }
   })
-  const expectedBinary = join(cacheRoot, 'bin', 'hutch')
-  if (resolve(binary) !== resolve(expectedBinary))
-    throw new Error('Electrobun did not resolve the verified paired Hutch cache executable')
-  const resolvedVersion = resolver.hutchBinaryVersion(binary, pairedEnvironment)
-  if (resolvedVersion !== expectedHutchVersion)
-    throw new Error(
-      `Resolved Hutch ${resolvedVersion ?? 'unknown'}; expected ${expectedHutchVersion}`
-    )
 
-  return { binary, args: cottontailPreflightArgs, environment: pairedEnvironment }
+export function resolvePairedHutch(
+  options: ResolvePairedHutchOptions
+): Promise<ResolvedPairedHutch> {
+  return runHostEffect(resolvePairedHutchEffect(options))
 }
 
 function resolverFromProject(cwd: string): HutchResolver {
@@ -202,7 +228,7 @@ export interface PairedHutchResolution {
   attempts: number
 }
 
-export async function runOwnedHutchCommand({
+export const runOwnedHutchCommandEffect = ({
   command,
   args,
   label = 'Hutch preflight command',
@@ -216,50 +242,71 @@ export async function runOwnedHutchCommand({
   writeStdout = (chunk) => process.stdout.write(chunk),
   writeStderr = (chunk) => process.stderr.write(chunk),
   log = (message) => process.stdout.write(`${message}\n`),
-}: RunOwnedCommandOptions): Promise<CommandResult & { attempts: number }> {
-  if (!command) throw new Error(`${label} executable is required`)
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    const result = await capture(command, args, {
-      cwd,
-      env,
-      signal,
-      timeoutMs,
-      terminationGraceMs,
-      reapTimeoutMs,
-      processGroup: true,
-    })
-    emit(result.stdout, writeStdout)
-    emit(result.stderr, writeStderr)
+}: RunOwnedCommandOptions): Effect.Effect<
+  CommandResult & { attempts: number },
+  HostOperationFailure
+> =>
+  Effect.gen(function* () {
+    if (!command) return yield* refuse(`${label} executable is required`)
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const result = yield* hostNative(() =>
+        capture(command, args, {
+          cwd,
+          env,
+          signal,
+          timeoutMs,
+          terminationGraceMs,
+          reapTimeoutMs,
+          processGroup: true,
+        })
+      )
+      yield* hostSync(() => {
+        emit(result.stdout, writeStdout)
+        emit(result.stderr, writeStderr)
+      })
 
-    if (result.cancelled || signal?.aborted) {
-      throw result.error ?? failure(`${label} was cancelled`)
-    }
-    if (result.timedOut) {
-      if (result.reaped !== true || result.groupExited !== true)
-        throw failure(
-          `${label} timed out; cleanup could not be confirmed; refusing retry`,
-          result.error
-        )
-      if (attempt === 1) {
-        log(`${label} timed out; retrying once after confirmed cleanup.`)
-        continue
+      if (result.cancelled || signal?.aborted) {
+        return yield* failWith(result.error ?? failure(`${label} was cancelled`))
       }
-      throw failure(`${label} timed out twice after confirmed cleanup`, result.error)
+      if (result.timedOut) {
+        if (result.reaped !== true || result.groupExited !== true)
+          return yield* failWith(
+            failure(
+              `${label} timed out; cleanup could not be confirmed; refusing retry`,
+              result.error
+            )
+          )
+        if (attempt === 1) {
+          yield* hostSync(() => log(`${label} timed out; retrying once after confirmed cleanup.`))
+          continue
+        }
+        return yield* failWith(
+          failure(`${label} timed out twice after confirmed cleanup`, result.error)
+        )
+      }
+      if (result.reaped !== true || result.groupExited !== true)
+        return yield* failWith(
+          failure(`${label} process group exit could not be confirmed`, result.error)
+        )
+      if (result.error)
+        return yield* failWith(failure(`${label} could not start or finish cleanly`, result.error))
+      if (result.status !== 0) {
+        const exit =
+          result.status === null
+            ? `signal ${result.signal ?? 'unknown'}`
+            : `exit code ${result.status}`
+        return yield* failWith(failure(`${label} failed with ${exit}`))
+      }
+      return { ...result, attempts: attempt }
     }
-    if (result.reaped !== true || result.groupExited !== true)
-      throw failure(`${label} process group exit could not be confirmed`, result.error)
-    if (result.error) throw failure(`${label} could not start or finish cleanly`, result.error)
-    if (result.status !== 0) {
-      const exit =
-        result.status === null
-          ? `signal ${result.signal ?? 'unknown'}`
-          : `exit code ${result.status}`
-      throw failure(`${label} failed with ${exit}`)
-    }
-    return { ...result, attempts: attempt }
-  }
-  // Both attempts either returned or threw above; this keeps the bound exhaustive for the type.
-  throw new Error(`${label} finished without an outcome`)
+    // Both attempts either returned or failed above; this keeps the bound exhaustive for the type.
+    return yield* refuse(`${label} finished without an outcome`)
+  })
+
+export function runOwnedHutchCommand(
+  options: RunOwnedCommandOptions
+): Promise<CommandResult & { attempts: number }> {
+  return runHostEffect(runOwnedHutchCommandEffect(options))
 }
 
 function visibleResolverOutput(output: string): string {
@@ -268,49 +315,64 @@ function visibleResolverOutput(output: string): string {
   return visible && output.endsWith('\n') ? `${visible}\n` : visible
 }
 
-export async function runPairedHutchResolution({
+type PairedHutchResolutionOptions = PassthroughCommandOptions & {
+  resolverCommand?: string
+  resolverArgs?: readonly string[]
+  writeStdout?: (chunk: string) => void
+}
+
+export const runPairedHutchResolutionEffect = ({
   resolverCommand = process.execPath,
   resolverArgs = [fileURLToPath(import.meta.url), '--resolve-paired-hutch'],
   writeStdout = (chunk) => process.stdout.write(chunk),
   ...options
-}: PassthroughCommandOptions & {
-  resolverCommand?: string
-  resolverArgs?: readonly string[]
-  writeStdout?: (chunk: string) => void
-}): Promise<PairedHutchResolution> {
-  const result = await runOwnedHutchCommand({
-    ...options,
-    command: resolverCommand,
-    args: resolverArgs,
-    label: 'Paired Hutch resolution',
-    writeStdout: (chunk) => emit(visibleResolverOutput(chunk), writeStdout),
+}: PairedHutchResolutionOptions): Effect.Effect<PairedHutchResolution, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const result = yield* runOwnedHutchCommandEffect({
+      ...options,
+      command: resolverCommand,
+      args: resolverArgs,
+      label: 'Paired Hutch resolution',
+      writeStdout: (chunk) => emit(visibleResolverOutput(chunk), writeStdout),
+    })
+    const matches = result.stdout
+      .split(/\r?\n/)
+      .filter((line: string) => line.startsWith(resolverMarker))
+    if (matches.length !== 1)
+      return yield* refuse('Paired Hutch resolver did not return exactly one executable path')
+    const binary = matches[0].slice(resolverMarker.length)
+    if (!isAbsolute(binary))
+      return yield* refuse('Paired Hutch resolver returned a non-absolute executable path')
+    return { binary, attempts: result.attempts }
   })
-  const matches = result.stdout
-    .split(/\r?\n/)
-    .filter((line: string) => line.startsWith(resolverMarker))
-  if (matches.length !== 1)
-    throw new Error('Paired Hutch resolver did not return exactly one executable path')
-  const binary = matches[0].slice(resolverMarker.length)
-  if (!isAbsolute(binary))
-    throw new Error('Paired Hutch resolver returned a non-absolute executable path')
-  return { binary, attempts: result.attempts }
+
+export function runPairedHutchResolution(
+  options: PairedHutchResolutionOptions = {}
+): Promise<PairedHutchResolution> {
+  return runHostEffect(runPairedHutchResolutionEffect(options))
 }
 
-export async function runHutchCottontailPreflight({
+type HutchCottontailPreflightOptions = PassthroughCommandOptions & {
+  binary: string
+  args?: readonly string[]
+}
+
+export const runHutchCottontailPreflightEffect = ({
   binary,
   args = cottontailPreflightArgs,
   ...options
-}: PassthroughCommandOptions & {
-  binary: string
-  args?: readonly string[]
-}): Promise<{ attempts: number; status: 0 }> {
-  const result = await runOwnedHutchCommand({
+}: HutchCottontailPreflightOptions) =>
+  runOwnedHutchCommandEffect({
     ...options,
     command: binary,
     args,
     label: 'Pinned Hutch Cottontail preflight',
-  })
-  return { attempts: result.attempts, status: 0 }
+  }).pipe(Effect.map((result) => ({ attempts: result.attempts, status: 0 as const })))
+
+export function runHutchCottontailPreflight(
+  options: HutchCottontailPreflightOptions
+): Promise<{ attempts: number; status: 0 }> {
+  return runHostEffect(runHutchCottontailPreflightEffect(options))
 }
 
 export interface ResolveHutchForProcessOptions {
@@ -323,7 +385,7 @@ export interface ResolveHutchForProcessOptions {
   writeStdout?: (output: string) => void
 }
 
-export async function resolveHutchForProcess({
+export const resolveHutchForProcessEffect = ({
   cwd = process.cwd(),
   environment = process.env,
   platform = process.platform,
@@ -331,22 +393,29 @@ export async function resolveHutchForProcess({
   userHome = homedir(),
   resolver,
   writeStdout = (output) => process.stdout.write(output),
-}: ResolveHutchForProcessOptions = {}): Promise<ResolvedPairedHutch> {
-  const target = nativeLinuxTarget(platform, arch)
-  validateRunOwnedHome(environment)
-  const pairedResolver = resolver ?? resolverFromProject(cwd)
-  const resolved = await resolvePairedHutch({
-    resolver: pairedResolver,
-    environment,
-    platform,
-    arch,
-    userHome,
+}: ResolveHutchForProcessOptions = {}): Effect.Effect<ResolvedPairedHutch, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const target = yield* hostSync(() => nativeLinuxTarget(platform, arch))
+    yield* hostSync(() => validateRunOwnedHome(environment))
+    const pairedResolver = resolver ?? (yield* hostSync(() => resolverFromProject(cwd)))
+    const resolved = yield* resolvePairedHutchEffect({
+      resolver: pairedResolver,
+      environment,
+      platform,
+      arch,
+      userHome,
+    })
+    const expectedBinary = ownedPairedBinary(environment, target)
+    if (resolve(resolved.binary) !== resolve(expectedBinary))
+      return yield* refuse('Resolved Hutch executable is outside the run-owned paired cache')
+    yield* hostSync(() => writeStdout(`${resolverMarker}${resolved.binary}\n`))
+    return resolved
   })
-  const expectedBinary = ownedPairedBinary(environment, target)
-  if (resolve(resolved.binary) !== resolve(expectedBinary))
-    throw new Error('Resolved Hutch executable is outside the run-owned paired cache')
-  writeStdout(`${resolverMarker}${resolved.binary}\n`)
-  return resolved
+
+export function resolveHutchForProcess(
+  options: ResolveHutchForProcessOptions = {}
+): Promise<ResolvedPairedHutch> {
+  return runHostEffect(resolveHutchForProcessEffect(options))
 }
 
 /**
@@ -382,7 +451,7 @@ export interface RunCottontailPreflightOptions {
   writeLog?: (message: string) => void
 }
 
-export async function runCottontailPreflight({
+export const runCottontailPreflightEffect = ({
   cwd = process.cwd(),
   environment = process.env,
   platform = process.platform,
@@ -391,51 +460,82 @@ export async function runCottontailPreflight({
   resolveHutch = runPairedHutchResolution,
   runPreflight = runHutchCottontailPreflight,
   writeLog = (message) => console.log(message),
-}: RunCottontailPreflightOptions = {}): Promise<{ attempts: number; status: 0 }> {
-  const target = nativeLinuxTarget(platform, arch)
-  validateRunOwnedHome(environment)
-  if (environment.DASH_ARTIFACTS_BASE_URL !== canonicalArtifactsBaseUrl)
-    throw new Error(`Expected canonical artifact host ${canonicalArtifactsBaseUrl}`)
-  if (
-    environment.ELECTROBUN_RELEASES_BASE_URL &&
-    environment.ELECTROBUN_RELEASES_BASE_URL !== canonicalReleasesBaseUrl
-  )
-    throw new Error(`Expected trusted Electrobun releases source ${canonicalReleasesBaseUrl}`)
-
-  const controller = new AbortController()
-  let caughtSignal: string | undefined
-  const abort = (signalName: string): void => {
-    if (caughtSignal) return
-    caughtSignal = signalName
-    controller.abort(preflightCancellationError(signalName))
-  }
-  const onSigint = () => abort('SIGINT')
-  const onSigterm = () => abort('SIGTERM')
-  signalSource.once('SIGINT', onSigint)
-  signalSource.once('SIGTERM', onSigterm)
-  try {
-    const resolution = await resolveHutch({
-      cwd,
-      env: environment,
-      signal: controller.signal,
-    })
-    const expectedBinary = ownedPairedBinary(environment, target)
-    if (resolve(resolution.binary) !== resolve(expectedBinary))
-      throw new Error('Paired Hutch resolution returned a path outside the run-owned cache')
-    const result = await runPreflight({
-      binary: resolution.binary,
-      cwd,
-      env: environment,
-      signal: controller.signal,
-    })
-    writeLog(
-      `Pinned Cottontail ${cottontailPreflightArgs[2]} is available in the verified Hutch release store.`
+}: RunCottontailPreflightOptions = {}): Effect.Effect<
+  { attempts: number; status: 0 },
+  HostOperationFailure
+> =>
+  Effect.gen(function* () {
+    const target = yield* hostSync(() => nativeLinuxTarget(platform, arch))
+    yield* hostSync(() => validateRunOwnedHome(environment))
+    if (environment.DASH_ARTIFACTS_BASE_URL !== canonicalArtifactsBaseUrl)
+      return yield* refuse(`Expected canonical artifact host ${canonicalArtifactsBaseUrl}`)
+    if (
+      environment.ELECTROBUN_RELEASES_BASE_URL &&
+      environment.ELECTROBUN_RELEASES_BASE_URL !== canonicalReleasesBaseUrl
     )
-    return result
-  } finally {
-    signalSource.removeListener('SIGINT', onSigint)
-    signalSource.removeListener('SIGTERM', onSigterm)
-  }
+      return yield* refuse(
+        `Expected trusted Electrobun releases source ${canonicalReleasesBaseUrl}`
+      )
+
+    // SIGINT and SIGTERM cancel the owned commands through one signal; the listeners are scoped
+    // to the run, so they are removed however it ends.
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const controller = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const owned = new AbortController()
+            let caughtSignal: string | undefined
+            const abort = (signalName: string): void => {
+              if (caughtSignal) return
+              caughtSignal = signalName
+              owned.abort(preflightCancellationError(signalName))
+            }
+            const onSigint = () => abort('SIGINT')
+            const onSigterm = () => abort('SIGTERM')
+            signalSource.once('SIGINT', onSigint)
+            signalSource.once('SIGTERM', onSigterm)
+            return { owned, onSigint, onSigterm }
+          }),
+          ({ onSigint, onSigterm }) =>
+            Effect.sync(() => {
+              signalSource.removeListener('SIGINT', onSigint)
+              signalSource.removeListener('SIGTERM', onSigterm)
+            })
+        ).pipe(Effect.map(({ owned }) => owned))
+        const resolution = yield* hostNative(() =>
+          resolveHutch({
+            cwd,
+            env: environment,
+            signal: controller.signal,
+          })
+        )
+        const expectedBinary = ownedPairedBinary(environment, target)
+        if (resolve(resolution.binary) !== resolve(expectedBinary))
+          return yield* refuse(
+            'Paired Hutch resolution returned a path outside the run-owned cache'
+          )
+        const result = yield* hostNative(() =>
+          runPreflight({
+            binary: resolution.binary,
+            cwd,
+            env: environment,
+            signal: controller.signal,
+          })
+        )
+        yield* hostSync(() =>
+          writeLog(
+            `Pinned Cottontail ${cottontailPreflightArgs[2]} is available in the verified Hutch release store.`
+          )
+        )
+        return result
+      })
+    )
+  })
+
+export function runCottontailPreflight(
+  options: RunCottontailPreflightOptions = {}
+): Promise<{ attempts: number; status: 0 }> {
+  return runHostEffect(runCottontailPreflightEffect(options))
 }
 
 /** The command line the release build runs. */
@@ -447,7 +547,7 @@ export interface RunCottontailPreflightCliOptions {
   setExitCode?: (code: number) => void
 }
 
-export async function runCottontailPreflightCli({
+export const runCottontailPreflightCliEffect = ({
   argv = process.argv,
   resolveHutch = () => resolveHutchForProcess(),
   runPreflight = () => runCottontailPreflight(),
@@ -455,14 +555,21 @@ export async function runCottontailPreflightCli({
   setExitCode = (code) => {
     process.exitCode = code
   },
-}: RunCottontailPreflightCliOptions = {}): Promise<void> {
-  try {
-    const running = argv[2] === '--resolve-paired-hutch' ? resolveHutch() : runPreflight()
-    await running
-  } catch (error) {
-    writeError(error instanceof Error ? error.message : String(error))
-    setExitCode(preflightExitCode(error))
-  }
+}: RunCottontailPreflightCliOptions = {}): Effect.Effect<void> =>
+  hostNative(() => (argv[2] === '--resolve-paired-hutch' ? resolveHutch() : runPreflight())).pipe(
+    Effect.asVoid,
+    Effect.catch(({ original }) =>
+      Effect.sync(() => {
+        writeError(original instanceof Error ? original.message : String(original))
+        setExitCode(preflightExitCode(original))
+      })
+    )
+  )
+
+export function runCottontailPreflightCli(
+  options: RunCottontailPreflightCliOptions = {}
+): Promise<void> {
+  return runHostEffect(runCottontailPreflightCliEffect(options))
 }
 
 export async function runIfEntrypoint({
