@@ -1447,6 +1447,20 @@
 .workspace-app-library__tile[data-drop-position='after']::before {
   inset-inline-end: 0;
 }
+.workspace-app-library__tile-actions {
+  position: absolute;
+  inset-block-end: calc(var(--control-height-xs) / -2);
+  inset-inline-start: 50%;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 0.5);
+  padding: calc(var(--spacing) * 0.5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow-xs);
+  transform: translateX(-50%);
+}
 .workspace-app-library__tile-actions,
 .workspace-app-library__reorder-actions {
   opacity: 0;
@@ -1468,6 +1482,7 @@
 }
 .workspace-app-library__tile-media {
   position: relative;
+  margin-block-end: calc(var(--spacing) * 2);
 }
 .workspace-app-library__tile-icon {
   display: flex;

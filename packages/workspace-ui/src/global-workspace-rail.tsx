@@ -7,7 +7,7 @@ import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/sid
 import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Home, LayoutGrid, Map, Plug } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
-import { type JSX } from '@solidjs/web'
+import { Dynamic, type JSX } from '@solidjs/web'
 
 import { findWorkspaceApp, type WorkspaceAppId } from './workspace-apps'
 
@@ -184,7 +184,6 @@ export function globalWorkspaceRailSlots(props: {
               <For each={props.views}>
                 {(view, index) => {
                   const railPosition = () => index() + 1 + (props.onOpenHome ? 1 : 0)
-                  const Icon = viewIcon(view) ?? Map
                   const active = () =>
                     !props.libraryActive && !props.homeActive && props.view === view
                   const onIntent = () => props.onViewIntent?.(view)
@@ -258,7 +257,7 @@ export function globalWorkspaceRailSlots(props: {
                           setDropPosition(undefined)
                         }}
                       >
-                        <Icon aria-hidden="true" />
+                        <Dynamic component={viewIcon(view) ?? Map} aria-hidden="true" />
                       </SideRailItem>
                     </div>
                   )
