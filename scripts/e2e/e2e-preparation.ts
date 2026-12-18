@@ -1,4 +1,6 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { Effect, Result } from 'effect'
+import { HostOperationFailure, hostNative, runHostEffect } from '../tooling/host-effect.ts'
 
 /** One preparation step: the command and the arguments it is run with. */
 export interface PreparationCommand {
@@ -30,20 +32,32 @@ function errorCode(cause: unknown): unknown {
     : undefined
 }
 
-export function runInheritedCommand(
+/**
+ * Runs one command with the terminal inherited. The abort signal stops its process tree and the
+ * command fails once it has closed; interrupting the effect does the same and waits for the close.
+ */
+export function runInheritedCommandEffect(
   command: string,
   args: readonly string[],
   abortSignal?: AbortSignal | null,
   environment: NodeJS.ProcessEnv = process.env
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (abortSignal?.aborted) return reject(new Error('Preparation aborted'))
-    const child = spawn(command, [...args], {
-      stdio: 'inherit',
-      detached: process.platform !== 'win32',
-      env: environment,
-    })
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.callback<void, HostOperationFailure>((resume) => {
+    const fail = (cause: unknown) => resume(Effect.fail(new HostOperationFailure(cause)))
+    if (abortSignal?.aborted) return fail(new Error('Preparation aborted'))
+    let child: ChildProcess
+    try {
+      child = spawn(command, [...args], {
+        stdio: 'inherit',
+        detached: process.platform !== 'win32',
+        env: environment,
+      })
+    } catch (cause) {
+      return fail(cause)
+    }
     let error: unknown
+    let closed = false
+    let afterClose: (() => void) | undefined
     const stop = () => {
       try {
         if (process.platform === 'win32') child.kill('SIGTERM')
@@ -58,10 +72,12 @@ export function runInheritedCommand(
       error ??= cause
     })
     child.once('close', (status, signal) => {
+      closed = true
       abortSignal?.removeEventListener('abort', stop)
-      if (error) return reject(error)
-      if (status === 0 && !abortSignal?.aborted) return resolve()
-      reject(
+      afterClose?.()
+      if (error) return fail(error)
+      if (status === 0 && !abortSignal?.aborted) return resume(Effect.void)
+      fail(
         new Error(
           `${command} ${args.join(' ')} failed with ${
             abortSignal?.aborted
@@ -73,24 +89,68 @@ export function runInheritedCommand(
         )
       )
     })
+    // An interrupted run still owns its process tree: stop it and wait until it has closed.
+    return Effect.callback<void>((done) => {
+      if (closed) return done(Effect.void)
+      afterClose = () => done(Effect.void)
+      stop()
+    })
+  })
+}
+
+export function runInheritedCommand(
+  command: string,
+  args: readonly string[],
+  abortSignal?: AbortSignal | null,
+  environment: NodeJS.ProcessEnv = process.env
+): Promise<void> {
+  return runHostEffect(runInheritedCommandEffect(command, args, abortSignal, environment))
+}
+
+/**
+ * Runs every preparation step at once and waits for each to settle before reporting failures, so
+ * a sibling process is never abandoned when one command fails early.
+ */
+export function runE2ePreparationEffect(
+  runCommand?: PreparationRunner,
+  commands: readonly PreparationCommand[] = e2ePreparationCommands,
+  signal?: AbortSignal
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const results = yield* Effect.all(
+      commands.map(({ command, args }) =>
+        runCommand
+          ? hostNative(() => runCommand(command, [...args], signal))
+          : runInheritedCommandEffect(command, args, signal)
+      ),
+      { concurrency: 'unbounded', mode: 'result' }
+    )
+    const failures = results.flatMap((result, index) => {
+      if (Result.isSuccess(result)) return []
+      const { command, args } = commands[index]
+      const cause = result.failure.original
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      return [new Error(`${command} ${args.join(' ')} failed: ${reason}`, { cause })]
+    })
+    if (failures.length > 0)
+      return yield* Effect.fail(
+        new HostOperationFailure(new AggregateError(failures, 'E2E preparation failed'))
+      )
   })
 }
 
 // Wait for every preparation process to settle before reporting failures. This
 // avoids abandoning a sibling process if one command fails early.
-export async function runE2ePreparation(
+export function runE2ePreparation(
   runCommand: PreparationRunner = runInheritedCommand,
   commands: readonly PreparationCommand[] = e2ePreparationCommands,
   signal?: AbortSignal
 ): Promise<void> {
-  const results = await Promise.allSettled(
-    commands.map(({ command, args }) => runCommand(command, [...args], signal))
+  return runHostEffect(
+    runE2ePreparationEffect(
+      runCommand === runInheritedCommand ? undefined : runCommand,
+      commands,
+      signal
+    )
   )
-  const failures = results.flatMap((result, index) => {
-    if (result.status === 'fulfilled') return []
-    const { command, args } = commands[index]
-    const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
-    return [new Error(`${command} ${args.join(' ')} failed: ${reason}`, { cause: result.reason })]
-  })
-  if (failures.length > 0) throw new AggregateError(failures, 'E2E preparation failed')
 }
