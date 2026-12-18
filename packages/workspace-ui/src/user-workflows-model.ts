@@ -393,11 +393,15 @@ const SKIP_REASON_TEXT: Readonly<Record<UserWorkflowSkipReason, string>> = {
  * missed due times it caught up on. Empty for any other run.
  */
 export function runSkipDetail(run: UserWorkflowRun): string {
+  if (run.paused?.budget && runIsActive(run))
+    return "Paused: the workspace's spend budget is used up. Resume it once there is budget."
   const more = run.coalesced ?? 0
   if (run.state === 'skipped' && run.skipReason) {
     const times = more > 0 ? ` (${more + 1} due times)` : ''
     return `Skipped: ${SKIP_REASON_TEXT[run.skipReason]}${times}`
   }
+  if (run.failure?.code === 'WORKSPACE_BUDGET_EXHAUSTED' && more > 0)
+    return `${more + 1} due times were not started`
   if (more > 0) return `Caught up on ${more + 1} missed due times`
   return ''
 }
@@ -430,6 +434,8 @@ export function workflowErrorMessage(error: unknown): string {
       return 'Approve this version before a webhook can start it.'
     case 'USER_WORKFLOW_PROPOSAL_NOT_APPROVED':
       return 'Only you can start a version no one has approved.'
+    case 'USER_WORKFLOW_BUDGET_EXHAUSTED':
+      return "The workspace's spend budget is used up, so no agent step can start."
     case 'USER_WORKFLOW_WEBHOOK_RATE_LIMITED':
       return 'Too many webhook deliveries for this workflow. Try again shortly.'
     case 'USER_WORKFLOW_WEBHOOK_UNAVAILABLE':
@@ -519,6 +525,8 @@ export function failureText(code: string, kind?: UserWorkflowStep['kind']): stri
       return "The agent did not write the step's output"
     case 'STEP_OUTPUT_INVALID':
       return "The agent's output does not match the step"
+    case 'WORKSPACE_BUDGET_EXHAUSTED':
+      return "Not started: the workspace's spend budget was used up"
     default:
       return code
   }
