@@ -3,21 +3,14 @@
 // `.tar.zst` archives through the system `tar`, which needs `zstd` on PATH; without one they all fail
 // with "Child returned status 127" and the real cause is lost in the noise. When a real `zstd` is
 // present it is always used and nothing here runs.
+import { Effect } from 'effect'
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { hostSync, runHostSync } from './host-effect.ts'
 
-export function ensureZstd(
-  which: (command: string) => string | null = Bun.which
-): 'system' | 'shim' {
-  if (which('zstd')) return 'system'
-  const directory = join(tmpdir(), `adea-zstd-shim-${process.getuid?.() ?? 0}`)
-  mkdirSync(directory, { recursive: true })
-  const launcher = join(directory, 'zstd')
-  const target = join(import.meta.dir, 'zstd-shim-bin.ts')
-  writeFileSync(launcher, `#!/bin/sh\nexec "${process.execPath}" "${target}" "$@"\n`)
-  chmodSync(launcher, 0o755)
-  process.env.PATH = `${directory}${delimiter}${process.env.PATH ?? ''}`
+/** Bun.spawn and Bun.spawnSync, handed the live environment when a call names none. */
+function passLiveEnvironmentToBunSpawn(): void {
   // Bun.spawn and Bun.spawnSync start children with the environment the process began with, not with
   // later changes to process.env, so hand them the updated PATH explicitly (node:child_process
   // already reads the live one).
@@ -35,7 +28,30 @@ export function ensureZstd(
       return original.apply(Bun, args)
     }
   }
-  return 'shim'
+}
+
+export const ensureZstdEffect = (which: (command: string) => string | null = Bun.which) =>
+  Effect.gen(function* () {
+    if (yield* hostSync(() => which('zstd'))) return 'system' as const
+    const directory = join(tmpdir(), `adea-zstd-shim-${process.getuid?.() ?? 0}`)
+    const launcher = join(directory, 'zstd')
+    const target = join(import.meta.dir, 'zstd-shim-bin.ts')
+    yield* hostSync(() => {
+      mkdirSync(directory, { recursive: true })
+      writeFileSync(launcher, `#!/bin/sh\nexec "${process.execPath}" "${target}" "$@"\n`)
+      chmodSync(launcher, 0o755)
+    })
+    yield* Effect.sync(() => {
+      process.env.PATH = `${directory}${delimiter}${process.env.PATH ?? ''}`
+      passLiveEnvironmentToBunSpawn()
+    })
+    return 'shim' as const
+  })
+
+export function ensureZstd(
+  which: (command: string) => string | null = Bun.which
+): 'system' | 'shim' {
+  return runHostSync(ensureZstdEffect(which))
 }
 
 ensureZstd()

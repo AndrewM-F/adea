@@ -6,9 +6,11 @@
 // entries (`./server`, `./start`, ...) are server, not client. `buildEntryPointMap` derives the map;
 // `.adea/entry-points.json` is the committed copy, and scripts/tooling/entry-point-map.test.ts fails when the
 // two disagree or a workspace package has no disposition.
+import { Effect } from 'effect'
 import { readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { hostSync, runHostMain, runHostSync } from './host-effect.ts'
 
 export const CLASSES: readonly string[] = ['client', 'server', 'native', 'tooling']
 
@@ -64,16 +66,24 @@ const SERVER_EXPORT =
 const NATIVE_ROOTS = new Set(['apps/desktop', 'apps/mobile'])
 const TOOLING_ROOTS = new Set(['packages/config'])
 
-export function workspaceRoots(root: string): string[] {
-  const roots: string[] = []
-  for (const group of ['apps', 'packages']) {
-    const base = join(root, group)
-    if (!existsSync(base)) continue
-    for (const name of readdirSync(base).toSorted()) {
-      if (existsSync(join(base, name, 'package.json'))) roots.push(`${group}/${name}`)
+export const workspaceRootsEffect = (root: string) =>
+  Effect.gen(function* () {
+    const roots: string[] = []
+    for (const group of ['apps', 'packages']) {
+      const base = join(root, group)
+      if (!(yield* hostSync(() => existsSync(base)))) continue
+      const names = yield* hostSync(() => readdirSync(base))
+      // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target; `names` is a fresh copy
+      for (const name of names.sort()) {
+        if (yield* hostSync(() => existsSync(join(base, name, 'package.json'))))
+          roots.push(`${group}/${name}`)
+      }
     }
-  }
-  return roots
+    return roots
+  })
+
+export function workspaceRoots(root: string): string[] {
+  return runHostSync(workspaceRootsEffect(root))
 }
 
 /** Each root's disposition from backend-checks: the target, protected or server list it appears in. */
@@ -98,38 +108,52 @@ function classify(root: string, source: DispositionSource, exportKey: string): E
 }
 
 /** The entry-point map for `root` (the repository root): packages, their dispositions and entries. */
+export const buildEntryPointMapEffect = (root: string) =>
+  Effect.gen(function* () {
+    // Both files are this map's entire input, so they are read as the shapes declared above.
+    const checks = yield* hostSync(
+      () =>
+        JSON.parse(readFileSync(join(root, '.adea/backend-checks.json'), 'utf8')) as BackendChecks
+    )
+    const packages: Record<string, PackageEntry> = {}
+    for (const dir of yield* workspaceRootsEffect(root)) {
+      const manifest = yield* hostSync(
+        () => JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8')) as WorkspaceManifest
+      )
+      const disposition = dispositionsOf(dir, checks)
+      const exportKeys = manifest.exports
+        ? typeof manifest.exports === 'string'
+          ? ['.']
+          : Object.keys(manifest.exports)
+        : []
+      const entries: Record<string, EntryClassification> = {}
+      for (const key of exportKeys) {
+        entries[key] = disposition ? classify(dir, disposition.source, key) : 'unmapped'
+      }
+      packages[dir] = {
+        name: manifest.name,
+        disposition: disposition ? `${disposition.source}:${disposition.id}` : 'unmapped',
+        entries,
+      }
+    }
+    return { version: 1, packages } satisfies EntryPointMap
+  })
+
+/** The entry-point map for `root` (the repository root): packages, their dispositions and entries. */
 export function buildEntryPointMap(root: string): EntryPointMap {
-  // Both files are this map's entire input, so they are read as the shapes declared above.
-  const checks = JSON.parse(
-    readFileSync(join(root, '.adea/backend-checks.json'), 'utf8')
-  ) as BackendChecks
-  const packages: Record<string, PackageEntry> = {}
-  for (const dir of workspaceRoots(root)) {
-    const manifest = JSON.parse(
-      readFileSync(join(root, dir, 'package.json'), 'utf8')
-    ) as WorkspaceManifest
-    const disposition = dispositionsOf(dir, checks)
-    const exportKeys = manifest.exports
-      ? typeof manifest.exports === 'string'
-        ? ['.']
-        : Object.keys(manifest.exports)
-      : []
-    const entries: Record<string, EntryClassification> = {}
-    for (const key of exportKeys) {
-      entries[key] = disposition ? classify(dir, disposition.source, key) : 'unmapped'
-    }
-    packages[dir] = {
-      name: manifest.name,
-      disposition: disposition ? `${disposition.source}:${disposition.id}` : 'unmapped',
-      entries,
-    }
-  }
-  return { version: 1, packages }
+  return runHostSync(buildEntryPointMapEffect(root))
 }
 
-if (import.meta.main) {
-  const root = join(dirname(fileURLToPath(import.meta.url)), '../..')
-  const map = buildEntryPointMap(root)
-  writeFileSync(join(root, '.adea/entry-points.json'), JSON.stringify(map, null, 2) + '\n')
-  console.log(`wrote ${relative(root, join(root, '.adea/entry-points.json'))}`)
-}
+/** Writes the committed copy, `.adea/entry-points.json`, from the repository at `root`. */
+export const writeEntryPointMapEffect = (root: string) =>
+  Effect.gen(function* () {
+    const map = yield* buildEntryPointMapEffect(root)
+    const target = join(root, '.adea/entry-points.json')
+    yield* hostSync(() => writeFileSync(target, JSON.stringify(map, null, 2) + '\n'))
+    console.log(`wrote ${relative(root, target)}`)
+  })
+
+if (import.meta.main)
+  await runHostMain(
+    writeEntryPointMapEffect(join(dirname(fileURLToPath(import.meta.url)), '../..'))
+  )

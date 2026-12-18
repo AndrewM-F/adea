@@ -4,8 +4,10 @@
  * deployment, email and observation proofs stay separate from this scan.
  * This module performs no infrastructure, credential or permission changes.
  */
+import { Effect } from 'effect'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { hostSync, runHostSync } from './host-effect.ts'
 
 const REPOSITORY_ROOT = join(import.meta.dirname, '../..')
 
@@ -116,6 +118,12 @@ export const FORBIDDEN_MIGRATION_MARKERS = [
   'oldDataReconciliation',
 ] as const
 
+/** A fresh, sorted copy of `values`. */
+function sorted(values: readonly string[]): string[] {
+  // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target; the copy is fresh
+  return [...values].sort()
+}
+
 /**
  * The source files of the approved scope, and every path that could not be read.
  *
@@ -124,81 +132,108 @@ export const FORBIDDEN_MIGRATION_MARKERS = [
  * here", and a scan that could not see a file must not claim the file is
  * clean.
  */
-export function scanSourceTree(options: SourceScanOptions = {}): SourceScan {
-  const root = options.root ?? REPOSITORY_ROOT
-  const reader = options.reader ?? defaultSourceReader()
-  const roots = options.roots ?? SOURCE_SCAN_ROOTS
-  const extensions = options.extensions ?? SOURCE_SCAN_EXTENSIONS
-  const files: string[] = []
-  const unreadable: string[] = []
-  const visit = (current: string) => {
-    let entries: SourceScanEntry[]
-    try {
-      entries = reader.readDirectory(current)
-    } catch {
-      unreadable.push(relative(root, current))
-      return
-    }
-    for (const entry of entries) {
-      if (SOURCE_SCAN_SKIPPED_DIRECTORIES.includes(entry.name) || entry.name.startsWith('.'))
+export const scanSourceTreeEffect = (options: SourceScanOptions = {}) =>
+  Effect.gen(function* () {
+    const root = options.root ?? REPOSITORY_ROOT
+    const reader = options.reader ?? defaultSourceReader()
+    const roots = options.roots ?? SOURCE_SCAN_ROOTS
+    const extensions = options.extensions ?? SOURCE_SCAN_EXTENSIONS
+    const files: string[] = []
+    const unreadable: string[] = []
+    const pending = roots.map((directory) => join(root, directory))
+    // Depth-first, in the order the directories list their entries, as a recursive walk would.
+    while (pending.length > 0) {
+      const current = pending.shift()!
+      const entries = yield* hostSync(() => reader.readDirectory(current)).pipe(
+        Effect.orElseSucceed(() => null)
+      )
+      if (entries === null) {
+        unreadable.push(relative(root, current))
         continue
-      const path = join(current, entry.name)
-      if (entry.isDirectory) visit(path)
-      else if (extensions.some((extension) => entry.name.endsWith(extension))) files.push(path)
+      }
+      const subdirectories: string[] = []
+      for (const entry of entries) {
+        if (SOURCE_SCAN_SKIPPED_DIRECTORIES.includes(entry.name) || entry.name.startsWith('.'))
+          continue
+        const path = join(current, entry.name)
+        if (entry.isDirectory) subdirectories.push(path)
+        else if (extensions.some((extension) => entry.name.endsWith(extension))) files.push(path)
+      }
+      pending.unshift(...subdirectories)
     }
-  }
-  for (const directory of roots) visit(join(root, directory))
-  return { files: files.toSorted(), unreadable: unreadable.toSorted() }
+    return { files: sorted(files), unreadable: sorted(unreadable) } satisfies SourceScan
+  })
+
+/**
+ * The source files of the approved scope, and every path that could not be read.
+ *
+ * A root or subtree that cannot be read is **reported**, never treated as an
+ * empty tree.
+ */
+export function scanSourceTree(options: SourceScanOptions = {}): SourceScan {
+  return runHostSync(scanSourceTreeEffect(options))
 }
 
-function readScannedFile(
+/** One scanned file's text, or undefined with its path recorded as unreadable. */
+const readScannedFile = (
   file: string,
   root: string,
   reader: SourceScanReader,
   unreadable: string[]
-): string | undefined {
-  try {
-    return reader.readFile(file)
-  } catch {
-    unreadable.push(relative(root, file))
-    return undefined
-  }
-}
+) =>
+  hostSync(() => reader.readFile(file)).pipe(
+    Effect.orElseSucceed(() => {
+      unreadable.push(relative(root, file))
+      return undefined
+    })
+  )
+
+/** Lexical database/auth binding references in the explicitly reported source scope. */
+export const inventoryDatabaseDependenciesEffect = (options: SourceScanOptions = {}) =>
+  Effect.gen(function* () {
+    const root = options.root ?? REPOSITORY_ROOT
+    const reader = options.reader ?? defaultSourceReader()
+    const scan = yield* scanSourceTreeEffect({ ...options, reader })
+    const unreadable = [...scan.unreadable]
+    const hits: string[] = []
+    for (const file of scan.files) {
+      const source = yield* readScannedFile(file, root, reader, unreadable)
+      if (source === undefined) continue
+      if (/DATABASE_URL|HYPERDRIVE|@adea-ai\/(?:auth|db)|better-auth/.test(source))
+        hits.push(relative(root, file))
+    }
+    return { hits: sorted(hits), unreadable: sorted(unreadable) } satisfies SourceScanResult
+  })
 
 /** Lexical database/auth binding references in the explicitly reported source scope. */
 export function inventoryDatabaseDependencies(options: SourceScanOptions = {}): SourceScanResult {
-  const root = options.root ?? REPOSITORY_ROOT
-  const reader = options.reader ?? defaultSourceReader()
-  const scan = scanSourceTree({ ...options, reader })
-  const unreadable = [...scan.unreadable]
-  const hits: string[] = []
-  for (const file of scan.files) {
-    const source = readScannedFile(file, root, reader, unreadable)
-    if (source === undefined) continue
-    if (/DATABASE_URL|HYPERDRIVE|@adea-ai\/(?:auth|db)|better-auth/.test(source))
-      hits.push(relative(root, file))
-  }
-  return { hits: hits.toSorted(), unreadable: unreadable.toSorted() }
+  return runHostSync(inventoryDatabaseDependenciesEffect(options))
 }
 
 /** The forbidden legacy-import, dual-write and reconciliation markers found. */
-export function scanForbiddenMigrationMarkers(options: SourceScanOptions = {}): SourceScanResult {
-  const root = options.root ?? REPOSITORY_ROOT
-  const reader = options.reader ?? defaultSourceReader()
-  const scan = scanSourceTree({ ...options, reader })
-  const unreadable = [...scan.unreadable]
-  const hits: string[] = []
-  for (const file of scan.files) {
-    // A test may legitimately name a forbidden marker to assert its absence;
-    // the migration itself must not carry one.
-    if (file.includes('.test.')) continue
-    const source = readScannedFile(file, root, reader, unreadable)
-    if (source === undefined) continue
-    for (const marker of FORBIDDEN_MIGRATION_MARKERS) {
-      if (source.includes(marker)) hits.push(`${relative(root, file)}: ${marker}`)
+export const scanForbiddenMigrationMarkersEffect = (options: SourceScanOptions = {}) =>
+  Effect.gen(function* () {
+    const root = options.root ?? REPOSITORY_ROOT
+    const reader = options.reader ?? defaultSourceReader()
+    const scan = yield* scanSourceTreeEffect({ ...options, reader })
+    const unreadable = [...scan.unreadable]
+    const hits: string[] = []
+    for (const file of scan.files) {
+      // A test may legitimately name a forbidden marker to assert its absence;
+      // the migration itself must not carry one.
+      if (file.includes('.test.')) continue
+      const source = yield* readScannedFile(file, root, reader, unreadable)
+      if (source === undefined) continue
+      for (const marker of FORBIDDEN_MIGRATION_MARKERS) {
+        if (source.includes(marker)) hits.push(`${relative(root, file)}: ${marker}`)
+      }
     }
-  }
-  return { hits: hits.toSorted(), unreadable: unreadable.toSorted() }
+    return { hits: sorted(hits), unreadable: sorted(unreadable) } satisfies SourceScanResult
+  })
+
+/** The forbidden legacy-import, dual-write and reconciliation markers found. */
+export function scanForbiddenMigrationMarkers(options: SourceScanOptions = {}): SourceScanResult {
+  return runHostSync(scanForbiddenMigrationMarkersEffect(options))
 }
 
 /** Source proof and dated live readback are separate inputs to authority freshness. */
@@ -263,6 +298,32 @@ export class SourceScanScopeError extends Error {
 }
 
 /** The inventory record, assembled from the repository's own sources. */
+export const railwayMigrationAcceptanceInventoryEffect = (options: SourceScanOptions = {}) =>
+  Effect.gen(function* () {
+    const coverage = sourceScanCoverage(options)
+    // An acceptance record describes the approved scope. A narrowed scan may be
+    // run and reported on its own, but it may not be recorded as the acceptance
+    // record: a record that claimed the approved scope over a narrower scan
+    // would report coverage the scan never had.
+    if (coverage.narrowed) return yield* Effect.fail(new SourceScanScopeError(coverage))
+    const dependencies = yield* inventoryDatabaseDependenciesEffect(options)
+    const markers = yield* scanForbiddenMigrationMarkersEffect(options)
+    return {
+      databaseDependencies: dependencies.hits,
+      forbiddenMigrationMarkers: markers.hits,
+      scanCoverage: coverage,
+      // Every path the scan could not read. A non-empty list means the scan did
+      // not see the whole approved scope, so the record is incomplete and the
+      // qualification fails closed on it.
+      scanIncomplete: sorted([...new Set([...dependencies.unreadable, ...markers.unreadable])]),
+      freshnessQualification: FRESHNESS_QUALIFICATION,
+      childScopes: CHILD_SCOPES,
+      relatedPullRequests: RELATED_PULL_REQUESTS,
+      remainingAcceptance: REMAINING_ACCEPTANCE,
+    }
+  })
+
+/** The inventory record, assembled from the repository's own sources. */
 export function railwayMigrationAcceptanceInventory(options: SourceScanOptions = {}): {
   databaseDependencies: string[]
   forbiddenMigrationMarkers: string[]
@@ -273,25 +334,5 @@ export function railwayMigrationAcceptanceInventory(options: SourceScanOptions =
   relatedPullRequests: typeof RELATED_PULL_REQUESTS
   remainingAcceptance: typeof REMAINING_ACCEPTANCE
 } {
-  const coverage = sourceScanCoverage(options)
-  // An acceptance record describes the approved scope. A narrowed scan may be
-  // run and reported on its own, but it may not be recorded as the acceptance
-  // record: a record that claimed the approved scope over a narrower scan
-  // would report coverage the scan never had.
-  if (coverage.narrowed) throw new SourceScanScopeError(coverage)
-  const dependencies = inventoryDatabaseDependencies(options)
-  const markers = scanForbiddenMigrationMarkers(options)
-  return {
-    databaseDependencies: dependencies.hits,
-    forbiddenMigrationMarkers: markers.hits,
-    scanCoverage: coverage,
-    // Every path the scan could not read. A non-empty list means the scan did
-    // not see the whole approved scope, so the record is incomplete and the
-    // qualification fails closed on it.
-    scanIncomplete: [...new Set([...dependencies.unreadable, ...markers.unreadable])].toSorted(),
-    freshnessQualification: FRESHNESS_QUALIFICATION,
-    childScopes: CHILD_SCOPES,
-    relatedPullRequests: RELATED_PULL_REQUESTS,
-    remainingAcceptance: REMAINING_ACCEPTANCE,
-  }
+  return runHostSync(railwayMigrationAcceptanceInventoryEffect(options))
 }
