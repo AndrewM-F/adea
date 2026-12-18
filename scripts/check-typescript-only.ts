@@ -7,8 +7,16 @@
 // Part of `bun run lint`, so a ready merge request runs it. When it fails, convert the file to
 // TypeScript (`.mjs`/`.js` to `.ts`, `.jsx` to `.tsx`, import specifiers to the new extension) or,
 // when the file must stay JavaScript, add it to the exceptions below with the reason.
+import { Effect } from 'effect'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import {
+  type HostOperationFailure,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+  runHostSync,
+} from './tooling/host-effect.ts'
 
 const root = join(import.meta.dir, '..')
 
@@ -66,19 +74,33 @@ function isExceptionSource(path: string): boolean {
 }
 
 /** Every JavaScript file in the repository, as a sorted list of POSIX-style relative paths. */
-export function javascriptFiles(directory: string = root, prefix = ''): string[] {
-  const found: string[] = []
-  for (const entry of readdirSync(join(directory, prefix), { withFileTypes: true })) {
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name
-    if (entry.isDirectory()) {
-      if (entry.name.startsWith('.') && !['.github', '.railway'].includes(entry.name)) continue
-      if (SKIPPED_DIRECTORIES.has(entry.name)) continue
-      found.push(...javascriptFiles(directory, path))
-    } else if (JAVASCRIPT.test(entry.name)) {
-      found.push(path)
+export const javascriptFilesEffect = (
+  directory: string = root,
+  prefix = ''
+): Effect.Effect<string[], HostOperationFailure> =>
+  Effect.gen(function* () {
+    const found: string[] = []
+    const entries = yield* hostSync(() =>
+      readdirSync(join(directory, prefix), { withFileTypes: true })
+    )
+    for (const entry of entries) {
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith('.') && !['.github', '.railway'].includes(entry.name)) continue
+        if (SKIPPED_DIRECTORIES.has(entry.name)) continue
+        found.push(...(yield* javascriptFilesEffect(directory, path)))
+      } else if (JAVASCRIPT.test(entry.name)) {
+        found.push(path)
+      }
     }
-  }
-  return found.toSorted()
+    // The array is built here, so sorting it in place is the same result as `toSorted`.
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    return found.sort()
+  })
+
+/** Every JavaScript file in the repository, as a sorted list of POSIX-style relative paths. */
+export function javascriptFiles(directory: string = root, prefix = ''): string[] {
+  return runHostSync(javascriptFilesEffect(directory, prefix))
 }
 
 /** JavaScript files that are neither an exception nor in the baseline: the ones that fail. */
@@ -93,7 +115,7 @@ export function pending(files: readonly string[], baseline: readonly string[]): 
   return baseline.filter((path) => present.has(path))
 }
 
-function readBaseline(): string[] {
+const readBaselineEffect: Effect.Effect<string[], HostOperationFailure> = hostSync(() => {
   try {
     const parsed: unknown = JSON.parse(readFileSync(BASELINE, 'utf8'))
     if (!Array.isArray(parsed) || parsed.some((entry) => typeof entry !== 'string'))
@@ -103,35 +125,53 @@ function readBaseline(): string[] {
     if ((error as { code?: string }).code === 'ENOENT') return []
     throw error
   }
-}
+})
 
-export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
-  const files = javascriptFiles()
-  if (argv.includes('--write-baseline')) {
-    const baseline = files.filter((path) => !isExceptionSource(path))
-    writeFileSync(BASELINE, `${JSON.stringify(baseline, null, 2)}\n`)
-    console.error(
-      `check:typescript-only: baseline holds ${baseline.length} file(s) awaiting conversion`
-    )
+/** The command: reports JavaScript outside the conversion plan and returns the exit status. */
+export const mainEffect = (
+  argv: readonly string[] = process.argv.slice(2)
+): Effect.Effect<number, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const files = yield* javascriptFilesEffect()
+    if (argv.includes('--write-baseline')) {
+      const baseline = files.filter((path) => !isExceptionSource(path))
+      yield* hostSync(() => writeFileSync(BASELINE, `${JSON.stringify(baseline, null, 2)}\n`))
+      console.error(
+        `check:typescript-only: baseline holds ${baseline.length} file(s) awaiting conversion`
+      )
+      return 0
+    }
+
+    const baseline = yield* readBaselineEffect
+    const offenders = unconverted(files, baseline)
+    const remaining = pending(files, baseline)
+    if (offenders.length > 0) {
+      for (const path of offenders) console.error(`${path}: not TypeScript`)
+      console.error(
+        `check:typescript-only: ${offenders.length} JavaScript file(s) outside the conversion plan; ` +
+          'convert them to TypeScript (a .mjs import becomes the .ts file it now names)'
+      )
+      return 1
+    }
+    if (remaining.length > 0)
+      console.error(
+        `check:typescript-only: ${remaining.length} file(s) still awaiting conversion, no new JavaScript`
+      )
     return 0
-  }
+  })
 
-  const baseline = readBaseline()
-  const offenders = unconverted(files, baseline)
-  const remaining = pending(files, baseline)
-  if (offenders.length > 0) {
-    for (const path of offenders) console.error(`${path}: not TypeScript`)
-    console.error(
-      `check:typescript-only: ${offenders.length} JavaScript file(s) outside the conversion plan; ` +
-        'convert them to TypeScript (a .mjs import becomes the .ts file it now names)'
-    )
-    return 1
-  }
-  if (remaining.length > 0)
-    console.error(
-      `check:typescript-only: ${remaining.length} file(s) still awaiting conversion, no new JavaScript`
-    )
-  return 0
+export function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
+  return runHostEffect(mainEffect(argv))
 }
 
-if (import.meta.main) process.exit(await main())
+if (import.meta.main) {
+  let code = 1
+  await runHostMain(
+    mainEffect(process.argv.slice(2)).pipe(
+      Effect.map((exit) => {
+        code = exit
+      })
+    )
+  )
+  process.exit(process.exitCode ?? code)
+}
