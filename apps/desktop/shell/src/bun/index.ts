@@ -187,6 +187,7 @@ import {
 } from '../desktop-profile'
 import { createDesktopPreferencesStore } from '../desktop-preferences-store'
 import {
+  createPeerUsageSnapshots,
   createUsageLimitsHost,
   defaultKeychainHas,
   runProviderCli,
@@ -1108,6 +1109,7 @@ const usageLimits = createUsageLimitsHost({
     flushed: () => usageLimitKeys.flushed?.() ?? Promise.resolve(),
   },
 })
+const peerUsageSnapshots = createPeerUsageSnapshots((options) => usageLimits.read(options))
 const shellVoice = createShellVoice({
   bundleDir: import.meta.dir,
   log: (message) => console.error(`desktop shell: ${message}`),
@@ -1609,6 +1611,8 @@ function composeHost(scope = identity.currentScope()): {
         // A new session's harness opens on the session, not on its folder trust prompt.
         trustHarnessFolders: true,
         providerProfileEnv: (profileId, family) => providerProfiles.launchEnv(profileId, family),
+        // One provider account on two of the person's machines shows once there (adea#403).
+        usageLimitsSnapshot: peerUsageSnapshots,
         askpassNotification: {
           windowFocused: () => desktopWindowFocused,
           enabled: () => readNotificationPreferences(DATA_DIR).enabledKinds.has('awaiting_input'),

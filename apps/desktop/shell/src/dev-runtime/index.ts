@@ -230,6 +230,7 @@ import { createSandboxSessions, type SandboxSessions } from './execution/sandbox
 import { fileSandboxStore } from './execution/sandbox/store'
 import { machinePrerequisitesOf } from './execution/prerequisites'
 import type { MachinePrerequisites } from '../../../../../packages/types/src/machine-prerequisites'
+import type { PeerUsageSnapshot } from '../../../../../packages/types/src/peer-usage-limits'
 
 export type DevRuntimeHost = Readonly<{
   roots: RootBookmarkAuthority
@@ -323,6 +324,11 @@ export type CreateDevRuntimeHostInput = {
     profileId: string,
     family: string | undefined
   ) => Promise<Readonly<Record<string, string>>>
+  /**
+   * This machine's latest usage-limit rows for the person's other machines (adea#403): answers
+   * `peer.usage.limits` over a direct pairing and the account relay. Absent, neither offers it.
+   */
+  usageLimitsSnapshot?: () => Promise<PeerUsageSnapshot>
   /** This machine's running Pi host, whose sessions Dev reads (read-only) for its own workspace. */
   piHost?: () => PiDeviceLocalHost | undefined
   /** The shipped `resources/ccusage` lockfile folder the Usage app installs ccusage from
@@ -1649,6 +1655,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         )
       },
       ...(folderSyncPeer ? { folderSync: folderSyncPeer } : {}),
+      ...(input.usageLimitsSnapshot ? { usageLimits: input.usageLimitsSnapshot } : {}),
       audit: (line) => console.info(`[peer-dev] ${line}`),
     })
   }
