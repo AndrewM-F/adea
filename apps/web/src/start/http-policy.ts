@@ -171,8 +171,13 @@ export async function finalizeDynamicResponse(
   })
 }
 
-/** The guest link page (#409); see `guestDocumentPolicy`. */
-const GUEST_DOCUMENT_PATH = '/guest'
+/**
+ * The guest link page (#409); see `guestDocumentPolicy`. The router matches paths without regard to
+ * case or trailing slashes, so `/GUEST` and `/guest/` render the same page and get the same policy.
+ */
+export function isGuestDocumentPath(pathname: string): boolean {
+  return pathname.replace(/\/+$/u, '').toLowerCase() === '/guest'
+}
 
 /**
  * The guest page's Content-Security-Policy. Scripts run only from this origin or with the
@@ -215,7 +220,7 @@ export function guestDocumentPolicy(
   request: Request,
   nonce: string = newNonce()
 ): Response {
-  if (new URL(request.url).pathname !== GUEST_DOCUMENT_PATH) return response
+  if (!isGuestDocumentPath(new URL(request.url).pathname)) return response
   if (request.method !== 'GET' && request.method !== 'HEAD') return response
   if (!response.headers.get('content-type')?.toLowerCase().startsWith('text/html')) return response
   const rewritten = new HTMLRewriter()
