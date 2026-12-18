@@ -781,8 +781,21 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // raw / 3,009,582 gzip / 712 files, then 8,857,862 / 3,009,695 / 712 (+276 / +113, no new files).
 // Only the raw total is over its cap; it grows by exactly the delta. The gzip total stays inside
 // its cap, and startup and every view stay inside theirs.
+//
+// Re-measured Dec 18 2026 07:00Z with `bun apps/desktop/scripts/client.ts` on main 725ee892 and on
+// main plus the omarchy wake, idle-sleep and review-note fixes (a woken session's chat follows its
+// new generation, idle sleep runs for the whole workspace, a person's saved line is relabelled when
+// its evidence lands, persistent toasts leave with their chat): 8,857,586 raw / 3,009,582 gzip /
+// 712 files, then 8,860,994 / 3,011,300 / 714 (+3,408 / +1,718, +2 files: the idle sleep scheduler
+// loads on its own, and the sleep planner it shares with the Dev sidebar becomes its own chunk).
+// Startup and every view stay inside their caps. The total grows by exactly its measured delta,
+// gzip rounded up to 256 bytes.
+//
+// Measured together at 09:20Z on main 0a1238e8 (the first change merged) plus the second:
+// 8,861,270 raw / 3,011,363 gzip / 714 files. The total is that measurement, gzip rounded up to
+// 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_857_862, gzipBytes: 3_009_792, fileCount: 712 },
+  total: { rawBytes: 8_861_270, gzipBytes: 3_011_584, fileCount: 714 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
