@@ -6,7 +6,7 @@ import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
-import { Download, Info, Link, Package, ShieldCheck, Trash2 } from '@lucide/solid'
+import { Download, Info, Link, Package, ShieldCheck, ShieldOff, Trash2 } from '@lucide/solid'
 import { type JSX } from '@solidjs/web'
 import {
   createEffect,
@@ -398,6 +398,10 @@ export function AppPackagesSection(props: {
     key: 'app-packages-unreadable',
   })
   createNoticeToast(failure, { key: 'app-packages-failure' })
+  createNoticeToast(
+    () => state()?.safeMode?.on && 'Safe mode is on: apps you added or downloaded are off.',
+    { key: 'app-packages-safe-mode' }
+  )
   createNoticeToast(notice, { key: 'app-packages-notice', tone: 'success' })
   let poll: ReturnType<typeof setInterval> | undefined
   const stopPolling = () => {
@@ -595,18 +599,51 @@ export function AppPackagesSection(props: {
   const linkHost = () =>
     [...DISCOVERY_SECTIONS.map((section) => section.kind), 'added'].find(sectionShown)
 
+  const safeModeOn = () => state()?.safeMode?.on === true
+  const setSafeMode = (on: boolean) =>
+    run(
+      'safe-mode',
+      () => props.service.setSafeMode!(on),
+      async () => {
+        await props.service.load()
+        setNotice(
+          on
+            ? 'Safe mode is on. Restart ADEA to clear anything those apps left running.'
+            : 'Safe mode is off. Your apps are back on.'
+        )
+      }
+    )
+
   const linkButton = () => (
-    <ActionButton
-      variant="outline"
-      size="sm"
-      class="ms-auto"
-      tooltip="Install an app or add a catalog from a link or a folder"
-      disabled={busy() !== undefined}
-      onClick={() => setLinkOpen(true)}
-    >
-      <Link aria-hidden="true" />
-      Install from link
-    </ActionButton>
+    <div class="ms-auto flex items-center gap-2">
+      <Show when={props.service.setSafeMode && state()?.safeMode}>
+        <ActionButton
+          variant="outline"
+          size="sm"
+          tooltip={
+            safeModeOn()
+              ? 'Turn the apps you added or downloaded back on'
+              : 'Turn off every app you added or downloaded, for when one breaks ADEA'
+          }
+          disabled={busy() !== undefined || (safeModeOn() && state()?.safeMode?.forced)}
+          data-app-packages-safe-mode={safeModeOn() ? 'on' : 'off'}
+          onClick={() => void setSafeMode(!safeModeOn())}
+        >
+          <ShieldOff aria-hidden="true" />
+          {safeModeOn() ? 'Turn off safe mode' : 'Safe mode'}
+        </ActionButton>
+      </Show>
+      <ActionButton
+        variant="outline"
+        size="sm"
+        tooltip="Install an app or add a catalog from a link or a folder"
+        disabled={busy() !== undefined}
+        onClick={() => setLinkOpen(true)}
+      >
+        <Link aria-hidden="true" />
+        Install from link
+      </ActionButton>
+    </div>
   )
 
   const sectionHeading = (input: { id: string; title: string; about?: string; kind: string }) => (
