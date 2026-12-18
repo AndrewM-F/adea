@@ -187,7 +187,7 @@ export type AppDescriptor = Readonly<{
   }>[]
   commands: readonly Readonly<{ id: string; title: string; shortcut?: string }>[]
   keywords?: readonly string[]
-  /** The component trees the app draws in ADEA's views, checked like a page app's. */
+  /** What the app fills in ADEA's views (trees, top-bar buttons, icons), checked like a page app's. */
   slots?: AppSlots
 }>
 
@@ -242,9 +242,17 @@ export function checkDescriptor(value: unknown, id: string): AppDescriptor {
   if (typeof layout?.sidebar !== 'boolean' || typeof layout.utilities !== 'boolean')
     fail('invalid layout')
   if (raw.surface !== 'dev') fail('installed apps use the dev surface')
+  const commands = list('commands', (item) => ({
+    id: contributionId(item, 'command'),
+    title: label(item, 'title'),
+    ...(typeof item.shortcut === 'string' ? { shortcut: label(item, 'shortcut') } : {}),
+  }))
   const slotsOf = (slots: unknown): AppSlots => {
     try {
-      return checkAppSlots(slots)
+      return checkAppSlots(
+        slots,
+        commands.map((command) => command.id)
+      )
     } catch (error) {
       return fail(error instanceof Error ? error.message : 'invalid slots')
     }
@@ -277,11 +285,7 @@ export function checkDescriptor(value: unknown, id: string): AppDescriptor {
       group: label(item, 'group'),
       ...(typeof item.description === 'string' ? { description: label(item, 'description') } : {}),
     })),
-    commands: list('commands', (item) => ({
-      id: contributionId(item, 'command'),
-      title: label(item, 'title'),
-      ...(typeof item.shortcut === 'string' ? { shortcut: label(item, 'shortcut') } : {}),
-    })),
+    commands,
     ...(Array.isArray(raw.keywords)
       ? { keywords: raw.keywords.filter((word): word is string => typeof word === 'string') }
       : {}),

@@ -747,8 +747,13 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // Learn more) with `bun run test:bundle:dev-view`, before and after on the same machine: total
 // +674 raw / +322 gzip / +1 file, Dev View shell +144 / +195, Dev terminal +144 / +192, Dev editor
 // +144 / +195. Each cap grows by exactly its measured delta, gzip total rounded up to 256 bytes.
+//
+// Re-measured Dec 18 2026 for the app slots (top bar buttons, file icon maps) and Shift-at-start
+// safe mode with `bun run test:bundle:dev-view`, before and after on the same machine: total
+// +4,665 raw / +1,602 gzip, no new files; startup +5,720 / +2,310 and every view inside its cap.
+// The total grows by exactly its measured delta, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_838_240, gzipBytes: 3_003_136, fileCount: 710 },
+  total: { rawBytes: 8_842_905, gzipBytes: 3_004_928, fileCount: 710 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

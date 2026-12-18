@@ -6,7 +6,7 @@
  */
 import { createSignal } from 'solid-js'
 
-import type { ComponentNode, ComponentSlot } from './component-tree'
+import type { ComponentNode, ComponentSlot, FileIconMaps } from './component-tree'
 import type { AppDefinition, AppOrigin, AppSettingsPage, AppWidget } from './define'
 
 export type RegisteredApp = AppDefinition & Readonly<{ origin: AppOrigin }>
@@ -155,6 +155,65 @@ export function slotContribution(
     if (tree) return Object.freeze({ app, tree })
   }
   return undefined
+}
+
+/** A top-bar button an app added, ready to draw: its app, label and what pressing it runs. */
+export type TopbarContribution = Readonly<{
+  key: string
+  app: RegisteredApp
+  label: string
+  run: () => void | Promise<void>
+}>
+
+/**
+ * The buttons apps add at the end of the top bar while `activeAppId`'s view is open: every app's
+ * global buttons, and the open app's own `scope: 'app'` ones, in registration order.
+ */
+export function topbarContributions(
+  activeAppId: string | undefined,
+  from: readonly RegisteredApp[] = registeredApps()
+): readonly TopbarContribution[] {
+  return Object.freeze(
+    from.flatMap((app) =>
+      (app.slots?.['topbar.end'] ?? []).flatMap((item) => {
+        if (item.scope === 'app' && app.id !== activeAppId) return []
+        const command = app.commands?.find((candidate) => candidate.id === item.command)
+        if (!command) return []
+        return [
+          Object.freeze({
+            key: contributionKey(app, item.command),
+            app,
+            label: item.label,
+            run: () => command.run(),
+          }),
+        ]
+      })
+    )
+  )
+}
+
+/**
+ * Every app's file icon mappings in one, the app registered last winning a name two apps map.
+ * Empty maps when no app gives any.
+ */
+export function fileIconContributions(
+  from: readonly RegisteredApp[] = registeredApps()
+): Required<{ [K in keyof FileIconMaps]-?: Readonly<Record<string, string>> }> {
+  const merged = { fileNames: {}, fileExtensions: {}, folderNames: {} } as Record<
+    keyof FileIconMaps,
+    Record<string, string>
+  >
+  for (const app of from) {
+    const maps = app.slots?.['files.icon']
+    if (!maps) continue
+    for (const kind of ['fileNames', 'fileExtensions', 'folderNames'] as const)
+      Object.assign(merged[kind], maps[kind] ?? {})
+  }
+  return Object.freeze({
+    fileNames: Object.freeze(merged.fileNames),
+    fileExtensions: Object.freeze(merged.fileExtensions),
+    folderNames: Object.freeze(merged.folderNames),
+  })
 }
 
 /** Tests only: start from an empty registry. */

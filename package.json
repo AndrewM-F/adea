@@ -116,6 +116,7 @@
   "packageManager": "bun@1.4.5",
   "patchedDependencies": {
     "postgres@4.1.0": "patches/postgres@4.1.0.patch",
-    "@tanstack/start-server-core@1.169.45": "patches/@tanstack%2Fstart-server-core@1.169.45.patch"
+    "@tanstack/start-server-core@1.169.45": "patches/@tanstack%2Fstart-server-core@1.169.45.patch",
+    "@anthropic-ai/sandbox-runtime@0.0.83": "patches/@anthropic-ai%2Fsandbox-runtime@0.0.83.patch"
   }
 }

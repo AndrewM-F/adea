@@ -148,8 +148,9 @@ export type AppDefinition = Readonly<{
   /** Commands for the palette and the shortcut registry. */
   commands?: readonly AppCommand[]
   /**
-   * Parts of ADEA's own views the app redraws, each as a component tree (component-tree.ts):
-   * `kanban.card` replaces every task card on the Kanban board.
+   * Parts of ADEA's own views the app fills (component-tree.ts): `kanban.card` replaces every task
+   * card on the Kanban board with a component tree; `topbar.end` adds buttons that run its
+   * commands at the end of the top bar; `files.icon` maps file and folder names to icons.
    */
   slots?: AppSlots
   /**
@@ -181,7 +182,13 @@ export function defineApp(definition: AppDefinition): AppDefinition {
     fail('description must be 1-200 characters')
   let slots: AppSlots | undefined
   try {
-    slots = definition.slots === undefined ? undefined : checkAppSlots(definition.slots)
+    slots =
+      definition.slots === undefined
+        ? undefined
+        : checkAppSlots(
+            definition.slots,
+            (definition.commands ?? []).map((command) => command.id)
+          )
   } catch (error) {
     fail(error instanceof Error ? error.message : 'invalid slots')
   }

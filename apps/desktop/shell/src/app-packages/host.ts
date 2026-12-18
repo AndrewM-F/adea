@@ -726,11 +726,14 @@ export function createAppPackagesHost(
     return safeModeOn && app.source !== 'adea'
   }
 
-  /** Turns safe mode on or off. On, every app but Adea's own stops now and stays off. */
-  function setSafeMode(on: boolean): AppLibraryState {
+  /**
+   * Turns safe mode on or off. On, every app but Adea's own stops now and stays off; with `session`
+   * (Shift held while ADEA opened) only until ADEA quits.
+   */
+  function setSafeMode(on: boolean, session = false): AppLibraryState {
     if (!on && options.safeMode) throw new Error('safe_mode_forced')
-    if (on) writeFileDurably(safeModeFile, '1\n')
-    else rmSync(safeModeFile, { force: true })
+    if (on && !session) writeFileDurably(safeModeFile, '1\n')
+    if (!on) rmSync(safeModeFile, { force: true })
     safeModeOn = on
     if (on) for (const app of installer.list()) if (app.source !== 'adea') stopSidecars(app.id)
     return state()
@@ -1848,7 +1851,7 @@ export function appPackagesCommands(
         .catch(refusal),
     app_packages_set_safe_mode: (args) => {
       if (typeof args?.on !== 'boolean') throw new Error('on_invalid')
-      return host.setSafeMode(args.on)
+      return host.setSafeMode(args.on, args.session === true)
     },
     app_packages_set_full_access: (args) => {
       if (typeof args?.on !== 'boolean') throw new Error('on_invalid')
