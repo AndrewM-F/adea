@@ -89,7 +89,12 @@ export function diffKeyAction(event: {
   metaKey?: boolean
   altKey?: boolean
   shiftKey?: boolean
+  target?: EventTarget | null
 }): DiffKeyAction | undefined {
+  // Keys typed into a field inside the diff (a review note) are text: j, k, n and p moved focus to
+  // a hunk and scrolled the pane, so a note kept only what came before the first of them.
+  const tag = (event.target as { tagName?: unknown } | null | undefined)?.tagName
+  if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return undefined
   if (matchShortcut(event, 'focus.diff-hunk-next')) return 'next-hunk'
   if (matchShortcut(event, 'focus.diff-hunk-previous')) return 'previous-hunk'
   if (matchShortcut(event, 'focus.diff-file-next')) return 'next-file'

@@ -6,7 +6,8 @@
 // the processes and their screens; the authority over who may see or type
 // stays here.
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants, statSync } from 'node:fs'
+import { accessSync, constants, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type {
   DevCommand,
@@ -38,6 +39,7 @@ import {
   createHarnessShellWatcher,
   harnessCommandLine,
   sandboxHarnessLine,
+  typedHarnessLine,
   type HarnessShellWatcher,
 } from './harness-in-shell'
 import { TERMINAL_LIMITS } from './limits'
@@ -665,7 +667,14 @@ export function registerTerminalRuntime(
    * harness at the first prompt and observes its exit (harness-in-shell.ts).
    */
   const harnessWatchers = new Map<string, { watcher: HarnessShellWatcher; detach: () => void }>()
+  /** Where a harness line too long to type is written for the shell to source (typedHarnessLine). */
+  function harnessLaunchScript(terminalId: string): string {
+    return join(input.runtimeRoot, 'harness-launch', `${terminalId}.sh`)
+  }
+
   function stopHarnessWatcher(terminalId: string): void {
+    // The script removes itself when sourced; one never sourced goes with its watcher.
+    rmSync(harnessLaunchScript(terminalId), { force: true })
     const watching = harnessWatchers.get(terminalId)
     if (!watching) return
     harnessWatchers.delete(terminalId)
@@ -2053,11 +2062,20 @@ export function registerTerminalRuntime(
         terminalId,
         generation,
         key,
-        harnessCommandLine({
-          executable: request.shell,
-          ...(request.args ? { args: request.args } : {}),
-          ...(request.env ? { env: request.env } : {}),
-        })
+        typedHarnessLine(
+          harnessCommandLine({
+            executable: request.shell,
+            ...(request.args ? { args: request.args } : {}),
+            ...(request.env ? { env: request.env } : {}),
+          }),
+          {
+            path: harnessLaunchScript(terminalId),
+            write: (content) => {
+              mkdirSync(join(input.runtimeRoot, 'harness-launch'), { recursive: true, mode: 0o700 })
+              writeFileSync(harnessLaunchScript(terminalId), content, { mode: 0o600 })
+            },
+          }
+        )
       )
       return { ok: true, terminalId, terminalGeneration: generation }
     } catch (error) {

@@ -10354,11 +10354,15 @@ A launch's MCP servers may also be local stdio servers (`{ name, command, args, 
 Adea Design session for the project). Every ACP harness gets those in `session/new` as
 `{ name, command, args, env: [{ name, value }] }`, since stdio is the protocol's baseline, and
 Claude Code gets them in the same `--mcp-config` as `{ type: 'stdio', command, args, env }`.
-Terminal launches get them too, as per-launch flags only: Claude Code `--mcp-config <json>`, and
-Codex one `-c mcp_servers={...}` inline table, merged with the isolation's disabled entries into
-a single override. Pi has no MCP, and OpenCode, Gemini CLI, Antigravity and the rest take MCP
-servers only from settings files Adea does not change, so their terminal launches get none
-(`harness/mcp-servers.ts`).
+Terminal launches get them too, as per-launch flags only: Claude Code `--mcp-config <file>`, a 0600
+file per session under the data folder (`dev-runtime/harness/launch/<session>/`, removed when the
+session is archived; `harness/launch-files.ts`), and Codex one `-c mcp_servers={...}` inline table,
+merged with the isolation's disabled entries into a single override. A harness line typed at the
+shell's prompt stays under 768 bytes (a terminal's canonical line is 1024 on macOS; a longer one was
+cut mid-string): a longer line is written to a 0600 script under the runtime folder that removes
+itself and is sourced (`. <script>`), so the wrapper still reports the harness's start and exit.
+Pi has no MCP, and OpenCode, Gemini CLI, Antigravity and the rest take MCP servers only from
+settings files Adea does not change, so their terminal launches get none (`harness/mcp-servers.ts`).
 
 An installed app can contribute a view in the primary local agent pane. The shell
 gives the view the selected project and runtime session, and adds
@@ -12854,7 +12858,11 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
   so Adea does their job from the structured updates it already reads for every harness (Claude's
   stream driver and ACP drivers alike): tool-call file locations are claimed by the session that
   made them, and on `prompt_response` the session's claimed files that are still uncommitted are
-  committed to its branch with `but commit -b <branch> -m … -- <paths>`. Files a turn changed
+  committed to its branch with `but commit -b <branch> -m … -- <paths>`. A claimed file that already
+  had changes when the turn started commits only the turn's own hunks (its text at turn start against
+  its text at turn end, replayed on `HEAD`; `gitbutler/agent-hunks.ts`): the file is written that way
+  for the commit and put back, so the person's lines stay uncommitted. A hunk over lines the person
+  also changed, or a file `HEAD` lacks, leaves the file uncommitted. Files a turn changed
   without a tool location are assigned only when no other session in that checkout was mid-turn
   and no other session claimed them. `but` mutations are serialized per checkout. In this mode
   `dev.git.commit`, `dev.worktree.create` and `dev.worktree.mergeCommit` refuse `invalid_state`:

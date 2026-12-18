@@ -10,7 +10,9 @@
 //   move; without a kind, an input that carries new content) are claimed by the session once the
 //   call completes. A read, a search, or a call that failed claims nothing;
 // - stop: when the turn ends (`prompt_response`), the session's claimed files that are still
-//   uncommitted are committed to its branch with `but commit -b <branch> -- <paths>`.
+//   uncommitted are committed to its branch with `but commit -b <branch> -- <paths>`. A file that
+//   already had changes when the turn started gets only the turn's own hunks (agent-hunks.ts): the
+//   person's lines in it stay uncommitted.
 // Files a turn changed without a tool location (a shell command, a hookless harness) are assigned
 // at turn end too, but only when the turn's starting state was read, no other session in the same
 // checkout had a turn open at any point during this one, no other session typed into a terminal
@@ -21,6 +23,7 @@
 // checkout, switch, merge or rebase; Adea commits for you.
 import { isAbsolute, normalize, relative, sep } from 'node:path'
 
+import { turnShare, nodeSessionFiles, SNAPSHOT_MAX_FILES, type SessionFiles } from './agent-hunks'
 import type { ButCli } from './cli'
 
 type SessionBranchRecord = Readonly<{
@@ -174,6 +177,8 @@ type Live = {
   overlapped: boolean
   /** Uncommitted paths present when the turn started; undefined when they could not be read. */
   before: Set<string> | undefined
+  /** Their text when the turn started (undefined: not read), so only the turn's hunks commit. */
+  beforeText: Map<string, string | undefined>
   /** When the current turn started (ms). */
   startedAt: number
   /** Closed: kept only so its branch name stays reserved and a resumed session reuses it. */
@@ -181,8 +186,9 @@ type Live = {
 }
 
 export function createSessionBranchCoordinator(
-  input: Readonly<{ cli: () => ButCli | undefined; now?: () => Date }>
+  input: Readonly<{ cli: () => ButCli | undefined; now?: () => Date; files?: SessionFiles }>
 ): SessionBranchCoordinator {
+  const files = input.files ?? nodeSessionFiles
   const live = new Map<string, Live>()
   const nowMs = () => (input.now ? input.now() : new Date()).getTime()
   // checkout → session → when it last typed into a terminal there.
@@ -227,6 +233,7 @@ export function createSessionBranchCoordinator(
     const overlapped =
       entry.overlapped || peerTyped(entry, entry.startedAt - TERMINAL_ACTIVITY_WINDOW_MS)
     const claimed = new Set(entry.claimed)
+    const beforeText = entry.beforeText
     return serial(repo, async () => {
       try {
         const now = await uncommitted(repo)
@@ -235,19 +242,44 @@ export function createSessionBranchCoordinator(
         // A change no tool call claimed is this session's only when nothing else could have made
         // it: the starting state is known, and no other session's turn overlapped this one.
         const ownsUnclaimed = before !== undefined && !overlapped
-        const paths = [...now].filter(
+        const candidates = [...now].filter(
           (p) => !claimedByOthers.has(p) && (claimed.has(p) || (ownsUnclaimed && !before.has(p)))
         )
+        // A file that had changes before the turn (the person's, or anyone's) commits only the
+        // turn's own hunks: written for the commit, then put back as it was. When those hunks
+        // cannot be told apart, the file stays uncommitted; never the person's lines on the branch.
+        const paths: string[] = []
+        const partial: { path: string; after: string; agentOnly: string }[] = []
+        for (const p of candidates) {
+          if (before === undefined || !before.has(p)) {
+            paths.push(p)
+            continue
+          }
+          const share = await turnShare(files, repo, p, beforeText.get(p))
+          if (share.kind === 'none') continue
+          paths.push(p)
+          if (share.kind === 'split')
+            partial.push({ path: p, after: share.after, agentOnly: share.agentOnly })
+        }
         if (paths.length === 0) {
           for (const p of entry.claimed) if (!now.has(p)) entry.claimed.delete(p)
           return { kind: 'nothing' } as const
         }
-        const result = await cli().commit(
-          repo,
-          entry.record.branch,
-          `Session work: ${entry.record.branch.replace(/^adea\//, '')}`,
-          paths
-        )
+        let result
+        try {
+          for (const file of partial) await files.write(repo, file.path, file.agentOnly)
+          result = await cli().commit(
+            repo,
+            entry.record.branch,
+            `Session work: ${entry.record.branch.replace(/^adea\//, '')}`,
+            paths
+          )
+        } finally {
+          // Put the person's lines back, unless the file changed again meanwhile.
+          for (const file of partial)
+            if ((await files.read(repo, file.path)) === file.agentOnly)
+              await files.write(repo, file.path, file.after)
+        }
         for (const p of paths) entry.claimed.delete(p)
         // A claim on a path that is no longer uncommitted (reverted, or committed elsewhere) is spent.
         for (const p of entry.claimed) if (!now.has(p)) entry.claimed.delete(p)
@@ -289,6 +321,7 @@ export function createSessionBranchCoordinator(
           turnOpen: false,
           overlapped: false,
           before: undefined,
+          beforeText: new Map(),
           startedAt: 0,
           ended: false,
         })
@@ -311,8 +344,15 @@ export function createSessionBranchCoordinator(
           entry.overlapped = true
         }
       entry.before = undefined
+      entry.beforeText = new Map()
+      const repo = entry.record.repoRoot
       try {
-        entry.before = await serial(entry.record.repoRoot, () => uncommitted(entry.record.repoRoot))
+        const before = await serial(repo, () => uncommitted(repo))
+        const texts = new Map<string, string | undefined>()
+        for (const path of [...before].slice(0, SNAPSHOT_MAX_FILES))
+          texts.set(path, await files.read(repo, path))
+        entry.before = before
+        entry.beforeText = texts
       } catch {
         // Fail closed: without the starting state, no unclaimed change can be attributed.
         entry.before = undefined
@@ -352,6 +392,7 @@ export function createSessionBranchCoordinator(
       entry.ended = true
       entry.turnOpen = false
       entry.claimed.clear()
+      entry.beforeText = new Map()
     },
     terminalActivity({ sessionId, repoRoot }) {
       const sessions = terminalInput.get(repoRoot) ?? new Map<string, number>()

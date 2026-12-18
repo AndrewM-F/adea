@@ -9,10 +9,12 @@ import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { FolderTree, GitBranch } from '@lucide/solid'
-import { Loading, Show, createEffect, createMemo, untrack } from 'solid-js'
+import { Loading, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 
 import { displayBranch } from '../branch-name'
 import { createCurrentSignal } from '../current-signal'
+import { onGitButlerState } from '../gitbutler/state-events'
+import { cachedGitButlerState } from '../gitbutler/worktree-mode'
 import type { FilesExternalOpen, FilesOpenRequest, FilesPane } from '../files/files-pane'
 import type { LocationChangesPane, LocationFilesPane } from '../locations/folder-panel'
 import type { SourceControlPane } from '../source-control/source-control-pane'
@@ -215,12 +217,25 @@ export function FileSourceControlSlot(props: {
         .catch(() => undefined)
     }
   )
+  // With worktrees off, a session's first prompt puts it on its own GitButler branch
+  // (`adea/<slug>`) after the worktree was read: the bar names that branch, not the checkout's.
+  const [sessionBranches, setSessionBranches] = createSignal(
+    untrack(() => cachedGitButlerState(props.scope)?.sessionBranches)
+  )
+  onCleanup(onGitButlerState((state) => setSessionBranches(state.sessionBranches)))
+  const sessionBranch = () => {
+    const id = props.runtimeSessionId
+    return id === undefined
+      ? undefined
+      : sessionBranches()?.find((entry) => entry.sessionId === id)?.branch
+  }
   const barLabel = () => {
     const folder = props.location
     if (folder) return locationFolderLabel(folder)
     if (props.guestPath !== undefined) return shownPane() === 'files' ? props.guestPath : undefined
     if (props.guestPending) return undefined
-    return shownPane() === 'files' ? (root() ?? branch()) : branch()
+    const shownBranch = sessionBranch() ?? branch()
+    return shownPane() === 'files' ? (root() ?? shownBranch) : shownBranch
   }
   const barIcon = () => (props.location || shownPane() === 'files' ? 'folder' : 'branch')
   const paneBody = (pane: DevUtilityPane) => {

@@ -2,12 +2,14 @@
 // Two kinds: a Streamable HTTP endpoint the harness connects and signs in to itself (the Design
 // app's Figma and Canva connections), and a local stdio server Adea starts the harness with (Adea
 // Design's OpenPencil session for the project). Nothing here reads or writes a person's config
-// files: every form is a per-launch flag, environment value or ACP `session/new` field.
+// files: every form is a per-launch flag, environment value, ACP `session/new` field or a
+// per-session file under Adea's own data folder (launch-files.ts).
 //
 // Forms, each checked against the harness's own docs or CLI:
-// - Claude Code: `--mcp-config <json>` with `{ mcpServers: { <name>: { type: "http", url } |
-//   { type: "stdio", command, args, env } } }`. Stream runs add `--strict-mcp-config`, so these are
-//   the only servers they get; terminal runs keep the person's own servers too.
+// - Claude Code: `--mcp-config <file>` (a terminal launch) or `<json>` (a stream run) with
+//   `{ mcpServers: { <name>: { type: "http", url } | { type: "stdio", command, args, env } } }`. Stream runs add
+//   `--strict-mcp-config`, so these are the only servers they get; terminal runs keep the person's
+//   own servers too.
 // - Codex: `-c mcp_servers={<name>={command="…",args=[…],env={…}}}` (stdio) or `{url="…"}`
 //   (Streamable HTTP), the same form the isolation flags use (native-config-isolation.ts). The two
 //   are folded into one override (`mergeCodexMcpOverrides`) so neither replaces the other.
@@ -172,13 +174,21 @@ export function mergeCodexMcpOverrides(argv: readonly string[]): string[] {
   return out
 }
 
-/** The per-launch flags that hand a terminal harness these servers; empty for families that take none. */
+/**
+ * The per-launch flags that hand a terminal harness these servers; empty for families that take
+ * none. Claude Code's document goes in a file (`writeConfig` returns its path) when one can be
+ * written: inline, an app's stdio server made the typed line longer than a terminal line.
+ */
 export function terminalMcpArgs(
   family: string | undefined,
-  servers: readonly HarnessMcpServer[]
+  servers: readonly HarnessMcpServer[],
+  writeConfig?: (json: string) => string | undefined
 ): string[] {
   if (servers.length === 0) return []
-  if (family === 'claude-code') return ['--mcp-config', claudeMcpConfig(servers)]
+  if (family === 'claude-code') {
+    const json = claudeMcpConfig(servers)
+    return ['--mcp-config', writeConfig?.(json) ?? json]
+  }
   if (family === 'codex') return codexMcpArgs(servers)
   return []
 }
