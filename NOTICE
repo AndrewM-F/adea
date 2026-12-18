@@ -122,6 +122,16 @@ ships a NOTICE file, its attribution is reproduced in Appendix B.
        slash-command quoting in carried history and surrogate-safe clipping;
        the byte budget, instruction slots and chained-handoff unwrapping
        are adapted
+     apps/desktop/shell/src/dev-runtime/harness/provider-failure.ts (#420)
+       the provider failure builder (a4eb11a6) and the Claude result
+       classifier (067434642d), adapted to plain TypeScript with Adea's
+       failure classes
+     apps/desktop/shell/src/usage-windows.ts,
+     apps/desktop/shell/src/usage-limits.ts (#420)
+       usage window kinds, lengths and model scope; the exhausted-window
+       and pace helpers
+     apps/desktop/shell/src/dev-runtime/harness/limit-recovery.ts (#420)
+       the resume-after-reset guard, adapted as a pure function
 
 4. KiroCrew          Apache-2.0
    https://github.com/kirodotdev/KiroCrew

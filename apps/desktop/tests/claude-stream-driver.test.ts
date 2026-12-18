@@ -172,6 +172,9 @@ describe('Claude stream mapping', () => {
     expect(claudeUpdates({ type: 'result', is_error: true })).toEqual([
       { sessionUpdate: 'prompt_response', stopReason: 'error' },
     ])
+    expect(claudeUpdates({ type: 'result', is_error: true, result: 'API Error: 500' })).toEqual([
+      { sessionUpdate: 'prompt_response', stopReason: 'error', errorMessage: 'API Error: 500' },
+    ])
     expect(claudeUpdates({ type: 'system', subtype: 'init' })).toEqual([])
     expect(claudeUpdates('not a message')).toEqual([])
   })
@@ -262,7 +265,74 @@ describe('Claude stream driver', () => {
       prompt: 'p',
     })
     for (let waited = 0; updates.length < 1 && waited < 5000; waited += 20) await Bun.sleep(20)
-    expect(updates).toEqual([{ sessionUpdate: 'prompt_response', stopReason: 'error' }])
+    // Nobody knows whether Claude ran the prompt, so it is never resent as if it had not (#420).
+    expect(updates).toEqual([
+      {
+        sessionUpdate: 'prompt_response',
+        stopReason: 'error',
+        failure: {
+          class: 'outcome_unknown',
+          code: 'delivery_ambiguous',
+          providerCode: 'process_ended',
+          retryable: false,
+        },
+      },
+    ])
+  })
+
+  test("a failed turn carries Claude's words and its usage window's class (#420)", async () => {
+    const resetsAt = Math.floor(Date.now() / 1_000) + 3_600
+    const lines = [
+      {
+        type: 'rate_limit_event',
+        rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt },
+      },
+      {
+        type: 'result',
+        subtype: 'success',
+        is_error: true,
+        api_error_status: 429,
+        result: 'Claude AI usage limit reached',
+      },
+    ]
+    const limitScript = lines.map((line) => `printf '%s\\n' '${JSON.stringify(line)}'`).join('; ')
+    const limitDriver = createClaudeStreamDriver({
+      argvFor: () => ['bash', '-c', `read -r line; ${limitScript}; read -r line`],
+    })
+    await limitDriver.spawn({
+      connectionId: 'c5',
+      runtimeSessionId: 's',
+      installation,
+      cwd: process.cwd(),
+    })
+    const updates: unknown[] = []
+    limitDriver.subscribeUpdates!({
+      connectionId: 'c5',
+      processIdentity: 'x',
+      harnessRunId: 'r',
+      onUpdate: (update) => updates.push(update),
+    })
+    await limitDriver.deliverPrompt!({
+      connectionId: 'c5',
+      processIdentity: 'x',
+      harnessRunId: 'r',
+      prompt: 'p',
+    })
+    for (let waited = 0; updates.length < 1 && waited < 5000; waited += 20) await Bun.sleep(20)
+    expect(updates[0]).toEqual({
+      sessionUpdate: 'prompt_response',
+      stopReason: 'error',
+      errorMessage: 'Claude AI usage limit reached',
+      failure: {
+        class: 'usage_limit',
+        code: 'limit_exceeded',
+        providerCode: 'api_error_429',
+        retryable: true,
+        resetAt: new Date(resetsAt * 1_000).toISOString(),
+        scope: 'account',
+      },
+    })
+    await limitDriver.close({ connectionId: 'c5', processIdentity: 'x' })
   })
 })
 

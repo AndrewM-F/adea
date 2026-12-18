@@ -34,6 +34,7 @@ import {
 } from './acp-lane'
 import { acpMcpServers } from './mcp-servers'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
+import { acpErrorFailure, HARNESS_PROCESS_ENDED_ERROR } from './provider-failure'
 
 type JsonRpcId = number | string
 type Json = Record<string, unknown>
@@ -305,7 +306,7 @@ export function createStdioAcpDriver(
     connection.closed = true
     // Anything still waiting on the harness is answered as failed, so a turn never hangs.
     for (const [id, resolve] of connection.pending)
-      resolve({ id, error: { code: -32000, message: 'the harness process ended' } })
+      resolve({ id, error: HARNESS_PROCESS_ENDED_ERROR })
     connection.pending.clear()
     // The process is gone: nothing held can be answered any more.
     connection.permissions.clear()
@@ -552,10 +553,11 @@ export function createStdioAcpDriver(
         emit(connection, {
           sessionUpdate: 'prompt_response',
           stopReason: error ? 'error' : (result['stopReason'] ?? 'end_turn'),
-          // The harness's own reason, so a failed turn says why (#255).
+          // The harness's own reason, so a failed turn says why (#255), and its class (#420).
           ...(error && typeof error['message'] === 'string'
             ? { errorMessage: error['message'] }
             : {}),
+          ...(error ? { failure: acpErrorFailure(error, Date.now()) } : {}),
         })
       })
       return {

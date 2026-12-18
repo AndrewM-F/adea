@@ -982,6 +982,53 @@
           "action": "Adapt: isInstruction (selectHistory) and isCompactionCommandMessage keep a bare /compact out of the first and latest user slots. Adea widens it to one-line harness commands (/compact, /model, /effort, /thinking, /review, /clear and the like) and any bare /word, plus a status request an earlier handoff sent; they stay in Recent turns. Test idea from the 'reserves the latest user slot' cases (ContextHandoffBudget.test.ts:243-290), with Adea fixtures."
         }
       ]
+    },
+    "adea-420-provider-failures": {
+      "issue": 420,
+      "destinations": [
+        "apps/desktop/shell/src/dev-runtime/harness/provider-failure.ts",
+        "apps/desktop/shell/src/usage-windows.ts",
+        "apps/desktop/shell/src/usage-limits.ts",
+        "apps/desktop/shell/src/dev-runtime/harness/limit-recovery.ts",
+        "apps/desktop/tests/provider-failure.test.ts",
+        "apps/desktop/tests/usage-windows.test.ts",
+        "apps/desktop/tests/limit-recovery.test.ts",
+        "docs/specs/dev-runtime.md"
+      ],
+      "instruction": "adea#420 (adea-ai/ade/adea on GitLab): classify harness failures with their reset time. The Claude classifier postdates the a4eb11a6 pin, so that unit names upstream main 067434642d. Every port is plain TypeScript in the desktop shell; the wire type is type-only in packages/types, so the client bundles do not grow.",
+      "units": [
+        {
+          "donor": "t3code",
+          "revision": "a4eb11a6a2d85af7295838f3bbadacd1de7293c7",
+          "source": ["packages/provider-core/src/server/failure.ts"],
+          "tests": [],
+          "action": "Translate: provider text redaction (URL credentials and query, bearer and basic tokens, key/token/secret values) and grapheme-safe bounds, and the failure builder. Adapt the class set: T3's usage_limit is split into rate_limited and usage_limit, and auth_required and outcome_unknown are Adea's own; each class maps to a DevErrorCode."
+        },
+        {
+          "donor": "t3code",
+          "revision": "067434642d2b6aa825b2a558a988c9abf0e3f714",
+          "source": ["apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts"],
+          "tests": [],
+          "action": "Translate: the Claude result, rate_limit_event and assistant-error classification, with a model's cooldown kept apart from the account's reset and a reset left out when any exhausted window lacks one. Adea fixtures in apps/desktop/tests/provider-failure.test.ts and claude-stream-driver.test.ts."
+        },
+        {
+          "donor": "t3code",
+          "revision": "a4eb11a6a2d85af7295838f3bbadacd1de7293c7",
+          "source": [
+            "packages/shared/src/usageLimits.ts",
+            "packages/contracts/src/providerUsageLimits.ts"
+          ],
+          "tests": [],
+          "action": "Adapt: window kind, length and model scope on Adea's UsageLimitWindow; exhaustedUsageWindow, elapsedShare and paceOf over those windows. T3's per-driver branches are left out; markSameAccounts is unchanged."
+        },
+        {
+          "donor": "t3code",
+          "revision": "a4eb11a6a2d85af7295838f3bbadacd1de7293c7",
+          "source": ["apps/server/src/orchestration-v2/usageLimitRecovery.ts"],
+          "tests": [],
+          "action": "Adapt, function only (usageLimitRecovery.ts:1-69): resume once after a confirmed reset, never on a stale or long-passed reset, after a cancel, with a pending request or while the profile cannot sign in; decisions carry idempotency keys. Not wired; wiring follows adea#403."
+        }
+      ]
     }
   },
   "dependencyPolicy": "Manifests are review inputs, not dependency grants. Classify every selected unit import as standard, local-translated, existing Adea dependency, or proposed dependency. Do not add a donor package/runtime transitively; any proposed dependency requires exact version, license, distribution impact, security review, and same-change lockfile evidence.",

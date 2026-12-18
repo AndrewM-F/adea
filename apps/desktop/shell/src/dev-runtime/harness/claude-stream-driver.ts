@@ -7,7 +7,9 @@
 // transcript, tool and result events come out the same as for any other harness:
 // - streamed text deltas become `agent_message_chunk`, under the message id Claude gave them;
 // - a tool use, its input and its result become `tool_call` and `tool_call_update`;
-// - the `result` message becomes `prompt_response` with Claude's stop reason;
+// - the `result` message becomes `prompt_response` with Claude's stop reason; a failed one also
+//   carries Claude's own words and the failure's class (#420): its HTTP status, the usage window a
+//   `rate_limit_event` rejected and when it resets, or a sign-in Claude reported as failed;
 // - the `slash_commands` its `init` message lists become `available_commands_update`, names only,
 //   since Claude reports no description or input hint for them;
 // - a message Claude marks with `parent_tool_use_id` came from the subagent that tool use started:
@@ -36,6 +38,14 @@ import { ACP_PROMPT_IMAGE, awaitHarnessExit, watchHarnessEnd, type AcpLaneDriver
 import { claudeWorkspaceTrusted } from './claude-workspace-trust'
 import { harnessConversationArgs, harnessLaunchArgs } from './launch-options'
 import { claudeMcpConfig, type HarnessMcpServer } from './mcp-servers'
+import {
+  claudeResultFailure,
+  claudeResultText,
+  newClaudeLimitState,
+  observeClaudeMessage,
+  processEndedFailure,
+  type ClaudeLimitState,
+} from './provider-failure'
 
 type Json = Record<string, unknown>
 
@@ -49,6 +59,8 @@ type Connection = {
   closing: boolean
   /** `can_use_tool` requests held for the person, by the id the host knows them by. */
   permissions: Map<string, HeldToolUse>
+  /** What the open turn has said about its usage windows and sign-in, for its result (#420). */
+  limits: ClaudeLimitState
 }
 
 /** A held `can_use_tool` control request: Claude's request id and the input it would run with. */
@@ -205,18 +217,22 @@ export function claudeUpdates(message: unknown): unknown[] {
           .map((name) => ({ name })),
       },
     ]
-  if (type === 'result')
+  if (type === 'result') {
+    const failed = message['is_error'] === true
+    const said = failed ? claudeResultText(message) : undefined
     return [
       {
         sessionUpdate: 'prompt_response',
-        stopReason:
-          message['is_error'] === true
-            ? 'error'
-            : typeof message['stop_reason'] === 'string'
-              ? message['stop_reason']
-              : 'end_turn',
+        stopReason: failed
+          ? 'error'
+          : typeof message['stop_reason'] === 'string'
+            ? message['stop_reason']
+            : 'end_turn',
+        // Claude's own words for the failure (#255); the producer redacts and bounds them.
+        ...(said !== undefined ? { errorMessage: said } : {}),
       },
     ]
+  }
   return []
 }
 
@@ -341,9 +357,14 @@ export function createClaudeStreamDriver(
     if (connection.closed) return
     connection.closed = true
     connection.permissions.clear()
-    // A turn still open when the process ends is closed as failed, so the run never hangs.
+    // A turn still open when the process ends is closed as failed, so the run never hangs. Nobody
+    // knows whether Claude ran its prompt, so it is never resent as if it had not (#420).
     for (; connection.turnsOpen > 0; connection.turnsOpen -= 1)
-      emit(connection, { sessionUpdate: 'prompt_response', stopReason: 'error' })
+      emit(connection, {
+        sessionUpdate: 'prompt_response',
+        stopReason: 'error',
+        failure: processEndedFailure(),
+      })
   }
 
   async function pump(connection: Connection): Promise<void> {
@@ -367,9 +388,17 @@ export function createClaudeStreamDriver(
             controlRequest(connection, message)
             continue
           }
+          observeClaudeMessage(connection.limits, message)
+          // Every result settles the turn's limits; only a failed one carries a class.
+          const failure =
+            isRecord(message) && message['type'] === 'result'
+              ? claudeResultFailure(connection.limits, message, Date.now())
+              : undefined
           for (const update of claudeUpdates(message)) {
-            if (isRecord(update) && update['sessionUpdate'] === 'prompt_response')
+            if (isRecord(update) && update['sessionUpdate'] === 'prompt_response') {
               connection.turnsOpen = Math.max(0, connection.turnsOpen - 1)
+              if (failure && update['stopReason'] === 'error') update['failure'] = failure
+            }
             emit(connection, update)
           }
         }
@@ -443,6 +472,7 @@ export function createClaudeStreamDriver(
         closed: false,
         closing: false,
         permissions: new Map(),
+        limits: newClaudeLimitState(),
       }
       watchHarnessEnd({
         child,

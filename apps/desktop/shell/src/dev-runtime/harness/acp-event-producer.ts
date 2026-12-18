@@ -56,6 +56,7 @@ import {
   type RuntimeWorkItem,
 } from '../../../../../../packages/types/src/dev-runtime-activity'
 import type { SessionEventLog } from './events'
+import { isProviderFailure, redactProviderText } from './provider-failure'
 
 type AcpToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed'
 
@@ -422,12 +423,15 @@ export function createAcpEventProducer(input: {
       : typeof stop === 'string' && stop.length > 0 && stop.length <= 256
         ? stop
         : undefined
+    // The failure's class, as the driver read it from the harness (#420); never guessed here.
+    const failure = failed && isProviderFailure(update['failure']) ? update['failure'] : undefined
     return append(
       'turn.result',
       {
         messageId,
         ...(summary !== undefined ? { summary } : {}),
         ...(failed ? { isError: true } : {}),
+        ...(failure !== undefined ? { failure } : {}),
       },
       `${messageId}:result`,
       'workspace_private',
@@ -585,8 +589,8 @@ const HARNESS_ERROR_FALLBACK = 'The harness ended this turn with an error.'
  */
 function harnessErrorText(value: unknown): string {
   if (typeof value !== 'string') return HARNESS_ERROR_FALLBACK
-  const text = value
-    .toWellFormed()
+  // Provider text can carry a key, a token or a signed URL; those never reach the log (#420).
+  const text = redactProviderText(value)
     .replace(/[\p{Cc}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()

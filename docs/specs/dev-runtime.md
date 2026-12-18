@@ -4313,8 +4313,36 @@ type RuntimeAssistantMessagePayload = {
 type RuntimeAssistantResultPayload = {
   messageId: string
   summary?: string
+  isError?: true
+  failure?: RuntimeProviderFailure // only with isError (#420)
+}
+type RuntimeProviderFailure = {
+  class: 'rate_limited' | 'usage_limit' | 'auth_required' | 'outcome_unknown' | 'provider_error'
+  code: DevErrorCode // rate_limited, limit_exceeded, auth_required, delivery_ambiguous, unavailable
+  providerCode?: string // the harness's own code, at most 128 characters
+  retryable: boolean
+  resetAt?: string // ISO 8601, limit classes only
+  scope?: 'model' | 'account' // limit classes only
 }
 ```
+
+A failed result says why the turn failed (#420). The desktop harness drivers
+classify only what the harness itself reported: `rate_limited` is a refusal for
+now with no subscription window behind it (an HTTP 429 or a gateway cooldown);
+`usage_limit` is a subscription window the harness reported as exhausted, with
+`resetAt` only when every exhausted window named its reset and `scope: 'model'`
+when only one model is parked; `auth_required` means signing in again is the
+fix; `outcome_unknown` means the harness went away while the prompt was in
+flight, so resending could run it twice; `provider_error` is anything else. The
+producer drops a `failure` that does not validate, or that rides on a result
+without `isError`, and keeps the turn's other fields. Provider text in
+`summary` is redacted (credentials in URLs, bearer tokens, key, token and secret
+values) before it is bounded. A run stopped by a limit may continue once after
+the reset: a pure guard decides arm, wait, resume or none from the run, its
+profile's sign-in, the armed and resumed keys and the time, never on a reset
+that is not later than the failure, more than a day after the reset, after a
+cancel, with a request pending or while the profile cannot sign in. The guard
+is not wired to a paused task until the authorization rules of #403 land.
 
 Delta and final `text` and result `summary` must be well-formed UTF-16: an
 unpaired surrogate would be rewritten by UTF-8/CBOR replay, so adapters split
