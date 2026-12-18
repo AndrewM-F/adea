@@ -4,8 +4,14 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register({ url: 'https://adea.test/guest' })
 
 const { newGuestShareSecret, sealGuestText } = await import('@adea-ai/api-client/guest-shares')
-const { guestBinding, keptGuestBinding, openGuestShare, suggestToOwner, takeGuestLink } =
-  await import('../src/lib/guest-share-open')
+const {
+  forgetGuestLink,
+  guestBinding,
+  keptGuestBinding,
+  openGuestShare,
+  suggestToOwner,
+  takeGuestLink,
+} = await import('../src/lib/guest-share-open')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -91,4 +97,19 @@ test('a recheck says so; an open does not', async () => {
   expect(
     await openGuestShare(link, 'b'.repeat(43), async () => Response.json({}, { status: 429 }))
   ).toEqual({ status: 'unreachable' })
+})
+
+test('a link that answered 404 leaves nothing in this origin that could open it again', () => {
+  const token = newGuestShareSecret()
+  const key = newGuestShareSecret()
+  window.history.replaceState(null, '', `/guest#${SHARE}.${token}.${key}`)
+  expect(takeGuestLink(window)?.key).toBe(key)
+  const binding = guestBinding(SHARE, localStorage)
+  const other = guestBinding('00000000-0000-4000-8000-000000000009', localStorage)
+  forgetGuestLink(SHARE, sessionStorage, localStorage)
+  expect(takeGuestLink(window)).toBeUndefined()
+  expect(keptGuestBinding(SHARE, localStorage)).toBeUndefined()
+  expect(keptGuestBinding(SHARE, localStorage)).not.toBe(binding)
+  // Another share's binding is not this refusal's business.
+  expect(keptGuestBinding('00000000-0000-4000-8000-000000000009', localStorage)).toBe(other)
 })

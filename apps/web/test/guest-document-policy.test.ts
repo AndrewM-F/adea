@@ -5,7 +5,9 @@ import { describe, expect, test } from 'bun:test'
 import {
   guestContentSecurityPolicy,
   guestDocumentPolicy,
+  guestOriginRequest,
   isGuestDocumentPath,
+  withoutCookies,
 } from '../src/start/http-policy.ts'
 
 const page = () =>
@@ -70,5 +72,67 @@ describe('the guest page policy', () => {
     ).toBe(post)
     const json = Response.json({})
     expect(guestDocumentPolicy(json, new Request('https://octy.test/guest'))).toBe(json)
+  })
+})
+
+const GUEST = 'https://guest.octy.test'
+const at = (url: string, headers: Record<string, string> = {}) => new Request(url, { headers })
+
+describe('the cookieless guest origin (#409 F4)', () => {
+  test('is off until configured, and leaves every other host alone', () => {
+    expect(guestOriginRequest(at('https://guest.octy.test/api/v1/me'), undefined)).toBeNull()
+    expect(guestOriginRequest(at('https://octy.test/api/v1/me'), GUEST)).toBeNull()
+  })
+
+  test('serves the guest page, its two routes and files there, never with a cookie', () => {
+    for (const path of [
+      '/guest',
+      '/GUEST/',
+      '/api/guest-shares/open',
+      '/api/guest-shares/feedback',
+      '/assets/client.js',
+      '/_serverFn/x',
+    ]) {
+      const passed = guestOriginRequest(at(`${GUEST}${path}`, { cookie: 'session=abc' }), GUEST)
+      expect(passed).toBeInstanceOf(Request)
+      expect((passed as Request).headers.get('cookie')).toBeNull()
+    }
+  })
+
+  test('keeps a guest call’s body when it drops the cookie', async () => {
+    const passed = guestOriginRequest(
+      new Request(`${GUEST}/api/guest-shares/open`, {
+        method: 'POST',
+        headers: { cookie: 'session=abc', 'content-type': 'application/json' },
+        body: '{"shareId":"x"}',
+      }),
+      GUEST
+    ) as Request
+    expect(passed.headers.get('cookie')).toBeNull()
+    expect(passed.method).toBe('POST')
+    expect(await passed.text()).toBe('{"shareId":"x"}')
+  })
+
+  test('answers 404 for every authenticated route and page', async () => {
+    for (const path of [
+      '/',
+      '/today',
+      '/auth/sign-in',
+      '/api/v1/workspaces/w/channels/c/guest-shares',
+      '/api/guest-shares/open/x',
+      '/invite',
+    ]) {
+      const refused = guestOriginRequest(at(`${GUEST}${path}`), GUEST)
+      expect(refused).toBeInstanceOf(Response)
+      expect((refused as Response).status).toBe(404)
+    }
+  })
+
+  test('drops any cookie an answer would set there', () => {
+    const answered = withoutCookies(
+      new Response('ok', { headers: { 'set-cookie': 'a=b', 'content-type': 'text/plain' } })
+    )
+    expect(answered.headers.get('set-cookie')).toBeNull()
+    expect(answered.headers.get('content-type')).toBe('text/plain')
   })
 })

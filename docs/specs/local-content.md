@@ -386,7 +386,8 @@ narrow exception to the boundary above; its threats and the code that stops each
 [guest access threat model](./guest-access-threat-model.md). Every route answers 404 unless the
 deployment sets `ADEA_GUEST_SHARES=enabled`. Production sets it (`apps/web/wrangler.jsonc` and
 `cloudflare.config.ts`) after two internal security reviews of the design and its code (December
-2026); unsetting it turns the feature off again.
+2026); unsetting it turns the feature off again. A workspace's owners and admins can also turn
+guest links off for their workspace alone (below).
 
 - **Who may share.** A signed-in (not temporary) account that can write the conversation, by the
   same check a message write passes (`authorizeConversationWriteEffect`: the workspace write role
@@ -399,13 +400,22 @@ deployment sets `ADEA_GUEST_SHARES=enabled`. Production sets it (`apps/web/wrang
   snapshot that seals past 400,000 characters is refused in the window, before anything is sent.
   The key stays in that window's storage (`adea.guest-share-keys.v1`, with its share's conversation
   and expiry), and is dropped when the share expires or its conversation's list shows it ended.
-- **The link.** `https://<cloud>/guest#<share id>.<token>.<key>`. The relay makes the 256-bit
+- **The link.** `https://<cloud>/guest#<share id>.<token>.<key>`, or on the guest origin when the
+  deployment sets `ADEA_GUEST_ORIGIN` (below). The relay makes the 256-bit
   capability token, answers it once and stores only its SHA-256 (`conversation_guest_shares`,
   migration 0088). Token and key ride in the fragment, so neither reaches a server log, a Referer
   or the relay's history; the page clears the fragment on load and sends `no-referrer`. The page
   answers with its own Content-Security-Policy (scripts from this origin or with the response's
   nonce, fetches to this origin only, `frame-ancestors 'none'`, `base-uri 'none'`,
   `form-action 'none'`) and `X-Frame-Options: DENY`.
+- **Guest origin.** With `ADEA_GUEST_ORIGIN` set to a bare `https` origin on a host of its own
+  (for example `https://guest.octy.ink`, routed to the same Worker), a create answers that origin
+  and the owner's window builds the link on it, but only when it is under the app's own domain
+  (`guestLinkOriginFrom`). The app's session cookies are host-only, so that host never receives
+  them; the Worker drops any `Cookie` header there, sets none, and answers 404 for everything but
+  the guest page, `/api/guest-shares/open`, `/api/guest-shares/feedback`, framework endpoints and
+  files (`guestOriginRequest`). Unset, links open on the app's origin as before. On either origin
+  the page forgets the kept fragment and its binding as soon as the link answers 404.
 - **One browser.** A browser that never opened the link shows "Open shared conversation" first,
   so a link scanner that loads the page binds nothing. The first open binds the share, atomically,
   to the SHA-256 of a secret the guest's browser makes and keeps, and the owner's list shows when
@@ -440,6 +450,17 @@ deployment sets `ADEA_GUEST_SHARES=enabled`. Production sets it (`apps/web/wrang
   composer, unsent, quoted under "Guest suggestion, from outside the workspace:" so the message it
   becomes shows a guest wrote it) or dismisses them; listing and deciding re-check that the owner
   still reads the conversation. A guest never sends to the conversation or to an agent.
+- **Workspace switch and audit.** A workspace's owners and admins see Settings › Workspace ›
+  General › Guest links (`GET`/`POST /api/v1/workspaces/:id/guest-share-policy`; anyone else
+  gets 404). Turning links off (`workspace_guest_share_policies`, migration 0090; no row means on)
+  revokes every live link in the workspace and drops their suggestions in one transaction that
+  holds the workspace row `FOR UPDATE`, so a create racing it waits and is refused; until it is
+  turned on again, creates answer 403 `guest_shares_disabled`, the conversation offers no sharing
+  and every guest call answers 404. Turning it on revives no link. The audit trail
+  (`conversation_guest_share_events`) records each link made, first opened, revoked (by its owner,
+  an admin's switch, or a workspace or account change) and closed by refused opens, and each
+  switch, with ids, the people involved and a time only; it outlives the share's row and the sweep
+  drops it after 90 days (`GUEST_SHARE_EVENT_RETENTION_MS`).
 - **No events.** Guest shares write no workspace events; the owner reads their list on demand.
 
 ## Who may call it

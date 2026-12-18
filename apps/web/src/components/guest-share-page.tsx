@@ -15,6 +15,7 @@ import { GUEST_FEEDBACK_MAX_TEXT } from '@adea-ai/api-client/guest-shares'
 import { createSignal, For, Match, onCleanup, onSettled, Show, Switch } from 'solid-js'
 
 import {
+  forgetGuestLink,
   type GuestOpened,
   guestBinding,
   keptGuestBinding,
@@ -46,7 +47,10 @@ export function GuestSharePage() {
       setState('open')
       return
     }
-    if (outcome.status === 'gone') setOpened(undefined)
+    if (outcome.status === 'gone') {
+      setOpened(undefined)
+      forgetGuestLink(link.shareId)
+    }
     // A dropped connection keeps what is already shown until the next check.
     if (outcome.status === 'gone' || !opened()) setState(outcome.status)
   }
@@ -111,6 +115,7 @@ export function GuestSharePage() {
       })
     } else if (outcome === 'gone') {
       setOpened(undefined)
+      forgetGuestLink(link.shareId)
       setState('gone')
     } else notifyError('Your suggestion could not be sent. Try again.', { key: 'guest-suggestion' })
   }

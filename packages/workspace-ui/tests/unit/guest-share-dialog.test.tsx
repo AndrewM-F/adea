@@ -387,4 +387,36 @@ test('each refusal the owner can act on is told apart', async () => {
   expect(await refusedWith(409, 'guest_share_live_limit')).toBe('too_many_live')
   expect(await refusedWith(429, 'guest_share_rate_limit')).toBe('too_many_recently')
   expect(await refusedWith(403, 'guest_share_account_required')).toBe('account')
+  expect(await refusedWith(403, 'guest_shares_disabled')).toBe('disabled')
+})
+
+/** The origin a created link opens on, given what the relay answered. */
+const linkFor = async (linkOrigin: unknown) => {
+  const client = {
+    async relayJson<T>(): Promise<T> {
+      return {
+        share: { id: '00000000-0000-4000-8000-000000000001', expiresAt: '2026-12-19T00:00:00Z' },
+        token: 'A'.repeat(43),
+        ...(linkOrigin === undefined ? {} : { linkOrigin }),
+      } as T
+    },
+  }
+  const { link } = await createGuestShare(client, {
+    workspaceId: '00000000-0000-4000-8000-00000000000a',
+    channelId: '00000000-0000-4000-8000-00000000000b',
+    origin: 'https://adea.example',
+    snapshot: guestSnapshot('T', 'Sam', []),
+    lifetime: '1h',
+    allowFeedback: false,
+    keys: guestShareKeys(localStorage),
+  })
+  return new URL(link).origin
+}
+
+test('the link opens on the relay’s guest origin only when it is under this app’s domain', async () => {
+  expect(await linkFor(undefined)).toBe('https://adea.example')
+  expect(await linkFor('https://guest.adea.example')).toBe('https://guest.adea.example')
+  // A relay cannot send the link, and the key in its fragment, to another domain.
+  expect(await linkFor('https://evil.test')).toBe('https://adea.example')
+  expect(await linkFor('http://guest.adea.example')).toBe('https://adea.example')
 })

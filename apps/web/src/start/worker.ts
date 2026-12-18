@@ -27,11 +27,14 @@ import {
   failure,
   finalizeDynamicResponse,
   guestDocumentPolicy,
+  guestLinkOrigin,
+  guestOriginRequest,
   OCTY_HOME,
   remoteDocumentPolicy,
   rootDocumentPolicy,
   stripEntryAccessHeader,
   withEntryAccess,
+  withoutCookies,
 } from './http-policy.ts'
 
 // The router and its route tree are evaluated with this module (adea#292). Start imports them
@@ -71,109 +74,120 @@ const serverEntry = createServerEntry({
     // their values; warm resolved values are reused for at most 30 seconds.
     // Text vars and worker secrets are already strings.
     await hydrateSecretStoreBindings(env)
-    // A machine's Pi relay socket: verified here, then handed to the workspace's relay object. It
-    // is a WebSocket upgrade, so it bypasses the document policy and response finalization.
-    // The connect path's verifier pulls in the Control Plane contract schemas, which every other
-    // request would otherwise evaluate at isolate startup; it loads on the first relay connect.
-    if (new URL(request.url).pathname === PI_DEVICE_RELAY_CONNECT_PATH) {
-      const { handlePiDeviceRelayConnectEffect } = await import('../server/pi-device-relay-connect')
-      // The trust read uses the request's database service, opened on the first read.
-      return runWriteRequest(
-        provideRequestDatabase(
-          Effect.gen(function* () {
-            const openDatabase = yield* requestDatabaseOpener
-            return yield* handlePiDeviceRelayConnectEffect(request, {
-              namespace: workerBindings()?.PI_DEVICE_RELAY,
-              readTrust: (keyId) => readRuntimeNodeServiceTrust(openDatabase(), keyId),
-            })
-          })
-        ),
-        { request, mapping: (error: never): Response => error }
-      )
-    }
-    // OAuth discovery for provider connectors signing in to Adea's MCP server (#387). Loaded on
-    // first use so the relay's crypto stays out of isolate startup.
-    if (new URL(request.url).pathname.startsWith('/.well-known/oauth-')) {
-      const { externalAgentWellKnownResponse } = await import('../server/external-agent-oauth')
-      const known = externalAgentWellKnownResponse(request)
-      if (known) return known
-    }
-    try {
-      const remote = remoteDocumentPolicy(request)
-      if (remote) return remote
-      const rejected = rootDocumentPolicy(request)
-      if (rejected) return rejected
-
-      const stripped = stripEntryAccessHeader(request)
-      const { pathname, search } = new URL(stripped.url)
-      let forwarded = stripped
-      let gateCookies: string[] = []
-      const readable = stripped.method === 'GET' || stripped.method === 'HEAD'
-      const gated = readable ? documentGate(pathname, WORKSPACE_LANE) : null
-      if (gated) {
-        // Start's request storage does not exist yet at entry time, so the gate
-        // reads the session through its own request-bound context and returns
-        // any refreshed session cookie for this response.
-        const gate = await runWithGateRequest(stripped, () =>
-          runEffectRequestStep(
-            gated === 'workspace'
-              ? readWorkspaceEntryAccessEffect(
-                  productionEntryAccessDependencies(runtimeEnvironment())
-                )
-              : readRemoteEntryAccessEffect(productionEntryAccessDependencies(runtimeEnvironment()))
-          )
-        )
-        gateCookies = gate.cookies
-        // On octy.ink the root is only a way in: it opens Today.
-        const octyRoot = gated === 'octy' && pathname === '/'
-        if (gate.result === 'sign-in' || octyRoot) {
-          // Carry the requested page and search through sign-in so a deep link
-          // still resolves after authenticating. Only same-origin documents are
-          // gated, so the target is same-origin by construction and the sign-in
-          // page re-validates it anyway.
-          const target = octyRoot ? OCTY_HOME : `${pathname}${search}`
-          const headers = new Headers({
-            'Cache-Control': 'private, no-store',
-            Location:
-              gate.result === 'sign-in'
-                ? `/auth/sign-in?returnTo=${encodeURIComponent(target)}`
-                : target,
-          })
-          for (const cookie of gateCookies) headers.append('Set-Cookie', cookie)
-          return new Response(null, { status: 307, headers })
-        }
-        forwarded = withEntryAccess(stripped, gate.result)
-      }
-
-      // The guest link page (#409) gets its own strict CSP and is never framed.
-      const rendered = guestDocumentPolicy(await handler.fetch(forwarded, opts), stripped)
-      if (gateCookies.length) {
-        // A rotated provider session must still reach the browser: append the
-        // gate's cookies alongside whatever the document render set.
-        const headers = new Headers(rendered.headers)
-        for (const cookie of gateCookies) headers.append('Set-Cookie', cookie)
-        const rebuilt = new Response(rendered.body, {
-          status: rendered.status,
-          statusText: rendered.statusText,
-          headers,
-        })
-        return await finalizeDynamicResponse(rebuilt, stripped)
-      }
-      return await finalizeDynamicResponse(rendered, stripped)
-    } catch (error) {
-      // Fail closed, but keep the cause in Workers observability: an operator
-      // needs the stack to tell a provider outage from a code defect.
-      console.error(
-        JSON.stringify({
-          event: 'workspace_entry_failure',
-          message: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
-        })
-      )
-      return failure(503, 'Workspace entry is temporarily unavailable')
-    }
+    // The cookieless guest origin (#409 F4), when one is configured: only the guest page and its
+    // routes, with no cookie either way.
+    const onGuestOrigin = guestOriginRequest(request, guestLinkOrigin(runtimeEnvironment()))
+    if (onGuestOrigin instanceof Response) return onGuestOrigin
+    if (onGuestOrigin) return withoutCookies(await handleRequest(onGuestOrigin, opts))
+    return handleRequest(request, opts)
   },
 })
+
+type ServerEntryOptions = Parameters<Parameters<typeof createServerEntry>[0]['fetch']>[1]
+
+async function handleRequest(request: Request, opts: ServerEntryOptions): Promise<Response> {
+  // A machine's Pi relay socket: verified here, then handed to the workspace's relay object. It
+  // is a WebSocket upgrade, so it bypasses the document policy and response finalization.
+  // The connect path's verifier pulls in the Control Plane contract schemas, which every other
+  // request would otherwise evaluate at isolate startup; it loads on the first relay connect.
+  if (new URL(request.url).pathname === PI_DEVICE_RELAY_CONNECT_PATH) {
+    const { handlePiDeviceRelayConnectEffect } = await import('../server/pi-device-relay-connect')
+    // The trust read uses the request's database service, opened on the first read.
+    return runWriteRequest(
+      provideRequestDatabase(
+        Effect.gen(function* () {
+          const openDatabase = yield* requestDatabaseOpener
+          return yield* handlePiDeviceRelayConnectEffect(request, {
+            namespace: workerBindings()?.PI_DEVICE_RELAY,
+            readTrust: (keyId) => readRuntimeNodeServiceTrust(openDatabase(), keyId),
+          })
+        })
+      ),
+      { request, mapping: (error: never): Response => error }
+    )
+  }
+  // OAuth discovery for provider connectors signing in to Adea's MCP server (#387). Loaded on
+  // first use so the relay's crypto stays out of isolate startup.
+  if (new URL(request.url).pathname.startsWith('/.well-known/oauth-')) {
+    const { externalAgentWellKnownResponse } = await import('../server/external-agent-oauth')
+    const known = externalAgentWellKnownResponse(request)
+    if (known) return known
+  }
+  try {
+    const remote = remoteDocumentPolicy(request)
+    if (remote) return remote
+    const rejected = rootDocumentPolicy(request)
+    if (rejected) return rejected
+
+    const stripped = stripEntryAccessHeader(request)
+    const { pathname, search } = new URL(stripped.url)
+    let forwarded = stripped
+    let gateCookies: string[] = []
+    const readable = stripped.method === 'GET' || stripped.method === 'HEAD'
+    const gated = readable ? documentGate(pathname, WORKSPACE_LANE) : null
+    if (gated) {
+      // Start's request storage does not exist yet at entry time, so the gate
+      // reads the session through its own request-bound context and returns
+      // any refreshed session cookie for this response.
+      const gate = await runWithGateRequest(stripped, () =>
+        runEffectRequestStep(
+          gated === 'workspace'
+            ? readWorkspaceEntryAccessEffect(
+                productionEntryAccessDependencies(runtimeEnvironment())
+              )
+            : readRemoteEntryAccessEffect(productionEntryAccessDependencies(runtimeEnvironment()))
+        )
+      )
+      gateCookies = gate.cookies
+      // On octy.ink the root is only a way in: it opens Today.
+      const octyRoot = gated === 'octy' && pathname === '/'
+      if (gate.result === 'sign-in' || octyRoot) {
+        // Carry the requested page and search through sign-in so a deep link
+        // still resolves after authenticating. Only same-origin documents are
+        // gated, so the target is same-origin by construction and the sign-in
+        // page re-validates it anyway.
+        const target = octyRoot ? OCTY_HOME : `${pathname}${search}`
+        const headers = new Headers({
+          'Cache-Control': 'private, no-store',
+          Location:
+            gate.result === 'sign-in'
+              ? `/auth/sign-in?returnTo=${encodeURIComponent(target)}`
+              : target,
+        })
+        for (const cookie of gateCookies) headers.append('Set-Cookie', cookie)
+        return new Response(null, { status: 307, headers })
+      }
+      forwarded = withEntryAccess(stripped, gate.result)
+    }
+
+    // The guest link page (#409) gets its own strict CSP and is never framed.
+    const rendered = guestDocumentPolicy(await handler.fetch(forwarded, opts), stripped)
+    if (gateCookies.length) {
+      // A rotated provider session must still reach the browser: append the
+      // gate's cookies alongside whatever the document render set.
+      const headers = new Headers(rendered.headers)
+      for (const cookie of gateCookies) headers.append('Set-Cookie', cookie)
+      const rebuilt = new Response(rendered.body, {
+        status: rendered.status,
+        statusText: rendered.statusText,
+        headers,
+      })
+      return await finalizeDynamicResponse(rebuilt, stripped)
+    }
+    return await finalizeDynamicResponse(rendered, stripped)
+  } catch (error) {
+    // Fail closed, but keep the cause in Workers observability: an operator
+    // needs the stack to tell a provider outage from a code defect.
+    console.error(
+      JSON.stringify({
+        event: 'workspace_entry_failure',
+        message: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      })
+    )
+    return failure(503, 'Workspace entry is temporarily unavailable')
+  }
+}
 
 export default {
   fetch: serverEntry.fetch,

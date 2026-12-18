@@ -73,6 +73,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdContentRefsRouteImport } from './rou
 import { Route as ApiV1WorkspacesWorkspaceIdEventsRouteImport } from './routes/api/v1/workspaces/$workspaceId/events'
 import { Route as ApiV1WorkspacesWorkspaceIdExternalAgentBindingsRouteImport } from './routes/api/v1/workspaces/$workspaceId/external-agent-bindings'
 import { Route as ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRouteImport } from './routes/api/v1/workspaces/$workspaceId/group-agent-candidates'
+import { Route as ApiV1WorkspacesWorkspaceIdGuestSharePolicyRouteImport } from './routes/api/v1/workspaces/$workspaceId/guest-share-policy'
 import { Route as ApiV1WorkspacesWorkspaceIdInvitationsRouteImport } from './routes/api/v1/workspaces/$workspaceId/invitations'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns'
 import { Route as ApiV1WorkspacesWorkspaceIdMembersRouteImport } from './routes/api/v1/workspaces/$workspaceId/members'
@@ -501,6 +502,12 @@ const ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute =
   ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRouteImport.update({
     id: '/api/v1/workspaces/$workspaceId/group-agent-candidates',
     path: '/api/v1/workspaces/$workspaceId/group-agent-candidates',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiV1WorkspacesWorkspaceIdGuestSharePolicyRoute =
+  ApiV1WorkspacesWorkspaceIdGuestSharePolicyRouteImport.update({
+    id: '/api/v1/workspaces/$workspaceId/guest-share-policy',
+    path: '/api/v1/workspaces/$workspaceId/guest-share-policy',
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiV1WorkspacesWorkspaceIdInvitationsRoute =
@@ -1084,6 +1091,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/events': typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   '/api/v1/workspaces/$workspaceId/external-agent-bindings': typeof ApiV1WorkspacesWorkspaceIdExternalAgentBindingsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/group-agent-candidates': typeof ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute
+  '/api/v1/workspaces/$workspaceId/guest-share-policy': typeof ApiV1WorkspacesWorkspaceIdGuestSharePolicyRoute
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/lead-turns': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/members': typeof ApiV1WorkspacesWorkspaceIdMembersRoute
@@ -1232,6 +1240,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/events': typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   '/api/v1/workspaces/$workspaceId/external-agent-bindings': typeof ApiV1WorkspacesWorkspaceIdExternalAgentBindingsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/group-agent-candidates': typeof ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute
+  '/api/v1/workspaces/$workspaceId/guest-share-policy': typeof ApiV1WorkspacesWorkspaceIdGuestSharePolicyRoute
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/lead-turns': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/members': typeof ApiV1WorkspacesWorkspaceIdMembersRoute
@@ -1382,6 +1391,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/events': typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   '/api/v1/workspaces/$workspaceId/external-agent-bindings': typeof ApiV1WorkspacesWorkspaceIdExternalAgentBindingsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/group-agent-candidates': typeof ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute
+  '/api/v1/workspaces/$workspaceId/guest-share-policy': typeof ApiV1WorkspacesWorkspaceIdGuestSharePolicyRoute
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/lead-turns': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/members': typeof ApiV1WorkspacesWorkspaceIdMembersRoute
@@ -1532,6 +1542,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/events'
     | '/api/v1/workspaces/$workspaceId/external-agent-bindings'
     | '/api/v1/workspaces/$workspaceId/group-agent-candidates'
+    | '/api/v1/workspaces/$workspaceId/guest-share-policy'
     | '/api/v1/workspaces/$workspaceId/invitations'
     | '/api/v1/workspaces/$workspaceId/lead-turns'
     | '/api/v1/workspaces/$workspaceId/members'
@@ -1680,6 +1691,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/events'
     | '/api/v1/workspaces/$workspaceId/external-agent-bindings'
     | '/api/v1/workspaces/$workspaceId/group-agent-candidates'
+    | '/api/v1/workspaces/$workspaceId/guest-share-policy'
     | '/api/v1/workspaces/$workspaceId/invitations'
     | '/api/v1/workspaces/$workspaceId/lead-turns'
     | '/api/v1/workspaces/$workspaceId/members'
@@ -1829,6 +1841,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/events'
     | '/api/v1/workspaces/$workspaceId/external-agent-bindings'
     | '/api/v1/workspaces/$workspaceId/group-agent-candidates'
+    | '/api/v1/workspaces/$workspaceId/guest-share-policy'
     | '/api/v1/workspaces/$workspaceId/invitations'
     | '/api/v1/workspaces/$workspaceId/lead-turns'
     | '/api/v1/workspaces/$workspaceId/members'
@@ -1960,6 +1973,7 @@ export interface RootRouteChildren {
   ApiV1WorkspacesWorkspaceIdEventsRoute: typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   ApiV1WorkspacesWorkspaceIdExternalAgentBindingsRoute: typeof ApiV1WorkspacesWorkspaceIdExternalAgentBindingsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute: typeof ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute
+  ApiV1WorkspacesWorkspaceIdGuestSharePolicyRoute: typeof ApiV1WorkspacesWorkspaceIdGuestSharePolicyRoute
   ApiV1WorkspacesWorkspaceIdInvitationsRoute: typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdLeadTurnsRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdMembersRoute: typeof ApiV1WorkspacesWorkspaceIdMembersRoute
@@ -2441,6 +2455,13 @@ declare module '@tanstack/solid-router' {
       path: '/api/v1/workspaces/$workspaceId/group-agent-candidates'
       fullPath: '/api/v1/workspaces/$workspaceId/group-agent-candidates'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/workspaces/$workspaceId/guest-share-policy': {
+      id: '/api/v1/workspaces/$workspaceId/guest-share-policy'
+      path: '/api/v1/workspaces/$workspaceId/guest-share-policy'
+      fullPath: '/api/v1/workspaces/$workspaceId/guest-share-policy'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdGuestSharePolicyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/workspaces/$workspaceId/invitations': {
@@ -3594,6 +3615,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiV1WorkspacesWorkspaceIdExternalAgentBindingsRouteWithChildren,
   ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute:
     ApiV1WorkspacesWorkspaceIdGroupAgentCandidatesRoute,
+  ApiV1WorkspacesWorkspaceIdGuestSharePolicyRoute:
+    ApiV1WorkspacesWorkspaceIdGuestSharePolicyRoute,
   ApiV1WorkspacesWorkspaceIdInvitationsRoute:
     ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren,
   ApiV1WorkspacesWorkspaceIdLeadTurnsRoute:

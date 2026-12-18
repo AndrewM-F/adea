@@ -6,7 +6,7 @@ import {
   openGuestText,
   sealGuestText,
 } from '@adea-ai/api-client/guest-shares'
-import type { GuestFeedbackRecord, GuestShareRecord } from '@adea-ai/db'
+import type { GuestFeedbackRecord, GuestSharePolicyRecord, GuestShareRecord } from '@adea-ai/db'
 
 import {
   type GuestShareStore,
@@ -14,8 +14,11 @@ import {
   guestShareCreateResponse,
   guestShareFeedbackListResponse,
   guestShareFeedbackResponse,
+  guestLinkOrigin,
   guestShareListResponse,
   guestShareOpenResponse,
+  guestSharePolicyResponse,
+  guestSharePolicyUpdateResponse,
   guestShareRevokeResponse,
   guestAddressBucket,
   guestSharesEnabled,
@@ -125,7 +128,17 @@ function memoryStore(clock: { now: Date }) {
       })
       return 'queued'
     },
+    async policy(principal) {
+      if (principal.userId !== owner.principal.userId) throw new Error('Workspace unavailable')
+      return policy
+    },
+    async setPolicy(principal, _workspaceId, enabled) {
+      if (principal.userId !== owner.principal.userId) throw new Error('Workspace unavailable')
+      policy = { enabled, events: [] }
+      return policy
+    },
   }
+  let policy: GuestSharePolicyRecord = { enabled: true, events: [] }
   return { store, rows }
 }
 
@@ -435,5 +448,125 @@ describe('guest share routes', () => {
     // Unreadable input is its own bucket, never a shared one.
     expect(guestAddressBucket('1::2::3')).toBe('1::2::3')
     expect(guestAddressBucket('unknown')).toBe('unknown')
+  })
+
+  test('a create in a workspace with links off answers its own refusal', async () => {
+    const response = await guestShareCreateResponse(
+      json({
+        sealed: await sealGuestText(newGuestShareSecret(), 'snapshot', '{}'),
+        lifetime: '1h',
+      }),
+      {
+        async create() {
+          throw Object.assign(new Error('off'), { name: 'GuestSharesDisabledError' })
+        },
+      } as unknown as GuestShareStore,
+      owner,
+      WORKSPACE,
+      CHANNEL,
+      newGuestShareSecret()
+    )
+    expect(response.status).toBe(403)
+    expect(((await response.json()) as { code: string }).code).toBe('guest_shares_disabled')
+  })
+
+  test('a create names the guest origin only when the deployment has one', async () => {
+    const clock = { now: new Date('2026-12-18T10:00:00Z') }
+    const { store } = memoryStore(clock)
+    const create = (linkOrigin?: string) =>
+      guestShareCreateResponse(
+        json({ sealed: 'c2VhbGVk', lifetime: '1h' }),
+        store,
+        owner,
+        WORKSPACE,
+        CHANNEL,
+        newGuestShareSecret(),
+        clock.now,
+        linkOrigin
+      ).then((response) => response.json() as Promise<{ linkOrigin?: string }>)
+    expect((await create()).linkOrigin).toBeUndefined()
+    expect((await create('https://guest.octy.test')).linkOrigin).toBe('https://guest.octy.test')
+  })
+
+  test('the guest origin is a bare https origin, or nothing', () => {
+    expect(guestLinkOrigin({})).toBeUndefined()
+    expect(guestLinkOrigin({ ADEA_GUEST_ORIGIN: 'https://guest.octy.test' })).toBe(
+      'https://guest.octy.test'
+    )
+    expect(guestLinkOrigin({ ADEA_GUEST_ORIGIN: 'https://guest.octy.test/' })).toBe(
+      'https://guest.octy.test'
+    )
+    for (const value of [
+      'http://guest.octy.test',
+      'https://guest.octy.test/guest',
+      'https://user:pass@guest.octy.test',
+      'guest.octy.test',
+      'https://guest.octy.test?x=1',
+    ])
+      expect(guestLinkOrigin({ ADEA_GUEST_ORIGIN: value })).toBeUndefined()
+  })
+
+  test('only owners and admins read or switch the policy; anyone else gets a 404', async () => {
+    const { store } = memoryStore({ now: new Date() })
+    const read = await guestSharePolicyResponse(json({}, 'GET'), store, owner, WORKSPACE)
+    expect(read.status).toBe(200)
+    expect(await read.json()).toEqual({ policy: { enabled: true, events: [] } })
+    expect(
+      (await guestSharePolicyResponse(json({}, 'GET'), store, stranger, WORKSPACE)).status
+    ).toBe(404)
+    expect(
+      (await guestSharePolicyUpdateResponse(json({ enabled: false }), store, stranger, WORKSPACE))
+        .status
+    ).toBe(404)
+    for (const body of [{}, { enabled: 'no' }, { enabled: false, extra: 1 }])
+      expect(
+        (await guestSharePolicyUpdateResponse(json(body), store, owner, WORKSPACE)).status
+      ).toBe(400)
+    expect((await guestSharePolicyResponse(json({}, 'GET'), store, owner, 'nope')).status).toBe(404)
+    const off = await guestSharePolicyUpdateResponse(
+      json({ enabled: false }),
+      store,
+      owner,
+      WORKSPACE
+    )
+    expect(off.status).toBe(200)
+    expect(((await off.json()) as { policy: { enabled: boolean } }).policy.enabled).toBe(false)
+  })
+
+  test('the trail answers ids, names and times only', async () => {
+    const at = new Date('2026-12-18T10:00:00Z')
+    const store = {
+      async policy() {
+        return {
+          enabled: false,
+          events: [
+            {
+              id: 'e1',
+              kind: 'disabled',
+              shareId: null,
+              ownerName: null,
+              actorName: 'Ana',
+              createdAt: at,
+            },
+          ],
+        }
+      },
+    } as unknown as GuestShareStore
+    const response = await guestSharePolicyResponse(json({}, 'GET'), store, owner, WORKSPACE)
+    expect(await response.json()).toEqual({
+      policy: {
+        enabled: false,
+        events: [
+          {
+            id: 'e1',
+            kind: 'disabled',
+            shareId: null,
+            ownerName: null,
+            actorName: 'Ana',
+            at: at.toISOString(),
+          },
+        ],
+      },
+    })
   })
 })

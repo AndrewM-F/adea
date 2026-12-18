@@ -48,6 +48,18 @@ export const conversationGuestShares = appSchema.table(
   (table) => [
     unique('conversation_guest_shares_token_unique').on(table.tokenDigest),
     index('conversation_guest_shares_channel_idx').on(table.workspaceId, table.channelId),
+    // The live and daily caps count a person's shares across workspaces (`shareCounts`); the
+    // workspace's side of that count rides the channel index above.
+    index('conversation_guest_shares_owner_idx').on(table.ownerUserId),
+    // The sweep's first pass: expired shares that still hold ciphertext.
+    index('conversation_guest_shares_sealed_expiry_idx')
+      .on(table.expiresAt)
+      .where(sql`${table.sealed} is not null`),
+    // The sweep's last pass: rows whose share ended past the retention window.
+    index('conversation_guest_shares_ended_idx').using(
+      'btree',
+      sql`coalesce(${table.revokedAt}, ${table.expiresAt})`
+    ),
     check('conversation_guest_shares_token_digest', sql`${table.tokenDigest} ~ '^[0-9a-f]{64}$'`),
     check(
       'conversation_guest_shares_binding_digest',
@@ -99,5 +111,67 @@ export const conversationGuestFeedback = appSchema.table(
       'conversation_guest_feedback_sealed_bound',
       sql`char_length(${table.sealed}) between 1 and 12000 and ${table.sealed} ~ '^[A-Za-z0-9_-]+$'`
     ),
+  ]
+)
+
+/**
+ * A workspace's own switch for guest links (#409 F5). No row means the links are allowed, as they
+ * were before the switch existed. An owner or admin turns them off; that stops every live link in
+ * the workspace at once and refuses new ones until they turn it back on.
+ */
+export const workspaceGuestSharePolicies = appSchema.table('workspace_guest_share_policies', {
+  workspaceId: uuid('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  guestSharesEnabled: boolean('guest_shares_enabled').default(true).notNull(),
+  updatedByUserId: uuid('updated_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  ...timestampColumns(),
+})
+
+export const conversationGuestShareEventKind = appSchema.enum(
+  'conversation_guest_share_event_kind',
+  [
+    // An owner made a link.
+    'created',
+    // The link was opened for the first time, which bound it to one browser.
+    'opened',
+    // The owner, a workspace change (archive, removal, deletion, the switch) or account deletion
+    // stopped the link.
+    'revoked',
+    // The link closed itself after too many opens from other browsers.
+    'closed',
+    // An owner or admin turned guest links off or on for the workspace.
+    'disabled',
+    'enabled',
+  ]
+)
+
+/**
+ * The workspace's audit trail of guest links (#409 F5): who made, opened, stopped or closed which
+ * link, and who switched links off or on. It holds ids and times only, never a token, key or
+ * snapshot, and outlives the share's own row (no foreign key to it) until the sweep drops it after
+ * GUEST_SHARE_EVENT_RETENTION_MS. Owners and admins read it from workspace settings.
+ */
+export const conversationGuestShareEvents = appSchema.table(
+  'conversation_guest_share_events',
+  {
+    id: entityId(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** The link it is about; null for the workspace switch. */
+    shareId: uuid('share_id'),
+    /** Who made the link, while that account exists. */
+    ownerUserId: uuid('owner_user_id').references(() => users.id, { onDelete: 'set null' }),
+    /** Who did it, when a signed-in person did; null for a guest or the relay itself. */
+    actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    kind: conversationGuestShareEventKind('kind').notNull(),
+    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('conversation_guest_share_events_workspace_idx').on(table.workspaceId, table.createdAt),
+    index('conversation_guest_share_events_created_idx').on(table.createdAt),
   ]
 )

@@ -11,7 +11,7 @@ import { requestDatabaseOpener } from './effect/database'
  * The scheduled sweep of guest links (adea#409, threat model follow-up F1). Expiry already stops a
  * link from opening; this drops what an ended link leaves at rest on an idle relay: the ciphertext
  * of expired shares, the suggestions of ended shares and the ones the owner decided, and the rows
- * of shares that ended more than 30 days ago. Guests are never principals (no account, session or
+ * of shares that ended more than 30 days ago, and audit events older than 90 days. Guests are never principals (no account, session or
  * membership), so there is nothing else to clean up.
  *
  * The schedule is `GUEST_SHARE_SWEEP_SCHEDULE` in `cloudflare.config.ts`, mirrored in
@@ -21,7 +21,13 @@ import { requestDatabaseOpener } from './effect/database'
 /** Passes one run may make; a backlog larger than this many batches waits for the next hour. */
 export const GUEST_SHARE_SWEEP_MAX_PASSES = 10
 
-export type GuestShareSweepPass = Readonly<{ expired: number; feedback: number; deleted: number }>
+export type GuestShareSweepPass = Readonly<{
+  expired: number
+  feedback: number
+  deleted: number
+  /** Audit events past their retention (#409 F5). */
+  events: number
+}>
 
 export type GuestShareSweepRun = Readonly<
   GuestShareSweepPass & {
@@ -43,13 +49,19 @@ export async function runGuestShareSweep(
   const now = options.now ?? new Date()
   const maxPasses = options.maxPasses ?? GUEST_SHARE_SWEEP_MAX_PASSES
   const batch = options.batch ?? GUEST_SHARE_SWEEP_BATCH
-  const totals = { expired: 0, feedback: 0, deleted: 0 }
+  const totals = { expired: 0, feedback: 0, deleted: 0, events: 0 }
   for (let passes = 1; passes <= maxPasses; passes += 1) {
     const pass = await sweep(now)
     totals.expired += pass.expired
     totals.feedback += pass.feedback
     totals.deleted += pass.deleted
-    if (pass.expired < batch && pass.feedback < batch && pass.deleted < batch) {
+    totals.events += pass.events
+    if (
+      pass.expired < batch &&
+      pass.feedback < batch &&
+      pass.deleted < batch &&
+      pass.events < batch
+    ) {
       return { ...totals, passes, complete: true }
     }
   }
