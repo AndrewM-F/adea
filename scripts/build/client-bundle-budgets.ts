@@ -835,8 +835,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // origin and VPC binding, the capture-a-window notice), whose pipelines did not run the build
 // lane. Startup and every view stay inside their caps. The total grows by exactly its measured
 // delta, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 18 2026 18:35Z with `bun apps/desktop/scripts/client.ts` on main 47e301ad (the
+// merge of !1856) and on main 9847f025: 8,871,109 raw / 3,014,818 gzip / 714 files both times,
+// 5 raw bytes over the cap set above from !1850's build job (+5 / -93 against those figures, no
+// new files). Startup and every view stay inside their caps. The total raw cap grows by exactly
+// its measured delta; the gzip cap already covers it.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_871_104, gzipBytes: 3_014_912, fileCount: 714 },
+  total: { rawBytes: 8_871_109, gzipBytes: 3_014_912, fileCount: 714 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
