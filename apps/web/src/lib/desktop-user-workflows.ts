@@ -9,6 +9,7 @@ import type {
   UserWorkflowOutputValues,
   UserWorkflowRun,
   UserWorkflowRunState,
+  UserWorkflowSkipReason,
   UserWorkflowSpec,
   UserWorkflowStep,
   UserWorkflowStepRun,
@@ -27,6 +28,13 @@ const RUN_STATES: readonly UserWorkflowRunState[] = [
   'succeeded',
   'failed',
   'cancelled',
+  'skipped',
+]
+const SKIP_REASONS: readonly UserWorkflowSkipReason[] = [
+  'overlap',
+  'concurrency_limit',
+  'expired',
+  'precheck',
 ]
 
 function record(value: unknown): Fields {
@@ -51,6 +59,7 @@ const STEP_STATES: readonly UserWorkflowStepRunState[] = [
   'succeeded',
   'failed',
   'cancelled',
+  'skipped',
 ]
 /** Optional text fields, kept only when present. */
 function texts<K extends string>(item: Fields, keys: readonly K[]): Partial<Record<K, string>> {
@@ -107,6 +116,7 @@ function decodeStep(value: unknown): UserWorkflowStep {
     ...(Array.isArray(item.reasonRequiredOn) && item.reasonRequiredOn.includes('reject')
       ? { reasonRequiredOn: ['reject' as const] }
       : {}),
+    ...(typeof item.continueIf === 'string' ? { continueIf: item.continueIf } : {}),
   }
 }
 
@@ -141,6 +151,9 @@ function decodeSpec(value: unknown): UserWorkflowSpec {
             cron: text(schedule.cron),
             timeZone: text(schedule.timeZone),
             overlap: schedule.overlap === 'queue' ? 'queue' : 'skip',
+            ...(schedule.expireAfterMinutes === undefined
+              ? {}
+              : { expireAfterMinutes: count(schedule.expireAfterMinutes) }),
           },
         }
       : {}),
@@ -183,6 +196,7 @@ function decodeStepRun(value: unknown): UserWorkflowStepRun {
     kind: item.kind,
     state: item.state as UserWorkflowStepRunState,
     attempts: count(item.attempts),
+    ...(item.releases === undefined ? {} : { releases: count(item.releases) }),
     ...texts(item, [
       'startedAt',
       'waitingSince',
@@ -204,6 +218,11 @@ export function decodeUserWorkflowRun(value: unknown): UserWorkflowRun {
   const failure = item.failure === undefined ? undefined : record(item.failure)
   if (item.steps !== undefined && !Array.isArray(item.steps)) throw new Error('corrupt_state')
   const failedStep = failure ? optionalText(failure.stepId) : undefined
+  if (
+    item.skipReason !== undefined &&
+    !SKIP_REASONS.includes(item.skipReason as UserWorkflowSkipReason)
+  )
+    throw new Error('corrupt_state')
   return {
     runId: text(item.runId),
     workflowId: text(item.workflowId),
@@ -223,6 +242,10 @@ export function decodeUserWorkflowRun(value: unknown): UserWorkflowRun {
           },
         }
       : {}),
+    ...(item.skipReason === undefined
+      ? {}
+      : { skipReason: item.skipReason as UserWorkflowSkipReason }),
+    ...(item.coalesced === undefined ? {} : { coalesced: count(item.coalesced) }),
   }
 }
 

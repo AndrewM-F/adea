@@ -656,3 +656,82 @@ test('agent steps run in the checkout picked for this computer', async () => {
   expect(calls).toEqual(['worker:wt_1'])
   expect(select.value).toBe('wt_1')
 })
+
+test('a precheck and a late-run limit save and load back, and are checked (adea#400 phase B)', () => {
+  const draft = model.emptyDraft('Europe/London')
+  draft.name = 'Nightly with a precheck'
+  draft.scheduled = true
+  draft.expireAfterMinutes = '30'
+  draft.steps = [
+    {
+      ...model.newStep(),
+      title: 'Anything new',
+      prompt: 'Is there anything new to triage?',
+      outputs: [
+        { name: 'proceed', type: 'boolean', required: true },
+        { name: 'maybe', type: 'boolean', required: false },
+      ],
+      continueIf: 'proceed',
+    },
+    { ...model.newStep(), title: 'Triage', prompt: 'Triage it.' },
+  ]
+  expect(model.precheckFields(draft.steps[0]!)).toEqual(['proceed'])
+  expect(model.draftProblems(draft)).toEqual([])
+  const spec = model.specFromDraft(draft)
+  expect(spec.steps[0]!.continueIf).toBe('proceed')
+  expect(spec.steps[1]!.continueIf).toBeUndefined()
+  expect(spec.schedule?.expireAfterMinutes).toBe(30)
+  expect(model.specFromDraft(model.draftFromSpec(spec, 'Europe/London'))).toEqual(spec)
+
+  draft.steps[0]!.continueIf = 'maybe'
+  draft.expireAfterMinutes = '20000'
+  expect(model.draftProblems(draft).map((problem) => problem.field)).toEqual([
+    'steps.0.continueIf',
+    'schedule.expireAfterMinutes',
+  ])
+})
+
+test('history says why a run was skipped and how many due times it stands for', async () => {
+  const { container, button } = mount(
+    service({
+      runs: async () => [
+        run({
+          trigger: 'schedule',
+          state: 'skipped',
+          skipReason: 'overlap',
+          coalesced: 2,
+          scheduledFor: '2026-12-15T12:00:00Z',
+        }),
+        run({
+          runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CE',
+          trigger: 'schedule',
+          state: 'running',
+          coalesced: 3,
+          steps: [
+            {
+              stepId: 'triage',
+              kind: 'agent',
+              state: 'waiting',
+              attempts: 1,
+              releases: 1,
+            },
+          ],
+        }),
+      ],
+    })
+  )
+  await settle()
+  button('History').click()
+  await settle()
+  const entries = [...container.querySelectorAll('[data-slot="user-workflow-run"]')]
+  expect(entries[0]!.textContent).toContain('Skipped')
+  expect(entries[0]!.textContent).toContain(
+    'Skipped: the previous run was still going (3 due times)'
+  )
+  expect(entries[1]!.textContent).toContain('Caught up on 4 missed due times')
+  expect(entries[1]!.textContent).toContain('restarted once after the app quit')
+  expect(model.failureText('STEP_WORKER_STOPPED')).toBe('The app quit while the step ran')
+  expect(model.workflowErrorMessage(new Error('USER_WORKFLOW_WEBHOOK_RATE_LIMITED'))).toContain(
+    'Too many webhook deliveries'
+  )
+})

@@ -9,6 +9,7 @@ import type {
   UserWorkflowOutputField,
   UserWorkflowRun,
   UserWorkflowRunState,
+  UserWorkflowSkipReason,
   UserWorkflowSpec,
   UserWorkflowStep,
   UserWorkflowStepRun,
@@ -29,6 +30,11 @@ export type StepDraft = {
   onTimeout: 'fail' | 'reject'
   /** Whether rejecting this approval needs a reason. */
   reasonRequired: boolean
+  /**
+   * An agent step's precheck: the true-or-false output field the rest of the run waits on; empty
+   * for none. When the agent reports it false, the later steps are skipped.
+   */
+  continueIf: string
 }
 
 export type OutputFieldDraft = {
@@ -54,6 +60,8 @@ export type WorkflowDraft = {
   cron: string
   timeZone: string
   overlap: 'skip' | 'queue'
+  /** Minutes late after which a due time is skipped instead of run, as typed; empty for none. */
+  expireAfterMinutes: string
   maxConcurrentRuns: number
 }
 
@@ -77,6 +85,8 @@ export const MAX_INPUTS = 32
 export const MAX_OUTPUT_FIELDS = 16
 /** The longest an approval may wait: 30 days. */
 export const MAX_TIMEOUT_MINUTES = 43_200
+/** The latest a scheduled run may start: 7 days after its due time. */
+export const MAX_EXPIRE_MINUTES = 10_080
 
 export function newStep(): StepDraft {
   return {
@@ -89,6 +99,7 @@ export function newStep(): StepDraft {
     timeoutMinutes: '',
     onTimeout: 'fail',
     reasonRequired: false,
+    continueIf: '',
   }
 }
 
@@ -102,6 +113,7 @@ export function emptyDraft(timeZone: string): WorkflowDraft {
     cron: '0 9 * * 1-5',
     timeZone,
     overlap: 'skip',
+    expireAfterMinutes: '',
     maxConcurrentRuns: 1,
   }
 }
@@ -120,12 +132,17 @@ export function draftFromSpec(spec: UserWorkflowSpec, timeZone: string): Workflo
       timeoutMinutes: step.timeout ? String(step.timeout.afterMinutes) : '',
       onTimeout: step.timeout?.onTimeout ?? 'fail',
       reasonRequired: step.reasonRequiredOn?.includes('reject') ?? false,
+      continueIf: step.continueIf ?? '',
     })),
     inputs: spec.inputs.map((input) => ({ ...input })),
     scheduled: spec.schedule !== undefined,
     cron: spec.schedule?.cron ?? '0 9 * * 1-5',
     timeZone: spec.schedule?.timeZone ?? timeZone,
     overlap: spec.schedule?.overlap ?? 'skip',
+    expireAfterMinutes:
+      spec.schedule?.expireAfterMinutes === undefined
+        ? ''
+        : String(spec.schedule.expireAfterMinutes),
     maxConcurrentRuns: spec.maxConcurrentRuns,
   }
 }
@@ -180,12 +197,22 @@ export function draftStepIds(draft: WorkflowDraft): string[] {
   })
 }
 
+/** Typed whole minutes from 1 to `max`, or undefined when they are not that. */
+function wholeMinutes(typed: string, max: number): number | undefined {
+  const minutes = Number(typed.trim())
+  return Number.isInteger(minutes) && minutes >= 1 && minutes <= max ? minutes : undefined
+}
+
 /** The deadline an approval step's typed minutes save as, or undefined when it is not one. */
 function timeoutMinutes(step: StepDraft): number | undefined {
-  const minutes = Number(step.timeoutMinutes.trim())
-  return Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_TIMEOUT_MINUTES
-    ? minutes
-    : undefined
+  return wholeMinutes(step.timeoutMinutes, MAX_TIMEOUT_MINUTES)
+}
+
+/** The output fields an agent step's precheck may wait on: required true-or-false fields. */
+export function precheckFields(step: StepDraft): string[] {
+  return step.outputs
+    .filter((field) => field.type === 'boolean' && field.required && INPUT_NAME.test(field.name))
+    .map((field) => field.name)
 }
 
 export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
@@ -237,6 +264,8 @@ export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
           break
         }
       }
+      if (step.continueIf && !precheckFields(step).includes(step.continueIf))
+        add(`steps.${index}.continueIf`, 'Pick a required true-or-false output field of this step.')
     } else if (step.timeoutMinutes.trim() && timeoutMinutes(step) === undefined)
       add(
         `steps.${index}.timeout`,
@@ -262,6 +291,14 @@ export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
       add('schedule.timeZone', 'Use a time zone such as Europe/London.')
     if (draft.inputs.some((input) => input.required))
       add('schedule', 'A scheduled workflow cannot have required inputs.')
+    if (
+      draft.expireAfterMinutes.trim() &&
+      wholeMinutes(draft.expireAfterMinutes, MAX_EXPIRE_MINUTES) === undefined
+    )
+      add(
+        'schedule.expireAfterMinutes',
+        `Use whole minutes from 1 to ${MAX_EXPIRE_MINUTES.toLocaleString('en-US')}.`
+      )
   }
   return problems
 }
@@ -303,6 +340,7 @@ export function specFromDraft(draft: WorkflowDraft): UserWorkflowSpec {
         ...(step.kind === 'approval' && step.reasonRequired
           ? { reasonRequiredOn: ['reject' as const] }
           : {}),
+        ...(step.kind === 'agent' && step.continueIf ? { continueIf: step.continueIf } : {}),
       }
     }),
     ...(draft.scheduled
@@ -311,6 +349,10 @@ export function specFromDraft(draft: WorkflowDraft): UserWorkflowSpec {
             cron: draft.cron.trim().split(/\s+/).join(' '),
             timeZone: draft.timeZone.trim(),
             overlap: draft.overlap,
+            ...(() => {
+              const minutes = wholeMinutes(draft.expireAfterMinutes, MAX_EXPIRE_MINUTES)
+              return minutes ? { expireAfterMinutes: minutes } : {}
+            })(),
           },
         }
       : {}),
@@ -336,6 +378,28 @@ export const RUN_STATE_LABELS: Readonly<Record<UserWorkflowRunState, string>> = 
   succeeded: 'Succeeded',
   failed: 'Failed',
   cancelled: 'Cancelled',
+  skipped: 'Skipped',
+}
+
+const SKIP_REASON_TEXT: Readonly<Record<UserWorkflowSkipReason, string>> = {
+  overlap: 'the previous run was still going',
+  concurrency_limit: 'it was already running as often as it may',
+  expired: 'it was due while this computer was off',
+  precheck: 'its precheck said no',
+}
+
+/**
+ * Why a skipped run did not run, and how many due times it stands for; for a late run, how many
+ * missed due times it caught up on. Empty for any other run.
+ */
+export function runSkipDetail(run: UserWorkflowRun): string {
+  const more = run.coalesced ?? 0
+  if (run.state === 'skipped' && run.skipReason) {
+    const times = more > 0 ? ` (${more + 1} due times)` : ''
+    return `Skipped: ${SKIP_REASON_TEXT[run.skipReason]}${times}`
+  }
+  if (more > 0) return `Caught up on ${more + 1} missed due times`
+  return ''
 }
 
 export function runIsActive(run: UserWorkflowRun): boolean {
@@ -364,6 +428,10 @@ export function workflowErrorMessage(error: unknown): string {
       return 'That step is no longer waiting for a decision.'
     case 'USER_WORKFLOW_NOT_APPROVED':
       return 'Approve this version before a webhook can start it.'
+    case 'USER_WORKFLOW_PROPOSAL_NOT_APPROVED':
+      return 'Only you can start a version no one has approved.'
+    case 'USER_WORKFLOW_WEBHOOK_RATE_LIMITED':
+      return 'Too many webhook deliveries for this workflow. Try again shortly.'
     case 'USER_WORKFLOW_WEBHOOK_UNAVAILABLE':
       return 'The agent host on this computer cannot keep webhook secrets.'
     case 'user_workflows_outdated':
@@ -398,6 +466,7 @@ export const STEP_STATE_LABELS: Readonly<Record<UserWorkflowStepRunState, string
   succeeded: 'Done',
   failed: 'Failed',
   cancelled: 'Cancelled',
+  skipped: 'Skipped',
 }
 
 /** What a step's state means for this step: who it waits for, or how it ended. */
@@ -407,6 +476,12 @@ export function stepDetail(step: UserWorkflowStepRun, format: (iso: string) => s
     parts.push(step.kind === 'approval' ? 'Waiting for your decision' : 'Waiting for a step worker')
   else if (step.state === 'running') parts.push('An agent is working on it')
   if (step.kind === 'agent' && step.attempts > 1) parts.push(`attempt ${step.attempts}`)
+  if (step.releases)
+    parts.push(
+      step.releases === 1
+        ? 'restarted once after the app quit'
+        : `restarted ${step.releases} times after the app quit`
+    )
   if (step.failureCode) parts.push(failureText(step.failureCode, step.kind))
   const at = step.finishedAt ?? step.startedAt ?? step.waitingSince
   if (at) parts.push(format(at))
@@ -423,6 +498,8 @@ export function failureText(code: string, kind?: UserWorkflowStep['kind']): stri
       return 'The step failed'
     case 'STEP_LEASE_EXPIRED':
       return 'The step worker stopped answering'
+    case 'STEP_WORKER_STOPPED':
+      return 'The app quit while the step ran'
     case 'STEP_WORKER_UNAVAILABLE':
       return 'No step worker took it within an hour'
     case 'STEP_TIMED_OUT':

@@ -53,7 +53,9 @@ import {
   failureText,
   newStep,
   outputLines,
+  precheckFields,
   runIsActive,
+  runSkipDetail,
   runSummary,
   specFromDraft,
   stepDetail,
@@ -805,6 +807,9 @@ function RunEntry(props: {
           </span>
         )}
       </Show>
+      <Show when={runSkipDetail(props.run)}>
+        {(detail) => <span class="text-muted-foreground">{detail()}</span>}
+      </Show>
       <Show when={(props.run.steps ?? []).length > 0}>
         <ol
           class="flex flex-col gap-2 border-l border-border pl-3"
@@ -1102,6 +1107,34 @@ function WorkflowEditor(props: {
                       </span>
                     </Show>
                   </div>
+                  <Show
+                    when={
+                      precheckFields(draft().steps[index]!).length > 0 ||
+                      draft().steps[index]?.continueIf
+                    }
+                  >
+                    <div class="flex flex-wrap items-center gap-2">
+                      <NativeSelect
+                        aria-label={`Step ${index + 1} precheck`}
+                        size="sm"
+                        value={draft().steps[index]?.continueIf ?? ''}
+                        options={[
+                          { value: '', label: 'Always continue' },
+                          ...precheckFields(draft().steps[index]!).map((name) => ({
+                            value: name,
+                            label: `Continue only if ${name} is true`,
+                          })),
+                        ]}
+                        onChange={(event) =>
+                          setStep(index, { continueIf: event.currentTarget.value })
+                        }
+                      />
+                      <span class="text-sm text-muted-foreground">
+                        Otherwise the later steps are skipped.
+                      </span>
+                    </div>
+                    <FieldProblem message={props.problem(`steps.${index}.continueIf`)} />
+                  </Show>
                 </Show>
                 <Show when={draft().steps[index]?.kind === 'approval'}>
                   <div class="flex flex-wrap items-center gap-2">
@@ -1285,8 +1318,26 @@ function WorkflowEditor(props: {
               }}
             />
           </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <Input
+              class="w-32"
+              aria-label="Skip a due time missed by more than minutes"
+              placeholder="Catch up"
+              inputmode="numeric"
+              maxlength={5}
+              value={draft().expireAfterMinutes}
+              onInput={(event) => {
+                const expireAfterMinutes = event.currentTarget.value
+                props.update((current) => ({ ...current, expireAfterMinutes }))
+              }}
+            />
+            <span class="text-sm text-muted-foreground">
+              minutes late at most; empty runs once to catch up after the computer was off
+            </span>
+          </div>
           <FieldProblem message={props.problem('schedule.cron')} />
           <FieldProblem message={props.problem('schedule.timeZone')} />
+          <FieldProblem message={props.problem('schedule.expireAfterMinutes')} />
           <FieldProblem message={props.problem('schedule')} />
         </Show>
       </SettingsRow>
