@@ -21,10 +21,14 @@ import {
   buildPatchedWindowsInstaller,
   disposableRunnerTemp,
   downloadPinnedZig,
+  downloadPinnedZigEffect,
   installPatchedExtractor,
   run,
   validateWindowsDevkitManifest,
+  ZIG_COMMUNITY_MIRRORS,
+  zigArchiveSources,
 } from './build-windows-electrobun-extractor.ts'
+import { runHostEffect } from '../tooling/host-effect.ts'
 
 const temporaryDirectories: string[] = []
 const repositoryRoot = resolve(import.meta.dir, '../..')
@@ -245,17 +249,26 @@ describe('Windows Electrobun extractor source build', () => {
     const bytes = Buffer.from('synthetic pinned Zig archive')
     const digest = createHash('sha256').update(bytes).digest('hex')
 
+    const requested: string[] = []
     await downloadPinnedZig(archivePath, {
       fetchImpl: async (url, options) => {
-        expect(url).toBe('https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip')
+        requested.push(url)
         expect(options.redirect).toBe('follow')
         expect(options.signal).toBeInstanceOf(AbortSignal)
+        // Every mirror is down: only ziglang.org itself answers.
+        if (!url.startsWith('https://ziglang.org/')) return { ok: false, body: null, url }
         return fakeZigResponse(bytes)
       },
       expectedSize: bytes.length,
       expectedSha256: digest,
     })
     expect(readFileSync(archivePath)).toEqual(bytes)
+    expect(requested.at(-1)).toBe(
+      'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip'
+    )
+    expect(requested.length).toBeGreaterThan(1)
+    for (const url of requested.slice(0, -1))
+      expect(url).toEndWith('/zig-x86_64-windows-0.17.0.zip?source=adea-release')
 
     await expect(
       downloadPinnedZig(join(directory, 'bad-host.zip'), {
@@ -291,6 +304,53 @@ describe('Windows Electrobun extractor source build', () => {
         expectedSha256: digest,
       })
     ).rejects.toThrow()
+    expect(readFileSync(archivePath)).toEqual(bytes)
+    expect(readdirSync(directory)).toEqual(['zig.zip'])
+  })
+
+  test('tries a few community mirrors from a random start, then ziglang.org last', () => {
+    const sources = zigArchiveSources(() => 0.999)
+    expect(sources).toHaveLength(5)
+    expect(sources[0]!.url).toBe(
+      `${ZIG_COMMUNITY_MIRRORS.at(-1)}/zig-x86_64-windows-0.17.0.zip?source=adea-release`
+    )
+    expect(sources[1]!.url).toStartWith(`${ZIG_COMMUNITY_MIRRORS[0]}/`)
+    for (const source of sources) expect(source.host).toBe(new URL(source.url).hostname)
+    expect(sources.at(-1)).toMatchObject({
+      url: 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip',
+      host: 'ziglang.org',
+    })
+  })
+
+  test('a mirror with wrong bytes or a stalled mirror falls through to the next source', async () => {
+    const directory = makeTemporaryDirectory()
+    const archivePath = join(directory, 'zig.zip')
+    const bytes = Buffer.from('synthetic pinned Zig archive')
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    const sources = zigArchiveSources(() => 0).map((source) => ({ ...source, timeoutMs: 200 }))
+    const seen: string[] = []
+    await runHostEffect(
+      downloadPinnedZigEffect(
+        archivePath,
+        {
+          fetchImpl: async (url, options) => {
+            seen.push(url)
+            const host = new URL(url).hostname
+            if (seen.length === 1)
+              return fakeZigResponse(Buffer.from('tampered mirror archive!!!!!'), url)
+            if (seen.length === 2)
+              return await new Promise((_, reject) =>
+                options.signal.addEventListener('abort', () => reject(new Error('aborted')))
+              )
+            return fakeZigResponse(bytes, `https://${host}/zig.zip`)
+          },
+          expectedSize: bytes.length,
+          expectedSha256: digest,
+        },
+        sources
+      )
+    )
+    expect(seen).toEqual(sources.slice(0, 3).map((source) => source.url))
     expect(readFileSync(archivePath)).toEqual(bytes)
     expect(readdirSync(directory)).toEqual(['zig.zip'])
   })
