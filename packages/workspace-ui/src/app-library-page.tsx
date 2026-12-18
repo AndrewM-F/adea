@@ -1,7 +1,7 @@
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { ArrowLeft, ArrowRight, Check, GripVertical, Plus, Search } from '@lucide/solid'
+import { ArrowLeft, ArrowRight, Check, Download, GripVertical, Plus, Search } from '@lucide/solid'
 import { createEffect, createSignal, For, lazy, Loading, Show } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import type { AppPackage, AppPackagesLibraryService, AppPackagesState } from './app-packages'
@@ -37,9 +37,9 @@ const CortanaAddOnCard = lazy(() =>
 /**
  * One launchpad tile (the KiroCrew library pattern): the app's mark, its
  * name, and a status caption, with the sidebar toggle riding the icon's
- * corner (an installed app's Uninstall below it) and Open as the tile's own
- * action. The shared rail order also drives these tiles, so enabled
- * destinations keep the same placement in both views.
+ * corner and Open as the tile's own action. Installed apps get a dedicated
+ * action row (Access, Share, Update, Uninstall) above the move row so the
+ * move controls keep consistent spacing.
  */
 function AppLibraryTile(props: {
   app: WorkspaceApp
@@ -100,13 +100,6 @@ function AppLibraryTile(props: {
             <Check aria-hidden="true" />
           </Show>
         </ActionButton>
-        <Show when={props.installed}>
-          {(installed) => (
-            <Loading fallback={null}>
-              <InstalledAppTileExtras part="uninstall" {...installed()} />
-            </Loading>
-          )}
-        </Show>
       </div>
       <Show
         when={props.enabled}
@@ -131,6 +124,15 @@ function AppLibraryTile(props: {
           <Loading fallback={null}>
             <InstalledAppTileExtras part="badge" {...installed()} />
           </Loading>
+        )}
+      </Show>
+      <Show when={props.installed}>
+        {(installed) => (
+          <div class="workspace-app-library__tile-actions flex items-center justify-center gap-1">
+            <Loading fallback={null}>
+              <InstalledAppTileExtras part="actions" {...installed()} />
+            </Loading>
+          </div>
         )}
       </Show>
       <div class="workspace-app-library__reorder-actions flex items-center justify-center gap-1">
@@ -166,13 +168,6 @@ function AppLibraryTile(props: {
         >
           <ArrowRight aria-hidden="true" />
         </ActionButton>
-        <Show when={props.installed}>
-          {(installed) => (
-            <Loading fallback={null}>
-              <InstalledAppTileExtras part="actions" {...installed()} />
-            </Loading>
-          )}
-        </Show>
       </div>
     </div>
   )
@@ -242,6 +237,9 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
     app.origin === 'installed'
       ? packages()?.apps.find((candidate) => candidate.id === app.id && candidate.installed)
       : undefined
+  const updateCount = () =>
+    (packages()?.apps ?? []).filter((candidate) => candidate.installed && candidate.updateAvailable)
+      .length
   const enabledIds = () => new Set(enabledWorkspaceApps(props.preferences).map((app) => app.id))
   const matchesText = (text: string) => text.toLowerCase().includes(search().trim().toLowerCase())
   const matches = (app: WorkspaceApp) => matchesText(`${app.name} ${app.description}`)
@@ -311,6 +309,22 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
               onInput={(event) => setSearch(event.currentTarget.value)}
             />
           </InputGroup>
+          <Show when={updateCount() > 0 && packageControls()}>
+            {(controls) => (
+              <ActionButton
+                variant="secondary"
+                size="sm"
+                busy={controls().busy() === 'update-all'}
+                busyLabel="Updating installed apps"
+                disabled={controls().busy() !== undefined}
+                tooltip={`Update all ${updateCount()} installed ${updateCount() === 1 ? 'app' : 'apps'} with available updates`}
+                onClick={() => controls().updateAll()}
+              >
+                <Download aria-hidden="true" />
+                Update all ({updateCount()})
+              </ActionButton>
+            )}
+          </Show>
           <ActionButton
             variant={enabledOnly() ? 'secondary' : 'outline'}
             size="sm"

@@ -198,6 +198,10 @@ type Consent = Readonly<{ app: AppPackage; token?: string }>
 export type AppPackagesControls = Readonly<{
   uninstall(id: string): void
   update(id: string): void
+  /** Updates every installed app with an available update (reviewing any that ask for new permissions). */
+  updateAll(): void
+  /** The active package operation id (`'update-all'`, an app id, etc.), when one is running. */
+  busy: Accessor<string | undefined>
   /** Opens the app's access dialog (its permissions and the Full access switch). */
   access?(id: string): void
   /** Shares the app: saves the owner's own app as a package, or copies the link it came from. */
@@ -206,11 +210,11 @@ export type AppPackagesControls = Readonly<{
 
 /**
  * What an installed app's tile in the App Library grid adds: the badge for where it came from
- * (none for an official app), its Update button in the reorder row, or its Uninstall button,
- * which sits below the sidebar toggle on the icon's trailing edge.
+ * (none for an official app), or its dedicated action row (Access, Share, Update, Uninstall)
+ * placed above the move/reorder row.
  */
 export function InstalledAppTileExtras(props: {
-  part: 'badge' | 'actions' | 'uninstall'
+  part: 'badge' | 'actions'
   app: AppPackage
   sources: AppPackagesState['sources']
   controls: AppPackagesControls
@@ -268,24 +272,22 @@ export function InstalledAppTileExtras(props: {
             size="icon-xs"
             aria-label={`Update ${props.app.name}`}
             tooltip={`Update ${props.app.name}`}
+            disabled={props.controls.busy() !== undefined}
             onClick={() => props.controls.update(props.app.id)}
           >
             <Download aria-hidden="true" />
           </ActionButton>
         </Show>
-      </Match>
-      <Match when={props.part === 'uninstall'}>
-        <span class="workspace-app-library__tile-uninstall">
-          <ActionButton
-            variant="outline"
-            size="icon-xs"
-            aria-label={`Uninstall ${props.app.name}`}
-            tooltip={`Uninstall ${props.app.name}`}
-            onClick={() => props.controls.uninstall(props.app.id)}
-          >
-            <Trash2 aria-hidden="true" />
-          </ActionButton>
-        </span>
+        <ActionButton
+          variant="ghost"
+          size="icon-xs"
+          aria-label={`Uninstall ${props.app.name}`}
+          tooltip={`Uninstall ${props.app.name}`}
+          disabled={props.controls.busy() !== undefined}
+          onClick={() => props.controls.uninstall(props.app.id)}
+        >
+          <Trash2 aria-hidden="true" />
+        </ActionButton>
       </Match>
     </Switch>
   )
@@ -458,6 +460,8 @@ export function AppPackagesSection(props: {
         const app = findApp(id)
         if (app?.updateAvailable) askUpdate(app)
       },
+      updateAll: () => void updateAll(),
+      busy,
       ...(props.service.setFullAccess ? { access: (id: string) => setAccessId(id) } : {}),
       share: (id) => void share(id),
     })
@@ -593,6 +597,56 @@ export function AppPackagesSection(props: {
   const askUpdate = (app: AppPackage) => {
     if (appPackageNewPermissions(app).length > 0) setUpdating(app)
     else void update(app)
+  }
+  /**
+   * Updates every installed app whose new version does not request additional permissions.
+   * Apps that ask for new permissions are left for explicit review (opening the first one).
+   */
+  async function updateAll() {
+    if (busy()) return
+    const candidates = (state()?.apps ?? []).filter((app) => app.installed && app.updateAvailable)
+    if (candidates.length === 0) return
+    const autoApps = candidates.filter((app) => appPackageNewPermissions(app).length === 0)
+    const needsReview = candidates.filter((app) => appPackageNewPermissions(app).length > 0)
+    if (autoApps.length === 0) {
+      if (needsReview[0]) setUpdating(needsReview[0])
+      return
+    }
+    setBusy('update-all')
+    setFailure(undefined)
+    setNotice(undefined)
+    poll = setInterval(() => {
+      void props.service.state().then(setState, () => undefined)
+    }, PROGRESS_POLL_MS)
+    let updatedCount = 0
+    const failedNames: string[] = []
+    try {
+      for (const app of autoApps) {
+        try {
+          setState(await props.service.update(app.id))
+          await loadInto(app.id)
+          updatedCount += 1
+        } catch {
+          failedNames.push(app.name)
+        }
+      }
+      if (updatedCount > 0) {
+        const reviewNote =
+          needsReview.length > 0
+            ? ` ${needsReview.length} ${needsReview.length === 1 ? 'app needs' : 'apps need'} permission review.`
+            : ''
+        setNotice(
+          `Updated ${updatedCount} ${updatedCount === 1 ? 'app' : 'apps'}. Restart ADEA to use the new versions.${reviewNote}`
+        )
+      }
+      if (failedNames.length > 0) {
+        setFailure(`Couldn't update ${failedNames.join(', ')}.`)
+      }
+      if (needsReview[0]) setUpdating(needsReview[0])
+    } finally {
+      stopPolling()
+      setBusy(undefined)
+    }
   }
   const accessApp = () => {
     const id = accessId()
