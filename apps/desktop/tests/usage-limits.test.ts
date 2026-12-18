@@ -56,12 +56,43 @@ describe('provider replies', () => {
         label: '5-hour',
         usedPercent: 23,
         resetsAt: '2026-11-17T14:00:00.000Z',
+        kind: 'session',
+        windowSeconds: 18_000,
       },
       {
         id: 'week',
         label: 'Week',
         usedPercent: 61.5,
         resetsAt: '2026-11-20T00:00:00.000Z',
+        kind: 'weekly',
+        windowSeconds: 604_800,
+      },
+    ])
+  })
+
+  test('Claude: the Opus and Sonnet weeks meter their model family alone (#420)', () => {
+    expect(
+      parseClaudeUsage({
+        seven_day_opus: { utilization: 100, resets_at: '2026-11-20T00:00:00Z' },
+        seven_day_sonnet: { utilization: 4 },
+      })
+    ).toEqual([
+      {
+        id: 'week-opus',
+        label: 'Opus week',
+        usedPercent: 100,
+        resetsAt: '2026-11-20T00:00:00.000Z',
+        kind: 'weekly',
+        windowSeconds: 604_800,
+        modelFamily: 'opus',
+      },
+      {
+        id: 'week-sonnet',
+        label: 'Sonnet week',
+        usedPercent: 4,
+        kind: 'weekly',
+        windowSeconds: 604_800,
+        modelFamily: 'sonnet',
       },
     ])
   })
@@ -91,6 +122,10 @@ describe('provider replies', () => {
       ['Week', 10],
     ])
     expect(reading.windows[0]!.resetsAt).toBe(new Date(NOW + 600_000).toISOString())
+    expect(reading.windows.map((window) => [window.kind, window.windowSeconds])).toEqual([
+      ['session', 18_000],
+      ['weekly', 604_800],
+    ])
   })
 
   test('ChatGPT: rate limits from a Codex session log', () => {
@@ -111,6 +146,8 @@ describe('provider replies', () => {
         label: '5-hour',
         usedPercent: 12,
         resetsAt: new Date(NOW + 60_000).toISOString(),
+        kind: 'session',
+        windowSeconds: 18_000,
       },
     ])
   })

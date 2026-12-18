@@ -102,7 +102,16 @@ export type UsageLimitWindow = Readonly<{
   /** 0–100. */
   usedPercent: number
   resetsAt?: string
+  /** What the window meters, when its length says (#420): a session, a week or a month. */
+  kind?: UsageWindowKind
+  /** The window's length, when the provider reported it or it is fixed (Claude's five hours). */
+  windowSeconds?: number
+  /** The model family the window meters alone (`opus`, `sonnet`); absent for the whole account. */
+  modelFamily?: string
 }>
+
+/** The kinds of window a provider meters (adapted from T3 Code's usage window kinds). */
+type UsageWindowKind = 'session' | 'weekly' | 'monthly' | 'other'
 
 type UsageLimitState = 'ok' | 'off' | 'missing' | 'expired' | 'error'
 
@@ -344,6 +353,19 @@ function windowLabel(seconds: number | undefined, fallback: string): string {
 }
 const windowId = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
+/** The kind a window of this length is; undefined when its length is unknown. */
+function windowKind(seconds: number | undefined): UsageWindowKind | undefined {
+  if (seconds === undefined || !(seconds > 0)) return undefined
+  const hours = seconds / 3600
+  if (hours <= 12) return 'session'
+  if (Math.abs(hours - 168) < 2) return 'weekly'
+  if (hours >= 24 * 27 && hours <= 24 * 32) return 'monthly'
+  return 'other'
+}
+
+const FIVE_HOURS = 5 * 3600
+const WEEK = 7 * 24 * 3600
+
 function decodeJwt(token: string): Json | undefined {
   const part = token.split('.')[1]
   if (!part) return undefined
@@ -385,14 +407,15 @@ function readAuthFileKeys(path: string, names: readonly string[]): string[] {
 /** api.anthropic.com/api/oauth/usage: `utilization` is a percent (0–100). */
 export function parseClaudeUsage(body: unknown): UsageLimitWindow[] {
   if (!isObject(body)) return []
-  const lanes: readonly [string, string, string][] = [
-    ['five_hour', '5h', '5-hour'],
-    ['seven_day', 'week', 'Week'],
-    ['seven_day_opus', 'week-opus', 'Opus week'],
-    ['seven_day_sonnet', 'week-sonnet', 'Sonnet week'],
+  // Claude's windows have fixed lengths; the Opus and Sonnet weeks meter that family alone.
+  const lanes: readonly [string, string, string, number, string?][] = [
+    ['five_hour', '5h', '5-hour', FIVE_HOURS],
+    ['seven_day', 'week', 'Week', WEEK],
+    ['seven_day_opus', 'week-opus', 'Opus week', WEEK, 'opus'],
+    ['seven_day_sonnet', 'week-sonnet', 'Sonnet week', WEEK, 'sonnet'],
   ]
   const windows: UsageLimitWindow[] = []
-  for (const [key, id, label] of lanes) {
+  for (const [key, id, label, seconds, modelFamily] of lanes) {
     const lane = body[key]
     if (!isObject(lane)) continue
     const used = numberOf(lane.utilization)
@@ -403,6 +426,9 @@ export function parseClaudeUsage(body: unknown): UsageLimitWindow[] {
       label,
       usedPercent: clampPercent(used),
       ...(resetsAt ? { resetsAt } : {}),
+      kind: windowKind(seconds)!,
+      windowSeconds: seconds,
+      ...(modelFamily ? { modelFamily } : {}),
     })
   }
   return windows
@@ -424,11 +450,13 @@ function codexWindow(
   const resetsAt =
     isoOf(first(lane, ['reset_at', 'resets_at'])) ??
     (after !== undefined ? new Date(now + after * 1000).toISOString() : undefined)
+  const kind = windowKind(seconds)
   return {
     id: windowId(label),
     label,
     usedPercent: clampPercent(used),
     ...(resetsAt ? { resetsAt } : {}),
+    ...(kind && seconds !== undefined ? { kind, windowSeconds: Math.round(seconds) } : {}),
   }
 }
 

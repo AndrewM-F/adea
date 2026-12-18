@@ -153,6 +153,44 @@ describe('ACP structured-update producer', () => {
     expect(new Set(ids).size).toBe(3)
   })
 
+  test("a failed result carries the driver's failure class, and the harness's words are redacted (#420)", () => {
+    const { log, producer } = setup()
+    const failure = {
+      class: 'usage_limit',
+      code: 'limit_exceeded',
+      providerCode: 'api_error_429',
+      retryable: true,
+      resetAt: '2026-12-18T15:00:00.000Z',
+      scope: 'account',
+    }
+    producer.observe({
+      sessionUpdate: 'prompt_response',
+      stopReason: 'error',
+      errorMessage: 'limit hit, see https://user:pass@example.test/usage?access_token=abc',
+      failure,
+    })
+    const payload = decodeRuntimeAssistantPayload('turn.result', log.events().at(-1)!.payload)
+    expect(payload).toMatchObject({
+      summary: 'limit hit, see https://example.test/usage',
+      isError: true,
+      failure,
+    })
+    // A failure that is not one the drivers build, or on a turn that did not fail, is dropped.
+    producer.observe({
+      sessionUpdate: 'prompt_response',
+      stopReason: 'error',
+      failure: { class: 'usage_limit', code: 'unavailable', retryable: true },
+    })
+    expect(log.events().at(-1)!.payload).not.toHaveProperty('failure')
+    producer.observe({
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'msg_ok',
+      content: { type: 'text', text: 'done' },
+    })
+    producer.observe({ sessionUpdate: 'prompt_response', stopReason: 'end_turn', failure })
+    expect(log.events().at(-1)!.payload).toEqual({ messageId: 'msg_ok', summary: 'end_turn' })
+  })
+
   test('a long harness error is cut on a code-point boundary, never inside a surrogate pair', () => {
     const { log, producer } = setup()
     // The pair straddles the 1023-unit cut, and a lone surrogate from the harness is replaced.

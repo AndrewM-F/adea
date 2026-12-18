@@ -2,6 +2,7 @@
 // This module is shared by the wire decoder and host append guard; it has no UI
 // or process dependencies. Other payload fields retain the bounded JSON contract.
 import { fail, integerValue, literal, record, stringValue } from './dev-runtime-validation-internal'
+import type { DevErrorCode } from './dev-runtime-errors'
 import { assertWellFormedUnicode } from './dev-runtime-unicode'
 
 export type RuntimeAssistantEventKind =
@@ -27,6 +28,40 @@ export type RuntimeAssistantResultPayload = Readonly<{
   /** References the assistant message; a result alone never proves a final answer. */
   messageId: string
   summary?: string
+  /** Set when the harness ended the turn with an error; `summary` then holds its own words. */
+  isError?: true
+  /** Why the turn failed, when the harness said (adea-ai/adea#420); only with `isError`. */
+  failure?: RuntimeProviderFailure
+}>
+
+/**
+ * The class of a failed provider turn: a cooldown (`rate_limited`), an exhausted subscription
+ * window (`usage_limit`), a missing sign-in (`auth_required`), a prompt whose fate nobody knows
+ * because the harness went away (`outcome_unknown`), or any other provider error.
+ */
+export type RuntimeProviderFailureClass =
+  | 'rate_limited'
+  | 'usage_limit'
+  | 'auth_required'
+  | 'outcome_unknown'
+  | 'provider_error'
+
+/**
+ * A failed turn's class as the host recorded it. Readers outside the host validate it before
+ * use: like every other optional result field it rides the bounded JSON contract.
+ */
+export type RuntimeProviderFailure = Readonly<{
+  class: RuntimeProviderFailureClass
+  /** The Dev error code the class reads as: rate_limited, limit_exceeded, auth_required, delivery_ambiguous or unavailable. */
+  code: DevErrorCode
+  /** The provider's own code, redacted and at most 128 characters (`api_error_429`, `usageLimitExceeded`). */
+  providerCode?: string
+  /** Whether sending the turn again can succeed: after `resetAt` for the two limit classes. */
+  retryable: boolean
+  /** UTC; only for `rate_limited` and `usage_limit`, and only when the provider named it. */
+  resetAt?: string
+  /** For the two limit classes: whether only the turn's model is parked or the whole account. */
+  scope?: 'model' | 'account'
 }>
 
 export type RuntimeAssistantPayloads = Readonly<{

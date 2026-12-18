@@ -862,6 +862,12 @@ export type UsageLimitWindow = Readonly<{
   /** 0–100. */
   usedPercent: number
   resetsAt?: string
+  /** What the window meters, when its length says: a session, a week or a month. */
+  kind?: 'session' | 'weekly' | 'monthly' | 'other'
+  /** The window's length, when the provider reported it or it is fixed. */
+  windowSeconds?: number
+  /** The model family the window meters alone (`opus`, `sonnet`); absent for the whole account. */
+  modelFamily?: string
 }>
 
 /** One subscription or API credit account as the desktop shell reads it (apps/desktop/shell/src/usage-limits.ts). */
