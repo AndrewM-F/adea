@@ -4619,8 +4619,10 @@ test('App Library enables views separately from Plugins and remains reachable wi
   await rail.getByRole('button', { name: 'App Library', exact: true }).click()
   const library = page.getByRole('main', { name: 'App Library' })
   await expect(library).toBeVisible()
+  // App Library sits below the workspace views, outside their group: opening it selects it alone.
   const viewGroup = rail.getByRole('group', { name: 'Workspace views' })
-  const selectedRailActions = viewGroup.locator('button[aria-pressed="true"]')
+  await expect(viewGroup.locator('button[aria-pressed="true"]')).toHaveCount(0)
+  const selectedRailActions = rail.locator('button[aria-pressed="true"]')
   await expect(selectedRailActions).toHaveCount(1)
   await expect(selectedRailActions).toHaveAttribute('aria-label', 'App Library')
   for (const name of ['Virtual', 'Agent', 'Dev']) {
