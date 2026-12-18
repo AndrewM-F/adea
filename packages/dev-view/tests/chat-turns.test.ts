@@ -48,6 +48,26 @@ describe('buildChatTurns', () => {
     expect(built[1]?.entries).toHaveLength(0)
   })
 
+  test('the prompt a terminal harness was started with shows once, not again as its own echo', () => {
+    // adea#399 device run: a forked Claude Code session's chat showed the handoff twice, once from
+    // the host's launch record and once from the harness's own transcript.
+    const { turns: built } = turns([
+      event(
+        'turn.user_input',
+        { text: 'Continue the cache work.', transport: 'launch_argv', terminalId: 't' },
+        'u1'
+      ),
+      {
+        ...event('turn.user_input', { text: 'Memory:\n- terse\n\nContinue the cache work.' }, 'u2'),
+        source: 'native' as const,
+      },
+      event('turn.assistant_message', { text: 'On it.' }, 'a1'),
+      event('turn.user_input', { text: 'Continue the cache work.' }, 'u3'),
+    ])
+    expect(built.map((turn) => turn.id)).toEqual(['u1', 'u3'])
+    expect(built[0]?.entries.map((entry) => entry.id)).toEqual(['a1'])
+  })
+
   test('events before any prompt form a lead turn without a user message', () => {
     const { turns: built } = turns([
       event('session.failed', {}, 's1'),

@@ -421,6 +421,43 @@ function boundedSummary(body: string): string {
  * form (a delta's whitespace is part of the text that follows it); the row's
  * `text` is the trimmed one-line form used for labels.
  */
+const launchArgvPrompt = (item: ChatTranscriptItem) => {
+  const payload = item.event?.payload
+  return (
+    payload !== null &&
+    typeof payload === 'object' &&
+    (payload as Record<string, unknown>).transport === 'launch_argv'
+  )
+}
+
+const promptWords = (item: ChatTranscriptItem) =>
+  (item.body ?? item.text ?? '').replace(/\s+/g, ' ').trim()
+
+/**
+ * Two adjacent prompts of one run where one is the host's record of the first prompt it put on the
+ * harness's command line (`launch_argv`) and the other is the harness's own record of receiving it:
+ * the same message, told twice. The harness's copy can lead with the workspace memory preamble.
+ */
+function echoesLaunchPrompt(earlier: ChatTranscriptItem, later: ChatTranscriptItem): boolean {
+  const earlierLaunch = launchArgvPrompt(earlier)
+  if (earlierLaunch === launchArgvPrompt(later)) return false
+  const left = earlier.event
+  const right = later.event
+  if (
+    !left ||
+    !right ||
+    left.runtimeSessionId !== right.runtimeSessionId ||
+    left.generation !== right.generation ||
+    (left.harnessRunId !== undefined &&
+      right.harnessRunId !== undefined &&
+      left.harnessRunId !== right.harnessRunId)
+  )
+    return false
+  const launched = promptWords(earlierLaunch ? earlier : later)
+  const echoed = promptWords(earlierLaunch ? later : earlier)
+  return launched !== '' && echoed.includes(launched.slice(0, 500))
+}
+
 export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnProjection {
   return foldChatTurns(items)
 }
@@ -856,6 +893,11 @@ function foldChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnProjection
     if (isHiddenChatEventKind(item.kind) || toldBySession.has(item.id)) continue
     if (item.kind === 'turn.user_input') {
       flushDelta()
+      if (open?.user && open.entries.length === 0 && echoesLaunchPrompt(open.user, item)) {
+        // The harness's own record of the prompt it was started with: one bubble, not two.
+        index(item.id, open.id)
+        continue
+      }
       open = { id: item.id, user: item, entries: [] }
       turns.push(open)
       index(item.id, item.id)

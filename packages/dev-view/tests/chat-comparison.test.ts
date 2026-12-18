@@ -9,6 +9,7 @@ import type { AgentChoices } from '../src/chat/model/agent-switch'
 import { ChatRuntimeError } from '../src/chat/model/commands'
 import {
   candidateFailureLabel,
+  cleanUpCandidate,
   launchComparison,
   planComparison,
   preferCandidate,
@@ -71,6 +72,7 @@ function setup(failures: ReadonlyMap<string, ChatRuntimeError> = new Map()) {
   const commands: DevCommand[] = []
   const created: ConversationCreateInput[] = []
   const cancelled: string[] = []
+  const archived: string[] = []
   const remaining = new Map(failures)
   let worktrees = 0
   const runs = new Map<string, HarnessRun[]>()
@@ -118,6 +120,12 @@ function setup(failures: ReadonlyMap<string, ChatRuntimeError> = new Map()) {
                   ]
                 : [],
           })
+        case 'dev.session.list':
+          return ok({
+            items: [{ id: 'session-claude-1', generation: 2, worktreeId: 'wt-cmp:0:worktree' }],
+          })
+        case 'dev.session.delete':
+          return ok({})
         case 'dev.session.history':
           return {
             ok: false,
@@ -167,10 +175,18 @@ function setup(failures: ReadonlyMap<string, ChatRuntimeError> = new Map()) {
         )
         return source
       },
-      archive: async () => source,
+      archive: async (id) => {
+        archived.push(id)
+        return { ...source, runtimeSessionId: id, archived: true, generation: 2 }
+      },
     },
   }
-  return { deps, commands, created, cancelled, worktrees: () => worktrees }
+  const setRunState = (id: string, state: HarnessRun['state']) =>
+    runs.set(
+      id,
+      (runs.get(id) ?? []).map((run) => ({ ...run, state }))
+    )
+  return { deps, commands, created, cancelled, archived, setRunState, worktrees: () => worktrees }
 }
 
 const plan = (overrides: Partial<Parameters<typeof planComparison>[0]> = {}) =>
@@ -346,7 +362,7 @@ describe('comparison evidence and actions', () => {
     const preview = plan()
     if (!preview.ok) throw new Error('plan')
     const record = await launchComparison(deps, source, preview, 'cmp')
-    await stopCandidate(deps, record.candidates[1]!)
+    await stopCandidate(deps, record, record.candidates[1]!)
     expect(cancelled).toEqual(['run-session-codex-1'])
     const evidence = await readComparisonEvidence(deps, record)
     expect(evidence.map((item) => item.status)).toEqual(['working', 'stopped', 'working'])
@@ -376,5 +392,48 @@ describe('comparison evidence and actions', () => {
       reopened.comparison('cmp')?.candidates.map((candidate) => candidate.runtimeSessionId)
     ).toEqual(['session-claude-1', 'session-codex-1', 'session-pi-1'])
     expect(storage.values().next().value).not.toContain('jitter to the uploader.\nKeep')
+  })
+})
+
+describe('finished candidates and clean up', () => {
+  test('a candidate waiting at its prompt has finished; one asking for approval is waiting', async () => {
+    const { deps, setRunState } = setup()
+    const preview = plan()
+    if (!preview.ok) throw new Error('plan')
+    const record = await launchComparison(deps, source, preview, 'cmp')
+    setRunState('session-claude-1', 'awaiting_input')
+    setRunState('session-codex-1', 'awaiting_approval')
+    const evidence = await readComparisonEvidence(deps, record)
+    expect(evidence.map((item) => item.statusLabel)).toEqual([
+      'Finished',
+      'Waiting for approval',
+      'Working',
+    ])
+    expect(evidence[0]!.model).toBe('Sonnet')
+  })
+
+  test('clean up reads the changes first, refuses ones not reviewed, then removes the session', async () => {
+    const { deps, commands, archived } = setup()
+    const preview = plan()
+    if (!preview.ok) throw new Error('plan')
+    const record = await launchComparison(deps, source, preview, 'cmp')
+    const candidate = record.candidates[0]!
+    await expect(
+      cleanUpCandidate(deps, record, candidate, { confirmedChanges: undefined })
+    ).rejects.toThrow('uncommitted changes you have not reviewed')
+    expect(archived).toEqual([])
+    const cleaned = await cleanUpCandidate(deps, record, candidate, {
+      confirmedChanges: ['src/uploader.ts'],
+    })
+    expect(archived).toEqual(['session-claude-1'])
+    const operations = commands.map((command) => command.operation)
+    expect(operations.at(-1)).toBe('dev.session.delete')
+    expect(commands.at(-1)!.body).toMatchObject({
+      runtimeSessionId: 'session-claude-1',
+      expectedGeneration: 2,
+    })
+    expect(cleaned.candidates[0]!.cleanedAt).toBe('2026-12-15T12:00:30.000Z')
+    const evidence = await readComparisonEvidence(deps, cleaned)
+    expect(evidence[0]).toMatchObject({ status: 'cleaned', statusLabel: 'Cleaned up' })
   })
 })

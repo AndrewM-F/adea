@@ -161,7 +161,7 @@ export function AgentSwitchDialog(props: AgentSwitchDialogProps): JSX.Element {
     return (
       current !== undefined &&
       current.kind !== 'refused' &&
-      (!current.needsStop || confirmStop()) &&
+      (!(current.needsStop && current.stopNeedsConfirmation) || confirmStop()) &&
       !busy()
     )
   }
@@ -329,7 +329,27 @@ export function AgentSwitchDialog(props: AgentSwitchDialogProps): JSX.Element {
               <Show
                 when={(() => {
                   const current = plan()
-                  return current && current.kind !== 'refused' && current.needsStop
+                  return (
+                    current &&
+                    current.kind !== 'refused' &&
+                    current.needsStop &&
+                    !current.stopNeedsConfirmation
+                  )
+                })()}
+              >
+                <Text variant="caption" tone="muted" data-agent-switch-idle-stop="">
+                  The agent in this session is idle. It is stopped before the switch.
+                </Text>
+              </Show>
+              <Show
+                when={(() => {
+                  const current = plan()
+                  return (
+                    current &&
+                    current.kind !== 'refused' &&
+                    current.needsStop &&
+                    current.stopNeedsConfirmation
+                  )
                 })()}
               >
                 <Checkbox

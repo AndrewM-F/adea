@@ -15,6 +15,8 @@ export type LineageAgent = Readonly<{
   installationId: string
   harness: string
   modelId?: string
+  /** The model's name as the picker showed it, when one was chosen. */
+  modelName?: string
   effort?: string
 }>
 
@@ -56,6 +58,8 @@ export type ComparisonCandidateRecord = Readonly<{
   runtimeSessionId?: string
   failure?: string
   failureCode?: string
+  /** Clean up removed its session and worktree; its branch stays. */
+  cleanedAt?: string
 }>
 
 export type ComparisonRecord = Readonly<{

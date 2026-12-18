@@ -14,11 +14,12 @@ import {
   devOperationMetadataFor_dev_worktree_diffSummary,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 import type { DevRuntimeService } from '../../platform'
+import { archivedSessionsOn, deleteWorktreeSessions } from '../../sidebar/dev-nav-actions'
 import { run } from '../../sidebar/runtime-actions'
 import { projectTranscriptEvents } from '../presentation'
 
 import { branchSuffix, createWorktreeAt, readWorktreeBase } from './agent-worktrees'
-import { sessionRun, type AgentChoices, type AgentTarget } from './agent-switch'
+import { endAgentRun, sessionRun, type AgentChoices, type AgentTarget } from './agent-switch'
 import { ChatRuntimeError } from './commands'
 import { readRuntimeEventHistory } from './history'
 import type { ChatConversationModel } from './index'
@@ -96,11 +97,13 @@ export function planComparison(input: ComparisonPlanInput, choices: AgentChoices
       problems.push(`Candidate ${index + 1} repeats an earlier candidate.`)
       return
     }
+    const modelName = harness.models.find((model) => model.id === target.modelId)?.displayName
     candidates.push({
       installationId: target.installationId,
       harness: harness.name,
       acp: harness.acp,
       ...(target.modelId ? { modelId: target.modelId } : {}),
+      ...(target.modelId && modelName ? { modelName } : {}),
       ...(target.effort ? { effort: target.effort } : {}),
     })
   })
@@ -182,6 +185,7 @@ export async function launchComparison(
         installationId: agent.installationId,
         harness: agent.harness,
         ...(agent.modelId ? { modelId: agent.modelId } : {}),
+        ...(agent.modelName ? { modelName: agent.modelName } : {}),
         ...(agent.effort ? { effort: agent.effort } : {}),
       },
       state: 'pending' as const,
@@ -248,10 +252,12 @@ export type CandidateStatus =
   | 'starting'
   | 'working'
   | 'needs_input'
+  | 'idle'
   | 'completed'
   | 'stopped'
   | 'agent_failed'
   | 'unavailable'
+  | 'cleaned'
 
 export type CandidateEvidence = Readonly<{
   candidate: ComparisonCandidateRecord
@@ -261,6 +267,10 @@ export type CandidateEvidence = Readonly<{
   elapsedMs?: number
   usage?: ChatUsageFigures
   diff?: WorktreeDiffSummary
+  /** Files `git status` lists as untracked: new files the diff of tracked files does not count. */
+  untrackedFiles?: number
+  /** The model the candidate runs, as chosen, else as its run reports it. */
+  model?: string
   /** Paths the worktree changed, as `git status` lists them. */
   changedPaths?: readonly string[]
   /** More changed paths than listed. */
@@ -276,11 +286,13 @@ const STATUS_LABELS: Readonly<Record<CandidateStatus, string>> = {
   failed: 'Did not start',
   starting: 'Starting',
   working: 'Working',
-  needs_input: 'Waiting for input',
+  needs_input: 'Waiting for approval',
+  idle: 'Finished',
   completed: 'Finished',
   stopped: 'Stopped',
   agent_failed: 'Agent failed',
   unavailable: 'Unavailable',
+  cleaned: 'Cleaned up',
 }
 
 function statusOf(harnessRun: HarnessRun | undefined): CandidateStatus {
@@ -292,7 +304,9 @@ function statusOf(harnessRun: HarnessRun | undefined): CandidateStatus {
     case 'failed':
     case 'disconnected':
       return 'agent_failed'
+    // A terminal or structured agent that finished its turn waits at its prompt: the task is done.
     case 'awaiting_input':
+      return 'idle'
     case 'awaiting_approval':
       return 'needs_input'
     case 'working':
@@ -340,6 +354,8 @@ export async function readComparisonEvidence(
   }
   return Promise.all(
     record.candidates.map(async (candidate): Promise<CandidateEvidence> => {
+      if (candidate.cleanedAt !== undefined)
+        return { candidate, status: 'cleaned', statusLabel: STATUS_LABELS.cleaned }
       if (candidate.state !== 'launched' || !candidate.runtimeSessionId) {
         const status: CandidateStatus = candidate.state === 'failed' ? 'failed' : 'pending'
         return { candidate, status, statusLabel: STATUS_LABELS[status] }
@@ -375,10 +391,12 @@ export async function readComparisonEvidence(
           ? await readStatus(deps.runtime, scope, record.projectId, candidate.worktreeId)
           : undefined
         const tests = latestTests(results)
+        const model = candidate.agent.modelName ?? candidate.agent.modelId ?? runRecord?.modelId
         return {
           candidate,
           status,
           statusLabel: conversation.archived ? 'Archived' : STATUS_LABELS[status],
+          ...(model ? { model } : {}),
           ...(runRecord ? { run: runRecord } : {}),
           ...(elapsedMs !== undefined ? { elapsedMs } : {}),
           ...(usage ? { usage } : {}),
@@ -390,6 +408,7 @@ export async function readComparisonEvidence(
                 changedPaths: statusRead.paths,
                 morePaths: statusRead.more,
                 dirty: statusRead.paths.length > 0,
+                untrackedFiles: statusRead.untracked,
               }
             : {}),
           ...(tests ? { tests } : {}),
@@ -411,7 +430,7 @@ async function readStatus(
   scope: Scope,
   projectId: string,
   worktreeId: string
-): Promise<{ paths: string[]; more: boolean } | undefined> {
+): Promise<{ paths: string[]; more: boolean; untracked: number } | undefined> {
   const base = await readWorktreeBase(runtime, scope, { projectId, worktreeId }).catch(
     () => undefined
   )
@@ -422,8 +441,13 @@ async function readStatus(
     resource: { kind: 'worktree', id: worktreeId, generation: base.worktree.generation },
   })
   if (!status.ok || !Array.isArray(status.value?.entries)) return undefined
+  const entries = status.value.entries.slice(0, PATH_LIMIT)
   const paths = status.value.entries.map((entry) => entry.path.relativePath)
-  return { paths: paths.slice(0, PATH_LIMIT), more: paths.length > PATH_LIMIT }
+  return {
+    paths: paths.slice(0, PATH_LIMIT),
+    more: paths.length > PATH_LIMIT,
+    untracked: entries.filter((entry) => entry.untracked === true).length,
+  }
 }
 
 /** Marks one candidate as preferred. Nothing is merged or cleaned up by it. */
@@ -443,17 +467,83 @@ export function preferCandidate(
   return next
 }
 
-/** Stops one candidate's agent; the others keep running. */
+/**
+ * Stops one candidate's agent; the others keep running. One in a terminal ends with its terminal,
+ * so the CLI does not keep running after Stop.
+ */
 export async function stopCandidate(
-  deps: Pick<ComparisonDeps, 'model'>,
+  deps: Pick<ComparisonDeps, 'model' | 'runtime'>,
+  record: Pick<ComparisonRecord, 'scope'>,
   candidate: ComparisonCandidateRecord
 ): Promise<void> {
   if (!candidate.runtimeSessionId) return
   const latest = sessionRun(await deps.model.runs(candidate.runtimeSessionId))
   if (!latest) return
-  try {
-    await deps.model.cancel(candidate.runtimeSessionId, latest.id)
-  } catch (error) {
-    if (!(error instanceof ChatRuntimeError) || error.code !== 'already_completed') throw error
+  await endAgentRun(deps, record.scope, latest)
+}
+
+export type CandidateCleanup = Readonly<{
+  /** The uncommitted paths the person was shown and agreed to remove, or `undefined` if none. */
+  confirmedChanges: readonly string[] | undefined
+  /** The person agreed to remove whatever is uncommitted when it could not be read. */
+  confirmedUnread?: boolean
+}>
+
+/**
+ * Cleans up one candidate: its changes are read first, while its worktree is still there, and
+ * must match what the person confirmed; then its session is archived (its terminals and agent end)
+ * and deleted, which saves the worktree's uncommitted and untracked files to the host's handoff
+ * folder and removes the worktree. The candidate's branch stays, with any commits on it. The
+ * candidate is marked cleaned in the journal so the comparison stops reading it.
+ */
+export async function cleanUpCandidate(
+  deps: Pick<ComparisonDeps, 'model' | 'runtime' | 'journal' | 'now'>,
+  record: ComparisonRecord,
+  candidate: ComparisonCandidateRecord,
+  confirmed: CandidateCleanup
+): Promise<ComparisonRecord> {
+  const now = () => (deps.now ?? (() => new Date()))().toISOString()
+  const worktreeId = candidate.worktreeId
+  if (!worktreeId || candidate.cleanedAt !== undefined) return record
+  const changes = await readStatus(deps.runtime, record.scope, record.projectId, worktreeId).catch(
+    () => undefined
+  )
+  if (!changes) {
+    if (!confirmed.confirmedUnread)
+      throw new ChatRuntimeError({
+        code: 'invalid_state',
+        retryable: true,
+        message: 'Its changes could not be read. Confirm removing whatever is uncommitted.',
+      })
+  } else if (
+    changes.paths.length > 0 &&
+    (confirmed.confirmedChanges === undefined ||
+      changes.paths.some((path) => !confirmed.confirmedChanges!.includes(path)))
+  ) {
+    throw new ChatRuntimeError({
+      code: 'invalid_state',
+      retryable: true,
+      message: 'It has uncommitted changes you have not reviewed. Review them and confirm again.',
+    })
   }
+  const sessionId = candidate.runtimeSessionId
+  if (sessionId) {
+    const current = await deps.model.attach(sessionId).catch(() => undefined)
+    if (current && !current.archived) await deps.model.archive(sessionId, 'comparison cleanup')
+    const archived = await archivedSessionsOn(deps.runtime, record.scope, worktreeId)
+    if (!archived.ok) throw new Error(archived.message)
+    const own = archived.value.filter((session) => session.id === sessionId)
+    // Deleting the archived session saves the worktree's files, then removes the worktree.
+    const deleted = await deleteWorktreeSessions(deps.runtime, record.scope, own)
+    if (!deleted.ok) throw new Error(deleted.message)
+  }
+  const next: ComparisonRecord = {
+    ...record,
+    candidates: record.candidates.map((entry) =>
+      entry.index === candidate.index ? { ...entry, cleanedAt: now() } : entry
+    ),
+    updatedAt: now(),
+  }
+  deps.journal.putComparison(next)
+  return next
 }

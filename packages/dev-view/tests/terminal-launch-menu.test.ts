@@ -180,3 +180,30 @@ test('the host’s harness names the running agent until it quits back to its sh
     undefined
   )
 })
+
+test('the host’s harness is named while its versioned install is in front of a shell that missed its start', () => {
+  // adea#399 device run on Arch: the shell's hooks swallowed the "command started" mark, so the
+  // block stayed at its prompt, and Claude Code's foreground is its versioned file. The pane's
+  // header read "Terminal".
+  const claudeCode = { id: 'claude-code', name: 'Claude Code' }
+  const prompt = { state: 'prompt' }
+  expect(
+    runningCliAgent({
+      block: prompt,
+      shellReports: true,
+      program: claudeCode,
+      foreground: '2.1.346',
+    })
+  ).toEqual(claudeCode)
+  // Nothing in front, or another program in front: not the harness.
+  expect(
+    runningCliAgent({ block: prompt, shellReports: true, program: claudeCode })
+  ).toBeUndefined()
+  expect(
+    runningCliAgent({ block: prompt, shellReports: true, program: claudeCode, foreground: 'nvim' })
+  ).toBeUndefined()
+  // Without a harness the host started, a versioned file names no agent.
+  expect(
+    runningCliAgent({ block: prompt, shellReports: true, foreground: '2.1.346' })
+  ).toBeUndefined()
+})

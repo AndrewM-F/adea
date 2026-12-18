@@ -163,6 +163,15 @@ function harness(
           })
         case 'dev.worktree.create':
           return reply({ worktree: { id: 'worktree-new' } })
+        case 'dev.terminal.terminate':
+          calls.push(`terminate:${String(command.body.terminalId)}`)
+          // The host observes the terminal's exit and settles the run bound to it.
+          runs = runs.map((item) =>
+            item.terminalId === command.body.terminalId
+              ? { ...item, state: 'disconnected' as const }
+              : item
+          )
+          return reply({})
         default:
           throw new Error(`unexpected ${command.operation}`)
       }
@@ -257,6 +266,17 @@ describe('planAgentSwitch', () => {
     expect(planAgentSwitch(request({ sourceRun: live, worktree: 'new' }), choices)).toMatchObject({
       needsStop: false,
     })
+  })
+
+  test('an idle agent is stopped without asking; a working one asks first', () => {
+    // adea#399 device run: the switch demanded the "Stop the agent" tick for a Pi waiting at its
+    // prompt.
+    expect(
+      planAgentSwitch(request({ sourceRun: run({ state: 'awaiting_input' }) }), choices)
+    ).toMatchObject({ needsStop: true, stopNeedsConfirmation: false })
+    expect(
+      planAgentSwitch(request({ sourceRun: run({ state: 'working' }) }), choices)
+    ).toMatchObject({ needsStop: true, stopNeedsConfirmation: true })
   })
 
   test('refuses an agent not installed here, a model it does not offer, and no change', () => {
@@ -371,6 +391,29 @@ describe('executeAgentSwitch', () => {
       { key: 'moving', confirmStop: true }
     )
     expect(seen).toEqual([{ generation: 3, createdYet: false }])
+    expect(result.conversation.runtimeSessionId).toBe('session-new')
+  })
+
+  test('an agent in a terminal is stopped by ending its terminal, without a confirmation when idle', async () => {
+    // adea#399 device run: after a Pi to Claude switch Pi kept running (cancelling a terminal run
+    // only marked it) and the Pi chat went empty, because the cancel moved its session to a new
+    // generation. Ending the terminal ends Pi and settles its run in the same generation.
+    const idle = run({
+      state: 'awaiting_input',
+      installationId: 'claude-1',
+      terminalId: 'term-1',
+      terminalGeneration: 1,
+    })
+    const { deps, calls, created } = harness({ runs: [idle] })
+    const req = request({ sourceRun: idle })
+    const plan = planAgentSwitch(req, choices)
+    const result = await executeAgentSwitch(deps, req, plan, { key: 'idle', confirmStop: false })
+    expect(calls).toContain('terminate:term-1')
+    expect(calls.some((call) => call.startsWith('cancel'))).toBe(false)
+    expect(calls.indexOf('terminate:term-1')).toBeLessThan(
+      calls.findIndex((call) => call.startsWith('create'))
+    )
+    expect(created).toHaveLength(1)
     expect(result.conversation.runtimeSessionId).toBe('session-new')
   })
 

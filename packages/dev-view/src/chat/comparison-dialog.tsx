@@ -27,15 +27,15 @@ import {
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { RefreshCw, X } from '@lucide/solid'
-import { createMemo, createSignal, createUniqueId, For, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, onSettled, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { DevRuntimeService } from '../platform'
-import { commitWorktreeCleanup, planWorktreeCleanup } from '../sidebar/dev-nav-actions'
 import { readWorktreeBase, type WorktreeBase } from './model/agent-worktrees'
 import type { AgentChoices, AgentTarget } from './model/agent-switch'
 import {
   candidateFailureLabel,
+  cleanUpCandidate,
   launchComparison,
   MAX_COMPARISON_CANDIDATES,
   MIN_COMPARISON_CANDIDATES,
@@ -453,10 +453,12 @@ const STATUS_TONES: Readonly<
   starting: 'pending',
   working: 'pending',
   needs_input: 'warning',
+  idle: 'success',
   completed: 'success',
   stopped: 'neutral',
   agent_failed: 'danger',
   unavailable: 'warning',
+  cleaned: 'neutral',
 }
 
 function elapsed(ms: number | undefined): string {
@@ -486,8 +488,12 @@ function cost(evidence: CandidateEvidence): string {
 
 function diff(evidence: CandidateEvidence): string {
   const summary = evidence.diff
+  if (evidence.status === 'cleaned') return '—'
   if (!summary) return evidence.candidate.worktreeId ? 'Not read' : '—'
-  return `${summary.filesChanged} files · +${summary.added} −${summary.removed}`
+  // The diff counts tracked files only: a new file the agent wrote is untracked until it is added.
+  const untracked = evidence.untrackedFiles ?? 0
+  const files = summary.filesChanged + untracked
+  return `${files}${evidence.morePaths && untracked > 0 ? '+' : ''} ${files === 1 ? 'file' : 'files'} · +${summary.added} −${summary.removed}${untracked > 0 ? ` (${untracked} untracked)` : ''}`
 }
 
 function tests(evidence: CandidateEvidence): string {
@@ -533,7 +539,9 @@ function ComparisonView(props: {
       setReading(false)
     }
   }
-  void refresh()
+  // The first read starts once the view is mounted: a signal written while the component body
+  // runs is a write in an owned scope, which Solid 2 refuses, and the table stayed on its skeleton.
+  onSettled(() => void refresh())
 
   const act = async (label: string, run: () => Promise<void>) => {
     setPending(label)
@@ -551,29 +559,16 @@ function ComparisonView(props: {
   const cleanUp = (item: CandidateEvidence) =>
     act(`cleanup:${item.candidate.index}`, async () => {
       const current = record()
-      const sessionId = item.candidate.runtimeSessionId
-      const worktreeId = item.candidate.worktreeId
-      if (!current || !worktreeId) return
-      // The session is archived first: its terminals and agents end, and it can be restored.
-      if (sessionId) await props.model.archive(sessionId, 'comparison cleanup')
-      const base = await readWorktreeBase(props.runtime, current.scope, {
-        projectId: current.projectId,
-        worktreeId,
-      })
-      const worktree = { ...base.worktree, repoId: base.worktree.repoId }
-      const planned = await planWorktreeCleanup(props.runtime, current.scope, worktree)
-      if (!planned.ok) throw new Error(planned.message)
-      if (planned.value.blockers.length > 0)
-        throw new Error(
-          `The session is archived, but its worktree was kept: ${planned.value.blockers.join(' ')}`
-        )
-      const committed = await commitWorktreeCleanup(
-        props.runtime,
-        current.scope,
-        worktree,
-        planned.value
+      if (!current) return
+      await cleanUpCandidate(
+        { model: props.model, runtime: props.runtime, journal: props.journal },
+        current,
+        item.candidate,
+        {
+          confirmedChanges: item.dirty ? (item.changedPaths ?? []) : undefined,
+          confirmedUnread: item.dirty === undefined && discard(),
+        }
       )
-      if (!committed.ok) throw new Error(committed.message)
       setCleanup(undefined)
       setDiscard(false)
     })
@@ -637,7 +632,7 @@ function ComparisonView(props: {
                               </Show>
                             </div>
                             <Text variant="caption" tone="muted">
-                              {item.candidate.agent.modelId ?? 'Harness default'}
+                              {item.model ?? 'Harness default'}
                             </Text>
                           </div>
                         </TableCell>
@@ -673,7 +668,13 @@ function ComparisonView(props: {
                         <TableCell>{tests(item)}</TableCell>
                         <TableCell>
                           <div class="flex flex-wrap gap-1">
-                            <Show when={item.candidate.runtimeSessionId}>
+                            <Show
+                              when={
+                                item.candidate.cleanedAt === undefined
+                                  ? item.candidate.runtimeSessionId
+                                  : undefined
+                              }
+                            >
                               {(id) => (
                                 <Button
                                   type="button"
@@ -694,7 +695,8 @@ function ComparisonView(props: {
                               when={
                                 item.status === 'working' ||
                                 item.status === 'starting' ||
-                                item.status === 'needs_input'
+                                item.status === 'needs_input' ||
+                                item.status === 'idle'
                               }
                             >
                               <Button
@@ -705,14 +707,23 @@ function ComparisonView(props: {
                                 disabled={pending() !== undefined}
                                 onClick={() =>
                                   void act(`stop:${item.candidate.index}`, () =>
-                                    stopCandidate({ model: props.model }, item.candidate)
+                                    stopCandidate(
+                                      { model: props.model, runtime: props.runtime },
+                                      current(),
+                                      item.candidate
+                                    )
                                   )
                                 }
                               >
                                 Stop
                               </Button>
                             </Show>
-                            <Show when={item.candidate.state === 'launched'}>
+                            <Show
+                              when={
+                                item.candidate.state === 'launched' &&
+                                item.candidate.cleanedAt === undefined
+                              }
+                            >
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -736,6 +747,7 @@ function ComparisonView(props: {
                             <Show
                               when={
                                 item.candidate.worktreeId &&
+                                item.candidate.cleanedAt === undefined &&
                                 current().preferredIndex !== item.candidate.index
                               }
                             >
@@ -780,16 +792,43 @@ function ComparisonView(props: {
                 <div>
                   <div class="flex flex-col gap-2">
                     <Text variant="caption">
-                      {`Archives its session, then removes its worktree${item().candidate.branchName ? ` (${item().candidate.branchName})` : ''}. Other candidates are not touched.`}
+                      {`Ends its agent and removes its session and its worktree. Its branch${item().candidate.branchName ? ` ${item().candidate.branchName}` : ''} stays, with any commits on it. Other candidates are not touched.`}
                     </Text>
+                    <Show when={item().dirty ? item().changedPaths : undefined}>
+                      {(paths) => (
+                        <div class="flex flex-col gap-1" data-comparison-cleanup-changes="">
+                          <Text variant="caption">
+                            {`Uncommitted changes (a copy is saved before the worktree goes):`}
+                          </Text>
+                          <ul class="flex list-disc flex-col ps-5">
+                            <For each={paths()}>
+                              {(path) => (
+                                <li>
+                                  <Text variant="caption" tone="muted">
+                                    {path}
+                                  </Text>
+                                </li>
+                              )}
+                            </For>
+                            <Show when={item().morePaths}>
+                              <li>
+                                <Text variant="caption" tone="muted">
+                                  And more
+                                </Text>
+                              </li>
+                            </Show>
+                          </ul>
+                        </div>
+                      )}
+                    </Show>
                     <Show when={item().dirty !== false}>
                       <Checkbox
                         checked={discard()}
                         onChange={(checked: boolean) => setDiscard(checked)}
                         label={
                           item().dirty
-                            ? `Discard ${item().changedPaths?.length ?? 0}${item().morePaths ? '+' : ''} uncommitted changes`
-                            : 'Its changes could not be read. Discard whatever is uncommitted'
+                            ? `Remove the worktree with ${item().changedPaths?.length ?? 0}${item().morePaths ? '+' : ''} uncommitted changes`
+                            : 'Its changes could not be read. Remove the worktree with whatever is uncommitted'
                         }
                         data-comparison-discard=""
                       />

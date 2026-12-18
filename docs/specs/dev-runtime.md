@@ -8242,9 +8242,15 @@ its worktree are never changed. The target works in the same worktree, or in
 a new worktree (`dev.worktree.create` with `baseRef` set to the source
 checkout's exact `headSha` from `dev.git.status`) only when the person chose
 one; a new worktree does not carry uncommitted changes, and the review says
-so. An agent still working in a checkout the target will write is stopped
-only after an explicit confirmation (`dev.session.cancelHarness`, then
-`dev.harness.runs` polled up to 5 s), so two agents never write one checkout.
+so. An agent still running in a checkout the target will write is stopped
+first, so two agents never write one checkout: one mid-turn only after an
+explicit confirmation, one idle at its prompt (`awaiting_input`) without one.
+An agent that runs in a terminal is stopped by ending that terminal
+(`dev.terminal.terminate` at the run's terminal generation): the host settles
+its run from the observed exit in the session's own generation, so the source
+chat keeps its history. Any other run, or one whose terminal cannot be ended,
+is cancelled (`dev.session.cancelHarness`). Then `dev.harness.runs` is polled
+up to 5 s.
 
 The handoff is composed only from the chat's projected transcript, which is
 already display-redacted and drops `credential`-classified events, and is
@@ -8294,13 +8300,24 @@ stale generation. The comparison is journaled on this device and reopens after a
 restart; its table is read from the host each time: run state and elapsed
 time (`dev.harness.runs`), provider-reported usage and test runs from the
 session's newest history page (`dev.session.history`), and changes
-(`dev.worktree.diffSummary`, `dev.git.status`). A figure not reported reads
-"Not reported", a cost not reported "Unknown". Per candidate: Open (the
-normal session), Stop (cancels only that run), Prefer (a mark; nothing is
-merged or promoted) and Clean up, which previews the session archive and
-worktree removal, requires confirming the loss of uncommitted changes when
-there are any or they cannot be read, archives the session, and commits a
-fresh `dev.worktree.cleanupPlan` only when it has no blockers.
+(`dev.worktree.diffSummary`, `dev.git.status`; the files changed count the
+untracked files `git status` lists, which the diff of tracked files does not).
+A candidate idle at its prompt after its turn reads Finished; one held on an
+approval reads Waiting for approval. The model column names the chosen model,
+else the one the run reports. A figure not reported reads "Not reported", a
+cost not reported "Unknown". The table's first read starts once the view is
+mounted. Per candidate: Open (the normal session), Stop (ends only that
+run's agent, as the switch stops one), Prefer (a mark; nothing is merged or
+promoted) and Clean up. Clean up lists the uncommitted paths and requires
+confirming them (or, when they cannot be read, whatever is uncommitted); it
+reads them again before anything changes and refuses paths that were not
+shown, then archives the session and deletes it (`dev.session.delete`), which
+saves the worktree's uncommitted and untracked files to the handoff folder and
+removes the worktree. The branch `adea/compare-<id>-<n>` stays with its
+commits: no operation deletes an unpushed branch. The candidate is journaled
+as cleaned and reads Cleaned up. A forked or switched session started in a
+terminal shows its first prompt once: the harness's own record of it beside
+the host's `launch_argv` record is the same message.
 
 ### Initial prompt delivery
 
