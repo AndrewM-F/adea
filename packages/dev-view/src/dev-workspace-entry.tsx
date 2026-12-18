@@ -223,6 +223,7 @@ import { Toolbar } from '@adea-ai/ui/components/ui/toolbar'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
+import { onIdleSessionsSlept } from './sleep/sleep-preference'
 
 // Keep the sidebar and runtime controls independent of the central split
 // renderer. Its resize dependency is loaded when the panes actually mount.
@@ -1037,6 +1038,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   createEffect(archivedSessionsRevision, () => void loadProjection(), { defer: true })
   // A project's execution mode changed in Settings: New session must start in the new mode.
   createEffect(projectOverridesRevision, () => void loadProjection(), { defer: true })
+  // Idle sleep runs for the whole workspace (adea#394): a session it put to sleep shows asleep.
+  onCleanup(onIdleSessionsSlept(() => void loadProjection()))
 
   const capabilityOf = (pane: DevUtilityPane) => capabilities().get(PANE_CAPABILITY[pane])
   /** The scope the capability map on screen was read for. */

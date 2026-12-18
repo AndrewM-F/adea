@@ -1127,6 +1127,29 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
         await new Promise((resolve) => setTimeout(resolve, 100))
         expect(stdin().toString('utf8')).toBe('fenced prompt\n')
 
+        // A follow-up typed into the agent's TUI (#395): many lines as one paste, then Enter.
+        const typed = await registration.deliverTyped({
+          runtimeSessionId,
+          terminalId: terminal.id,
+          terminalGeneration: terminal.generation,
+          text: 'note one\nnote two',
+        })
+        expect(typed).toMatchObject({ ok: true })
+        await waitFor(() => stdin().toString('utf8').includes('note two'))
+        await waitFor(() => stdin().toString('utf8').endsWith('\x1b[201~\r'))
+        expect(stdin().toString('utf8')).toBe(
+          'fenced prompt\n\x1b[200~note one\nnote two\x1b[201~\r'
+        )
+        // A replaced terminal takes nothing.
+        expect(
+          await registration.deliverTyped({
+            runtimeSessionId,
+            terminalId: terminal.id,
+            terminalGeneration: terminal.generation + 1,
+            text: 'too late',
+          })
+        ).toMatchObject({ ok: false, code: 'stale_generation' })
+
         // Delivery into a session without a terminal is a typed non-delivery.
         const missing = await registration.deliverPrompt({
           runtimeSessionId: '00000000-0000-4000-8000-0000000000c9',

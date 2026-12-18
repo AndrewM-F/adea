@@ -345,6 +345,22 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     | { key: string; at: number; evidence: readonly AgentEvidence[]; partial: boolean }
     | undefined
 
+  // A save from Adea's editor records its evidence after the file write, so a diff read in
+  // between is attributed again once the evidence lands.
+  let stopFollowingEvidence: (() => void) | undefined
+  onCleanup(() => stopFollowingEvidence?.())
+  function followHumanEvidence(model: typeof import('./attribution-model')): void {
+    if (stopFollowingEvidence) return
+    stopFollowingEvidence = model.onHumanEvidence((key) => {
+      const context = worktree()
+      const activeScope = scope()
+      if (!context || !activeScope) return
+      if (key !== model.humanLedgerKey(activeScope, context.worktreeId)) return
+      const hunks = diffHunks()
+      if (hunks.length > 0) void refreshAttribution(hunks)
+    })
+  }
+
   async function refreshAttribution(hunks: readonly DiffHunk[]): Promise<void> {
     const context = worktree()
     const activeScope = scope()
@@ -366,6 +382,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       import('./attribution-model'),
       import('./attribution-evidence'),
     ])
+    followHumanEvidence(model)
     if (!agentEvidence || agentEvidence.key !== key || Date.now() - agentEvidence.at > 15_000) {
       const read =
         sessions.length === 0

@@ -59,3 +59,20 @@ export function sessionSleepLabel(minutes: SessionSleepMinutes): string {
   if (minutes < 60) return `${minutes} min`
   return minutes === 60 ? '1 hour' : `${minutes / 60} hours`
 }
+
+const sleptListeners = new Set<() => void>()
+
+/**
+ * Calls `listener` after idle sleep (idle-sleep-scheduler.ts) put any session to sleep, so a list
+ * on screen reads its sessions again. Kept here, beside the setting Dev view already loads, so Dev
+ * view does not load the scheduler to hear it.
+ */
+export function onIdleSessionsSlept(listener: () => void): () => void {
+  sleptListeners.add(listener)
+  return () => sleptListeners.delete(listener)
+}
+
+/** Says that a pass of idle sleep put sessions to sleep. */
+export function noteIdleSessionsSlept(): void {
+  for (const listener of sleptListeners) listener()
+}

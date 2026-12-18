@@ -264,6 +264,12 @@
       "development": "./src/session-surface.ts",
       "import": "./dist/session-surface.js"
     },
+    "./idle-sleep": {
+      "types": "./dist/sleep/idle-sleep-scheduler.d.ts",
+      "solid": "./src/sleep/idle-sleep-scheduler.ts",
+      "development": "./src/sleep/idle-sleep-scheduler.ts",
+      "import": "./dist/sleep/idle-sleep-scheduler.js"
+    },
     "./sleep-preference": {
       "types": "./dist/sleep/sleep-preference.d.ts",
       "solid": "./src/sleep/sleep-preference.ts",

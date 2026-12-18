@@ -318,6 +318,47 @@ describe('the Source Control diff shows recorded origins', () => {
     expect(opened).toEqual(['s1'])
   })
 
+  // Device run 2026-12-18 (#395): with the "Agent lines" filter on, a line the person had just
+  // saved in Adea's editor read "Origin unknown": the save's evidence landed after the diff was
+  // attributed, and nothing attributed it again.
+  test('a save recorded after the diff was read relabels the person’s line as theirs', async () => {
+    const { runtime } = fakeRuntime(() => [])
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(
+        () => (
+          <SourceControlPane
+            runtime={runtime}
+            worktreeId="wt-a"
+            reviewSessions={[
+              { id: 's1', title: 'Fix login', generation: 2, state: 'active', worktreeId: 'wt-a' },
+            ]}
+          />
+        ),
+        container
+      )
+    )
+    await until(() => container.querySelector('[data-sc-row]') !== null, 'the changed file')
+    container.querySelector<HTMLButtonElement>('[data-sc-row]')!.click()
+    const line = (text: string) =>
+      [...container.querySelectorAll<HTMLElement>('[data-review-line]')].find((element) =>
+        element.textContent?.endsWith(text)
+      )
+    await until(() => line('+  exit(0)')?.dataset.attribution === 'unknown', 'the first read')
+    await model.recordEditorSave({
+      storage: localStorage,
+      key: model.humanLedgerKey(scope, 'wt-a'),
+      path: 'src/app.ts',
+      before: '',
+      after: '  exit(0)\n',
+      now: new Date(),
+    })
+    await until(() => line('+  exit(0)')?.dataset.attribution === 'human', 'the person’s line')
+    expect(line('+  exit(0)')?.textContent).toContain('Your edit: ')
+    expect(line('+  exit(0)')?.textContent).not.toContain('Origin unknown')
+  })
+
   test('the evidence read is bounded to the worktree sessions it is given', async () => {
     const { runtime, calls } = fakeRuntime(() => [])
     const sessions = Array.from({ length: 10 }, (_, index) => ({

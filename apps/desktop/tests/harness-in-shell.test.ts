@@ -25,6 +25,7 @@ import {
   sandboxHarnessLine,
   shellWord,
   typedHarnessLine,
+  agentMessageInput,
 } from '../shell/src/dev-runtime/terminal/harness-in-shell'
 
 const KEY = '0123456789abcdef'.repeat(2)
@@ -342,5 +343,13 @@ describe('a harness line too long for one terminal line', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  test('a message for an agent TUI pastes many lines as one block and submits once (#395)', () => {
+    expect(agentMessageInput('fix the name')).toEqual({ body: 'fix the name', submit: '\r' })
+    expect(agentMessageInput('a.ts:3 rename\r\nb.ts:9 \x1b[201~again')).toEqual({
+      body: '\x1b[200~a.ts:3 rename\nb.ts:9 [201~again\x1b[201~',
+      submit: '\r',
+    })
   })
 })

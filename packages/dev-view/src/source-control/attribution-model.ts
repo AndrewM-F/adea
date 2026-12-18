@@ -226,6 +226,18 @@ export function loadHumanEvidence(
   return evidence
 }
 
+const evidenceListeners = new Set<(key: string) => void>()
+
+/**
+ * Calls `listener` with the ledger key each time an editor save in this window recorded evidence.
+ * The save's evidence lands after its file write: a diff read in between attributed the person's
+ * new line to no one ("Origin unknown") and kept that label until the diff was read again.
+ */
+export function onHumanEvidence(listener: (key: string) => void): () => void {
+  evidenceListeners.add(listener)
+  return () => evidenceListeners.delete(listener)
+}
+
 /**
  * Records the lines one editor save introduced (the saved text against the
  * text the editor last loaded or saved). Nothing is recorded for a save that
@@ -258,6 +270,7 @@ export async function recordEditorSave(input: {
     const text = JSON.stringify({ version: 1, files: Object.fromEntries(ordered) })
     if (text.length > HUMAN_LEDGER_MAX_CHARS) return false
     input.storage.setItem(input.key, text)
+    for (const listener of evidenceListeners) listener(input.key)
     return true
   } catch {
     return false

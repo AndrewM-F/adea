@@ -6,7 +6,7 @@
 // pane that has nothing else to show, and a notice whose buttons are the way forward.
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import type { JSX } from '@solidjs/web'
-import { createEffect, createMemo } from 'solid-js'
+import { createEffect, createMemo, onCleanup } from 'solid-js'
 
 export type NotifyTone = 'info' | 'success' | 'warning' | 'error'
 
@@ -87,4 +87,7 @@ export function createNoticeToast(
     if (current) notify(options.tone ?? 'error', current, options)
     else dismissNotice(options.key)
   })
+  // A persistent toast stands for a condition of its component, and nothing takes it down once
+  // that component is gone: a chat's stale-transcript toast stayed over the next session's chat.
+  if (options.persistent) onCleanup(() => dismissNotice(options.key))
 }

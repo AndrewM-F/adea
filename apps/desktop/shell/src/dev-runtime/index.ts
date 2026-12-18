@@ -1746,7 +1746,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           : {}),
         ...(connections ? { resolveHarnessAccount: connections.resolveHarnessAccount } : {}),
         ...(input.providerProfileEnv ? { providerProfileEnv: input.providerProfileEnv } : {}),
-        ...(terminal ? { deliverPrompt: terminal.deliverPrompt } : {}),
+        ...(terminal
+          ? { deliverPrompt: terminal.deliverPrompt, deliverTyped: terminal.deliverTyped }
+          : {}),
         ...(terminal
           ? {
               spawnHarnessTerminal: terminal.spawnHarnessTerminal,

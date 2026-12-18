@@ -126,8 +126,7 @@ import type { TaskLifecycleState, WorkspaceAccent } from '@adea-ai/types'
 import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popover'
 import { suggestWorktreeName } from './worktree-name'
 import { SidebarSplit } from './sidebar-split'
-import { isSleepCandidate, planIdleSleep, sleepCandidateFor } from '../sleep/sleep-planner'
-import { sessionSleepMinutes } from '../sleep/sleep-preference'
+import { isSleepCandidate, sleepCandidateFor } from '../sleep/sleep-planner'
 import type { SessionGroup, SessionGroupMember } from '@adea-ai/types/dev-runtime'
 import type { SessionGroupFields } from '../groups/session-groups-client'
 import {
@@ -1332,46 +1331,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     </Loading>
   )
 
-  /**
-   * Idle sleep (adea#394), off unless the person chose a timeout in Settings: on each run read,
-   * the sessions not on screen whose agent finished in a terminal are asked to sleep, a few at a
-   * time. The host rechecks each one (the idle time, typing, viewers elsewhere, a turn that started
-   * since) and refuses anything that moved, so a refusal here is expected and said nowhere.
-   */
-  const sleepRequests = new Set<string>()
-  const sleepIdleSessions = async (scope: Scope, current: readonly DevNavRun[]) => {
-    const minutes = sessionSleepMinutes()
-    if (minutes === 0) return
-    const planned = planIdleSleep({
-      sessions: props.bindings.flatMap((binding) =>
-        binding.sessions.map((session) => ({
-          id: session.id,
-          state: session.state,
-          ...(session.generation !== undefined ? { generation: session.generation } : {}),
-          ...(session.hasActivity !== undefined ? { hasActivity: session.hasActivity } : {}),
-          sleeping: session.sleep !== undefined,
-        }))
-      ),
-      runs: current,
-      shownSessionIds: new Set(props.selectedSessionId ? [props.selectedSessionId] : []),
-      inFlight: sleepRequests,
-    })
-    if (planned.length === 0) return
-    const actions = await loadSleepActions()
-    let slept = 0
-    for (const candidate of planned) {
-      sleepRequests.add(candidate.runtimeSessionId)
-      const result = await actions
-        .sleepSession(props.runtime, scope, candidate, {
-          reason: 'idle',
-          idleAfterMs: minutes * 60_000,
-        })
-        .finally(() => sleepRequests.delete(candidate.runtimeSessionId))
-      if (result.ok) slept += 1
-    }
-    if (slept > 0) await props.onBindingsChanged()
-  }
-
   /** Whether a row's or tab's one session can sleep now, with these runs, or why not. */
   const sleepPlanOf = (leafId: string, current: readonly DevNavRun[] = runs()) => {
     if (!production()) return undefined
@@ -1458,10 +1417,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (nextGroups) setSessionGroups(nextGroups)
     if (nextPeers) setPeers(nextPeers)
     if (nextWorktrees) setWorktrees(nextWorktrees)
-    if (nextRuns) {
-      setRuns(nextRuns)
-      void sleepIdleSessions(scope, nextRuns)
-    }
+    // Idle sleep plans for the whole desktop workspace (sleep/idle-sleep-scheduler.ts).
+    if (nextRuns) setRuns(nextRuns)
     if (nextLocations) setLocations(nextLocations)
     if (nextFolders) setProjectFolders(nextFolders)
     setDiffTick((tick) => tick + 1)

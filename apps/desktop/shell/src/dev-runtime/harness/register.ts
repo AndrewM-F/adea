@@ -199,6 +199,16 @@ export type HarnessRuntimeInput = {
    */
   deliverPrompt?: PromptDeliverySeam
   /**
+   * #395: types a follow-up into the agent TUI of a run launched in a terminal (the terminal
+   * runtime's `deliverTyped`). Absent, such a run's follow-ups stay queued as undeliverable.
+   */
+  deliverTyped?: (request: {
+    runtimeSessionId: string
+    terminalId: string
+    terminalGeneration: number
+    text: string
+  }) => Promise<{ ok: true; bytes: number } | { ok: false; code: string; message: string }>
+  /**
    * #1392: opens a queued message's stored attachments at delivery. Read lazily because the
    * attachment store is composed after this runtime; absent, messages with attachments refuse.
    */
@@ -598,6 +608,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     events,
     lane,
     structuredDelivery: input.acpDriver?.deliverPrompt !== undefined,
+    ...(input.deliverTyped && input.terminalAlive
+      ? { typedDelivery: { alive: input.terminalAlive, deliver: input.deliverTyped } }
+      : {}),
     ...(input.readAttachments ? { readAttachments: input.readAttachments } : {}),
   })
   /**

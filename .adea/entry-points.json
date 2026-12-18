@@ -170,6 +170,7 @@
         "./shortcut-tooltip": "client",
         "./dictation": "client",
         "./session-surface": "client",
+        "./idle-sleep": "client",
         "./sleep-preference": "client",
         "./archived-sessions": "client",
         "./path-picker": "client",

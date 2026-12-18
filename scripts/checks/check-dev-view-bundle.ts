@@ -26,7 +26,10 @@ const DEV_CHUNK_BUDGET_BYTES = 112 * 1024
 // Grown 2026-12-18 to the measured 37,198 (`bun apps/desktop/scripts/client.ts`): main c13c34f
 // already measures 37,180 (28,119 entry + 9,061 layout); the Dev device-check fixes add 18 (the
 // session-groups memo order and the sleep busy state in the sidebar the entry loads).
-const DEV_CHUNK_GZIP_BUDGET_BYTES = 34 * 1024 + 2382
+// Grown 2026-12-18 to the measured 37,308 (`bun run test:bundle:dev-view`): main 725ee892 already
+// measures 37,281 (28,218 entry + 9,063 layout) after the switch, fork and compare handoff fixes;
+// the wake and idle-sleep fixes add 27 (the entry reloads its sessions when idle sleep slept some).
+const DEV_CHUNK_GZIP_BUDGET_BYTES = 34 * 1024 + 2492
 
 /** One emitted client chunk: its name, its text, and both of its measured sizes. */
 export interface DevViewChunk {

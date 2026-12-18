@@ -8,6 +8,7 @@ import {
   createSignal,
   untrack,
   createUniqueId,
+  flush as flushUpdates,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import {
@@ -225,7 +226,10 @@ export type ChatViewProps = Readonly<{
    * neither, the ended notice offers no restart.
    */
   onRestart?: (run: SessionEndedRun) => void | Promise<void>
-  /** The model's restart launched: the conversation as the host now has it, for the parent. */
+  /**
+   * The model's restart launched, or the session moved on to a newer generation (it was woken
+   * from sleep): the conversation as the host now has it, for the parent.
+   */
   onRestarted?: (conversation: ChatConversation) => void
   /**
    * Continue in CLI moved the session's agent into a terminal: the host shows that terminal in the
@@ -702,6 +706,38 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // would be refused again, so the next attach starts from the beginning of the window.
   let cursorRejected = false
 
+  // Waking a slept session (adea#394), or any relaunch the host made, starts a new session
+  // generation, and the host ends this chat's stream as stale. The session itself goes on: chat
+  // reads it again and, when it moved on, hands the new generation to the parent (`onRestarted`),
+  // which re-attaches. While that read is out the stream's end is not reported as an error.
+  const [followingGeneration, setFollowingGeneration] = createSignal<number | undefined>()
+  const followNewerGeneration = async (runtimeSessionId: string, staleGeneration: number) => {
+    const model = props.model
+    const onMoved = props.onRestarted
+    if (!model?.attach || !onMoved || untrack(followingGeneration) === staleGeneration) return
+    setFollowingGeneration(staleGeneration)
+    let moved = false
+    try {
+      const fresh = await model.attach(runtimeSessionId)
+      const current =
+        untrack(sessionId) === runtimeSessionId && untrack(generation) === staleGeneration
+      if (
+        current &&
+        fresh.runtimeSessionId === runtimeSessionId &&
+        fresh.generation > staleGeneration &&
+        !fresh.archived
+      ) {
+        moved = true
+        onMoved(fresh)
+        flushUpdates()
+      }
+    } catch {
+      // The stale notice stands: the session could not be read again.
+    }
+    // A parent that did not take the new generation leaves the stale notice to say so.
+    if (!moved || untrack(generation) === staleGeneration) setFollowingGeneration(undefined)
+  }
+
   const closeAttachment = () => {
     attachment += 1
     closeStream?.()
@@ -735,6 +771,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       cursorRejected = next.streamClosed?.cursorRejected === true || (!settled && cursorRejected)
       detach()
       setStreamState('disconnected')
+      if (next.availability.status === 'stale_generation')
+        void followNewerGeneration(runtimeSessionId, openedGeneration)
       if (next.streamClosed !== undefined && next.availability.status !== 'stale_generation')
         setStreamError(
           next.streamClosed.cursorRejected
@@ -821,6 +859,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       // A point-in-time restart: what it reads is the state at this change, not a dependency.
       untrack(() => {
         detach()
+        setFollowingGeneration(undefined)
         setTranscript(initialTranscript(conversation()))
         setStreamState(props.connected === false ? 'disconnected' : 'idle')
         setStreamError(undefined)
@@ -1047,7 +1086,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
         return props.onJumpToTerminal
       },
       get generationMoving() {
-        return agentActions.moving()
+        return agentActions.moving() || followingGeneration() !== undefined
       },
     },
     `chat-transcript-${noticeKey}`
@@ -1057,7 +1096,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   const transcriptGap = () => transcript()?.availability.status === 'resync_required'
   const reconnectWarning = () =>
     streamError() ??
-    (needsReconnect() && !transcriptGap()
+    (needsReconnect() && !transcriptGap() && followingGeneration() === undefined
       ? 'Transcript needs a fresh runtime event window.'
       : undefined)
   createNoticeToast(
@@ -1379,4 +1418,6 @@ function createConditionToast(
       ...(description ? { description } : {}),
     })
   })
+  // A chat's conditions are its session's: they go with the chat, never onto the next session's.
+  onCleanup(() => dismissNotice(options.key))
 }

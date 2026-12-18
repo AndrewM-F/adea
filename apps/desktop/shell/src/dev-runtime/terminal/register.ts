@@ -40,6 +40,7 @@ import {
   harnessCommandLine,
   sandboxHarnessLine,
   typedHarnessLine,
+  agentMessageInput,
   type HarnessShellWatcher,
 } from './harness-in-shell'
 import { TERMINAL_LIMITS } from './limits'
@@ -197,6 +198,13 @@ export type TerminalRuntimeRegistration = {
       }
     | { ok: false; code: DevError['code']; message: string }
   >
+  /** Types a message into the agent TUI of a session's terminal and submits it (#395). */
+  deliverTyped(input: {
+    runtimeSessionId: string
+    terminalId: string
+    terminalGeneration: number
+    text: string
+  }): Promise<{ ok: true; bytes: number } | { ok: false; code: DevError['code']; message: string }>
   /** Detaches every stream; terminals and their processes live on in Core. */
   dispose(): void
   /**
@@ -1644,6 +1652,8 @@ export function registerTerminalRuntime(
   // re-delivery.
 
   const PROMPT_CHUNK_BYTES = 1024
+  /** How long a typed message's body settles in the agent's TUI before its Enter. */
+  const TYPED_SUBMIT_DELAY_MS = 40
 
   async function deliverPrompt(request: {
     runtimeSessionId: string
@@ -1732,6 +1742,75 @@ export function registerTerminalRuntime(
     } finally {
       // Release only while the fence is still current; a taken-over fence
       // stays with its new owner.
+      authority.releaseFence(fence)
+    }
+  }
+
+  /**
+   * Types a message into the agent TUI running in `terminalId` and submits it (#395: a follow-up
+   * or review note for a harness launched in a terminal, which has no structured lane). Fenced like
+   * `deliverPrompt`: one `prompt_delivery` owner for the body and its Enter, and the terminal must
+   * still be the session's, at `terminalGeneration`, and running.
+   */
+  async function deliverTyped(request: {
+    runtimeSessionId: string
+    terminalId: string
+    terminalGeneration: number
+    text: string
+  }): Promise<
+    { ok: true; bytes: number } | { ok: false; code: DevError['code']; message: string }
+  > {
+    assertInputAvailable(request.runtimeSessionId)
+    const target = backend.get(request.terminalId)
+    if (
+      !target ||
+      target.runtimeSessionId !== request.runtimeSessionId ||
+      target.generation !== request.terminalGeneration
+    )
+      return { ok: false, code: 'stale_generation', message: 'the agent terminal was replaced' }
+    if (stateOf(target) !== 'running')
+      return { ok: false, code: 'invalid_state', message: 'the agent terminal is not live' }
+    const authority = inputAuthorityFor(target.terminalId)
+    const admitted = authority.admit('prompt_delivery', target.generation)
+    if (!admitted.ok) return { ok: false, code: admitted.code, message: admitted.message }
+    const fence = admitted.fence
+    const { body, submit } = agentMessageInput(request.text)
+    const encoded = new TextEncoder().encode(body)
+    const chunks: Uint8Array[] = []
+    for (let offset = 0; offset < encoded.byteLength; offset += PROMPT_CHUNK_BYTES)
+      chunks.push(
+        encoded.subarray(offset, Math.min(offset + PROMPT_CHUNK_BYTES, encoded.byteLength))
+      )
+    try {
+      const writeAll = async (parts: readonly Uint8Array[]) => {
+        const writes: Promise<unknown>[] = []
+        let failed: DevError | undefined
+        const fenced = fencedWrite(authority, fence, parts, (chunk) => {
+          assertInputAvailable(request.runtimeSessionId)
+          writes.push(
+            backend.write(target.terminalId, chunk).catch((error: unknown) => {
+              failed ??= coreFailure(error)
+            })
+          )
+        })
+        for (const pending of writes) await pending
+        if (failed) throw failed
+        if (fenced.stopped)
+          throw devError('stale_generation', 'typed delivery lost the terminal input ownership')
+      }
+      await writeAll(chunks)
+      // The TUI takes the pasted body before the Enter that submits it.
+      await new Promise((resolve) => setTimeout(resolve, TYPED_SUBMIT_DELAY_MS))
+      await writeAll([new TextEncoder().encode(submit)])
+      return { ok: true, bytes: encoded.byteLength }
+    } catch (error) {
+      const failure = error as Partial<DevError>
+      return {
+        ok: false,
+        code: (failure.code as DevError['code']) ?? 'invalid_state',
+        message: typeof failure.message === 'string' ? failure.message : 'typed delivery failed',
+      }
+    } finally {
       authority.releaseFence(fence)
     }
   }
@@ -2166,6 +2245,7 @@ export function registerTerminalRuntime(
   return {
     commands: Object.keys(handlers) as DevOperation[],
     deliverPrompt,
+    deliverTyped,
     terminals,
     endTerminals,
     otherScopeTerminals: () => backend.otherScopeLiveCount(),
