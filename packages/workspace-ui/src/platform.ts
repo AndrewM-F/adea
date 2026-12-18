@@ -967,6 +967,17 @@ export type UserWorkflowInput = Readonly<{
   description?: string
 }>
 
+/** One field of an agent step's declared output (Control Plane `UserWorkflowOutputFieldSchema`). */
+export type UserWorkflowOutputField = Readonly<{
+  name: string
+  type: 'string' | 'number' | 'boolean'
+  required: boolean
+  description?: string
+}>
+
+/** A reported output value: text (at most 4,000 characters), a number, or true or false. */
+export type UserWorkflowOutputValues = Readonly<Record<string, string | number | boolean>>
+
 export type UserWorkflowStep = Readonly<{
   id: string
   title: string
@@ -974,6 +985,12 @@ export type UserWorkflowStep = Readonly<{
   kind: 'agent' | 'approval'
   prompt?: string
   maxAttempts: number
+  /** An agent step's typed result; later prompts read it as `{{steps.<id>.<field>}}`. */
+  output?: Readonly<{ fields: readonly UserWorkflowOutputField[] }>
+  /** An approval step's deadline, and what happens to the run when no one decides by then. */
+  timeout?: Readonly<{ afterMinutes: number; onTimeout: 'fail' | 'reject' }>
+  /** An approval step that needs a reason to reject. */
+  reasonRequiredOn?: readonly 'reject'[]
 }>
 
 export type UserWorkflowSchedule = Readonly<{
@@ -1033,6 +1050,8 @@ export type UserWorkflowStepRun = Readonly<{
   /** An opaque pointer to the output: `dev-session:<id>` for a step run in a Dev session. */
   outputReference?: string
   failureCode?: string
+  /** The values a succeeded agent step reported for its declared output. */
+  output?: UserWorkflowOutputValues
 }>
 
 export type UserWorkflowRun = Readonly<{

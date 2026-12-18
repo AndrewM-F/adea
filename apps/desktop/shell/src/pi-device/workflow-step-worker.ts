@@ -9,11 +9,25 @@
 // The step is done when the agent finishes its turn (the run waits for input) or the run ends; a
 // run that fails, is cancelled or loses its harness fails the step. The report carries the outcome,
 // a fixed sentence and the session's id as its output reference, never the agent's words or files.
+// The one exception is a step that declares a typed output (control-plane#216): its prompt asks the
+// agent to write those fields as one JSON object to a file under `.adea/workflow-output/` in the
+// checkout. The worker reads that file once the turn ends (a plain file inside the checkout, no
+// link, at most 64 KB), checks it against the declaration, reports only the declared fields, and
+// deletes it. A missing or wrong file fails the step (STEP_OUTPUT_MISSING, STEP_OUTPUT_INVALID).
 // A run still working when the lease is about to lapse is reported failed (STEP_TIMED_OUT), so the
 // Control Plane can retry it within the step's maxAttempts; the session itself is left running.
-import { readFileSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { basename } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import {
   devOperationDefinitions,
@@ -47,6 +61,19 @@ const LEASE_MARGIN_MS = 60_000
  */
 const FIRST_TURN_GRACE_MS = 2 * 60_000
 const CHECKOUT_LIST_LIMIT = 200
+/** Where in the checkout an agent writes a step's declared output, and how large it may be. */
+const OUTPUT_DIRECTORY = ['.adea', 'workflow-output'] as const
+const OUTPUT_MAX_BYTES = 64 * 1024
+const OUTPUT_FIELD_NAME = /^[a-z][a-zA-Z0-9_]{0,63}$/
+const OUTPUT_MAX_FIELDS = 16
+const OUTPUT_MAX_TEXT = 4000
+
+type OutputField = Readonly<{
+  name: string
+  type: 'string' | 'number' | 'boolean'
+  required: boolean
+}>
+type OutputValues = Readonly<Record<string, string | number | boolean>>
 
 type Settings = Readonly<{ v: 1; workspaces: Readonly<Record<string, { worktreeId: string }>> }>
 
@@ -57,6 +84,8 @@ type Claim = Readonly<{
   prompt: string
   attempt: number
   leaseExpiresAt: number
+  /** The step's declared output, when it has one. */
+  output?: readonly OutputField[]
 }>
 
 export type WorkflowStepActivity = Readonly<{
@@ -115,8 +144,30 @@ export function workflowStepWorkerFile(path: string) {
   }
 }
 
+function decodeOutput(value: unknown): readonly OutputField[] | undefined {
+  if (!isRecord(value) || !Array.isArray(value.fields)) return undefined
+  const fields = value.fields.filter(isRecord)
+  if (fields.length === 0 || fields.length > OUTPUT_MAX_FIELDS) return undefined
+  if (fields.length !== value.fields.length) return undefined
+  const decoded: OutputField[] = []
+  for (const field of fields) {
+    if (
+      typeof field.name !== 'string' ||
+      !OUTPUT_FIELD_NAME.test(field.name) ||
+      (field.type !== 'string' && field.type !== 'number' && field.type !== 'boolean') ||
+      typeof field.required !== 'boolean' ||
+      decoded.some((known) => known.name === field.name)
+    )
+      return undefined
+    decoded.push({ name: field.name, type: field.type, required: field.required })
+  }
+  return decoded
+}
+
 function decodeClaim(value: Record<string, unknown>): Claim | undefined {
   const lease = typeof value.leaseExpiresAt === 'string' ? Date.parse(value.leaseExpiresAt) : NaN
+  const output = value.output === undefined ? undefined : decodeOutput(value.output)
+  if (value.output !== undefined && !output) return undefined
   if (
     typeof value.runId !== 'string' ||
     !RUN_ID.test(value.runId) ||
@@ -138,6 +189,93 @@ function decodeClaim(value: Record<string, unknown>): Claim | undefined {
     prompt: value.prompt,
     attempt: value.attempt,
     leaseExpiresAt: lease,
+    ...(output ? { output } : {}),
+  }
+}
+
+const TYPE_WORDS: Readonly<Record<OutputField['type'], string>> = {
+  string: 'text',
+  number: 'a number',
+  boolean: 'true or false',
+}
+
+/** The output file's name for one attempt, relative to the checkout. */
+function outputFile(claim: Claim): string {
+  return join(...OUTPUT_DIRECTORY, `${claim.runId}-${claim.stepId}-${claim.attempt}.json`)
+}
+
+/** The step's prompt, with the request for its declared output when it has one. */
+function stepPrompt(claim: Claim): string {
+  if (!claim.output) return claim.prompt
+  const fields = claim.output.map(
+    (field) =>
+      `- ${field.name}: ${TYPE_WORDS[field.type]}${field.required ? '' : ' (optional; leave it out if you have no value)'}`
+  )
+  return [
+    claim.prompt,
+    '',
+    `When you are done, write your result as one JSON object to the file ${outputFile(claim)} in this checkout (create the folder if needed). Use exactly these fields:`,
+    ...fields,
+    `Keep each text under ${OUTPUT_MAX_TEXT} characters. Put nothing else in that file.`,
+  ].join('\n')
+}
+
+/** The declared fields of one value, or why it does not match the declaration. */
+function checkOutput(fields: readonly OutputField[], value: unknown): OutputValues | undefined {
+  if (!isRecord(value)) return undefined
+  const declared = new Map(fields.map((field) => [field.name, field]))
+  if (Object.keys(value).some((key) => !declared.has(key))) return undefined
+  const out: Record<string, string | number | boolean> = {}
+  for (const field of fields) {
+    const entry = value[field.name]
+    if (entry === undefined || entry === null) {
+      if (field.required) return undefined
+      continue
+    }
+    if (field.type === 'number' ? !Number.isFinite(entry) : typeof entry !== field.type)
+      return undefined
+    if (typeof entry === 'string' && entry.length > OUTPUT_MAX_TEXT) return undefined
+    out[field.name] = entry as string | number | boolean
+  }
+  return out
+}
+
+/**
+ * Reads and removes the output file an agent wrote in the checkout. Only a plain file inside the
+ * checkout counts: a link, or a folder that leads elsewhere, is refused without being read.
+ */
+function takeOutput(
+  root: string,
+  claim: Claim & { output: readonly OutputField[] }
+): { output: OutputValues } | { failureCode: string } {
+  const path = join(root, outputFile(claim))
+  let stat: ReturnType<typeof lstatSync>
+  let inside: boolean
+  try {
+    stat = lstatSync(path)
+    inside = realpathSync(dirname(path)) === join(realpathSync(root), ...OUTPUT_DIRECTORY)
+  } catch {
+    return { failureCode: 'STEP_OUTPUT_MISSING' }
+  }
+  // A folder that leads out of the checkout is left alone: nothing there is read or removed.
+  if (!inside) return { failureCode: 'STEP_OUTPUT_INVALID' }
+  try {
+    if (!stat.isFile() || stat.size > OUTPUT_MAX_BYTES)
+      return { failureCode: 'STEP_OUTPUT_INVALID' }
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    let text: string
+    try {
+      if (fstatSync(fd).size > OUTPUT_MAX_BYTES) return { failureCode: 'STEP_OUTPUT_INVALID' }
+      text = readFileSync(fd, 'utf8')
+    } finally {
+      closeSync(fd)
+    }
+    const output = checkOutput(claim.output, JSON.parse(text))
+    return output ? { output } : { failureCode: 'STEP_OUTPUT_INVALID' }
+  } catch {
+    return { failureCode: 'STEP_OUTPUT_INVALID' }
+  } finally {
+    rmSync(path, { force: true })
   }
 }
 
@@ -239,6 +377,8 @@ export function createWorkflowStepWorker(options: {
     const checkout = (await checkoutsIn(scope)).find((item) => item.id === worktreeId)
     if (!checkout || typeof checkout.projectId !== 'string' || typeof checkout.repoId !== 'string')
       throw new StepFailure('STEP_CHECKOUT_MISSING')
+    const root = typeof checkout.canonicalRoot === 'string' ? checkout.canonicalRoot : undefined
+    if (claim.output && !root) throw new StepFailure('STEP_CHECKOUT_MISSING')
     // One attempt is one session: a repeat of this create after a lost answer is the same one.
     const key = `workflow-step:${claim.runId}:${claim.stepId}:${claim.attempt}`
     const session = await dev(
@@ -271,7 +411,7 @@ export function createWorkflowStepWorker(options: {
         expectedGeneration: generation,
         agentProfileId: DEVICE_LEAD_PROFILE_PIN.profileId,
         agentProfileVersion: 1,
-        initialPrompt: claim.prompt,
+        initialPrompt: stepPrompt(claim),
         attachTerminal: true,
       },
       { resource, idempotencyKey: `${key}:launch` }
@@ -303,12 +443,26 @@ export function createWorkflowStepWorker(options: {
       if (
         state === 'completed' ||
         (state === 'awaiting_input' && (seenWorking || now() - started >= FIRST_TURN_GRACE_MS))
-      )
+      ) {
+        const taken =
+          claim.output && root ? takeOutput(root, { ...claim, output: claim.output }) : undefined
+        if (taken && 'failureCode' in taken)
+          return {
+            outcome: 'failed',
+            failureCode: taken.failureCode,
+            summary:
+              taken.failureCode === 'STEP_OUTPUT_MISSING'
+                ? "The agent finished its turn without writing the step's output."
+                : 'The output the agent wrote does not match what the step declares.',
+            outputReference,
+          }
         return {
           outcome: 'succeeded',
           summary: 'The agent finished its turn in a Dev session on this computer.',
           outputReference,
+          ...(taken ? { output: taken.output } : {}),
         }
+      }
       if (state === 'failed' || state === 'cancelled' || state === 'disconnected')
         return {
           outcome: 'failed',

@@ -6,6 +6,7 @@
 import type {
   UserWorkflow,
   UserWorkflowInput,
+  UserWorkflowOutputField,
   UserWorkflowRun,
   UserWorkflowRunState,
   UserWorkflowSpec,
@@ -21,6 +22,21 @@ export type StepDraft = {
   kind: UserWorkflowStep['kind']
   prompt: string
   maxAttempts: number
+  /** An agent step's declared output fields; none means the step has no typed output. */
+  outputs: OutputFieldDraft[]
+  /** An approval step's deadline in minutes, as typed; empty for none. */
+  timeoutMinutes: string
+  onTimeout: 'fail' | 'reject'
+  /** Whether rejecting this approval needs a reason. */
+  reasonRequired: boolean
+}
+
+export type OutputFieldDraft = {
+  name: string
+  type: UserWorkflowOutputField['type']
+  required: boolean
+  /** Kept from the saved field; the editor does not show it. */
+  description?: string
 }
 
 export type InputDraft = {
@@ -46,6 +62,7 @@ export type DraftProblem = Readonly<{ field: string; message: string }>
 
 const STEP_ID = /^[a-z][a-z0-9-]{0,63}$/
 const INPUT_NAME = /^[a-z][a-zA-Z0-9_]{0,63}$/
+const STEP_REFERENCE = /\{\{\s*steps\.([a-z][a-z0-9-]{0,63})\.([a-z][a-zA-Z0-9_]{0,63})\s*\}\}/g
 const CRON_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0, 59],
   [0, 23],
@@ -57,9 +74,22 @@ const CRON_PART = /^(\*|\d{1,2}(?:-\d{1,2})?)(?:\/(\d{1,2}))?$/
 
 export const MAX_STEPS = 32
 export const MAX_INPUTS = 32
+export const MAX_OUTPUT_FIELDS = 16
+/** The longest an approval may wait: 30 days. */
+export const MAX_TIMEOUT_MINUTES = 43_200
 
 export function newStep(): StepDraft {
-  return { id: '', title: '', kind: 'agent', prompt: '', maxAttempts: 1 }
+  return {
+    id: '',
+    title: '',
+    kind: 'agent',
+    prompt: '',
+    maxAttempts: 1,
+    outputs: [],
+    timeoutMinutes: '',
+    onTimeout: 'fail',
+    reasonRequired: false,
+  }
 }
 
 export function emptyDraft(timeZone: string): WorkflowDraft {
@@ -86,6 +116,10 @@ export function draftFromSpec(spec: UserWorkflowSpec, timeZone: string): Workflo
       kind: step.kind,
       prompt: step.prompt ?? '',
       maxAttempts: step.maxAttempts,
+      outputs: (step.output?.fields ?? []).map((field) => ({ ...field })),
+      timeoutMinutes: step.timeout ? String(step.timeout.afterMinutes) : '',
+      onTimeout: step.timeout?.onTimeout ?? 'fail',
+      reasonRequired: step.reasonRequiredOn?.includes('reject') ?? false,
     })),
     inputs: spec.inputs.map((input) => ({ ...input })),
     scheduled: spec.schedule !== undefined,
@@ -135,6 +169,25 @@ export function isTimeZone(timeZone: string): boolean {
   }
 }
 
+/** Each step's id as it saves: its own, or one made from its title. */
+export function draftStepIds(draft: WorkflowDraft): string[] {
+  const taken = new Set(draft.steps.map((step) => step.id).filter((id) => STEP_ID.test(id)))
+  return draft.steps.map((step) => {
+    if (STEP_ID.test(step.id)) return step.id
+    const id = stepIdFor(step.title, taken)
+    taken.add(id)
+    return id
+  })
+}
+
+/** The deadline an approval step's typed minutes save as, or undefined when it is not one. */
+function timeoutMinutes(step: StepDraft): number | undefined {
+  const minutes = Number(step.timeoutMinutes.trim())
+  return Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_TIMEOUT_MINUTES
+    ? minutes
+    : undefined
+}
+
 export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
   const problems: DraftProblem[] = []
   const add = (field: string, message: string) => problems.push({ field, message })
@@ -152,6 +205,43 @@ export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
       add(`steps.${index}.prompt`, 'Say what the agent should do.')
     if (step.prompt.length > 8000)
       add(`steps.${index}.prompt`, 'Keep the prompt under 8,000 characters.')
+  })
+  const ids = draftStepIds(draft)
+  draft.steps.forEach((step, index) => {
+    if (step.kind === 'agent') {
+      if (step.outputs.length > MAX_OUTPUT_FIELDS)
+        add(`steps.${index}.outputs`, `A step has at most ${MAX_OUTPUT_FIELDS} output fields.`)
+      const outputNames = new Set<string>()
+      step.outputs.forEach((field, at) => {
+        if (!INPUT_NAME.test(field.name))
+          add(
+            `steps.${index}.outputs.${at}.name`,
+            'Start with a lowercase letter; use letters, digits and underscores.'
+          )
+        else if (outputNames.has(field.name))
+          add(`steps.${index}.outputs.${at}.name`, 'Each output field needs its own name.')
+        outputNames.add(field.name)
+      })
+      for (const [, stepId, field] of step.prompt.matchAll(STEP_REFERENCE)) {
+        const earlier = ids.indexOf(stepId!)
+        const declared =
+          earlier >= 0 && earlier < index
+            ? draft.steps[earlier]!.kind === 'agent' &&
+              draft.steps[earlier]!.outputs.some((output) => output.name === field)
+            : false
+        if (!declared) {
+          add(
+            `steps.${index}.prompt`,
+            `{{steps.${stepId}.${field}}} must name an output field of an earlier step.`
+          )
+          break
+        }
+      }
+    } else if (step.timeoutMinutes.trim() && timeoutMinutes(step) === undefined)
+      add(
+        `steps.${index}.timeout`,
+        `Use whole minutes from 1 to ${MAX_TIMEOUT_MINUTES.toLocaleString('en-US')}.`
+      )
   })
   if (draft.inputs.length > MAX_INPUTS)
     add('inputs', `A workflow has at most ${MAX_INPUTS} inputs.`)
@@ -178,7 +268,7 @@ export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
 
 /** The spec a valid draft saves as. New steps get ids from their titles. */
 export function specFromDraft(draft: WorkflowDraft): UserWorkflowSpec {
-  const taken = new Set(draft.steps.map((step) => step.id).filter((id) => STEP_ID.test(id)))
+  const ids = draftStepIds(draft)
   const description = draft.description.trim()
   return {
     name: draft.name.trim(),
@@ -188,19 +278,31 @@ export function specFromDraft(draft: WorkflowDraft): UserWorkflowSpec {
       type: input.type,
       required: input.required,
     })),
-    steps: draft.steps.map((step) => {
-      let id = step.id
-      if (!STEP_ID.test(id)) {
-        id = stepIdFor(step.title, taken)
-        taken.add(id)
-      }
+    steps: draft.steps.map((step, index) => {
       const prompt = step.prompt.trim()
+      const afterMinutes = step.kind === 'approval' ? timeoutMinutes(step) : undefined
       return {
-        id,
+        id: ids[index]!,
         title: step.title.trim(),
         kind: step.kind,
         ...(step.kind === 'agent' || prompt ? { prompt } : {}),
         maxAttempts: step.kind === 'approval' ? 1 : step.maxAttempts,
+        ...(step.kind === 'agent' && step.outputs.length > 0
+          ? {
+              output: {
+                fields: step.outputs.map((field) => ({
+                  name: field.name,
+                  type: field.type,
+                  required: field.required,
+                  ...(field.description ? { description: field.description } : {}),
+                })),
+              },
+            }
+          : {}),
+        ...(afterMinutes ? { timeout: { afterMinutes, onTimeout: step.onTimeout } } : {}),
+        ...(step.kind === 'approval' && step.reasonRequired
+          ? { reasonRequiredOn: ['reject' as const] }
+          : {}),
       }
     }),
     ...(draft.scheduled
@@ -305,14 +407,15 @@ export function stepDetail(step: UserWorkflowStepRun, format: (iso: string) => s
     parts.push(step.kind === 'approval' ? 'Waiting for your decision' : 'Waiting for a step worker')
   else if (step.state === 'running') parts.push('An agent is working on it')
   if (step.kind === 'agent' && step.attempts > 1) parts.push(`attempt ${step.attempts}`)
-  if (step.failureCode) parts.push(failureText(step.failureCode))
+  if (step.failureCode) parts.push(failureText(step.failureCode, step.kind))
   const at = step.finishedAt ?? step.startedAt ?? step.waitingSince
   if (at) parts.push(format(at))
   return parts.join(' · ')
 }
 
 /** Plain words for a step or run failure code; an unknown code is shown as it is. */
-export function failureText(code: string): string {
+export function failureText(code: string, kind?: UserWorkflowStep['kind']): string {
+  if (code === 'STEP_TIMED_OUT' && kind === 'approval') return 'No one decided in time'
   switch (code) {
     case 'STEP_REJECTED':
       return 'Rejected'
@@ -335,9 +438,31 @@ export function failureText(code: string): string {
       return 'The agent was stopped'
     case 'STEP_AGENT_DISCONNECTED':
       return 'The agent disconnected'
+    case 'STEP_OUTPUT_MISSING':
+      return "The agent did not write the step's output"
+    case 'STEP_OUTPUT_INVALID':
+      return "The agent's output does not match the step"
     default:
       return code
   }
+}
+
+/** A step's reported output as `field: value` lines, in the order the step declares them. */
+export function outputLines(
+  step: UserWorkflowStepRun,
+  declared: UserWorkflowStep | undefined
+): string[] {
+  const output = step.output
+  if (!output) return []
+  const order = declared?.output?.fields.map((field) => field.name) ?? []
+  const names = [
+    ...order.filter((name) => Object.hasOwn(output, name)),
+    ...Object.keys(output).filter((name) => !order.includes(name)),
+  ]
+  return names.map((name) => {
+    const value = output[name]
+    return `${name}: ${typeof value === 'boolean' ? (value ? 'yes' : 'no') : String(value)}`
+  })
 }
 
 /** The Dev session a step ran in, from its output reference, when it names one. */

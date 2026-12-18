@@ -259,6 +259,36 @@ test('a new workflow is checked before it saves; an edit saves the next version'
   expect(calls.at(-1)).toBe('save:uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD:2')
 })
 
+test('an agent step declares output fields in the editor', async () => {
+  let saved: Workflow['spec'] | undefined
+  const { container, button, type } = mount(
+    service({
+      save: async (_workspace, spec) => {
+        saved = spec
+        return workflow({ spec })
+      },
+    })
+  )
+  await settle()
+  button('New workflow').click()
+  await settle()
+  type('input[aria-label="Workflow name"]', 'Triage')
+  type('input[aria-label="Step 1 title"]', 'Sort issues')
+  type('textarea[aria-label="Step 1 prompt"]', 'Sort the open issues')
+  button('Add output field').click()
+  await settle()
+  type('input[aria-label="Step 1 output 1 name"]', 'summary')
+  await settle()
+  expect(container.textContent).toContain('{{steps.sort-issues.<name>}}')
+  container
+    .querySelector('form[aria-label="New workflow"]')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  expect(saved?.steps[0]?.output).toEqual({
+    fields: [{ name: 'summary', type: 'string', required: true }],
+  })
+})
+
 test('a refusal is toasted as a sentence, never the host text', async () => {
   const { button } = mount(
     service({
@@ -277,8 +307,8 @@ test('draft checks mirror the host rules', () => {
   const draft = model.emptyDraft('Europe/London')
   draft.name = 'Nightly'
   draft.steps = [
-    { id: '', title: 'Check builds', kind: 'agent', prompt: 'Check', maxAttempts: 2 },
-    { id: '', title: 'Check builds', kind: 'approval', prompt: '', maxAttempts: 3 },
+    { ...model.newStep(), title: 'Check builds', prompt: 'Check', maxAttempts: 2 },
+    { ...model.newStep(), title: 'Check builds', kind: 'approval', maxAttempts: 3 },
   ]
   expect(model.draftProblems(draft)).toEqual([])
   const spec = model.specFromDraft(draft)
@@ -309,6 +339,177 @@ test('draft checks mirror the host rules', () => {
   expect(model.isCronExpression('*/15 9-17 * * 1-5')).toBe(true)
   expect(model.isCronExpression('0 9 * *')).toBe(false)
   expect(model.isCronExpression('*/0 * * * *')).toBe(false)
+})
+
+test('typed outputs, approval deadlines and reasons save and load back (control-plane#216)', () => {
+  const draft = model.emptyDraft('Europe/London')
+  draft.name = 'Triage and ship'
+  draft.steps = [
+    {
+      ...model.newStep(),
+      title: 'Triage',
+      prompt: 'Triage the open issues.',
+      outputs: [
+        { name: 'title', type: 'string', required: true },
+        { name: 'count', type: 'number', required: false },
+      ],
+    },
+    {
+      ...model.newStep(),
+      title: 'Sign off',
+      kind: 'approval',
+      timeoutMinutes: '60',
+      onTimeout: 'reject',
+      reasonRequired: true,
+    },
+    { ...model.newStep(), title: 'Ship', prompt: 'Fix "{{steps.triage.title}}".' },
+  ]
+  expect(model.draftProblems(draft)).toEqual([])
+  const spec = model.specFromDraft(draft)
+  expect(spec.steps[0]!.output).toEqual({
+    fields: [
+      { name: 'title', type: 'string', required: true },
+      { name: 'count', type: 'number', required: false },
+    ],
+  })
+  expect(spec.steps[1]).toEqual({
+    id: 'sign-off',
+    title: 'Sign off',
+    kind: 'approval',
+    maxAttempts: 1,
+    timeout: { afterMinutes: 60, onTimeout: 'reject' },
+    reasonRequiredOn: ['reject'],
+  })
+  expect(spec.steps[2]!.output).toBeUndefined()
+  // Loading the saved spec and saving again keeps every new field.
+  expect(model.specFromDraft(model.draftFromSpec(spec, 'Europe/London'))).toEqual(spec)
+
+  draft.steps[0]!.outputs = [
+    { name: 'Bad', type: 'string', required: true },
+    { name: 'title', type: 'string', required: true },
+    { name: 'title', type: 'number', required: true },
+  ]
+  draft.steps[1]!.timeoutMinutes = '0'
+  draft.steps[2]!.prompt = 'Use {{steps.triage.count}} and {{steps.ship.title}}.'
+  expect(model.draftProblems(draft).map((problem) => problem.field)).toEqual([
+    'steps.0.outputs.0.name',
+    'steps.0.outputs.2.name',
+    'steps.1.timeout',
+    'steps.2.prompt',
+  ])
+  expect(model.failureText('STEP_TIMED_OUT', 'approval')).toBe('No one decided in time')
+  expect(model.failureText('STEP_TIMED_OUT', 'agent')).toBe('The agent ran out of time')
+  expect(model.failureText('STEP_OUTPUT_INVALID')).toBe(
+    "The agent's output does not match the step"
+  )
+})
+
+test('history shows a step’s output, and a reject that needs a reason waits for one', async () => {
+  const calls: string[] = []
+  const typed = workflow({
+    spec: {
+      ...workflow().spec,
+      steps: [
+        {
+          id: 'triage',
+          title: 'Triage',
+          kind: 'agent',
+          prompt: 'Sort issues',
+          maxAttempts: 1,
+          output: {
+            fields: [
+              { name: 'title', type: 'string', required: true },
+              { name: 'urgent', type: 'boolean', required: true },
+            ],
+          },
+        },
+        {
+          id: 'ship',
+          title: 'Ship it',
+          kind: 'approval',
+          maxAttempts: 1,
+          reasonRequiredOn: ['reject'],
+        },
+      ],
+    },
+  })
+  const { container, button, type } = mount(
+    service(
+      {
+        list: async () => [typed],
+        runs: async () => [
+          run({
+            steps: [
+              {
+                stepId: 'triage',
+                kind: 'agent',
+                state: 'succeeded',
+                attempts: 1,
+                output: { urgent: true, title: 'Login bug' },
+              },
+              { stepId: 'ship', kind: 'approval', state: 'waiting', attempts: 0 },
+            ],
+          }),
+        ],
+        decide: async (_workspace, runId, stepId, decision, note) => {
+          calls.push(`decide:${stepId}:${decision}:${note}`)
+          return run({ state: 'failed' })
+        },
+      },
+      calls
+    )
+  )
+  await settle()
+  button('History').click()
+  await settle()
+  const steps = [...container.querySelectorAll('[data-slot="user-workflow-step-run"]')]
+  expect(steps[0]!.textContent).toContain('title: Login bug')
+  expect(steps[0]!.textContent).toContain('urgent: yes')
+  expect(steps[0]!.textContent!.indexOf('title:')).toBeLessThan(
+    steps[0]!.textContent!.indexOf('urgent:')
+  )
+  expect(button('Reject', steps[1]!).disabled).toBe(true)
+  type('input[aria-label="Reason for Ship it"]', 'Tests are red')
+  await settle()
+  expect(button('Reject', steps[1]!).disabled).toBe(false)
+  button('Reject', steps[1]!).click()
+  await settle()
+  expect(calls).toEqual(['decide:ship:reject:Tests are red'])
+})
+
+test('an approval that no one decided in time says so', async () => {
+  const approval = workflow({
+    spec: {
+      ...workflow().spec,
+      steps: [{ id: 'ship', title: 'Ship it', kind: 'approval', maxAttempts: 1 }],
+    },
+  })
+  const { container, button } = mount(
+    service({
+      list: async () => [approval],
+      runs: async () => [
+        run({
+          state: 'failed',
+          failure: { stepId: 'ship', code: 'STEP_TIMED_OUT' },
+          steps: [
+            {
+              stepId: 'ship',
+              kind: 'approval',
+              state: 'failed',
+              attempts: 0,
+              failureCode: 'STEP_TIMED_OUT',
+            },
+          ],
+        }),
+      ],
+    })
+  )
+  await settle()
+  button('History').click()
+  await settle()
+  const entry = container.querySelector('[data-slot="user-workflow-run"]')!
+  expect(entry.textContent).toContain('Ship it: No one decided in time')
+  expect(entry.textContent).not.toContain('ran out of time')
 })
 
 test('only the exact approved version may run on its schedule', () => {

@@ -5,6 +5,8 @@ import type {
   UserWorkflow,
   UserWorkflowCheckout,
   UserWorkflowInput,
+  UserWorkflowOutputField,
+  UserWorkflowOutputValues,
   UserWorkflowRun,
   UserWorkflowRunState,
   UserWorkflowSpec,
@@ -73,17 +75,54 @@ function decodeInput(value: unknown): UserWorkflowInput {
   }
 }
 
+function decodeOutputField(value: unknown): UserWorkflowOutputField {
+  const { name, type, required, description } = decodeInput(value)
+  return { name, type, required, ...(description === undefined ? {} : { description }) }
+}
+
 function decodeStep(value: unknown): UserWorkflowStep {
   const item = record(value)
   if (item.kind !== 'agent' && item.kind !== 'approval') throw new Error('corrupt_state')
   const prompt = optionalText(item.prompt)
+  const output = item.output === undefined ? undefined : record(item.output)
+  if (output && !Array.isArray(output.fields)) throw new Error('corrupt_state')
+  const timeout = item.timeout === undefined ? undefined : record(item.timeout)
+  if (timeout && timeout.onTimeout !== 'fail' && timeout.onTimeout !== 'reject')
+    throw new Error('corrupt_state')
   return {
     id: text(item.id),
     title: text(item.title),
     kind: item.kind,
     ...(prompt === undefined ? {} : { prompt }),
     maxAttempts: count(item.maxAttempts),
+    ...(output ? { output: { fields: (output.fields as unknown[]).map(decodeOutputField) } } : {}),
+    ...(timeout
+      ? {
+          timeout: {
+            afterMinutes: count(timeout.afterMinutes),
+            onTimeout: timeout.onTimeout as 'fail' | 'reject',
+          },
+        }
+      : {}),
+    ...(Array.isArray(item.reasonRequiredOn) && item.reasonRequiredOn.includes('reject')
+      ? { reasonRequiredOn: ['reject' as const] }
+      : {}),
   }
+}
+
+/** Reported output values: text, finite numbers, and true or false only. */
+function decodeOutputValues(value: unknown): UserWorkflowOutputValues {
+  const out: Record<string, string | number | boolean> = {}
+  for (const [name, entry] of Object.entries(record(value))) {
+    if (
+      typeof entry !== 'string' &&
+      typeof entry !== 'boolean' &&
+      !(typeof entry === 'number' && Number.isFinite(entry))
+    )
+      throw new Error('corrupt_state')
+    out[name] = entry
+  }
+  return out
 }
 
 function decodeSpec(value: unknown): UserWorkflowSpec {
@@ -152,6 +191,7 @@ function decodeStepRun(value: unknown): UserWorkflowStepRun {
       'outputReference',
       'failureCode',
     ] as const),
+    ...(item.output === undefined ? {} : { output: decodeOutputValues(item.output) }),
   }
 }
 

@@ -6,9 +6,12 @@
  * A schedule runs unattended only after the person approves that exact version, and saving again
  * withdraws the approval. History lists runs newest first with each step's evidence: a queued or
  * running run can be paused, resumed or cancelled, and an approval step waiting for a person is
- * approved or rejected here. A workflow's webhook lets a signed request start its approved version;
- * the secret is shown once when it is set or rotated and never again. Agent steps run as Dev
- * sessions in the checkout the person picks for this computer's step worker.
+ * approved or rejected here, with a reason when the step asks for one. An agent step may declare
+ * typed output fields that later prompts use as `{{steps.<id>.<field>}}`; history shows the values
+ * it reported. An approval step may have a deadline that fails or rejects the run. A workflow's
+ * webhook lets a signed request start its approved version; the secret is shown once when it is
+ * set or rotated and never again. Agent steps run as Dev sessions in the checkout the person picks
+ * for this computer's step worker.
  *
  * Hidden entirely until the host says it serves workflows, so it stays out of sight on a host
  * from before the capability shipped.
@@ -39,14 +42,17 @@ import type {
 } from './platform'
 import {
   MAX_INPUTS,
+  MAX_OUTPUT_FIELDS,
   MAX_STEPS,
   RUN_STATE_LABELS,
   STEP_STATE_LABELS,
   draftFromSpec,
   draftProblems,
+  draftStepIds,
   emptyDraft,
   failureText,
   newStep,
+  outputLines,
   runIsActive,
   runSummary,
   specFromDraft,
@@ -222,10 +228,11 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
   const decide = (
     run: UserWorkflowRun,
     step: UserWorkflowStepRun,
-    decision: 'approve' | 'reject'
+    decision: 'approve' | 'reject',
+    note: string
   ) =>
     changeRun(`decide:${run.runId}`, () =>
-      props.service.decide(props.workspaceId, run.runId, step.stepId, decision)
+      props.service.decide(props.workspaceId, run.runId, step.stepId, decision, note)
     )
 
   const enableWebhook = async (workflow: UserWorkflow) => {
@@ -589,8 +596,8 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                             busy={busy() !== undefined}
                                             onCancel={() => void cancelRun(run)}
                                             onPause={() => void pauseRun(run)}
-                                            onDecide={(step, decision) =>
-                                              void decide(run, step, decision)
+                                            onDecide={(step, decision, note) =>
+                                              void decide(run, step, decision, note)
                                             }
                                           />
                                         )}
@@ -737,10 +744,16 @@ function RunEntry(props: {
   busy: boolean
   onCancel: () => void
   onPause: () => void
-  onDecide: (step: UserWorkflowStepRun, decision: 'approve' | 'reject') => void
+  onDecide: (step: UserWorkflowStepRun, decision: 'approve' | 'reject', note: string) => void
 }) {
-  const title = (stepId: string) =>
-    props.workflow.spec.steps.find((step) => step.id === stepId)?.title ?? stepId
+  // The steps as this version declares them; an older run's version is the closest we have.
+  const declared = (stepId: string) => props.workflow.spec.steps.find((step) => step.id === stepId)
+  const title = (stepId: string) => declared(stepId)?.title ?? stepId
+  const kindOf = (stepId: string | undefined) =>
+    props.run.steps?.find((step) => step.stepId === stepId)?.kind
+  const [reason, setReason] = createSignal('')
+  const needsReason = (stepId: string) =>
+    declared(stepId)?.reasonRequiredOn?.includes('reject') === true
   return (
     <li
       data-slot="user-workflow-run"
@@ -787,7 +800,7 @@ function RunEntry(props: {
         {(failure) => (
           <span class="text-destructive">
             {failure().stepId
-              ? `${title(failure().stepId!)}: ${failureText(failure().code)}`
+              ? `${title(failure().stepId!)}: ${failureText(failure().code, kindOf(failure().stepId))}`
               : failureText(failure().code)}
           </span>
         )}
@@ -818,27 +831,45 @@ function RunEntry(props: {
                       <Button
                         size="sm"
                         disabled={props.busy}
-                        onClick={() => props.onDecide(step, 'approve')}
+                        onClick={() => props.onDecide(step, 'approve', reason())}
                       >
                         Approve
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={props.busy}
-                        onClick={() => props.onDecide(step, 'reject')}
+                        disabled={props.busy || (needsReason(step.stepId) && !reason().trim())}
+                        onClick={() => props.onDecide(step, 'reject', reason())}
                       >
                         Reject
                       </Button>
                     </span>
                   </Show>
                 </div>
+                <Show
+                  when={
+                    step.kind === 'approval' && step.state === 'waiting' && runIsActive(props.run)
+                  }
+                >
+                  <Input
+                    aria-label={`Reason for ${title(step.stepId)}`}
+                    placeholder={
+                      needsReason(step.stepId) ? 'Reason (needed to reject)' : 'Reason (optional)'
+                    }
+                    maxlength={2000}
+                    value={reason()}
+                    onInput={(event) => setReason(event.currentTarget.value)}
+                  />
+                </Show>
                 <Show when={stepDetail(step, when)}>
                   {(detail) => <span class="text-muted-foreground">{detail()}</span>}
                 </Show>
                 <Show when={step.summary}>
                   {(summary) => <span class="text-pretty">{summary()}</span>}
                 </Show>
+                <For each={outputLines(step, declared(step.stepId))}>
+                  {(line) => <span class="font-mono text-xs break-words">{line}</span>}
+                </For>
                 <Show when={stepSessionId(step)}>
                   <span class="text-muted-foreground">
                     In Dev on this computer: {`Workflow · ${title(step.stepId)}`}
@@ -878,6 +909,19 @@ function WorkflowEditor(props: {
       ...current,
       steps: current.steps.map((step, at) => (at === index ? { ...step, ...change } : step)),
     }))
+  type OutputField = WorkflowDraft['steps'][number]['outputs'][number]
+  const setOutputs = (index: number, change: (outputs: OutputField[]) => OutputField[]) =>
+    props.update((current) => ({
+      ...current,
+      steps: current.steps.map((step, at) =>
+        at === index ? { ...step, outputs: change(step.outputs) } : step
+      ),
+    }))
+  const setOutput = (index: number, at: number, change: Partial<OutputField>) =>
+    setOutputs(index, (outputs) =>
+      outputs.map((field, position) => (position === at ? { ...field, ...change } : field))
+    )
+  const stepIds = createMemo(() => draftStepIds(draft()))
   const setInput = (index: number, change: Partial<WorkflowDraft['inputs'][number]>) =>
     props.update((current) => ({
       ...current,
@@ -980,6 +1024,120 @@ function WorkflowEditor(props: {
                     onInput={(event) => setStep(index, { prompt: event.currentTarget.value })}
                   />
                   <FieldProblem message={props.problem(`steps.${index}.prompt`)} />
+                  <ul class="flex flex-col gap-2" aria-label={`Step ${index + 1} output fields`}>
+                    <For each={(draft().steps[index]?.outputs ?? []).map((_, at) => at)}>
+                      {(at) => (
+                        <li class="flex flex-col gap-1">
+                          <div class="flex flex-wrap items-center gap-2">
+                            <Input
+                              class="min-w-0 flex-1"
+                              aria-label={`Step ${index + 1} output ${at + 1} name`}
+                              placeholder="summary"
+                              maxlength={64}
+                              value={draft().steps[index]?.outputs[at]?.name ?? ''}
+                              onInput={(event) =>
+                                setOutput(index, at, { name: event.currentTarget.value })
+                              }
+                            />
+                            <NativeSelect
+                              aria-label={`Step ${index + 1} output ${at + 1} type`}
+                              size="sm"
+                              value={draft().steps[index]?.outputs[at]?.type ?? 'string'}
+                              options={[
+                                { value: 'string', label: 'Text' },
+                                { value: 'number', label: 'Number' },
+                                { value: 'boolean', label: 'Yes or no' },
+                              ]}
+                              onChange={(event) => {
+                                const type = event.currentTarget.value
+                                setOutput(index, at, {
+                                  type: type === 'number' || type === 'boolean' ? type : 'string',
+                                })
+                              }}
+                            />
+                            <Switch
+                              label="Required"
+                              checked={draft().steps[index]?.outputs[at]?.required ?? false}
+                              onChange={(required) => setOutput(index, at, { required })}
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                setOutputs(index, (outputs) =>
+                                  outputs.filter((_, position) => position !== at)
+                                )
+                              }
+                            >
+                              Remove
+                            </Button>
+                          </div>
+                          <FieldProblem
+                            message={props.problem(`steps.${index}.outputs.${at}.name`)}
+                          />
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                  <FieldProblem message={props.problem(`steps.${index}.outputs`)} />
+                  <div class="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={(draft().steps[index]?.outputs.length ?? 0) >= MAX_OUTPUT_FIELDS}
+                      onClick={() =>
+                        setOutputs(index, (outputs) => [
+                          ...outputs,
+                          { name: '', type: 'string', required: true },
+                        ])
+                      }
+                    >
+                      Add output field
+                    </Button>
+                    <Show when={(draft().steps[index]?.outputs.length ?? 0) > 0}>
+                      <span class="text-sm text-muted-foreground">
+                        {`Later steps can use these as {{steps.${stepIds()[index]}.<name>}}.`}
+                      </span>
+                    </Show>
+                  </div>
+                </Show>
+                <Show when={draft().steps[index]?.kind === 'approval'}>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <Input
+                      class="w-32"
+                      aria-label={`Step ${index + 1} decide within minutes`}
+                      placeholder="No deadline"
+                      inputmode="numeric"
+                      maxlength={5}
+                      value={draft().steps[index]?.timeoutMinutes ?? ''}
+                      onInput={(event) =>
+                        setStep(index, { timeoutMinutes: event.currentTarget.value })
+                      }
+                    />
+                    <span class="text-sm text-muted-foreground">minutes to decide</span>
+                    <NativeSelect
+                      aria-label={`Step ${index + 1} when no one decides`}
+                      size="sm"
+                      value={draft().steps[index]?.onTimeout ?? 'fail'}
+                      options={[
+                        { value: 'fail', label: 'Then fail the run' },
+                        { value: 'reject', label: 'Then reject' },
+                      ]}
+                      onChange={(event) =>
+                        setStep(index, {
+                          onTimeout: event.currentTarget.value === 'reject' ? 'reject' : 'fail',
+                        })
+                      }
+                    />
+                    <Switch
+                      label="Ask for a reason to reject"
+                      checked={draft().steps[index]?.reasonRequired ?? false}
+                      onChange={(reasonRequired) => setStep(index, { reasonRequired })}
+                    />
+                  </div>
+                  <FieldProblem message={props.problem(`steps.${index}.timeout`)} />
                 </Show>
               </li>
             )}

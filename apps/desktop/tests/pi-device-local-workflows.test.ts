@@ -292,6 +292,7 @@ describe('user workflows on this machine’s Pi host', () => {
       attempt: 1,
       outcome: 'succeeded',
       outputReference: 'dev-session:abc',
+      output: { title: 'Login bug', count: 3 },
     })
     expect(calls.slice(1).map((call) => [call.path, call.scopes.join()])).toEqual([
       ['/v1/user-workflows/steps/claim', 'user-workflow:execute'],
@@ -299,6 +300,8 @@ describe('user workflows on this machine’s Pi host', () => {
     ])
     expect(calls[1]!.body.payload).toEqual({})
     expect(calls[2]!.body.payload.outcome).toBe('succeeded')
+    // A step's declared output (control-plane#216) reaches the host as the worker reported it.
+    expect(calls[2]!.body.payload.output).toEqual({ title: 'Login bug', count: 3 })
   })
 
   test('a host from before step runs answers the new routes as outdated', async () => {
