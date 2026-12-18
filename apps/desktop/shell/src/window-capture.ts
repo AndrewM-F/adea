@@ -19,8 +19,9 @@
 //   the picker is up, and in ADEA's own windows) and a bounded wait each stop the picker's whole
 //   process group, so a helper it started (hyprshot's slurp and grim) does not outlive it.
 // - macOS attributes Screen Recording to the app that launched ADEA (Terminal for a shell launch,
-//   ADEA itself from Finder or the Dock); the picker inherits that. A picker that exits cleanly
-//   without an image answers `empty`, never a silent cancel, so a missing grant is not invisible.
+//   ADEA itself from Finder or the Dock); the picker inherits that. The grant is checked before
+//   the picker opens; macOS's picker exits 0 with no file on Escape, so that is a cancel there.
+//   Elsewhere a picker that exits cleanly without an image answers `empty`, never a silent cancel.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -423,11 +424,16 @@ export function createWindowCaptureHost(input: {
       if (outcome.timedOut) return { status: 'timeout' }
       if (outcome.spawnFailed) return { status: 'failed' }
       const size = existsSync(file) ? statSync(file).size : undefined
-      if (size === undefined || size === 0)
-        // Escape in the picker exits non-zero with no file: the person changed their mind. A
-        // clean exit with nothing written is a failure to report (a grant macOS has not applied
-        // to the picker, a full disk), not a cancel.
-        return outcome.exitCode === 0 ? { status: 'empty' } : { status: 'cancelled' }
+      if (size === undefined || size === 0) {
+        // Escape in the picker writes no file: the person changed their mind. macOS's
+        // `screencapture -i -W` exits 0 on Escape (macOS 27), and Screen Recording was checked
+        // before it opened, so no file there is a cancel. Elsewhere Escape exits non-zero, and a
+        // clean exit with nothing written (or an empty file anywhere) is a failure to report.
+        if (outcome.exitCode !== 0) return { status: 'cancelled' }
+        if (size === undefined && picker.method === 'macos_screencapture')
+          return { status: 'cancelled' }
+        return { status: 'empty' }
+      }
       if (size > MAX_BYTES) return { status: 'too_large' }
       const bytes = new Uint8Array(readFileSync(file))
       const dimensions = pngSize(bytes)

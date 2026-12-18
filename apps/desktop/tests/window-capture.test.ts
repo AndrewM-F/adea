@@ -195,8 +195,9 @@ describe('capture', () => {
       ['cancel', 'cancelled'],
       ['timeout', 'timeout'],
       ['not-png', 'failed'],
-      // A clean exit without an image is reported, not taken for a cancel.
-      ['no-file', 'empty'],
+      // macOS's picker exits 0 with no file on Escape (the grant was checked first): a cancel.
+      ['no-file', 'cancelled'],
+      // An empty file is reported, not taken for a cancel.
       ['zero-bytes', 'empty'],
     ] as const) {
       const { host, dir, published } = harness({ picks })
@@ -210,6 +211,15 @@ describe('capture', () => {
       expect(existsSync(tmp) ? readdirSync(tmp) : []).toEqual([])
       expect((await host.status()).capturing).toBe(false)
     }
+  })
+
+  test('off macOS a clean exit without an image is reported, not taken for a cancel', async () => {
+    const { host } = harness({
+      platform: 'linux',
+      env: { WAYLAND_DISPLAY: 'wayland-1', HYPRLAND_INSTANCE_SIGNATURE: 'x' },
+      picks: 'no-file',
+    })
+    expect(await host.capture()).toEqual({ status: 'empty' })
   })
 
   test('the picker gets a bounded wait', async () => {
