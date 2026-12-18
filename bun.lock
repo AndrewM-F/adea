@@ -32,7 +32,7 @@
     },
     "apps/desktop": {
       "name": "@adea-ai/desktop",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-framework": "0.78.37",
@@ -46,12 +46,12 @@
         "skills": "1.9.0",
       },
       "devDependencies": {
-        "@adea-ai/app-framework-release-tools": "0.17.12",
+        "@adea-ai/app-framework-release-tools": "0.17.13",
       },
     },
     "apps/mobile": {
       "name": "@adea-ai/mobile",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@capacitor/android": "9.1.1",
         "@capacitor/core": "9.1.1",
@@ -64,7 +64,7 @@
     },
     "apps/web": {
       "name": "@adea-ai/web",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
@@ -115,7 +115,7 @@
     },
     "packages/api-client": {
       "name": "@adea-ai/api-client",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/runtime-gateway-protocol": "1.20.1",
         "@adea-ai/types": "workspace:*",
@@ -127,7 +127,7 @@
     },
     "packages/app-core": {
       "name": "@adea-ai/app-core",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -152,7 +152,7 @@
     },
     "packages/apps": {
       "name": "@adea-ai/apps",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
@@ -188,7 +188,7 @@
     },
     "packages/auth": {
       "name": "@adea-ai/auth",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/types": "workspace:*",
         "better-auth": "1.7.30",
@@ -201,11 +201,11 @@
     },
     "packages/config": {
       "name": "@adea-ai/config",
-      "version": "0.164.1",
+      "version": "0.165.0",
     },
     "packages/data": {
       "name": "@adea-ai/data",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -221,7 +221,7 @@
     },
     "packages/db": {
       "name": "@adea-ai/db",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -235,7 +235,7 @@
     },
     "packages/dev-view": {
       "name": "@adea-ai/dev-view",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -281,7 +281,7 @@
     },
     "packages/state": {
       "name": "@adea-ai/state",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/types": "workspace:*",
         "solid-js": "2.0.5",
@@ -289,7 +289,7 @@
     },
     "packages/types": {
       "name": "@adea-ai/types",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@noble/curves": "2.5.0",
         "@noble/hashes": "2.5.0",
@@ -297,7 +297,7 @@
     },
     "packages/ui": {
       "name": "@adea-ai/app-ui",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/ui": "0.181.9",
         "@lucide/solid": "1.88.0",
@@ -312,7 +312,7 @@
     },
     "packages/workspace-nav": {
       "name": "@adea-ai/workspace-nav",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -329,7 +329,7 @@
     },
     "packages/workspace-ui": {
       "name": "@adea-ai/workspace-ui",
-      "version": "0.164.1",
+      "version": "0.165.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
@@ -388,7 +388,7 @@
 
     "@adea-ai/app-framework": ["@adea-ai/app-framework@0.78.37", "", { "dependencies": { "@adea-ai/voice": "0.8.42", "tar": "^8.0.0" }, "peerDependencies": { "@adea-ai/ui": "^0.180.15", "@lucide/solid": "^1.77.0", "@solidjs/web": "^2.0.3", "solid-js": "^2.0.3" }, "bin": { "adea-cef-helper": "dist/cli/cef-helper-cli.js", "create-adea-app": "dist/cli/create-application-cli.js", "adea-cut-release": "dist/cli/release-cut-cli.js", "adea-publish-arch": "dist/cli/release-arch-cli.js", "adea-release-step": "dist/cli/release-step-cli.js", "adea-sign-release": "dist/cli/release-sign-cli.js", "adea-developer-app": "dist/cli/developer-app-cli.js", "adea-desktop-release": "ci/desktop-release.sh", "adea-promote-release": "dist/cli/release-promote-cli.js", "adea-publish-release": "dist/cli/release-publish-cli.js", "adea-finalize-release": "dist/cli/release-finalize-cli.js", "adea-toolchain-identity": "dist/cli/toolchain-identity-cli.js", "adea-plan-release-assets": "dist/cli/release-assets-plan-cli.js", "adea-update-app-framework": "dist/cli/framework-update-cli.js", "adea-verify-macos-signing": "dist/cli/macos-signing-cli.js", "adea-patch-windows-runtime": "dist/cli/windows-runtime-patch-cli.js", "adea-build-windows-installer": "dist/cli/windows-installer-build-cli.js", "adea-sign-release-descriptors": "dist/cli/release-descriptor-staging-cli.js", "adea-patch-electrobun-shortcuts": "dist/cli/electrobun-shortcut-patch-cli.js" } }, "sha512-Ry53ABNpLRkFcuyHrLRuQPoolbk1Cr03pD/t6D30NzjY0W0+0E4/U/EPPXPmCcBlR+fUyNoaF0R2BPu700NKeA=="],
 
-    "@adea-ai/app-framework-release-tools": ["@adea-ai/app-framework-release-tools@0.17.12", "", { "dependencies": { "@aws-sdk/client-s3": "3.1189.0", "effect": "4.2.1", "tar": "^8.0.0" }, "bin": { "adea-release": "dist/cli.js" } }, "sha512-31wWKffV9ZqqXuYhUNdL8XPKWqdY3pzhHQ6MsfwuQJncIuUJHkulMUEbU7ylIomkYXUW2/iM3dyVOlJcun0frg=="],
+    "@adea-ai/app-framework-release-tools": ["@adea-ai/app-framework-release-tools@0.17.13", "", { "dependencies": { "@aws-sdk/client-s3": "3.1189.0", "effect": "4.2.1", "tar": "^8.0.0" }, "bin": { "adea-release": "dist/cli.js" } }, "sha512-DcSPc/JdUumi01JmP3aHs5lIQxL/RAO6eKFc4sZgsijYuRDnIUeovDp6ZyXwFSds6J9+9GN4bJfQ90cOf8XE8w=="],
 
     "@adea-ai/app-sdk": ["@adea-ai/app-sdk@workspace:packages/app-sdk"],
 
