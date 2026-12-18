@@ -1501,10 +1501,9 @@
   height: 2rem;
   color: var(--foreground);
 }
-/* Apps outside the sidebar read as dormant: greyscale mark, quiet name. */
+/* Apps outside the sidebar read as quiet without stripping brand colors. */
 .workspace-app-library__tile[data-enabled='false'] .workspace-app-library__tile-icon {
-  filter: grayscale(1);
-  opacity: 0.55;
+  opacity: 0.6;
 }
 .workspace-app-library__tile[data-enabled='false'] .workspace-app-library__tile-name {
   color: var(--muted-foreground);
