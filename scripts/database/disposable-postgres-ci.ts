@@ -19,11 +19,18 @@
 // loopback interface, and it removes only the container it created. Nothing it
 // prints carries a password, a credential-bearing URL, a cookie or a token.
 
+import { Cause, Effect, Exit, Option, Result } from 'effect'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+} from '../tooling/host-effect.ts'
 import {
   SELF_HOSTED_AUTH_LIFECYCLE_TEST,
   proveSelfHostedAuthLifecycle,
@@ -627,23 +634,137 @@ export function attachOwnedContainerCleanup(
   }
 }
 
-/** Waits until the CI service accepts an encrypted connection, and returns its URL. */
-async function waitForService(
-  dependencies: DisposableProofDependencies,
-  adminUrl: string
-): Promise<string> {
-  const deadline = dependencies.now() + READINESS_TIMEOUT_MS
-  for (;;) {
-    try {
-      await dependencies.query(adminUrl, 'select 1')
-      return adminUrl
-    } catch {
-      if (dependencies.now() >= deadline) {
-        throw new Error('the PostgreSQL service never became ready')
-      }
-      await dependencies.sleep(READINESS_INTERVAL_MS)
-    }
+/**
+ * The proof's dependencies as effects. A synchronous dependency runs as a host
+ * operation and a Promise-returning one as a native operation, so each keeps
+ * the error it failed with.
+ */
+type ProofEffects = ReturnType<typeof proofEffects>
+
+function proofEffects(dependencies: DisposableProofDependencies) {
+  return {
+    raw: dependencies,
+    dockerAvailable: () => hostSync(() => dependencies.dockerAvailable()),
+    opensslAvailable: () => hostSync(() => dependencies.opensslAvailable()),
+    createContainer: (input: Parameters<DisposableProofDependencies['createContainer']>[0]) =>
+      hostSync(() => dependencies.createContainer(input)),
+    docker: (args: readonly string[], what: string) =>
+      hostSync(() => dependencies.docker(args, what)),
+    createCertificate: (directory: string) =>
+      hostSync(() => dependencies.createCertificate(directory)),
+    provision: (input: Parameters<DisposableProofDependencies['provision']>[0]) =>
+      hostNative(() => dependencies.provision(input)),
+    applyAuthSchema: (environment: Record<string, string | undefined>) =>
+      hostNative(() => dependencies.applyAuthSchema(environment)),
+    command: (
+      command: string,
+      args: readonly string[],
+      environment: Record<string, string | undefined>
+    ) => hostSync(() => dependencies.command(command, args, environment)),
+    query: (url: string, statement: string, parameters?: readonly unknown[]) =>
+      hostNative(() => dependencies.query(url, statement, parameters)),
+    now: () => hostSync(() => dependencies.now()),
+    sleep: (milliseconds: number) => hostNative(() => dependencies.sleep(milliseconds)),
   }
+}
+
+/** The value a failed step failed with: its original error, a thrown defect included. */
+function failureOf(cause: Cause.Cause<unknown>): unknown {
+  const error = Cause.findErrorOption(cause)
+  if (Option.isSome(error))
+    return error.value instanceof HostOperationFailure ? error.value.original : error.value
+  const defect = Cause.findDefect(cause)
+  if (Result.isSuccess(defect)) return defect.success
+  return Cause.squash(cause)
+}
+
+/** Waits until the CI service accepts an encrypted connection, and returns its URL. */
+function waitForServiceEffect(effects: ProofEffects, adminUrl: string) {
+  return Effect.gen(function* () {
+    const deadline = (yield* effects.now()) + READINESS_TIMEOUT_MS
+    for (;;) {
+      const ready = yield* effects.query(adminUrl, 'select 1').pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false)
+      )
+      if (ready) return adminUrl
+      if ((yield* effects.now()) >= deadline) {
+        return yield* Effect.fail(new Error('the PostgreSQL service never became ready'))
+      }
+      yield* effects.sleep(READINESS_INTERVAL_MS)
+    }
+  })
+}
+
+/**
+ * Starts the owned container from the minted certificate and returns its
+ * administrative URL once the instance answers.
+ */
+function startOwnedContainerEffect(
+  effects: ProofEffects,
+  input: {
+    readonly directory: string
+    readonly containerName: string
+    readonly password: string
+    readonly image: string
+  }
+) {
+  return Effect.gen(function* () {
+    const { directory, containerName, password } = input
+    yield* effects.createCertificate(directory)
+    yield* effects.createContainer({
+      name: containerName,
+      password,
+      image: input.image,
+      startScript: disposableStartScript(),
+    })
+
+    const copied = yield* effects.docker(
+      ['cp', `${directory}/.`, `${containerName}:/tmp/incoming`],
+      'copying the TLS material into the disposable PostgreSQL instance'
+    )
+    if (copied.status !== 0) {
+      return yield* Effect.fail(
+        new Error('copying the TLS material into the disposable instance failed')
+      )
+    }
+
+    const started = yield* effects.docker(
+      ['start', containerName],
+      'starting the disposable PostgreSQL instance'
+    )
+    if (started.status !== 0) {
+      return yield* Effect.fail(new Error('starting the disposable PostgreSQL instance failed'))
+    }
+
+    const mapping = yield* effects.docker(
+      ['port', containerName, '5432/tcp'],
+      'reading the disposable instance port mapping'
+    )
+    if (mapping.status !== 0) {
+      return yield* Effect.fail(new Error('reading the disposable instance port mapping failed'))
+    }
+    const port = mapping.stdout.trim().split(/\r?\n/).at(-1)?.split(':').at(-1)
+    if (!port)
+      return yield* Effect.fail(new Error('the disposable instance port mapping was unreadable'))
+
+    const deadline = (yield* effects.now()) + READINESS_TIMEOUT_MS
+    for (;;) {
+      const probe = yield* effects.docker(
+        ['exec', containerName, 'pg_isready', '-h', LOOPBACK_HOST, '-U', 'postgres'],
+        'probing the disposable instance'
+      )
+      if (probe.status === 0) break
+      if ((yield* effects.now()) >= deadline) {
+        return yield* Effect.fail(
+          new Error('the disposable PostgreSQL instance never became ready')
+        )
+      }
+      yield* effects.sleep(READINESS_INTERVAL_MS)
+    }
+
+    return `postgresql://postgres:${password}@${LOOPBACK_HOST}:${port}/postgres?sslmode=require&connect_timeout=10`
+  })
 }
 
 /**
@@ -653,348 +774,361 @@ async function waitForService(
  * a refused privilege or a failed cleanup all fail the lane. It never reports a
  * skipped run as a pass.
  */
-export async function runDisposablePostgresProof(
+export const runDisposablePostgresProofEffect = (
+  dependencies: DisposableProofDependencies,
+  options: DisposableProofOptions
+) =>
+  Effect.gen(function* () {
+    const effects = proofEffects(dependencies)
+    const service = options.service
+    if (service)
+      yield* hostSync(() =>
+        assertLoopbackTlsUrl(service.adminUrl, 'the service administrative URL')
+      )
+    if (!service && !(yield* effects.dockerAvailable())) {
+      return yield* Effect.fail(
+        new Error(
+          'Docker is unavailable; the disposable PostgreSQL proof did not run and must not be reported as a pass'
+        )
+      )
+    }
+    if (!service && !(yield* effects.opensslAvailable())) {
+      return yield* Effect.fail(
+        new Error(
+          'OpenSSL is unavailable; the disposable PostgreSQL proof cannot enable server-side TLS'
+        )
+      )
+    }
+
+    const containerName = `adea-ci-postgres-${randomBytes(6).toString('hex')}`
+    const password = randomBytes(24).toString('hex')
+    const directory = yield* hostSync(() => mkdtempSync(join(tmpdir(), 'adea-ci-postgres-')))
+    const certificatePath = service?.certificatePath ?? join(directory, 'server.crt')
+    const secrets = service ? [password, new URL(service.adminUrl).password] : [password]
+    let materialRemoved = false
+    const removeTemporaryMaterial = () => {
+      if (materialRemoved) return
+      materialRemoved = true
+      rmSync(directory, { recursive: true, force: true })
+    }
+    // The teardown is installed before the container exists, so an interruption
+    // during the setup removes the temporary material too. The container removal
+    // tolerates a container that was never created.
+    const cleanup = attachOwnedContainerCleanup({
+      name: containerName,
+      // A service is removed by the CI job, not by the proof.
+      remove: (name) => (service ? undefined : dependencies.removeContainer(name)),
+      removeTemporaryMaterial,
+      reportFailure: (message) => {
+        console.error(`the disposable PostgreSQL cleanup failed: ${message}`)
+      },
+    })
+
+    const body = Effect.gen(function* () {
+      const adminUrl = service
+        ? yield* waitForServiceEffect(effects, service.adminUrl)
+        : yield* startOwnedContainerEffect(effects, {
+            directory,
+            containerName,
+            password,
+            image: options.image,
+          })
+      const provisioned = yield* effects.provision({
+        adminUrl,
+        authSchema: options.authSchema,
+        database: PROOF_DATABASE,
+        migrationRole: CANONICAL_MIGRATION_ROLE,
+        runtimeRole: CANONICAL_RUNTIME_ROLE,
+      })
+      if (
+        provisioned.migrationRole !== CANONICAL_MIGRATION_ROLE ||
+        provisioned.runtimeRole !== CANONICAL_RUNTIME_ROLE
+      ) {
+        return yield* Effect.fail(
+          new Error('the proof must use the canonical runtime and migration roles')
+        )
+      }
+      yield* hostSync(() => {
+        assertLoopbackTlsUrl(provisioned.runtimeUrl, 'DATABASE_URL')
+        assertLoopbackTlsUrl(provisioned.unpooledUrl, 'DATABASE_URL_UNPOOLED')
+        assertLoopbackTlsUrl(provisioned.migrationUrl, 'DATABASE_MIGRATION_URL')
+      })
+
+      const environment = proofEnvironment(provisioned)
+      const tls = yield* proveServerSideTlsEffect(effects, provisioned)
+      yield* proveRoleBoundaryEffect(effects, provisioned, options)
+      const checks = yield* runOrderedMigrationChecksEffect(effects, environment, secrets)
+      yield* proveRuntimeDmlEffect(effects, provisioned)
+      const auth = yield* proveAuthSchemaInitializationEffect(effects, provisioned, options, {
+        authMigrationUrl: authMigrationUrl(
+          provisioned.migrationUrl,
+          certificatePath,
+          options.authSchema
+        ),
+      })
+      yield* proveAuthLifecycleEffect(effects, { adminUrl, certificatePath })
+      yield* proveBackupRestoreEffect(effects, { adminUrl, certificatePath }, secrets)
+
+      return buildDisposableProofReceipt({
+        tls,
+        checks,
+        auth: {
+          applied: auth.applied,
+          created: auth.created,
+          replayApplied: auth.replayApplied,
+          schema: options.authSchema,
+        },
+        options,
+      })
+    })
+
+    // The teardown runs however the body ends, an interruption included.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const outcome = yield* Effect.exit(restore(body))
+        const bodyError = Exit.isFailure(outcome) ? failureOf(outcome.cause) : undefined
+
+        let cleanupError: unknown
+        try {
+          cleanup.teardown()
+        } catch (error) {
+          cleanupError = error
+        }
+        try {
+          // The teardown already removed it when it ran; this covers a run that
+          // failed before the teardown could.
+          removeTemporaryMaterial()
+        } catch (error) {
+          if (cleanupError === undefined) cleanupError = error
+        }
+
+        if (Exit.isFailure(outcome) && Cause.hasInterruptsOnly(outcome.cause)) {
+          return yield* Effect.interrupt
+        }
+        if (bodyError !== undefined && cleanupError !== undefined) {
+          return yield* Effect.fail(
+            new Error(
+              `the disposable PostgreSQL proof failed: ${redactSecrets(String(bodyError), secrets)}; cleanup also failed: ${redactSecrets(String(cleanupError), secrets)}`
+            )
+          )
+        }
+        if (bodyError !== undefined) {
+          return yield* Effect.fail(
+            new Error(
+              `the disposable PostgreSQL proof failed: ${redactSecrets(String(bodyError), secrets)}`
+            )
+          )
+        }
+        if (cleanupError !== undefined) {
+          return yield* Effect.fail(
+            new Error(
+              `the disposable PostgreSQL proof could not clean up its container: ${redactSecrets(String(cleanupError), secrets)}`
+            )
+          )
+        }
+        return (outcome as Exit.Success<DisposableProofReceipt>).value
+      })
+    )
+  })
+
+/** Runs the disposable PostgreSQL proof; see {@link runDisposablePostgresProofEffect}. */
+export function runDisposablePostgresProof(
   dependencies: DisposableProofDependencies,
   options: DisposableProofOptions
 ): Promise<DisposableProofReceipt> {
-  const service = options.service
-  if (service) assertLoopbackTlsUrl(service.adminUrl, 'the service administrative URL')
-  if (!service && !dependencies.dockerAvailable()) {
-    throw new Error(
-      'Docker is unavailable; the disposable PostgreSQL proof did not run and must not be reported as a pass'
-    )
-  }
-  if (!service && !dependencies.opensslAvailable()) {
-    throw new Error(
-      'OpenSSL is unavailable; the disposable PostgreSQL proof cannot enable server-side TLS'
-    )
-  }
-
-  const containerName = `adea-ci-postgres-${randomBytes(6).toString('hex')}`
-  const password = randomBytes(24).toString('hex')
-  const directory = mkdtempSync(join(tmpdir(), 'adea-ci-postgres-'))
-  const certificatePath = service?.certificatePath ?? join(directory, 'server.crt')
-  const secrets = service ? [password, new URL(service.adminUrl).password] : [password]
-  let materialRemoved = false
-  const removeTemporaryMaterial = () => {
-    if (materialRemoved) return
-    materialRemoved = true
-    rmSync(directory, { recursive: true, force: true })
-  }
-  // The teardown is installed before the container exists, so an interruption
-  // during the setup removes the temporary material too. The container removal
-  // tolerates a container that was never created.
-  const cleanup = attachOwnedContainerCleanup({
-    name: containerName,
-    // A service is removed by the CI job, not by the proof.
-    remove: (name) => (service ? undefined : dependencies.removeContainer(name)),
-    removeTemporaryMaterial,
-    reportFailure: (message) => {
-      console.error(`the disposable PostgreSQL cleanup failed: ${message}`)
-    },
-  })
-  let bodyError: unknown
-  let receipt: DisposableProofReceipt | undefined
-
-  async function startOwnedContainer(): Promise<string> {
-    dependencies.createCertificate(directory)
-    dependencies.createContainer({
-      name: containerName,
-      password,
-      image: options.image,
-      startScript: disposableStartScript(),
-    })
-
-    const copied = dependencies.docker(
-      ['cp', `${directory}/.`, `${containerName}:/tmp/incoming`],
-      'copying the TLS material into the disposable PostgreSQL instance'
-    )
-    if (copied.status !== 0) {
-      throw new Error('copying the TLS material into the disposable instance failed')
-    }
-
-    const started = dependencies.docker(
-      ['start', containerName],
-      'starting the disposable PostgreSQL instance'
-    )
-    if (started.status !== 0) {
-      throw new Error('starting the disposable PostgreSQL instance failed')
-    }
-
-    const mapping = dependencies.docker(
-      ['port', containerName, '5432/tcp'],
-      'reading the disposable instance port mapping'
-    )
-    if (mapping.status !== 0) {
-      throw new Error('reading the disposable instance port mapping failed')
-    }
-    const port = mapping.stdout.trim().split(/\r?\n/).at(-1)?.split(':').at(-1)
-    if (!port) throw new Error('the disposable instance port mapping was unreadable')
-
-    const deadline = dependencies.now() + READINESS_TIMEOUT_MS
-    for (;;) {
-      const probe = dependencies.docker(
-        ['exec', containerName, 'pg_isready', '-h', LOOPBACK_HOST, '-U', 'postgres'],
-        'probing the disposable instance'
-      )
-      if (probe.status === 0) break
-      if (dependencies.now() >= deadline) {
-        throw new Error('the disposable PostgreSQL instance never became ready')
-      }
-      await dependencies.sleep(READINESS_INTERVAL_MS)
-    }
-
-    return `postgresql://postgres:${password}@${LOOPBACK_HOST}:${port}/postgres?sslmode=require&connect_timeout=10`
-  }
-
-  try {
-    const adminUrl = service
-      ? await waitForService(dependencies, service.adminUrl)
-      : await startOwnedContainer()
-    const provisioned = await dependencies.provision({
-      adminUrl,
-      authSchema: options.authSchema,
-      database: PROOF_DATABASE,
-      migrationRole: CANONICAL_MIGRATION_ROLE,
-      runtimeRole: CANONICAL_RUNTIME_ROLE,
-    })
-    if (
-      provisioned.migrationRole !== CANONICAL_MIGRATION_ROLE ||
-      provisioned.runtimeRole !== CANONICAL_RUNTIME_ROLE
-    ) {
-      throw new Error('the proof must use the canonical runtime and migration roles')
-    }
-    assertLoopbackTlsUrl(provisioned.runtimeUrl, 'DATABASE_URL')
-    assertLoopbackTlsUrl(provisioned.unpooledUrl, 'DATABASE_URL_UNPOOLED')
-    assertLoopbackTlsUrl(provisioned.migrationUrl, 'DATABASE_MIGRATION_URL')
-
-    const environment = proofEnvironment(provisioned)
-    const tls = await proveServerSideTls(dependencies, provisioned)
-    await proveRoleBoundary(dependencies, provisioned, options)
-    const checks = await runOrderedMigrationChecks(dependencies, environment, secrets)
-    await proveRuntimeDml(dependencies, provisioned)
-    const auth = await proveAuthSchemaInitialization(dependencies, provisioned, options, {
-      authMigrationUrl: authMigrationUrl(
-        provisioned.migrationUrl,
-        certificatePath,
-        options.authSchema
-      ),
-    })
-    await proveAuthLifecycle(dependencies, { adminUrl, certificatePath })
-    await proveBackupRestore(dependencies, { adminUrl, certificatePath }, secrets)
-
-    receipt = buildDisposableProofReceipt({
-      tls,
-      checks,
-      auth: {
-        applied: auth.applied,
-        created: auth.created,
-        replayApplied: auth.replayApplied,
-        schema: options.authSchema,
-      },
-      options,
-    })
-  } catch (error) {
-    bodyError = error
-  }
-
-  let cleanupError: unknown
-  try {
-    cleanup.teardown()
-  } catch (error) {
-    cleanupError = error
-  }
-  try {
-    // The teardown already removed it when it ran; this covers a run that
-    // failed before the teardown could.
-    removeTemporaryMaterial()
-  } catch (error) {
-    if (cleanupError === undefined) cleanupError = error
-  }
-
-  if (bodyError !== undefined && cleanupError !== undefined) {
-    throw new Error(
-      `the disposable PostgreSQL proof failed: ${redactSecrets(String(bodyError), secrets)}; cleanup also failed: ${redactSecrets(String(cleanupError), secrets)}`
-    )
-  }
-  if (bodyError !== undefined) {
-    throw new Error(
-      `the disposable PostgreSQL proof failed: ${redactSecrets(String(bodyError), secrets)}`
-    )
-  }
-  if (cleanupError !== undefined) {
-    throw new Error(
-      `the disposable PostgreSQL proof could not clean up its container: ${redactSecrets(String(cleanupError), secrets)}`
-    )
-  }
-  return receipt as DisposableProofReceipt
+  return runHostEffect(runDisposablePostgresProofEffect(dependencies, options))
 }
 
 /**
  * Proves the connection to the disposable instance is encrypted, and that the
  * check would notice a plaintext connection. The server reports both.
  */
-async function proveServerSideTls(
-  dependencies: DisposableProofDependencies,
+function proveServerSideTlsEffect(
+  effects: ProofEffects,
   provisioned: ProvisionedDatabase
-): Promise<DisposableProofReceipt['tls']> {
-  const configuration = await dependencies.query(provisioned.runtimeUrl, 'SHOW ssl')
-  const serverSsl = firstValue(configuration, 'ssl')
-  if (typeof serverSsl !== 'string') {
-    throw new Error('the disposable instance did not report its server TLS setting')
-  }
-  if (serverSsl !== 'on') {
-    throw new Error('the disposable instance does not have server-side TLS enabled')
-  }
+): Effect.Effect<DisposableProofReceipt['tls'], HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const configuration = yield* effects.query(provisioned.runtimeUrl, 'SHOW ssl')
+    const serverSsl = firstValue(configuration, 'ssl')
+    if (typeof serverSsl !== 'string') {
+      return yield* Effect.fail(
+        new Error('the disposable instance did not report its server TLS setting')
+      )
+    }
+    if (serverSsl !== 'on') {
+      return yield* Effect.fail(
+        new Error('the disposable instance does not have server-side TLS enabled')
+      )
+    }
 
-  const encrypted = await dependencies.query(
-    provisioned.runtimeUrl,
-    'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()'
-  )
-  if (!isTrue(firstValue(encrypted, 'ssl'))) {
-    throw new Error('the disposable instance connection was not encrypted')
-  }
+    const encrypted = yield* effects.query(
+      provisioned.runtimeUrl,
+      'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()'
+    )
+    if (!isTrue(firstValue(encrypted, 'ssl'))) {
+      return yield* Effect.fail(new Error('the disposable instance connection was not encrypted'))
+    }
 
-  const plaintext = await dependencies.query(
-    plaintextUrl(provisioned.runtimeUrl),
-    'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()'
-  )
-  if (!isFalse(firstValue(plaintext, 'ssl'))) {
-    throw new Error('the disposable instance encryption check cannot tell a plaintext session')
-  }
+    const plaintext = yield* effects.query(
+      plaintextUrl(provisioned.runtimeUrl),
+      'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()'
+    )
+    if (!isFalse(firstValue(plaintext, 'ssl'))) {
+      return yield* Effect.fail(
+        new Error('the disposable instance encryption check cannot tell a plaintext session')
+      )
+    }
 
-  return { serverSsl, sessionEncrypted: true, plaintextSessionEncrypted: false }
+    return { serverSsl, sessionEncrypted: true, plaintextSessionEncrypted: false }
+  })
 }
 
 /**
  * Proves the canonical role boundary: the migration role owns the schemas, and
  * the runtime role may not create objects in them.
  */
-async function proveRoleBoundary(
-  dependencies: DisposableProofDependencies,
+function proveRoleBoundaryEffect(
+  effects: ProofEffects,
   provisioned: ProvisionedDatabase,
   options: DisposableProofOptions
-): Promise<void> {
-  const ownership = await dependencies.query(
-    provisioned.migrationUrl,
-    `SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = '${PROOF_APP_SCHEMA}'`
-  )
-  if (ownerOf(ownership, PROOF_APP_SCHEMA) !== provisioned.migrationRole) {
-    throw new Error('the application schema is not owned by the canonical migration role')
-  }
+): Effect.Effect<void, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const ownership = yield* effects.query(
+      provisioned.migrationUrl,
+      `SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = '${PROOF_APP_SCHEMA}'`
+    )
+    if (ownerOf(ownership, PROOF_APP_SCHEMA) !== provisioned.migrationRole) {
+      return yield* Effect.fail(
+        new Error('the application schema is not owned by the canonical migration role')
+      )
+    }
 
-  const privilege = await dependencies.query(
-    provisioned.runtimeUrl,
-    `SELECT has_schema_privilege(current_user, '${PROOF_APP_SCHEMA}', 'CREATE') AS ddl`
-  )
-  if (!isFalse(firstValue(privilege, 'ddl'))) {
-    throw new Error('the runtime role may create objects in the application schema')
-  }
-  await expectRefused(
-    dependencies,
-    provisioned.runtimeUrl,
-    `CREATE TABLE ${PROOF_APP_SCHEMA}.runtime_ddl_probe (id integer)`,
-    'the runtime role created an object in the application schema'
-  )
+    const privilege = yield* effects.query(
+      provisioned.runtimeUrl,
+      `SELECT has_schema_privilege(current_user, '${PROOF_APP_SCHEMA}', 'CREATE') AS ddl`
+    )
+    if (!isFalse(firstValue(privilege, 'ddl'))) {
+      return yield* Effect.fail(
+        new Error('the runtime role may create objects in the application schema')
+      )
+    }
+    yield* expectRefusedEffect(
+      effects,
+      provisioned.runtimeUrl,
+      `CREATE TABLE ${PROOF_APP_SCHEMA}.runtime_ddl_probe (id integer)`,
+      'the runtime role created an object in the application schema'
+    )
 
-  const authOwnership = await dependencies.query(
-    provisioned.migrationUrl,
-    `SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = '${options.authSchema}'`
-  )
-  if (ownerOf(authOwnership, options.authSchema) !== provisioned.migrationRole) {
-    throw new Error('the auth schema is not owned by the canonical migration role')
-  }
-  const authPrivilege = await dependencies.query(
-    provisioned.runtimeUrl,
-    `SELECT has_schema_privilege(current_user, '${options.authSchema}', 'CREATE') AS ddl`
-  )
-  if (!isFalse(firstValue(authPrivilege, 'ddl'))) {
-    throw new Error('the runtime role may create objects in the auth schema')
-  }
+    const authOwnership = yield* effects.query(
+      provisioned.migrationUrl,
+      `SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = '${options.authSchema}'`
+    )
+    if (ownerOf(authOwnership, options.authSchema) !== provisioned.migrationRole) {
+      return yield* Effect.fail(
+        new Error('the auth schema is not owned by the canonical migration role')
+      )
+    }
+    const authPrivilege = yield* effects.query(
+      provisioned.runtimeUrl,
+      `SELECT has_schema_privilege(current_user, '${options.authSchema}', 'CREATE') AS ddl`
+    )
+    if (!isFalse(firstValue(authPrivilege, 'ddl'))) {
+      return yield* Effect.fail(new Error('the runtime role may create objects in the auth schema'))
+    }
+  })
 }
 
 /** Runs a statement that must be refused, and fails when it is not. */
-async function expectRefused(
-  dependencies: DisposableProofDependencies,
+function expectRefusedEffect(
+  effects: ProofEffects,
   url: string,
   statement: string,
   message: string
-): Promise<void> {
-  try {
-    await dependencies.query(url, statement)
-  } catch {
-    return
-  }
-  throw new Error(message)
+): Effect.Effect<void, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const refused = yield* effects.query(url, statement).pipe(
+      Effect.as(false),
+      Effect.orElseSucceed(() => true)
+    )
+    if (!refused) return yield* Effect.fail(new Error(message))
+  })
 }
 
 /**
  * Runs the ordered migration checks. Their order is the hosted lane's order and
  * is part of the contract.
  */
-async function runOrderedMigrationChecks(
-  dependencies: DisposableProofDependencies,
+function runOrderedMigrationChecksEffect(
+  effects: ProofEffects,
   environment: Record<string, string | undefined>,
   secrets: readonly string[] = []
-): Promise<ProofCommandRecord[]> {
-  const records: ProofCommandRecord[] = []
-  for (const step of PROOF_MIGRATION_STEPS) {
-    if (step.kind === 'assert-url-present') {
-      if (!environment[step.name]) {
-        throw new Error(`${step.name} must be set before the migration checks continue`)
+): Effect.Effect<ProofCommandRecord[], HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const records: ProofCommandRecord[] = []
+    for (const step of PROOF_MIGRATION_STEPS) {
+      if (step.kind === 'assert-url-present') {
+        if (!environment[step.name]) {
+          return yield* Effect.fail(
+            new Error(`${step.name} must be set before the migration checks continue`)
+          )
+        }
+        continue
       }
-      continue
+      const result = yield* effects.command(step.command, step.args, environment)
+      if (result.status !== 0) {
+        // The failing lines are carried so the failure says what went wrong. The
+        // secrets are redacted inside the evidence, before it is truncated, so a
+        // secret that crosses the truncation boundary cannot leave a fragment
+        // behind that the caller's own redaction would not match.
+        const detail = failureEvidence(`${result.stdout}\n${result.stderr}`, secrets)
+        return yield* Effect.fail(
+          new Error(
+            `${step.command} ${step.args.join(' ')} failed with exit code ${result.status}${detail ? `: ${detail}` : ''}`
+          )
+        )
+      }
+      records.push({ command: step.command, args: step.args })
     }
-    const result = dependencies.command(step.command, step.args, environment)
-    if (result.status !== 0) {
-      // The failing lines are carried so the failure says what went wrong. The
-      // secrets are redacted inside the evidence, before it is truncated, so a
-      // secret that crosses the truncation boundary cannot leave a fragment
-      // behind that the caller's own redaction would not match.
-      const detail = failureEvidence(`${result.stdout}\n${result.stderr}`, secrets)
-      throw new Error(
-        `${step.command} ${step.args.join(' ')} failed with exit code ${result.status}${detail ? `: ${detail}` : ''}`
-      )
-    }
-    records.push({ command: step.command, args: step.args })
-  }
-  return records
+    return records
+  })
 }
 
 /**
  * Proves the runtime role may write through the application tables the
  * migration role created.
  */
-async function proveRuntimeDml(
-  dependencies: DisposableProofDependencies,
+function proveRuntimeDmlEffect(
+  effects: ProofEffects,
   provisioned: ProvisionedDatabase
-): Promise<void> {
-  const hex = randomBytes(16).toString('hex')
-  const uuid = [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    hex.slice(12, 16),
-    hex.slice(16, 20),
-    hex.slice(20, 32),
-  ].join('-')
-  await dependencies.query(
-    provisioned.runtimeUrl,
-    `INSERT INTO ${PROOF_APP_SCHEMA}.users (id) VALUES ($1::uuid)`,
-    [uuid]
-  )
-  const rows = await dependencies.query(
-    provisioned.runtimeUrl,
-    `SELECT count(*)::int AS count FROM ${PROOF_APP_SCHEMA}.users WHERE id = $1::uuid`,
-    [uuid]
-  )
-  if (Number(firstValue(rows, 'count')) !== 1) {
-    throw new Error('the runtime role did not read back the row it wrote')
-  }
-  await dependencies.query(
-    provisioned.runtimeUrl,
-    `DELETE FROM ${PROOF_APP_SCHEMA}.users WHERE id = $1::uuid`,
-    [uuid]
-  )
+): Effect.Effect<void, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const hex = randomBytes(16).toString('hex')
+    const uuid = [
+      hex.slice(0, 8),
+      hex.slice(8, 12),
+      hex.slice(12, 16),
+      hex.slice(16, 20),
+      hex.slice(20, 32),
+    ].join('-')
+    yield* effects.query(
+      provisioned.runtimeUrl,
+      `INSERT INTO ${PROOF_APP_SCHEMA}.users (id) VALUES ($1::uuid)`,
+      [uuid]
+    )
+    const rows = yield* effects.query(
+      provisioned.runtimeUrl,
+      `SELECT count(*)::int AS count FROM ${PROOF_APP_SCHEMA}.users WHERE id = $1::uuid`,
+      [uuid]
+    )
+    if (Number(firstValue(rows, 'count')) !== 1) {
+      return yield* Effect.fail(new Error('the runtime role did not read back the row it wrote'))
+    }
+    yield* effects.query(
+      provisioned.runtimeUrl,
+      `DELETE FROM ${PROOF_APP_SCHEMA}.users WHERE id = $1::uuid`,
+      [uuid]
+    )
+  })
 }
 
 /** The backup and restore test, run against the lane's own disposable database. */
@@ -1073,104 +1207,135 @@ export function failureEvidence(output: string, secrets: readonly string[] = [])
  * that instance's own certificate, so the lifecycle is proved against the same
  * certificate-verified disposable instance as everything else in this proof.
  */
-async function proveAuthLifecycle(
-  dependencies: DisposableProofDependencies,
+function proveAuthLifecycleEffect(
+  effects: ProofEffects,
   input: { readonly adminUrl: string; readonly certificatePath: string }
-): Promise<void> {
-  const databaseUrl = certificateVerifiedDatabaseUrl(input.adminUrl, input.certificatePath)
-  assertLoopbackTlsUrl(databaseUrl, 'AUTH_POSTGRES_TEST_URL', 'verify-full')
-  proveSelfHostedAuthLifecycle(
-    (name, args, environment) => dependencies.command(name, args, environment),
-    { databaseUrl },
-    { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG }
-  )
+): Effect.Effect<void, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const databaseUrl = certificateVerifiedDatabaseUrl(input.adminUrl, input.certificatePath)
+    yield* hostSync(() => {
+      assertLoopbackTlsUrl(databaseUrl, 'AUTH_POSTGRES_TEST_URL', 'verify-full')
+      proveSelfHostedAuthLifecycle(
+        (name, args, environment) => effects.raw.command(name, args, environment),
+        { databaseUrl },
+        { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG }
+      )
+    })
+  })
 }
 
 /**
  * Runs the backup and restore test on the disposable instance. A failed run fails
  * the proof, and so does a run that passed nothing: a skipped test is not a proof.
  */
-async function proveBackupRestore(
-  dependencies: DisposableProofDependencies,
+function proveBackupRestoreEffect(
+  effects: ProofEffects,
   input: { readonly adminUrl: string; readonly certificatePath: string },
   secrets: readonly string[] = []
-): Promise<void> {
-  const testUrl = backupRestoreUrl(input.adminUrl, input.certificatePath)
-  assertLoopbackTlsUrl(testUrl, 'AUTH_POSTGRES_TEST_URL', 'verify-full')
-  const result = dependencies.command(
-    'bun',
-    ['--no-env-file', 'test', BACKUP_RESTORE_TEST],
-    backupRestoreEnvironment(testUrl)
-  )
-  const output = `${result.stdout}\n${result.stderr}`
-  if (result.status !== 0) {
-    const detail = failureEvidence(output, secrets)
-    throw new Error(
-      `the backup and restore test failed with exit code ${result.status}${detail ? `: ${detail}` : ''}`
+): Effect.Effect<void, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const testUrl = backupRestoreUrl(input.adminUrl, input.certificatePath)
+    yield* hostSync(() => assertLoopbackTlsUrl(testUrl, 'AUTH_POSTGRES_TEST_URL', 'verify-full'))
+    const result = yield* effects.command(
+      'bun',
+      ['--no-env-file', 'test', BACKUP_RESTORE_TEST],
+      backupRestoreEnvironment(testUrl)
     )
-  }
-  if (!/\b[1-9]\d* pass\b/.test(output) || /\b[1-9]\d* skip\b/.test(output)) {
-    throw new Error(
-      'the backup and restore test did not run to completion; a skipped run is not a proof'
-    )
-  }
+    const output = `${result.stdout}\n${result.stderr}`
+    if (result.status !== 0) {
+      const detail = failureEvidence(output, secrets)
+      return yield* Effect.fail(
+        new Error(
+          `the backup and restore test failed with exit code ${result.status}${detail ? `: ${detail}` : ''}`
+        )
+      )
+    }
+    if (!/\b[1-9]\d* pass\b/.test(output) || /\b[1-9]\d* skip\b/.test(output)) {
+      return yield* Effect.fail(
+        new Error(
+          'the backup and restore test did not run to completion; a skipped run is not a proof'
+        )
+      )
+    }
+  })
 }
 
 /**
  * Runs the merged auth schema initializer: it must apply the provider tables
  * once, and a replay must change nothing.
  */
-async function proveAuthSchemaInitialization(
-  dependencies: DisposableProofDependencies,
+function proveAuthSchemaInitializationEffect(
+  effects: ProofEffects,
   provisioned: ProvisionedDatabase,
   options: DisposableProofOptions,
   connection: { readonly authMigrationUrl: string }
-): Promise<{ applied: boolean; created: readonly string[]; replayApplied: boolean }> {
-  assertLoopbackTlsUrl(connection.authMigrationUrl, 'AUTH_MIGRATION_DATABASE_URL', 'verify-full')
-  const environment: Record<string, string | undefined> = {
-    AUTH_MIGRATION_DATABASE_URL: connection.authMigrationUrl,
-    AUTH_BASE_URL: options.authBaseUrl,
-    AUTH_SECRET: options.authSecret,
-    AUTH_TRUSTED_ORIGINS: options.authTrustedOrigin,
-    AUTH_SECURE_COOKIES: 'true',
-    AUTH_EMAIL_VERIFICATION_REQUIRED: 'true',
-  }
+): Effect.Effect<
+  { applied: boolean; created: readonly string[]; replayApplied: boolean },
+  HostOperationFailure | Error
+> {
+  return Effect.gen(function* () {
+    yield* hostSync(() =>
+      assertLoopbackTlsUrl(
+        connection.authMigrationUrl,
+        'AUTH_MIGRATION_DATABASE_URL',
+        'verify-full'
+      )
+    )
+    const environment: Record<string, string | undefined> = {
+      AUTH_MIGRATION_DATABASE_URL: connection.authMigrationUrl,
+      AUTH_BASE_URL: options.authBaseUrl,
+      AUTH_SECRET: options.authSecret,
+      AUTH_TRUSTED_ORIGINS: options.authTrustedOrigin,
+      AUTH_SECURE_COOKIES: 'true',
+      AUTH_EMAIL_VERIFICATION_REQUIRED: 'true',
+    }
 
-  const applied = await dependencies.applyAuthSchema(environment)
-  if (applied.applied !== true) {
-    throw new Error('the auth schema initializer did not apply the provider tables')
-  }
-  const created = applied.before.create.toSorted()
-  if (JSON.stringify(created) !== JSON.stringify(EXPECTED_AUTH_TABLES.toSorted())) {
-    throw new Error('the auth schema initializer did not create the provider tables')
-  }
-  if (
-    !applied.after ||
-    applied.after.create.length > 0 ||
-    applied.after.add.length > 0 ||
-    applied.after.indexes.length > 0
-  ) {
-    throw new Error('the auth schema initializer left pending work after applying')
-  }
+    const applied = yield* effects.applyAuthSchema(environment)
+    if (applied.applied !== true) {
+      return yield* Effect.fail(
+        new Error('the auth schema initializer did not apply the provider tables')
+      )
+    }
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target; a fresh copy
+    const created = [...applied.before.create].sort()
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target; a fresh copy
+    if (JSON.stringify(created) !== JSON.stringify([...EXPECTED_AUTH_TABLES].sort())) {
+      return yield* Effect.fail(
+        new Error('the auth schema initializer did not create the provider tables')
+      )
+    }
+    if (
+      !applied.after ||
+      applied.after.create.length > 0 ||
+      applied.after.add.length > 0 ||
+      applied.after.indexes.length > 0
+    ) {
+      return yield* Effect.fail(
+        new Error('the auth schema initializer left pending work after applying')
+      )
+    }
 
-  const replay = await dependencies.applyAuthSchema(environment)
-  if (replay.applied !== false) {
-    throw new Error('replaying the auth schema initializer was not a no-op')
-  }
-  if (
-    replay.before.create.length > 0 ||
-    replay.before.add.length > 0 ||
-    replay.before.indexes.length > 0
-  ) {
-    throw new Error('replaying the auth schema initializer found pending work')
-  }
+    const replay = yield* effects.applyAuthSchema(environment)
+    if (replay.applied !== false) {
+      return yield* Effect.fail(new Error('replaying the auth schema initializer was not a no-op'))
+    }
+    if (
+      replay.before.create.length > 0 ||
+      replay.before.add.length > 0 ||
+      replay.before.indexes.length > 0
+    ) {
+      return yield* Effect.fail(
+        new Error('replaying the auth schema initializer found pending work')
+      )
+    }
 
-  await expectRefused(
-    dependencies,
-    provisioned.runtimeUrl,
-    `CREATE TABLE ${options.authSchema}.runtime_ddl_probe (id integer)`,
-    'the runtime role created an object in the auth schema'
-  )
+    yield* expectRefusedEffect(
+      effects,
+      provisioned.runtimeUrl,
+      `CREATE TABLE ${options.authSchema}.runtime_ddl_probe (id integer)`,
+      'the runtime role created an object in the auth schema'
+    )
 
-  return { applied: applied.applied, created, replayApplied: replay.applied }
+    return { applied: applied.applied, created, replayApplied: replay.applied }
+  })
 }

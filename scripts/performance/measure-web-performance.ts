@@ -25,8 +25,8 @@ import { existsSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
 
 import { writeLaneSummary } from '../dev-runtime/dev-runtime-lane-report.ts'
 import { assertLocalTestTargets } from '../orchestration/test-target-guard.ts'
@@ -36,6 +36,7 @@ import {
   type InteractionEvidence,
   type PagePerformanceSample,
 } from './web-performance-samplers.ts'
+import { hostNative, hostSync, runHostMain } from '../tooling/host-effect.ts'
 
 // An inherited DATABASE_URL must be a local or CI-created target before anything runs.
 assertLocalTestTargets()
@@ -159,18 +160,24 @@ interface PerfBuffer {
   eventTimingSupported: boolean
 }
 
-async function availablePort(): Promise<number> {
-  while (true) {
-    const server = createServer()
-    await new Promise<void>((ok, fail) => {
-      server.once('error', fail)
-      server.listen(0, '127.0.0.1', ok)
-    })
-    const port = (server.address() as AddressInfo).port
-    await new Promise<void>((ok, fail) => server.close((error) => (error ? fail(error) : ok())))
-    return port
-  }
-}
+/** A free loopback port: a server is opened on port 0, read and closed again. */
+const availablePortEffect = Effect.gen(function* () {
+  const server = createServer()
+  yield* hostNative(
+    () =>
+      new Promise<void>((ok, fail) => {
+        server.once('error', fail)
+        server.listen(0, '127.0.0.1', ok)
+      })
+  )
+  const port = (server.address() as AddressInfo).port
+  yield* hostNative(
+    () => new Promise<void>((ok, fail) => server.close((error) => (error ? fail(error) : ok())))
+  )
+  return port
+})
+
+const directoryBytesEffect = (directory: string) => hostNative(() => directoryBytes(directory))
 
 async function directoryBytes(directory: string): Promise<DirectoryTotals> {
   let total = 0
@@ -199,6 +206,8 @@ async function directoryBytes(directory: string): Promise<DirectoryTotals> {
   return { bytes: total, files }
 }
 
+const listFilesEffect = (directory: string) => hostNative(() => listFiles(directory))
+
 async function listFiles(directory: string): Promise<string[]> {
   let entries
   try {
@@ -215,21 +224,21 @@ async function listFiles(directory: string): Promise<string[]> {
   return files
 }
 
-function run(command: string, args: string[], cwd: string) {
-  return spawnSync(command, args, { cwd, stdio: 'pipe', encoding: 'utf8' })
-}
+const run = (command: string, args: string[], cwd: string) =>
+  hostSync(() => spawnSync(command, args, { cwd, stdio: 'pipe', encoding: 'utf8' }))
 
-function timedBuild(): BuildTiming {
+const timedBuildEffect = Effect.gen(function* () {
   const start = performance.now()
-  const result = run('bun', ['run', 'build'], web)
-  return {
+  const result = yield* run('bun', ['run', 'build'], web)
+  const timing: BuildTiming = {
     elapsedMs: Math.round(performance.now() - start),
     exitCode: result.status ?? 1,
     stderrTail: (result.stderr ?? '').trim().split('\n').slice(-3).join('\n'),
   }
-}
+  return timing
+})
 
-async function measureBuilds(): Promise<BuildMeasurements> {
+const measureBuildsEffect = Effect.gen(function* () {
   const dist = path.join(web, 'dist')
   // The local Vite dep cache is a build cache, not an artifact: clear it for
   // the cold run so the number includes dependency optimization, and leave it
@@ -238,28 +247,29 @@ async function measureBuilds(): Promise<BuildMeasurements> {
   const webViteCache = path.join(web, '.vite')
   const cacheBackup = path.join(root, '.perf-vite-cache-backup')
 
-  await rm(dist, { recursive: true, force: true })
-  if (existsSync(viteCache)) {
-    await rm(cacheBackup, { recursive: true, force: true })
-    await cp(viteCache, cacheBackup, { recursive: true })
-    await rm(viteCache, { recursive: true, force: true })
+  yield* hostNative(() => rm(dist, { recursive: true, force: true }))
+  if (yield* hostSync(() => existsSync(viteCache))) {
+    yield* hostNative(() => rm(cacheBackup, { recursive: true, force: true }))
+    yield* hostNative(() => cp(viteCache, cacheBackup, { recursive: true }))
+    yield* hostNative(() => rm(viteCache, { recursive: true, force: true }))
   }
-  await rm(webViteCache, { recursive: true, force: true })
+  yield* hostNative(() => rm(webViteCache, { recursive: true, force: true }))
 
-  const cold = timedBuild()
+  const cold = yield* timedBuildEffect
   // The second build runs with the dep cache restored. This stack has no
   // incremental rebuild cache (Vite re-transforms every module), so this is a
   // cache-warm full build, not an incremental one — the old 0.07s figure it
   // gets compared against was Next's incremental rebuild.
-  const rebuild = timedBuild()
+  const rebuild = yield* timedBuildEffect
 
-  if (existsSync(cacheBackup)) {
-    await rm(viteCache, { recursive: true, force: true })
-    await cp(cacheBackup, viteCache, { recursive: true })
-    await rm(cacheBackup, { recursive: true, force: true })
+  if (yield* hostSync(() => existsSync(cacheBackup))) {
+    yield* hostNative(() => rm(viteCache, { recursive: true, force: true }))
+    yield* hostNative(() => cp(cacheBackup, viteCache, { recursive: true }))
+    yield* hostNative(() => rm(cacheBackup, { recursive: true, force: true }))
   }
-  return { cold, rebuild }
-}
+  const builds: BuildMeasurements = { cold, rebuild }
+  return builds
+})
 
 /** Vite's own dep cache inside the build tree: a build cache, not an artifact. */
 function isBuildCache(file: string): boolean {
@@ -271,40 +281,47 @@ function isLocalOnlyFile(file: string): boolean {
   return path.basename(file) === '.dev.vars'
 }
 
-async function measureArtifacts(): Promise<ArtifactsMeasurement> {
+const measureArtifactsEffect = Effect.gen(function* () {
   const dist = path.join(web, 'dist')
   const client = path.join(dist, 'client')
   const startAssets = path.join(client, 'start-assets')
-  const clientJs = (await listFiles(startAssets)).filter((file) => file.endsWith('.js'))
-  const jsSizes: SizedFile[] = await Promise.all(
-    clientJs.map(async (file) => ({
-      file: path.relative(startAssets, file),
-      bytes: (await stat(file)).size,
-    }))
+  const clientJs = (yield* listFilesEffect(startAssets)).filter((file) => file.endsWith('.js'))
+  const jsSizes: SizedFile[] = yield* hostNative(() =>
+    Promise.all(
+      clientJs.map(async (file) => ({
+        file: path.relative(startAssets, file),
+        bytes: (await stat(file)).size,
+      }))
+    )
   )
-  const largestChunks = jsSizes.toSorted((left, right) => right.bytes - left.bytes)
+  const largestChunks = [...jsSizes]
+  // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+  largestChunks.sort((left, right) => right.bytes - left.bytes)
   const workerEntryPath = path.join(dist, 'server/index.js')
-  const workerEntry = existsSync(workerEntryPath)
-    ? { file: 'server/index.js', bytes: (await stat(workerEntryPath)).size }
+  const workerEntry = (yield* hostSync(() => existsSync(workerEntryPath)))
+    ? {
+        file: 'server/index.js',
+        bytes: (yield* hostNative(() => stat(workerEntryPath))).size,
+      }
     : null
 
   // Deploy artifacts vs. everything else the build tree carries: Vite's own
   // dep cache and a local `.dev.vars` are not deployable output. The issue's
   // "separate deploy artifacts from local build caches" criterion is about
   // exactly this split, so the lane measures it instead of implying it.
-  const allFiles = await listFiles(dist)
+  const allFiles = yield* listFilesEffect(dist)
   let deployBytes = 0
   let cacheBytes = 0
   const flagged: string[] = []
   for (const file of allFiles) {
-    const size = (await stat(file)).size
+    const size = (yield* hostNative(() => stat(file))).size
     if (isBuildCache(file)) cacheBytes += size
     else if (isLocalOnlyFile(file)) flagged.push(path.relative(dist, file))
     else deployBytes += size
   }
-  return {
-    dist: await directoryBytes(dist),
-    client: await directoryBytes(client),
+  const measured: ArtifactsMeasurement = {
+    dist: yield* directoryBytesEffect(dist),
+    client: yield* directoryBytesEffect(client),
     deployBytes,
     cacheBytes,
     nonDeployFiles: flagged,
@@ -315,7 +332,8 @@ async function measureArtifacts(): Promise<ArtifactsMeasurement> {
     largestChunks: largestChunks.slice(0, 5),
     workerEntry,
   }
-}
+  return measured
+})
 
 function startPreview(port: number): { child: ChildProcess; output: () => string } {
   const environment: Record<string, string> = {
@@ -340,46 +358,82 @@ function startPreview(port: number): { child: ChildProcess; output: () => string
   return { child, output: () => output }
 }
 
-async function measureTtfb(port: number): Promise<TtfbResult | null> {
-  const url = `http://127.0.0.1:${port}/`
-  const deadline = Date.now() + 90_000
-  let ready = false
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url, { redirect: 'manual' })
-      if (response.status < 500) {
+/** The preview Worker on loopback, stopped when its scope closes however the run ends. */
+const previewEffect = (port: number) =>
+  Effect.acquireRelease(
+    hostSync(() => startPreview(port)),
+    (preview) =>
+      Effect.gen(function* () {
+        yield* hostSync(() => preview.child.kill('SIGTERM'))
+        yield* Effect.sleep(500)
+        if (!preview.child.killed) yield* hostSync(() => preview.child.kill('SIGKILL'))
+      }).pipe(Effect.ignore)
+  )
+
+const measureTtfbEffect = (port: number) =>
+  Effect.gen(function* () {
+    const url = `http://127.0.0.1:${port}/`
+    const deadline = Date.now() + 90_000
+    let ready = false
+    while (Date.now() < deadline) {
+      const response = yield* hostNative((signal) =>
+        fetch(url, { redirect: 'manual', signal })
+      ).pipe(
+        /* still booting */
+        Effect.orElseSucceed(() => null)
+      )
+      if (response && response.status < 500) {
         ready = true
         break
       }
-    } catch {
-      /* still booting */
+      yield* Effect.sleep(500)
     }
-    await delay(500)
-  }
-  if (!ready) return null
-  // One warm-up request, then the measured sample.
-  await fetch(url, { redirect: 'manual' }).catch(() => undefined)
-  const samples: number[] = []
-  for (let index = 0; index < 20; index += 1) {
-    const { response, elapsedMs } = await sampleResponseHeaders(url)
-    samples.push(elapsedMs)
-    if (!response.ok && response.status !== 307) {
-      return { error: `unexpected status ${response.status}` }
+    if (!ready) return null
+    // One warm-up request, then the measured sample.
+    yield* hostNative((signal) => fetch(url, { redirect: 'manual', signal })).pipe(Effect.ignore)
+    const samples: number[] = []
+    for (let index = 0; index < 20; index += 1) {
+      const { response, elapsedMs } = yield* hostNative(() => sampleResponseHeaders(url))
+      samples.push(elapsedMs)
+      if (!response.ok && response.status !== 307) {
+        const failure: TtfbResult = { error: `unexpected status ${response.status}` }
+        return failure
+      }
     }
-  }
-  const sorted = samples.toSorted((left, right) => left - right)
-  return {
-    metric: 'response_headers',
-    samples: sorted.length,
-    minMs: Number(sorted[0].toFixed(1)),
-    medianMs: Number(sorted[Math.floor(sorted.length / 2)].toFixed(1)),
-    p95Ms: Number(sorted[Math.floor(sorted.length * 0.95)].toFixed(1)),
-  }
-}
+    const sorted = [...samples]
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    sorted.sort((left, right) => left - right)
+    const measured: TtfbResult = {
+      metric: 'response_headers',
+      samples: sorted.length,
+      minMs: Number(sorted[0].toFixed(1)),
+      medianMs: Number(sorted[Math.floor(sorted.length / 2)].toFixed(1)),
+      p95Ms: Number(sorted[Math.floor(sorted.length * 0.95)].toFixed(1)),
+    }
+    return measured
+  })
 
-async function measureBrowser(port: number): Promise<BrowserMetrics> {
-  const { chromium } = await import('@playwright/test')
-  const browser = await chromium.launch({ headless: true })
+/** The headless browser, closed when its scope closes however the measurement ends. */
+const browserEffect = Effect.acquireRelease(
+  hostNative(async () => {
+    const { chromium } = await import('@playwright/test')
+    return chromium.launch({ headless: true })
+  }),
+  (browser) => hostNative(() => browser.close()).pipe(Effect.ignore)
+)
+
+const measureBrowserEffect = (port: number) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* browserEffect
+      return yield* hostNative(() => measureBrowser(browser, port))
+    })
+  )
+
+async function measureBrowser(
+  browser: Awaited<ReturnType<(typeof import('@playwright/test'))['chromium']['launch']>>,
+  port: number
+): Promise<BrowserMetrics> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const page = await context.newPage()
   await page.addInitScript(() => {
@@ -429,11 +483,10 @@ async function measureBrowser(port: number): Promise<BrowserMetrics> {
   })
 
   const metrics = await measureScriptedInteractions(page)
-  await browser.close()
   return { status: navigation?.status() ?? 0, navTiming, ...metrics }
 }
 
-async function main(): Promise<void> {
+const mainEffect = Effect.gen(function* () {
   const results: WebPerformanceResults = {
     schemaVersion: 2,
     gates: {},
@@ -441,21 +494,21 @@ async function main(): Promise<void> {
     failures: [],
   }
 
-  const builds = await measureBuilds()
+  const builds = yield* measureBuildsEffect
   results.measurements.builds = builds
   if (builds.cold.exitCode !== 0 || builds.rebuild.exitCode !== 0) {
     results.failures.push('production build failed')
   }
-  const artifacts = await measureArtifacts()
+  const artifacts = yield* measureArtifactsEffect
   results.measurements.artifacts = artifacts
 
   // Named gates stay authoritative: run them and record their verdict.
-  const bundleGate = run('bun', ['run', 'start:check-bundle'], web)
+  const bundleGate = yield* run('bun', ['run', 'start:check-bundle'], web)
   results.gates.clientBundle = {
     exitCode: bundleGate.status ?? 1,
     report: (bundleGate.stdout ?? '').trim().split('\n').slice(-1)[0],
   }
-  const devViewGate = run('node', ['scripts/checks/check-dev-view-bundle.ts'], root)
+  const devViewGate = yield* run('node', ['scripts/checks/check-dev-view-bundle.ts'], root)
   results.gates.devViewChunk = {
     exitCode: devViewGate.status ?? 1,
     report: (devViewGate.stdout ?? '').trim().split('\n').slice(-1)[0],
@@ -477,51 +530,57 @@ async function main(): Promise<void> {
       `unexpected non-deploy file(s) in the build tree: ${unexpectedNonDeploy.join(', ')}`
     )
 
-  const port = await availablePort()
-  const preview = startPreview(port)
-  let ttfb: TtfbMeasurement | null = null
-  let browserMetrics: BrowserMetrics | null = null
-  try {
-    const measured = await measureTtfb(port)
-    results.measurements.ttfb = measured
-    ttfb = measured && !('error' in measured) ? measured : null
-    if (!measured || 'error' in measured) {
-      results.failures.push(
-        (measured && 'error' in measured ? measured.error : null) ??
-          'the built Worker never answered on loopback'
-      )
-    } else if (measured.medianMs > BUDGETS.ttfbMedianMs) {
-      results.failures.push(`TTFB median ${measured.medianMs}ms exceeds ${BUDGETS.ttfbMedianMs}ms`)
-    }
-    if (ttfb) {
-      browserMetrics = await measureBrowser(port)
-      results.measurements.browser = browserMetrics
-      if (browserMetrics.lcpMs > BUDGETS.lcpMs)
-        results.failures.push(`LCP ${browserMetrics.lcpMs}ms exceeds ${BUDGETS.lcpMs}ms`)
-      if (browserMetrics.cls > BUDGETS.cls)
-        results.failures.push(`CLS ${browserMetrics.cls} exceeds ${BUDGETS.cls}`)
-      if (browserMetrics.interactionStatus !== 'measured')
-        results.failures.push(`interaction proxy unavailable: ${browserMetrics.interactionReason}`)
-      else if (
-        browserMetrics.interactionWorstMs !== null &&
-        browserMetrics.interactionWorstMs > BUDGETS.interactionWorstMs
-      )
+  const port = yield* availablePortEffect
+  // The preview is stopped when this scope closes, whatever the measurement did.
+  const { ttfb, browserMetrics } = yield* Effect.scoped(
+    Effect.gen(function* () {
+      yield* previewEffect(port)
+      let measuredTtfb: TtfbMeasurement | null = null
+      let measuredBrowser: BrowserMetrics | null = null
+      const measured = yield* measureTtfbEffect(port)
+      results.measurements.ttfb = measured
+      measuredTtfb = measured && !('error' in measured) ? measured : null
+      if (!measured || 'error' in measured) {
         results.failures.push(
-          `worst scripted interaction ${browserMetrics.interactionWorstMs}ms exceeds ${BUDGETS.interactionWorstMs}ms`
+          (measured && 'error' in measured ? measured.error : null) ??
+            'the built Worker never answered on loopback'
         )
-    }
-  } finally {
-    preview.child.kill('SIGTERM')
-    await delay(500)
-    if (!preview.child.killed) preview.child.kill('SIGKILL')
-  }
+      } else if (measured.medianMs > BUDGETS.ttfbMedianMs) {
+        results.failures.push(
+          `TTFB median ${measured.medianMs}ms exceeds ${BUDGETS.ttfbMedianMs}ms`
+        )
+      }
+      if (measuredTtfb) {
+        measuredBrowser = yield* measureBrowserEffect(port)
+        results.measurements.browser = measuredBrowser
+        if (measuredBrowser.lcpMs > BUDGETS.lcpMs)
+          results.failures.push(`LCP ${measuredBrowser.lcpMs}ms exceeds ${BUDGETS.lcpMs}ms`)
+        if (measuredBrowser.cls > BUDGETS.cls)
+          results.failures.push(`CLS ${measuredBrowser.cls} exceeds ${BUDGETS.cls}`)
+        if (measuredBrowser.interactionStatus !== 'measured')
+          results.failures.push(
+            `interaction proxy unavailable: ${measuredBrowser.interactionReason}`
+          )
+        else if (
+          measuredBrowser.interactionWorstMs !== null &&
+          measuredBrowser.interactionWorstMs > BUDGETS.interactionWorstMs
+        )
+          results.failures.push(
+            `worst scripted interaction ${measuredBrowser.interactionWorstMs}ms exceeds ${BUDGETS.interactionWorstMs}ms`
+          )
+      }
+      return { ttfb: measuredTtfb, browserMetrics: measuredBrowser }
+    })
+  )
 
   results.budgets = BUDGETS
-  await mkdir(path.join(root, 'artifacts/perf'), { recursive: true })
+  yield* hostNative(() => mkdir(path.join(root, 'artifacts/perf'), { recursive: true }))
   const artifact = path.join(root, 'artifacts/perf/web-baseline.json')
-  await writeFile(
-    artifact,
-    `${JSON.stringify({ measuredAt: startedAt.toISOString(), ...results }, null, 2)}\n`
+  yield* hostNative(() =>
+    writeFile(
+      artifact,
+      `${JSON.stringify({ measuredAt: startedAt.toISOString(), ...results }, null, 2)}\n`
+    )
   )
 
   console.log('')
@@ -563,19 +622,22 @@ async function main(): Promise<void> {
   )
   console.log(`  artifact              ${path.relative(root, artifact)}`)
 
-  await writeLaneSummary('web-performance', {
-    command: 'bun run test:performance:web',
-    status: results.failures.length === 0 ? 'passed' : 'failed',
-    startedAt,
-    details: results,
-    dir: 'artifacts/perf',
-  })
+  yield* hostNative(() =>
+    writeLaneSummary('web-performance', {
+      command: 'bun run test:performance:web',
+      status: results.failures.length === 0 ? 'passed' : 'failed',
+      startedAt,
+      details: results,
+      dir: 'artifacts/perf',
+    })
+  )
   if (results.failures.length > 0) {
     for (const failure of results.failures) console.error(`M15 baseline gate failed: ${failure}`)
+    // Every owned resource is released by now; a failed budget gate ends the lane with 2.
     process.exit(2)
   }
-}
+})
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
-  await main()
+  await runHostMain(mainEffect)
 }

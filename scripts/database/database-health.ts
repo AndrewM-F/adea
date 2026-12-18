@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 
+import { Effect } from 'effect'
 import { spawnSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { inspectDatabaseConfiguration } from './database-config.ts'
 import { assertLocalTestTargets } from '../orchestration/test-target-guard.ts'
+import { HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 class QueryFailure extends Error {}
 
@@ -58,44 +60,57 @@ export function libpqEnvironment(
   }
 }
 
-export function queryPrivileges(
+export const queryPrivilegesEffect = (
   rawUrl: string,
   { spawn = spawnSync, inherited = process.env }: PrivilegeQueryOptions = {}
-): DatabasePrivileges {
-  const result = spawn(
-    'psql',
-    [
-      '--no-psqlrc',
-      '--tuples-only',
-      '--no-align',
-      '--field-separator=|',
-      '--command',
-      PRIVILEGE_QUERY,
-    ],
-    {
-      encoding: 'utf8',
-      env: libpqEnvironment(rawUrl, inherited),
-      stdio: ['ignore', 'pipe', 'pipe'],
+) =>
+  Effect.gen(function* () {
+    const result = yield* hostSync(() =>
+      spawn(
+        'psql',
+        [
+          '--no-psqlrc',
+          '--tuples-only',
+          '--no-align',
+          '--field-separator=|',
+          '--command',
+          PRIVILEGE_QUERY,
+        ],
+        {
+          encoding: 'utf8',
+          env: libpqEnvironment(rawUrl, inherited),
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }
+      )
+    )
+
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+      return yield* Effect.fail(new Error('psql is required for the database health check'))
     }
-  )
+    if (result.status !== 0) {
+      return yield* Effect.fail(
+        new QueryFailure('Database health query failed; connection details were redacted')
+      )
+    }
 
-  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
-    throw new Error('psql is required for the database health check')
-  }
-  if (result.status !== 0) {
-    throw new QueryFailure('Database health query failed; connection details were redacted')
-  }
+    const values = result.stdout.trim().split('|')
+    if (values.length !== 8) {
+      return yield* Effect.fail(new Error('Database health query returned an unexpected result'))
+    }
+    const privileges: DatabasePrivileges = {
+      canCreateDatabaseObjects: values[2] === 't',
+      canCreateSchemaObjects: values[1] === 't',
+      elevated: values.slice(3).some((value) => value === 't'),
+      role: values[0],
+    }
+    return privileges
+  })
 
-  const values = result.stdout.trim().split('|')
-  if (values.length !== 8) {
-    throw new Error('Database health query returned an unexpected result')
-  }
-  return {
-    canCreateDatabaseObjects: values[2] === 't',
-    canCreateSchemaObjects: values[1] === 't',
-    elevated: values.slice(3).some((value) => value === 't'),
-    role: values[0],
-  }
+export function queryPrivileges(
+  rawUrl: string,
+  options: PrivilegeQueryOptions = {}
+): DatabasePrivileges {
+  return runHostSync(queryPrivilegesEffect(rawUrl, options))
 }
 
 /**
@@ -115,47 +130,62 @@ export function legacyNameHint(
   return 'If this machine was set up before the rename, its PostgreSQL still has the agent_hq database and roles: run `bun run db:rename-local` once.'
 }
 
-function main(): void {
-  // A probe reaches only a local target (see test-target-guard.ts).
-  assertLocalTestTargets()
-  try {
-    const configuration = inspectDatabaseConfiguration(process.env)
-    // The target guard and the configuration check above both refuse an unset URL before this point.
-    const runtime = queryPrivileges(process.env.DATABASE_URL as string)
-    const migration = queryPrivileges(process.env.DATABASE_MIGRATION_URL as string)
+/** The health check as the command runs it: a failed check is reported with exit code 1. */
+export const mainEffect = () =>
+  Effect.gen(function* () {
+    // A probe reaches only a local target (see test-target-guard.ts). Its refusal ends the command.
+    yield* hostSync(() => assertLocalTestTargets())
+    yield* checkPrivilegesEffect().pipe(
+      Effect.catch((failure) =>
+        Effect.sync(() => {
+          const error = failure instanceof HostOperationFailure ? failure.original : failure
+          console.error(error instanceof Error ? error.message : 'Database health check failed')
+          // Only a failed connection can be the old names; a privilege refusal reached the server.
+          const hint = error instanceof QueryFailure ? legacyNameHint(process.env) : null
+          if (hint) console.error(hint)
+          process.exitCode = 1
+        })
+      )
+    )
+  })
+
+/** The privilege boundary check, failing with the first boundary the roles break. */
+const checkPrivilegesEffect = () =>
+  Effect.gen(function* () {
+    const configuration = yield* hostSync(() => inspectDatabaseConfiguration(process.env))
+    // The target guard and the configuration check both refuse an unset URL before this point.
+    const runtime = yield* queryPrivilegesEffect(process.env.DATABASE_URL as string)
+    const migration = yield* queryPrivilegesEffect(process.env.DATABASE_MIGRATION_URL as string)
 
     if (runtime.elevated || runtime.canCreateSchemaObjects || runtime.canCreateDatabaseObjects) {
-      throw new Error('Runtime database role has elevated or DDL privileges')
+      return yield* Effect.fail(new Error('Runtime database role has elevated or DDL privileges'))
     }
     if (
       migration.elevated ||
       !migration.canCreateSchemaObjects ||
       !migration.canCreateDatabaseObjects
     ) {
-      throw new Error('Migration database role does not match the required privilege boundary')
+      return yield* Effect.fail(
+        new Error('Migration database role does not match the required privilege boundary')
+      )
     }
     if (
       runtime.role !== configuration.runtimeRole ||
       migration.role !== configuration.migrationRole
     ) {
-      throw new Error('Connected database roles do not match the configured roles')
+      return yield* Effect.fail(
+        new Error('Connected database roles do not match the configured roles')
+      )
     }
 
     console.log(
       `Database health check passed (database=${configuration.database}, runtimeRole=${runtime.role}, migrationRole=${migration.role})`
     )
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : 'Database health check failed')
-    // Only a failed connection can be the old names; a privilege refusal reached the server.
-    const hint = error instanceof QueryFailure ? legacyNameHint(process.env) : null
-    if (hint) console.error(hint)
-    process.exitCode = 1
-  }
-}
+  })
 
 if (
   process.argv[1] &&
   realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
-  main()
+  runHostSync(mainEffect())
 }

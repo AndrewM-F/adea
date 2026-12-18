@@ -6,7 +6,10 @@
 // it, and a receipt that carries no provenance is refused rather than
 // believed.
 
+import { Effect } from 'effect'
 import { spawnSync } from 'node:child_process'
+
+import { hostSync, runHostSync } from '../../tooling/host-effect.ts'
 
 /** The provenance a checkout reports, before any of it is trusted. */
 export type CheckoutProvenance = {
@@ -59,24 +62,36 @@ function defaultRunner(root: string, args: readonly string[]): string {
  * whether that tree still had uncommitted changes, and the source names the
  * ref the run was made from.
  */
-export function readCheckoutProvenance(
+export const readCheckoutProvenanceEffect = (
   root: string,
   run: ProvenanceRunner = defaultRunner
-): CheckoutProvenance {
-  try {
-    const sha = run(root, ['rev-parse', 'HEAD'])
-    const status = run(root, ['status', '--porcelain'])
-    const source = run(root, ['rev-parse', '--abbrev-ref', 'HEAD'])
-    return {
+): Effect.Effect<CheckoutProvenance> =>
+  Effect.gen(function* () {
+    const sha = yield* hostSync(() => run(root, ['rev-parse', 'HEAD']))
+    const status = yield* hostSync(() => run(root, ['status', '--porcelain']))
+    const source = yield* hostSync(() => run(root, ['rev-parse', '--abbrev-ref', 'HEAD']))
+    const provenance: CheckoutProvenance = {
       sha,
       dirty: status.length > 0,
       source: source.length > 0 ? source : 'unknown',
     }
-  } catch {
+    return provenance
+  }).pipe(
     // A checkout that cannot be read has no provenance. The record says so,
     // and every consumer of it refuses the receipt rather than believing it.
-    return { sha: '', dirty: null, source: 'unavailable' }
-  }
+    Effect.orElseSucceed((): CheckoutProvenance => ({
+      sha: '',
+      dirty: null,
+      source: 'unavailable',
+    }))
+  )
+
+/** Reads the provenance of a checkout; see {@link readCheckoutProvenanceEffect}. */
+export function readCheckoutProvenance(
+  root: string,
+  run: ProvenanceRunner = defaultRunner
+): CheckoutProvenance {
+  return runHostSync(readCheckoutProvenanceEffect(root, run))
 }
 
 /**

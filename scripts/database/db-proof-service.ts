@@ -11,7 +11,10 @@
 // The lanes still accept no database URL from the environment: they build the administrative URL
 // themselves, always as the `postgres` superuser on 127.0.0.1, from a validated port and password.
 
+import { Effect } from 'effect'
 import { existsSync, readFileSync } from 'node:fs'
+
+import { hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 export const DB_PROOF_SERVICE = 'ADEA_DB_PROOF_SERVICE'
 export const DB_PROOF_SERVICE_PORT = 'ADEA_DB_PROOF_SERVICE_PORT'
@@ -29,6 +32,53 @@ export interface DbProofService {
   readonly tlsAdminUrl: string
 }
 
+/** True when the path names a readable PEM certificate. */
+const isPemCertificateEffect = (path: string) =>
+  hostSync(
+    () =>
+      path.length > 0 &&
+      existsSync(path) &&
+      readFileSync(path, 'utf8').includes('-----BEGIN CERTIFICATE-----')
+  )
+
+/**
+ * The job's service instance, or null when the lane should start its own container.
+ * Fails when the service is selected but described incompletely or unsafely.
+ */
+export const dbProofServiceEffect = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+) =>
+  Effect.gen(function* () {
+    if (env[DB_PROOF_SERVICE] === undefined) return null
+    if (env[DB_PROOF_SERVICE] !== '1')
+      return yield* Effect.fail(new Error(`${DB_PROOF_SERVICE} must be 1 when set`))
+    const port = env[DB_PROOF_SERVICE_PORT] ?? ''
+    if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) {
+      return yield* Effect.fail(new Error(`${DB_PROOF_SERVICE_PORT} must be a TCP port`))
+    }
+    const password = env[DB_PROOF_SERVICE_PASSWORD] ?? ''
+    if (!/^[A-Za-z0-9_-]{16,}$/.test(password)) {
+      return yield* Effect.fail(
+        new Error(`${DB_PROOF_SERVICE_PASSWORD} must be at least 16 URL-safe characters`)
+      )
+    }
+    const certificatePath = env[DB_PROOF_SERVICE_CERTIFICATE] ?? ''
+    if (!(yield* isPemCertificateEffect(certificatePath))) {
+      return yield* Effect.fail(
+        new Error(`${DB_PROOF_SERVICE_CERTIFICATE} must name the service's PEM certificate`)
+      )
+    }
+    const base = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres`
+    const service: DbProofService = {
+      port,
+      password,
+      certificatePath,
+      plaintextAdminUrl: `${base}?sslmode=disable`,
+      tlsAdminUrl: `${base}?sslmode=require&connect_timeout=10`,
+    }
+    return service
+  })
+
 /**
  * The job's service instance, or null when the lane should start its own container.
  * Throws when the service is selected but described incompletely or unsafely.
@@ -36,30 +86,5 @@ export interface DbProofService {
 export function dbProofService(
   env: Readonly<Record<string, string | undefined>> = process.env
 ): DbProofService | null {
-  if (env[DB_PROOF_SERVICE] === undefined) return null
-  if (env[DB_PROOF_SERVICE] !== '1') throw new Error(`${DB_PROOF_SERVICE} must be 1 when set`)
-  const port = env[DB_PROOF_SERVICE_PORT] ?? ''
-  if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) {
-    throw new Error(`${DB_PROOF_SERVICE_PORT} must be a TCP port`)
-  }
-  const password = env[DB_PROOF_SERVICE_PASSWORD] ?? ''
-  if (!/^[A-Za-z0-9_-]{16,}$/.test(password)) {
-    throw new Error(`${DB_PROOF_SERVICE_PASSWORD} must be at least 16 URL-safe characters`)
-  }
-  const certificatePath = env[DB_PROOF_SERVICE_CERTIFICATE] ?? ''
-  if (
-    !certificatePath ||
-    !existsSync(certificatePath) ||
-    !readFileSync(certificatePath, 'utf8').includes('-----BEGIN CERTIFICATE-----')
-  ) {
-    throw new Error(`${DB_PROOF_SERVICE_CERTIFICATE} must name the service's PEM certificate`)
-  }
-  const base = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres`
-  return {
-    port,
-    password,
-    certificatePath,
-    plaintextAdminUrl: `${base}?sslmode=disable`,
-    tlsAdminUrl: `${base}?sslmode=require&connect_timeout=10`,
-  }
+  return runHostSync(dbProofServiceEffect(env))
 }
