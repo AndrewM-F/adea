@@ -274,6 +274,10 @@
   position: relative;
   border-radius: var(--radius-sm);
 }
+.global-rail__slot [data-app-icon] {
+  width: calc(var(--spacing) * 5);
+  height: calc(var(--spacing) * 5);
+}
 .global-rail__slot::before {
   content: '';
   position: absolute;
@@ -1390,7 +1394,13 @@
 .workspace-app-library__tile[data-enabled='true']:hover .workspace-app-library__tile-icon svg,
 .workspace-app-library__tile[data-enabled='true']:focus-within
   .workspace-app-library__tile-icon
-  svg {
+  svg,
+.workspace-app-library__tile[data-enabled='true']:hover
+  .workspace-app-library__tile-icon
+  [data-app-icon='glyph'],
+.workspace-app-library__tile[data-enabled='true']:focus-within
+  .workspace-app-library__tile-icon
+  [data-app-icon='glyph'] {
   color: var(--primary);
 }
 .workspace-app-library__tile[data-drop-target]::before {
@@ -1459,7 +1469,8 @@
   background: var(--card);
   box-shadow: var(--shadow-2xs);
 }
-.workspace-app-library__tile-icon svg {
+.workspace-app-library__tile-icon svg,
+.workspace-app-library__tile-icon [data-app-icon] {
   width: 2rem;
   height: 2rem;
   color: var(--foreground);

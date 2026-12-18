@@ -169,6 +169,27 @@ test('Install shows what the app asks for, installs with those grants, then load
   expect(text()).toContain('Installed 1.0.0')
 })
 
+test('install updates the chosen tile without remounting other catalog tiles', async () => {
+  const { service } = fakeService({
+    ...READY,
+    apps: [NOTES, { ...NOTES, id: 'dev.example.calendar', name: 'Calendar' }],
+  })
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  const selected = document.querySelector('[data-app-package="dev.example.notes"]')!
+  const untouched = document.querySelector('[data-app-package="dev.example.calendar"]')!
+  expect(untouched).not.toBeNull()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Install Notes"]')!.click()
+  await settle()
+  button('Install')!.click()
+  await settle()
+
+  expect(document.querySelector('[data-app-package="dev.example.calendar"]')).toBe(untouched)
+  expect(document.querySelector('[data-app-package="dev.example.notes"]')).toBe(selected)
+  expect(selected.getAttribute('data-enabled')).toBe('true')
+  expect(selected.textContent).toContain('Installed 1.0.0')
+})
+
 test('Uninstall keeps data unless the owner deletes it, and unloads the app', async () => {
   const removed: string[] = []
   const { service, calls } = fakeService({
