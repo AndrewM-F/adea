@@ -37,9 +37,9 @@ const CortanaAddOnCard = lazy(() =>
 /**
  * One launchpad tile (the KiroCrew library pattern): the app's mark, its
  * name, and a status caption, with the sidebar toggle riding the icon's
- * corner and Open as the tile's own action. Installed apps get a dedicated
- * action row (Access, Share, Update, Uninstall) above the move row so the
- * move controls keep consistent spacing.
+ * top-right corner and Open as the tile's own action. Installed apps get a
+ * compact action row straddling the bottom edge of the icon (Access, Share,
+ * Update, Uninstall) so tiles stay compact and the move row keeps clean spacing.
  */
 function AppLibraryTile(props: {
   app: WorkspaceApp
@@ -100,6 +100,15 @@ function AppLibraryTile(props: {
             <Check aria-hidden="true" />
           </Show>
         </ActionButton>
+        <Show when={props.installed}>
+          {(installed) => (
+            <div class="workspace-app-library__tile-actions">
+              <Loading fallback={null}>
+                <InstalledAppTileExtras part="actions" {...installed()} />
+              </Loading>
+            </div>
+          )}
+        </Show>
       </div>
       <Show
         when={props.enabled}
@@ -124,15 +133,6 @@ function AppLibraryTile(props: {
           <Loading fallback={null}>
             <InstalledAppTileExtras part="badge" {...installed()} />
           </Loading>
-        )}
-      </Show>
-      <Show when={props.installed}>
-        {(installed) => (
-          <div class="workspace-app-library__tile-actions flex items-center justify-center gap-1">
-            <Loading fallback={null}>
-              <InstalledAppTileExtras part="actions" {...installed()} />
-            </Loading>
-          </div>
         )}
       </Show>
       <div class="workspace-app-library__reorder-actions flex items-center justify-center gap-1">

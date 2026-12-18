@@ -266,18 +266,26 @@ export function InstalledAppTileExtras(props: {
             </ActionButton>
           )}
         </Show>
-        <Show when={props.app.updateAvailable}>
-          <ActionButton
-            variant="ghost"
-            size="icon-xs"
-            aria-label={`Update ${props.app.name}`}
-            tooltip={`Update ${props.app.name}`}
-            disabled={props.controls.busy() !== undefined}
-            onClick={() => props.controls.update(props.app.id)}
-          >
-            <Download aria-hidden="true" />
-          </ActionButton>
-        </Show>
+        <ActionButton
+          variant="ghost"
+          size="icon-xs"
+          aria-label={
+            props.app.updateAvailable
+              ? `Update ${props.app.name}`
+              : `${props.app.name} is up to date`
+          }
+          tooltip={
+            props.app.updateAvailable
+              ? props.app.available?.version
+                ? `Update ${props.app.name} to ${props.app.available.version}`
+                : `Update ${props.app.name}`
+              : `Already on latest${props.app.installed?.version ? ` (${props.app.installed.version})` : ''}`
+          }
+          disabled={!props.app.updateAvailable || props.controls.busy() !== undefined}
+          onClick={() => props.controls.update(props.app.id)}
+        >
+          <Download aria-hidden="true" />
+        </ActionButton>
         <ActionButton
           variant="ghost"
           size="icon-xs"
