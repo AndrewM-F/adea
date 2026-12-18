@@ -14,6 +14,7 @@ import {
   proxyMarketplaceUninstall,
   reinstallIdempotencyKey,
 } from '../src/server/marketplace-proxy'
+import { captureWorkerBindings } from '../src/server/worker-bindings'
 
 const environmentKeys = [
   'CONTROL_PLANE_ORIGIN',
@@ -752,6 +753,48 @@ describe('marketplace read failures keep their code, message and status', () => 
       message: 'Control Plane is not configured',
       status: 503,
     })
+  })
+
+  test('a private origin streams through the CONTROL_PLANE_API binding, and only with it', async () => {
+    await configureSigning()
+    const previousNodeEnv = process.env.NODE_ENV
+    process.env.CONTROL_PLANE_ORIGIN = 'http://control-plane.railway.internal:8080'
+    process.env.NODE_ENV = 'production'
+    let publicCalls = 0
+    globalThis.fetch = (async () => {
+      publicCalls += 1
+      return Response.json({ data: [] })
+    }) as typeof fetch
+    try {
+      captureWorkerBindings(undefined)
+      expect(await failureOf(readCatalog())).toMatchObject({
+        code: 'CONTROL_PLANE_UNAVAILABLE',
+        message: 'Control Plane is not configured',
+        status: 503,
+      })
+
+      const sent: string[] = []
+      const envelope = '{"data":{"catalogId":"catalog-1"},"meta":{}}'
+      captureWorkerBindings({
+        CONTROL_PLANE_API: {
+          async fetch(this: unknown, input: RequestInfo | URL) {
+            if (this === undefined) throw new TypeError('Illegal invocation')
+            sent.push(String(input))
+            return new Response(envelope, { headers: { 'content-type': 'application/json' } })
+          },
+        },
+      })
+      const response = await readCatalog()
+      expect(response.status).toBe(200)
+      expect(await response.text()).toBe(envelope)
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toStartWith('http://control-plane.railway.internal:8080/')
+      expect(publicCalls).toBe(0)
+    } finally {
+      captureWorkerBindings(undefined)
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV
+      else process.env.NODE_ENV = previousNodeEnv
+    }
   })
 
   test('an upstream 5xx is CONTROL_PLANE_UNAVAILABLE 503 and carries no upstream code', async () => {

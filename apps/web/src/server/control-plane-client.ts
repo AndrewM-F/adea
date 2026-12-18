@@ -23,6 +23,11 @@ import {
   type ControlPlaneServiceScope,
 } from './control-plane-credential'
 import { runtimeEnvironment } from './effect/runtime-config'
+import {
+  controlPlaneFetch,
+  controlPlaneOriginAllowed,
+  controlPlaneSdkBaseUrl,
+} from './control-plane-transport'
 
 /** Discovery and device sync use the pinned public SDK contract major 4. */
 const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
@@ -243,13 +248,13 @@ export async function postControlPlane(
       url.search ||
       url.hash ||
       url.pathname !== '/' ||
-      (url.protocol !== 'https:' && environment.NODE_ENV === 'production')
+      !controlPlaneOriginAllowed(url, environment)
     )
       throw new Error('Invalid Control Plane origin')
     const client = new ControlPlaneClient({
-      baseUrl: url,
+      baseUrl: controlPlaneSdkBaseUrl(url),
       credential: credential.token,
-      fetch: workersServiceFetch(dependencies.fetch ?? fetch),
+      fetch: workersServiceFetch(dependencies.fetch ?? controlPlaneFetch()),
       timeoutMs: 5_000,
     })
     const envelope = await callControlPlaneOperation(client, path, body)

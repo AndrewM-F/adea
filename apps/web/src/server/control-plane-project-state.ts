@@ -5,6 +5,7 @@ import {
   type ControlPlaneScopeIds,
 } from './control-plane-credential'
 import { runtimeEnvironment } from './effect/runtime-config'
+import { controlPlaneFetch, controlPlaneOriginAllowed } from './control-plane-transport'
 import { Effect } from 'effect'
 import { runEffectPromise } from './effect/promise-boundary'
 import { readHttpResponseJsonEffect, scopedHttpResponse } from './effect/http-response'
@@ -119,7 +120,7 @@ export function initializeControlPlaneProjectStateEffect(
       return yield* Effect.scoped(
         Effect.gen(function* () {
           const { response } = yield* scopedHttpResponse((signal) =>
-            (dependencies.fetch ?? fetch)(origin, {
+            (dependencies.fetch ?? controlPlaneFetch())(origin, {
               body: JSON.stringify({
                 caller: { servicePrincipalId: CONTROL_PLANE_SERVICE_PRINCIPAL_ID },
                 commandId: identifier('cmd'),
@@ -213,7 +214,7 @@ function controlPlaneUrl(environment: Environment): URL | undefined {
   if (!origin) return undefined
   try {
     const url = new URL(PROJECT_STATE_INITIALIZE_PATH, origin.endsWith('/') ? origin : `${origin}/`)
-    if (url.protocol !== 'https:' && environment.NODE_ENV === 'production') return undefined
+    if (!controlPlaneOriginAllowed(url, environment)) return undefined
     return url
   } catch {
     return undefined

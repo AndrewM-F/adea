@@ -9,6 +9,7 @@ import {
   resetInitializedProjectsForTests,
 } from '../src/server/control-plane-project-state'
 import { runAfterResponse, captureWaitUntil } from '../src/server/background-task'
+import { captureWorkerBindings } from '../src/server/worker-bindings'
 
 const workspaceScope = 'wsp_01JABCDEF0123456789ABCDEFG'
 const projectScope = 'prj_01JABCDEF0123456789ABCDEFG'
@@ -91,6 +92,31 @@ describe('Control Plane project-state initialization (ADR 0013)', () => {
     expect(hop?.body.commandId).toMatch(/^cmd_[0-9A-HJKMNP-TV-Z]{26}$/u)
     expect(projectStateIdempotencyKey(projectScope)).toBe(`project-state-init:${projectScope}`)
     expect(logs).toEqual([])
+  })
+
+  test('a private origin goes through the CONTROL_PLANE_API binding, and fails closed without it', async () => {
+    const environment = {
+      ...(await signingEnvironment()),
+      CONTROL_PLANE_ORIGIN: 'http://control-plane.railway.internal:8080',
+      NODE_ENV: 'production',
+    }
+    try {
+      captureWorkerBindings(undefined)
+      expect(await initializeControlPlaneProjectState(mapped, { environment, log })).toBe('failed')
+      expect(logs.at(-1)?.entry).toMatchObject({ reason: 'unconfigured' })
+
+      const sent: Sent[] = []
+      const binding = fakeControlPlane(sent, () => Response.json({ data: { projectState: {} } }))
+      captureWorkerBindings({ CONTROL_PLANE_API: { fetch: binding } })
+      expect(await initializeControlPlaneProjectState(mapped, { environment, log })).toBe(
+        'initialized'
+      )
+      expect(sent.map((hop) => hop.url)).toEqual([
+        `http://control-plane.railway.internal:8080${PROJECT_STATE_INITIALIZE_PATH}`,
+      ])
+    } finally {
+      captureWorkerBindings(undefined)
+    }
   })
 
   test('treats PROJECT_STATE_ALREADY_INITIALIZED as success', async () => {
