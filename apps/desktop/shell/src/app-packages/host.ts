@@ -77,6 +77,15 @@ import {
   type AppSource,
 } from './sources'
 import { THIRD_PARTY_SOURCE_ID, thirdPartyReleaseRepository } from './third-party-origin'
+import {
+  appPolicyPath,
+  createAppTrustStore,
+  policyAllows,
+  publisherKey,
+  readAppPolicy,
+  UNMANAGED_POLICY,
+  type AppPolicy,
+} from './trust'
 
 export type AppSourceStatus =
   | 'ready'
@@ -107,6 +116,20 @@ export type AppLibraryApp = Readonly<{
   /** The newest version this Adea can install from the source, with its download size. */
   available?: Readonly<{ version: string; bytes: number; unpackedBytes: number }>
   installed?: Readonly<{ version: string; grants: readonly AppPermissionGrant[] }>
+  /**
+   * What the installed version asked for: an update that asks for more lists the difference
+   * before it applies.
+   */
+  installedPermissions?: readonly AppPermissionGrant[]
+  /** Set for an installed downloaded app: whether the owner gave it Full access. */
+  fullAccess?: boolean
+  /** `page`: in Adea's window (Adea's and the owner's own apps, or Full access); else a frame. */
+  runtime: AppRuntime
+  /**
+   * False when the install dialog asks the owner to trust the publisher (the first unverified
+   * download from that publisher); installing records the trust.
+   */
+  publisherTrusted: boolean
   updateAvailable: boolean
   /** Set while an install or update downloads. */
   progress?: Readonly<{ bytes: number; total: number }>
@@ -121,6 +144,8 @@ export type AppLibraryState = Readonly<{
     needsToken: boolean
   }>[]
   apps: readonly AppLibraryApp[]
+  /** The organization's app policy, when one is installed on this computer. */
+  policy: Readonly<{ managed: boolean; fullAccess: boolean; invalid?: true }>
   /** Apps a catalog revoked and this machine removed (data kept), with the catalog's reason. */
   revoked: readonly Readonly<{ id: string; reason: string; removedByAdea?: true }>[]
 }>
@@ -406,6 +431,10 @@ export function createAppPackagesHost(
      * custom `spawn` gets none unless one is given, and null turns it off.
      */
     sidecarSandbox?: SidecarSandbox | null
+    /**
+     * The organization's policy file; the platform's (`appPolicyPath`) by default, null for none.
+     */
+    policyPath?: string | null
   }>
 ) {
   const sandbox =
@@ -434,6 +463,12 @@ export function createAppPackagesHost(
   const secretService = options.secretService ?? APP_SECRET_SERVICE
   const offFile = join(options.root, APPS_OFF_FILE)
   const off = new Set<string>(readOffList(offFile))
+  const trust = createAppTrustStore(options.root)
+  const policyPath =
+    options.policyPath === undefined
+      ? appPolicyPath(process.platform, options.env ?? process.env)
+      : options.policyPath
+  const policy: AppPolicy = policyPath ? readAppPolicy(policyPath) : UNMANAGED_POLICY
   const catalogs = new Map<string, Readonly<{ catalog: CatalogBody; verified: boolean }>>()
   const refreshing = new Map<string, Promise<void>>()
   const knownRevocations = new Map<string, readonly CatalogRevocation[]>()
@@ -624,6 +659,35 @@ export function createAppPackagesHost(
     )
   }
 
+  /** How an installed app runs: Adea's and the owner's own apps, and Full access, in the window. */
+  function runtimeOf(app: Pick<InstalledApp, 'id' | 'source'>): AppRuntime {
+    return appRuntime(app.source) === 'page' || (policy.fullAccess && trust.fullAccess(app.id))
+      ? 'page'
+      : 'frame'
+  }
+
+  /**
+   * True when the owner needn't be asked to trust the publisher: Adea's and the owner's own
+   * apps, apps from a source whose signature checked, and publishers trusted before.
+   */
+  function publisherTrusted(source: string, publisher: string, origin?: string): boolean {
+    return (
+      appRuntime(source) === 'page' ||
+      sourceVerified(source) ||
+      trust.publisherTrusted(trustKey(source, publisher, origin))
+    )
+  }
+
+  function checkPolicy(source: string, id: string): void {
+    if (!policyAllows(policy, source, id)) throw new Error('blocked_by_policy')
+  }
+
+  /** An install is the owner's answer to the dialog, which asked about an untrusted publisher. */
+  function recordTrust(source: string, publisher: string, origin: string | undefined): void {
+    if (!publisherTrusted(source, publisher, origin))
+      trust.trustPublisher(trustKey(source, publisher, origin))
+  }
+
   /** Reads every source's catalog. Called when the App Library opens and by actions. */
   async function refresh(): Promise<AppLibraryState> {
     await Promise.all(sources.list().map((source) => refreshSource(source)))
@@ -642,6 +706,7 @@ export function createAppPackagesHost(
         if (!entry) continue
         const mine = installed.get(id)
         if (mine && mine.source !== source.id) continue
+        if (!mine && !policyAllows(policy, source.id, id)) continue
         if (source.kind === 'third-party') {
           const repository = thirdPartyReleaseRepository(entry.url)
           if (!repository || (mine && thirdPartyReleaseRepository(mine.origin) !== repository))
@@ -667,7 +732,9 @@ export function createAppPackagesHost(
             bytes: entry.bytes,
             unpackedBytes: entry.unpackedBytes,
           },
-          ...(mine ? { installed: { version: mine.version, grants: mine.grants } } : {}),
+          ...(mine ? installedState(mine) : {}),
+          runtime: mine ? runtimeOf(mine) : appRuntime(source.id),
+          publisherTrusted: publisherTrusted(source.id, entry.publisher, mine?.origin ?? entry.url),
           updateAvailable: mine !== undefined && compareSemver(entry.version, mine.version) > 0,
           ...(progress.has(id) ? { progress: { ...progress.get(id)! } } : {}),
         })
@@ -685,7 +752,9 @@ export function createAppPackagesHost(
         verified: sourceVerified(app.source),
         ...(app.origin ? { origin: app.origin } : {}),
         permissions: app.manifest.permissions,
-        installed: { version: app.version, grants: app.grants },
+        ...installedState(app),
+        runtime: runtimeOf(app),
+        publisherTrusted: true,
         updateAvailable: false,
       })
     }
@@ -698,7 +767,22 @@ export function createAppPackagesHost(
         needsToken: source.auth !== undefined,
       })),
       apps: [...apps.values()].toSorted((left, right) => left.name.localeCompare(right.name)),
+      policy: {
+        managed: policy.managed,
+        fullAccess: policy.fullAccess,
+        ...(policy.invalid ? { invalid: true as const } : {}),
+      },
       revoked: installer.revokedRemovals(),
+    }
+  }
+
+  function installedState(
+    app: InstalledApp
+  ): Pick<AppLibraryApp, 'installed' | 'installedPermissions' | 'fullAccess'> {
+    return {
+      installed: { version: app.version, grants: app.grants },
+      installedPermissions: app.manifest.permissions,
+      ...(appRuntime(app.source) === 'frame' ? { fullAccess: runtimeOf(app) === 'page' } : {}),
     }
   }
 
@@ -721,6 +805,7 @@ export function createAppPackagesHost(
     previous?: InstalledApp
   ): Promise<InstalledApp> {
     await readAdeaRevocations()
+    checkPolicy(sourceId, id)
     const { source, catalog } = await catalogFor(sourceId)
     const entry = latestAllowed(catalog, id)
     if (!entry) {
@@ -772,17 +857,33 @@ export function createAppPackagesHost(
   }
 
   async function install(
-    input: Readonly<{ source: string; id: string; grants: readonly AppPermissionGrant[] }>
+    input: Readonly<{
+      source: string
+      id: string
+      grants: readonly AppPermissionGrant[]
+    }>
   ): Promise<AppLibraryState> {
     if (installer.get(input.id)) throw new Error('already_installed')
+    checkPolicy(input.source, input.id)
+    const { catalog } = await catalogFor(input.source)
+    const entry = latestAllowed(catalog, input.id)
+    if (!entry) throw new Error('app_not_available')
     await installFrom(input.source, input.id, input.grants)
+    recordTrust(input.source, entry.publisher, entry.url)
     // Installing turns an app on, as the rail does.
     setEnabled(input.id, true)
     return state()
   }
 
-  /** Installs the newest version; grants the user gave carry over where the new version asks too. */
-  async function update(id: string): Promise<AppLibraryState> {
+  /**
+   * Installs the newest version. Grants the owner gave carry over where the new version asks too;
+   * what it asks for that the installed version didn't is granted only when `added` lists it (the
+   * update dialog showed it).
+   */
+  async function update(
+    id: string,
+    added: readonly AppPermissionGrant[] = []
+  ): Promise<AppLibraryState> {
     const current = installer.get(id)
     if (!current) throw new Error('not_installed')
     const { catalog } = await catalogFor(current.source)
@@ -793,10 +894,13 @@ export function createAppPackagesHost(
       if (!repository || thirdPartyReleaseRepository(current.origin) !== repository)
         throw new InstallError('author_changed')
     }
+    const asked = entry.permissions.filter(
+      (grant) => !current.manifest.permissions.includes(grant) && added.includes(grant)
+    )
     await installFrom(
       current.source,
       id,
-      current.grants.filter((grant) => entry.permissions.includes(grant)),
+      [...current.grants.filter((grant) => entry.permissions.includes(grant)), ...asked],
       current
     )
     return state()
@@ -807,6 +911,7 @@ export function createAppPackagesHost(
     // Secrets live outside the data folder; "delete data" takes them too. Read before the folder goes.
     const secretKeys = keepData || !installer.get(id) ? [] : secretNames(id)
     installer.uninstall(id, { keepData })
+    trust.setFullAccess(id, false)
     if (!keepData) {
       for (const key of secretKeys) {
         try {
@@ -820,6 +925,20 @@ export function createAppPackagesHost(
     return state()
   }
 
+  /**
+   * Switches a downloaded app's Full access: on, its views load in Adea's window and its sidecar
+   * runs without the sandbox. Takes effect when the window next loads apps (a restart).
+   */
+  function setFullAccess(id: string, on: boolean): AppLibraryState {
+    const app = installer.get(id)
+    if (!app) throw new Error('not_installed')
+    if (appRuntime(app.source) === 'page') throw new Error('full_access_not_needed')
+    if (on && !policy.fullAccess) throw new Error('blocked_by_policy')
+    trust.setFullAccess(id, on)
+    stopSidecars(id)
+    return state()
+  }
+
   function setGrants(id: string, grants: readonly AppPermissionGrant[]): AppLibraryState {
     installer.setGrants(id, grants)
     // A sidecar started under wider grants doesn't keep running under narrower ones.
@@ -830,6 +949,7 @@ export function createAppPackagesHost(
   function addSource(raw: unknown, token: string | null): AppLibraryState {
     const source = parseAppSource(raw)
     if (!source) throw new Error('source_invalid')
+    if (policy.sources && !policy.sources.has(source.id)) throw new Error('blocked_by_policy')
     sources.add(source, token)
     refreshing.delete(source.id)
     catalogs.delete(source.id)
@@ -857,7 +977,9 @@ export function createAppPackagesHost(
           bytes: staged.bytes,
           unpackedBytes: staged.unpackedBytes,
         },
-        ...(mine ? { installed: { version: mine.version, grants: mine.grants } } : {}),
+        ...(mine ? installedState(mine) : {}),
+        runtime: appRuntime(source),
+        publisherTrusted: publisherTrusted(source, manifest.publisher, staged.origin),
         updateAvailable: false,
       },
     }
@@ -875,6 +997,14 @@ export function createAppPackagesHost(
       throw new Error(code)
     }
     if (adeaRevocation(manifest.id, manifest.version)) fail('app_revoked')
+    if (
+      !policyAllows(
+        policy,
+        staged.from === 'folder' ? LOCAL_SOURCE_ID : LINK_SOURCE_ID,
+        manifest.id
+      )
+    )
+      fail('blocked_by_policy')
     if (compareSemver(manifest.minAdea, options.adeaVersion) > 0) fail('app_not_available')
     const mine = installer.get(manifest.id)
     if (mine && mine.source !== LINK_SOURCE_ID && mine.source !== LOCAL_SOURCE_ID)
@@ -897,6 +1027,7 @@ export function createAppPackagesHost(
       if (url.protocol !== 'https:') throw new Error('link_invalid')
       const source = sourceFromCatalogLink(url.toString())
       if (!source) throw new Error('link_invalid')
+      if (policy.sources && !policy.sources.has(source.id)) throw new Error('blocked_by_policy')
       const existing = sources.get(source.id)
       if (!existing) sources.add(source, null)
       refreshing.delete(source.id)
@@ -933,13 +1064,16 @@ export function createAppPackagesHost(
     if (!staged) throw new Error('staged_expired')
     await readAdeaRevocations()
     checkStaged(staged)
-    stopSidecars(staged.manifest.id)
     const source = staged.from === 'folder' ? LOCAL_SOURCE_ID : LINK_SOURCE_ID
+    const { publisher } = staged.manifest
+    const origin = staged.origin
+    stopSidecars(staged.manifest.id)
     try {
       installer.commitStaged(token, { source, grants })
     } catch (error) {
       refusal(error)
     }
+    recordTrust(source, publisher, origin)
     setEnabled(staged.manifest.id, true)
     return state()
   }
@@ -970,12 +1104,13 @@ export function createAppPackagesHost(
       if (app.manifest.kind !== 'module' || !entry || app.manifest.sdk === undefined) return []
       if (adeaRevocation(app.id, app.version) || sourceRevocation(app.source, app.id, app.version))
         return []
+      if (!policyAllows(policy, app.source, app.id)) return []
       if (!installer.verify(app.id).ok) return []
       const beside = `${entry.slice(0, -'.js'.length)}.css`
       const css =
         app.manifest.module?.css ?? (Object.hasOwn(app.files, beside) ? beside : undefined)
       const base = `${APP_ROUTE_PREFIX}${app.id}/${app.version}/`
-      const runtime = appRuntime(app.source)
+      const runtime = runtimeOf(app)
       const file = (path: string) => base + path.split('/').map(encodeURIComponent).join('/')
       return [
         {
@@ -1097,7 +1232,7 @@ export function createAppPackagesHost(
       return notFound()
     if (frame) {
       // Each file the frame loads is still checked as it is served.
-      if (!origin || appRuntime(app.source) !== 'frame') return notFound()
+      if (!origin || runtimeOf(app) !== 'frame') return notFound()
       return frameResponse({
         origin,
         base: `${APP_ROUTE_PREFIX}${id}/${version}/`,
@@ -1259,6 +1394,7 @@ export function createAppPackagesHost(
       !app ||
       !sidecar ||
       off.has(id) ||
+      !policyAllows(policy, app.source, id) ||
       adeaRevocation(id, app.version) ||
       sourceRevocation(app.source, id, app.version)
     )
@@ -1317,11 +1453,7 @@ export function createAppPackagesHost(
         confine?: (info: Readonly<Record<string, unknown>>) => Record<string, unknown>
         release?: () => void
       } = { argv, env }
-      if (
-        sandbox?.platform &&
-        appRuntime(app.source) === 'frame' &&
-        !sidecarRunsUnsandboxed(app.grants)
-      ) {
+      if (sandbox?.platform && runtimeOf(app) === 'frame' && !sidecarRunsUnsandboxed(app.grants)) {
         try {
           launch = await sandbox.wrap({
             argv,
@@ -1471,6 +1603,7 @@ export function createAppPackagesHost(
     storage,
     secrets,
     setEnabled,
+    setFullAccess,
     sidecarState,
     startSidecar,
     restartSidecar,
@@ -1482,6 +1615,17 @@ export function createAppPackagesHost(
       stopSidecars()
       void sandbox?.close()
     },
+  })
+}
+
+/** The key the owner trusts an app's publisher under (`trust.ts`). */
+function trustKey(source: string, publisher: string, origin: string | undefined): string {
+  const repository =
+    source === THIRD_PARTY_SOURCE_ID && origin ? thirdPartyReleaseRepository(origin) : undefined
+  return publisherKey({
+    source,
+    publisher,
+    ...(repository ? { repository } : origin && source === LINK_SOURCE_ID ? { origin } : {}),
   })
 }
 
@@ -1516,7 +1660,19 @@ export function appPackagesCommands(
           grants: grantsFrom(args?.grants),
         })
         .catch(refusal),
-    app_packages_update: (args) => host.update(stringArg(args, 'id')).catch(refusal),
+    // `grants`: what the new version asks for that the owner allowed in the update dialog.
+    app_packages_update: (args) =>
+      host
+        .update(stringArg(args, 'id'), args?.grants === undefined ? [] : grantsFrom(args.grants))
+        .catch(refusal),
+    app_packages_set_full_access: (args) => {
+      if (typeof args?.on !== 'boolean') throw new Error('on_invalid')
+      try {
+        return host.setFullAccess(stringArg(args, 'id'), args.on)
+      } catch (error) {
+        return refusal(error)
+      }
+    },
     app_packages_uninstall: (args) => {
       try {
         return host.uninstall(stringArg(args, 'id'), args?.keepData !== false)
