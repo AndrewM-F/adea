@@ -874,8 +874,15 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // precheck, a schedule's late-run limit, restarted steps): 8,881,366 raw / 3,017,538 gzip / 714
 // files, then 8,884,821 / 3,018,560 / 714 (+3,455 / +1,022, no new files). Startup and every view
 // stay inside their caps. The total is set to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 18 2026 23:20Z with `bun apps/desktop/scripts/client.ts` on main 77dcab55 merged
+// with the guest link follow-ups (#409 F4/F5: Settings › General › Guest links, its own lazy chunk,
+// and the guest origin a create may name): 8,889,241 raw / 3,020,357 gzip / 715 files against
+// main's 8,884,821 / 3,018,560 / 714 (+4,420 / +1,797, one new chunk). Startup and every view stay
+// inside their caps. The total is set to the measured build, gzip rounded up to 256 bytes, and the
+// file count grows by the one chunk.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_884_821, gzipBytes: 3_018_752, fileCount: 714 },
+  total: { rawBytes: 8_889_241, gzipBytes: 3_020_544, fileCount: 715 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
