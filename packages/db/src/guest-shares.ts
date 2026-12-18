@@ -56,7 +56,7 @@ export const GUEST_SHARE_MAX_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
 /** How long an ended share's row (no ciphertext, no suggestions) stays for the owner's list. */
 export const GUEST_SHARE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 /** Rows one sweep touches per statement, so a list never waits on a large backlog. */
-const SWEEP_BATCH = 200
+export const GUEST_SHARE_SWEEP_BATCH = 200
 const DAY_MS = 24 * 60 * 60 * 1000
 
 export type GuestShareRecord = Readonly<{
@@ -271,8 +271,11 @@ export async function createGuestShare(
 /**
  * Drops what expiry and revoke leave behind, a bounded batch at a time: the ciphertext of expired
  * shares, the suggestions of ended shares and the ones the owner already decided, and the rows of
- * shares that ended more than GUEST_SHARE_RETENTION_MS ago. There is no scheduler on the relay, so
- * the owner's list runs it; a guest's open drops its own expired share's ciphertext.
+ * shares that ended more than GUEST_SHARE_RETENTION_MS ago. The Worker's hourly cron runs it until
+ * a pass comes back short (`apps/web/src/server/guest-share-sweep.ts`); the owner's list runs one
+ * pass too, and a guest's open drops its own expired share's ciphertext. Each statement only
+ * touches rows that still need it, so running it again, or alongside another sweep, changes
+ * nothing twice.
  */
 export async function sweepGuestShares(
   database: AgentHqDatabase,
@@ -284,7 +287,7 @@ export async function sweepGuestShares(
     .select({ id: shares.id })
     .from(shares)
     .where(and(isNotNull(shares.sealed), lte(shares.expiresAt, now)))
-    .limit(SWEEP_BATCH)
+    .limit(GUEST_SHARE_SWEEP_BATCH)
   const expired = await database
     .update(shares)
     .set({ sealed: null })
@@ -297,7 +300,7 @@ export async function sweepGuestShares(
     .where(
       or(ne(feedback.state, 'pending'), isNotNull(shares.revokedAt), lte(shares.expiresAt, now))
     )
-    .limit(SWEEP_BATCH)
+    .limit(GUEST_SHARE_SWEEP_BATCH)
   const dropped = await database
     .delete(feedback)
     .where(inArray(feedback.id, doneIds))
@@ -307,7 +310,7 @@ export async function sweepGuestShares(
     .select({ id: shares.id })
     .from(shares)
     .where(sql`coalesce(${shares.revokedAt}, ${shares.expiresAt}) < ${at(cutoff)}`)
-    .limit(SWEEP_BATCH)
+    .limit(GUEST_SHARE_SWEEP_BATCH)
   const deleted = await database
     .delete(shares)
     .where(inArray(shares.id, oldIds))

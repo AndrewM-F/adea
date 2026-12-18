@@ -320,9 +320,16 @@ describe.skipIf(!connectionUrl)('guest shares (#409)', () => {
       .where(eq(conversationGuestFeedback.shareId, share.id))
     expect(waiting).toHaveLength(0)
     // Past retention the rows go too.
-    await sweepGuestShares(connection.db, new Date(later.getTime() + GUEST_SHARE_RETENTION_MS))
+    const pastRetention = new Date(later.getTime() + GUEST_SHARE_RETENTION_MS)
+    await sweepGuestShares(connection.db, pastRetention)
     expect(await row(share.id)).toBeUndefined()
     expect(await row(other.share.id)).toBeUndefined()
+    // The scheduled sweep repeats: a second run finds nothing left to change.
+    expect(await sweepGuestShares(connection.db, pastRetention)).toEqual({
+      expired: 0,
+      feedback: 0,
+      deleted: 0,
+    })
   })
 
   test('an owner who can no longer read the conversation stops showing it and hearing from it', async () => {

@@ -111,7 +111,7 @@ marks a GAP. S, T, R, I, D and E are the STRIDE classes.
 | ---------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Owner picks an unbounded lifetime  | E      | `GUEST_SHARE_LIFETIMES` allows `1h`, `24h`, `7d` only; `guestShareCreateResponse` refuses anything else and computes `expiresAt` on the server.                                                                                                                                                              |
 | Expired link still opens           | S, I   | `openGuestShare` (`packages/db/src/guest-shares.ts`) refuses when `expiresAt <= now` and clears that share's ciphertext; the binding update requires `live(now)`; `submitGuestFeedback` requires `live(now)`. Test: "stop at expiry and on revoke" (web) and "expiry drops the ciphertext" (DB integration). |
-| Expired ciphertext lingers at rest | I      | `sweepGuestShares` drops expired ciphertext, ended suggestions and rows 30 days after they ended. **GAP (low, follow-up F1):** it runs only when an owner lists shares or a guest opens an expired one; there is no scheduler, so ciphertext can outlive expiry on an idle relay.                            |
+| Expired ciphertext lingers at rest | I      | `sweepGuestShares` drops expired ciphertext, ended suggestions and rows 30 days after they ended. The Worker's hourly cron runs it until a pass comes back short (`runGuestShareSweep`, `apps/web/src/server/guest-share-sweep.ts`; F1, done).                                                               |
 
 ### 3. Revocation
 
@@ -194,8 +194,8 @@ marks a GAP. S, T, R, I, D and E are the STRIDE classes.
 
 None of these blocks the feature. Each should be its own issue linked from #409.
 
-- **F1 (low):** run `sweepGuestShares` on a Worker cron trigger so expired ciphertext is dropped
-  without waiting for an owner's list.
+- **F1 (low), done:** `sweepGuestShares` runs on the Worker's hourly cron trigger, so expired
+  ciphertext is dropped without waiting for an owner's list.
 - **F2 (info):** review 2 N4, partial indexes for the sweep (`sealed is not null`, `expires_at`)
   and an index on `owner_user_id` for `shareCounts`. Use migration 0090: 0089 is taken by
   `0089_external_agent_bindings.sql`.
