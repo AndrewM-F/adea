@@ -332,6 +332,9 @@ const client = {
   // The machine connection asks whether this device serves the Agent view itself (adea 8d1958f);
   // the harness has no local agent, so it keeps the hosted path.
   hasLocalAgent: () => false,
+  // Nor does it link agents that live with a provider, so the shell starts no external-agent
+  // carrier (adea !1781).
+  canLinkExternalAgents: () => false,
   localAgentPort: () => undefined,
   eventStreamHeaders: () => ({}),
   workspaceEventStreamUrl: () => undefined,
