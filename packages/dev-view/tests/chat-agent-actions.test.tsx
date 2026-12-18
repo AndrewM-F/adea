@@ -11,6 +11,7 @@ const { render } = await import('@solidjs/web')
 const { ChatView } = await import('../src/chat/chat-view')
 const { transcriptWindow } = await import('../src/chat/model/transcript')
 const { sessionLineageStore } = await import('../src/chat/model/session-lineage')
+const { registerTuiBridge } = await import('../src/terminal/tui-bridge')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -85,13 +86,25 @@ function mount(options: {
   idle?: boolean
   onRestarted?: (conversation: { runtimeSessionId: string; generation: number }) => void
   onOpenConversation?: (conversation: { runtimeSessionId: string }) => void
+  /** The agent runs in this terminal, and chat drives it by its screen (no turns logged yet). */
+  terminalId?: string
 }) {
   const host = document.createElement('div')
   document.body.append(host)
   let runState = options.working ? 'working' : options.idle ? 'awaiting_input' : 'completed'
+  // A session whose agent runs in a terminal and has logged no turn yet: only its run's start.
+  const shown = options.terminalId
+    ? [
+        event(
+          'run.created',
+          { harnessRunId: 'run-a', terminalId: options.terminalId, transport: 'pty_process' },
+          'created-1'
+        ),
+      ]
+    : events
   const model = {
     openTranscript: async () => ({
-      state: () => transcriptWindow(events, { ...identity, fromSequence: '1', limit: 1_000 }),
+      state: () => transcriptWindow(shown, { ...identity, fromSequence: '1', limit: 1_000 }),
       subscribe: () => () => {},
       deliveredThrough: () => undefined,
       loadOlder: async () => {},
@@ -115,6 +128,7 @@ function mount(options: {
         startedAt: '2026-12-15T10:00:00Z',
         generation: 2,
         version: 1,
+        ...(options.terminalId ? { terminalId: options.terminalId, terminalGeneration: 1 } : {}),
       },
     ],
     create: async () => conversation('session-new'),
@@ -269,6 +283,33 @@ test('switching from an idle agent asks for no stop confirmation and still stops
     await flush(20)
     expect(opened).toEqual(['session-new'])
   } finally {
+    view.dispose()
+  }
+})
+
+// Omarchy device re-run (Dec 18): Compare did nothing in a session with no turns yet. Its chat read
+// the agent's terminal screen (no agent log to follow yet), and the dialogs were mounted only beside
+// the structured transcript, so the click opened nothing. The brief is typed in the dialog, so a
+// comparison needs no turn of the session's own.
+test('Compare opens in a chat that drives its agent in a terminal with no turns yet', async () => {
+  const unregister = registerTuiBridge('term-1', {
+    write: () => true,
+    bracketedPaste: () => false,
+    screen: () => ({ lines: [], cursor: { row: 0, col: 0 } }) as never,
+    onChange: () => () => {},
+  })
+  const view = mount({ withAgents: true, idle: true, terminalId: 'term-1' })
+  try {
+    for (let tick = 0; tick < 40 && !view.host.querySelector('[data-chat-compare]'); tick += 1)
+      await flush()
+    const compare = view.host.querySelector<HTMLButtonElement>('[data-chat-compare]')
+    expect(compare).not.toBeNull()
+    compare!.click()
+    for (let tick = 0; tick < 40 && !document.querySelector('[data-comparison-dialog]'); tick += 1)
+      await flush()
+    expect(document.querySelector('[data-comparison-dialog]')).not.toBeNull()
+  } finally {
+    unregister()
     view.dispose()
   }
 })

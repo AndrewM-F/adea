@@ -1120,6 +1120,7 @@ const appWindows = createAppWindows({
   workspaceId: () => identity.currentScope().workspaceId,
   log: shellLog,
   onClosed: (id) => {
+    gateway.closeWindowStreams(id)
     authority.revokeWindowChannels(id)
     if (lastFocusedAppWindow === id) lastFocusedAppWindow = 'main'
   },

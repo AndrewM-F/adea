@@ -273,3 +273,58 @@ test('Clean up lists the uncommitted files first, then removes the session and i
     host.remove()
   }
 })
+
+const firstRow = () => document.querySelector('[data-comparison-row="0"]')?.textContent ?? ''
+
+// Omarchy device re-run (Dec 18): the table's rows stayed at "Starting · 0s" until Refresh. While
+// a candidate is still on its way the table now reads its candidates again on its own.
+test('the table follows candidates on their way without Refresh', async () => {
+  const { journal, runtime, model } = setup()
+  let state: HarnessRun['state'] = 'starting'
+  const live = {
+    ...model,
+    runs: async (id: string) => [
+      {
+        id: `run-${id}`,
+        scope,
+        runtimeSessionId: id,
+        installationId: 'x',
+        agentProfile: { id: 'profile-1', version: 1 },
+        state,
+        generation: 1,
+        startedAt: '2026-12-18T10:00:00Z',
+        version: 1,
+      } as HarnessRun,
+    ],
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ComparisonDialog
+        conversation={conversation('session-src') as never}
+        initialBrief=""
+        model={live as never}
+        runtime={runtime as never}
+        choices={async () => ({ agentProfile: { id: 'profile-1', version: 1 }, harnesses: [] })}
+        journal={journal}
+        onOpen={() => {}}
+        onClose={() => {}}
+      />
+    ),
+    host
+  )
+  try {
+    await flush()
+    button('Open')!.click()
+    await flush(20)
+    expect(firstRow()).toContain('Starting')
+    state = 'awaiting_input'
+    for (let tick = 0; tick < 50 && !firstRow().includes('Finished'); tick += 1)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(firstRow()).toContain('Finished')
+  } finally {
+    dispose()
+    host.remove()
+  }
+}, 10_000)

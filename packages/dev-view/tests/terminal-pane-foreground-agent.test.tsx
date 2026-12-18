@@ -40,7 +40,7 @@ async function until(check: () => boolean, what: string): Promise<void> {
   throw new Error(`timed out waiting for ${what}`)
 }
 
-function mount() {
+function mount(agentProgram?: CliAgent) {
   let handlers: TerminalStreamHandlers | undefined
   const connect = (next: TerminalStreamHandlers): TerminalStreamSocket => {
     handlers = next
@@ -67,6 +67,7 @@ function mount() {
         heartbeatMode="server_only"
         onAgent={(agent) => agents.push(agent)}
         onForeground={(program) => foregrounds.push(program)}
+        {...(agentProgram ? { agentProgram } : {})}
       />
     ),
     container
@@ -124,5 +125,26 @@ test("a command's end drops the foreground it ran with before Core's next report
   pane.output(event('C', 'dv'))
   await until(() => pane.buttonAgent() === 'devin', 'the Devin button again')
   expect(pane.lastForeground()).toBe('devin')
+  pane.done()
+})
+
+// Dec 18 device re-run on Arch (omarchy), after !1819: a Claude Code session's pane header and tab
+// still read "Terminal". The shell's hooks swallowed the harness's "command started" mark, so its
+// block stayed at the prompt the host typed it at, and Core's foreground named no agent (not
+// Claude Code's versioned file, which !1819 handles, and `node` for Pi). The session was launched
+// as that harness and its run is live in the terminal: the pane names it until the shell draws its
+// next prompt, which it does only once the harness quit.
+test("the host's harness is named at the prompt it was typed at, whatever Core puts in front", async () => {
+  const claudeCode: CliAgent = { id: 'claude-code', name: 'Claude Code' }
+  const pane = mount(claudeCode)
+  await pane.ready()
+  pane.output(event('S', 'bash;adea') + event('P', '/repo') + event('A', ''))
+  await until(() => pane.lastAgent() === 'claude-code', 'the harness named with no foreground')
+  pane.output(event('F', 'node'))
+  await settle()
+  expect(pane.lastAgent()).toBe('claude-code')
+  // The harness quit: the shell's next prompt, and nothing in front.
+  pane.output(event('F', '') + event('A', ''))
+  await until(() => pane.lastAgent() === undefined, 'a shell again')
   pane.done()
 })

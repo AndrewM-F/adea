@@ -377,6 +377,26 @@ export function createChannelGateway(input: {
     if (streamHandlers.get(protocol) === provider) streamHandlers.delete(protocol)
   }
 
+  /** Sockets carrying an attached stream, so a closed pop-out window's can be ended. */
+  const streamSockets = new Set<ChannelSocket>()
+
+  /**
+   * Ends the streams a pop-out window's pages opened (the window closed). Revoking its channels
+   * refuses new commands and grants but leaves an attached stream running, and a terminal input
+   * stream that outlived its window kept the terminal's input from the main window (adea#404).
+   * Run before the window's channels are revoked: the channel names the window.
+   */
+  function closeWindowStreams(windowId: string): number {
+    let closed = 0
+    for (const socket of streamSockets) {
+      const stream = socket.data.stream
+      if (!stream || authority.channelWindowId(stream.grant.channelId) !== windowId) continue
+      closeStream(socket, socket.data, 'revoked', 'the window closed')
+      closed += 1
+    }
+    return closed
+  }
+
   function closeStream(
     socket: ChannelSocket,
     data: SocketData,
@@ -385,6 +405,7 @@ export function createChannelGateway(input: {
   ): void {
     const closing = data.stream
     data.stream = undefined
+    streamSockets.delete(socket)
     closing?.inbound.markClosed()
     try {
       closing?.onClose?.()
@@ -475,6 +496,7 @@ export function createChannelGateway(input: {
         close: (code, reason) => closeStream(socket, data, code, reason),
       }
       data.stream = session
+      streamSockets.add(socket)
       session.send({
         type: 'opened',
         protocol: grant.protocol,
@@ -701,6 +723,7 @@ export function createChannelGateway(input: {
       const closing = data.stream
       data.stream?.inbound.markClosed()
       data.stream = undefined
+      streamSockets.delete(socket)
       try {
         closing?.onClose?.()
       } catch {
@@ -727,6 +750,7 @@ export function createChannelGateway(input: {
     queuedBytes,
     registerStreamHandler,
     unregisterStreamHandler,
+    closeWindowStreams,
     LEGACY_INVOKE_PROOF_CONTEXT,
   }
 }
