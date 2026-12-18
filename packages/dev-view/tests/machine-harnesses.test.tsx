@@ -425,6 +425,40 @@ describe('MachineHarnessesPanel', () => {
     dispose()
   })
 
+  test('an install found on disk but never run reads Not checked yet, then Checking, never Unhealthy', async () => {
+    // Startup discovery does not run CLIs: such an install has the placeholder health `degraded`
+    // and no version until a rescan (omarchy device run, Dec 18).
+    let finishScan: (() => void) | undefined
+    const { runtime } = fakeRuntime({
+      'dev.harness.inventory': (command) =>
+        snapshot(command.scope, [
+          installation(command.scope, 'pi', 'Pi', { version: undefined, health: 'degraded' }),
+        ]),
+      'dev.harness.inventoryRefresh': (command) =>
+        new Promise((resolve) => {
+          finishScan = () => resolve(snapshot(command.scope, []))
+        }),
+    })
+    const { container, dispose } = mount(runtime, 'local')
+    await settle()
+    const row = () => container.querySelector('[data-harness-id="pi"]')
+    expect(row()?.textContent).not.toContain('Unhealthy')
+    expect(row()?.querySelector('[data-harness-unchecked]')?.textContent).toContain(
+      'Not checked yet'
+    )
+    const rescan = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Rescan'
+    )
+    rescan!.click()
+    await settle()
+    expect(row()?.querySelector('[role="status"][aria-label="Checking Pi"]')).not.toBeNull()
+    expect(row()?.textContent).not.toContain('Unhealthy')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    finishScan?.()
+    await settle()
+    dispose()
+  })
+
   test('a machine with no harness still works as a plain shell', async () => {
     const { runtime } = fakeRuntime({
       'dev.harness.inventory': (command) => snapshot(command.scope, []),

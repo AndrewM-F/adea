@@ -35,10 +35,32 @@ export function agentStatus(
   const host = view.inventory?.machineId === machineId ? view.inventory.host : undefined
   if (!host) return { label: 'Checking', tone: 'pending' }
   if (!host.scanned) return { label: view.scanning ? 'Scanning' : 'Not scanned', tone: 'pending' }
+  // Installs found on disk but never run are being checked: a neutral wait, never a fault.
+  if (view.scanning && host.entries.some((entry) => entry.unchecked))
+    return { label: 'Checking', tone: 'pending' }
   const installed = host.entries.filter((entry) => entry.state !== 'available').length
   return installed === 0
     ? { label: 'None yet', tone: 'neutral' }
     : { label: `${installed} installed`, tone: 'success' }
+}
+
+/**
+ * Whether onboarding runs a machine's check when it shows: never scanned, or an install there was
+ * only found on disk (startup discovery does not run CLIs), which would otherwise wait on Rescan.
+ */
+export function needsCheck(
+  controller: MachineHarnessesController,
+  machineId: FolderHostId
+): boolean {
+  const view = controller.viewFor(machineId)
+  if (view.target?.kind !== 'ready' || !view.inventory) return false
+  if (view.inventory.machineId !== machineId) return false
+  const host = view.inventory.host
+  // Rescan runs installs, so only where the person may change that machine.
+  return (
+    !host.scanned ||
+    (view.target.access === 'full' && host.entries.some((entry) => entry.unchecked === true))
+  )
 }
 
 /** Preferred harnesses that one click would install on more than one machine. */
@@ -70,12 +92,11 @@ export function AgentsStage(props: {
   const [shown, setShown] = createSignal<FolderHostId>(props.targets[0]!.id)
   const ids = () => props.targets.map((target) => target.id)
   onSettled(() => {
-    // Every machine reads its inventory; one never scanned is scanned (a recheck, not an install).
+    // Every machine reads its inventory; one never scanned, or with installs found on disk but
+    // never run, is scanned once (a recheck, not an install), so no row waits on a Rescan press.
     for (const id of ids())
       void props.controller.load(id).then(() => {
-        const view = props.controller.viewFor(id)
-        if (view.target?.kind === 'ready' && view.inventory && !view.inventory.host.scanned)
-          void props.controller.rescan(id)
+        if (needsCheck(props.controller, id)) void props.controller.rescan(id)
       })
   })
   const installOnAll = (harnessId: string, machines: readonly FolderHostId[]) => {

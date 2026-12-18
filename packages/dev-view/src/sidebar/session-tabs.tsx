@@ -16,6 +16,8 @@
 // times, that deletes the worktree, and its menu gets Delete worktree. Right-clicking a tab opens its menu and keeps the
 // hover card shut until the pointer leaves the tab.
 // A sleeping session (adea#394) shows a moon; its menu offers Wake, an idle one's offers Sleep.
+// Where the host can make windows (desktop, adea#404), a session's menu offers Open in new window:
+// in this layout the tabs are the only place a single session is listed.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
 import {
@@ -35,7 +37,7 @@ import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import type { NavMenuChoice } from '@adea-ai/workspace-nav/adapters'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
-import { Moon, Pencil, Plus, Sun, Trash2, X } from '@lucide/solid'
+import { AppWindow, Moon, Pencil, Plus, Sun, Trash2, X } from '@lucide/solid'
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -114,6 +116,8 @@ export type DevSessionTabsProps = Readonly<{
   onSleep?: (id: string) => void
   /** Wakes a sleeping session (its menu's Wake). */
   onWake?: (id: string) => void
+  /** Shows the session in a native window of its own; absent where the host cannot (adea#404). */
+  onOpenInNewWindow?: (id: string) => void
   /** Absent while no session can start (no runtime, or the project has no repository). */
   onNew?: () => void
   /** The project's folders, the one New session starts in checked; two or more show the picker. */
@@ -352,6 +356,17 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                             >
                               <Sun aria-hidden="true" />
                               Wake
+                            </ContextMenuItem>
+                          )}
+                        </Show>
+                        <Show when={!tab().closed && props.onOpenInNewWindow}>
+                          {(open) => (
+                            <ContextMenuItem
+                              data-dev-session-tab-new-window-item=""
+                              onSelect={() => open()(tab().id)}
+                            >
+                              <AppWindow aria-hidden="true" />
+                              Open in new window
                             </ContextMenuItem>
                           )}
                         </Show>

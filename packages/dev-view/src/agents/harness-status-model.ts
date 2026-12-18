@@ -15,6 +15,7 @@ import type {
   HarnessRunState,
   RuntimeConnectionInventorySnapshot,
 } from '@adea-ai/types/dev-runtime'
+import { harnessInstallChecked } from '@adea-ai/types/machine-harness'
 
 export type HarnessStatusTone = 'neutral' | 'progress' | 'success' | 'failure' | 'unknown'
 
@@ -129,6 +130,7 @@ export type InstallationDisplayState =
   | 'disabled'
   | 'auth_required'
   | 'unhealthy'
+  | 'unchecked'
   | 'not_installed'
 
 /**
@@ -144,11 +146,15 @@ export function installationDisplayState(input: {
   discovered?: {
     auth: 'ready' | 'required' | 'expired' | 'unknown'
     health: 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
+    /** False for an install found on disk but never run (`harnessInstallChecked`). */
+    checked?: boolean
   }
 }): InstallationDisplayState {
   if (input.preference && !input.preference.enabled) return 'disabled'
   if (!input.discovered) return 'not_installed'
   if (input.discovered.auth !== 'ready') return 'auth_required'
+  // Never run, so its health is not known: a neutral state until a rescan checks it.
+  if (input.discovered.checked === false) return 'unchecked'
   if (input.discovered.health !== 'healthy') return 'unhealthy'
   return 'ready'
 }
@@ -158,6 +164,7 @@ export const INSTALLATION_STATE_LABELS: Readonly<Record<InstallationDisplayState
   disabled: 'Disabled',
   auth_required: 'Authentication required',
   unhealthy: 'Unhealthy',
+  unchecked: 'Not checked yet',
   not_installed: 'Not installed',
 }
 
@@ -252,6 +259,7 @@ export function buildHarnessInventoryRows(input: {
     discovered?: {
       auth: 'ready' | 'required' | 'expired' | 'unknown'
       health: 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
+      checked: boolean
     }
     capabilities: readonly string[]
     blockers: readonly string[]
@@ -293,7 +301,7 @@ export function buildHarnessInventoryRows(input: {
       family: entry.family,
       name: entry.displayName,
       ...(entry.version !== undefined ? { version: entry.version } : {}),
-      discovered: { auth: entry.auth, health: entry.health },
+      discovered: { auth: entry.auth, health: entry.health, checked: harnessInstallChecked(entry) },
       capabilities: entry.capabilities,
       blockers: entry.eligibility.blockers.map((blocker) => blocker.message),
       eligible: entry.eligibility.eligible,

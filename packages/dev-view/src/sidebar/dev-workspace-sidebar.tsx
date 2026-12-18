@@ -1952,6 +1952,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
   }
 
+  /**
+   * A session tab's "Open in new window" (adea#404): the horizontal layout lists a project's
+   * sessions only as tabs, so the tab is where one session pops out, as its row does in the
+   * vertical layout.
+   */
+  const openTabInNewWindow = (leafId: string) => {
+    const project = selectedNavProject()
+    const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
+    if (project && leaf) leafAction('open-in-new-window', leaf, project)
+  }
   const leafAction = (id: NavMenuItemId, leaf: NavLeaf, project: NavProject, choice?: string) => {
     if (id === 'open-in-new-window') {
       const target = source().targets.get(leaf.id)
@@ -4180,6 +4190,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     onWake: wakeLeaf,
                   }
                 : {})}
+              {...(props.openInNewWindow ? { onOpenInNewWindow: openTabInNewWindow } : {})}
               {...(production() && selectedNavProject()
                 ? {
                     onNew: () => newSession(selectedNavProject()!),
