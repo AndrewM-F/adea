@@ -2308,6 +2308,8 @@ export type PeerMachine = Readonly<{
   install?: AdeaInstall
   worktreeSessions?: true
   sandboxSessions?: true
+  /** The machine shares its usage-limit rows (`peer.usage.limits`, adea#403). */
+  usageLimits?: true
 }> &
   MachineDescription
 
@@ -5782,6 +5784,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'install',
         'worktreeSessions',
         'sandboxSessions',
+        'usageLimits',
       ],
       path
     )
@@ -5796,6 +5799,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
       fail(`${path}.worktreeSessions`, 'expected true')
     if (item.sandboxSessions !== undefined && item.sandboxSessions !== true)
       fail(`${path}.sandboxSessions`, 'expected true')
+    if (item.usageLimits !== undefined && item.usageLimits !== true)
+      fail(`${path}.usageLimits`, 'expected true')
     if (item.label !== undefined) stringValue(item.label, `${path}.label`, 1, 128)
     if (item.checkedAt !== undefined) timestamp(item.checkedAt, `${path}.checkedAt`)
     if (item.nickname !== undefined)

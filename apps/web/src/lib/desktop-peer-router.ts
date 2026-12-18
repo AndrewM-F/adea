@@ -255,6 +255,7 @@ export function createPeerRouter(input: {
                 label: seen.hello.label,
                 ...(seen.hello.worktreeSessions ? { worktreeSessions: true as const } : {}),
                 ...(seen.hello.sandboxSessions ? { sandboxSessions: true as const } : {}),
+                ...(seen.hello.usageLimits ? { usageLimits: true as const } : {}),
               }
             : {}),
           ...(seen && seen.at > 0 ? { checkedAt: new Date(seen.at).toISOString() } : {}),

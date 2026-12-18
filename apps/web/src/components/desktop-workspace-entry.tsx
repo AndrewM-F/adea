@@ -43,7 +43,7 @@ import {
   createDesktopNativeSessionInventoryDiagnosticService,
 } from '../lib/desktop-dev-runtime'
 import { desktopServiceClisService } from '../lib/desktop-service-clis'
-import { desktopUsageLimitsService } from '../lib/desktop-usage-limits'
+import { createDesktopUsageLimitsService } from '../lib/desktop-usage-limits'
 import { desktopProviderProfilesService } from '../lib/desktop-provider-profiles'
 import { desktopUserWorkflowsService } from '../lib/desktop-user-workflows'
 import { createDesktopWorkspaceConnectionsService } from '../lib/desktop-workspace-connections'
@@ -982,6 +982,8 @@ function DesktopWorkspace(props: {
     })
   }
   const connections = createDesktopWorkspaceConnectionsService(devRuntime)
+  // This machine's usage limits and, while Settings shows them, the other machines' (adea#403).
+  const usageLimits = createDesktopUsageLimitsService(devRuntime)
   const appPackages = createDesktopAppPackages(devRuntime)
   const nativeSessionInventoryDiagnostics = createMemo(() => {
     const context = props.nativeInventoryContext?.()
@@ -1170,7 +1172,7 @@ function DesktopWorkspace(props: {
         invoke('local_home_backup', { operation: 'restore', workspaceId, passphrase, file }),
       history: (workspaceId) => invoke('local_home_backup', { operation: 'history', workspaceId }),
     },
-    usageLimits: desktopUsageLimitsService,
+    usageLimits,
     providerProfiles: desktopProviderProfilesService,
     userWorkflows: desktopUserWorkflowsService,
     capabilities: desktopCapabilityProvider,

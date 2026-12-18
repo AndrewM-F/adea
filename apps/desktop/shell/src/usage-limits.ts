@@ -65,6 +65,10 @@ import {
 import { resolveExecutable } from './dev-runtime/discovery/probe'
 import { defaultPathProbe } from './dev-runtime/discovery/source'
 import { withTelemetryOptOut } from './telemetry-opt-out'
+import {
+  peerUsageSnapshot,
+  type PeerUsageSnapshot,
+} from '../../../../packages/types/src/peer-usage-limits'
 
 /** How much of a Codex rollout file one backwards read takes. */
 const CODEX_ROLLOUT_CHUNK_BYTES = 256 * 1024
@@ -2020,6 +2024,37 @@ export function markSameAccounts(
     const name = earlier.profileLabel ? `${earlier.label} (${earlier.profileLabel})` : earlier.label
     return { ...account, sameAccountAs: name }
   })
+}
+
+/** How long a reading taken for another machine stands before the next one reads again. */
+const PEER_SNAPSHOT_MS = 60_000
+
+/**
+ * This machine's latest usage-limit rows for the person's other machines (`peer.usage.limits`,
+ * adea#403). However many machines ask, rows are read at most once a minute, without a refresh,
+ * so each provider is still asked no more often than its own cache allows. Only the fields
+ * `peerUsageSnapshot` lists leave the machine.
+ */
+export function createPeerUsageSnapshots(
+  read: UsageLimitsHost['read'],
+  now: () => number = Date.now
+): () => Promise<PeerUsageSnapshot> {
+  let last: { at: number; snapshot: PeerUsageSnapshot } | undefined
+  let pending: Promise<PeerUsageSnapshot> | undefined
+  return () => {
+    if (last && now() - last.at < PEER_SNAPSHOT_MS) return Promise.resolve(last.snapshot)
+    pending ??= read()
+      .then((rows) => {
+        const at = now()
+        const snapshot = peerUsageSnapshot(rows, new Date(at))
+        last = { at, snapshot }
+        return snapshot
+      })
+      .finally(() => {
+        pending = undefined
+      })
+    return pending
+  }
 }
 
 /** A window that reset since it was read says nothing used since: it shows as unused. */

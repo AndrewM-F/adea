@@ -38,6 +38,10 @@ import {
   type PeerAccessTier,
   type PeerDevRequest,
 } from '../../../../../../packages/types/src/peer-dev'
+import {
+  PEER_USAGE_LIMITS_OPERATION,
+  type PeerUsageSnapshot,
+} from '../../../../../../packages/types/src/peer-usage-limits'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 import type { PeerDevCaller, PeerDevHost } from '../../pi-device/direct-dev'
@@ -275,6 +279,12 @@ export function createPeerDevRuntimeHost(input: {
   }>
   /** Refuses Git access to registered checkouts that overlap private server state. */
   peerGitCheckoutAllowed?: (worktreeId: string) => boolean
+  /**
+   * This machine's latest usage-limit rows as `peer.usage.limits` answers them (adea#403,
+   * peer-usage-limits.ts `peerUsageSnapshot`). Absent, `peer.hello` does not offer them and the
+   * request is refused.
+   */
+  usageLimits?: () => Promise<PeerUsageSnapshot>
   audit?: (line: string) => void
   now?: () => Date
 }): PeerDevHost & Readonly<{ detach(peerId?: string): void; checkGrants(): void }> {
@@ -462,6 +472,25 @@ export function createPeerDevRuntimeHost(input: {
     return undefined
   }
 
+  /**
+   * The latest usage-limit rows, for a person's other machine (adea#403). Octy is an agent, not
+   * the person, so it is not told which provider accounts are signed in here.
+   */
+  const usageLimits = async (request: PeerDevRequest, caller: PeerDevCaller): Promise<Answer> => {
+    if (!input.usageLimits)
+      return refused(404, 'usage_unavailable', 'Usage limits are not shared by this machine.')
+    if (isOctyCaller(caller)) return refused(403, 'unauthorized')
+    if (request.resource || Object.keys(request.body).length > 0)
+      return refused(400, 'PEER_DEV_INVALID')
+    try {
+      const snapshot = await input.usageLimits()
+      if (peerJsonBytes(snapshot) > PEER_DEV_MAX_ENVELOPE) return refused(413, 'PEER_DEV_TOO_LARGE')
+      return { status: 200, body: snapshot }
+    } catch {
+      return refused(503, 'unavailable', 'Usage limits could not be read on this machine.')
+    }
+  }
+
   const host: PeerDevHost = async (request, caller) => {
     if (request.operation === 'peer.hello')
       return {
@@ -474,8 +503,10 @@ export function createPeerDevRuntimeHost(input: {
           ...(caller.access === 'full' && (await input.sandboxSessions?.())
             ? { sandboxSessions: true }
             : {}),
+          ...(input.usageLimits && !isOctyCaller(caller) ? { usageLimits: true } : {}),
         },
       }
+    if (request.operation === PEER_USAGE_LIMITS_OPERATION) return usageLimits(request, caller)
     if (request.operation === 'peer.terminal.read' || request.operation === 'peer.terminal.write')
       return terminal(request, caller)
     if (

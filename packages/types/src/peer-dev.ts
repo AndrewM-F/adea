@@ -170,6 +170,9 @@ export const PEER_DEV_OPERATIONS = {
   'dev.prerequisites.defer': 'operate',
   // Octy's access on that machine (Settings › Octy › Machines), kept and changed only there.
   'dev.machine.octyGet': 'read',
+  // The machine's latest usage-limit rows (adea#403, peer-usage-limits.ts): plan usage and the
+  // verified account digest only, never a credential, so one account on two machines shows once.
+  'peer.usage.limits': 'read',
   // Folder sync (adea#317, folder-sync.ts): only for a pair that machine accepted from this one,
   // inside that pair's folder. Reading a folder's files is as much as running in it, so every
   // step needs `full`; a grant narrowed to `view` stops the pair at its next request.
@@ -339,6 +342,8 @@ export type PeerHello = Readonly<{
   worktreeSessions?: true
   /** The owning host reports its Sandbox provider ready to start sessions. */
   sandboxSessions?: true
+  /** The machine answers `peer.usage.limits` (adea#403). */
+  usageLimits?: true
 }>
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -363,6 +368,7 @@ export function parsePeerHello(value: unknown): PeerHello | undefined {
     ...(install ? { install } : {}),
     ...(value.worktreeSessions === true ? { worktreeSessions: true as const } : {}),
     ...(value.sandboxSessions === true ? { sandboxSessions: true as const } : {}),
+    ...(value.usageLimits === true ? { usageLimits: true as const } : {}),
   }
 }
 

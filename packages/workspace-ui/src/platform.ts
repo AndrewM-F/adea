@@ -919,6 +919,27 @@ export type UsageLimitAccount = Readonly<{
   accountKey?: string
   /** This account is already counted by the row with this label: Home shows it once. */
   sameAccountAs?: string
+  /**
+   * The person's other machines where the same verified account is signed in (adea#403): their
+   * rows are folded into this one (machine-usage.ts `mergeMachineUsage`).
+   */
+  alsoOn?: readonly string[]
+  /** The machine whose reading this row shows, when it is not this one. */
+  readOn?: string
+}>
+
+/**
+ * Another of the person's machines and its usage-limit rows (adea#403). `current`: read now;
+ * `stale`: the last reading, the machine cannot be read now; `unavailable`: never read and cannot
+ * be read now; `unsupported`: its Adea does not share usage limits.
+ */
+export type MachineUsage = Readonly<{
+  machineId: string
+  name: string
+  status: 'current' | 'stale' | 'unavailable' | 'unsupported'
+  /** When the machine took the reading shown. */
+  observedAt?: string
+  accounts: readonly UsageLimitAccount[]
 }>
 
 /**
@@ -1201,6 +1222,11 @@ export type UsageLimitsService = Readonly<{
   ): Promise<readonly UsageLimitAccount[]>
   /** Has the provider's own tool renew its sign-in, or open its browser sign-in. */
   renew?(provider: UsageLimitProvider): Promise<readonly UsageLimitAccount[]>
+  /**
+   * The person's other machines this app may read and their latest usage-limit rows (adea#403).
+   * Read while Settings › Providers › Usage limits is open; cached, never polled.
+   */
+  machines?(options?: Readonly<{ refresh?: boolean }>): Promise<readonly MachineUsage[]>
 }>
 
 /** A service's command-line tool found on this machine: the company, and the command typed. */

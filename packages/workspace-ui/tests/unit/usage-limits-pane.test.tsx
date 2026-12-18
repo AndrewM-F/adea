@@ -7,6 +7,7 @@ const { render } = await import('@solidjs/web')
 const { UsageLimitsPane, usageConnectedElsewhere, usageLimitSummary } =
   await import('../../src/usage-limits-pane')
 type Account = import('../../src/platform').UsageLimitAccount
+type MachineUsage = import('../../src/platform').MachineUsage
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -340,4 +341,72 @@ test('a used-up window says the account is limited and until when; no window is 
       now
     )
   ).toEndWith('Account not verified')
+})
+
+test('other machines list their own accounts; one verified account on two shows once (adea#403)', async () => {
+  const key = 'c'.repeat(32)
+  const here = account({
+    connected: true,
+    needsConsent: false,
+    state: 'ok',
+    windows: [{ id: '5h', label: '5-hour', usedPercent: 10 }],
+    identity: 'verified',
+    accountKey: key,
+  })
+  const there = (overrides: Partial<Account>) =>
+    account({ connected: true, needsConsent: false, state: 'ok', source: '', ...overrides })
+  const machines: readonly MachineUsage[] = [
+    {
+      machineId: 'studio',
+      name: 'Studio',
+      status: 'current',
+      observedAt: new Date().toISOString(),
+      accounts: [
+        there({
+          windows: [{ id: '5h', label: '5-hour', usedPercent: 50 }],
+          identity: 'verified',
+          accountKey: key,
+        }),
+        there({
+          provider: 'codex',
+          label: 'ChatGPT',
+          windows: [{ id: 'week', label: 'Week', usedPercent: 30 }],
+          identity: 'unverified',
+        }),
+      ],
+    },
+    { machineId: 'old', name: 'Old laptop', status: 'unsupported', accounts: [] },
+  ]
+  let asked = 0
+  dispose = render(
+    () => (
+      <UsageLimitsPane
+        service={{
+          read: async () => [here],
+          connect: async () => [here],
+          machines: async () => {
+            asked += 1
+            return machines
+          },
+        }}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  expect(asked).toBe(1)
+  const rows = [...document.querySelectorAll('[data-slot="usage-limit-row"]')]
+  // Claude here (with Studio named), then ChatGPT on Studio; Studio's Claude is folded in.
+  expect(rows.map((row) => row.getAttribute('data-provider'))).toEqual(['claude', 'codex'])
+  expect(rows[0]?.textContent).toContain('Also on Studio')
+  expect(rows[0]?.textContent).toContain('5-hour 90% left')
+  expect(rows[1]?.getAttribute('data-machine-id')).toBe('studio')
+  expect(rows[1]?.textContent).toContain('Week 70% left')
+  // Nothing on another machine's row changes it.
+  expect(rows[1]?.querySelector('button, [role="switch"], input')).toBeNull()
+  const headers = [...document.querySelectorAll('[data-slot="usage-limit-machine"]')]
+  expect(headers.map((header) => header.textContent)).toEqual([
+    'On StudioRead just now · One account counted above',
+    'On Old laptopUpdate Adea there to see its usage limits',
+  ])
 })

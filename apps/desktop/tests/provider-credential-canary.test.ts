@@ -1,7 +1,8 @@
 // Canary credentials (adea#403): a provider token planted in a profile's sign-in, echoed back in a
 // provider's error, and named in a harness's failure never reaches what leaves the host's
-// credential stores: the renderer's rows, the session event log the relay streams, the host's own
-// state files, or a log line.
+// credential stores: the renderer's rows, the usage rows another machine reads
+// (`peer.usage.limits`), the session event log the relay streams, the host's own state files, or a
+// log line.
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   mkdirSync,
@@ -21,7 +22,9 @@ import { createSessionEventLog } from '../shell/src/dev-runtime/harness/events'
 import { createLimitRecoveryHost } from '../shell/src/dev-runtime/harness/limit-recovery-host'
 import { providerFailure } from '../shell/src/dev-runtime/harness/provider-failure'
 import { createProviderProfiles } from '../shell/src/provider-profiles'
-import { createUsageLimitsHost } from '../shell/src/usage-limits'
+import { createPeerDevRuntimeHost } from '../shell/src/dev-runtime/peer/peer-host'
+import { createPeerUsageSnapshots, createUsageLimitsHost } from '../shell/src/usage-limits'
+import { peerUsageSnapshot } from '../../../packages/types/src/peer-usage-limits'
 
 // Built by concatenation so no secret scanner mistakes the fixture for a real token.
 const CANARY = ['canary', 'provider', 'secret', '403'].join('-')
@@ -97,11 +100,29 @@ describe('provider credential canaries (adea#403)', () => {
     const rows = await usage.read({ refresh: true })
     const views = await profiles.list()
     const env = await profiles.launchEnv(profile.id, 'claude-code')
+    // What the person's other machine is sent for the same rows, through the paired machine's host.
+    const peer = createPeerDevRuntimeHost({
+      scope: { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' },
+      dispatch: async () => {
+        throw new Error('not a Dev operation')
+      },
+      label: () => 'Studio',
+      usageLimits: createPeerUsageSnapshots(
+        (options) => usage.read(options),
+        () => NOW
+      ),
+    })
+    const shared = await peer(
+      { v: 1, operation: 'peer.usage.limits', body: {} },
+      { peerId: 'key:laptop', peerLabel: 'Laptop', access: 'view' }
+    )
 
     // The profile's token was really sent, and refused.
     expect(lines.length).toBeGreaterThan(0)
     expect(rows.find((row) => row.profileId === profile.id)?.state).not.toBe('ok')
     expect(JSON.stringify(rows)).not.toContain(CANARY)
+    expect(shared.status).toBe(200)
+    expect(JSON.stringify(shared.body)).not.toContain(CANARY)
     expect(JSON.stringify(views)).not.toContain(CANARY)
     expect(JSON.stringify(env)).not.toContain(CANARY)
     expect(lines.join('\n')).not.toContain(CANARY)
@@ -112,6 +133,40 @@ describe('provider credential canaries (adea#403)', () => {
         file,
         holds: false,
       })
+  })
+
+  test('a row that held a token anywhere outside the listed fields sends none to another machine', () => {
+    const planted = {
+      provider: 'codex',
+      kind: 'subscription',
+      family: 'openai',
+      label: 'Codex',
+      source: `Codex sign-in ${CANARY}`,
+      detected: true,
+      connected: true,
+      needsConsent: false,
+      acceptsKey: true,
+      hasKey: true,
+      state: 'error',
+      stale: true,
+      message: `401: invalid token ${CANARY}`,
+      windows: [
+        { id: 'week', label: 'Week', usedPercent: 10, token: CANARY },
+        { id: 'bad', label: `Week ${CANARY}\n`, usedPercent: 10 },
+      ],
+      balance: { remaining: 4, currency: 'USD', apiKey: CANARY },
+      fetchedAt: '2026-12-18T09:00:00.000Z',
+      profileId: CANARY,
+      identity: 'unverified',
+      // A key without a verified identity is dropped, whatever it holds.
+      accountKey: CANARY,
+      accessToken: CANARY,
+      renew: 'renew',
+    }
+    const snapshot = peerUsageSnapshot([planted], new Date(NOW))
+    expect(snapshot.accounts).toHaveLength(1)
+    expect(snapshot.accounts[0]?.windows).toHaveLength(1)
+    expect(JSON.stringify(snapshot)).not.toContain(CANARY)
   })
 
   test('a limit failure that quotes a token reaches neither the event log nor limit recovery', async () => {

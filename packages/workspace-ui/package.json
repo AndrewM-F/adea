@@ -74,6 +74,13 @@
       "import": "./dist/account-peer-link.js",
       "default": "./dist/account-peer-link.js"
     },
+    "./machine-usage": {
+      "types": "./dist/machine-usage.d.ts",
+      "solid": "./src/machine-usage.ts",
+      "development": "./src/machine-usage.ts",
+      "import": "./dist/machine-usage.js",
+      "default": "./dist/machine-usage.js"
+    },
     "./prompt-link-review": {
       "types": "./dist/prompt-link-review.d.ts",
       "solid": "./src/prompt-link-review.tsx",

@@ -881,8 +881,15 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // main's 8,884,821 / 3,018,560 / 714 (+4,420 / +1,797, one new chunk). Startup and every view stay
 // inside their caps. The total is set to the measured build, gzip rounded up to 256 bytes, and the
 // file count grows by the one chunk.
+//
+// Re-measured Dec 19 2026 00:40Z with `bun apps/desktop/scripts/client.ts` on main a4320cd9 with
+// and without other machines' usage limits (adea#403: the Usage limits pane's per-machine rows and
+// the `peer.usage.limits` reader, in their own `machine-usage` / `peer-usage-limits` chunk):
+// 8,884,821 raw / 3,018,332 gzip / 714 files, then 8,893,275 / 3,021,523 / 715 (+8,454 / +3,191,
+// one new file). Startup and every view stay inside their caps. The total is set to the measured
+// build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_889_241, gzipBytes: 3_020_544, fileCount: 715 },
+  total: { rawBytes: 8_893_275, gzipBytes: 3_021_568, fileCount: 715 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

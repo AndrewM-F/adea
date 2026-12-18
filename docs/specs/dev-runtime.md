@@ -6916,10 +6916,33 @@ Any other family refuses `capability_unavailable`.
   <last such reset>` (or `Limited, no reset time reported`). A row read with
   no window and no balance says `No limits reported` (unknown, never
   unlimited). A profile row whose ids could not be read says `Account not
-  verified` and is never merged. Rows are this machine's only: another
-  machine's readings are not fetched, so nothing is deduplicated across
-  machines yet; when they are, `markSameAccounts` (verified `accountKey`
-  only) is the one merge rule.
+  verified` and is never merged.
+- **Other machines' quota rows.** A machine whose host has usage limits
+  offers `usageLimits` in its signed `peer.hello` (not to Octy) and answers
+  `peer.usage.limits` (`read` tier, so a `view` grant may ask; empty body, no
+  resource) with `PeerUsageSnapshot` (`packages/types/src/peer-usage-limits.ts`):
+  only rows turned on and not already counted there, each with provider,
+  kind, family, label, profile label, state (`ok`, `expired`, `error`), plan,
+  windows, balance, read time, `stale`, basis, identity and, only when
+  verified, `accountKey`. No source, sign-in path, provider message, profile
+  id, key flag or credential is sent, and the asking side parses it strictly
+  again (at most 32 accounts, 12 windows each). The host builds it from
+  `read()` without a refresh at most once a minute, however many machines
+  ask. The window asks only while Settings › Providers › Usage limits is open
+  (`UsageLimitsService.machines`, workspace-ui `machine-usage.ts`): it lists
+  machines through `dev.peer.list` (direct pairings and account machines),
+  asks those with a live grant that offer it through `dev.peer.exec`, at most
+  4 at once and 16 in all, with a 15 s timeout; it reuses an answer for a
+  minute, waits 30 s before asking a failed machine again, and never polls.
+  A machine that cannot be read keeps its last answer as stale (also once
+  that answer is 15 min old); one never read says it cannot be reached; one
+  whose Adea does not offer it says to update Adea there; a revoked machine
+  and its answer are dropped. Rows merge only on the same provider and
+  verified `accountKey` (`markSameAccounts`' rule): this machine's row keeps
+  the account and names the other machines (`Also on <machine>`); a row with
+  no figures of its own (and not turned off) shows the freshest figures
+  another machine read (`Read … on <machine>`). Every other row is listed
+  under `On <machine>`, read only.
 - **Resume after a limit.** Off by default; the desktop preference
   `resumeAfterLimitReset` (Settings › Machines › Providers › After a usage
   limit › "Continue when the limit resets"), read from

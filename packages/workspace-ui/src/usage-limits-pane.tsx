@@ -23,11 +23,13 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { For, Show, createSignal, onSettled } from 'solid-js'
+import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
 
+import { mergeMachineUsage, type MergedMachineUsage } from './machine-usage'
 import {
   formatUsageBalance,
   tightestUsageWindow,
+  type MachineUsage,
   type UsageLimitAccount,
   type UsageLimitProvider,
   type UsageLimitWindow,
@@ -159,14 +161,22 @@ export function usageLimitSummary(
   return `${plan}${account.message ?? account.source}`
 }
 
-const ageText = (at: string | undefined, now: number): string | undefined => {
+/** How long ago `at` was: `just now`, `3 min ago`, `2 h ago`, `4 days ago`. */
+const ago = (at: string | undefined, now: number): string | undefined => {
   if (!at) return undefined
   const minutes = Math.max(0, Math.round((now - Date.parse(at)) / 60_000))
   if (!Number.isFinite(minutes)) return undefined
-  if (minutes < 1) return 'Read just now'
-  if (minutes < 60) return `Read ${minutes} min ago`
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
   const hours = Math.round(minutes / 60)
-  return hours < 48 ? `Read ${hours} h ago` : `Read ${Math.round(hours / 24)} days ago`
+  return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`
+}
+
+const ageText = (account: UsageLimitAccount, now: number): string | undefined => {
+  const when = ago(account.fetchedAt, now)
+  if (!when) return undefined
+  // Figures another machine read for this same account (adea#403).
+  return account.readOn ? `Read ${when} on ${account.readOn}` : `Read ${when}`
 }
 
 /**
@@ -178,7 +188,10 @@ export function usageLimitDetail(account: UsageLimitAccount, now = Date.now()): 
   // An isolated account whose own ids could not be read is never merged with another row.
   const unverified =
     account.profileId && account.identity === 'unverified' ? 'Account not verified' : undefined
-  if (account.windows.length === 0) return unverified
+  // The same verified account on the person's other machines, counted here once (adea#403).
+  const alsoOn = account.alsoOn?.length ? `Also on ${account.alsoOn.join(', ')}` : undefined
+  if (account.windows.length === 0)
+    return [unverified, alsoOn].filter(Boolean).join(' · ') || undefined
   const tightest = tightestUsageWindow(account.windows)
   const reached = usageLimitReached(account, now)
   const resets = reached
@@ -194,13 +207,120 @@ export function usageLimitDetail(account: UsageLimitAccount, now = Date.now()): 
       : account.basis === 'provider'
         ? `Reported by ${account.label}`
         : undefined
-  const parts = [resets, ageText(account.fetchedAt, now), source, unverified].filter(Boolean)
+  const parts = [resets, ageText(account, now), source, unverified, alsoOn].filter(Boolean)
   return parts.length > 0 ? parts.join(' · ') : undefined
+}
+
+/** One machine's status line under its name (adea#403). */
+export function machineUsageSummary(machine: MergedMachineUsage, now = Date.now()): string {
+  if (machine.status === 'unsupported') return 'Update Adea there to see its usage limits'
+  if (machine.status === 'unavailable') return 'Cannot be reached now'
+  const when = ago(machine.observedAt, now)
+  if (machine.status === 'stale')
+    return when ? `Cannot be reached now · last read ${when}` : 'Cannot be reached now'
+  const above =
+    machine.merged === 0
+      ? undefined
+      : `${machine.merged === 1 ? 'One account' : `${machine.merged} accounts`} counted above`
+  if (machine.accounts.length === 0 && !above) return 'No usage limits turned on there'
+  return [when ? `Read ${when}` : undefined, above].filter(Boolean).join(' · ')
 }
 
 /** One row per account: the machine's own sign-in by provider, an isolated one by its id. */
 const rowKey = (account: UsageLimitAccount) =>
   account.profileId ? `${account.provider}:${account.profileId}` : account.provider
+
+/** A row's mark, name, summary, detail and bar: the same for this machine's rows and others'. */
+function UsageRowSummary(props: {
+  account: UsageLimitAccount
+  connectedElsewhere?: ReadonlySet<UsageLimitProvider>
+}) {
+  return (
+    <div class="flex min-w-0 flex-auto items-center gap-3">
+      <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
+        <ProviderMark
+          providerId={MARKS[props.account.provider]}
+          name={props.account.label}
+          class="size-4"
+        />
+      </span>
+      <div class="flex min-w-0 flex-auto flex-col gap-1">
+        <span class="truncate text-sm font-medium">
+          {props.account.label}
+          <Show when={props.account.profileLabel}>
+            {(name) => <span class="text-muted-foreground"> · {name()}</span>}
+          </Show>
+        </span>
+        <span
+          class="text-sm text-pretty text-muted-foreground contain-inline-size"
+          title={
+            props.account.fetchedAt
+              ? `Read ${new Date(props.account.fetchedAt).toLocaleString()}`
+              : undefined
+          }
+        >
+          {usageLimitSummary(props.account, props.connectedElsewhere)}
+        </span>
+        <Show when={usageLimitDetail(props.account)}>
+          {(detail) => (
+            <span
+              class="text-xs text-muted-foreground contain-inline-size"
+              data-slot="usage-limit-detail"
+            >
+              {detail()}
+            </span>
+          )}
+        </Show>
+        <Show
+          when={
+            (props.account.state === 'ok' || props.account.stale) &&
+            tightestUsageWindow(props.account.windows)
+          }
+        >
+          {(window) => (
+            <Progress
+              class="max-w-56"
+              aria-label={`${props.account.label} ${window().label} left`}
+              hideValue
+              value={100 - window().usedPercent}
+            />
+          )}
+        </Show>
+      </div>
+    </div>
+  )
+}
+
+/** Another machine's name and status, then its rows: read only, nothing here changes them. */
+function MachineUsageRows(props: { machine: MergedMachineUsage }) {
+  return (
+    <>
+      <div
+        data-slot="usage-limit-machine"
+        data-machine-id={props.machine.machineId}
+        data-status={props.machine.status}
+        class="flex min-w-0 flex-col gap-1 p-4"
+      >
+        <span class="truncate text-sm font-medium">On {props.machine.name}</span>
+        <span class="text-sm text-pretty text-muted-foreground contain-inline-size">
+          {machineUsageSummary(props.machine)}
+        </span>
+      </div>
+      <For each={props.machine.accounts}>
+        {(account) => (
+          <div
+            data-slot="usage-limit-row"
+            data-provider={account.provider}
+            data-machine-id={props.machine.machineId}
+            class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4"
+          >
+            <UsageRowSummary account={account} />
+          </div>
+        )}
+      </For>
+    </>
+  )
+}
 
 export function UsageLimitsPane(props: {
   service: UsageLimitsService
@@ -217,12 +337,23 @@ export function UsageLimitsPane(props: {
   const [keyFor, setKeyFor] = createSignal<UsageLimitProvider>()
   const [key, setKey] = createSignal('')
 
+  // The person's other machines (adea#403), read once while the pane is open. A machine that
+  // cannot be read is listed as such; the whole list failing leaves this machine's rows alone.
+  const [machines, setMachines] = createSignal<readonly MachineUsage[]>([])
+
   onSettled(() => {
     void props.service
       .read()
       .then(setAccounts)
       .catch(() => setLoadFailed(true))
+    void props.service
+      .machines?.()
+      .then(setMachines)
+      .catch(() => undefined)
   })
+
+  // Each verified account once: this machine's row, else the first machine that shows it.
+  const view = createMemo(() => mergeMachineUsage(accounts() ?? [], machines()))
 
   const [renewing, setRenewing] = createSignal<UsageLimitProvider>()
   const renew = async (account: UsageLimitAccount) => {
@@ -265,7 +396,7 @@ export function UsageLimitsPane(props: {
   return (
     <SettingsSection
       title="Usage limits"
-      help="Plan usage left on Home, read from each tool's own sign-in on this Mac."
+      help="Plan usage left on Home, read from each tool's own sign-in on this Mac and on your other machines. An account signed in on more than one machine counts once."
     >
       <Show
         when={accounts()}
@@ -282,7 +413,7 @@ export function UsageLimitsPane(props: {
           </Show>
         }
       >
-        <For each={accounts()}>
+        <For each={view().accounts}>
           {(account) => (
             <>
               <div
@@ -291,58 +422,12 @@ export function UsageLimitsPane(props: {
                 data-profile-id={account.profileId}
                 class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4"
               >
-                <div class="flex min-w-0 flex-auto items-center gap-3">
-                  <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
-                    <ProviderMark
-                      providerId={MARKS[account.provider]}
-                      name={account.label}
-                      class="size-4"
-                    />
-                  </span>
-                  <div class="flex min-w-0 flex-auto flex-col gap-1">
-                    <span class="truncate text-sm font-medium">
-                      {account.label}
-                      <Show when={account.profileLabel}>
-                        {(name) => <span class="text-muted-foreground"> · {name()}</span>}
-                      </Show>
-                    </span>
-                    <span
-                      class="text-sm text-pretty text-muted-foreground contain-inline-size"
-                      title={
-                        account.fetchedAt
-                          ? `Read ${new Date(account.fetchedAt).toLocaleString()}`
-                          : undefined
-                      }
-                    >
-                      {usageLimitSummary(account, props.connectedElsewhere)}
-                    </span>
-                    <Show when={usageLimitDetail(account)}>
-                      {(detail) => (
-                        <span
-                          class="text-xs text-muted-foreground contain-inline-size"
-                          data-slot="usage-limit-detail"
-                        >
-                          {detail()}
-                        </span>
-                      )}
-                    </Show>
-                    <Show
-                      when={
-                        (account.state === 'ok' || account.stale) &&
-                        tightestUsageWindow(account.windows)
-                      }
-                    >
-                      {(window) => (
-                        <Progress
-                          class="max-w-56"
-                          aria-label={`${account.label} ${window().label} left`}
-                          hideValue
-                          value={100 - window().usedPercent}
-                        />
-                      )}
-                    </Show>
-                  </div>
-                </div>
+                <UsageRowSummary
+                  account={account}
+                  {...(props.connectedElsewhere
+                    ? { connectedElsewhere: props.connectedElsewhere }
+                    : {})}
+                />
                 <div class="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
                   <Show
                     when={
@@ -488,6 +573,7 @@ export function UsageLimitsPane(props: {
             </>
           )}
         </For>
+        <For each={view().machines}>{(machine) => <MachineUsageRows machine={machine} />}</For>
       </Show>
     </SettingsSection>
   )
