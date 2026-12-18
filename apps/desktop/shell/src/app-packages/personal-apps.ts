@@ -253,8 +253,16 @@ App SDK hooks from \`@adea-ai/app-sdk\`: \`useAppHost()\`, \`useAppStorage()\`, 
 | \`settings.page\` | \`settingsPages\`, \`settings\` | Pages in Settings |
 | \`palette.command\` | \`commands\` | Command palette entries with optional shortcuts |
 | \`agent.pane\` | \`agentPane\` | Content in the primary agent pane |
+| \`kanban.card\` | \`slots['kanban.card']\` | Every task card on the Kanban board, as a component tree (data, not code: see the SDK README) |
 
 An app with no \`main\` can still add widgets, settings pages or commands.
+
+## Sharing
+
+In App Library, the Share button on an app you made saves it as a package (\`<id>-<version>.tar.gz\`
+and its \`.sha256\`). Anyone can install it from a link to that file with Install from link; a team can
+list it in its own catalog; a GitHub or GitLab.com release with the \`adea-app\` topic lists it in
+everyone's App Library, and the community catalog takes apps by merge request.
 
 ## Checking your work
 

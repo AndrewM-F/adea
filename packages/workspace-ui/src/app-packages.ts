@@ -138,6 +138,11 @@ export type AppPackagesLibraryService = Readonly<{
    * undefined when nothing was picked. Absent where there is no folder picker.
    */
   stageFolder?(): Promise<AppPackagePreview | undefined>
+  /**
+   * Opens the folder picker and saves one of the owner's own apps there as a package archive and
+   * its SHA-256 file, to share; resolves undefined when nothing was picked.
+   */
+  exportApp?(id: string): Promise<AppPackageExport | undefined>
   installStaged(token: string, grants: readonly AppPackagePermission[]): Promise<AppPackagesState>
   discardStaged(token: string): Promise<AppPackagesState>
   uninstall(id: string, keepData: boolean): Promise<AppPackagesState>
@@ -279,6 +284,19 @@ export function appPermissionCopy(permission: AppPackagePermission): string {
   return PERMISSION_COPY[permission] ?? permission
 }
 
+/** A package archive the shell wrote for sharing. */
+export type AppPackageExport = Readonly<{ archive: string; sha256: string; bytes: number }>
+
+/** Whether an installed app can be shared: the owner's own (exported) or one from an https link. */
+export function appPackageShareable(
+  app: Readonly<{ source: string; origin?: string; installed?: unknown }>
+): 'export' | 'link' | undefined {
+  if (!app.installed) return undefined
+  if (app.source === 'local') return 'export'
+  if (app.source === 'link' && app.origin?.startsWith('https://')) return 'link'
+  return undefined
+}
+
 /** Plain copy for a refusal from the shell. */
 export function appPackageFailureCopy(code: string): string {
   switch (code) {
@@ -326,6 +344,10 @@ export function appPackageFailureCopy(code: string): string {
       return 'This app is larger than ADEA allows. Nothing was installed.'
     case 'blocked_by_policy':
       return "Your organization doesn't allow this app."
+    case 'export_not_own':
+      return 'Only apps you added from a folder can be saved to share.'
+    case 'export_failed':
+      return "ADEA couldn't save the package there. Pick another folder."
     case 'safe_mode_forced':
       return 'ADEA was started in safe mode. Restart it normally to turn safe mode off.'
     default:

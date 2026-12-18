@@ -784,6 +784,29 @@ export function createAppInstaller(
         bytes: opened.stat.size,
       }
     },
+    /**
+     * The app's package files as installed, each checked against its recorded hash, for an export.
+     * Undefined when any file fails the check.
+     */
+    packageFiles(
+      app: InstalledApp
+    ): readonly Readonly<{ path: string; data: Buffer; executable: boolean }>[] | undefined {
+      const out: { path: string; data: Buffer; executable: boolean }[] = []
+      for (const path of Object.keys(app.files).toSorted()) {
+        const opened = openVerified(app, path)
+        if (!opened) return undefined
+        try {
+          out.push({
+            path,
+            data: readFileSync(opened.fd),
+            executable: (opened.stat.mode & 0o111) !== 0,
+          })
+        } finally {
+          closeSync(opened.fd)
+        }
+      }
+      return out
+    },
     /** Removes the app's package and record; its data folder goes too unless kept. */
     uninstall(
       id: string,

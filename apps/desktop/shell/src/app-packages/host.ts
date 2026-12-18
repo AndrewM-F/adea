@@ -27,8 +27,8 @@
 // asks (`mcpServers`), and at startup (`startMcpSidecars`) only when the network policy allows
 // background work. Turning an app off (`setEnabled`) stops it and keeps it from being offered.
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
-import { extname, join, sep } from 'node:path'
+import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { extname, isAbsolute, join, sep } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
@@ -60,6 +60,7 @@ import {
   type AppManifestSetting,
   type AppPermissionGrant,
 } from './manifest'
+import { packTarGz } from './pack'
 import {
   folderFingerprint,
   personalAppFolders,
@@ -819,6 +820,41 @@ export function createAppPackagesHost(
       const ids = syncPersonalApps()
       if (ids.length > 0) options.publish?.(APP_PACKAGES_CHANGED_EVENT, { ids })
     })
+  }
+
+  /**
+   * Writes one of the owner's own apps (a folder or personal app) as a package archive and its
+   * SHA-256 file into `folder`, to share: anyone can install the archive's link with Install from
+   * link, a team can list it in their own catalog, and a GitHub or GitLab release with the
+   * `adea-app` topic lists it in everyone's App Library. Never replaces a file already there.
+   */
+  function exportPackage(
+    id: string,
+    folder: string
+  ): Readonly<{ archive: string; sha256: string; bytes: number }> {
+    const app = installer.get(id)
+    if (!app) throw new Error('not_installed')
+    if (app.source !== LOCAL_SOURCE_ID) throw new Error('export_not_own')
+    if (!isAbsolute(folder) || !existsSync(folder) || !lstatSync(folder).isDirectory())
+      throw new Error('folder_invalid')
+    const files = installer.packageFiles(app)
+    if (!files) throw new Error('archive_mismatch')
+    const archive = packTarGz(files)
+    const sha256 = createHash('sha256').update(archive).digest('hex')
+    const base = `${app.id}-${app.version}`
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const name = `${base}${attempt === 0 ? '' : `-${attempt}`}.tar.gz`
+      const path = join(folder, name)
+      try {
+        writeFileSync(path, archive, { flag: 'wx', mode: 0o644 })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
+        throw new Error('export_failed', { cause: error })
+      }
+      writeFileSync(`${path}.sha256`, `${sha256}  ${name}\n`, { mode: 0o644 })
+      return { archive: path, sha256, bytes: archive.length }
+    }
+    throw new Error('export_failed')
   }
 
   /** Reads every source's catalog. Called when the App Library opens and by actions. */
@@ -1746,6 +1782,7 @@ export function createAppPackagesHost(
     setEnabled,
     setFullAccess,
     setSafeMode,
+    exportPackage,
     /** Starts installing personal apps as they change (`personalRoot`); returns the stop. */
     watchPersonal,
     sidecarState,
@@ -1833,6 +1870,8 @@ export function appPackagesCommands(
     // A folder the owner picked with the desktop's folder picker. The window names the path only;
     // the shell reads, copies and hashes the files itself.
     app_packages_stage_folder: (args) => host.stageFolder(stringArg(args, 'path')),
+    app_packages_export: (args) =>
+      host.exportPackage(stringArg(args, 'id'), stringArg(args, 'folder')),
     app_packages_install_staged: (args) =>
       host.installStaged(stringArg(args, 'token'), grantsFrom(args?.grants)),
     app_packages_discard_staged: (args) => host.discardStaged(stringArg(args, 'token')),
