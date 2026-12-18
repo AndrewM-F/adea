@@ -5126,8 +5126,11 @@ through the newest attached viewer, or through a silent, drained attach it opens
 for the purpose, so prompt delivery works with no window open. Every write is
 fenced by the terminal's input authority (one writer at a time; a displaced
 writer's later chunks are dropped, without ending its stream, while another
-owner holds the terminal, and re-take it once that owner has let go; a closed
-pop-out window's streams end with it). `interrupt` presses the program's stop key;
+owner holds the terminal, and re-take it once that owner has let go, or as
+soon as the person types or pastes into it while another pane's writer holds
+it; a pane's own replies, such as a focus report or a cursor-position answer,
+never take it, and a prompt delivery or browser takeover in progress is never
+cut into; a closed pop-out window's streams end with it). `interrupt` presses the program's stop key;
 `terminate` and `kill` both end the program with Core's escalation. Core has
 no per-signal delivery, so the contract's finer signals map to those two.
 
@@ -11437,6 +11440,31 @@ explicit spawn timeout for the same reason.
 Post-baseline contract changes are recorded here so issue mirrors and audits
 can distinguish intentional spec evolution from drift:
 
+- **2026-12-18 — The person typing owns a terminal; a session is named for
+  the harness it was launched as; Compare starts the model its picker shows;
+  launch, input ownership and foreground lines in the app log (adea#402,
+  adea#404).** A write stream displaced by another pane's writer takes the
+  terminal back when a chunk it carries is the person's input (anything but
+  the terminal's own reports: focus in/out, cursor-position, status, device
+  attribute, mode and window reports, OSC and DCS answers), so a pop-out whose
+  stream outlived its window no longer keeps the main window's paste and Chat
+  from the program. A prompt delivery or browser takeover holding the terminal
+  is never cut into. A session's pane header and tab are named for its live
+  run's harness (the run's `agentProfile.displayName`) when nothing its
+  terminal runs names one, so a Claude Code session on the stream-json lane
+  reads Claude Code, not Terminal. Compare starts each candidate with the
+  model its picker shows, read back from the picker at Start. The host writes
+  to the app log (`logs/shell.log`): `dev harness: launch … lane= … model=`
+  for every harness launch, `dev harness: claude stream-json start … args=`
+  with Claude's flags (the inline MCP config elided), `dev terminal: input
+  owner claimed|reclaimed|taken back`, `input claim refused`, `typed input
+  dropped`, `input stream closed … released|did not hold the terminal`,
+  `dev terminal: foreground … program=`, and `desktop shell: pop-out window …
+  closed; ended N stream(s), revoked M channel(s)`. Pinned by
+  `apps/desktop/tests/compare-candidate-model.test.ts`,
+  `apps/desktop/tests/terminal-channel.test.ts`,
+  `packages/dev-view/tests/chat-comparison-dialog.test.tsx` and
+  `packages/dev-view/tests/session-tab-structured-harness.test.tsx`.
 - **2026-12-18 — A displaced terminal writer keeps its stream; a closed
   pop-out's streams end; Sleep and the agent's name follow the session; Compare
   follows its candidates (adea#394, adea#399, adea#402, adea#404).** A write

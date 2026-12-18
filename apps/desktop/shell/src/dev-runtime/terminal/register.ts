@@ -74,6 +74,8 @@ import {
 } from './shells'
 
 export type RegisterTerminalRuntimeInput = {
+  /** The app log: input ownership changes and foreground reports, for a device run to read. */
+  log?: (line: string) => void
   assertSessionInputAvailable?: (runtimeSessionId: string) => void
   resolveSessionGeneration?: (runtimeSessionId: string) => number | undefined
   /**
@@ -465,10 +467,40 @@ function sandboxPaneShell(argv: readonly string[]): Readonly<{ cwd: string }> | 
   return cwd?.startsWith('/') ? { cwd } : undefined
 }
 
+/** An id cut to its first 8 characters: enough to follow one terminal through the app log. */
+function short(id: string | undefined): string {
+  return id === undefined ? '-' : id.slice(0, 8)
+}
+
+/**
+ * Reports a terminal emulator sends on its own, never typed by a person: focus in/out
+ * (`ESC [ I`, `ESC [ O`), cursor position and status replies (`ESC [ … R`, `ESC [ … n`), device
+ * attributes (`ESC [ ? … c`, `ESC [ > … c`), mode and window reports (`ESC [ … $ y`, `ESC [ … t`),
+ * and OSC or DCS answers (colour queries, XTGETTCAP). A chunk made only of these is a pane
+ * answering its program; anything else (a key, a paste, a mouse click) is the person.
+ */
+const ESC = String.fromCharCode(0x1b)
+const BEL = String.fromCharCode(0x07)
+const TERMINAL_REPLY = new RegExp(
+  `^(?:${ESC}\\[[IO]|${ESC}\\[[?>=]?[\\d;]*(?:R|n|c|\\$y|t)|${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)|${ESC}P[^${ESC}]*${ESC}\\\\)+$`
+)
+
+export function isTerminalReply(bytes: Uint8Array): boolean {
+  if (bytes.byteLength === 0) return true
+  return TERMINAL_REPLY.test(new TextDecoder().decode(bytes))
+}
+
 export function registerTerminalRuntime(
   input: RegisterTerminalRuntimeInput
 ): TerminalRuntimeRegistration {
   const now = input.now ?? Date.now
+  const log = (line: string): void => {
+    try {
+      input.log?.(line)
+    } catch {
+      // A log that fails never costs the person their terminal.
+    }
+  }
   const scheduleHeartbeat =
     input.scheduleHeartbeat ??
     ((tick: () => void, intervalMs: number) => {
@@ -632,6 +664,10 @@ export function registerTerminalRuntime(
   const terminalForegrounds = new Map<string, string>()
   backend.onForeground((notice) => {
     if (terminalForegrounds.get(notice.terminalId) === notice.program) return
+    // What a pane's header and its session's tab go by when no harness names the session.
+    log(
+      `dev terminal: foreground terminal=${short(notice.terminalId)} session=${short(backend.get(notice.terminalId)?.runtimeSessionId)} program=${notice.program ?? '(shell)'}`
+    )
     if (notice.program) terminalForegrounds.set(notice.terminalId, notice.program)
     else terminalForegrounds.delete(notice.terminalId)
     const known = terminalShellState.get(notice.terminalId)
@@ -1472,6 +1508,9 @@ export function registerTerminalRuntime(
       return
     }
     writeState.fence = admitted.fence
+    log(
+      `dev terminal: input owner claimed terminal=${short(terminalId)} session=${short(entry.runtimeSessionId)} grant=${short(grant.grantId)} channel=${short(grant.channelId)}`
+    )
     /** Printable input since this writer's last Enter. */
     let typed = false
     session.onFrame = (frame) => {
@@ -1484,23 +1523,41 @@ export function registerTerminalRuntime(
         writeSessions.delete(grant.grantId)
         return
       }
-      // A writer whose ownership was taken by one that has since let go (a pop-out window that
-      // closed, a prompt or review note typed into the agent) owns the terminal again: nobody
-      // else holds it. Ending its stream instead left the main window's terminal and Chat unable
-      // to type until a reload (omarchy device run, Dec 18). A writer another live one displaced
-      // stays inert, as before.
       if (
         writeSessions.get(grant.grantId) === writeState &&
         writeState.fence &&
-        !authority.admitChunk(writeState.fence).ok &&
-        authority.snapshot().owner === null
+        !authority.admitChunk(writeState.fence).ok
       ) {
-        const readmitted = authority.admit('terminal_user', grant.resource.generation)
-        if (readmitted.ok) writeState.fence = readmitted.fence
+        const owner = authority.snapshot().owner
+        // Back to this writer when nobody holds the terminal (a pop-out window that closed, a
+        // prompt or review note typed into the agent let go), or when the person types or pastes
+        // here while another pane's writer holds it: the last person typing owns the terminal.
+        // A pop-out whose close never reached the host (its stream still open) kept the main
+        // window's paste and Chat from the program for good (omarchy device re-run, Dec 18, after
+        // !1823). A pane's own replies (a focus report, an answer to a cursor query) never take
+        // it, and a prompt delivery or browser takeover in progress is never cut into.
+        const personTyped = !isTerminalReply(frame.bytes)
+        if (owner === null || (personTyped && owner.source === 'terminal_user')) {
+          const readmitted = authority.admit('terminal_user', grant.resource.generation)
+          if (readmitted.ok) {
+            writeState.fence = readmitted.fence
+            log(
+              `dev terminal: input owner ${owner === null ? 'reclaimed' : 'taken back from another pane'} terminal=${short(terminalId)} session=${short(entry.runtimeSessionId)} grant=${short(grant.grantId)}`
+            )
+          } else {
+            log(
+              `dev terminal: input claim refused terminal=${short(terminalId)} grant=${short(grant.grantId)} (${readmitted.message})`
+            )
+          }
+        } else if (personTyped) {
+          log(
+            `dev terminal: typed input dropped terminal=${short(terminalId)} grant=${short(grant.grantId)}: ${owner.source} holds the terminal`
+          )
+        }
       }
       if (!writeState.fence || !authority.admitChunk(writeState.fence).ok) {
         // Inert, not ended: the chunk never reaches the program, and the stream stays open so the
-        // writer owns the terminal again once the other owner lets go (above). A pane writes on
+        // writer owns the terminal again once the other owner lets go or the person types (above). A pane writes on
         // its own while another one owns the terminal (a focus change, an answer to the program's
         // cursor query), and ending its stream on that left the main window's terminal and Chat
         // unable to type after a pop-out closed, until a reload (omarchy device re-run, Dec 18):
@@ -1540,7 +1597,10 @@ export function registerTerminalRuntime(
     }
     session.onClose = () => {
       writeSessions.delete(grant.grantId)
-      if (writeState.fence) authority.releaseFence(writeState.fence)
+      const released = writeState.fence ? authority.releaseFence(writeState.fence).ok : false
+      log(
+        `dev terminal: input stream closed terminal=${short(terminalId)} grant=${short(grant.grantId)} ${released ? 'released the terminal' : 'did not hold the terminal'}`
+      )
     }
   }
 

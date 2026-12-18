@@ -211,6 +211,7 @@ import {
   runningTerminalCommand,
   runningTerminalDetail,
   runningTerminalProgram,
+  sessionHarnessAgent,
 } from './terminal/running-agents'
 import { HarnessMark } from './harness-mark'
 import type { CliAgent } from './terminal/agents'
@@ -4242,9 +4243,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                                 }}
                                 // The pane is named for what runs in it: its agent, else the TUI
                                 // or CLI app (lazygit, btop, Neovim) with that app's mark.
+                                // A session launched as a harness is named for it whatever its
+                                // terminal's foreground says (a structured lane runs a shell).
                                 paneAgent={(leaf) =>
                                   leaf.pane === 'terminal'
-                                    ? runningTerminalProgram(paneTerminalId(leaf))
+                                    ? (runningTerminalProgram(paneTerminalId(leaf)) ??
+                                      sessionHarnessAgent(selectedSession() || undefined))
                                     : undefined
                                 }
                                 paneNeedsYou={(leaf) => isAgentPane(leaf) && sessionNeedsYou()}

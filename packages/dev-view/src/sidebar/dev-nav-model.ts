@@ -168,6 +168,8 @@ export type DevNavRun = Pick<HarnessRun, 'runtimeSessionId' | 'state'> &
     resumable?: boolean
     /** How many permission requests the run holds open. */
     pendingApprovals?: number
+    /** The harness the run is in, as the host names it (`Claude Code`, `Pi`). */
+    harnessName?: string
   }>
 
 export type DevNavMachineConnection = 'connected' | 'connecting' | 'needs_login' | 'unreachable'

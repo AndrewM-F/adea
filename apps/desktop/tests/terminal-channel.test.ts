@@ -33,6 +33,7 @@ import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authori
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import {
   CORE_INITIAL_WINDOW_BYTES,
+  isTerminalReply,
   READ_WINDOW_BYTES,
   registerTerminalRuntime,
 } from '../shell/src/dev-runtime/terminal/register'
@@ -127,8 +128,11 @@ async function makeHarness(
     },
   }
 
+  /** The app log lines the runtime wrote (input ownership, foreground). */
+  const lines: string[] = []
   const registration = registerTerminalRuntime({
     authority,
+    log: (line) => lines.push(line),
     gateway: gateway as never,
     core: core.host,
     scope,
@@ -262,6 +266,7 @@ async function makeHarness(
     core,
     flag,
     log,
+    lines,
     runtimeRoot,
     identity,
     secret,
@@ -1190,7 +1195,7 @@ describe('terminal runtime over the m10 gate', () => {
     expect(stream.frames.at(-1)).toMatchObject({ type: 'error' })
   })
 
-  test('two concurrent writers cannot both write: the displaced fence is inert', async () => {
+  test('two writers never write at once: a displaced pane answers nothing until the person types', async () => {
     const harness = await makeHarness({ shell: RECORD_INPUT })
     const terminalId = await harness.createTerminal()
     await until(() => existsSync(harness.log), 'the recording shell')
@@ -1198,8 +1203,14 @@ describe('terminal runtime over the m10 gate', () => {
     const second = await writeGrant(harness, terminalId)
     const streamA = harness.openStream(first)
     const streamB = harness.openStream(second)
-    // B's grant admitted the newer fence the moment it opened: A is inert.
-    streamA.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('from-a\n') })
+    // B's grant admitted the newer fence the moment it opened: A's own replies are inert.
+    streamA.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('\x1b[I') })
+    streamA.send({
+      type: 'input',
+      sequence: '2',
+      generation: 1,
+      bytes: encoder.encode('\x1b[12;40R\x1b]11;rgb:0000/0000/0000\x07'),
+    })
     streamB.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('from-b\n') })
     await until(
       () => readFileSync(harness.log, 'utf8').includes('from-b') || undefined,
@@ -1207,9 +1218,58 @@ describe('terminal runtime over the m10 gate', () => {
     )
     await Bun.sleep(100)
     expect(readFileSync(harness.log, 'utf8')).toBe('from-b\n')
-    // Inert, not ended: A owns the terminal again once B lets go (the test below).
+    // The person types in A: A takes the terminal back, and B's own reply is now the inert one.
+    streamA.send({ type: 'input', sequence: '3', generation: 1, bytes: encoder.encode('from-a\n') })
+    streamB.send({ type: 'input', sequence: '2', generation: 1, bytes: encoder.encode('\x1b[O') })
+    await until(
+      () => readFileSync(harness.log, 'utf8').includes('from-a') || undefined,
+      'the typed write'
+    )
+    await Bun.sleep(100)
+    expect(readFileSync(harness.log, 'utf8')).toBe('from-b\nfrom-a\n')
     expect(streamA.closes).toEqual([])
     expect(streamB.closes).toEqual([])
+    expect(
+      harness.lines.some((line) => line.includes('input owner taken back from another pane'))
+    ).toBe(true)
+  })
+
+  // Omarchy device re-run (Dec 18, after !1823): after a pop-out window closed, a paste into the
+  // main window's agent never reached the terminal and Chat's send read "Not sent", and the app
+  // log said nothing. The pop-out's input stream was still open on the host (its window's close
+  // never ended it), so it still owned the terminal, and the main window's writer only took the
+  // terminal back once nobody held it. The person typing or pasting takes it back now.
+  test('a pop-out whose stream was never closed does not keep the main window from typing', async () => {
+    const harness = await makeHarness({ shell: RECORD_INPUT })
+    const terminalId = await harness.createTerminal()
+    await until(() => existsSync(harness.log), 'the recording shell')
+    const main = harness.openStream(await writeGrant(harness, terminalId))
+    const popOut = harness.openStream(await writeGrant(harness, terminalId))
+    popOut.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('popped\n') })
+    await until(
+      () => readFileSync(harness.log, 'utf8').includes('popped') || undefined,
+      'the pop-out write'
+    )
+    // The pop-out's window is gone but its stream never ended. A bracketed paste in the main
+    // window, then Chat's send through the same pane (typed text, then Enter on its own).
+    main.send({
+      type: 'input',
+      sequence: '1',
+      generation: 1,
+      bytes: encoder.encode('\x1b[200~pasted\x1b[201~\n'),
+    })
+    main.send({ type: 'input', sequence: '2', generation: 1, bytes: encoder.encode('from chat') })
+    main.send({ type: 'input', sequence: '3', generation: 1, bytes: encoder.encode('\r') })
+    await until(
+      () => readFileSync(harness.log, 'utf8').includes('from chat') || undefined,
+      'the main window write'
+    )
+    expect(readFileSync(harness.log, 'utf8')).toContain('popped\n')
+    expect(readFileSync(harness.log, 'utf8')).toContain('pasted')
+    expect(main.closes).toEqual([])
+    const ownership = harness.lines.filter((line) => line.startsWith('dev terminal: input'))
+    expect(ownership.filter((line) => line.includes('input owner claimed'))).toHaveLength(2)
+    expect(ownership.some((line) => line.includes('taken back from another pane'))).toBe(true)
   })
 
   // Omarchy device re-run (Dec 18, after !1821): the main window's terminal still could not type
@@ -1264,6 +1324,32 @@ describe('terminal runtime over the m10 gate', () => {
     )
     expect(readFileSync(harness.log, 'utf8')).toBe('popped\nmain\n')
     expect(main.closes).toEqual([])
+    // What a device run reads in the app log: the pop-out let go, the main window took it back.
+    expect(harness.lines.some((line) => line.includes('released the terminal'))).toBe(true)
+    expect(harness.lines.some((line) => line.includes('input owner reclaimed'))).toBe(true)
+  })
+
+  test("only a terminal's own reports count as a pane answering its program", () => {
+    for (const reply of [
+      '\x1b[I',
+      '\x1b[O',
+      '\x1b[12;40R',
+      '\x1b[?62;22c',
+      '\x1b[>1;10;0c',
+      '\x1b[0n',
+    ])
+      expect(isTerminalReply(encoder.encode(reply))).toBe(true)
+    expect(isTerminalReply(encoder.encode('\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\\x1b[I'))).toBe(true)
+    for (const typed of [
+      'a',
+      '\r',
+      'pasted',
+      '\x1b[200~x\x1b[201~',
+      '\x1b[A',
+      '\x1b[<0;10;5M',
+      '\x03',
+    ])
+      expect(isTerminalReply(encoder.encode(typed))).toBe(false)
   })
 
   test('write grants carry generation-stamped input to the program', async () => {

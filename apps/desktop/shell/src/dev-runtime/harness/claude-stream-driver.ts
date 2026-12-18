@@ -113,6 +113,15 @@ export function claudeStreamArgv(executable: string, launch: ClaudeLaunch): stri
   ]
 }
 
+/** Claude's argv for the app log: every flag as given, the inline `--mcp-config` JSON replaced. */
+function claudeLoggedArgs(args: readonly string[]): string {
+  return args
+    .map((arg, index) =>
+      args[index - 1] === '--mcp-config' ? '(inline config)' : arg === '' ? "''" : arg
+    )
+    .join(' ')
+}
+
 function isRecord(value: unknown): value is Json {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -251,6 +260,8 @@ export function createClaudeStreamDriver(
     environment?: () => Record<string, string | undefined>
     /** Whether Claude trusts a folder; read from Claude's own config unless given (tests). */
     workspaceTrusted?: (cwd: string, env: Record<string, string | undefined>) => boolean
+    /** The app log: the flags each Claude process starts with (never a prompt or a secret). */
+    log?: (line: string) => void
   }> = {}
 ): AcpLaneDriver {
   const argvFor = options.argvFor ?? claudeStreamArgv
@@ -392,26 +403,32 @@ export function createClaudeStreamDriver(
           ? { kind: 'resume' as const, id: input.resumeConversationId }
           : { kind: 'assign' as const, id: randomUUID() }
       let child: ReturnType<typeof Bun.spawn>
+      const launch: ClaudeLaunch = {
+        conversation,
+        ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
+        ...(input.effort !== undefined ? { effort: input.effort } : {}),
+        ...(input.nativeSettings === true
+          ? { nativeSettings: true, workspaceTrusted: workspaceTrusted(input.cwd, env) }
+          : {}),
+        ...(input.mcpServers?.length ? { mcpServers: input.mcpServers } : {}),
+        ...(input.skipPermissions === true ? { skipPermissions: true } : {}),
+      }
+      // The flags as Claude gets them, with the inline MCP config counted rather than copied.
       try {
-        child = Bun.spawn(
-          argvFor(input.installation.executableIdentity, {
-            conversation,
-            ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
-            ...(input.effort !== undefined ? { effort: input.effort } : {}),
-            ...(input.nativeSettings === true
-              ? { nativeSettings: true, workspaceTrusted: workspaceTrusted(input.cwd, env) }
-              : {}),
-            ...(input.mcpServers?.length ? { mcpServers: input.mcpServers } : {}),
-            ...(input.skipPermissions === true ? { skipPermissions: true } : {}),
-          }),
-          {
-            cwd: input.cwd,
-            env: env as Record<string, string>,
-            stdin: 'pipe',
-            stdout: 'pipe',
-            stderr: 'ignore',
-          }
+        options.log?.(
+          `dev harness: claude stream-json start session=${input.runtimeSessionId.slice(0, 8)} args=${claudeLoggedArgs(claudeStreamArgv('claude', launch).slice(1))}`
         )
+      } catch {
+        // Logging never stops a start.
+      }
+      try {
+        child = Bun.spawn(argvFor(input.installation.executableIdentity, launch), {
+          cwd: input.cwd,
+          env: env as Record<string, string>,
+          stdin: 'pipe',
+          stdout: 'pipe',
+          stderr: 'ignore',
+        })
       } catch (error) {
         return {
           ok: false,

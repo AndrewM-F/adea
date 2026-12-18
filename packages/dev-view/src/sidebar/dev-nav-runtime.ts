@@ -180,6 +180,13 @@ export async function listDevHarnessRuns(
             ...(typeof item.version === 'number' ? { version: item.version } : {}),
             ...(typeof item.terminalId === 'string' ? { terminalId: item.terminalId } : {}),
             ...(item.alongside === true ? { alongside: true as const } : {}),
+            // The host names the run's harness on its profile (`Claude Code`): a session on a
+            // structured lane is named for it, since its terminal runs a plain shell.
+            ...(isRecord(item.agentProfile) &&
+            typeof item.agentProfile.displayName === 'string' &&
+            item.agentProfile.displayName.length > 0
+              ? { harnessName: item.agentProfile.displayName }
+              : {}),
             // The host's own rule (the one its sleep checks), never a guess from the run's fields.
             ...(item.reopensInTerminal === true ? { resumable: true } : {}),
             ...(Array.isArray(item.pendingApprovals) && item.pendingApprovals.length > 0
