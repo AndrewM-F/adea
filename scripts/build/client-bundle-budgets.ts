@@ -759,8 +759,10 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // inside its caps; the App Library slots, sharing, safe mode and kanban card slot merged since
 // brought main to 8,854,442 / 3,008,607 / 712, which failed every hosted release build. The total
 // is set to that measurement, gzip rounded up to 256 bytes. Startup and every view stay inside.
+// The App Library's Set up the Windows sandbox button (adea !1805), measured the same way on
+// main 4e57c5f4: +845 raw / +201 gzip, no new files; gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_854_442, gzipBytes: 3_008_768, fileCount: 712 },
+  total: { rawBytes: 8_855_287, gzipBytes: 3_009_024, fileCount: 712 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
