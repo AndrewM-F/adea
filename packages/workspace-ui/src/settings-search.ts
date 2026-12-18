@@ -82,6 +82,8 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Virtual world', ['3d', 'virtual view']],
     ['Export workspace', ['backup', 'download', 'portable']],
     ['Restore from export', ['import', 'backup', 'restore']],
+    ['Allow guest links', ['guest', 'share', 'outside', 'external', 'sharing', 'turn off links']],
+    ['Guest link activity', ['guest', 'audit', 'log', 'history', 'opened', 'revoked']],
     ['Archive workspace', ['hide', 'retire']],
     ['Archived workspaces', ['unarchive', 'restore workspace']],
     ['Delete workspace', ['remove workspace', 'erase']],

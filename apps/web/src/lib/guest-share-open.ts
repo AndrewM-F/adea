@@ -34,6 +34,28 @@ export function takeGuestLink(win: Window = window): GuestLink | undefined {
   }
 }
 
+/**
+ * Forgets a link that answered 404 (#409 F4): the kept fragment and this browser's binding for it.
+ * A refusal is final (revoked, expired, forged or another browser's), so nothing that could open
+ * the share again stays in this origin's storage.
+ */
+export function forgetGuestLink(
+  shareId: string,
+  session: Storage = sessionStorage,
+  local: Storage = localStorage
+): void {
+  try {
+    session.removeItem(PENDING)
+  } catch {
+    // Storage that cannot be read holds nothing to forget.
+  }
+  try {
+    local.removeItem(BINDING + shareId)
+  } catch {
+    // As above.
+  }
+}
+
 /** This browser's binding secret for a share, if it opened the share before. */
 export function keptGuestBinding(
   shareId: string,

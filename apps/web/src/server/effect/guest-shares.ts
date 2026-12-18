@@ -12,7 +12,9 @@ import {
   listGuestFeedback,
   listGuestShares,
   openGuestShare,
+  readGuestSharePolicy,
   revokeGuestShare,
+  setGuestSharePolicy,
   submitGuestFeedback,
 } from '@adea-ai/db'
 import { guestSha256Hex, newGuestShareSecret } from '@adea-ai/api-client/guest-shares'
@@ -28,7 +30,10 @@ import {
   guestShareCreateResponse,
   guestShareFeedbackListResponse,
   guestShareFeedbackResponse,
+  guestLinkOrigin,
   guestShareListResponse,
+  guestSharePolicyResponse,
+  guestSharePolicyUpdateResponse,
   guestShareOpenResponse,
   guestShareRevokeResponse,
   guestSharesEnabled,
@@ -66,6 +71,9 @@ function guestShareStore(database: AgentHqDatabase): GuestShareStore {
       decideGuestFeedback(database, principal, workspaceId, feedbackId, decision),
     open: (input) => openGuestShare(database, input),
     submit: (input) => submitGuestFeedback(database, input),
+    policy: (principal, workspaceId) => readGuestSharePolicy(database, principal, workspaceId),
+    setPolicy: (principal, workspaceId, enabled) =>
+      setGuestSharePolicy(database, principal, workspaceId, enabled),
   }
 }
 
@@ -77,7 +85,8 @@ export const guestShareRouteMapping =
 type OwnerHandler = (
   request: Request,
   store: GuestShareStore,
-  resolution: WorkspacePrincipalResolution
+  resolution: WorkspacePrincipalResolution,
+  environment: Readonly<Record<string, string | undefined>>
 ) => Promise<Response>
 
 export type GuestShareProgram = Effect.Effect<
@@ -128,7 +137,9 @@ export function guestShareOwnerProgram(
         if (!allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       }
       const database = yield* RequestDatabase
-      return yield* database.use((db) => handler(request, guestShareStore(db), resolution))
+      return yield* database.use((db) =>
+        handler(request, guestShareStore(db), resolution, config.environment)
+      )
     })
   )
 }
@@ -194,14 +205,16 @@ export const guestShareHandlers = {
       guestShareListResponse(request, store, resolution, workspaceId, channelId),
   create:
     (workspaceId: string, channelId: string): OwnerHandler =>
-    (request, store, resolution) =>
+    (request, store, resolution, environment) =>
       guestShareCreateResponse(
         request,
         store,
         resolution,
         workspaceId,
         channelId,
-        newGuestShareSecret()
+        newGuestShareSecret(),
+        new Date(),
+        guestLinkOrigin(environment)
       ),
   revoke:
     (workspaceId: string, shareId: string): OwnerHandler =>
@@ -211,6 +224,14 @@ export const guestShareHandlers = {
     (workspaceId: string, shareId: string): OwnerHandler =>
     (request, store, resolution) =>
       guestShareFeedbackListResponse(request, store, resolution, workspaceId, shareId),
+  policy:
+    (workspaceId: string): OwnerHandler =>
+    (request, store, resolution) =>
+      guestSharePolicyResponse(request, store, resolution, workspaceId),
+  setPolicy:
+    (workspaceId: string): OwnerHandler =>
+    (request, store, resolution) =>
+      guestSharePolicyUpdateResponse(request, store, resolution, workspaceId),
   decide:
     (workspaceId: string, feedbackId: string): OwnerHandler =>
     (request, store, resolution) =>

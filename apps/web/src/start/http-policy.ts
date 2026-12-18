@@ -243,3 +243,75 @@ export function guestDocumentPolicy(
     headers,
   })
 }
+
+/**
+ * The dedicated origin guest links open on (#409 F4), from `ADEA_GUEST_ORIGIN`: an `https` origin
+ * on a host of its own (`https://guest.example.com`) that routes to this Worker. The app's session
+ * cookies are host-only, so that host never receives them, and `guestOriginRequest` lets it serve
+ * nothing but the guest page, the two guest routes and files. Unset, or anything but a bare https
+ * origin, means links keep opening on the app's own origin.
+ */
+export function guestLinkOrigin(
+  environment: Readonly<Record<string, string | undefined>>
+): string | undefined {
+  const configured = environment.ADEA_GUEST_ORIGIN?.trim()
+  if (!configured) return undefined
+  try {
+    const url = new URL(configured)
+    if (url.protocol !== 'https:') return undefined
+    return url.origin === configured.replace(/\/+$/u, '') ? url.origin : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The guest routes a guest origin answers, besides the page and files. */
+const GUEST_ORIGIN_API_PATHS: readonly string[] = [
+  '/api/guest-shares/open',
+  '/api/guest-shares/feedback',
+]
+
+/**
+ * A request to the guest origin (#409 F4). Anything but the guest page, the two guest routes,
+ * framework endpoints and files answers 404 there, so a script that runs on that origin reaches no
+ * authenticated route, and the request goes on without any `Cookie` header. Answers null for a
+ * request to any other host.
+ */
+export function guestOriginRequest(
+  request: Request,
+  guestOrigin: string | undefined
+): Request | Response | null {
+  if (!guestOrigin) return null
+  const url = new URL(request.url)
+  if (url.host !== new URL(guestOrigin).host) return null
+  const allowed =
+    isGuestDocumentPath(url.pathname) ||
+    GUEST_ORIGIN_API_PATHS.includes(url.pathname) ||
+    url.pathname.startsWith('/_') ||
+    /\.[A-Za-z0-9]+$/u.test(url.pathname)
+  if (!allowed) return failure(404, 'Not found')
+  if (!request.headers.has('cookie')) return request
+  const headers = new Headers(request.headers)
+  headers.delete('cookie')
+  // A fresh request from the parts: some runtimes keep the original's cookie when copying it.
+  return new Request(request.url, {
+    method: request.method,
+    headers,
+    body: request.body,
+    redirect: request.redirect,
+    signal: request.signal,
+    ...(request.body ? { duplex: 'half' } : {}),
+  } as RequestInit)
+}
+
+/** A guest origin's answer never sets a cookie on that origin. */
+export function withoutCookies(response: Response): Response {
+  if (!response.headers.has('set-cookie')) return response
+  const headers = new Headers(response.headers)
+  headers.delete('set-cookie')
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}

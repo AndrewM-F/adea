@@ -35,6 +35,8 @@ const excluded: Readonly<Record<string, string>> = {
   // Guest links are capabilities (a token digest and a browser binding) over a sealed snapshot the
   // relay cannot read, and guest suggestions are sealed envelopes waiting for the owner (#409).
   conversation_guest_feedback: 'runtime_execution_state',
+  // The guest link audit trail is this installation's record of who shared what (#409 F5).
+  conversation_guest_share_events: 'derived_and_personal_state',
   conversation_guest_shares: 'credentials',
   desktop_authorization_codes: 'credentials',
   desktop_sessions: 'credentials',
@@ -95,6 +97,8 @@ const excluded: Readonly<Record<string, string>> = {
   workspace_event_dispatches: 'derived_and_personal_state',
   workspace_event_sequences: 'derived_and_personal_state',
   workspace_events: 'derived_and_personal_state',
+  // Whether guest links are allowed is a sharing policy over links that never travel (#409 F5).
+  workspace_guest_share_policies: 'authority_grants',
   workspace_invitations: 'credentials',
   workspace_memberships: 'authority_grants',
 }

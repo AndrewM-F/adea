@@ -23,6 +23,10 @@ import { MessagingSettingsSection } from './messaging-settings'
 // The panes load when their section opens, never with the dialog chrome — the
 // same lazy boundaries the app Settings dialog used for them.
 const MemoryPane = lazy(() => import('./memory-pane'))
+// Guest links (adea#409 F5): drawn for the workspace's owners and admins only.
+const GuestLinkSettings = lazy(() =>
+  import('./guest-link-settings').then((module) => ({ default: module.GuestLinkSettings }))
+)
 const ServiceClisSection = lazy(() =>
   import('./service-clis-section').then((module) => ({ default: module.ServiceClisSection }))
 )
@@ -122,6 +126,13 @@ export function WorkspaceSettingsSectionBody(props: {
                 {...(props.onOpenWorkspace ? { onOpenWorkspace: props.onOpenWorkspace } : {})}
               />
             </SettingsSection>
+          )}
+        </Show>
+        <Show when={apiClient()}>
+          {(client) => (
+            <Loading>
+              <GuestLinkSettings client={client()} workspaceId={props.workspace.id} />
+            </Loading>
           )}
         </Show>
         <Show when={!hosted() && props.services?.homeBackup}>

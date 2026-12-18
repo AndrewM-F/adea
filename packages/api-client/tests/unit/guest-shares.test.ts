@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  guestLinkOriginFrom,
   guestLinkUrl,
   newGuestShareSecret,
   openGuestText,
@@ -62,5 +63,27 @@ describe('snapshots', () => {
     expect(
       parseGuestSnapshot({ ...snapshot, messages: [{ ...snapshot.messages[0], role: 'system' }] })
     ).toBeUndefined()
+  })
+})
+
+describe('the guest origin a relay names (#409 F4)', () => {
+  test('is taken only as a bare https origin under the app’s own domain', () => {
+    const app = 'https://octy.ink'
+    expect(guestLinkOriginFrom('https://guest.octy.ink', app)).toBe('https://guest.octy.ink')
+    expect(guestLinkOriginFrom('https://octy.ink', app)).toBe('https://octy.ink')
+    expect(guestLinkOriginFrom('https://guest.example.com', 'https://app.example.com')).toBe(
+      'https://guest.example.com'
+    )
+    for (const value of [
+      undefined,
+      42,
+      'http://guest.octy.ink',
+      'https://guest.octy.ink/',
+      'https://guest.octy.ink/guest',
+      'https://evil.test',
+      'https://octy.ink.evil.test',
+      'https://notocty.ink',
+    ])
+      expect(guestLinkOriginFrom(value, app)).toBeUndefined()
   })
 })

@@ -27,7 +27,7 @@ const { GUEST_SHARE_SWEEP_BATCH } = actualDb
 const { GUEST_SHARE_SWEEP_MAX_PASSES, runGuestShareSweep, runScheduledGuestShareSweep } =
   await import('../src/server/guest-share-sweep')
 
-const quiet = { expired: 0, feedback: 0, deleted: 0 }
+const quiet = { expired: 0, feedback: 0, deleted: 0, events: 0 }
 
 afterEach(() => {
   opened.length = 0
@@ -36,10 +36,10 @@ afterEach(() => {
 describe('runGuestShareSweep', () => {
   test('stops after the first pass that leaves every batch short', async () => {
     const passes = [
-      { expired: GUEST_SHARE_SWEEP_BATCH, feedback: 3, deleted: 0 },
-      { expired: 4, feedback: 0, deleted: GUEST_SHARE_SWEEP_BATCH },
-      { expired: 0, feedback: 0, deleted: 7 },
-      { expired: 99, feedback: 99, deleted: 99 },
+      { expired: GUEST_SHARE_SWEEP_BATCH, feedback: 3, deleted: 0, events: 0 },
+      { expired: 4, feedback: 0, deleted: GUEST_SHARE_SWEEP_BATCH, events: 0 },
+      { expired: 0, feedback: 0, deleted: 7, events: 0 },
+      { expired: 99, feedback: 99, deleted: 99, events: 0 },
     ]
     const now = new Date('2026-12-18T10:17:00.000Z')
     const seen: Date[] = []
@@ -54,6 +54,7 @@ describe('runGuestShareSweep', () => {
       expired: GUEST_SHARE_SWEEP_BATCH + 4,
       feedback: 3,
       deleted: GUEST_SHARE_SWEEP_BATCH + 7,
+      events: 0,
       passes: 3,
       complete: true,
     })
@@ -75,7 +76,7 @@ describe('runGuestShareSweep', () => {
     let calls = 0
     const run = await runGuestShareSweep(async () => {
       calls += 1
-      return { expired: 0, feedback: GUEST_SHARE_SWEEP_BATCH, deleted: 0 }
+      return { expired: 0, feedback: GUEST_SHARE_SWEEP_BATCH, deleted: 0, events: 0 }
     })
     expect(calls).toBe(GUEST_SHARE_SWEEP_MAX_PASSES)
     expect(run.complete).toBe(false)
@@ -93,8 +94,8 @@ describe('runScheduledGuestShareSweep', () => {
       const run = await runScheduledGuestShareSweep((async (database: unknown) => {
         databases.push(database)
         return databases.length === 1
-          ? { expired: GUEST_SHARE_SWEEP_BATCH, feedback: 0, deleted: 0 }
-          : { expired: 1, feedback: 0, deleted: 0 }
+          ? { expired: GUEST_SHARE_SWEEP_BATCH, feedback: 0, deleted: 0, events: 0 }
+          : { expired: 1, feedback: 0, deleted: 0, events: 0 }
       }) as never)
       expect(run).toMatchObject({ expired: GUEST_SHARE_SWEEP_BATCH + 1, passes: 2 })
     } finally {
@@ -109,6 +110,7 @@ describe('runScheduledGuestShareSweep', () => {
         expired: GUEST_SHARE_SWEEP_BATCH + 1,
         feedback: 0,
         deleted: 0,
+        events: 0,
         passes: 2,
         complete: true,
       },

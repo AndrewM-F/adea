@@ -16,24 +16,31 @@ import {
   GUEST_FEEDBACK_PENDING_MAX,
   GUEST_SHARE_REFUSED_OPENS_MAX,
   GUEST_SHARE_RETENTION_MS,
+  GUEST_SHARE_SWEEP_BATCH,
   GUEST_SHARES_CREATED_PER_OWNER_PER_DAY,
   GUEST_SHARES_CREATED_PER_WORKSPACE_PER_DAY,
   GUEST_SHARES_LIVE_PER_OWNER,
   GUEST_SHARES_LIVE_PER_WORKSPACE,
   GUEST_SHARES_PER_CHANNEL,
+  GuestSharesDisabledError,
   listGuestFeedback,
   listGuestShares,
   openGuestShare,
+  readGuestSharePolicy,
   revokeGuestShare,
+  setGuestSharePolicy,
   submitGuestFeedback,
   sweepGuestShares,
 } from '../../src/guest-shares'
+import { GUEST_SHARE_EVENT_RETENTION_MS } from '../../src/guest-share-events'
 import { createTemporaryUserSession, createUserWithAuthIdentity } from '../../src/identity'
 import { createProject } from '../../src/projects'
 import {
   channels,
   conversationGuestFeedback,
+  conversationGuestShareEvents,
   conversationGuestShares,
+  workspaceGuestSharePolicies,
   workspaceMemberships,
   workspaces,
 } from '../../src/schema'
@@ -329,6 +336,7 @@ describe.skipIf(!connectionUrl)('guest shares (#409)', () => {
       expired: 0,
       feedback: 0,
       deleted: 0,
+      events: 0,
     })
   })
 
@@ -643,5 +651,211 @@ describe.skipIf(!connectionUrl)('guest shares (#409)', () => {
       expect(stored!.sealed).toBeNull()
     }
     expect((await row(others.share.id))!.revokedAt).toBeNull()
+  })
+
+  const trail = async (workspaceId: string) =>
+    (
+      await connection.db
+        .select()
+        .from(conversationGuestShareEvents)
+        .where(eq(conversationGuestShareEvents.workspaceId, workspaceId))
+    )
+      .toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map(({ kind, shareId, actorUserId, ownerUserId }) => ({
+        kind,
+        shareId,
+        actorUserId,
+        ownerUserId,
+      }))
+
+  test('the audit trail records each link made, first opened, revoked and closed, once', async () => {
+    const { owner, workspaceId, channelId } = await setup()
+    const start = Date.now()
+    const at = (minutes: number) => new Date(start + minutes * 60_000)
+    const { share, tokenDigest } = await make(owner, workspaceId, channelId, { now: at(0) })
+    const browser = digest()
+    for (const minute of [1, 2])
+      await openGuestShare(
+        connection.db,
+        { shareId: share.id, tokenDigest, bindingDigest: browser },
+        at(minute)
+      )
+    await revokeGuestShare(connection.db, owner, workspaceId, share.id, at(3))
+    await revokeGuestShare(connection.db, owner, workspaceId, share.id, at(4))
+    const stolen = await make(owner, workspaceId, channelId, { now: at(5) })
+    await openGuestShare(
+      connection.db,
+      { shareId: stolen.share.id, tokenDigest: stolen.tokenDigest, bindingDigest: browser },
+      at(6)
+    )
+    for (let attempt = 0; attempt < GUEST_SHARE_REFUSED_OPENS_MAX; attempt += 1)
+      await openGuestShare(
+        connection.db,
+        { shareId: stolen.share.id, tokenDigest: stolen.tokenDigest, bindingDigest: digest() },
+        at(7 + attempt)
+      )
+    const by = { ownerUserId: owner.userId }
+    expect(await trail(workspaceId)).toEqual([
+      { kind: 'created', shareId: share.id, actorUserId: owner.userId, ...by },
+      { kind: 'opened', shareId: share.id, actorUserId: null, ...by },
+      { kind: 'revoked', shareId: share.id, actorUserId: owner.userId, ...by },
+      { kind: 'created', shareId: stolen.share.id, actorUserId: owner.userId, ...by },
+      { kind: 'opened', shareId: stolen.share.id, actorUserId: null, ...by },
+      { kind: 'closed', shareId: stolen.share.id, actorUserId: null, ...by },
+    ])
+    // Nothing a guest holds or sees is in the trail: its columns are ids, a kind and a time.
+    expect(Object.keys(conversationGuestShareEvents).toSorted()).toEqual(
+      expect.arrayContaining(['actorUserId', 'createdAt', 'kind', 'ownerUserId', 'shareId'])
+    )
+  })
+
+  test('only owners and admins read the trail or switch links; a member is refused', async () => {
+    const { owner, workspaceId } = await setup()
+    const member = await person('plain')
+    await addWorkspaceMembership(connection.db, workspaceId, member, 'member')
+    const admin = await person('admin')
+    await addWorkspaceMembership(connection.db, workspaceId, admin, 'admin')
+    const outsider = await person('outsider')
+    for (const who of [member, outsider]) {
+      await expect(readGuestSharePolicy(connection.db, who, workspaceId)).rejects.toThrow(
+        'Workspace unavailable'
+      )
+      await expect(setGuestSharePolicy(connection.db, who, workspaceId, false)).rejects.toThrow(
+        'Workspace unavailable'
+      )
+    }
+    expect(await readGuestSharePolicy(connection.db, owner, workspaceId)).toEqual({
+      enabled: true,
+      events: [],
+    })
+    expect((await setGuestSharePolicy(connection.db, admin, workspaceId, false)).enabled).toBe(
+      false
+    )
+    expect((await readGuestSharePolicy(connection.db, owner, workspaceId)).enabled).toBe(false)
+  })
+
+  test('switching links off stops every live link and refuses new ones; on revives none', async () => {
+    const { owner, workspaceId, channelId } = await setup()
+    const admin = await person('switching')
+    await addWorkspaceMembership(connection.db, workspaceId, admin, 'admin')
+    const { share, tokenDigest } = await make(owner, workspaceId, channelId)
+    const browser = digest()
+    await openGuestShare(connection.db, { shareId: share.id, tokenDigest, bindingDigest: browser })
+    await submitGuestFeedback(connection.db, {
+      shareId: share.id,
+      tokenDigest,
+      bindingDigest: browser,
+      sealed: sealedText(),
+    })
+    const elsewhere = await setup()
+    const untouched = await make(elsewhere.owner, elsewhere.workspaceId, elsewhere.channelId)
+
+    const off = await setGuestSharePolicy(connection.db, admin, workspaceId, false)
+    expect(off.enabled).toBe(false)
+    // The switch and the revokes it caused share one time; newest first after that.
+    const [first, second, ...older] = off.events
+    expect(older.map(({ kind }) => kind)).toEqual(['opened', 'created'])
+    expect(
+      [first!, second!]
+        .toSorted((a, b) => a.kind.localeCompare(b.kind))
+        .map((event) => ({
+          kind: event.kind,
+          shareId: event.shareId,
+          actorName: event.actorName,
+          ownerName: event.ownerName,
+        }))
+    ).toEqual([
+      { kind: 'disabled', shareId: null, actorName: 'switching', ownerName: null },
+      { kind: 'revoked', shareId: share.id, actorName: 'switching', ownerName: 'owner' },
+    ])
+    const stopped = await row(share.id)
+    expect(stopped!.revokedAt).not.toBeNull()
+    expect(stopped!.sealed).toBeNull()
+    expect(
+      await connection.db
+        .select()
+        .from(conversationGuestFeedback)
+        .where(eq(conversationGuestFeedback.shareId, share.id))
+    ).toHaveLength(0)
+    expect(
+      (
+        await openGuestShare(connection.db, {
+          shareId: share.id,
+          tokenDigest,
+          bindingDigest: browser,
+        })
+      ).status
+    ).toBe('missing')
+    await expect(make(owner, workspaceId, channelId)).rejects.toBeInstanceOf(
+      GuestSharesDisabledError
+    )
+    await expect(listGuestShares(connection.db, owner, workspaceId, channelId)).rejects.toThrow(
+      'Channel unavailable'
+    )
+    // Another workspace's links are not this switch's business.
+    expect((await row(untouched.share.id))!.revokedAt).toBeNull()
+
+    // Switching off again changes nothing and records nothing.
+    const again = await setGuestSharePolicy(connection.db, admin, workspaceId, false)
+    expect(again.events).toHaveLength(off.events.length)
+
+    const on = await setGuestSharePolicy(connection.db, owner, workspaceId, true)
+    expect(on.enabled).toBe(true)
+    expect(on.events[0]).toMatchObject({ kind: 'enabled', actorName: 'owner' })
+    expect((await row(share.id))!.revokedAt).not.toBeNull()
+    const fresh = await make(owner, workspaceId, channelId)
+    expect(fresh.share.revokedAt).toBeNull()
+  })
+
+  test('a link made before a switch that is only in the table is refused to guests', async () => {
+    const { owner, workspaceId, channelId } = await setup()
+    const { share, tokenDigest } = await make(owner, workspaceId, channelId)
+    // A row written outside `setGuestSharePolicy` (as a racing create would see it) still stops opens.
+    await connection.db
+      .insert(workspaceGuestSharePolicies)
+      .values({ workspaceId, guestSharesEnabled: false })
+    expect(
+      (
+        await openGuestShare(connection.db, {
+          shareId: share.id,
+          tokenDigest,
+          bindingDigest: digest(),
+        })
+      ).status
+    ).toBe('missing')
+  })
+
+  test('a create racing the switch waits for it and is refused', async () => {
+    const { owner, workspaceId, channelId } = await setup()
+    const { waited, creating } = await racing(
+      async (tx) => {
+        await tx
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId))
+          .for('update')
+        await tx
+          .insert(workspaceGuestSharePolicies)
+          .values({ workspaceId, guestSharesEnabled: false })
+      },
+      () => make(owner, workspaceId, channelId)
+    )
+    expect(waited).toBe(true)
+    await expect(creating).rejects.toBeInstanceOf(GuestSharesDisabledError)
+  })
+
+  test('the sweep drops audit events past their retention, and only those', async () => {
+    const { owner, workspaceId, channelId } = await setup()
+    const now = new Date()
+    await make(owner, workspaceId, channelId, { now })
+    const later = new Date(now.getTime() + 2 * HOUR)
+    await make(owner, workspaceId, channelId, { now: later })
+    // Earlier tests left many events behind; sweep until a pass comes back short, as the cron does.
+    const cutoff = new Date(now.getTime() + GUEST_SHARE_EVENT_RETENTION_MS + HOUR)
+    let swept = await sweepGuestShares(connection.db, cutoff)
+    while (swept.events === GUEST_SHARE_SWEEP_BATCH)
+      swept = await sweepGuestShares(connection.db, cutoff)
+    const left = await trail(workspaceId)
+    expect(left).toHaveLength(1)
   })
 })

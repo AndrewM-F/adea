@@ -59,6 +59,7 @@ const REFUSALS: Readonly<Record<GuestShareRefusal, string>> = {
   too_many_live: 'You have too many live guest links. Revoke one first.',
   too_many_recently: 'You’ve made a lot of guest links recently. Try again later.',
   account: 'Sign in to an ADEA account to share with a guest.',
+  disabled: 'Guest links are turned off in this workspace.',
 }
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })

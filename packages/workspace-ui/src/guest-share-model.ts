@@ -10,6 +10,7 @@ import {
   GUEST_SNAPSHOT_MAX_TEXT,
   type GuestShareLifetime,
   type GuestSnapshot,
+  guestLinkOriginFrom,
   guestLinkUrl,
   newGuestShareSecret,
   openGuestText,
@@ -169,6 +170,7 @@ export type GuestShareRefusal =
   | 'too_many_live'
   | 'too_many_recently'
   | 'account'
+  | 'disabled'
 
 export class GuestShareRefused extends Error {
   constructor(readonly reason: GuestShareRefusal) {
@@ -196,9 +198,9 @@ export async function createGuestShare(
   const key = newGuestShareSecret()
   const sealed = await sealGuestText(key, 'snapshot', JSON.stringify(input.snapshot))
   if (sealed.length > GUEST_SNAPSHOT_MAX_SEALED) throw new GuestShareRefused('too_large')
-  let created: { share: ApiGuestShare; token: string }
+  let created: { share: ApiGuestShare; token: string; linkOrigin?: unknown }
   try {
-    created = await client.relayJson<{ share: ApiGuestShare; token: string }>(
+    created = await client.relayJson<{ share: ApiGuestShare; token: string; linkOrigin?: unknown }>(
       sharesPath(input.workspaceId, input.channelId),
       {
         method: 'POST',
@@ -219,6 +221,8 @@ export async function createGuestShare(
       if (error.status === 429) throw new GuestShareRefused('too_many_recently')
       if (error.status === 403 && error.code === 'guest_share_account_required')
         throw new GuestShareRefused('account')
+      if (error.status === 403 && error.code === 'guest_shares_disabled')
+        throw new GuestShareRefused('disabled')
     }
     throw error
   }
@@ -227,7 +231,10 @@ export async function createGuestShare(
     channelId: input.channelId,
     expiresAt: share.expiresAt,
   })
-  return { share, link: guestLinkUrl(input.origin, { shareId: share.id, token, key }) }
+  // The relay names its cookieless guest origin when it has one (#409 F4), and only one under this
+  // app's own domain is taken; otherwise the link opens on the web origin this window was given.
+  const origin = guestLinkOriginFrom(created.linkOrigin, input.origin) ?? input.origin
+  return { share, link: guestLinkUrl(origin, { shareId: share.id, token, key }) }
 }
 
 export async function revokeGuestShare(

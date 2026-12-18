@@ -56,6 +56,48 @@ export type ApiGuestShare = Readonly<{
 
 export type ApiGuestFeedback = Readonly<{ id: string; sealed: string; createdAt: string }>
 
+/** One entry of a workspace's guest link audit trail (#409 F5): ids, names and a time only. */
+export type ApiGuestShareEvent = Readonly<{
+  id: string
+  kind: 'created' | 'opened' | 'revoked' | 'closed' | 'disabled' | 'enabled'
+  /** The link it is about; null for the workspace switch. */
+  shareId: string | null
+  /** Who made the link, while that account exists. */
+  ownerName: string | null
+  /** Who did it; null for a guest or the relay itself. */
+  actorName: string | null
+  at: string
+}>
+
+/** A workspace's guest link switch and its recent audit trail, newest first. Admins only. */
+export type ApiGuestSharePolicy = Readonly<{
+  enabled: boolean
+  events: readonly ApiGuestShareEvent[]
+}>
+
+/**
+ * The origin a create answer names for the link (#409 F4), accepted only when it is a bare `https`
+ * origin under the app's own domain: the app's host, a host below it, or a sibling under the same
+ * parent (`guest.example.com` beside `app.example.com`). Anything else is undefined, so a relay
+ * answer can never send a link, and the key in its fragment, to a page on someone else's domain.
+ */
+export function guestLinkOriginFrom(value: unknown, appOrigin: string): string | undefined {
+  if (typeof value !== 'string') return undefined
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.origin !== value) return undefined
+    const app = new URL(appOrigin).hostname
+    const labels = app.split('.')
+    const parent = labels.length > 2 ? labels.slice(1).join('.') : app
+    const host = url.hostname
+    return host === app || host.endsWith(`.${app}`) || host.endsWith(`.${parent}`)
+      ? url.origin
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 const SEALED = /^[A-Za-z0-9_-]+$/

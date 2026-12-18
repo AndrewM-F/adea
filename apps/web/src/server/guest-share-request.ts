@@ -10,6 +10,7 @@
 import {
   type ApiGuestFeedback,
   type ApiGuestShare,
+  type ApiGuestSharePolicy,
   GUEST_FEEDBACK_MAX_SEALED,
   GUEST_SHARE_LIFETIMES,
   GUEST_SNAPSHOT_MAX_SEALED,
@@ -18,7 +19,12 @@ import {
   isGuestShareSecret,
   isSealedText,
 } from '@adea-ai/api-client/guest-shares'
-import type { GuestFeedbackRecord, GuestShareOpen, GuestShareRecord } from '@adea-ai/db'
+import type {
+  GuestFeedbackRecord,
+  GuestShareOpen,
+  GuestSharePolicyRecord,
+  GuestShareRecord,
+} from '@adea-ai/db'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
 import { trustedDesktopWorkspaceRequest } from './desktop-workspace'
@@ -69,12 +75,20 @@ export type GuestShareStore = Readonly<{
   submit(
     input: Readonly<{ shareId: string; tokenDigest: string; bindingDigest: string; sealed: string }>
   ): Promise<'queued' | 'missing'>
+  policy(principal: UserPrincipalRef, workspaceId: string): Promise<GuestSharePolicyRecord>
+  setPolicy(
+    principal: UserPrincipalRef,
+    workspaceId: string,
+    enabled: boolean
+  ): Promise<GuestSharePolicyRecord>
 }>
 
 /** Whether the deployment turned guest shares on. Off unless set to exactly `enabled`. */
 export function guestSharesEnabled(environment: Readonly<Record<string, string | undefined>>) {
   return environment.ADEA_GUEST_SHARES === 'enabled'
 }
+
+export { guestLinkOrigin } from '../start/http-policy'
 
 /**
  * Guest calls one address may make a minute. The page opens once and asks again every minute while
@@ -257,7 +271,8 @@ export async function guestShareCreateResponse(
   workspaceId: string,
   channelId: string,
   token: string,
-  now = new Date()
+  now = new Date(),
+  linkOrigin?: string
 ): Promise<Response> {
   if (!UUID.test(workspaceId) || !UUID.test(channelId)) return missing(resolution, request)
   if (resolution.temporary) return guestShareAccountRequired(resolution, request)
@@ -286,9 +301,14 @@ export async function guestShareCreateResponse(
       expiresAt: new Date(now.getTime() + seconds * 1000),
       allowFeedback: body.allowFeedback === true,
     })
-    return answer(resolution, request, 201, { share: shareView(row), token })
+    return answer(resolution, request, 201, {
+      share: shareView(row),
+      token,
+      ...(linkOrigin ? { linkOrigin } : {}),
+    })
   } catch (error) {
     if (unreachable(error)) return missing(resolution, request)
+    if (errorName(error) === 'GuestSharesDisabledError') return guestSharesOff(resolution, request)
     if (errorName(error) === 'GuestShareLimitError') {
       const limit = (error as { limit?: string }).limit
       if (limit === 'shares')
@@ -306,6 +326,80 @@ export async function guestShareCreateResponse(
         message: 'Too many guest links were made recently',
       })
     }
+    throw error
+  }
+}
+
+/** The workspace's owners or admins turned guest links off (#409 F5). */
+const guestSharesOff = (resolution: WorkspacePrincipalResolution, request: Request) =>
+  answer(resolution, request, 403, {
+    code: 'guest_shares_disabled',
+    message: 'Guest links are turned off in this workspace',
+  })
+
+function policyView(record: GuestSharePolicyRecord): ApiGuestSharePolicy {
+  return {
+    enabled: record.enabled,
+    events: record.events.map((event) => ({
+      id: event.id,
+      kind: event.kind,
+      shareId: event.shareId,
+      ownerName: event.ownerName,
+      actorName: event.actorName,
+      at: event.createdAt.toISOString(),
+    })),
+  }
+}
+
+const notAdmin = (error: unknown) =>
+  error instanceof Error && error.message === 'Workspace unavailable'
+
+/**
+ * GET …/guest-share-policy: whether the workspace allows guest links, and its recent audit trail.
+ * Owners and admins only; anyone else gets the same 404 as a workspace that does not exist.
+ */
+export async function guestSharePolicyResponse(
+  request: Request,
+  store: GuestShareStore,
+  resolution: WorkspacePrincipalResolution,
+  workspaceId: string
+): Promise<Response> {
+  if (!UUID.test(workspaceId)) return missing(resolution, request)
+  try {
+    return answer(resolution, request, 200, {
+      policy: policyView(await store.policy(resolution.principal, workspaceId)),
+    })
+  } catch (error) {
+    if (notAdmin(error)) return missing(resolution, request)
+    throw error
+  }
+}
+
+/**
+ * POST …/guest-share-policy `{ enabled }`: an owner or admin switches guest links off or on. Off
+ * stops every live link in the workspace at once.
+ */
+export async function guestSharePolicyUpdateResponse(
+  request: Request,
+  store: GuestShareStore,
+  resolution: WorkspacePrincipalResolution,
+  workspaceId: string
+): Promise<Response> {
+  if (!UUID.test(workspaceId)) return missing(resolution, request)
+  let body: unknown
+  try {
+    body = await readBody(request, 1024)
+  } catch {
+    return invalid(resolution, request)
+  }
+  if (!isRecord(body) || !onlyKeys(body, ['enabled']) || typeof body.enabled !== 'boolean')
+    return invalid(resolution, request)
+  try {
+    return answer(resolution, request, 200, {
+      policy: policyView(await store.setPolicy(resolution.principal, workspaceId, body.enabled)),
+    })
+  } catch (error) {
+    if (notAdmin(error)) return missing(resolution, request)
     throw error
   }
 }

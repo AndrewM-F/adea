@@ -9,19 +9,30 @@ import {
   isNotNull,
   isNull,
   lte,
+  desc,
   ne,
   or,
   type SQL,
   sql,
 } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase } from './connection'
 import { requireChannelAccess } from './conversations/channels'
 import type { Database } from './conversations/shared'
 import {
+  GUEST_SHARE_EVENT_RETENTION_MS,
+  guestSharesAllowed,
+  type GuestShareEventKind,
+  recordGuestShareEvents,
+} from './guest-share-events'
+import { revokeWorkspaceGuestShares } from './guest-share-revocation'
+import {
   conversationGuestFeedback,
+  conversationGuestShareEvents,
   conversationGuestShares,
   users,
+  workspaceGuestSharePolicies,
   workspaceMemberships,
   workspaces,
 } from './schema'
@@ -94,6 +105,14 @@ export class GuestShareLimitError extends Error {
   }
 }
 
+/** The workspace's owners or admins turned guest links off (#409 F5). */
+export class GuestSharesDisabledError extends Error {
+  constructor() {
+    super('Guest links are off in this workspace')
+    this.name = 'GuestSharesDisabledError'
+  }
+}
+
 type ShareRow = typeof conversationGuestShares.$inferSelect
 
 function shareRecord(row: ShareRow): GuestShareRecord {
@@ -157,7 +176,8 @@ async function ownerStillReads(
     const owner: UserPrincipalRef = { kind: 'user', userId: share.ownerUserId }
     await requireLiveMembership(database, share.workspaceId, owner)
     await requireChannelAccess(database, share.workspaceId, share.channelId, owner, 'read')
-    return true
+    // Switching links off revokes them all at once; this covers a share that races the switch.
+    return await guestSharesAllowed(database, share.workspaceId)
   } catch {
     return false
   }
@@ -234,6 +254,9 @@ export async function createGuestShare(
     const membership = await requireLiveMembership(tx, input.workspaceId, principal)
     if (membership.temporary) throw new Error('Channel unavailable')
     await requireChannelAccess(tx, input.workspaceId, input.channelId, principal, 'write')
+    // The switch takes the workspace row FOR UPDATE, so it waits for this create or this create
+    // waits for it and sees links off.
+    if (!(await guestSharesAllowed(tx, input.workspaceId))) throw new GuestSharesDisabledError()
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${`guest-shares:workspace:${input.workspaceId}`}, 0))`
     )
@@ -264,6 +287,7 @@ export async function createGuestShare(
         createdAt: now,
       })
       .returning()
+    await recordShareEvent(tx, 'created', row!, principal.userId, now)
     return shareRecord(row!)
   })
 }
@@ -280,7 +304,7 @@ export async function createGuestShare(
 export async function sweepGuestShares(
   database: AgentHqDatabase,
   now = new Date()
-): Promise<Readonly<{ expired: number; feedback: number; deleted: number }>> {
+): Promise<Readonly<{ expired: number; feedback: number; deleted: number; events: number }>> {
   const shares = conversationGuestShares
   const feedback = conversationGuestFeedback
   const expiredIds = database
@@ -315,7 +339,22 @@ export async function sweepGuestShares(
     .delete(shares)
     .where(inArray(shares.id, oldIds))
     .returning({ id: shares.id })
-  return { expired: expired.length, feedback: dropped.length, deleted: deleted.length }
+  const events = conversationGuestShareEvents
+  const oldEventIds = database
+    .select({ id: events.id })
+    .from(events)
+    .where(lte(events.createdAt, new Date(now.getTime() - GUEST_SHARE_EVENT_RETENTION_MS)))
+    .limit(GUEST_SHARE_SWEEP_BATCH)
+  const forgotten = await database
+    .delete(events)
+    .where(inArray(events.id, oldEventIds))
+    .returning({ id: events.id })
+  return {
+    expired: expired.length,
+    feedback: dropped.length,
+    deleted: deleted.length,
+    events: forgotten.length,
+  }
 }
 
 /** The owner's own shares of one conversation, newest first. */
@@ -328,6 +367,8 @@ export async function listGuestShares(
 ): Promise<GuestShareRecord[]> {
   await requireLiveMembership(database, workspaceId, principal)
   await requireChannelAccess(database, workspaceId, channelId, principal, 'read')
+  // With links off the conversation offers no sharing at all; every link was revoked by the switch.
+  if (!(await guestSharesAllowed(database, workspaceId))) throw new Error('Channel unavailable')
   await sweepGuestShares(database, now)
   const rows = await database
     .select()
@@ -372,6 +413,9 @@ export async function revokeGuestShare(
       .returning()
     if (!row) return undefined
     await tx.delete(conversationGuestFeedback).where(eq(conversationGuestFeedback.shareId, row.id))
+    // Revoking twice keeps the first time, and the trail keeps one event.
+    if (row.revokedAt?.getTime() === now.getTime())
+      await recordShareEvent(tx, 'revoked', row, principal.userId, now)
     return shareRecord(row)
   })
 }
@@ -384,7 +428,7 @@ export type GuestShareOpen =
 async function refuseOpen(database: AgentHqDatabase, shareId: string, now: Date) {
   const shares = conversationGuestShares
   const closes = sql`${shares.refusedOpens} + 1 >= ${GUEST_SHARE_REFUSED_OPENS_MAX}`
-  await database
+  const [row] = await database
     .update(shares)
     .set({
       refusedOpens: sql`${shares.refusedOpens} + 1`,
@@ -392,6 +436,25 @@ async function refuseOpen(database: AgentHqDatabase, shareId: string, now: Date)
       sealed: sql`case when ${closes} then null else ${shares.sealed} end`,
     })
     .where(and(eq(shares.id, shareId), live(now)))
+    .returning()
+  // The update only touches a live share, so a revoke time on the answer is this refusal's.
+  if (row?.revokedAt) await recordShareEvent(database, 'closed', row, null, now)
+}
+
+function recordShareEvent(
+  database: Database,
+  kind: GuestShareEventKind,
+  row: ShareRow,
+  actorUserId: string | null,
+  now: Date
+) {
+  return recordGuestShareEvents(
+    database,
+    kind,
+    [{ workspaceId: row.workspaceId, shareId: row.id, ownerUserId: row.ownerUserId }],
+    actorUserId,
+    now
+  )
 }
 
 /**
@@ -463,13 +526,15 @@ export async function openGuestShare(
       )
     )
     .returning()
-  if (bound?.sealed)
+  if (bound?.sealed) {
+    if (bound.openCount === 1) await recordShareEvent(database, 'opened', bound, null, now)
     return {
       status: 'open',
       sealed: bound.sealed,
       expiresAt: bound.expiresAt,
       allowFeedback: bound.allowFeedback,
     }
+  }
   await refuseOpen(database, row.id, now)
   return { status: 'missing' }
 }
@@ -601,4 +666,144 @@ export async function decideGuestFeedback(
     )
     .returning({ id: conversationGuestFeedback.id })
   return rows.length > 0
+}
+
+/** Audit events one read returns, newest first. */
+export const GUEST_SHARE_EVENTS_LISTED = 100
+
+export type GuestShareEventRecord = Readonly<{
+  id: string
+  kind: GuestShareEventKind
+  shareId: string | null
+  ownerName: string | null
+  actorName: string | null
+  createdAt: Date
+}>
+
+export type GuestSharePolicyRecord = Readonly<{
+  enabled: boolean
+  events: readonly GuestShareEventRecord[]
+}>
+
+/**
+ * The person is an owner or admin of the live workspace: the only people who see its guest link
+ * audit and switch links off or on. Anyone else is refused as `Workspace unavailable`.
+ */
+async function requireWorkspaceAdmin(
+  database: Database,
+  workspaceId: string,
+  principal: UserPrincipalRef
+): Promise<void> {
+  const [membership] = await database
+    .select({ role: workspaceMemberships.role })
+    .from(workspaceMemberships)
+    .innerJoin(workspaces, eq(workspaceMemberships.workspaceId, workspaces.id))
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, principal.userId),
+        isNull(workspaces.deletedAt),
+        isNull(workspaces.deletionRequestedAt)
+      )
+    )
+    .limit(1)
+  if (membership?.role !== 'owner' && membership?.role !== 'admin')
+    throw new Error('Workspace unavailable')
+}
+
+async function guestSharePolicyRecord(
+  database: Database,
+  workspaceId: string
+): Promise<GuestSharePolicyRecord> {
+  const events = conversationGuestShareEvents
+  const owners = alias(users, 'guest_share_event_owner')
+  const actors = alias(users, 'guest_share_event_actor')
+  const rows = await database
+    .select({
+      id: events.id,
+      kind: events.kind,
+      shareId: events.shareId,
+      ownerName: owners.displayName,
+      actorName: actors.displayName,
+      createdAt: events.createdAt,
+    })
+    .from(events)
+    .leftJoin(owners, eq(events.ownerUserId, owners.id))
+    .leftJoin(actors, eq(events.actorUserId, actors.id))
+    .where(eq(events.workspaceId, workspaceId))
+    .orderBy(desc(events.createdAt), desc(events.id))
+    .limit(GUEST_SHARE_EVENTS_LISTED)
+  return { enabled: await guestSharesAllowed(database, workspaceId), events: rows }
+}
+
+/** Whether the workspace allows guest links, and its recent audit trail. Owners and admins only. */
+export async function readGuestSharePolicy(
+  database: AgentHqDatabase,
+  principal: UserPrincipalRef,
+  workspaceId: string
+): Promise<GuestSharePolicyRecord> {
+  await requireWorkspaceAdmin(database, workspaceId, principal)
+  return guestSharePolicyRecord(database, workspaceId)
+}
+
+/**
+ * An owner or admin turns guest links off or on for the workspace. Off stops every live link at
+ * once, as a revoke does, and refuses new ones; on allows new links but revives none. The workspace
+ * row is held FOR UPDATE, so a create racing the switch either lands first and is revoked by it or
+ * waits and is refused. A switch to the state it already has changes nothing and records nothing.
+ */
+export async function setGuestSharePolicy(
+  database: AgentHqDatabase,
+  principal: UserPrincipalRef,
+  workspaceId: string,
+  enabled: boolean,
+  now = new Date()
+): Promise<GuestSharePolicyRecord> {
+  return database.transaction(async (tx) => {
+    const [workspace] = await tx
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .for('update')
+      .limit(1)
+    if (!workspace) throw new Error('Workspace unavailable')
+    await requireWorkspaceAdmin(tx, workspaceId, principal)
+    if ((await guestSharesAllowed(tx, workspaceId)) !== enabled) {
+      await tx
+        .insert(workspaceGuestSharePolicies)
+        .values({
+          workspaceId,
+          guestSharesEnabled: enabled,
+          updatedByUserId: principal.userId,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: workspaceGuestSharePolicies.workspaceId,
+          set: { guestSharesEnabled: enabled, updatedByUserId: principal.userId, updatedAt: now },
+        })
+      if (!enabled) {
+        await revokeWorkspaceGuestShares(tx, workspaceId, undefined, now, principal.userId)
+        await tx
+          .delete(conversationGuestFeedback)
+          .where(
+            inArray(
+              conversationGuestFeedback.shareId,
+              tx
+                .select({ id: conversationGuestShares.id })
+                .from(conversationGuestShares)
+                .where(eq(conversationGuestShares.workspaceId, workspaceId))
+            )
+          )
+      }
+      await recordGuestShareEvents(
+        tx,
+        enabled ? 'enabled' : 'disabled',
+        [{ workspaceId, shareId: null, ownerUserId: null }],
+        principal.userId,
+        now
+      )
+    }
+    return guestSharePolicyRecord(tx, workspaceId)
+  })
 }

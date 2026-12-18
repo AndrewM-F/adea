@@ -129,5 +129,8 @@ export {
 export {
   conversationGuestFeedback,
   conversationGuestFeedbackState,
+  conversationGuestShareEventKind,
+  conversationGuestShareEvents,
   conversationGuestShares,
+  workspaceGuestSharePolicies,
 } from './guest-shares'
