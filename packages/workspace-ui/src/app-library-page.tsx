@@ -35,11 +35,11 @@ const CortanaAddOnCard = lazy(() =>
 )
 
 /**
- * One launchpad tile (the KiroCrew library pattern): the app's mark, its
- * name, and a status caption, with the sidebar toggle riding the icon's
- * top-right corner and Open as the tile's own action. Installed apps get a
- * compact action row straddling the bottom edge of the icon (Access, Share,
- * Update, Uninstall) so tiles stay compact and the move row keeps clean spacing.
+ * One launchpad tile (the KiroCrew library pattern): the app's mark and its
+ * name, with the sidebar toggle riding the icon's top-right corner and Open as
+ * the tile's own action. Installed apps get a compact action row straddling the
+ * bottom edge of the icon (Access, Share, Update, Uninstall) so tiles stay
+ * compact and the move row keeps clean spacing.
  */
 function AppLibraryTile(props: {
   app: WorkspaceApp
@@ -125,9 +125,6 @@ function AppLibraryTile(props: {
           {props.app.name}
         </ActionButton>
       </Show>
-      <span class="workspace-app-library__tile-caption">
-        {props.enabled ? 'In sidebar' : 'Not in sidebar'}
-      </span>
       <Show when={props.installed}>
         {(installed) => (
           <Loading fallback={null}>
