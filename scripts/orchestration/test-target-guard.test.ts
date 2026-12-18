@@ -482,9 +482,9 @@ describe('lanes that load the guard', () => {
   })
 
   test('the Worker production origins are all on the never-allowed list', async () => {
+    // The whole file: the private Control Plane origin is a constant above `productionEnv`.
     const config = await readFile(join(root, 'apps/web/cloudflare.config.ts'), 'utf8')
-    const productionBlock = config.slice(config.indexOf('export function productionEnv'))
-    for (const origin of productionBlock.match(/https:\/\/[a-z0-9.-]+\.[a-z]{2,}/g) ?? []) {
+    for (const origin of config.match(/https?:\/\/[a-z0-9.-]+\.[a-z]{2,}/g) ?? []) {
       const host = new URL(origin).hostname
       if (host.endsWith('.invalid')) continue
       expect(PRODUCTION_TARGET_HOSTS).toContain(host)

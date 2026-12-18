@@ -15,6 +15,9 @@ const productionAuthHyperdriveId = '9a8c286d8b374a8c83cf05534195a53a'
 const productionHyperdriveId = '5faad934a0a14a29bbb4780ca2f53fa6'
 const ACCOUNT_ID = 'aa2dc82d7e02aff12b77800a8201df3f'
 const controlPlaneStore = 'b3a1b4e8427a4d23ac7925cc18a7a2ac'
+/** The Workers VPC service `octy-control-api`: control-api's private host and port on Railway. */
+export const CONTROL_PLANE_VPC_SERVICE_ID = '01a28981-6a63-7a33-b74c-9c876d9e2829'
+export const CONTROL_PLANE_PRIVATE_ORIGIN = 'http://control-planecontrol-api.railway.internal:8080'
 
 // A Preview build is evaluated with `ctx.isPreview` (cf-wrangler build --mode
 // preview with CLOUDFLARE_PREVIEW_BUILD=true). Nothing below swaps bindings by
@@ -151,10 +154,12 @@ export function productionEnv() {
     ASSETS: bindings.assets(),
     HYPERDRIVE: bindings.hyperdrive({ id: productionHyperdriveId }),
     AUTH_HYPERDRIVE: bindings.hyperdrive({ id: productionAuthHyperdriveId }),
-    // Marketplace proxy: production Control Plane (Railway).
-    CONTROL_PLANE_ORIGIN: bindings.text(
-      'https://control-planecontrol-api-production.up.railway.app'
-    ),
+    // The production Control Plane (Railway), reached only over Railway's private network: the
+    // CONTROL_PLANE_API Workers VPC service (Cloudflare Tunnel to control-api's private host and
+    // port) carries every request for this origin (src/server/control-plane-transport.ts). Without
+    // the binding a plain-HTTP origin fails closed. Mirrored in wrangler.jsonc.
+    CONTROL_PLANE_ORIGIN: bindings.text(CONTROL_PLANE_PRIVATE_ORIGIN),
+    CONTROL_PLANE_API: bindings.vpcService({ id: CONTROL_PLANE_VPC_SERVICE_ID }),
     // Per-request signer (ADR 0013, docs/control-plane-credentials.md).
     // The issuer must equal the Control Plane's
     // CONTROL_PLANE_SERVICE_AUTH_ISSUER. Mirrored in wrangler.jsonc.

@@ -3,7 +3,13 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import config, { GUEST_SHARE_SWEEP_SCHEDULE, previewEnv, productionEnv } from '../cloudflare.config'
+import config, {
+  CONTROL_PLANE_PRIVATE_ORIGIN,
+  CONTROL_PLANE_VPC_SERVICE_ID,
+  GUEST_SHARE_SWEEP_SCHEDULE,
+  previewEnv,
+  productionEnv,
+} from '../cloudflare.config'
 import { GUEST_REQUESTS_PER_MINUTE } from '../src/server/guest-share-request'
 
 type Resolved = {
@@ -319,6 +325,7 @@ describe('cloudflare.config.ts preview isolation', () => {
       'AUTH_RESEND_API_KEY',
       'AUTH_SECRET',
       'AUTH_TRUSTED_ORIGINS',
+      'CONTROL_PLANE_API',
       'CONTROL_PLANE_ORIGIN',
       'CONTROL_PLANE_SIGNING_ISSUER',
       'CONTROL_PLANE_SIGNING_KEY',
@@ -337,6 +344,33 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(production.AUTH_RESEND_API_KEY).toEqual({ type: 'secret' })
     expect(production.HYPERDRIVE).toEqual({ type: 'hyperdrive', id: productionHyperdriveId })
     expect(production.DATABASE_URL).toEqual({ type: 'secret' })
+  })
+
+  test('production reaches the Control Plane only over the private VPC service, in both configs', async () => {
+    const production = evaluate({ isPreview: false, mode: undefined }).worker.env
+    expect(production.CONTROL_PLANE_API).toEqual({
+      type: 'vpc-service',
+      id: CONTROL_PLANE_VPC_SERVICE_ID,
+    })
+    expect(production.CONTROL_PLANE_ORIGIN).toEqual({
+      type: 'text',
+      value: CONTROL_PLANE_PRIVATE_ORIGIN,
+    })
+    // The transport accepts plain HTTP only for this suffix, and only with the binding.
+    expect(new URL(CONTROL_PLANE_PRIVATE_ORIGIN).hostname).toEndWith('.railway.internal')
+    expect(JSON.stringify(production)).not.toContain('.up.railway.app')
+    const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
+    const wrangler = JSON.parse(
+      text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
+    ) as {
+      vars: Record<string, string>
+      vpc_services?: { binding: string; service_id: string; remote?: boolean }[]
+    }
+    expect(wrangler.vars.CONTROL_PLANE_ORIGIN).toBe(CONTROL_PLANE_PRIVATE_ORIGIN)
+    // Not remote: local sessions and CI builds must never open a tunnel to production.
+    expect(wrangler.vpc_services).toEqual([
+      { binding: 'CONTROL_PLANE_API', service_id: CONTROL_PLANE_VPC_SERVICE_ID },
+    ])
   })
 
   test('a production build binds the self-hosted auth service under its own names', () => {
