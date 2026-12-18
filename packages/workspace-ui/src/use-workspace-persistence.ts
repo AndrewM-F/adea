@@ -16,6 +16,7 @@ import { workspaceStore, type WorkspaceState } from '@adea-ai/state'
 import { createWorkspaceStatePersister } from './workspace-state-persister'
 import {
   browserWorkspacePersistenceStorage,
+  conflictsInvolving,
   createWorkspacePersistenceWriter,
   emptyPersistedWorkspaceState,
   readWorkspacePersistenceSnapshot,
@@ -278,7 +279,7 @@ function createPersistenceCoordinator() {
       const result = write(state)
       if (sessionActive) {
         publishStatus({
-          conflicts: result.conflicts,
+          conflicts: conflictsInvolving(result.conflicts, writerId),
           recordCount: result.recordCount,
           ...(result.problem ? { problem: result.problem } : {}),
         })
@@ -336,10 +337,11 @@ function createPersistenceCoordinator() {
         }
 
         // Another tab may have a newer draft in the same channel. Surface its
-        // conflict candidates, but leave this tab's live store untouched; the
-        // owner can choose what to restore without losing an in-memory edit.
+        // conflict candidates when this tab edited that channel too, but leave
+        // this tab's live store untouched; the owner can choose what to restore
+        // without losing an in-memory edit.
         publishStatus({
-          conflicts: latest.conflicts,
+          conflicts: conflictsInvolving(latest.conflicts, writerId),
           recordCount: latest.records.length,
           ...(currentStatus.problem ? { problem: currentStatus.problem } : {}),
         })
@@ -374,8 +376,9 @@ function createPersistenceCoordinator() {
       }
     }
     activeOwnerKey = key
+    // A window that just opened has edited nothing: copies other windows left are not its conflict.
     publishStatus({
-      conflicts: snapshot.conflicts,
+      conflicts: conflictsInvolving(snapshot.conflicts, writerId),
       recordCount: snapshot.records.length,
       ...(snapshot.problem ? { problem: snapshot.problem } : {}),
     })

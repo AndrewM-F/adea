@@ -81,6 +81,8 @@ export type NavMenuItem = Readonly<{
   disabled?: boolean
   /** A short muted note at the item's trailing edge, e.g. "Soon" on a disabled item. */
   hint?: string
+  /** Shown on hover: why a disabled item cannot be chosen now. */
+  tooltip?: string
   /** A submenu: the item opens these and selecting one names its value. */
   choices?: readonly NavMenuChoice[]
 }>

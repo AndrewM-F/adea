@@ -72,6 +72,8 @@ export type DevSessionTab = Readonly<{
    * reopen its conversation. Its menu offers Sleep.
    */
   sleepable?: boolean
+  /** The agent could sleep but is in a turn: its menu shows Sleep disabled until the turn ends. */
+  sleepBusy?: boolean
 }>
 
 export type DevSessionTabPane = Readonly<{
@@ -331,6 +333,16 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
                               Sleep
                             </ContextMenuItem>
                           )}
+                        </Show>
+                        <Show when={tab().sleepBusy && !tab().closed && props.onSleep}>
+                          <ContextMenuItem
+                            data-dev-session-tab-sleep-item=""
+                            disabled
+                            title="Agent is busy"
+                          >
+                            <Moon aria-hidden="true" />
+                            Sleep
+                          </ContextMenuItem>
                         </Show>
                         <Show when={tab().status === 'sleeping' && !tab().closed && props.onWake}>
                           {(wake) => (

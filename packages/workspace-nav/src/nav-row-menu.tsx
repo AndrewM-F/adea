@@ -192,6 +192,7 @@ function RowMenu(props: NavRowMenuProps & { openOnMount: boolean }) {
 type MenuItemPart = Component<{
   variant?: 'default' | 'destructive'
   disabled?: boolean
+  title?: string
   onSelect?: () => void
   onKeyDown?: (event: KeyboardEvent & { currentTarget: HTMLElement }) => void
   children?: JSX.Element
@@ -281,6 +282,7 @@ export function NavMenuItems(
                 variant={item().destructive ? 'destructive' : 'default'}
                 data-menu-item-id={item().id}
                 disabled={item().disabled}
+                title={item().tooltip}
                 onSelect={() => select(item().id)}
                 onKeyDown={pressOnKey}
               >

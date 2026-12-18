@@ -238,6 +238,14 @@ const SessionGroupsSection = lazy(() =>
     default: module.SessionGroupsSection,
   }))
 )
+/** Why Sleep is shown disabled: the agent is in a turn (adea#394). */
+const SLEEP_BUSY_TOOLTIP = 'Agent is busy'
+
+/** A host refusal of a sleep that a turn started in between explains: the agent is busy. */
+function sleepRefusedBusy(result: Readonly<{ code?: string; message: string }>): boolean {
+  return result.code === 'stale_version' || /not finished its turn|still busy/.test(result.message)
+}
+
 /** The Add to group submenu's last entry: a new group named in a dialog, holding the session. */
 const NEW_GROUP_CHOICE = 'new-group'
 const loadSelectedTerminal = () => import('../terminal/selected-terminal')
@@ -1184,14 +1192,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // ─── Session groups (adea#397) ───────────────────────────────────────────
   const [sessionGroups, setSessionGroups] = createSignal<readonly SessionGroup[]>([])
   const [collapsedGroups, setCollapsedGroups] = createSignal<ReadonlySet<string>>(new Set())
-  /** Every row the tree lists now, by id, with its project: what a group member resolves to. */
-  const listedLeaves = createMemo(() => {
-    const rows = new Map<string, { leaf: NavLeaf; project: NavProject }>()
-    for (const workspace of navTree().workspaces)
-      for (const project of workspace.projects ?? [])
-        for (const leaf of project.leaves) rows.set(leaf.id, { leaf, project })
-    return rows
-  })
   /** The member a row stands for: its one session, here or on a paired machine. */
   const memberOfLeaf = (leafId: string): SessionGroupMember | undefined => {
     const peer = source().peerTargets.get(leafId)
@@ -1218,7 +1218,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       ...(row.leaf.needsYouSeen ? { needsYouSeen: true } : {}),
     }
   }
-  const groupViews = createMemo(() => sessionGroupViews(sessionGroups(), memberRow))
   /** Add to group: the groups a row's session is not in yet, then New group. */
   const groupItems = (leafId: string): NavMenuItem[] => {
     if (!production()) return []
@@ -1373,13 +1372,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (slept > 0) await props.onBindingsChanged()
   }
 
-  /** The candidate a session row or tab offers Sleep for, when its one session can sleep now. */
-  const sleepCandidateOf = (leafId: string) => {
+  /** Whether a row's or tab's one session can sleep now, with these runs, or why not. */
+  const sleepPlanOf = (leafId: string, current: readonly DevNavRun[] = runs()) => {
     if (!production()) return undefined
     const sessions = source().targets.get(leafId)?.sessions ?? []
     if (sessions.length !== 1) return undefined
     const session = sessions[0]!
-    const candidate = sleepCandidateFor(
+    return sleepCandidateFor(
       {
         id: session.id,
         state: session.state,
@@ -1387,9 +1386,18 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         ...(session.hasActivity !== undefined ? { hasActivity: session.hasActivity } : {}),
         sleeping: session.sleep !== undefined,
       },
-      runs()
+      current
     )
-    return isSleepCandidate(candidate) ? candidate : undefined
+  }
+  /** The candidate a session row or tab offers Sleep for, when its one session can sleep now. */
+  const sleepCandidateOf = (leafId: string) => {
+    const plan = sleepPlanOf(leafId)
+    return plan && isSleepCandidate(plan) ? plan : undefined
+  }
+  /** A session whose agent could sleep but is in a turn: Sleep shows, disabled, until it ends. */
+  const sleepBusyOf = (leafId: string) => {
+    const plan = sleepPlanOf(leafId)
+    return Boolean(plan && !isSleepCandidate(plan) && plan.busy)
   }
   /** The one sleeping session of a row or tab, for its Wake. */
   const sleepingSessionOf = (leafId: string) => {
@@ -1399,17 +1407,27 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   /** Sleep from a row's or tab's menu: the person's own choice, so no idle time is asked for. */
   const sleepLeaf = async (leafId: string, label: string) => {
     const scope = props.scope
-    const candidate = sleepCandidateOf(leafId)
-    if (!scope || !candidate) {
-      fail(`${label} cannot sleep right now.`)
+    if (!scope || !sleepCandidateOf(leafId)) {
+      fail(sleepBusyOf(leafId) ? `${label} is busy.` : `${label} cannot sleep right now.`)
+      return
+    }
+    // The run list is a poll: read it again, so a turn that started since is not slept on.
+    const fresh = await listDevHarnessRuns(props.runtime, scope)
+    if (fresh) setRuns(fresh)
+    const plan = sleepPlanOf(leafId, fresh ?? runs())
+    if (!plan || !isSleepCandidate(plan)) {
+      fail(plan?.busy ? `${label} is busy.` : `${label} cannot sleep right now.`)
       return
     }
     const actions = await loadSleepActions()
-    const result = await actions.sleepSession(props.runtime, scope, candidate, {
+    const result = await actions.sleepSession(props.runtime, scope, plan, {
       reason: 'manual',
     })
     if (!result.ok) {
-      fail(`${label} did not sleep: ${result.message}`)
+      // A turn that started in between moves the run (`stale_version`) or is reported busy.
+      fail(
+        sleepRefusedBusy(result) ? `${label} is busy.` : `${label} did not sleep: ${result.message}`
+      )
       return
     }
     props.announce(`${label} is asleep. Open it to wake its agent.`)
@@ -1617,7 +1635,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const sleepItems = (leafId: string): NavMenuItem[] => {
     if (!props.onWakeSession) return []
     if (sleepingSessionOf(leafId)) return [{ id: 'wake', label: 'Wake' }]
-    return sleepCandidateOf(leafId) ? [{ id: 'sleep', label: 'Sleep' }] : []
+    if (sleepCandidateOf(leafId)) return [{ id: 'sleep', label: 'Sleep' }]
+    return sleepBusyOf(leafId)
+      ? [{ id: 'sleep', label: 'Sleep', disabled: true, tooltip: SLEEP_BUSY_TOOLTIP }]
+      : []
   }
   const leafMenu = (leaf: NavLeaf): readonly NavMenuItem[] => {
     // A project's folder on another machine: its path, and taking it out of the project.
@@ -3476,6 +3497,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       ),
     }
   })
+  // ─── Session groups, drawn from the tree (adea#397) ─────────────────────
+  // Made after `navTree`: a memo computes when it is made, and one made before `navTree` kept the
+  // ReferenceError it hit, then threw it at the first group member it drew (the device check of
+  // Dec 18, "Unable to open ADEA" on New group… and on each reload).
+  /** Every row the tree lists now, by id, with its project: what a group member resolves to. */
+  const listedLeaves = createMemo(() => {
+    const rows = new Map<string, { leaf: NavLeaf; project: NavProject }>()
+    for (const workspace of navTree().workspaces)
+      for (const project of workspace.projects ?? [])
+        for (const leaf of project.leaves) rows.set(leaf.id, { leaf, project })
+    return rows
+  })
+  const groupViews = createMemo(() => sessionGroupViews(sessionGroups(), memberRow))
   /** The row of another folder of a project that the person picked last, when they did. */
   const [pickedRowId, setPickedRowId] = createSignal<string>()
   /**
@@ -3715,6 +3749,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         ...(leaf.statusDetail ? { detail: leaf.statusDetail } : {}),
         ...(agent ? { agent } : {}),
         ...(props.onWakeSession && sleepCandidateOf(leaf.id) ? { sleepable: true } : {}),
+        ...(props.onWakeSession && sleepBusyOf(leaf.id) ? { sleepBusy: true } : {}),
         panes,
       }
     })

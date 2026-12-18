@@ -180,7 +180,8 @@ export async function listDevHarnessRuns(
             ...(typeof item.version === 'number' ? { version: item.version } : {}),
             ...(typeof item.terminalId === 'string' ? { terminalId: item.terminalId } : {}),
             ...(item.alongside === true ? { alongside: true as const } : {}),
-            ...(typeof item.nativeConversationId === 'string' ? { resumable: true } : {}),
+            // The host's own rule (the one its sleep checks), never a guess from the run's fields.
+            ...(item.reopensInTerminal === true ? { resumable: true } : {}),
             ...(Array.isArray(item.pendingApprovals) && item.pendingApprovals.length > 0
               ? { pendingApprovals: item.pendingApprovals.length }
               : {}),

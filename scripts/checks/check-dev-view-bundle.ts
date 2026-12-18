@@ -23,7 +23,10 @@ const DEV_CHUNK_BUDGET_BYTES = 112 * 1024
 // adea#401) merged onto main 145b594: opening a sleeping session wakes its agent from the entry,
 // whose notice loads lazily, and the entry now also keeps the review's session list, the Project
 // actions shortcut and main's paired sandbox restart, file save and Git index wiring.
-const DEV_CHUNK_GZIP_BUDGET_BYTES = 34 * 1024 + 1825
+// Grown 2026-12-18 to the measured 37,198 (`bun apps/desktop/scripts/client.ts`): main c13c34f
+// already measures 37,180 (28,119 entry + 9,061 layout); the Dev device-check fixes add 18 (the
+// session-groups memo order and the sleep busy state in the sidebar the entry loads).
+const DEV_CHUNK_GZIP_BUDGET_BYTES = 34 * 1024 + 2382
 
 /** One emitted client chunk: its name, its text, and both of its measured sizes. */
 export interface DevViewChunk {

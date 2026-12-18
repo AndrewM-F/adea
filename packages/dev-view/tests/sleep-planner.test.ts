@@ -58,6 +58,17 @@ describe('idle sleep planner (adea#394)', () => {
     for (const reason of reasons) expect(isSleepCandidate(reason)).toBe(false)
   })
 
+  test('an agent in a turn is busy, unless it could never sleep anyway', () => {
+    const working = sleepCandidateFor(session('a'), [finished('a', { state: 'working' })])
+    expect(isSleepCandidate(working)).toBe(false)
+    expect(working).toMatchObject({ busy: true })
+    // Not reopenable (the host says so), or not in a terminal: never shown as only busy.
+    for (const more of [{ resumable: false }, { terminalId: undefined }])
+      expect(
+        sleepCandidateFor(session('a'), [finished('a', { state: 'working', ...more })])
+      ).not.toHaveProperty('busy')
+  })
+
   test('shown and in-flight sessions are skipped, and a pass is bounded', () => {
     const ids = Array.from({ length: SLEEP_PLAN_BATCH + 3 }, (_, index) => `s${index}`)
     const planned = planIdleSleep({

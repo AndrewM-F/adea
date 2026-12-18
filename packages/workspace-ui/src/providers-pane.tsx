@@ -639,6 +639,8 @@ function ProvidersContent(props: {
   }
 
   const signedIn = () => signInRows(harnesses()).filter((row) => row.state === 'signed_in')
+  /** The machine's sign-ins were read (or there is no machine to read them from). */
+  const signInsLoaded = () => !props.connections || harnesses() !== undefined
   // A notice naming the lead's model is withdrawn once the lead moves to another model (Agent
   // models saves the default; the shared defaults query re-reads it here).
   createEffect(
@@ -737,9 +739,20 @@ function ProvidersContent(props: {
             )}
           </For>
           <Show when={listed().length === 0 && signedIn().length === 0}>
-            <EmptyDescription role="status">
-              No provider yet. Add one to give your agents a model.
-            </EmptyDescription>
+            {/* The sign-ins load after the keys: "No provider yet" waits for both, so it never
+                flashes before a signed-in provider (device check, Dec 18). */}
+            <Show
+              when={signInsLoaded()}
+              fallback={
+                <div class="p-4">
+                  <LoadingSkeleton label="Loading providers" count={2} />
+                </div>
+              }
+            >
+              <EmptyDescription role="status">
+                No provider yet. Add one to give your agents a model.
+              </EmptyDescription>
+            </Show>
           </Show>
         </Show>
       </SettingsSection>

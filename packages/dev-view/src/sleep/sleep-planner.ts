@@ -25,7 +25,7 @@ export type SleepPlanRun = Readonly<{
   state: string
   version?: number
   terminalId?: string
-  /** The harness recorded its own conversation id, so the conversation can reopen. */
+  /** The host says the harness can reopen this run's conversation in a terminal. */
   resumable?: boolean
   alongside?: boolean
   startedAt?: string
@@ -58,11 +58,17 @@ const ENDED_SESSION_STATES: ReadonlySet<string> = new Set([
   'cancelled',
 ])
 
-/** Why a session cannot sleep now, in words a menu can show, or its candidate when it can. */
+/**
+ * Why a session cannot sleep now, in words a menu can show. `busy`: its agent is in a turn, so
+ * Sleep is shown but cannot be chosen until the turn ends.
+ */
+export type SleepRefusal = Readonly<{ reason: string; busy?: true }>
+
+/** Why a session cannot sleep now, or its candidate when it can. */
 export function sleepCandidateFor(
   session: SleepPlanSession,
   runs: readonly SleepPlanRun[]
-): SleepCandidate | Readonly<{ reason: string }> {
+): SleepCandidate | SleepRefusal {
   if (ENDED_SESSION_STATES.has(session.state)) return { reason: 'The session has ended.' }
   if (session.sleeping) return { reason: 'The session is already asleep.' }
   if (session.hasActivity !== true) return { reason: 'Nothing was asked in this session yet.' }
@@ -72,12 +78,16 @@ export function sleepCandidateFor(
   if (active.length > 1) return { reason: 'More than one agent is active in this session.' }
   const run = active[0]!
   if (run.alongside) return { reason: 'More than one agent is active in this session.' }
-  if (run.state === 'awaiting_approval' || (run.pendingApprovals ?? 0) > 0)
-    return { reason: 'The agent is waiting for your approval.' }
-  if (run.state !== 'awaiting_input') return { reason: 'The agent is still working.' }
+  // What the agent is cannot change within a turn: an agent that can never sleep is not shown as
+  // one that is only busy now.
   if (!run.terminalId) return { reason: 'Only an agent running in a terminal can sleep.' }
+  // `resumable` is the host's own rule (`reopensInTerminal` on its run list), the one its sleep
+  // checks: an agent it would refuse is never offered Sleep.
   if (!run.resumable || !run.id || run.version === undefined)
     return { reason: 'This agent cannot reopen its conversation, so it stays awake.' }
+  if (run.state === 'awaiting_approval' || (run.pendingApprovals ?? 0) > 0)
+    return { reason: 'The agent is waiting for your approval.' }
+  if (run.state !== 'awaiting_input') return { reason: 'The agent is busy.', busy: true }
   return {
     runtimeSessionId: session.id,
     generation: session.generation ?? 1,
@@ -86,9 +96,7 @@ export function sleepCandidateFor(
   }
 }
 
-export function isSleepCandidate(
-  value: SleepCandidate | Readonly<{ reason: string }>
-): value is SleepCandidate {
+export function isSleepCandidate(value: SleepCandidate | SleepRefusal): value is SleepCandidate {
   return 'harnessRunId' in value
 }
 

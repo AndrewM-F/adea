@@ -466,6 +466,50 @@ test('cross-tab storage events refresh only the active owner conflict status', a
   }
 })
 
+test('a window that opens over copies two other windows left shows no conflict', async () => {
+  const storage = new MemoryStorage()
+  const browser = installBrowserStorage(storage)
+  const owner: WorkspacePersistenceOwner = { kind: 'principal', id: 'pop-out-opens' }
+  // Two earlier windows each edited the same channel: storage keeps both copies.
+  createWorkspacePersistenceWriter(
+    storage,
+    owner,
+    'closed-window',
+    {},
+    { now: () => 100 }
+  )(recordState({ drafts: { 'new-conversation': 'hi' } }))
+  createWorkspacePersistenceWriter(
+    storage,
+    owner,
+    'main-window',
+    {},
+    { now: () => 200 }
+  )(recordState({ drafts: { 'new-conversation': '' } }))
+  expect(Object.keys(readWorkspacePersistenceSnapshot(storage, owner).conflicts)).toEqual([
+    'new-conversation',
+  ])
+  const probe = mountPersistenceProvider(() => owner)
+
+  try {
+    await tick()
+    expect(probe.ready()).toBe(true)
+    expect(probe.status().conflicts).toEqual({})
+    // Another window writes again: still nothing this window edited.
+    const other = createWorkspacePersistenceWriter(storage, owner, 'main-window-2', {})
+    other(recordState({ drafts: { 'new-conversation': 'typed in main' } }))
+    const key = [...storage.values.keys()].find((name) =>
+      name.startsWith(workspacePersistenceRecordPrefix(owner))
+    )
+    browser.dispatchStorage(key!)
+    flush()
+    expect(probe.status().conflicts).toEqual({})
+  } finally {
+    probe.dispose()
+    workspaceStore.replaceConventionalState(emptyPersistedWorkspaceState())
+    browser.restore()
+  }
+})
+
 test('an active session retries a failed draft write while idle', async () => {
   const storage = new MemoryStorage()
   const browser = installBrowserStorage(storage)

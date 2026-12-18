@@ -347,6 +347,23 @@ function mergeCandidates(
   return { drafts, versions, candidates, conflicts, maxClock }
 }
 
+/**
+ * The conflicts this window takes part in: channels where it wrote one of the copies. Copies two
+ * other windows left behind (a closed window, an earlier launch) are not an edit made here, so a
+ * window that opens (a pop-out) or has not touched the channel shows no conflict for them.
+ */
+export function conflictsInvolving(
+  conflicts: WorkspaceDraftConflicts,
+  writerId: string
+): WorkspaceDraftConflicts {
+  const involved = Object.entries(conflicts).filter(([, candidates]) =>
+    candidates.some(({ version }) => version.writerId === writerId)
+  )
+  return involved.length === Object.keys(conflicts).length
+    ? conflicts
+    : Object.fromEntries(involved)
+}
+
 function storageKeys(storage: PersistedStorage): {
   keys: string[]
   problem?: WorkspacePersistenceProblem

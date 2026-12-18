@@ -2150,7 +2150,12 @@ stay as they are, and a sleeping session is never archived or deleted by it.
 
 The client plans, the host decides. The renderer (which knows what is on
 screen) proposes sessions that are not shown and whose own agent is
-`awaiting_input` in a terminal; the host enforces the idle time. The setting "Sleep idle
+`awaiting_input` in a terminal and listed with `reopensInTerminal: true` by
+`dev.harness.runs` (a host projection, never stored, of the same reopen rule the
+sleep recheck applies, so Sleep is never offered for an agent the host would
+refuse); the host enforces the idle time. While the agent is in a turn, Sleep is
+shown disabled ("Agent is busy"), and a turn that starts between the plan and the
+commit is refused as busy. The setting "Sleep idle
 agents" (Settings › Agents › Sessions: Off, 15 minutes, 30 minutes, 1 hour,
 4 hours; default Off, stored on the device) bounds it, and Sleep in a session's
 tab or row menu asks for a `manual` sleep. At most four sessions are proposed

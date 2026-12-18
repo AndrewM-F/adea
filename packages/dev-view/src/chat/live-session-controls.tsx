@@ -2,13 +2,18 @@
 // session's composer, showing what the harness in the TUI runs. A pick is the harness's own command
 // (`/model`, `/effort`, `/thinking`) typed into that TUI, so the session, its process and its
 // conversation stay the same. A harness whose TUI takes no such command shows its model read-only.
-import { createSignal } from 'solid-js'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import { defaultEffortLevel } from '@adea-ai/types'
 import { HarnessMark } from '../harness-mark'
 import { ComposerEffortPill } from './composer-controls'
+import {
+  liveSettingsKey,
+  readSharedLiveSettings,
+  writeSharedLiveSettings,
+} from './live-session-settings'
 import {
   liveEffortCommand,
   liveModelCommand,
@@ -98,8 +103,28 @@ export function LiveSessionModelControls(
     choices.set(props.harnessRunId, pick)
     setChoice(pick)
   }
-  /** The model the session runs on, as far as anything says: a pick, the log, then the launch. */
-  const currentModelId = () => choice().modelId ?? props.observedModelId ?? props.launchedModelId
+  // What another window of this session knows the run runs on (a pop-out opened after the log's
+  // last report never sees it): used only below what this window knows itself.
+  const [shared, setShared] = createSignal(readSharedLiveSettings(props.harnessRunId))
+  if (typeof window !== 'undefined') {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === liveSettingsKey(props.harnessRunId))
+        setShared(readSharedLiveSettings(props.harnessRunId))
+    }
+    window.addEventListener('storage', onStorage)
+    onCleanup(() => window.removeEventListener('storage', onStorage))
+  }
+  // What this window knows from a pick or the log is shared with the other windows.
+  createEffect(
+    () => ({
+      modelId: choice().modelId ?? props.observedModelId,
+      effort: choice().effort ?? props.observedEffort,
+    }),
+    (known) => writeSharedLiveSettings(props.harnessRunId, known)
+  )
+  /** The model the session runs on, as far as anything says: a pick, the log, another window, then the launch. */
+  const currentModelId = () =>
+    choice().modelId ?? props.observedModelId ?? shared()?.modelId ?? props.launchedModelId
   const familyEfforts = () =>
     props.offer.models.find((model) => model.efforts !== undefined)?.efforts
   const models = (): readonly ModelOption[] => {
@@ -131,6 +156,7 @@ export function LiveSessionModelControls(
   const effort = () =>
     choice().effort ??
     props.observedEffort ??
+    shared()?.effort ??
     props.launchedEffort ??
     defaultEffortLevel(
       props.offer.family,
