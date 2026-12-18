@@ -5,6 +5,7 @@ import type { ChannelSummary } from '@adea-ai/types'
 GlobalRegistrator.register()
 
 const { delegateEvents, render } = await import('@solidjs/web')
+const { createStore } = await import('solid-js')
 // Solid delegates these on the document current when a module first loads; in a full run that
 // can be an earlier test file's document, so register them on this one.
 delegateEvents(['click', 'focusin', 'pointerover'])
@@ -40,7 +41,11 @@ const archived: string[] = []
 const markedUnread: string[] = []
 
 /** Delete waits for its Undo window; the tests shorten it unless they press Undo. */
-function renderSidebar(count: number, deleteUndoMs = 0) {
+function renderSidebar(
+  count: number,
+  deleteUndoMs = 0,
+  onArchive?: (target: ChannelSummary) => Promise<void>
+) {
   archived.length = 0
   markedUnread.length = 0
   const channels = Array.from({ length: count }, (_, index) =>
@@ -58,9 +63,12 @@ function renderSidebar(count: number, deleteUndoMs = 0) {
         navigation={{ directAgentChannels: [], groupChannels: channels, projects: [] }}
         readState={[]}
         selectedChannelId={null}
-        onArchiveChannel={async (target) => {
-          archived.push(target.id)
-        }}
+        onArchiveChannel={
+          onArchive ??
+          (async (target) => {
+            archived.push(target.id)
+          })
+        }
         deleteUndoMs={deleteUndoMs}
         onCreateConversation={() => undefined}
         onMarkAllRead={() => undefined}
@@ -193,7 +201,29 @@ test('a delete still waiting is sent when the sidebar goes away', async () => {
   expect(archived).toEqual([])
   dispose?.()
   dispose = undefined
+  await settle()
   expect(archived).toEqual(['c0'])
+})
+
+// The app's archive is a query mutation, which writes its state the moment it starts. The toast
+// closes its Undo by disposing it, and leaving the sidebar disposes it too, so the delete is sent
+// from a cleanup, where Solid refuses a reactive write; the archive must still go out.
+test('a delete sent from a cleanup can write reactive state as it starts', async () => {
+  const [, setStatus] = createStore({ status: 'idle' })
+  const started: string[] = []
+  renderSidebar(2, 60_000, async (target) => {
+    setStatus((draft) => {
+      draft.status = 'pending'
+    })
+    started.push(target.id)
+  })
+  await settle()
+  control('Delete conversation Topic 0').click()
+  await settle()
+  dispose?.()
+  dispose = undefined
+  await settle()
+  expect(started).toEqual(['c0'])
 })
 
 test('keyboard focus on a placeholder moves to the real control', async () => {

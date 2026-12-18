@@ -889,9 +889,14 @@ export function AgentSidebar(props: Props) {
     if (!pending) return
     // An archived conversation never comes back, so its id stays hidden: the list may still hold
     // it until the next read of the conversations lands.
-    void props.onArchiveChannel(pending.channel).catch(() => {
-      showChannel(channelId)
-      setActionError('Conversation could not be deleted.')
+    // Sent on the next microtask: this mostly runs from a cleanup (the toast disposing its Undo, or
+    // the sidebar going away), where Solid refuses reactive writes, and the archive mutation writes
+    // its state the moment it starts. Thrown there, the delete was never sent.
+    queueMicrotask(() => {
+      void props.onArchiveChannel(pending.channel).catch(() => {
+        showChannel(channelId)
+        setActionError('Conversation could not be deleted.')
+      })
     })
   }
   const undoDelete = (channelId: string) => {
