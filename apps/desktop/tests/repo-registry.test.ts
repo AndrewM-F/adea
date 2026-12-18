@@ -86,7 +86,7 @@ function initRepoWithOrigin(workspace: string): string {
   return checkout
 }
 
-function fixture() {
+function fixture(options?: { gitRunner?: typeof runGit }) {
   const root = mkdtempSync(join(tmpdir(), 'adea-repo-registry-'))
   const dataDir = join(root, 'data')
   const workspace = join(root, 'workspace')
@@ -144,6 +144,7 @@ function fixture() {
       return { id: record.id, host: record.host, state: record.state }
     },
     findRepoBindings: (candidate) => projectSession.findRepoBindings(candidate),
+    ...(options?.gitRunner ? { runGit: options.gitRunner } : {}),
   })
 
   /** Add another project binding for a repo id (import-mints one per
@@ -238,6 +239,34 @@ async function expectCode(run: () => unknown, code: string): Promise<void> {
 }
 
 describe('repository registry (dev.repo.*)', () => {
+  test('a local master repository with no remote proves master as its default (adea#401)', async () => {
+    const fix = fixture()
+    try {
+      // A plain `git init` on a `master` default: no remote HEAD, no configured default branch.
+      git(fix.checkout, ['remote', 'remove', 'origin'])
+      git(fix.checkout, ['branch', '-m', 'main', 'master'])
+      git(fix.checkout, ['branch', 'feature'])
+      git(fix.checkout, ['checkout', '-q', 'feature'])
+      const repo = await adopt(fix)
+      // Its own `master`, even while the checkout is on another branch; never a guessed `main`.
+      expect(repo.defaultRef).toBe('refs/heads/master')
+
+      // With neither `main` nor `master`, the branch the checkout is on.
+      git(fix.checkout, ['branch', '-m', 'master', 'trunk'])
+      git(fix.checkout, ['checkout', '-q', 'trunk'])
+      git(fix.checkout, ['branch', '-D', 'feature'])
+      const refreshed = (await provider(
+        fix,
+        'dev.repo.refresh'
+      )(
+        repoCommand('dev.repo.refresh', { repoId, expectedVersion: repo.version }, repo.version)
+      )) as Repo
+      expect(refreshed.defaultRef).toBe('refs/heads/trunk')
+    } finally {
+      fix.cleanup()
+    }
+  }, 60_000)
+
   test('adopt proves identity, containment, and canonical git facts durably', async () => {
     const fix = fixture()
     try {
@@ -273,6 +302,22 @@ describe('repository registry (dev.repo.*)', () => {
       fix.cleanup()
     }
   }, 60_000)
+
+  test('adopt uses an existing local branch, not a nonlocal Git initialization default', async () => {
+    const fix = fixture({
+      gitRunner: (args, options) => runGit(['-c', 'init.defaultBranch=master', ...args], options),
+    })
+    try {
+      expect(git(fix.checkout, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD']).code).toBe(
+        0
+      )
+      const repo = await adopt(fix)
+      expect(repo.defaultRef).toBe('refs/heads/main')
+      expect(git(fix.checkout, ['symbolic-ref', '--short', 'HEAD']).stdout.trim()).toBe('main')
+    } finally {
+      fix.cleanup()
+    }
+  })
 
   test('adopt refuses an unknown repo, a stale version, and a foreign scope', async () => {
     const fix = fixture()
