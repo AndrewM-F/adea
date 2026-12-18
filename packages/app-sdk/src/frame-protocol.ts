@@ -11,6 +11,7 @@
  *
  * Everything here crosses the boundary as structured-clone data: no functions, no elements.
  */
+import { checkAppSlots, type AppSlots } from './component-tree'
 import type { AppLayout, AppSurface } from './define'
 import type { AppNotice, AppProject, AppSidecarState } from './host'
 import type { AppSettingField, AppSettingValues } from './settings'
@@ -186,6 +187,8 @@ export type AppDescriptor = Readonly<{
   }>[]
   commands: readonly Readonly<{ id: string; title: string; shortcut?: string }>[]
   keywords?: readonly string[]
+  /** The component trees the app draws in ADEA's views, checked like a page app's. */
+  slots?: AppSlots
 }>
 
 export type FrameToWindow =
@@ -239,6 +242,13 @@ export function checkDescriptor(value: unknown, id: string): AppDescriptor {
   if (typeof layout?.sidebar !== 'boolean' || typeof layout.utilities !== 'boolean')
     fail('invalid layout')
   if (raw.surface !== 'dev') fail('installed apps use the dev surface')
+  const slotsOf = (slots: unknown): AppSlots => {
+    try {
+      return checkAppSlots(slots)
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : 'invalid slots')
+    }
+  }
   const descriptor: AppDescriptor = {
     id,
     name: text('name', 40),
@@ -275,8 +285,14 @@ export function checkDescriptor(value: unknown, id: string): AppDescriptor {
     ...(Array.isArray(raw.keywords)
       ? { keywords: raw.keywords.filter((word): word is string => typeof word === 'string') }
       : {}),
+    ...(raw.slots === undefined ? {} : { slots: slotsOf(raw.slots) }),
   }
-  if (!descriptor.main && !descriptor.widgets.length && !descriptor.settingsPages.length)
+  if (
+    !descriptor.main &&
+    !descriptor.widgets.length &&
+    !descriptor.settingsPages.length &&
+    !Object.keys(descriptor.slots ?? {}).length
+  )
     fail('it has no view')
   return descriptor
 }
