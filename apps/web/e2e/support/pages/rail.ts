@@ -30,8 +30,14 @@ export class Rail {
     return this.page.getByRole('dialog', { name: 'Plugins', exact: true })
   }
 
-  /** A destination button in the rail's view group. */
+  /** The App Library button, which sits below the view group, outside it. */
+  get library() {
+    return this.root.getByRole('button', { name: 'App Library', exact: true })
+  }
+
+  /** A destination button: one in the rail's view group, or App Library below it. */
   view(name: RailView): Locator {
+    if (name === 'App Library') return this.library
     return this.views.getByRole('button', { name, exact: true })
   }
 
