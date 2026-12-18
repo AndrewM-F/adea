@@ -10,9 +10,13 @@ import {
   seal,
   verifyGitlabTag,
   verifyGitlabAdmission,
-} from './hosted-desktop-evidence.mjs'
-import { previewReleasePolicy } from '../../apps/desktop/scripts/github-release-config.mjs'
-import { assertCiphertextOutput } from './hosted-desktop-transport.mjs'
+  type GitlabRequest,
+  type ReleasePlanConfig,
+  type SealedAsset,
+  type VoiceLock,
+} from './hosted-desktop-evidence.ts'
+import { previewReleasePolicy } from '../../apps/desktop/scripts/github-release-config.ts'
+import { assertCiphertextOutput } from './hosted-desktop-transport.ts'
 
 const source = 'a'.repeat(40)
 const env = {
@@ -31,7 +35,7 @@ const env = {
 test('only the hosted dispatch and publisher use the scoped GitLab environment', async () => {
   const ci = Bun.YAML.parse(
     await readFile(new URL('../../.gitlab-ci.yml', import.meta.url), 'utf8')
-  )
+  ) as Record<string, { environment?: unknown }>
   for (const name of ['desktop-github-dispatch', 'desktop-github-publish'])
     expect(ci[name].environment).toEqual({ name: 'github-public-installers', action: 'prepare' })
   expect(ci['desktop-github-release-admission'].environment).toBeUndefined()
@@ -112,7 +116,7 @@ test('only the completed required admission job can start a hosted build', async
     releasePolicy: previewReleasePolicy,
   }
   const fake =
-    (jobs, run = pipeline, evidence = receipt) =>
+    (jobs: unknown[], run: unknown = pipeline, evidence: unknown = receipt): GitlabRequest =>
     async (url) => {
       if (url.includes('/artifacts/')) {
         expect(url).toEndWith('/jobs/101/artifacts/desktop-release-admission.json')
@@ -157,12 +161,12 @@ const timedOut = () => new DOMException('The operation timed out.', 'TimeoutErro
 
 test('a stalled or busy GitLab read is retried, and only a final failure names its request', async () => {
   const url = 'https://gitlab.com/api/v4/projects/88672280/repository/tags/v1.2.3'
-  const waits = []
-  const wait = async (ms) => {
+  const waits: number[] = []
+  const wait = async (ms: number) => {
     waits.push(ms)
   }
   let calls = 0
-  const flaky = async (_url, options) => {
+  const flaky: GitlabRequest = async (_url, options) => {
     calls++
     expect(options.redirect).toBe('error')
     expect(options.signal).toBeInstanceOf(AbortSignal)
@@ -206,7 +210,7 @@ test('a stalled or busy GitLab read is retried, and only a final failure names i
   expect(calls).toBe(2)
 })
 
-function testVoicePin(platform) {
+function testVoicePin(platform: string) {
   return {
     file: 'voice-' + platform + '.tar.gz',
     codeSha256: source + 'b'.repeat(24),
@@ -216,7 +220,7 @@ function testVoicePin(platform) {
 
 test('cannot silently drop an architecture, installer type, or pinned Intel helper', () => {
   const platforms = ['linux-x64', 'linux-arm64', 'macos-arm64', 'macos-x64', 'windows-x64']
-  const cfg = {
+  const cfg: ReleasePlanConfig = {
     dailyReleaseProfile: 'desktop-v2',
     platforms: Object.fromEntries(
       platforms.map((p) => {
@@ -224,8 +228,8 @@ test('cannot silently drop an architecture, installer type, or pinned Intel help
         return [
           p,
           [
-            assets.find((n) => /(?:\.dmg|-Setup\.exe|-Setup\.tar\.gz)$/.test(n)),
-            assets.find((n) => n.endsWith('.tar.zst')),
+            assets.find((n) => /(?:\.dmg|-Setup\.exe|-Setup\.tar\.gz)$/.test(n)) ?? '',
+            assets.find((n) => n.endsWith('.tar.zst')) ?? '',
           ],
         ]
       })
@@ -236,7 +240,7 @@ test('cannot silently drop an architecture, installer type, or pinned Intel help
       },
     },
   }
-  const voice = {
+  const voice: VoiceLock = {
     helpers: Object.fromEntries(
       ['adea-voice-helper', 'adea-transcribe-helper'].map((h) => [
         h,
@@ -273,7 +277,9 @@ test('seal matches the exact stage and runner, and rejects an unexpected file or
     await rm(join(dir, names[0]))
     await writeFile(join(dir, names[0]), names[0])
     await seal(dir, env, host)
-    const receipt = JSON.parse(await readFile(join(dir, 'desktop-build.json'), 'utf8'))
+    const receipt: { assets: SealedAsset[] } = JSON.parse(
+      await readFile(join(dir, 'desktop-build.json'), 'utf8')
+    )
     expect(receipt).toMatchObject({
       schema: 'adea/hosted-desktop-build/v1',
       app: 'adea',

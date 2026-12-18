@@ -6,7 +6,7 @@ import {
   githubReleaseConfig,
   hostedDesktopPlatforms,
   previewReleasePolicy,
-} from '../scripts/github-release-config.mjs'
+} from '../scripts/github-release-config.ts'
 import legacy from '../release-config.json'
 
 test('GitHub desktop-v2 plans exactly the native platform cohort and its signed installers', () => {

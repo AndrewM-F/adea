@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test'
-import { mirrorPublish } from './github-installer-publish.mjs'
+import {
+  mirrorPublish,
+  type GithubAsset,
+  type GithubRelease,
+  type MirrorOptions,
+} from './github-installer-publish.ts'
 
 const tag = 'v1.2.3'
 const source = 'a'.repeat(40)
@@ -13,9 +18,13 @@ const sbom = {
   asset: { name: 'Adea-v1.2.3-sbom.cdx.json', size: 12, sha256: '3'.repeat(64) },
 }
 
-function fixture(publicChange = (release) => release) {
-  const events = []
-  const stored = []
+type PublicRelease = GithubRelease & { id: number; assets: GithubAsset[] }
+
+function fixture(
+  publicChange: (release: PublicRelease) => GithubRelease | null = (release) => release
+): { events: string[]; options: MirrorOptions } {
+  const events: string[] = []
+  const stored: GithubAsset[] = []
   let row = {
     id: 8,
     tag_name: tag,
@@ -38,7 +47,7 @@ function fixture(publicChange = (release) => release) {
         if (path.startsWith('/releases?')) return [row]
         if (path === '/releases/8/assets?per_page=100') return stored
         if (method !== 'PATCH' || path !== '/releases/8') throw new Error('unexpected request')
-        row = { ...row, ...body }
+        row = { ...row, ...(body as Partial<typeof row>) }
         return row
       },
       readPublic: async (path) => {
@@ -88,9 +97,9 @@ test('refuses an SBOM that does not carry the release tag', async () => {
 test('fails for a hidden release, a different release ID, a missing receipt or changed public bytes', async () => {
   for (const change of [
     () => null,
-    (r) => ({ ...r, id: 10 }),
-    (r) => ({ ...r, assets: r.assets.slice(0, 1) }),
-    (r) => ({ ...r, assets: [{ ...r.assets[0], digest: 'wrong' }, r.assets[1]] }),
+    (r: PublicRelease) => ({ ...r, id: 10 }),
+    (r: PublicRelease) => ({ ...r, assets: r.assets.slice(0, 1) }),
+    (r: PublicRelease) => ({ ...r, assets: [{ ...r.assets[0], digest: 'wrong' }, r.assets[1]] }),
   ]) {
     const f = fixture(change)
     await expect(mirrorPublish(f.options)).rejects.toThrow()

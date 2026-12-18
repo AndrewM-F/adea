@@ -766,10 +766,10 @@ mr-smoke:
   variables:
     ADEA_MR_SMOKE: '1'
   script:
-    - bun scripts/checks/check-provenance.mjs
+    - bun scripts/checks/check-provenance.ts
     - bun install --frozen-lockfile
     - bun test --timeout=5000 apps/web/test/bounded-json-body.test.ts
-    - node --test scripts/ci/mr-qualification-split.test.mjs
+    - node --test scripts/ci/mr-qualification-split.test.ts
 
 # The machine-readable inventory of what a release actually ships. It is built from
 # bun.lock alone, so it needs no install and cannot disagree with the lock: a diff in
@@ -790,7 +790,7 @@ sbom:
       when: on_success
     - when: never
   script:
-    - bun scripts/release/generate-sbom.mjs --out sbom.cdx.json
+    - bun scripts/release/generate-sbom.ts --out sbom.cdx.json
     - test -s sbom.cdx.json
   artifacts:
     name: sbom
@@ -1434,7 +1434,7 @@ desktop-github-installers:
   # A distribution mirror failure must not invalidate GitLab's successful release.
   allow_failure: true
   script:
-    - bun scripts/release/github-installer-publish.mjs
+    - bun scripts/release/github-installer-publish.ts
 
 # Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed; otherwise
 # it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true holds it. The package-manager

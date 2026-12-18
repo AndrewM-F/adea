@@ -12,9 +12,9 @@ import {
   readDispatch,
   verifyGitlabAdmission,
   verifyGitlabTag,
-} from '../../../scripts/release/hosted-desktop-evidence.mjs'
+} from '../../../scripts/release/hosted-desktop-evidence.ts'
 import { stageGithubPreviewLinux } from './stage-github-preview-linux'
-import { githubPreviewStageConfig } from './github-release-config.mjs'
+import { githubPreviewStageConfig } from './github-release-config.ts'
 import {
   linuxActivationProvenanceBytes,
   nativeWrapperProvenanceBytes,

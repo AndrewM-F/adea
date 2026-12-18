@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Emits a CycloneDX 1.5 software bill of materials for the locked dependency graph.
 //
-//   bun scripts/release/generate-sbom.mjs [--out sbom.cdx.json]
+//   bun scripts/release/generate-sbom.ts [--out sbom.cdx.json]
 //
 // The inventory comes from bun.lock alone, so it describes the bytes the lockfile
 // resolves rather than whatever happens to be installed. Nothing is fetched, and the
@@ -13,10 +13,10 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 
-const read = (path) => readFileSync(resolve(ROOT, path), 'utf8')
+const read = (path: string): string => readFileSync(resolve(ROOT, path), 'utf8')
 
 /** bun.lock is JSON with trailing commas; strip them without touching strings. */
-export function stripJsonc(text) {
+export function stripJsonc(text: string): string {
   let out = ''
   let inString = false
   let escaped = false
@@ -44,10 +44,10 @@ export function stripJsonc(text) {
   return out
 }
 
-const encodePart = (part) => encodeURIComponent(part).replace(/%2F/gi, '/')
+const encodePart = (part: string): string => encodeURIComponent(part).replace(/%2F/gi, '/')
 
 /** `pkg:npm/%40scope/name@1.2.3`, percent-encoding the scope sigil only. */
-export function npmPurl(name, version) {
+export function npmPurl(name: string, version: string): string {
   if (name.startsWith('@')) {
     const [scope, pkg] = name.slice(1).split('/')
     return `pkg:npm/%40${encodePart(scope)}/${encodePart(pkg ?? '')}@${version}`
@@ -56,15 +56,34 @@ export function npmPurl(name, version) {
 }
 
 /** CycloneDX wants hex; Bun records the registry integrity as base64 SRI. */
-export function hexFromSri(integrity) {
+export function hexFromSri(integrity: string): string | undefined {
   const match = /^sha512-(.+)$/.exec(integrity)
   if (!match) return undefined
   return Buffer.from(match[1], 'base64').toString('hex')
 }
 
+/** The part of bun.lock this reads: each package entry is an array whose first field is `name@version`. */
+export interface BunLock {
+  packages?: Record<string, unknown>
+}
+
+/** The root manifest fields the SBOM names its application with. */
+export interface SbomManifest {
+  name: string
+  version: string
+  license: string
+}
+
+/** One registry package the lockfile resolves. */
+export interface LockedPackage {
+  name: string
+  version: string
+  integrity: string
+}
+
 /** Every registry package the lockfile resolves, deduplicated by name and version. */
-export function lockedPackages(lock) {
-  const found = new Map()
+export function lockedPackages(lock: BunLock): LockedPackage[] {
+  const found = new Map<string, LockedPackage>()
   for (const entry of Object.values(lock.packages ?? {})) {
     if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue
     const reference = entry[0]
@@ -74,7 +93,7 @@ export function lockedPackages(lock) {
     const version = reference.slice(split + 1)
     if (!/^\d/.test(version)) continue
     const integrity = entry.find(
-      (field) => typeof field === 'string' && field.startsWith('sha512-')
+      (field): field is string => typeof field === 'string' && field.startsWith('sha512-')
     )
     if (!integrity) continue
     found.set(`${name}@${version}`, { name, version, integrity })
@@ -84,7 +103,7 @@ export function lockedPackages(lock) {
   )
 }
 
-export function buildBom({ lock, manifest }) {
+export function buildBom({ lock, manifest }: { lock: BunLock; manifest: SbomManifest }) {
   const components = lockedPackages(lock).map(({ name, version, integrity }) => {
     const hash = hexFromSri(integrity)
     return {
@@ -114,11 +133,11 @@ export function buildBom({ lock, manifest }) {
   }
 }
 
-function main(argv) {
+function main(argv: readonly string[]): number {
   const outIndex = argv.indexOf('--out')
   const out = outIndex === -1 ? 'sbom.cdx.json' : argv[outIndex + 1]
   if (outIndex !== -1 && (!out || out.startsWith('--'))) {
-    console.error('usage: bun scripts/release/generate-sbom.mjs [--out <path>]')
+    console.error('usage: bun scripts/release/generate-sbom.ts [--out <path>]')
     return 2
   }
   const bom = buildBom({

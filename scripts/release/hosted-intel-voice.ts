@@ -6,11 +6,15 @@ import { fileURLToPath } from 'node:url'
 import {
   assertReviewedIntelCapsuleVerifier,
   intelCapsuleVerifier,
-} from '../../apps/desktop/scripts/hosted-intel-voice-root.mjs'
-import { readDispatch, verifyGitlabAdmission, verifyGitlabTag } from './hosted-desktop-evidence.mjs'
+} from '../../apps/desktop/scripts/hosted-intel-voice-root.ts'
+import { readDispatch, verifyGitlabAdmission, verifyGitlabTag } from './hosted-desktop-evidence.ts'
 
 const base = fileURLToPath(new URL('./vendor/hosted-desktop/', import.meta.url))
-async function intelScratch(env, host = process) {
+async function intelScratch(
+  env: NodeJS.ProcessEnv,
+  host: { platform: string; arch: string } = process
+): Promise<string> {
+  const runnerTemp = env.RUNNER_TEMP ?? ''
   if (
     env.CI !== 'true' ||
     env.GITHUB_ACTIONS !== 'true' ||
@@ -18,15 +22,15 @@ async function intelScratch(env, host = process) {
     env.DESKTOP_PLATFORM !== 'macos-x64' ||
     host.platform !== 'darwin' ||
     host.arch !== 'x64' ||
-    !isAbsolute(env.RUNNER_TEMP ?? '')
+    !isAbsolute(runnerTemp)
   )
     throw new Error(
       'Only the disposable native GitHub Intel lane may use the production helper input'
     )
-  return join(await realpath(env.RUNNER_TEMP), 'adea-intel-voice')
+  return join(await realpath(runnerTemp), 'adea-intel-voice')
 }
 
-function runQuiet(command, args, env) {
+function runQuiet(command: string, args: string[], env: NodeJS.ProcessEnv): string {
   const result = spawnSync(command, args, {
     env,
     timeout: 180_000,
@@ -37,12 +41,12 @@ function runQuiet(command, args, env) {
   return result.stdout.trim()
 }
 
-async function main(args, env) {
+async function main(args: readonly string[], env: NodeJS.ProcessEnv): Promise<void> {
   const root = await intelScratch(env)
   if (args.length === 1 && args[0] === '--cleanup')
     return rm(root, { recursive: true, force: true })
-  if (args.length || !isAbsolute(env.GITHUB_ENV ?? ''))
-    throw new Error('Missing Intel Voice job binding')
+  const githubEnv = env.GITHUB_ENV ?? ''
+  if (args.length || !isAbsolute(githubEnv)) throw new Error('Missing Intel Voice job binding')
   const identity = readDispatch(env)
   await verifyGitlabTag(identity)
   await verifyGitlabAdmission(identity)
@@ -62,7 +66,7 @@ async function main(args, env) {
     )
       throw new Error('Unexpected verified Intel Voice output directory')
     await rm(plain)
-    await appendFile(env.GITHUB_ENV, 'ADEA_VERIFIED_INTEL_VOICE_DIR=' + verified + '\n')
+    await appendFile(githubEnv, 'ADEA_VERIFIED_INTEL_VOICE_DIR=' + verified + '\n')
   } catch (error) {
     await rm(root, { recursive: true, force: true })
     throw error

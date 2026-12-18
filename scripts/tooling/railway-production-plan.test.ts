@@ -204,7 +204,7 @@ function refusalFor(plan: Plan, code: string): Refusal {
 function repositoryDeclaring(source: string): string {
   const directory = mkdtempSync(resolve(tmpdir(), 'railway-production-source-'))
   mkdirSync(resolve(directory, '.railway'), { recursive: true })
-  writeFileSync(resolve(directory, '.railway/production-source.cjs'), source, 'utf8')
+  writeFileSync(resolve(directory, '.railway/production-source.ts'), source, 'utf8')
   return directory
 }
 
@@ -907,9 +907,7 @@ describe('the Railway production source plan', () => {
   })
 
   test('refuses a declaration on disk that is not shaped as a declaration', () => {
-    const directory = repositoryDeclaring(
-      "module.exports = { productionSource: 'not a declaration' }\n"
-    )
+    const directory = repositoryDeclaring("export const productionSource = 'not a declaration'\n")
     try {
       const declarationRead = readProductionSource(directory)
 
@@ -923,7 +921,7 @@ describe('the Railway production source plan', () => {
 
   test('refuses a declaration on disk whose pinned metadata is not an object', () => {
     const directory = repositoryDeclaring(
-      "module.exports = { productionSource: { configured: true, environment: 'production', targets: [{ project: 'example-project', service: 'example-service' }], requiredMetadata: [], pinnedMetadata: 'none' } }\n"
+      "export const productionSource = { configured: true, environment: 'production', targets: [{ project: 'example-project', service: 'example-service' }], requiredMetadata: [], pinnedMetadata: 'none' }\n"
     )
     try {
       const declarationRead = readProductionSource(directory)

@@ -147,7 +147,7 @@ export const PACKAGE_RULES: Record<string, PackageRule> = {
   'packages/dev-view': {
     test: [
       'docs/evidence/ai-elements-coverage.md',
-      'scripts/ci/dev-view-test-junit.mjs',
+      'scripts/ci/dev-view-test-junit.ts',
       'scripts/evidence/evidence-manifest.ts',
       'scripts/evidence/junit.ts',
     ],

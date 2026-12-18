@@ -1,11 +1,13 @@
 // The unsigned GitHub preview route. It never touches stable discovery. It carries no time window:
 // the daily release is authorized by fleet qualification of its exact commit. After the GitHub
-// publication it moves the adea.dev Daily feed (github-daily-feed.mjs).
+// publication it moves the adea.dev Daily feed (github-daily-feed.ts).
 import { createHash, createPrivateKey } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { advanceGithubDaily, publicFeed, r2Store } from './github-daily-feed.mjs'
+import type { KeyObject } from 'node:crypto'
+import type * as SignedRelease from '@adea-ai/app-framework/signed-release'
+import { advanceGithubDaily, publicFeed, r2Store } from './github-daily-feed.ts'
 
 const repo = 'AndrewM-F/adea'
 const policy = 'github-unsigned-preview'
@@ -20,22 +22,138 @@ const platforms = {
   'macos-arm64': ['darwin', 'arm64'],
   'macos-x64': ['darwin', 'x64'],
   'windows-x64': ['win32', 'x64'],
+} as const
+
+type Os = (typeof platforms)[keyof typeof platforms][0]
+type Arch = (typeof platforms)[keyof typeof platforms][1]
+
+/** A flat intake asset: exactly a name, a size and a SHA-256. */
+export interface PreviewAsset {
+  name: string
+  size: number
+  sha256: string
 }
-const check = (condition, error) => {
+
+/** The protected GitLab admission record, before it is checked. */
+export interface PreviewAdmission {
+  schema?: unknown
+  app?: unknown
+  projectId?: unknown
+  tag?: unknown
+  sourceSha?: unknown
+  pipelineId?: unknown
+  jobId?: unknown
+  qualification?: unknown
+  qualificationPipelineId?: unknown
+  releasePolicy?: unknown
+}
+
+/** One hosted worker's artifact receipt, before it is checked. */
+interface WorkerArtifact {
+  id?: unknown
+  jobId?: unknown
+  size?: unknown
+  digest?: string
+}
+
+/** The verified transport intake, before it is checked. */
+export interface PreviewIntake {
+  schema?: unknown
+  app?: unknown
+  sourceSha?: unknown
+  tag?: unknown
+  gitlabPipelineId?: unknown
+  gitlabAdmissionJobId?: unknown
+  githubRunId?: unknown
+  githubRunAttempt?: unknown
+  releaseAuthorized?: unknown
+  artifacts?: Record<string, WorkerArtifact | undefined>
+  assets?: unknown
+}
+
+/** What authorizePreview proved, for the steps after it. */
+export interface PreviewContext {
+  tag: string
+  source: string
+  pipeline: string
+  intake: PreviewIntake & { assets: PreviewAsset[] }
+  updates: Map<string, { platform: string; os: Os; arch: Arch }>
+  installers: Set<string>
+  createdAt: string
+}
+
+/** The packaged updater trust configuration this script reads. */
+export interface PackagedReleaseConfig {
+  appId?: string
+  repository?: string
+  releaseFeed?: { base?: string; app?: string }
+  releaseSigningKeys: Record<string, string>
+}
+
+/** The signing functions of @adea-ai/app-framework/signed-release. */
+export type PreviewSigner = Pick<
+  typeof SignedRelease,
+  'signReleaseDescriptor' | 'verifyReleaseDescriptor'
+>
+
+/** The signed and staged payload, ready to upload. */
+export interface PreparedPreview {
+  assets: PreviewAsset[]
+  paths: Map<string, string>
+}
+
+/** A GitHub release or release asset as the REST API returns it, before it is checked. */
+interface GithubRow {
+  id?: unknown
+  name?: string
+  tag_name?: unknown
+  body?: string
+  draft?: unknown
+  prerelease?: unknown
+  state?: unknown
+  size?: unknown
+  digest?: unknown
+  assets?: unknown
+}
+
+/** A git ref or annotated tag as the REST API returns it. */
+interface GithubRef {
+  ref?: unknown
+  sha?: unknown
+  object?: { type?: unknown; sha?: string }
+}
+
+export interface PublishPorts {
+  context: PreviewContext
+  prepared: PreparedPreview
+  gh: (method: string, path: string, body?: unknown, optional?: boolean) => Promise<unknown>
+  publicRead: (path: string) => Promise<unknown>
+  upload: (releaseId: number, asset: PreviewAsset, path: string) => Promise<void>
+  active: () => unknown
+}
+
+function check(condition: unknown, error: string): asserts condition {
   if (!condition) throw new Error(error)
 }
-const id = (value) => Number.isSafeInteger(value) && value > 0
+const id = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0
 
-export function authorizePreview(env, admission, intake) {
+export function authorizePreview(
+  env: NodeJS.ProcessEnv,
+  admission: PreviewAdmission | null | undefined,
+  intake: PreviewIntake | null | undefined
+): PreviewContext {
   const { CI_COMMIT_TAG: tag, CI_COMMIT_SHA: source, CI_PIPELINE_ID: pipeline } = env
   check(
     env.GITLAB_CI === 'true' &&
       env.CI_PROJECT_ID === '88672280' &&
       env.CI_COMMIT_REF_PROTECTED === 'true' &&
       env.CI_JOB_NAME === 'desktop-github-publish' &&
-      version.test(tag ?? '') &&
-      sha.test(source ?? '') &&
-      /^[1-9]\d*$/.test(pipeline ?? '') &&
+      tag !== undefined &&
+      version.test(tag) &&
+      source !== undefined &&
+      sha.test(source) &&
+      pipeline !== undefined &&
+      /^[1-9]\d*$/.test(pipeline) &&
       id(Number(pipeline)),
     'Requires the dedicated protected Adea GitLab tag job'
   )
@@ -72,12 +190,12 @@ export function authorizePreview(env, admission, intake) {
   )
   const evidence = intake.artifacts ?? {}
   check(Object.keys(evidence).length === 5, 'The exact five hosted worker receipts are missing')
-  const artifactIds = new Set()
-  const jobIds = new Set()
-  const required = new Set()
-  const allowed = new Set()
-  const updates = new Map()
-  const installers = new Set()
+  const artifactIds = new Set<unknown>()
+  const jobIds = new Set<unknown>()
+  const required = new Set<string>()
+  const allowed = new Set<string>()
+  const updates: PreviewContext['updates'] = new Map()
+  const installers = new Set<string>()
   for (const [platform, [os, arch]] of Object.entries(platforms)) {
     const row = evidence[platform]
     check(
@@ -114,10 +232,12 @@ export function authorizePreview(env, admission, intake) {
     Array.isArray(intake.assets) && intake.assets.length <= allowed.size,
     'Invalid flat intake assets'
   )
-  const present = new Set()
-  for (const asset of intake.assets) {
+  const present = new Set<string>()
+  const assets = intake.assets as (Partial<PreviewAsset> | null)[]
+  for (const asset of assets) {
     check(
       asset &&
+        asset.name !== undefined &&
         Object.keys(asset).length === 3 &&
         allowed.has(asset.name) &&
         !present.has(asset.name) &&
@@ -132,10 +252,20 @@ export function authorizePreview(env, admission, intake) {
     [...required].every((name) => present.has(name)),
     'Incomplete five-platform installer/updater cohort'
   )
-  return { tag, source, pipeline, intake, updates, installers, createdAt }
+  return {
+    tag,
+    source,
+    pipeline,
+    intake: intake as PreviewContext['intake'],
+    updates,
+    installers,
+    createdAt,
+  }
 }
 
-async function inspectFile(directory, asset) {
+const fileIdentity = ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs', 'nlink'] as const
+
+async function inspectFile(directory: string, asset: PreviewAsset): Promise<string> {
   const path = join(directory, asset.name)
   const input = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
@@ -158,7 +288,7 @@ async function inspectFile(directory, asset) {
     check(
       size === asset.size &&
         digest.digest('hex') === asset.sha256 &&
-        ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs', 'nlink'].every(
+        fileIdentity.every(
           (field) => before[field] === after[field] && before[field] === named[field]
         ),
       'Artifact bytes or identity changed after intake'
@@ -169,7 +299,7 @@ async function inspectFile(directory, asset) {
   }
 }
 
-async function localJson(path, bound = 256 * 1024) {
+async function localJson(path: string, bound = 256 * 1024): Promise<unknown> {
   const before = await lstat(path)
   check(
     before.isFile() && before.nlink === 1 && before.size > 0 && before.size <= bound,
@@ -177,10 +307,17 @@ async function localJson(path, bound = 256 * 1024) {
   )
   const bytes = await readFile(path)
   check(bytes.length === before.size, 'Protected release evidence changed')
-  return JSON.parse(bytes)
+  return JSON.parse(bytes.toString('utf8'))
 }
 
-export async function stagePreview(context, directory, scratch, signer, config, signingKey) {
+export async function stagePreview(
+  context: PreviewContext,
+  directory: string,
+  scratch: string,
+  signer: PreviewSigner,
+  config: PackagedReleaseConfig,
+  signingKey: KeyObject
+): Promise<PreparedPreview> {
   const { tag, source, pipeline, updates, intake, installers, createdAt } = context
   check(
     config.appId === 'dev.adea.desktop' &&
@@ -197,10 +334,10 @@ export async function stagePreview(context, directory, scratch, signer, config, 
     local.length === intake.assets.length + 1 && local.includes('hosted-intake.json'),
     'Unexpected staging files'
   )
-  const paths = new Map()
+  const paths = new Map<string, string>()
   for (const asset of intake.assets) paths.set(asset.name, await inspectFile(directory, asset))
   const assets = [...intake.assets]
-  async function stageJson(name, data) {
+  async function stageJson(name: string, data: unknown): Promise<void> {
     const contents = Buffer.from(JSON.stringify(data) + '\n')
     const path = join(scratch, name)
     await writeFile(path, contents, { flag: 'wx', mode: 0o600 })
@@ -214,10 +351,11 @@ export async function stagePreview(context, directory, scratch, signer, config, 
   for (const asset of intake.assets) {
     const target = updates.get(asset.name)
     if (!target) continue
+    // The configuration check above pinned appId and repository.
     const trust = {
-      appId: config.appId,
-      repository: config.repository,
-      channel: 'daily',
+      appId: config.appId as string,
+      repository: config.repository as string,
+      channel: 'daily' as const,
       platform: target.os,
       arch: target.arch,
       feed: 'https://adea.dev/releases/adea/',
@@ -263,7 +401,14 @@ export async function stagePreview(context, directory, scratch, signer, config, 
   return { assets, paths }
 }
 
-export async function publishPreview({ context, prepared, gh, publicRead, upload, active }) {
+export async function publishPreview({
+  context,
+  prepared,
+  gh,
+  publicRead,
+  upload,
+  active,
+}: PublishPorts): Promise<{ releaseId: number; assets: number[] }> {
   const { tag, source, pipeline } = context
   const marker = `<!-- adea-gitlab-unsigned-preview:${source}:${pipeline} -->`
   const installerMarker = `<!-- adea-gitlab-installer-mirror:${source} -->`
@@ -273,27 +418,32 @@ export async function publishPreview({ context, prepared, gh, publicRead, upload
     expected.size === prepared.assets.length && expected.size < 100,
     'Prepared preview assets are duplicate or unbounded'
   )
-  const exactTag = async () => {
-    const ref = await gh('GET', `/git/ref/tags/${tag}`)
+  const exactTag = async (): Promise<void> => {
+    const ref = (await gh('GET', `/git/ref/tags/${tag}`)) as GithubRef | null
     check(
-      ref?.ref === `refs/tags/${tag}` && sha.test(ref.object?.sha ?? ''),
+      ref?.ref === `refs/tags/${tag}` && ref.object && sha.test(ref.object.sha ?? ''),
       'GitHub does not have the exact protected release tag'
     )
-    const peeled = ref.object.type === 'tag' ? await gh('GET', `/git/tags/${ref.object.sha}`) : null
-    const object = peeled?.sha === ref.object.sha ? peeled.object : ref.object
+    const peeled =
+      ref.object.type === 'tag'
+        ? ((await gh('GET', `/git/tags/${ref.object.sha}`)) as GithubRef | null)
+        : null
+    const object = peeled && peeled.sha === ref.object.sha ? peeled.object : ref.object
     check(
       object?.type === 'commit' && object.sha === source,
       'GitHub does not have the exact protected release commit'
     )
   }
-  const validate = (rows) => {
+  const validate = (rows: unknown): Map<string, number> => {
     check(Array.isArray(rows) && rows.length < 100, 'Unbounded GitHub asset inventory')
-    const present = new Map()
-    const ids = new Set()
-    for (const row of rows) {
-      const asset = expected.get(row?.name)
+    const present = new Map<string, number>()
+    const ids = new Set<number>()
+    for (const row of rows as (GithubRow | null)[]) {
+      const asset = expected.get(row?.name ?? '')
       check(
         asset &&
+          row &&
+          row.name !== undefined &&
           id(row.id) &&
           !ids.has(row.id) &&
           !present.has(row.name) &&
@@ -309,16 +459,18 @@ export async function publishPreview({ context, prepared, gh, publicRead, upload
   }
   active()
   await exactTag()
-  let release = await gh('GET', `/releases/tags/${tag}`, null, true)
+  let release = (await gh('GET', `/releases/tags/${tag}`, null, true)) as GithubRow | null
   if (!release) {
     // The by-tag endpoint is not a complete draft inventory. Never create a
     // second release when an earlier owned draft may be awaiting verification.
     for (let page = 1; page <= 10; page++) {
-      const rows = await gh('GET', `/releases?per_page=100&page=${page}`)
+      const rows: unknown = await gh('GET', `/releases?per_page=100&page=${page}`)
       check(Array.isArray(rows) && rows.length <= 100, 'Invalid GitHub release listing')
-      const matches = rows.filter((candidate) => candidate?.tag_name === tag)
+      const matches = (rows as (GithubRow | null)[]).filter(
+        (candidate) => candidate?.tag_name === tag
+      )
       check(matches.length <= 1 && !(release && matches.length), 'Ambiguous GitHub release listing')
-      release ??= matches[0]
+      release ??= matches[0] ?? null
       if (rows.length < 100) break
       check(page < 10, 'GitHub draft lookup is unbounded')
     }
@@ -327,17 +479,18 @@ export async function publishPreview({ context, prepared, gh, publicRead, upload
     active()
     await exactTag()
     active()
-    release = await gh('POST', '/releases', {
+    release = (await gh('POST', '/releases', {
       tag_name: tag,
       name: `Adea ${tag} unsigned preview`,
       body,
       draft: true,
       prerelease: true,
       make_latest: 'false',
-    })
+    })) as GithubRow | null
   }
   check(
-    id(release?.id) &&
+    release &&
+      id(release.id) &&
       release.tag_name === tag &&
       typeof release.draft === 'boolean' &&
       release.prerelease === true &&
@@ -345,8 +498,9 @@ export async function publishPreview({ context, prepared, gh, publicRead, upload
       release.body.split('\n').includes(installerMarker),
     'Refusing to use a Stable or foreign GitHub release'
   )
+  const releaseId = release.id
   const readAssets = async () =>
-    validate(await gh('GET', `/releases/${release.id}/assets?per_page=100`))
+    validate(await gh('GET', `/releases/${releaseId}/assets?per_page=100`))
   let present = await readAssets()
   if (release.draft) {
     for (const asset of expected.values()) {
@@ -357,19 +511,19 @@ export async function publishPreview({ context, prepared, gh, publicRead, upload
       // upstream transport receipt. The private signer workspace is exclusive.
       await inspectFile(dirname(file), asset)
       active()
-      await upload(release.id, asset, file)
+      await upload(releaseId, asset, file)
     }
     present = await readAssets()
     check(present.size === expected.size, 'GitHub draft is missing verified assets')
     await exactTag()
     active()
-    const result = await gh('PATCH', `/releases/${release.id}`, {
+    const result = (await gh('PATCH', `/releases/${releaseId}`, {
       draft: false,
       prerelease: true,
       make_latest: 'false',
-    })
+    })) as GithubRow | null
     check(
-      result?.id === release.id &&
+      result?.id === releaseId &&
         result.tag_name === tag &&
         result.draft === false &&
         result.prerelease === true,
@@ -377,9 +531,9 @@ export async function publishPreview({ context, prepared, gh, publicRead, upload
     )
   }
   check(present.size === expected.size, 'GitHub preview assets are incomplete')
-  const view = await publicRead(`/releases/tags/${tag}`)
+  const view = (await publicRead(`/releases/tags/${tag}`)) as GithubRow | null
   check(
-    view?.id === release.id &&
+    view?.id === releaseId &&
       view.tag_name === tag &&
       view.draft === false &&
       view.prerelease === true &&
@@ -394,25 +548,27 @@ export async function publishPreview({ context, prepared, gh, publicRead, upload
     'Exact uploaded assets are not visible without the release token'
   )
   await exactTag()
-  return { releaseId: release.id, assets: [...publicAssets.values()] }
+  return { releaseId, assets: [...publicAssets.values()] }
 }
 
-async function main() {
+async function main(): Promise<void> {
   const [incoming, evidence, ...extra] = process.argv.slice(2)
   check(
     incoming && evidence && extra.length === 0,
-    'Usage: github-unsigned-preview-publish.mjs PRIVATE_INTAKE ADMISSION_JSON'
+    'Usage: github-unsigned-preview-publish.ts PRIVATE_INTAKE ADMISSION_JSON'
   )
   const directory = resolve(incoming)
   for (const path of [directory, dirname(directory)]) {
     const stat = await lstat(path)
     check(
-      stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o077) === 0,
+      stat.isDirectory() &&
+        stat.uid === (process.getuid as () => number)() &&
+        (stat.mode & 0o077) === 0,
       'Expected a protected private staging directory'
     )
   }
-  const admission = await localJson(resolve(evidence))
-  const intake = await localJson(join(directory, 'hosted-intake.json'))
+  const admission = (await localJson(resolve(evidence))) as PreviewAdmission | null
+  const intake = (await localJson(join(directory, 'hosted-intake.json'))) as PreviewIntake | null
   const active = () => authorizePreview(process.env, admission, intake)
   const context = active()
   const token = process.env.ADEA_GITHUB_RELEASE_TOKEN
@@ -421,11 +577,17 @@ async function main() {
   const signer = await import('@adea-ai/app-framework/signed-release')
   const signingKey = createPrivateKey(Buffer.from(signing, 'base64'))
   check(signingKey.asymmetricKeyType === 'ed25519', 'Invalid protected updater key type')
-  const config = await localJson(resolve('apps/desktop/release-config.json'))
+  const config = (await localJson(
+    resolve('apps/desktop/release-config.json')
+  )) as PackagedReleaseConfig
   const scratch = await mkdtemp(join(dirname(directory), 'preview-sign-'))
   try {
     const prepared = await stagePreview(context, directory, scratch, signer, config, signingKey)
-    const opts = { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(300_000) }
+    const opts: RequestInit = {
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(300_000),
+    }
     const api = `https://api.github.com/repos/${repo}`
     const apiHeaders = {
       accept: 'application/vnd.github+json',
@@ -464,6 +626,7 @@ async function main() {
           if (response.status !== 404 || attempt === 2) return null
           await new Promise((retry) => setTimeout(retry, 2000))
         }
+        return null
       },
       async upload(releaseId, asset, path) {
         const where = `https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(asset.name)}`

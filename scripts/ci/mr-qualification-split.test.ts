@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 const config = readFileSync(new URL('../../.gitlab-ci.yml', import.meta.url), 'utf8')
-const job = (name) => {
+const job = (name: string): string => {
   const start = config.indexOf(name + ':\n')
   assert.notEqual(start, -1, name)
   const remaining = config.slice(start + name.length + 2)

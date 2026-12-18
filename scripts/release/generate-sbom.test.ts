@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { buildBom, hexFromSri, lockedPackages, npmPurl, stripJsonc } from './generate-sbom.mjs'
+import { buildBom, hexFromSri, lockedPackages, npmPurl, stripJsonc } from './generate-sbom.ts'
 
 const SRI = `sha512-${Buffer.from('a'.repeat(64)).toString('base64')}`
 

@@ -13,7 +13,7 @@ test.skipIf(process.platform === 'win32')(
     const bin = join(root, 'bin')
     const output = join(root, 'desktop-hosted-output')
     await mkdir(bin)
-    const stub = (name, body) =>
+    const stub = (name: string, body: string) =>
       writeFile(join(bin, name), '#!/bin/bash\nset -eu\n' + body + '\n', { mode: 0o700 })
     try {
       await stub('git', 'printf "%s\\n" "$FIXTURE_ROOT"')
@@ -24,14 +24,14 @@ test.skipIf(process.platform === 'win32')(
         'if [[ "$FIXTURE_OS" == MINGW64_NT* && "$1" == -m ]]; then exit 75; fi\n' +
           'exec "$REAL_MKDIR" "$@"'
       )
-      const run = (platform, os) =>
+      const run = (platform: string, os: string) =>
         Bun.spawnSync(['bash', script], {
           env: {
             PATH: bin + delimiter + process.env.PATH,
             DESKTOP_PLATFORM: platform,
             FIXTURE_ROOT: root,
             FIXTURE_OS: os,
-            REAL_MKDIR: Bun.which('mkdir'),
+            REAL_MKDIR: Bun.which('mkdir') ?? undefined,
           },
         })
 

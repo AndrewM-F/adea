@@ -13,7 +13,7 @@ import {
   type StageAppVoiceResult,
 } from '@adea-ai/app-framework/voice-build'
 
-import { hostedIntelVoiceRoot } from './hosted-intel-voice-root.mjs'
+import { hostedIntelVoiceRoot } from './hosted-intel-voice-root.ts'
 import { coreTarget, readCorePin, stageHerdrCore } from './herdr-core.ts'
 import { readSandboxToolsPin, stageSandboxTools, stageSrtWin } from './sandbox-tools.ts'
 import { stageVoicePackageHelper as stageVoicePackage, type VoiceRun } from './voice-package.ts'

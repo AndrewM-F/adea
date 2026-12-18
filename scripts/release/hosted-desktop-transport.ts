@@ -11,7 +11,7 @@ import {
   readDispatch,
   verifyGitlabAdmission,
   verifyGitlabTag,
-} from './hosted-desktop-evidence.mjs'
+} from './hosted-desktop-evidence.ts'
 
 // Hosted control from Test Suite !1101, commit f58251afb36bfb4f0a1919dbecd2f59ecd53ada8.
 // The hosted control carries no preview time window (the route marker and bindings are unchanged).
@@ -26,11 +26,11 @@ const sourcePins = {
   [pins]: 'a14354df43a877b160ddd759d9c8085ffc812d35abcbb4133475d8caab05343e',
 }
 
-function requireCondition(value, message) {
+function requireCondition(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message)
 }
 
-export async function verifyVendored() {
+export async function verifyVendored(): Promise<void> {
   for (const [name, sha256] of Object.entries(sourcePins)) {
     const bytes = await readFile(join(vendor, name))
     requireCondition(
@@ -40,7 +40,10 @@ export async function verifyVendored() {
   }
 }
 
-export async function assertCiphertextOutput(directory, assets) {
+export async function assertCiphertextOutput(
+  directory: string,
+  assets: readonly string[]
+): Promise<void> {
   const names = [...assets, 'desktop-build.json'].map((name) => name + '.age').toSorted()
   requireCondition(
     (await readdir(directory)).toSorted().join('\n') === names.join('\n'),
@@ -64,7 +67,7 @@ export async function assertCiphertextOutput(directory, assets) {
   }
 }
 
-async function main(env) {
+async function main(env: NodeJS.ProcessEnv): Promise<void> {
   await verifyVendored()
   const identity = readDispatch(env)
   await verifyGitlabTag(identity)

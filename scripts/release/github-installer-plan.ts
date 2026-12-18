@@ -6,35 +6,84 @@ const limit = 2 * 1024 ** 3
 export const repository = 'AndrewM-F/adea'
 export const feed = 'https://adea.dev/releases/adea/'
 
-const check = (value, reason) => {
+/** A release asset as a manifest or the gate lists it, before it is checked. */
+export interface ListedAsset {
+  name?: string
+  size?: number
+  sha256?: string
+}
+
+/** A checked release asset. */
+export interface ReleaseAsset {
+  name: string
+  size: number
+  sha256: string
+}
+
+/** The protected Daily gate's verdict for one tag. */
+export interface DailyGate {
+  schema?: string
+  tag?: string
+  advance?: boolean
+  missing?: unknown[]
+  downloads?: ListedAsset[]
+}
+
+/** The release ledger: every published release and the commit it came from. */
+export interface ReleaseLedger {
+  app?: string
+  releases?: { tag?: string; kind?: string; sourceSha?: string; publishedAt?: string }[]
+}
+
+/** A published release manifest, the Daily channel's or the versioned one. */
+export interface ReleaseManifest {
+  tag?: string
+  channel?: string
+  publishedAt?: string
+  assets?: ListedAsset[]
+}
+
+/** What the plan is made from: the protected identity and the published Daily evidence. */
+export interface InstallerInputs {
+  tag: string
+  source: string
+  gate?: DailyGate
+  ledger?: ReleaseLedger
+  daily?: ReleaseManifest
+  release?: ReleaseManifest
+}
+
+function check(value: unknown, reason: string): asserts value {
   if (!value) throw new Error(reason)
 }
 
-export const releaseIdentity = (env) => {
-  const tag = env.CI_COMMIT_TAG
-  const source = env.CI_COMMIT_SHA
+export const releaseIdentity = (env: NodeJS.ProcessEnv): { tag: string; source: string } => {
+  const tag = env.CI_COMMIT_TAG ?? ''
+  const source = env.CI_COMMIT_SHA ?? ''
   check(
     env.CI === 'true' &&
       env.CI_PROJECT_ID === '88672280' &&
       env.CI_COMMIT_REF_PROTECTED === 'true' &&
       env.DESKTOP_RELEASE_DRY_RUN !== '1' &&
-      validTag.test(tag ?? '') &&
-      validSha.test(source ?? ''),
+      validTag.test(tag) &&
+      validSha.test(source),
     'Requires the protected Adea release tag job'
   )
   return { tag, source }
 }
 
-function catalog(raw) {
+function catalog(raw: readonly (ListedAsset | null | undefined)[] | undefined) {
   check(Array.isArray(raw) && raw.length > 0 && raw.length <= 1000, 'Invalid release asset list')
-  const assets = new Map()
+  const assets = new Map<string, ReleaseAsset>()
   for (const a of raw) {
     check(
       typeof a?.name === 'string' &&
         /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(a.name) &&
+        typeof a.size === 'number' &&
         Number.isSafeInteger(a.size) &&
         a.size > 0 &&
-        digest.test(a.sha256 ?? '') &&
+        typeof a.sha256 === 'string' &&
+        digest.test(a.sha256) &&
         !assets.has(a.name),
       'Invalid or duplicate release asset'
     )
@@ -43,11 +92,18 @@ function catalog(raw) {
   return assets
 }
 
-function same(a, b) {
-  return a && b && a.size === b.size && a.sha256 === b.sha256
+function same(a: ListedAsset | undefined, b: ReleaseAsset | undefined): boolean {
+  return Boolean(a && b && a.size === b.size && a.sha256 === b.sha256)
 }
 
-export function installerPlan({ tag, source, gate, ledger, daily, release }) {
+export function installerPlan({
+  tag,
+  source,
+  gate,
+  ledger,
+  daily,
+  release,
+}: InstallerInputs): ReleaseAsset[] {
   check(validTag.test(tag ?? '') && validSha.test(source ?? ''), 'Invalid release identity')
   check(
     gate?.schema === 'adea/daily-gate/v1' &&
@@ -70,10 +126,10 @@ export function installerPlan({ tag, source, gate, ledger, daily, release }) {
       daily.publishedAt === release.publishedAt,
     'Daily publication time disagrees with its release'
   )
-  const rows = Array.isArray(ledger?.releases) && ledger.releases.filter((x) => x?.tag === tag)
+  const rows = Array.isArray(ledger?.releases) ? ledger.releases.filter((x) => x?.tag === tag) : []
   check(
     ledger?.app === 'adea' &&
-      rows?.length === 1 &&
+      rows.length === 1 &&
       rows[0].kind === 'daily' &&
       rows[0].sourceSha === source &&
       rows[0].publishedAt === release.publishedAt,
@@ -91,20 +147,23 @@ export function installerPlan({ tag, source, gate, ledger, daily, release }) {
     `Adea-${tag}-linux-x64.AppImage`,
     `Adea-${tag}-linux-x64.deb`,
   ])
-  const installers = []
-  const selected = new Set()
+  const installers: ReleaseAsset[] = []
+  const selected = new Set<string>()
   check(Array.isArray(gate.downloads), 'Daily has no qualified installer list')
   for (const a of gate.downloads) {
-    if (!/\.(?:dmg|exe|deb|AppImage)$/.test(a?.name ?? '')) continue
+    const name = a?.name ?? ''
+    if (!/\.(?:dmg|exe|deb|AppImage)$/.test(name)) continue
+    const asset = left.get(name)
     check(
-      a.name.startsWith(`Adea-${tag}-`) &&
-        !selected.has(a.name) &&
-        same(a, left.get(a.name)) &&
-        a.size < limit,
+      name.startsWith(`Adea-${tag}-`) &&
+        !selected.has(name) &&
+        asset !== undefined &&
+        same(a, asset) &&
+        asset.size < limit,
       'Installer differs from gate, repeats, or exceeds the GitHub limit'
     )
-    selected.add(a.name)
-    installers.push(left.get(a.name))
+    selected.add(name)
+    installers.push(asset)
   }
   check(
     [...expected].every((name) => selected.has(name)),
@@ -115,7 +174,15 @@ export function installerPlan({ tag, source, gate, ledger, daily, release }) {
 
 // Only emitted after installerPlan accepts the protected gate, exact published
 // Daily manifests, and source-bound ledger. The site never selects GitHub latest.
-export function installerReceipt({ tag, source, gate, ledger, daily, release, pipelineId }) {
+export function installerReceipt({
+  tag,
+  source,
+  gate,
+  ledger,
+  daily,
+  release,
+  pipelineId,
+}: InstallerInputs & { pipelineId?: string }) {
   const assets = installerPlan({ tag, source, gate, ledger, daily, release })
   check(
     /^[1-9]\d*$/.test(pipelineId ?? '') && Number.isSafeInteger(Number(pipelineId)),
@@ -129,7 +196,8 @@ export function installerReceipt({ tag, source, gate, ledger, daily, release, pi
     sourceSha: source,
     channel: 'daily',
     pipelineId: Number(pipelineId),
-    publishedAt: new Date(daily.publishedAt).toISOString(),
+    // installerPlan has already refused a Daily without a valid publication time.
+    publishedAt: new Date(daily?.publishedAt ?? Number.NaN).toISOString(),
     assets,
   }
 }

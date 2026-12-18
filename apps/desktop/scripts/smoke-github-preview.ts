@@ -8,8 +8,8 @@ import {
   readDispatch,
   verifyGitlabAdmission,
   verifyGitlabTag,
-} from '../../../scripts/release/hosted-desktop-evidence.mjs'
-import { githubPreviewStageConfig } from './github-release-config.mjs'
+} from '../../../scripts/release/hosted-desktop-evidence.ts'
+import { githubPreviewStageConfig } from './github-release-config.ts'
 
 const env = process.env
 const [output, ...more] = process.argv.slice(2)

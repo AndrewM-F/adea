@@ -5,7 +5,7 @@
 //   setup   sign in, ask this browser's approval, print its code, wait for `adea sessions
 //           approve <code>` on a manager machine, confirm the workspace code. Once per profile.
 //   probe   send turns and append one CSV row each (--every and --duration to repeat).
-//   judge   the verdict over a CSV (scripts/diagnostics/relay-latency-verdict.mjs). Exit 0 pass, 1 fail,
+//   judge   the verdict over a CSV (scripts/diagnostics/relay-latency-verdict.ts). Exit 0 pass, 1 fail,
 //           2 inconclusive.
 //
 // The browser profile (--profile) keeps the sign-in and the approved relay session key between
@@ -18,17 +18,29 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomInt } from 'node:crypto'
 
-import { LATENCY_COLUMNS, judgeRelayLatency, parseLatencyCsv } from './relay-latency-verdict.mjs'
+import type { BrowserContext, BrowserType, Page } from '@playwright/test'
+
+import { LATENCY_COLUMNS, judgeRelayLatency, parseLatencyCsv } from './relay-latency-verdict.ts'
 
 const USAGE = `usage:
-  relay-latency-probe.mjs setup --profile <dir> [--origin https://octy.ink] [--workspace <name>]
-  relay-latency-probe.mjs probe --profile <dir> --conversation </chat/<workspace>/<channel>>
+  relay-latency-probe.ts setup --profile <dir> [--origin https://octy.ink] [--workspace <name>]
+  relay-latency-probe.ts probe --profile <dir> --conversation </chat/<workspace>/<channel>>
                                 --machine <label> --csv <file> [--every 1800] [--duration 0]
                                 [--timeout 180] [--origin https://octy.ink]
-  relay-latency-probe.mjs judge --csv <file> [--window 86400] [--every 1800]`
+  relay-latency-probe.ts judge --csv <file> [--window 86400] [--every 1800]`
 
-function options(argv) {
-  const values = new Map()
+/** The command's --name value options, without their dashes. */
+type Options = Map<string, string>
+
+/** One turn's CSV fields. */
+interface TurnResult {
+  status: string
+  latencyMs: number | null
+  answers: number
+}
+
+function options(argv: readonly string[]): Options {
+  const values: Options = new Map()
   for (let index = 0; index < argv.length; index += 1) {
     const name = argv[index]
     if (!name.startsWith('--')) throw new Error(`unexpected "${name}"\n${USAGE}`)
@@ -40,23 +52,25 @@ function options(argv) {
   return values
 }
 
-function required(values, name) {
+function required(values: Options, name: string): string {
   const value = values.get(name)
   if (!value) throw new Error(`--${name} is required\n${USAGE}`)
   return value
 }
 
-async function browser(profile) {
-  let chromium
+async function browser(profile: string): Promise<BrowserContext> {
+  let chromium: BrowserType
   try {
     ;({ chromium } = await import('@playwright/test'))
   } catch {
-    ;({ chromium } = await import('playwright'))
+    // Outside a repo checkout the standalone package is enough; it is not a dependency here.
+    const standalone = 'playwright'
+    ;({ chromium } = (await import(standalone)) as typeof import('@playwright/test'))
   }
   return chromium.launchPersistentContext(profile, { headless: true })
 }
 
-async function signIn(page, origin) {
+async function signIn(page: Page, origin: string): Promise<void> {
   await page.goto(new URL('/sign-in', origin).toString())
   if (!new URL(page.url()).pathname.startsWith('/sign-in')) return
   const email = process.env.ADEA_PROBE_EMAIL
@@ -68,7 +82,7 @@ async function signIn(page, origin) {
   await page.waitForURL((url) => !url.pathname.startsWith('/sign-in'), { timeout: 30_000 })
 }
 
-async function setup(values) {
+async function setup(values: Options): Promise<number> {
   const origin = values.get('origin') ?? 'https://octy.ink'
   const context = await browser(required(values, 'profile'))
   try {
@@ -115,7 +129,7 @@ async function setup(values) {
 }
 
 /** One turn: Enter to the answer showing, and how many times it shows once settled. */
-async function turn(page, values, timeoutMs) {
+async function turn(page: Page, values: Options, timeoutMs: number): Promise<TurnResult> {
   const origin = values.get('origin') ?? 'https://octy.ink'
   const machine = required(values, 'machine')
   await signIn(page, origin)
@@ -142,7 +156,7 @@ async function turn(page, values, timeoutMs) {
   return { status: 'answered', latencyMs, answers: await answer.count() }
 }
 
-async function probe(values) {
+async function probe(values: Options): Promise<number> {
   const csv = required(values, 'csv')
   const every = Number(values.get('every') ?? 1800) * 1000
   const duration = Number(values.get('duration') ?? 0) * 1000
@@ -155,7 +169,7 @@ async function probe(values) {
     const at = Date.now()
     index += 1
     const context = await browser(required(values, 'profile'))
-    let result
+    let result: TurnResult
     try {
       const page = context.pages()[0] ?? (await context.newPage())
       result = await turn(page, values, timeoutMs)
@@ -183,7 +197,7 @@ async function probe(values) {
   }
 }
 
-function judge(values) {
+function judge(values: Options): number {
   const { rows, malformed } = parseLatencyCsv(readFileSync(required(values, 'csv'), 'utf8'))
   const result = judgeRelayLatency(rows, {
     ...(values.has('window') ? { windowSeconds: Number(values.get('window')) } : {}),

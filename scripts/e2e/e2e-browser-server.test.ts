@@ -73,7 +73,7 @@ test('interrupting a pending docker run stops its process and removes its named 
       if (args[0] === 'run') {
         const child = run(
           process.execPath,
-          [join(import.meta.dir, 'fixtures/unresponsive-child.mjs'), marker],
+          [join(import.meta.dir, 'fixtures/unresponsive-child.ts'), marker],
           { ...options, killGraceMs: 100 }
         )
         while (!(await stat(marker).catch(() => false)))
