@@ -29,6 +29,90 @@
       "runtime": "node",
       "tsconfig": "tsconfig.host.json",
       "effect": true
+    },
+    {
+      "id": "tooling-host",
+      "root": "scripts/tooling",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "installed-app-host",
+      "root": "scripts/installed-app",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "dev-runtime-host",
+      "root": "scripts/dev-runtime",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "orchestration-host",
+      "root": "scripts/orchestration",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "database-host",
+      "root": "scripts/database",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "performance-host",
+      "root": "scripts/performance",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "e2e-host",
+      "root": "scripts/e2e",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "smoke-host",
+      "root": "scripts/smoke",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "evidence-host",
+      "root": "scripts/evidence",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "checks-host",
+      "root": "scripts/checks",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "apps-host",
+      "root": "scripts/apps",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
+    },
+    {
+      "id": "desktop-host",
+      "root": "scripts/desktop",
+      "runtime": "node",
+      "tsconfig": "tsconfig.host.json",
+      "effect": true
     }
   ],
   "protected": [
