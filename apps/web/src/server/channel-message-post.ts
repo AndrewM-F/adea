@@ -1,5 +1,11 @@
 import type { ApiMessageResponse } from '@adea-ai/api-client'
-import { isSealedMessageBody, type SealedMessageBody } from '@adea-ai/types'
+import {
+  isSealedMessageBody,
+  octyProactiveIdempotencyKey,
+  octyProactiveSenderId,
+  parseOctyProactive,
+  type SealedMessageBody,
+} from '@adea-ai/types'
 import {
   createLeadTurn,
   createMessage,
@@ -155,6 +161,44 @@ export function postChannelMessage(
         const channel = yield* workspaceRouteCommandStep(resolution, () =>
           getChannelForUser(db, workspaceId, channelId, resolution.principal)
         )
+        if (body.proactive !== undefined) {
+          // Octy's own brief, check-in or suggested task (adea#446), posted by the person's client
+          // from the agent's automation output: a sealed body from the `octy.*` product sender in
+          // that agent's own conversation, one per occurrence (the key names it).
+          const proactive = parseOctyProactive(body.proactive)
+          if (
+            !proactive ||
+            channel.kind !== 'direct_agent' ||
+            leadTurnMode !== 'history' ||
+            !hasBodySealed ||
+            idempotencyKey !== octyProactiveIdempotencyKey(proactive) ||
+            mentions.length > 0 ||
+            groupAddressRequest ||
+            handoffTarget !== undefined ||
+            requestedModelSelections ||
+            requestedPayer ||
+            [
+              body.artifactIds,
+              body.taskId,
+              body.replyToMessageId,
+              body.threadRootMessageId,
+              body.executionRef,
+              body.externalSessionRef,
+            ].some((value) => value !== undefined)
+          )
+            return yield* invalidRequest()
+          return yield* workspaceRouteCommandStep(resolution, async () => {
+            const payload: ApiMessageResponse = {
+              message: await createMessage(db, workspaceId, channelId, resolution.principal, {
+                id: body.messageId as string,
+                bodySealed: body.bodySealed as SealedMessageBody,
+                idempotencyKey,
+                sender: { kind: 'system', systemId: octyProactiveSenderId(proactive.kind) },
+              }),
+            }
+            return workspaceJsonResponse(payload, resolution, request, { status: 201 })
+          })
+        }
         if (channel.kind === 'group') {
           // ONE shared transaction/fence: the current admission/grant check and
           // the actual message/turn write commit together, so a revocation

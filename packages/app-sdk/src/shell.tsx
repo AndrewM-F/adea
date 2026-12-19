@@ -40,7 +40,7 @@ export type AppRegionName = 'main' | 'sidebar' | 'utilities'
 type Loaded = { component?: Component; failure?: string }
 
 // One import per view loader for the life of the page: remounts reuse the finished import, and
-// a loader two apps share (Threads beside Agent and Virtual) loads, and draws, as one view.
+// a loader two apps share (Tasks beside Agent and Virtual) loads, and draws, as one view.
 const loaded = new Map<AppViewLoader, ReturnType<typeof createSignal<Loaded>>>()
 const started = new Map<AppViewLoader, Promise<void>>()
 

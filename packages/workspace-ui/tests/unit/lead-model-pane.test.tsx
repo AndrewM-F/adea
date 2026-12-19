@@ -1,4 +1,4 @@
-// Settings › Agent models: Threads follow the lead, and a saved model whose provider was removed
+// Settings › Agent models: Subtasks follow the lead, and a saved model whose provider was removed
 // says it needs setup.
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
@@ -106,26 +106,26 @@ const row = (label: string) =>
     (element) => element.querySelector('span')?.textContent === label
   )!
 
-test('Threads read as following the lead while they use the lead’s model', async () => {
+test('Subtasks read as following the lead while they use the lead’s model', async () => {
   mount(
     { revision: 1, lead: pick('deepseek-v4.1-flash'), child: pick('deepseek-v4.1-flash') },
     'active'
   )
   await settle()
-  const threads = row('Threads')
+  const threads = row('Tasks')
   expect(threads.textContent).toContain('Same as lead')
   expect(threads.textContent).toContain('deepseek-v4.1-flash')
   expect(row('Lead').textContent).not.toContain('Same as lead')
   expect(document.querySelector('[data-slot="model-setup-required"]')).toBeNull()
 })
 
-test('an explicitly different Threads model is shown as itself', async () => {
+test('an explicitly different Subtasks model is shown as itself', async () => {
   mount(
     { revision: 2, lead: pick('deepseek-v4.1-flash'), child: pick('mimo-v2.6-flash') },
     'active'
   )
   await settle()
-  const threads = row('Threads')
+  const threads = row('Tasks')
   expect(threads.textContent).not.toContain('Same as lead')
   expect(threads.textContent).toContain('mimo-v2.6-flash')
 })
@@ -144,10 +144,10 @@ test('a lead whose provider was removed keeps its model and says setup is requir
   expect(row('Direct sessions').textContent).not.toContain('Setup required')
 })
 
-test('a Threads model pinned on this device stays pinned when the lead uses the same model', async () => {
+test('a Subtasks model pinned on this device stays pinned when the lead uses the same model', async () => {
   // A fresh read: the pin comes from storage, the defaults from the machine.
   globalThis.localStorage.setItem(
-    'adea.threads-model-pin.w-pinned-threads',
+    'adea.subtasks-model-pin.w-pinned-threads',
     JSON.stringify(pick('mimo-v2.6-flash'))
   )
   mount(
@@ -156,7 +156,7 @@ test('a Threads model pinned on this device stays pinned when the lead uses the 
     'w-pinned-threads'
   )
   await settle()
-  const threads = row('Threads')
+  const threads = row('Tasks')
   expect(threads.textContent).not.toContain('Same as lead')
   expect(threads.textContent).toContain('mimo-v2.6-flash')
 })

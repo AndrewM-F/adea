@@ -1,5 +1,5 @@
 import type { ApiExternalAgentLink } from '@adea-ai/api-client'
-import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
+import { isDeviceLeadProfilePin, type AgentSummary, type ProjectSummary } from '@adea-ai/types'
 import { Bot, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
 import {
   createMemo,
@@ -14,6 +14,8 @@ import {
 } from 'solid-js'
 
 import { AgentMemorySection, type AgentMemoryService } from './agent-memory-section'
+import { AgentRulesSection } from './agent-rules-section'
+import type { OctyRulesService } from './octy-rules-model'
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
@@ -102,6 +104,11 @@ type Props = Readonly<{
   projects: readonly ProjectSummary[]
   /** The saved facts of an Agent that keeps memory; left out where none is kept. */
   memory?: AgentMemoryService
+  /**
+   * An Agent's standing rules (#448), kept by the Control Plane on the machine that runs it; left
+   * out where the client cannot reach them, and the Customize dialog then shows no Rules.
+   */
+  rules?: OctyRulesService
   /** Agents that live with a provider, linked from this machine (#387); left out elsewhere. */
   externalAgents?: ExternalAgentService
   /** A linked agent was made or changed: the roster reads the agents again. */
@@ -535,6 +542,7 @@ export function AgentRoster(props: Props) {
             }}
             projects={props.projects}
             memory={props.memory}
+            {...(props.rules ? { rules: props.rules } : {})}
           />
         )}
       </Show>
@@ -572,6 +580,7 @@ function AgentCustomizationForm(props: {
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
   memory?: AgentMemoryService
+  rules?: OctyRulesService
   readImage?: (file: Blob) => Promise<string>
 }) {
   // The chosen Project lives in a signal so a refreshed project list, which rebuilds
@@ -707,6 +716,17 @@ function AgentCustomizationForm(props: {
         </div>
         <Show when={props.agent.keepsMemory && props.memory}>
           {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
+        </Show>
+        {/* Rules apply to the turns this machine's Pi host runs: the Octy lead profile's. */}
+        <Show
+          when={
+            isDeviceLeadProfilePin({
+              profileId: props.agent.profile.id,
+              profileVersion: props.agent.profile.version,
+            }) && props.rules
+          }
+        >
+          {(rules) => <AgentRulesSection agent={props.agent} service={rules()} />}
         </Show>
         <div class="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={props.busy}>

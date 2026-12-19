@@ -20,6 +20,14 @@ function invalidPage(): never {
 
 type SdkLeadChild = ReturnType<typeof contract.responseSchema.shape.data.parse>['children'][number]
 
+/** A job's title, once the runtime's child observation carries one (CP `title`, 1-120 chars). */
+function childTitle(child: SdkLeadChild): { title?: string } {
+  const title: unknown = Reflect.get(child, 'title')
+  return typeof title === 'string' && title.trim() && title.length <= 120
+    ? { title: title.trim() }
+    : {}
+}
+
 /** One child as Adea exposes it: allowlisted fields only, detached from the SDK object. */
 export function projectLeadTurnChild(child: SdkLeadChild): ApiLeadTurnChild {
   return {
@@ -28,6 +36,7 @@ export function projectLeadTurnChild(child: SdkLeadChild): ApiLeadTurnChild {
     ...(child.childAttemptId ? { childAttemptId: child.childAttemptId } : {}),
     ...(child.runtimeSessionId ? { runtimeSessionId: child.runtimeSessionId } : {}),
     role: child.role,
+    ...childTitle(child),
     state: child.state,
     awaitingInput: child.awaitingInput,
     stopRequested: child.stopRequested,

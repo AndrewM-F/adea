@@ -13,7 +13,7 @@ import {
 } from './lead-child-jobs-state'
 import { leadChildrenUnsettled, leadChildSharedRead, readLeadChildren } from './lead-child-reads'
 import { useViewActive } from './view-active'
-import { subagentProgress } from './agent-thread-handoff'
+import { subagentProgress } from './agent-subtask-handoff'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
 
 /**
@@ -52,7 +52,7 @@ export function LeadChildJobs(props: {
    * just ended is read once more after its last child ended.
    */
   observed?: string
-  /** Opens a child's own session in Dev, the same way the lead's thread does. */
+  /** Opens a child's own session in Dev, the same way the lead's task does. */
   onOpenSession?: (runtimeSessionId: string) => void
 }) {
   const read = (): LeadChildJobsRead | null =>

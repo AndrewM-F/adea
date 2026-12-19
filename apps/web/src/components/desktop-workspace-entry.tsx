@@ -46,6 +46,7 @@ import { desktopServiceClisService } from '../lib/desktop-service-clis'
 import { createDesktopUsageLimitsService } from '../lib/desktop-usage-limits'
 import { desktopProviderProfilesService } from '../lib/desktop-provider-profiles'
 import { desktopAutomationsService } from '../lib/desktop-automations'
+import { desktopStandingRulesService } from '../lib/desktop-standing-rules'
 import { createDesktopWorkspaceConnectionsService } from '../lib/desktop-workspace-connections'
 import {
   createDesktopDevScopeSelector,
@@ -1175,6 +1176,7 @@ function DesktopWorkspace(props: {
     usageLimits,
     providerProfiles: desktopProviderProfilesService,
     automations: desktopAutomationsService,
+    standingRules: desktopStandingRulesService,
     capabilities: desktopCapabilityProvider,
     client: props.client,
     connections,

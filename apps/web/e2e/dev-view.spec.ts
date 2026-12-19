@@ -341,7 +341,7 @@ test('Dev mobile sidebar closes after leaf selection and restores the global ope
   await expect(opener).toBeFocused()
 })
 
-test('the developer utilities sit beside Dev only; Agent and Virtual show Threads there', async ({
+test('the developer utilities sit beside Dev only; Agent and Virtual show Tasks there', async ({
   page,
 }) => {
   await retainOptionalWorkspaceViews(page)
@@ -349,17 +349,17 @@ test('the developer utilities sit beside Dev only; Agent and Virtual show Thread
   await page.goto('/?view=dev&devE2e=preserved')
   const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
   const host = page.getByRole('complementary', { name: 'Shared developer utilities' })
-  const threads = page.getByRole('complementary', { name: 'Threads' })
+  const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
   const toolbar = page.getByLabel('ADEA toolbar')
   for (const view of ['Dev', 'Agent', 'Virtual', 'Dev']) {
     await rail.getByRole('button', { name: `${view} view`, exact: true }).click()
     await expect(rail).toBeVisible()
     if (view !== 'Dev') {
       await expect(host).toHaveCount(0)
-      await expect(threads).toBeVisible()
+      await expect(tasksPanel).toBeVisible()
       continue
     }
-    await expect(threads).toHaveCount(0)
+    await expect(tasksPanel).toHaveCount(0)
     const expand = toolbar.getByRole('button', { name: 'Expand utility sidebar', exact: true })
     if (await expand.isVisible()) await expand.click()
     await expect(host).toHaveCount(1)

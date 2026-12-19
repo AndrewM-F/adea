@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { gzipSync } from 'node:zlib'
 import { compressDevChunk } from './compress-desktop-dev-chunks.ts'
 
 test('leaves the startup graph and unrelated chunks untouched', async () => {
@@ -14,7 +15,7 @@ test('leaves the startup graph and unrelated chunks untouched', async () => {
   ).toBeNull()
 })
 
-test.each(['terminal-pane', 'dev-session-chat', 'chart'])(
+test.each(['terminal-pane', 'dev-session-chat', 'chart', 'browser-pane', 'editor-mirror'])(
   'keeps %s exports, behavior and license text after compression',
   async (name) => {
     const code = `/*! Dev View fixture */
@@ -25,6 +26,7 @@ test.each(['terminal-pane', 'dev-session-chat', 'chart'])(
       }
     `
     const result = await compressDevChunk(code, name, `${name}.js`)
+    expect(gzipSync(result!.code).byteLength).toBeLessThan(gzipSync(code).byteLength)
     expect(result?.code).toContain('/*! Dev View fixture */')
     expect(result?.map).toContain(`${name}.js`)
     const directory = await mkdtemp(join(tmpdir(), 'adea-dev-chunk-'))

@@ -1,0 +1,249 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { eq } from 'drizzle-orm'
+import { ensureWorkspaceLead } from '../../src/agents'
+import { createDatabase, type DatabaseConnection } from '../../src/connection'
+import { createDirectAgentTopic } from '../../src/conversations'
+import { createTemporaryUserSession } from '../../src/identity'
+import { createLeadTurn } from '../../src/lead-turns'
+import { workspaceEvents } from '../../src/schema'
+import {
+  completeTask,
+  getTaskForUser,
+  listTasksForUser,
+  recordLeadJobTasks,
+  setTaskFollowUp,
+  type LeadJobObservation,
+} from '../../src/tasks'
+import { leadJobLifecycle, leadJobTitle } from '@adea-ai/types'
+import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedPrompt } from '../fixtures/sealed-body'
+
+const connectionUrl = process.env.DATABASE_URL
+const write = (version: number) => ({
+  expectedVersion: version,
+  idempotencyKey: crypto.randomUUID(),
+  requestId: crypto.randomUUID(),
+})
+const delegation = (n: number) => `dlg_${String(n).padStart(26, '0')}`
+const execution = (n: number) => `exe_${String(n).padStart(26, '0')}`
+const job = (
+  n: number,
+  state: LeadJobObservation['state'],
+  title?: string
+): LeadJobObservation => ({
+  delegationId: delegation(n),
+  childExecutionId: execution(n),
+  role: 'reviewer',
+  state,
+  ...(title ? { title } : {}),
+})
+
+test('a job sits on the board by its state', () => {
+  expect(leadJobLifecycle('requested')).toBe('queued')
+  expect(leadJobLifecycle('running')).toBe('in_progress')
+  expect(leadJobLifecycle('awaiting_input')).toBe('in_progress')
+  expect(leadJobLifecycle('manual_intervention')).toBe('in_progress')
+  expect(leadJobLifecycle('completed')).toBe('in_review')
+  expect(leadJobLifecycle('failed')).toBe('cancelled')
+  expect(leadJobTitle({ role: 'code_reviewer' })).toBe('Code reviewer job')
+  expect(leadJobTitle({ role: 'r', title: '  Check   the\nexport  ' })).toBe('Check the export')
+  expect(leadJobTitle({ role: 'r', title: 'x'.repeat(200) })).toHaveLength(120)
+})
+
+describe.skipIf(!connectionUrl)('every job the lead spins off is a Task', () => {
+  let connection: DatabaseConnection
+  beforeAll(() => {
+    connection = createDatabase(connectionUrl!)
+  })
+  afterAll(async () => connection.close())
+
+  async function fixture() {
+    const owner = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `lead-job-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      owner: owner.principal,
+      name: 'Lead jobs',
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const lead = await ensureWorkspaceLead(connection.db, workspace.id, owner.principal)
+    const topic = await createDirectAgentTopic(
+      connection.db,
+      workspace.id,
+      lead.id,
+      owner.principal,
+      { title: 'Main chat', idempotencyKey: crypto.randomUUID() }
+    )
+    const admitted = await createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
+      ...sealedPrompt('Research the export bug'),
+      idempotencyKey: crypto.randomUUID(),
+    } as never)
+    return { owner, workspace, topic, lead, intentId: admitted.leadTurn.intentId }
+  }
+
+  test('records each job once on the asking conversation and moves it as it runs', async () => {
+    const f = await fixture()
+    const record = (jobs: readonly LeadJobObservation[]) =>
+      recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, jobs)
+
+    expect(
+      await record([job(1, 'running', 'Find why Safari export fails'), job(2, 'requested')])
+    ).toBe(2)
+    // The same observation again changes nothing.
+    expect(
+      await record([job(1, 'running', 'Find why Safari export fails'), job(2, 'requested')])
+    ).toBe(0)
+    let listed = await listTasksForUser(connection.db, f.workspace.id, f.owner.principal)
+    const first = listed.find((task) => task.job?.delegationId === delegation(1))!
+    expect(first).toMatchObject({
+      agentId: f.lead.id,
+      conversation: { channelId: f.topic.id },
+      controlPlaneExecutionRef: execution(1),
+      job: { intentId: f.intentId, role: 'reviewer', state: 'running' },
+      kind: 'chore',
+      lifecycleState: 'in_progress',
+      title: 'Find why Safari export fails',
+    })
+    expect(listed.find((task) => task.job?.delegationId === delegation(2))).toMatchObject({
+      lifecycleState: 'queued',
+      title: 'Reviewer job',
+    })
+
+    // Needs input keeps it in progress; a title that arrives later replaces the role's.
+    expect(await record([job(1, 'awaiting_input'), job(2, 'running', 'Check the PDF path')])).toBe(
+      2
+    )
+    listed = await listTasksForUser(connection.db, f.workspace.id, f.owner.principal)
+    expect(listed.find((task) => task.job?.delegationId === delegation(1))).toMatchObject({
+      job: { state: 'awaiting_input' },
+      lifecycleState: 'in_progress',
+    })
+    expect(listed.find((task) => task.job?.delegationId === delegation(2))).toMatchObject({
+      lifecycleState: 'in_progress',
+      title: 'Check the PDF path',
+    })
+
+    // A finished job waits for review, a failed one is cancelled, and the board hears each move.
+    expect(await record([job(1, 'completed'), job(2, 'failed')])).toBe(2)
+    expect(
+      (await getTaskForUser(connection.db, f.workspace.id, first.id, f.owner.principal))
+        ?.lifecycleState
+    ).toBe('in_review')
+    const events = await connection.db
+      .select({ eventType: workspaceEvents.eventType })
+      .from(workspaceEvents)
+      .where(eq(workspaceEvents.workspaceId, f.workspace.id))
+    expect(events.map((event) => event.eventType)).toEqual(
+      expect.arrayContaining([
+        'task.created',
+        'task.in_progress',
+        'task.in_review',
+        'task.cancelled',
+      ])
+    )
+  })
+
+  test('a task the person finished keeps its place while the job reports on', async () => {
+    const f = await fixture()
+    await recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, [
+      job(3, 'running'),
+    ])
+    const [task] = await listTasksForUser(connection.db, f.workspace.id, f.owner.principal)
+    await completeTask(connection.db, f.workspace.id, task!.id, f.owner.principal, {
+      expectedVersion: task!.version,
+      idempotencyKey: crypto.randomUUID(),
+      requestId: crypto.randomUUID(),
+    })
+    await recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, [
+      job(3, 'awaiting_input'),
+    ])
+    expect(
+      await getTaskForUser(connection.db, f.workspace.id, task!.id, f.owner.principal)
+    ).toMatchObject({ lifecycleState: 'completed', job: { state: 'awaiting_input' } })
+  })
+
+  test('ignores malformed jobs and refuses a turn from another workspace', async () => {
+    const f = await fixture()
+    const other = await fixture()
+    expect(
+      await recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, [
+        { ...job(4, 'running'), delegationId: 'nope' },
+      ])
+    ).toBe(0)
+    await expect(
+      recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, other.intentId, [
+        job(5, 'running'),
+      ])
+    ).rejects.toThrow('Task unavailable')
+  })
+  test('a task schedules a follow-up, fires it once, and drops waiting ones when done', async () => {
+    const f = await fixture()
+    await recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, [
+      job(6, 'completed', 'Back up the tweet bot'),
+    ])
+    const [task] = await listTasksForUser(connection.db, f.workspace.id, f.owner.principal)
+    const dueAt = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+    const scheduled = await setTaskFollowUp(
+      connection.db,
+      f.workspace.id,
+      task!.id,
+      f.owner.principal,
+      { op: 'schedule', title: 'Check the first backup in R2', dueAt, author: 'agent' },
+      write(task!.version)
+    )
+    expect(scheduled).toMatchObject({
+      lifecycleState: 'in_review',
+      followUps: [{ title: 'Check the first backup in R2', dueAt, state: 'scheduled' }],
+    })
+    const followUpId = scheduled.followUps![0]!.id
+    const fired = await setTaskFollowUp(
+      connection.db,
+      f.workspace.id,
+      task!.id,
+      f.owner.principal,
+      { op: 'fire', followUpId },
+      write(scheduled.version)
+    )
+    expect(fired.lifecycleState).toBe('in_progress')
+    expect(fired.followUps![0]).toMatchObject({ state: 'fired' })
+    // Fired once: a second runner's fire, on the version it read, is refused.
+    await expect(
+      setTaskFollowUp(
+        connection.db,
+        f.workspace.id,
+        task!.id,
+        f.owner.principal,
+        { op: 'fire', followUpId },
+        write(scheduled.version)
+      )
+    ).rejects.toThrow('Task version conflict')
+    await expect(
+      setTaskFollowUp(
+        connection.db,
+        f.workspace.id,
+        task!.id,
+        f.owner.principal,
+        { op: 'fire', followUpId },
+        write(fired.version)
+      )
+    ).rejects.toThrow('Task follow-up conflict')
+
+    const again = await setTaskFollowUp(
+      connection.db,
+      f.workspace.id,
+      task!.id,
+      f.owner.principal,
+      { op: 'schedule', title: 'Check again tomorrow', dueAt },
+      write(fired.version)
+    )
+    const done = await completeTask(
+      connection.db,
+      f.workspace.id,
+      task!.id,
+      f.owner.principal,
+      write(again.version)
+    )
+    expect(done.followUps?.map((entry) => entry.state)).toEqual(['fired', 'cancelled'])
+  })
+})

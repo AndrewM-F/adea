@@ -7,6 +7,7 @@ import type {
   ChannelSummary,
   ConversationParticipantRef,
   ContentRefSummary,
+  OctyProactiveRef,
   OpenedMessage,
   PrincipalRef,
   ProjectMemberSummary,
@@ -335,6 +336,11 @@ export type ApiMessageCreateInput = Readonly<{
   externalSessionRef?: string
   idempotencyKey: string
   mentions?: readonly ConversationParticipantRef[]
+  /**
+   * Octy's own brief, check-in or suggested task (adea#446): posted from the `octy.*` product
+   * sender in the agent's own conversation, with `octyProactiveIdempotencyKey(proactive)` as key.
+   */
+  proactive?: OctyProactiveRef
   replyToMessageId?: string
   taskId?: string
   threadRootMessageId?: string

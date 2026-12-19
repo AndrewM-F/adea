@@ -16,6 +16,7 @@ import {
   requestLeadTurnCancellation,
   publishLeadTurnResult,
   publishLeadChildTerminal,
+  recordLeadJobTasks,
 } from '@adea-ai/db'
 import {
   createLeadTurnRuntimeEffect,
@@ -293,8 +294,42 @@ export function createLeadTurnProductEffect(
       const record = yield* readRecord(scope)
       return withRefusalRows(service.project(record.authority, record.runtime), record.refusals)
     })
+  /**
+   * The turn's children, as the runtime reports them, with every job recorded as a Task on the
+   * conversation that asked for it (and moved along the board as it runs). Recording is fail-soft:
+   * the observation stands whether or not the Task write lands, and the next read retries it.
+   */
+  const children = (
+    scope: { workspaceId: string; intentId: string; userId: string },
+    query?: Parameters<typeof service.children>[1]
+  ) =>
+    Effect.gen(function* () {
+      const observed = yield* service.children(scope, query)
+      const page = observed.childObservations
+      if (page.availability === 'available' && page.children.length > 0)
+        yield* Effect.catchCause(
+          settledStep(() =>
+            recordLeadJobTasks(
+              database,
+              scope.workspaceId,
+              principal(scope),
+              scope.intentId,
+              page.children.map((child) => ({
+                delegationId: child.delegationId,
+                childExecutionId: child.childExecutionId,
+                role: child.role,
+                state: child.state,
+                ...(child.title ? { title: child.title } : {}),
+              }))
+            )
+          ),
+          (cause) => (Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.void)
+        )
+      return observed
+    })
   return {
     ...service,
+    children,
     /**
      * The turn as a poll reads it now: one transaction reads the turn, and the runtime starts from
      * that read (its seed) instead of reading it again. Without an adapter, or with nothing to
@@ -345,7 +380,7 @@ export function createLeadTurnProductEffect(
         let totalChildren: number | undefined
         const seen = new Set<string>()
         for (;;) {
-          const observed = yield* service.children(scope, {
+          const observed = yield* children(scope, {
             limit: 256,
             ...(after ? { after } : {}),
           })

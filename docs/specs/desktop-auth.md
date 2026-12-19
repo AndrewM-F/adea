@@ -177,7 +177,9 @@ workspace or no network, the shell starts the pinned Pi host on a device-local p
 device seed, so they are stable across restarts, with no pairing call, no hosted relay, no keyring
 and no synced folder. Signing in and pairing successfully replaces it with the hosted pairing and
 adds the relay; a refused, revoked or unreachable pairing, or a relay primary key that changed,
-leaves the device-local host running. Repeated hosted retries preserve that host while the
+leaves the device-local host running, and the hosted pairing is tried again on its own (after
+15 seconds, doubling up to 10 minutes) until it succeeds, the session or workspace changes, or
+Adea answers `update_required` or `revoked`. Repeated hosted retries preserve that host while the
 session, workspace binding and Cortana lane remain unchanged; only a successful current pairing
 replaces it. Pairing completions are discarded after sign-out, scope or lane changes, or an
 explicit stop, before pinning relay trust or starting a fallback. The local host's binding and
@@ -454,6 +456,13 @@ is retired only after its replacement has been verified in the keyring.
 - A device session rotates on every successful refresh and stays valid for 30
   days after its most recent refresh; the browser session that granted it is not
   required afterwards.
+- The shell performs the refresh for every window (`desktop_user_session_refresh`,
+  `apps/desktop/shell/src/desktop-session-refresh.ts`) and saves the rotated credential itself,
+  so a page reload or a second window can never leave a retired credential in the vault. One
+  refresh runs at a time; a window that presents a credential the vault has since replaced gets
+  the replacement, and a session this shell refreshed in the last ten minutes is not rotated again.
+- A startup restore that cannot check the saved sign-in (offline, or the vault did not answer
+  within its startup timeout) keeps it and checks again after 3, 10, 30 and 60 seconds.
 - Network failure produces an explicit offline state. Stale credentials are not
   treated as authorization for cloud work.
 - Expired, revoked, or malformed sessions are cleared.

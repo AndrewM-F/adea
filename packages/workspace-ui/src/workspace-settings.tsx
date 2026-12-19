@@ -784,6 +784,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   client={props.client}
                   services={props.services}
                   workspace={props.workspace}
+                  lead={props.agents.find((agent) => agent.isWorkspaceLead)}
                   onAddMachine={() => props.onSelectSection('machines')}
                 />
               )}

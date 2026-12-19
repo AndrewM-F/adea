@@ -9724,6 +9724,17 @@ provider's rules, with these differences:
   `unsupported_capability` (a plan blocker for the former); a team reviewer
   (`org/team`) is `unsupported_capability`. The app hides these actions
   through per-provider capabilities rather than failing on them.
+- **Rate limits and caching.** Hot reads cache with tiered TTLs by default
+  (5 min for slow-changing `account` and `project` metadata; 2 min for
+  `repositories`, `pullRequestSummaries`, default-branch head and pipeline,
+  `labels`, `assignableUsers`, and `branches`; 30 s for per-MR `pullRequestSummary`
+  and `checks`), deduplicate concurrent in-flight requests per cache key, and
+  invalidate on writes or `repository { refresh: true }`. Concurrent `glab`
+  processes are bounded to two per host (`MAX_CONCURRENT_PER_HOST`). When GitLab
+  returns HTTP 429, the host enters a cooldown for the parsed `retry after Ns`
+  window (default 30 s, capped at 120 s): reads serve stale cached payloads when
+  present and otherwise fail fast with `rate_limited` without spawning `glab`
+  until the cooldown elapses.
 
 Pinned by `apps/desktop/tests/dev-runtime-gitlab-provider.test.ts` on a
 scripted `glab`; the opt-in, read-only

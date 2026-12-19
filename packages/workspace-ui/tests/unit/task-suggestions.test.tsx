@@ -1,0 +1,153 @@
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
+
+const { render } = await import('@solidjs/web')
+const { TaskSuggestions } = await import('../../src/task-suggestions')
+const { pendingSuggestions } = await import('../../src/task-suggestions-model')
+const { encodeOctySuggestion } = await import('@adea-ai/types')
+type OpenedMessage = import('@adea-ai/types').OpenedMessage
+
+// Suggested tasks (adea#446): Octy's proposals wait atop the Tasks list. Nothing runs before
+// Accept; Accept makes one queued Task for Octy; Dismiss only takes the suggestion down, and its
+// source item is never suggested again.
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  clearRecordedToasts()
+  dispose?.()
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+const settle = async () => {
+  for (let index = 0; index < 8; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+const WORKSPACE = '0b5c1f7e-2d3a-4b6c-8d9e-0f1a2b3c4d5e'
+const octy = { id: 'agent-octy', name: 'Octy' }
+
+const suggestion = (id: string, title: string, extra: Partial<OpenedMessage> = {}) =>
+  ({
+    id,
+    channelId: 'lead-channel',
+    sequence: 1,
+    sender: { kind: 'system', systemId: 'octy.suggestion' },
+    bodyText: encodeOctySuggestion({
+      title,
+      why: 'From CI · failed twice this week',
+      firstStep: 'Read the last run log.',
+    }),
+    createdAt: `2026-12-19T1${id.length % 10}:00:00.000Z`,
+    updatedAt: '2026-12-19T10:00:00.000Z',
+    deleted: false,
+    version: 1,
+    artifactIds: [],
+    mentions: [],
+    ...extra,
+  }) as unknown as OpenedMessage
+
+function fakeClient(messages: OpenedMessage[]) {
+  const calls: string[] = []
+  const client = {
+    listMessages: async () => ({ messages }),
+    createTask: async (_workspace: string, input: { title: string; objective: string }) => {
+      calls.push(`create:${input.title}`)
+      return {
+        task: { id: 'task-1', version: 1, lifecycleState: 'created', title: input.title },
+      }
+    },
+    queueTask: async (_workspace: string, taskId: string) => {
+      calls.push(`queue:${taskId}`)
+      return { task: { id: taskId, version: 2, lifecycleState: 'queued' } }
+    },
+    deleteMessage: async (_workspace: string, messageId: string) => {
+      calls.push(`delete:${messageId}`)
+      return { message: {} }
+    },
+  }
+  return { client, calls }
+}
+
+const buttonIn = (row: Element, text: string) =>
+  [...row.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === text)!
+
+function mount(client: ReturnType<typeof fakeClient>['client']) {
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(
+    () => (
+      <TaskSuggestions
+        client={client as never}
+        workspaceId={WORKSPACE}
+        agent={octy}
+        channelId="lead-channel"
+      />
+    ),
+    container
+  )
+  return { container, button: buttonIn }
+}
+
+test('pending suggestions: live octy.suggestion messages only, newest first', () => {
+  const messages = [
+    suggestion('a', 'Renew the certificate'),
+    suggestion('bb', 'Reply to Dana'),
+    suggestion('ccc', 'Dismissed one', { deleted: true }),
+    {
+      ...suggestion('dddd', 'Not a suggestion'),
+      sender: { kind: 'system', systemId: 'octy.brief' },
+    } as OpenedMessage,
+  ]
+  expect(pendingSuggestions(messages).map((item) => item.suggestion.title)).toEqual([
+    'Reply to Dana',
+    'Renew the certificate',
+  ])
+})
+
+test('a suggestion never runs without Accept', async () => {
+  const { client, calls } = fakeClient([suggestion('a', 'Renew the certificate')])
+  const { container } = mount(client)
+  await settle()
+  const section = container.querySelector('section[aria-label="Suggested"]')!
+  expect(section.textContent).toContain('Suggested · 1')
+  expect(section.textContent).toContain('Renew the certificate')
+  // Shown, read again, and left alone: no Task is made, queued or started.
+  await settle()
+  expect(calls).toEqual([])
+})
+
+test('Accept makes one queued Task for the agent, then takes the suggestion down', async () => {
+  const { client, calls } = fakeClient([suggestion('a', 'Renew the certificate')])
+  const { container, button } = mount(client)
+  await settle()
+  const row = container.querySelector('section[aria-label="Suggested"] li')!
+  button(row, 'Accept').click()
+  await settle()
+  expect(calls).toEqual(['create:Renew the certificate', 'queue:task-1', 'delete:a'])
+  expect(container.querySelector('section[aria-label="Suggested"]')).toBeNull()
+  expect(recordedTitles()).toContain('Task added')
+})
+
+test('Dismiss only takes the suggestion down: no Task, nothing queued', async () => {
+  const { client, calls } = fakeClient([suggestion('a', 'Renew the certificate')])
+  const { container, button } = mount(client)
+  await settle()
+  const row = container.querySelector('section[aria-label="Suggested"] li')!
+  button(row, 'Dismiss').click()
+  await settle()
+  expect(calls).toEqual(['delete:a'])
+  expect(container.querySelector('section[aria-label="Suggested"]')).toBeNull()
+  expect(recordedTitles()).toContain('Suggestion dismissed')
+})
+
+test('nothing to suggest shows nothing', async () => {
+  const { client } = fakeClient([])
+  const { container } = mount(client)
+  await settle()
+  expect(container.querySelector('section[aria-label="Suggested"]')).toBeNull()
+})

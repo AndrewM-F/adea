@@ -1,3 +1,6 @@
+import type { OctyRulesService } from './octy-rules-model'
+
+export type { OctyRule, OctyRuleDraft, OctyRulesAgent, OctyRulesService } from './octy-rules-model'
 import type { WindowOpacityChoice } from './window-opacity'
 import type { AppPackagesLibraryService } from './app-packages'
 import type { CortanaAddOnLibraryService, CortanaMemoryProposalService } from './cortana-add-on'
@@ -684,6 +687,11 @@ export type WorkspacePlatformServices = Readonly<{
   providerProfiles?: ProviderProfilesService
   /** Desktop-only: automations on this machine's Pi host (adea#400). */
   automations?: AutomationsService
+  /**
+   * Desktop-only: the standing rules this machine's Pi host keeps for the agents it runs (#448):
+   * the Rules section of an agent's Customize dialog, and Always allow on its approvals.
+   */
+  standingRules?: OctyRulesService
   client?: AgentHqApiClient
   capabilities?: CapabilityProvider
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
@@ -1006,12 +1014,26 @@ export type AutomationOutputField = Readonly<{
 /** A reported output value: text (at most 4,000 characters), a number, or true or false. */
 export type AutomationOutputValues = Readonly<Record<string, string | number | boolean>>
 
+/**
+ * A check step's model-free check (control-plane#220): one the agent host ships, with the values
+ * of its declared inputs. `automations.attention` (adea#446's Check-ins) takes none.
+ */
+export type AutomationCheck = Readonly<{
+  id: string
+  inputs: Readonly<Record<string, string | number | boolean>>
+}>
+
 export type AutomationStep = Readonly<{
   id: string
   title: string
-  /** `agent` asks an agent to do `prompt`; `approval` waits for a person. */
-  kind: 'agent' | 'approval'
+  /**
+   * `agent` asks an agent to do `prompt`; `approval` waits for a person; `check` runs a model-free
+   * check and goes on only when it is actionable.
+   */
+  kind: 'agent' | 'approval' | 'check'
   prompt?: string
+  /** A check step's check. */
+  check?: AutomationCheck
   maxAttempts: number
   /** An agent step's typed result; later prompts read it as `{{steps.<id>.<field>}}`. */
   output?: Readonly<{ fields: readonly AutomationOutputField[] }>
@@ -1060,7 +1082,13 @@ export type Automation = Readonly<{
   nextRunAt?: string
   /** Present while signed webhook deliveries may start runs. The secret is never read back. */
   webhook?: Readonly<{ configuredAt: string }>
+  /** One of the agent host's built-in automations (`origin: 'built-in'`), and which (adea#446). */
+  builtIn?: true
+  builtInKind?: AutomationBuiltInKind
 }>
+
+/** The built-in automations: Octy's morning brief and its check-ins (adea#446). */
+export type AutomationBuiltInKind = 'morning-brief' | 'check-ins'
 
 export type AutomationRunState =
   | 'queued'
@@ -1072,9 +1100,15 @@ export type AutomationRunState =
 
 /**
  * Why a run was skipped: a due time while a run was active (`overlap`), at the concurrency bound
- * (`concurrency_limit`), reached too late (`expired`), or a precheck that said no (`precheck`).
+ * (`concurrency_limit`), reached too late (`expired`), a precheck that said no (`precheck`), or an
+ * unattended start while the agent's background work was paused (`background_paused`, adea#442).
  */
-export type AutomationSkipReason = 'overlap' | 'concurrency_limit' | 'expired' | 'precheck'
+export type AutomationSkipReason =
+  | 'overlap'
+  | 'concurrency_limit'
+  | 'expired'
+  | 'precheck'
+  | 'background_paused'
 
 /**
  * One step's evidence in a run. `waiting` is an agent step queued for a step worker, or an approval
@@ -1091,7 +1125,9 @@ export type AutomationStepRunState =
 
 export type AutomationStepRun = Readonly<{
   stepId: string
-  kind: 'agent' | 'approval'
+  kind: 'agent' | 'approval' | 'check'
+  /** A check step's answer: `quiet` ends the run with history only; `actionable` goes on. */
+  verdict?: 'quiet' | 'actionable' | 'failure'
   state: AutomationStepRunState
   attempts: number
   /** Attempts a step worker handed back because the app quit mid-step; they are not counted. */
@@ -1168,6 +1204,19 @@ export type AutomationStepWorker = Readonly<{
 
 export type AutomationInputValues = Readonly<Record<string, string | number | boolean>>
 
+/** One agent's background-work hold, as the agent host answers it (adea#442). */
+export type BackgroundWorkHold = Readonly<{
+  state: 'running' | 'paused'
+  /** Counts changes; a command names the revision it was decided against. */
+  revision: number
+  /** Whether this hold covers the workspace's Automations (the agent is the workspace lead). */
+  lead: boolean
+  pausedAt?: string
+  resumedAt?: string
+  /** Admitted runs still finishing (they keep going under a pause). */
+  finishing: number
+}>
+
 /**
  * Automations on this machine's Pi host (adea#400, adea#445). Every call fails with an Error whose
  * message is a diagnostic code (`USER_WORKFLOW_VERSION_CONFLICT`, `pi_device_unavailable`…).
@@ -1176,11 +1225,16 @@ export type AutomationsService = Readonly<{
   /** Whether this machine's host serves automations; false hides the Automations section. */
   available(workspaceId: string): Promise<boolean>
   list(workspaceId: string): Promise<readonly Automation[]>
-  /** Creates an automation, or saves the next version of the one at `expectedVersion`. */
+  /**
+   * Creates an automation, or saves the next version of the one at `expectedVersion`. `builtIn`
+   * creates one of the host's built-in automations: the host keeps one of each, so asking again
+   * answers the one it has.
+   */
   save(
     workspaceId: string,
     spec: AutomationSpec,
-    existing?: Readonly<{ automationId: string; expectedVersion: number }>
+    existing?: Readonly<{ automationId: string; expectedVersion: number }>,
+    options?: Readonly<{ builtIn?: AutomationBuiltInKind }>
   ): Promise<Automation>
   /** `unattended` lets that version run on its schedule; `revoked` withdraws the grant. */
   approve(
@@ -1216,6 +1270,21 @@ export type AutomationsService = Readonly<{
   /** Runs agent steps in this checkout, or stops running them with null. */
   setStepWorker(workspaceId: string, worktreeId: string | null): Promise<AutomationStepWorker>
   checkouts(workspaceId: string): Promise<readonly AutomationCheckout[]>
+  /**
+   * One agent's background-work hold on this host (adea#442). Absent on a shell from before it;
+   * a host from before it refuses with `automations_outdated`.
+   */
+  background?(
+    workspaceId: string,
+    agent: Readonly<{ id: string; lead: boolean }>
+  ): Promise<BackgroundWorkHold>
+  /** Pauses or resumes it, against the revision the person saw. */
+  setBackground?(
+    workspaceId: string,
+    agent: Readonly<{ id: string; lead: boolean }>,
+    state: 'running' | 'paused',
+    expectedRevision: number
+  ): Promise<BackgroundWorkHold>
 }>
 
 export type UsageLimitsService = Readonly<{
