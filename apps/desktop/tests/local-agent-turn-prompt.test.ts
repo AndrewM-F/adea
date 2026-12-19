@@ -48,4 +48,27 @@ describe('composing agent instructions', () => {
       })
     ).toBeUndefined()
   })
+
+  test("an agent's instructions and skills fit beside its memory, under the host's limit", () => {
+    const instructions = composeAgentInstructions({
+      agent: {
+        name: 'Researcher',
+        roleSummary: 'Finds sources.',
+        isLead: false,
+        instructions: 'Cite every source.',
+        skills: [
+          { name: 'GitLab review', description: 'Reviews MRs', body: 'r'.repeat(5_000) },
+          { name: 'Release notes', body: 'Group changes by area.' },
+        ],
+      },
+      memory: Array.from({ length: 20 }, (_, index) => `fact ${index} ${'m'.repeat(900)}`),
+    })!
+    expect(instructions).toContain("The person's standing instructions for Researcher:")
+    expect(instructions).toContain('Cite every source.')
+    expect(instructions).toContain('## GitLab review (Reviews MRs)')
+    expect(instructions).toContain('Group changes by area.')
+    expect(instructions).toContain('more not shown')
+    // A Pi host takes at most 12,000 characters of a conversation's instructions.
+    expect(instructions.length).toBeLessThan(12_000)
+  })
 })

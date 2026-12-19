@@ -64,6 +64,10 @@ import type {
   ApiAgentCreateInput,
   ApiAgentMemoryInput,
   ApiAgentMemoryResponse,
+  ApiAgentProfileDraft,
+  ApiAgentProfilePreview,
+  ApiAgentProfileSaveInput,
+  ApiAgentProfileView,
   ApiExternalAgentConnected,
   ApiExternalAgentDeliveryStatus,
   ApiExternalAgentHistoryEntry,
@@ -1257,6 +1261,48 @@ export class AgentHqApiClient {
         body: JSON.stringify(input),
         headers: { 'Content-Type': 'application/json' },
         method: 'POST',
+      }
+    )
+  }
+
+  /** An Agent's profile settings, what they run with now, and what can be chosen (`profileSettings`). */
+  async getAgentProfileSettings(
+    workspaceId: string,
+    agentId: string
+  ): Promise<ApiAgentProfileView> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/profile`
+    )
+  }
+
+  /** What a draft would be saved as and run with; nothing is saved. */
+  async previewAgentProfileSettings(
+    workspaceId: string,
+    agentId: string,
+    draft: ApiAgentProfileDraft
+  ): Promise<ApiAgentProfilePreview> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/profile/preview`,
+      {
+        body: JSON.stringify(draft),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      }
+    )
+  }
+
+  /** Saves the previewed draft against the revision the editor opened; a stale one answers 409. */
+  async saveAgentProfileSettings(
+    workspaceId: string,
+    agentId: string,
+    input: ApiAgentProfileSaveInput
+  ): Promise<ApiAgentProfileView> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/profile`,
+      {
+        body: JSON.stringify(input),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'PUT',
       }
     )
   }
