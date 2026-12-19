@@ -6,7 +6,13 @@
 import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { MessagingActivity, MessagingBinding, MessagingReceipt } from './messaging/contract'
+import type {
+  ChannelBinding,
+  ChannelDelivery,
+  MessagingActivity,
+  MessagingReceipt,
+  TelegramBinding,
+} from './messaging/contract'
 import type { Scope } from '../../../../../packages/types/src/dev-runtime'
 
 import type {
@@ -299,6 +305,32 @@ CREATE TABLE IF NOT EXISTS messaging_receipts (
   binding_id TEXT NOT NULL REFERENCES messaging_bindings(id) ON DELETE CASCADE,
   message_id INTEGER NOT NULL,
   state TEXT NOT NULL,
+  PRIMARY KEY (binding_id, message_id)
+);
+-- Slack and Discord pairings through the same gateway, one per agent and provider. Telegram keeps
+-- its own table above unchanged, so its saved pairings carry over with nothing to redo.
+CREATE TABLE IF NOT EXISTS messaging_channel_bindings (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  activity TEXT NOT NULL,
+  UNIQUE (agent_id, provider),
+  UNIQUE (provider, account_id)
+);
+-- One row per provider message the gateway admitted: its identity (the dedupe key), the delivery
+-- that carried it, its origin and reply target, and the binding revision it was admitted at.
+CREATE TABLE IF NOT EXISTS messaging_channel_deliveries (
+  binding_id TEXT NOT NULL REFERENCES messaging_channel_bindings(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL,
+  event_id TEXT,
+  conversation_id TEXT NOT NULL,
+  sender_id TEXT NOT NULL,
+  reply_target TEXT,
+  binding_revision INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  admitted_at INTEGER NOT NULL,
   PRIMARY KEY (binding_id, message_id)
 );
 -- An agent that lives with a provider, linked through Adea's relay (#387); keys are in the keychain.
@@ -631,6 +663,20 @@ function externalAgentTables(
 export type ExternalAgentTables = ReturnType<typeof externalAgentTables>
 
 /** Opens (and creates) the store at `path`; `:memory:` keeps it in memory for tests. */
+function channelDeliveryFromRow(row: Row): ChannelDelivery {
+  return {
+    bindingId: row.binding_id as string,
+    messageId: row.message_id as string,
+    eventId: (row.event_id as string | null) ?? null,
+    conversationId: row.conversation_id as string,
+    senderId: row.sender_id as string,
+    replyTarget: (row.reply_target as string | null) ?? null,
+    bindingRevision: row.binding_revision as number,
+    state: row.state as ChannelDelivery['state'],
+    admittedAt: row.admitted_at as number,
+  }
+}
+
 export function openLocalAgentStore(path: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const db = new Database(path)
