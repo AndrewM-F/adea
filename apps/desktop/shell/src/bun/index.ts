@@ -1227,6 +1227,8 @@ const automations = createAutomationsHost({
 const automationStepWorker = createAutomationStepWorker({
   lane: automations,
   host: () => piDevice.localHost(),
+  // A step that could not start says why here: the report carries only its code.
+  log: shellLog,
   // Named workflow-step-worker.json before adea#445: read once from there, then moved.
   settings: automationStepWorkerFile(
     join(DATA_DIR, 'desktop-state', 'automation-step-worker.json'),

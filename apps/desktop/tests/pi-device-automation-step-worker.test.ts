@@ -47,6 +47,13 @@ function harness(
     claims?: unknown[]
     states?: string[]
     refuse?: string
+    /** What the refused operation answers with (an unauthorized refusal when absent). */
+    refusal?: Record<string, unknown>
+    /** An operation whose dispatch throws, as a lane that is not there yet would. */
+    throwOn?: string
+    /** The harness inventory `dev.harness.inventory` answers with, and after a refresh. */
+    inventory?: Record<string, unknown>
+    refreshedInventory?: Record<string, unknown>
     scopeWorkspace?: string
     /** The chosen checkout's folder on disk. */
     root?: string
@@ -65,6 +72,7 @@ function harness(
   const commands: DevCommand[] = []
   const saved: unknown[] = []
   const reportErrors = [...(options.reportErrors ?? [])]
+  const logs: string[] = []
   const host = {
     workspaceId: WORKSPACE,
     ready: () => true,
@@ -79,6 +87,7 @@ function harness(
   })
   const worker = createAutomationStepWorker({
     host: () => host,
+    log: (line) => logs.push(line),
     settings: {
       load: () =>
         options.chosen
@@ -102,13 +111,14 @@ function harness(
       scope: () => ({ ...scope, workspaceId: options.scopeWorkspace ?? WORKSPACE }),
       dispatch: async (command) => {
         commands.push(command)
+        if (options.throwOn === command.operation) throw new Error('the runtime is not up yet')
         if (options.refuse === command.operation)
           return {
             schemaVersion: 1,
             operation: command.operation,
             requestId: command.requestId,
             ok: false,
-            error: { code: 'unauthorized', retryable: false, message: 'no' },
+            error: options.refusal ?? { code: 'unauthorized', retryable: false, message: 'no' },
           } as DevReply
         switch (command.operation) {
           case 'dev.worktree.list':
@@ -126,8 +136,13 @@ function harness(
           case 'dev.session.create':
             return reply(command, { id: 'ses_1', generation: 3 })
           case 'dev.session.launchDefault':
+          case 'dev.session.launchHarness':
             options.onLaunch?.(command)
             return reply(command, { id: 'run_1', state: 'starting' })
+          case 'dev.harness.inventory':
+            return reply(command, options.inventory ?? { items: [], freshness: [] })
+          case 'dev.harness.inventoryRefresh':
+            return reply(command, options.refreshedInventory ?? { items: [], freshness: [] })
           case 'dev.harness.runs':
             return reply(command, { items: [{ id: 'run_1', state: states.shift() ?? 'working' }] })
           default:
@@ -138,7 +153,7 @@ function harness(
     now: () => clock,
     sleep: async (ms) => void (clock += ms),
   })
-  return { worker, reports, commands, saved, advance: (ms: number) => void (clock += ms) }
+  return { worker, reports, commands, saved, logs, advance: (ms: number) => void (clock += ms) }
 }
 
 describe('the automation step worker', () => {
@@ -205,6 +220,134 @@ describe('the automation step worker', () => {
       outcome: 'failed',
       failureCode: 'STEP_CHECKOUT_MISSING',
     })
+  })
+
+  // adea#400: on a machine with no launch default (Claude Code installed, no Pi of the person's own,
+  // nothing picked as a default) launchDefault refuses, while the window's chats send because they
+  // name the harness. Every agent step failed as STEP_LAUNCH_REFUSED there.
+  const noDefault = {
+    code: 'capability_unavailable',
+    retryable: true,
+    message: 'no launchable harness default exists on this runtime node',
+    remediation: { action: 'dev.harness.install', parameters: { harnessId: 'pi' } },
+  }
+  const entry = (id: string, family: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    family,
+    acpAvailability: 'unavailable',
+    health: 'healthy',
+    eligibility: { eligible: true, blockers: [] },
+    ...extra,
+  })
+
+  test('with no launch default, the step starts where a chat would: the first harness in the default order', async () => {
+    const { worker, reports, commands, logs } = harness({
+      chosen: 'wt_1',
+      refuse: 'dev.session.launchDefault',
+      refusal: noDefault,
+      inventory: {
+        items: [
+          entry('inst_codex', 'codex'),
+          entry('inst_claude', 'claude-code'),
+          entry('inst_pi', 'pi', {
+            eligibility: { eligible: false, blockers: [{ code: 'auth_required', message: 'x' }] },
+          }),
+          entry('inst_other', 'not-a-harness'),
+        ],
+        freshness: ['fresh', 'fresh', 'fresh', 'fresh'],
+      },
+    })
+    await worker.tick()
+    const launch = commands.find((command) => command.operation === 'dev.session.launchHarness')!
+    expect(launch.body).toMatchObject({
+      runtimeSessionId: 'ses_1',
+      expectedGeneration: 3,
+      harnessInstallationId: 'inst_claude',
+      initialPrompt: 'Run the build and fix what fails.',
+      attachTerminal: true,
+    })
+    expect(launch.resource).toEqual({ kind: 'runtime_session', id: 'ses_1', generation: 3 })
+    expect(commands.some((command) => command.operation === 'dev.harness.inventoryRefresh')).toBe(
+      false
+    )
+    expect(reports[0]).toMatchObject({ outcome: 'succeeded', outputReference: 'dev-session:ses_1' })
+    expect(logs).toEqual([
+      `automation step worker: run ${RUN} step build: no launch default here, starting claude-code (inst_claude)`,
+    ])
+  })
+
+  test('an empty inventory is looked at again, and an ACP harness runs as its own process', async () => {
+    const { worker, reports, commands } = harness({
+      chosen: 'wt_1',
+      refuse: 'dev.session.launchDefault',
+      refusal: noDefault,
+      refreshedInventory: {
+        items: [entry('inst_pi', 'pi', { acpAvailability: 'available' })],
+        freshness: ['fresh'],
+      },
+    })
+    await worker.tick()
+    const refresh = commands.find((command) => command.operation === 'dev.harness.inventoryRefresh')
+    expect(refresh?.body).toEqual({ probe: 'none' })
+    const launch = commands.find((command) => command.operation === 'dev.session.launchHarness')!
+    expect(launch.body).toMatchObject({ harnessInstallationId: 'inst_pi', attachTerminal: false })
+    expect(reports[0]).toMatchObject({ outcome: 'succeeded' })
+  })
+
+  test('a default that cannot launch is never swapped for another harness, and the log says why', async () => {
+    const { worker, reports, commands, logs } = harness({
+      chosen: 'wt_1',
+      refuse: 'dev.session.launchDefault',
+      refusal: {
+        code: 'capability_unavailable',
+        retryable: true,
+        message: 'the device default (Codex) is not installed and ready on this device',
+        remediation: { action: 'dev.harness.inventoryRefresh' },
+      },
+      inventory: { items: [entry('inst_claude', 'claude-code')], freshness: ['fresh'] },
+    })
+    await worker.tick()
+    expect(commands.some((command) => command.operation === 'dev.session.launchHarness')).toBe(
+      false
+    )
+    expect(reports[0]).toMatchObject({
+      outcome: 'failed',
+      failureCode: 'STEP_LAUNCH_REFUSED',
+      summary: 'The step could not start.',
+    })
+    expect(logs).toEqual([
+      `automation step worker: run ${RUN} step build attempt 1 could not start: STEP_LAUNCH_REFUSED (dev.session.launchDefault refused: capability_unavailable: the device default (Codex) is not installed and ready on this device)`,
+    ])
+  })
+
+  test('with no default and no harness installed, the step fails and the log says so', async () => {
+    const { reports, logs, worker } = harness({
+      chosen: 'wt_1',
+      refuse: 'dev.session.launchDefault',
+      refusal: noDefault,
+    })
+    await worker.tick()
+    expect(reports[0]).toMatchObject({ outcome: 'failed', failureCode: 'STEP_LAUNCH_REFUSED' })
+    expect(logs.at(-1)).toContain(
+      'STEP_LAUNCH_REFUSED (no launch default is set and no harness that can start a session is installed here)'
+    )
+  })
+
+  test('a Dev lane that throws is STEP_DEV_UNAVAILABLE, and an agent run that fails is logged too', async () => {
+    const down = harness({ chosen: 'wt_1', throwOn: 'dev.session.create' })
+    await down.worker.tick()
+    expect(down.reports[0]).toMatchObject({
+      outcome: 'failed',
+      failureCode: 'STEP_DEV_UNAVAILABLE',
+    })
+    expect(down.logs).toEqual([
+      `automation step worker: run ${RUN} step build attempt 1 could not start: STEP_DEV_UNAVAILABLE (dev.session.create did not answer: the runtime is not up yet)`,
+    ])
+    const failed = harness({ chosen: 'wt_1', states: ['working', 'failed'] })
+    await failed.worker.tick()
+    expect(failed.logs).toEqual([
+      `automation step worker: run ${RUN} step build attempt 1 failed: STEP_AGENT_FAILED (The agent's run ended failed.)`,
+    ])
   })
 
   test('a run still working near the end of its lease is reported as timed out', async () => {
