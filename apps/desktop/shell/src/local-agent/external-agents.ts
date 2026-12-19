@@ -463,6 +463,25 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     }
   }
 
+  /** Persist acknowledgements before marking answers settled, so a restart or relay failure
+   * cannot strand a sealed reply. The relay's acknowledgement is idempotent. */
+  async function flushReplyAcknowledgements(connectionId: string, cloud: ExternalAgentCloud) {
+    const replyIds = store.pendingReplyAcknowledgements(connectionId).slice(0, 100)
+    if (!replyIds.length) return
+    const result = await cloud(
+      'POST',
+      `/api/v1/account/external-agents/${connectionId}/replies/ack`,
+      { replyIds }
+    ).catch(() => undefined)
+    if (result?.status === 200 || result?.status === 404)
+      store.forgetReplyAcknowledgements(connectionId, replyIds)
+  }
+
+  function completeReply(delivery: StoredExternalDelivery, replyId: string, late: boolean) {
+    retryAt.delete(delivery.deliveryKey)
+    changed(store.completeExternalReply(delivery.deliveryKey, replyId, late, iso()))
+  }
+
   /** Takes the sealed replies waiting for one link, opens them, and lets the relay drop them. */
   async function collect(link: StoredExternalLink, cloud: ExternalAgentCloud) {
     const listed = await cloud(
@@ -478,8 +497,9 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       return
     const privateKey = secrets.get(replyKeyAccount(link.connectionId))
     if (!privateKey) return
-    const taken: string[] = []
+    const awaitingAcknowledgement = new Set(store.pendingReplyAcknowledgements(link.connectionId))
     for (const reply of listed.body.replies as ApiExternalAgentReply[]) {
+      if (awaitingAcknowledgement.has(reply.id)) continue
       const delivery = store.externalDelivery(reply.deliveryKey)
       if (!delivery || delivery.connectionId !== link.connectionId) {
         // Not one of this machine's: another of the person's machines handed it out.
@@ -494,12 +514,12 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         })
       } catch {
         log(`external agent: a reply for ${link.connectionId} did not open; dropped`)
-        taken.push(reply.id)
+        store.rememberReplyAcknowledgement(link.connectionId, reply.id)
         continue
       }
       if (delivery.purpose === 'ping') {
         store.updateExternalLink(link.agentId, { state: 'ready' }, iso())
-        settleLocal(delivery, { state: 'answered', late: reply.late })
+        completeReply(delivery, reply.id, reply.late)
       } else if (options.holdReplies) {
         // Acknowledged once the window put it in the chat; until then the relay keeps it, so a
         // restart in between opens it again.
@@ -508,25 +528,23 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
             relayReplyId: reply.id,
             late: reply.late,
           })
-        else taken.push(reply.id)
+        else store.rememberReplyAcknowledgement(link.connectionId, reply.id)
         continue
       } else if (delivery.state !== 'cancelled') {
         await options.appendReply(delivery, opened.text, opened.replyId)
-        retryAt.delete(delivery.deliveryKey)
-        settleLocal(delivery, { state: 'answered', late: reply.late })
-      }
-      taken.push(reply.id)
+        completeReply(delivery, reply.id, reply.late)
+      } else store.rememberReplyAcknowledgement(link.connectionId, reply.id)
     }
-    if (taken.length)
-      await cloud('POST', `/api/v1/account/external-agents/${link.connectionId}/replies/ack`, {
-        replyIds: taken,
-      }).catch(() => undefined)
   }
 
   function revokeLocally(link: StoredExternalLink) {
     store.updateExternalLink(link.agentId, { state: 'revoked' }, iso())
     for (const delivery of store.openExternalDeliveries())
       if (delivery.connectionId === link.connectionId) settleLocal(delivery, { state: 'cancelled' })
+    store.forgetReplyAcknowledgements(
+      link.connectionId,
+      store.pendingReplyAcknowledgements(link.connectionId)
+    )
     secrets.delete(replyKeyAccount(link.connectionId))
     secrets.delete(webhookAccount(link.connectionId))
   }
@@ -556,11 +574,14 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         .filter((delivery) => delivery.state === 'sent')
         .map((delivery) => delivery.connectionId)
     )
-    for (const link of store.externalLinks())
-      if (link.state !== 'revoked' && waiting.has(link.connectionId))
+    for (const link of store.externalLinks()) {
+      if (link.state === 'revoked') continue
+      if (waiting.has(link.connectionId))
         await collect(link, cloud).catch((error: unknown) =>
           log(`external agent: collecting replies failed: ${String(error)}`)
         )
+      await flushReplyAcknowledgements(link.connectionId, cloud)
+    }
   }
 
   /** One pass: send what is queued and due, collect what was answered. Never two at once. */
@@ -747,15 +768,9 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     async acknowledge(deliveryKey: string, relayReplyId: string, late: boolean) {
       const delivery = store.externalDelivery(deliveryKey)
       if (!delivery) return
-      if (delivery.state !== 'answered' && delivery.state !== 'cancelled') {
-        retryAt.delete(deliveryKey)
-        settleLocal(delivery, { state: 'answered', late })
-      }
+      completeReply(delivery, relayReplyId, late)
       const cloud = options.cloud()
-      if (!cloud) return
-      await cloud('POST', `/api/v1/account/external-agents/${delivery.connectionId}/replies/ack`, {
-        replyIds: [relayReplyId],
-      }).catch(() => undefined)
+      if (cloud) await flushReplyAcknowledgements(delivery.connectionId, cloud)
     },
 
     tick,

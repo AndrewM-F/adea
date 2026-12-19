@@ -71,6 +71,9 @@ export function createSignedInExternalAgents(
       const delivery = tables.externalDelivery(messageId)
       if (delivery && delivery.state !== 'queued') texts.delete(messageId)
     }
+    for (const [replyId, entry] of held) {
+      if (tables.externalLink(entry.agentId)?.state === 'revoked') held.delete(replyId)
+    }
   }
 
   const relay = createExternalAgentRelay({
@@ -113,7 +116,14 @@ export function createSignedInExternalAgents(
     history: async (_channelId, messageId) => [...(texts.get(messageId)?.history ?? [])],
     appendReply: (delivery: StoredExternalDelivery, text, replyId, kept) => {
       const workspaceId = workspaceOf(delivery.agentId)
-      if (!kept || !workspaceId || !delivery.channelId || !delivery.messageId) return
+      if (
+        !kept ||
+        !workspaceId ||
+        !delivery.channelId ||
+        !delivery.messageId ||
+        tables.externalLink(delivery.agentId)?.state === 'revoked'
+      )
+        return
       held.set(kept.relayReplyId, {
         relayReplyId: kept.relayReplyId,
         workspaceId,
@@ -166,7 +176,9 @@ export function createSignedInExternalAgents(
     },
     async unlink(workspaceId: string, agentId: string) {
       linkIn(workspaceId, agentId)
-      return relay.revoke(agentId)
+      const revoked = await relay.revoke(agentId)
+      prune()
+      return revoked
     },
 
     /**
@@ -181,12 +193,21 @@ export function createSignedInExternalAgents(
       text: string,
       history: readonly HistoryEntry[]
     ): ExternalAgentDeliveryView {
-      linkIn(workspaceId, agentId)
+      const link = linkIn(workspaceId, agentId)
+      if (link.state === 'revoked') throw new ExternalAgentRefusal(409, 'external_agent_revoked')
       let kept = history.slice(-HISTORY_MAX)
       const size = () => text.length + kept.reduce((total, entry) => total + entry.text.length, 0)
       while (kept.length && size() > TEXT_MAX) kept = kept.slice(1)
       if (size() > TEXT_MAX) throw new ExternalAgentRefusal(413, 'message_too_large')
       const existing = tables.externalDelivery(messageId)
+      if (
+        existing &&
+        (existing.connectionId !== link.connectionId ||
+          existing.agentId !== agentId ||
+          existing.channelId !== channelId ||
+          existing.messageId !== messageId)
+      )
+        throw new ExternalAgentRefusal(409, 'external_agent_delivery_conflict')
       if (!existing || existing.state === 'queued') texts.set(messageId, { text, history: kept })
       if (existing) {
         if (existing.state === 'queued') void relay.tick()

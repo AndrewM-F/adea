@@ -18,6 +18,8 @@ import {
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
 import type { ExternalAgentCloud } from '../shell/src/local-agent/external-agents'
+import { createSignedInExternalAgents } from '../shell/src/local-agent/signed-in-external-agents'
+import { openLocalAgentStore } from '../shell/src/local-agent/store'
 
 const dirs: string[] = []
 const stops: (() => void)[] = []
@@ -50,6 +52,7 @@ function fakeRelay() {
     deliveries: new Map<string, FakeDelivery>(),
     replies: [] as FakeReply[],
     acknowledged: [] as string[],
+    failAcknowledgements: 0,
     calls: [] as string[],
     subscriptions: [] as unknown[],
   }
@@ -94,6 +97,10 @@ function fakeRelay() {
     if (method === 'GET' && path === `${prefix}/replies`)
       return { status: 200, body: { replies: relay.replies } }
     if (method === 'POST' && path === `${prefix}/replies/ack`) {
+      if (relay.failAcknowledgements > 0) {
+        relay.failAcknowledgements--
+        return { status: 503, body: {} }
+      }
       relay.acknowledged.push(...input.replyIds)
       relay.replies = relay.replies.filter((reply) => !input.replyIds.includes(reply.id))
       return { status: 200, body: { removed: input.replyIds.length } }
@@ -624,6 +631,95 @@ describe('a link made from this machine in a signed-in workspace', () => {
     )
     await context.agents.tick()
     expect(context.hook.received).toHaveLength(sends)
+    expect(() =>
+      context.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, 'other-chat', 'msg-1', 'wrong chat', [])
+    ).toThrow('external_agent_delivery_conflict')
+
+    context.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, 'msg-2', 'Follow up?', [])
+    await context.agents.tick()
+    await context.answer(context.hook.received.at(-1)!.body.claim, 'A third merge.', 'reply-2')
+    await context.agents.tick()
+    expect(context.agents.held(CLOUD_WORKSPACE)).toHaveLength(1)
+    await context.agents.unlink(CLOUD_WORKSPACE, CLOUD_AGENT)
+    expect(context.agents.held(CLOUD_WORKSPACE)).toEqual([])
+    expect(() =>
+      context.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, 'msg-2', 'Follow up?', [])
+    ).toThrow('external_agent_revoked')
+  })
+
+  test('a held reply survives restart and a failed acknowledgement without replaying its message', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'external-agent-ack-'))
+    dirs.push(dir)
+    const { relay, cloud, answer } = fakeRelay()
+    const { hook, fetchImpl } = fakeWebhook()
+    const keys = new Map<string, string>()
+    const signedInCloud: ExternalAgentCloud = async (method, path, body) => {
+      if (path === `/api/v1/workspaces/${CLOUD_WORKSPACE}/external-agent-bindings`)
+        return { status: 201, body: { agent: { id: CLOUD_AGENT } } }
+      if (path.startsWith(`/api/v1/workspaces/${CLOUD_WORKSPACE}/`))
+        return { status: 200, body: { agent: { id: CLOUD_AGENT } } }
+      return cloud(method, path, body)
+    }
+    const open = () => {
+      const store = openLocalAgentStore(join(dir, 'agent.sqlite'))
+      const agents = createSignedInExternalAgents({
+        tables: store.signedIn,
+        cloud: () => signedInCloud,
+        secrets: {
+          get: (key) => keys.get(key),
+          set: (key, value) => {
+            keys.set(key, value)
+          },
+          delete: (key) => {
+            keys.delete(key)
+          },
+        },
+        fetchImpl,
+      })
+      return { store, agents }
+    }
+    let device = open()
+    const restart = () => {
+      device.agents.stop()
+      device.store.close()
+      device = open()
+    }
+    try {
+      await device.agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Research Bot' })
+      await device.agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+        url: 'https://grok.test/routines/abc/webhook',
+        key: 'routine-key',
+      })
+      await device.agents.tick()
+      await answer(hook.received.at(-1)!.body.claim, 'pong', 'reply-ping')
+      await device.agents.tick()
+      expect(device.agents.view(CLOUD_WORKSPACE, CLOUD_AGENT).state).toBe('ready')
+      device.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, 'msg-1', 'What changed?', [])
+      await device.agents.tick()
+      await answer(hook.received.at(-1)!.body.claim, 'Two merges.', 'reply-1')
+      await device.agents.tick()
+      const held = device.agents.held(CLOUD_WORKSPACE)
+      expect(held).toHaveLength(1)
+      // The window posted the answer, but the device exited before acknowledging it.
+      restart()
+      await device.agents.tick()
+      expect(device.agents.held(CLOUD_WORKSPACE)).toEqual(held)
+      relay.failAcknowledgements = 1
+      await device.agents.acknowledge(CLOUD_WORKSPACE, held[0]!.relayReplyId)
+      expect(relay.replies).toHaveLength(1)
+      expect(device.agents.deliveries(CLOUD_WORKSPACE, CHANNEL)[0]?.state).toBe('answered')
+      const sends = hook.received.length
+      // The acknowledgement must also survive a restart after the device marked it answered.
+      restart()
+      await device.agents.tick()
+      expect(relay.replies).toHaveLength(0)
+      expect(device.agents.held(CLOUD_WORKSPACE)).toEqual([])
+      expect(device.agents.deliveries(CLOUD_WORKSPACE, CHANNEL)[0]?.state).toBe('answered')
+      expect(hook.received).toHaveLength(sends)
+    } finally {
+      device.agents.stop()
+      device.store.close()
+    }
   })
 
   test('a binding Adea refuses takes the link back', async () => {
