@@ -1,5 +1,71 @@
 # Changelog
 
+## [0.166.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.165.0...v0.166.0) (2026-12-19)
+
+
+### Features
+
+* **app-sdk,desktop,workspace-ui:** support optional monochrome railIcon in app manifests ([12762db](https://gitlab.com/adea-ai/ade/adea/commit/12762dbd24b24eb04ef6deae4e2bcfe5834e6b73))
+* **db:** run production migrations through the Cloudflare Access tunnel ([2165809](https://gitlab.com/adea-ai/ade/adea/commit/21658093f72a6ca7051f94d906406511d8d88f86))
+* **desktop:** show usage limits from the person's other machines ([#403](https://gitlab.com/adea-ai/ade/adea/issues/403)) ([6297391](https://gitlab.com/adea-ai/ade/adea/commit/6297391f231008f16faac00d0791267ef0afd9aa))
+* **dev-runtime:** classify provider failures and guard resume after a reset ([#420](https://gitlab.com/adea-ai/ade/adea/issues/420)) ([073d619](https://gitlab.com/adea-ai/ade/adea/commit/073d6198ff93c1433f5a98c63b312d2930c72f5c))
+* **dev-runtime:** continue a run once after its usage limit resets ([#403](https://gitlab.com/adea-ai/ade/adea/issues/403)) ([8822dca](https://gitlab.com/adea-ai/ade/adea/commit/8822dcaeaf77c38ce72ca7aec99373775eeb44c0))
+* **user-workflows:** typed step outputs, approval deadlines and reject reasons in Adea (control-plane[#216](https://gitlab.com/adea-ai/ade/adea/issues/216)) ([faba149](https://gitlab.com/adea-ai/ade/adea/commit/faba1493a06ba5aa4d9372435210aaa89b1f2b6b))
+* **web:** guest links workspace switch, audit trail and guest origin ([#409](https://gitlab.com/adea-ai/ade/adea/issues/409)) ([9d40dc4](https://gitlab.com/adea-ai/ade/adea/commit/9d40dc437befcb84ffb94f99167ff34c1d5d8464))
+* **web:** reach the Control Plane over an optional private VPC binding ([81dceb3](https://gitlab.com/adea-ai/ade/adea/commit/81dceb3978da5a20b1978c1dd58ad07c0d8715fb))
+* **workspace-ui:** add Update all button and dedicated tile action row in App Library ([aa5a186](https://gitlab.com/adea-ai/ade/adea/commit/aa5a186ab80a2679867805f5943fe23bd27b0615))
+* **workspace-ui:** show workflow budget pauses and refusals, with secrets canaries ([#400](https://gitlab.com/adea-ai/ade/adea/issues/400)) ([7dd17d2](https://gitlab.com/adea-ai/ade/adea/commit/7dd17d2e1f1a0814e1edf43314d004a351f2d1a9))
+* **workspace-ui:** workflow skipped runs, prechecks, late-run limit and restarted steps ([77dcab5](https://gitlab.com/adea-ai/ade/adea/commit/77dcab555c7e23a23ed6300a56a2faf5f8b395d7))
+
+
+### Bug Fixes
+
+* **build:** raise desktop bundle and App Library raw caps to measured size ([3f7212d](https://gitlab.com/adea-ai/ade/adea/commit/3f7212dd6e9cb071062940bd91e8e7fe2b5c613d))
+* **deps:** update adea-ai app-framework release tools to 0.17.14 ([4ef7222](https://gitlab.com/adea-ai/ade/adea/commit/4ef7222ce7d415bfc86a5177658481214bc05c70))
+* **deps:** update adea-ai design system ([03f1a9d](https://gitlab.com/adea-ai/ade/adea/commit/03f1a9d89047114794429895d0783cd7190a0f15))
+* **desktop:** sign the developer app with a stable local identity and relaunch it through its runner ([9847f02](https://gitlab.com/adea-ai/ade/adea/commit/9847f025b898d2071ba6645ea15f9712e6acab51))
+* **desktop:** treat Escape in the macOS window picker as a cancel ([4c06828](https://gitlab.com/adea-ai/ade/adea/commit/4c06828a0b87bd999c9f8d675cc2311fb42105bd))
+* **dev-view:** budget portable handoffs in bytes and stop nesting chained handoffs ([b3ddd63](https://gitlab.com/adea-ai/ade/adea/commit/b3ddd6320258f2fb3083871a93abdf87be553538))
+* **release:** pin the repaired desktop publisher template ([1e30de4](https://gitlab.com/adea-ai/ade/adea/commit/1e30de4a6ae9b9ba5db97e14bf43ff3116f4380e))
+* repair Adea qualification unit regressions ([b2addec](https://gitlab.com/adea-ai/ade/adea/commit/b2addecf4d4bebddb1991fefa4d6fab0c273bb62))
+* **settings:** titles outrank their row app-wide ([1856c66](https://gitlab.com/adea-ai/ade/adea/commit/1856c665bf7c3afba1455dc326efb39ea8e76ecc))
+* **test:** align Adea qualification with current workspace and server owners ([9194261](https://gitlab.com/adea-ai/ade/adea/commit/91942618bb5dd69253ce72bfd591ca429d66da1c))
+* **ui:** keep full brand colors on non-sidebar App Library tiles ([7f22671](https://gitlab.com/adea-ai/ade/adea/commit/7f22671402c826c9013c1cf13b9d64ec7c033075))
+* **workspace-ui:** make siderail icons reactive on update and dock tile actions on icon bottom edge ([63389c1](https://gitlab.com/adea-ai/ade/adea/commit/63389c1854e716db261a658a97e4c58cf8969892))
+* **workspace-ui:** remove redundant In sidebar caption from App Library tiles ([b5a7fe4](https://gitlab.com/adea-ai/ade/adea/commit/b5a7fe49c60eb411cb4e97583387b0b3095bade5))
+* **workspace-ui:** show the capture-a-window notice under its label ([afb3ed5](https://gitlab.com/adea-ai/ade/adea/commit/afb3ed5657a6a5efa828cf9a720b2466debf26c1))
+
+
+### Tests
+
+* **ci:** cover the Postgres service helper ([12996b2](https://gitlab.com/adea-ai/ade/adea/commit/12996b264206467e360e0df9fa46630fcccc9df0))
+* cover the files measured by Adea qualification ([d31c4ac](https://gitlab.com/adea-ai/ade/adea/commit/d31c4ac97574fc88bdba8d4e2cc77f18f362b0f2))
+* **web:** turn guest links on in the local Worker harness ([7c5111c](https://gitlab.com/adea-ai/ade/adea/commit/7c5111cd971572822697f0efea8a9f28008fe7ef))
+
+
+### Maintenance
+
+* **build:** raise desktop bundle cap for guest link settings ([#409](https://gitlab.com/adea-ai/ade/adea/issues/409)) ([a4320cd](https://gitlab.com/adea-ai/ade/adea/commit/a4320cd927bb346ebbe08bf396aae395c814050c))
+* **ci:** run the integration runner helpers on Effect ([5fab9e8](https://gitlab.com/adea-ai/ade/adea/commit/5fab9e8082ded5f260ab155ffe181bf8e3b01c8a))
+* **ci:** run the Postgres service, JUnit and fresh-account gates on Effect ([64c1f0d](https://gitlab.com/adea-ai/ade/adea/commit/64c1f0d70d0a9e04cf7acb60bcba09ef2f9e8452))
+* **database:** run the database and performance scripts on Effect ([c1fbf82](https://gitlab.com/adea-ai/ade/adea/commit/c1fbf829dbad5cfcd2c4c5e7b9c615f3c13e05e1))
+* **deps:** bump @adea-ai/ui to 0.181.14 ([762bc5d](https://gitlab.com/adea-ai/ade/adea/commit/762bc5dd019f5dfb5458319767bbbca1cb868814))
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.17.13 ([169126d](https://gitlab.com/adea-ai/ade/adea/commit/169126d804966d63bb80d7fd19a2c4eb5a3779d4))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.14.2 ([37aa56f](https://gitlab.com/adea-ai/ade/adea/commit/37aa56f5e0958df23194c0587f642165bf766300))
+* **desktop:** move the live developer-app scripts into Effect host modules ([4f150c2](https://gitlab.com/adea-ai/ade/adea/commit/4f150c2f7b785c146c30d5ece1b2c7897654eadd))
+* **dev-runtime:** run the Dev Runtime lanes and tooling on Effect ([043f648](https://gitlab.com/adea-ai/ade/adea/commit/043f648cec19155b3bb1b0d225fb297b79563818))
+* **e2e:** run the e2e and smoke host scripts on Effect ([865b93f](https://gitlab.com/adea-ai/ade/adea/commit/865b93f94fd784ee20a544889c20ff95313c0e11))
+* **evidence:** run the certification gates and readiness evidence on Effect ([b05bbca](https://gitlab.com/adea-ai/ade/adea/commit/b05bbca015a390b3be33caafa3e39e27ce5ed7fe))
+* **installed-app:** run the installed-app acceptance lane on Effect ([ff2bad5](https://gitlab.com/adea-ai/ade/adea/commit/ff2bad57f519f3fce796e65212be70a9f3c863b2))
+* **orchestration:** run orchestration host scripts on Effect ([c56a446](https://gitlab.com/adea-ai/ade/adea/commit/c56a446fd99b2f30e472053897de0fc6bad8ffa5))
+* **release:** run publish, channel and version-prep scripts on Effect ([4a13840](https://gitlab.com/adea-ai/ade/adea/commit/4a13840c62701c28071cde28586c693161937c51))
+* **scripts:** convert leftover JavaScript to TypeScript ([e46865d](https://gitlab.com/adea-ai/ade/adea/commit/e46865d44e9b788282b5f66cf8c2297491bf055e))
+* **scripts:** run the build cache replay and desktop release checks on Effect ([20a5a62](https://gitlab.com/adea-ai/ade/adea/commit/20a5a628557ccdceb7c61ee9a59a69313c7d8586))
+* **scripts:** run the checks and app catalog scripts on Effect ([f21f24a](https://gitlab.com/adea-ai/ade/adea/commit/f21f24aed8aa7bbf159305cff3ea5e1db6c657e3))
+* **scripts:** run the TypeScript-only check and relay latency probe on Effect ([8f741ba](https://gitlab.com/adea-ai/ade/adea/commit/8f741ba4eb5173580550bd8b236d34dd8d7d3e2b))
+* **tooling:** run the host tooling scripts on Effect ([603622d](https://gitlab.com/adea-ai/ade/adea/commit/603622d09e56fbac7c80c045456d75942031c8ce))
+* **web:** point production at the private Control Plane origin ([aae7103](https://gitlab.com/adea-ai/ade/adea/commit/aae710372b51523426ad970aa353f9cf030e506c))
+
 ## [0.165.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.164.1...v0.165.0) (2026-12-18)
 
 
