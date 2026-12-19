@@ -1006,12 +1006,26 @@ export type AutomationOutputField = Readonly<{
 /** A reported output value: text (at most 4,000 characters), a number, or true or false. */
 export type AutomationOutputValues = Readonly<Record<string, string | number | boolean>>
 
+/**
+ * A check step's model-free check (control-plane#220): one the agent host ships, with the values
+ * of its declared inputs. `automations.attention` (adea#446's Check-ins) takes none.
+ */
+export type AutomationCheck = Readonly<{
+  id: string
+  inputs: Readonly<Record<string, string | number | boolean>>
+}>
+
 export type AutomationStep = Readonly<{
   id: string
   title: string
-  /** `agent` asks an agent to do `prompt`; `approval` waits for a person. */
-  kind: 'agent' | 'approval'
+  /**
+   * `agent` asks an agent to do `prompt`; `approval` waits for a person; `check` runs a model-free
+   * check and goes on only when it is actionable.
+   */
+  kind: 'agent' | 'approval' | 'check'
   prompt?: string
+  /** A check step's check. */
+  check?: AutomationCheck
   maxAttempts: number
   /** An agent step's typed result; later prompts read it as `{{steps.<id>.<field>}}`. */
   output?: Readonly<{ fields: readonly AutomationOutputField[] }>
