@@ -142,3 +142,17 @@ export const SIGN_IN_PROVIDERS: readonly SignInProvider[] = Object.freeze([
   { harnessId: 'claude-code', name: 'Anthropic', plan: 'Claude Pro or Max, through Claude Code' },
   { harnessId: 'codex', name: 'OpenAI', plan: 'ChatGPT Plus or Pro, through Codex' },
 ] satisfies SignInProvider[])
+
+/** A readable name for a provider's model id: `claude-opus-5-5` reads "Claude Opus 5.5". */
+export function modelDisplayName(id: string): string {
+  // The provider and a dated snapshot suffix say nothing a person picks by.
+  const name = id.slice(id.lastIndexOf('/') + 1).replace(/-\d{8}$/, '')
+  const words: string[] = []
+  for (const part of name.split(/[-_\s]+/).filter(Boolean)) {
+    const previous = words.at(-1)
+    if (/^\d+$/.test(part) && previous !== undefined && /\d$/.test(previous))
+      words[words.length - 1] = `${previous}.${part}`
+    else words.push(/^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1))
+  }
+  return words.join(' ') || id
+}

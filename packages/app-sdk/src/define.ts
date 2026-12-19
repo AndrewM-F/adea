@@ -70,7 +70,7 @@ export type AppSettingsPage = Readonly<{
   /** The `#settings/<id>` deep link. An installed app's is `#settings/<app id, dashed>-<id>`. */
   id: string
   label: string
-  /** The Settings group it is listed under (`Account`, `Workflows`, ...). */
+  /** The Settings group it is listed under (`Account`, `Automations`, ...). */
   group: string
   icon: AppIcon
   /** One line under the page's heading. */

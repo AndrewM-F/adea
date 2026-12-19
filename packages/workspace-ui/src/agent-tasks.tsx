@@ -119,6 +119,9 @@ export type AgentTasksAutomations = Readonly<{
   header?: JSX.Element
 }>
 
+/** A tab that may shrink below its label's width, so its label truncates instead of overflowing. */
+const TAB_TRIGGER_FIT = 'min-w-0 shrink'
+
 // Results loads on first open too.
 const AgentResults = lazy(() =>
   import('./agent-results').then((module) => ({ default: module.AgentResults }))
@@ -581,16 +584,24 @@ export function AgentTasks(props: {
         when={hasTabs()}
         fallback={<h2 class="m-0 flex-1 truncate text-sm font-medium">Tasks</h2>}
       >
+        {/* In a narrow sidebar the labels truncate inside the strip; the tools never move under it. */}
         <Tabs class="min-w-0 flex-1" value={panelTab()} onChange={choosePanelTab}>
-          <TabsList aria-label="Agent work">
-            <TabsTrigger value="tasks">Tasks</TabsTrigger>
+          <TabsList
+            aria-label="Agent work"
+            class="min-w-0 max-w-full shrink"
+            data-tasks-tab-strip=""
+          >
+            <TabsTrigger value="tasks" class={TAB_TRIGGER_FIT}>
+              <span class="min-w-0 truncate">Tasks</span>
+            </TabsTrigger>
             <Show when={props.automations}>
               <TabsTrigger
                 value="automations"
+                class={TAB_TRIGGER_FIT}
                 data-tasks-automations-tab=""
                 data-background-paused={backgroundPaused() ? '' : undefined}
               >
-                Automations
+                <span class="min-w-0 truncate">Automations</span>
                 <Show when={backgroundPaused()}>
                   <Pause aria-hidden="true" class="size-3 text-warning" />
                   <span class="sr-only">, background work paused</span>
@@ -598,16 +609,21 @@ export function AgentTasks(props: {
               </TabsTrigger>
             </Show>
             <Show when={props.results}>
-              <TabsTrigger value="results" data-tasks-results-tab="">
-                Results
+              <TabsTrigger value="results" class={TAB_TRIGGER_FIT} data-tasks-results-tab="">
+                <span class="min-w-0 truncate">Results</span>
               </TabsTrigger>
             </Show>
           </TabsList>
         </Tabs>
       </Show>
-      <Show when={showsTasks()}>{taskTools()}</Show>
+      <Show when={showsTasks()}>
+        <div class="flex shrink-0 items-center gap-1" data-tasks-header-tools="">
+          {taskTools()}
+        </div>
+      </Show>
       <Show when={showsAutomations()}>
         <ActionButton
+          class="shrink-0"
           type="button"
           variant="ghost"
           size="icon-sm"

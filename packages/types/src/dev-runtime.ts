@@ -153,7 +153,12 @@ export {
   type ProjectInstanceConflict,
   type ProjectInstancePlan,
 } from './project-binding'
-import { EXECUTION_MODES, type ExecutionMode } from './execution-mode'
+import {
+  EXECUTION_MODES,
+  SESSION_ACCESS,
+  type ExecutionMode,
+  type SessionAccess,
+} from './execution-mode'
 export * from './folder-sync'
 import {
   FOLDER_SYNC_ISSUE_KINDS,
@@ -1120,6 +1125,11 @@ export type LocalRuntimeSession = Readonly<{
    * Sessions created before modes were have none; their checkout says (`sessionExecutionMode`).
    */
   executionMode?: ExecutionMode
+  /**
+   * `locked_read_only`: a locked review (adea#452), recorded when it was created and never
+   * changed. Absent is `write`.
+   */
+  access?: SessionAccess
   /**
    * The branch a Sandbox session works on in its guest (list replies only): its worktree is the
    * project's main checkout, whose branch is not the session's (#336 Ubuntu run).
@@ -6512,6 +6522,7 @@ export function decodeRuntimeSession(
       'hostId',
       'folderPath',
       'executionMode',
+      'access',
       'branch',
       'work',
       'sleep',
@@ -6558,6 +6569,7 @@ export function decodeRuntimeSession(
   if (item.folderPath !== undefined) folderPathValue(item.folderPath, `${path}.folderPath`)
   if (item.executionMode !== undefined)
     literal(item.executionMode, EXECUTION_MODES, `${path}.executionMode`)
+  if (item.access !== undefined) literal(item.access, SESSION_ACCESS, `${path}.access`)
   if (item.branch !== undefined) stringValue(item.branch, `${path}.branch`, 1, 256)
   if (item.work !== undefined) decodeRuntimeSessionWork(item.work, `${path}.work`)
   if (item.sleep !== undefined) decodeRuntimeSessionSleep(item.sleep, `${path}.sleep`)

@@ -1177,6 +1177,108 @@ describe('project/session authority store', () => {
     }
   })
 
+  test('a locked review (adea#452) is a Sandbox launch the host qualifies, and records its access', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      let qualified = false
+      const asked: (string | undefined)[] = []
+      const started: { id: string; access?: string }[] = []
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+        validateSessionCreation: () => ({ worktreeKind: 'primary' }),
+        sandbox: () => ({
+          async assertReady(access) {
+            asked.push(access)
+            if (access === 'locked_read_only' && !qualified)
+              throw {
+                code: 'unsupported_capability',
+                retryable: false,
+                message: 'Locked review is not qualified on this computer yet.',
+              }
+          },
+          start: (created) =>
+            void started.push({
+              id: created.id,
+              ...(created.access ? { access: created.access } : {}),
+            }),
+        }),
+      })
+      runtime.upsertProject(project)
+      const create = (key: string, body: Record<string, unknown>) =>
+        Promise.resolve().then(
+          () =>
+            provider(
+              runtime,
+              'dev.session.create'
+            )(
+              command(
+                {
+                  projectId: project.id,
+                  repoId: project.repoIds[0]!,
+                  worktreeId: '00000000-0000-4000-8000-000000000052',
+                  ...body,
+                },
+                scope,
+                { idempotencyKey: key }
+              )
+            ) as Promise<RuntimeSession>
+        )
+      const listed = () =>
+        (
+          provider(runtime, 'dev.session.list')(command({})) as { items: RuntimeSession[] }
+        ).items.filter((entry) => entry.projectId === project.id)
+      // A folder or worktree cannot be locked: refused, with no unlocked session instead.
+      await expect(
+        create('locked-local', { executionMode: 'local', access: 'locked_read_only' })
+      ).rejects.toMatchObject({
+        code: 'unsupported_capability',
+        message: 'Locked review runs in a Sandbox.',
+      })
+      await expect(
+        create('locked-odd', { executionMode: 'sandbox', access: 'root' })
+      ).rejects.toMatchObject({
+        code: 'invalid_state',
+      })
+      // An unqualified host refuses the locked launch, and makes no session.
+      await expect(
+        create('locked-1', { executionMode: 'sandbox', access: 'locked_read_only' })
+      ).rejects.toMatchObject({
+        code: 'unsupported_capability',
+        message: 'Locked review is not qualified on this computer yet.',
+      })
+      expect(listed()).toEqual([])
+      expect(started).toEqual([])
+
+      qualified = true
+      const created = await create('locked-2', {
+        executionMode: 'sandbox',
+        access: 'locked_read_only',
+      })
+      expect(created).toMatchObject({ executionMode: 'sandbox', access: 'locked_read_only' })
+      expect(started).toEqual([{ id: created.id, access: 'locked_read_only' }])
+      expect(asked).toEqual([undefined, 'locked_read_only', 'locked_read_only'])
+      // A plain Sandbox session records no access: it is a write session, as before.
+      const plain = await create('plain', { executionMode: 'sandbox' })
+      expect(plain.access).toBeUndefined()
+      expect(asked.at(-1)).toBeUndefined()
+      // The access is kept with the session across a restart of the register.
+      const reloaded = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+      const stored = provider(
+        reloaded,
+        'dev.session.get'
+      )(command({ runtimeSessionId: created.id })) as RuntimeSession
+      expect(stored.access).toBe('locked_read_only')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('a person closes a session whose generation moved on since the list read it', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {

@@ -69,6 +69,8 @@ export type FakeOptions = {
   wrapperInstall?: 'ok' | 'fails'
   /** Answers a guest `sh -c` script the fake does not script itself (the guest bridge's reads). */
   guest?: (script: string, args: readonly string[]) => SbxResult | undefined
+  /** The `mounts` `sbx ls --json` lists for every sandbox; `null` leaves the field out. */
+  mounts?: unknown
 }
 
 /** A scripted `sbx`: sandboxes, their states, guest panes and published ports. */
@@ -111,7 +113,13 @@ export function fakeSbx(options: FakeOptions = {}) {
             agent: 'shell',
             status: box.state,
             last_used_at: '2026-12-07T03:00:00Z',
-            mounts: [{ source: '/base', target: '/run/sandbox/source', read_only: true }],
+            ...(options.mounts === null
+              ? {}
+              : {
+                  mounts: options.mounts ?? [
+                    { source: '/base', target: '/run/sandbox/source', read_only: true },
+                  ],
+                }),
             workspaces: ['/base'],
             created_at: '2026-12-07T02:00:00Z',
             ...(box.state === 'running' ? { detached: true } : {}),

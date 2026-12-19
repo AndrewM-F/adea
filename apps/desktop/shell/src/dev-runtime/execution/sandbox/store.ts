@@ -6,6 +6,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path'
 
 import {
+  isSessionAccess,
+  type SessionAccess,
+} from '../../../../../../../packages/types/src/execution-mode'
+import {
   isSandboxSource,
   type SandboxSource,
 } from '../../../../../../../packages/types/src/sandbox-session'
@@ -26,6 +30,8 @@ export type SandboxRecord = Readonly<{
   name: string
   /** How the code got in (`SandboxSource`). */
   source: SandboxSource
+  /** `locked_read_only`: a locked review (adea#452), bound at launch. Absent is `write`. */
+  access?: SessionAccess
   /** `worktree`: the host worktree made for the session, which the sandbox mounts. */
   worktreePath?: string
   /** The project's main checkout on this host (the clone source, and where handoff refs go). */
@@ -83,6 +89,7 @@ function decode(value: unknown): SandboxRecord | undefined {
     typeof record.name !== 'string' ||
     !/^adea-[a-z0-9-]+$/.test(record.name) ||
     !isSandboxSource(record.source) ||
+    (record.access !== undefined && !isSessionAccess(record.access)) ||
     (record.worktreePath !== undefined && typeof record.worktreePath !== 'string') ||
     (record.claudeHome !== undefined && typeof record.claudeHome !== 'string') ||
     (record.kits !== undefined &&

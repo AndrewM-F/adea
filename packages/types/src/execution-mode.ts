@@ -68,19 +68,52 @@ export function sessionExecutionMode(
   return worktreeKind ? executionModeOfWorktreeKind(worktreeKind) : undefined
 }
 
+// ─── Access (adea#452) ───────────────────────────────────────────────────────
+
+/**
+ * What a session may do to its project, chosen at launch and never changed after: `write` is every
+ * session before adea#452 (its writes still go through the person's approvals), and
+ * `locked_read_only` is a locked review, whose host enforces that the project cannot change. A
+ * writable session is always a launch of its own, never a locked one opened up.
+ */
+export const SESSION_ACCESS = ['write', 'locked_read_only'] as const
+export type SessionAccess = (typeof SESSION_ACCESS)[number]
+
+export function isSessionAccess(value: unknown): value is SessionAccess {
+  return (SESSION_ACCESS as readonly unknown[]).includes(value)
+}
+
+/** A session's access: what it recorded at launch, else `write` (every session before #452). */
+export function sessionAccessOf(
+  session: Readonly<{ access?: SessionAccess | undefined }> | undefined
+): SessionAccess {
+  return session?.access ?? 'write'
+}
+
 /** What a session is bound to for its whole life. */
-export type SessionExecutionBinding = Readonly<{ hostId: FolderHostId; mode: ExecutionMode }>
+export type SessionExecutionBinding = Readonly<{
+  hostId: FolderHostId
+  mode: ExecutionMode
+  /** Absent is `write`. */
+  access?: SessionAccess | undefined
+}>
+
+const IMMUTABLE_FIELD_NAMES = {
+  hostId: 'machine',
+  mode: 'execution mode',
+  access: 'access',
+} as const
 
 export class ExecutionImmutableError extends Error {
   readonly code = 'immutable_execution'
-  constructor(readonly field: 'hostId' | 'mode') {
-    super(`a session's ${field === 'hostId' ? 'machine' : 'execution mode'} cannot change`)
+  constructor(readonly field: 'hostId' | 'mode' | 'access') {
+    super(`a session's ${IMMUTABLE_FIELD_NAMES[field]} cannot change`)
     this.name = 'ExecutionImmutableError'
   }
 }
 
 /**
- * Refuses any change to an existing session's host or mode. A rename, a reconnect or a new
+ * Refuses any change to an existing session's host, mode or access. A rename, a reconnect or a new
  * default never reaches here with a different binding; anything that does is a bug.
  */
 export function assertExecutionUnchanged(
@@ -89,6 +122,8 @@ export function assertExecutionUnchanged(
 ): void {
   if (before.hostId !== after.hostId) throw new ExecutionImmutableError('hostId')
   if (before.mode !== after.mode) throw new ExecutionImmutableError('mode')
+  if (sessionAccessOf(before) !== sessionAccessOf(after))
+    throw new ExecutionImmutableError('access')
 }
 
 // ─── Legacy Worktrees preference ─────────────────────────────────────────────
@@ -315,6 +350,8 @@ export type SessionExecutionContext = Readonly<{
   projectId: string
   hostId: FolderHostId
   mode: ExecutionMode
+  /** Bound at launch (adea#452); absent is `write`. */
+  access?: SessionAccess
   resource: SessionExecutionResource
   state: ExecutionContextState
   /** Bumped on every host-side change; a reply for an older generation is discarded. */
