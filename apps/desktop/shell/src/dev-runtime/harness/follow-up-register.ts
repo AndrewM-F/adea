@@ -12,6 +12,7 @@ import { EVENT_PAGE_MAX, type SessionEventLog } from './events'
 import type { RunHistoryStore } from './runs'
 import { RUN_ACTIVE_STATES } from './status'
 import { createFollowUpQueue, type FollowUpAttachmentReader } from './follow-ups'
+import type { FirstReplyRecorder } from '../../../../../../packages/types/src/first-reply-latency'
 
 /** The delivery binding of a run that takes follow-ups typed into its terminal. */
 const TYPED_BINDING = 'terminal:'
@@ -49,6 +50,9 @@ export function registerFollowUpQueue(input: {
     }) => Promise<{ ok: true; bytes: number } | { ok: false; code: string; message: string }>
   }>
   readAttachments?: () => FollowUpAttachmentReader | undefined
+  /** Times each warm structured turn from its handoff (adea#449); see first-reply.ts. */
+  firstReply?: FirstReplyRecorder
+  familyOf?: (installationId: string) => string | undefined
 }) {
   /**
    * The terminal a run's agent TUI takes typed follow-ups in, as the delivery binding names it:
@@ -226,6 +230,26 @@ export function registerFollowUpQueue(input: {
         deliveryBinding !== `${lane.id}:${lane.generation}`
       )
         return { ok: false }
+      // A warm turn: the live connection already holds placement, sign-in and the checkout.
+      try {
+        input.firstReply?.begin(runtimeSessionId, {
+          start: 'warm',
+          checkout: 'existing',
+          host: 'local',
+          route: 'local',
+          harness: input.familyOf?.(run.installationId) ?? 'unknown',
+          ...(run.modelId !== undefined ? { model: run.modelId } : {}),
+        })
+      } catch {
+        // A model id that is not one is left out of timing, never a reason to refuse delivery.
+      }
+      for (const phase of [
+        'accepted',
+        'placement_ready',
+        'worktree_ready',
+        'harness_ready',
+      ] as const)
+        input.firstReply?.mark(runtimeSessionId, phase)
       const result = await input.lane.deliverPrompt({
         acpConnectionId: lane.id,
         expectedGeneration: lane.generation,
@@ -235,6 +259,7 @@ export function registerFollowUpQueue(input: {
         ...(images && images.length > 0 ? { images } : {}),
         signal,
       })
+      if (!result.ok) input.firstReply?.fail(runtimeSessionId, result.code, 'harness_ready')
       return { ok: result.ok && result.bytes === new TextEncoder().encode(text).byteLength }
     },
   })

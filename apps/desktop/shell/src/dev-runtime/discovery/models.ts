@@ -7,6 +7,7 @@
 // overflow. Only validated `{ id, displayName }` pairs leave this module; process output never
 // reaches a diagnostic, a log or the inventory.
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -297,25 +298,54 @@ const spawnAcpModelProbe: AcpModelProbe = (executable, argv, env) =>
   })
 
 /**
- * An ACP harness's models, read once per executable while the app runs: opening a session starts
- * the harness, so a rescan does not start it again. A probe that failed is retried after a while.
+ * An ACP harness's models, read once per installation and profile while the app runs: opening a
+ * session starts the harness, so a rescan does not start it again (adea#449). The listing is a
+ * hint, never a launch gate (placement, sign-in and sandbox checks are made at launch, uncached),
+ * so it is safe to reuse. The key is this host's executable, its version and the environment it
+ * runs under (a profile's config home or account), so another version or profile reads afresh. A
+ * sign-in, an install or a refresh the person asks for drops it (`forgetAcpModelListings`). A
+ * probe that failed is retried after a while.
  */
 const ACP_RETRY_MS = 10 * 60_000
-const acpModelCache = new Map<string, { models: ListedModel[]; at: number; ok: boolean }>()
+const acpModelCache = new Map<
+  string,
+  { executable: string; models: ListedModel[]; at: number; ok: boolean }
+>()
 
-/** Drops every cached ACP listing (tests). */
-export function forgetAcpModelListings(): void {
-  acpModelCache.clear()
+/** Drops cached ACP listings: every one, or those of one executable. */
+export function forgetAcpModelListings(executable?: string): void {
+  if (executable === undefined) {
+    acpModelCache.clear()
+    return
+  }
+  for (const [key, entry] of acpModelCache)
+    if (entry.executable === executable) acpModelCache.delete(key)
+}
+
+function acpModelKey(
+  executable: string,
+  version: string | undefined,
+  argv: readonly string[],
+  env: Readonly<Record<string, string>>
+): string {
+  // Digested: the key is compared, never shown, and must not hold an environment value itself.
+  const profile = createHash('sha256')
+    .update(
+      JSON.stringify(Object.entries(env).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    )
+    .digest('hex')
+  return JSON.stringify([executable, version ?? '', argv, profile])
 }
 
 async function readAcpModels(
   executable: string,
+  version: string | undefined,
   argv: readonly string[],
   env: Readonly<Record<string, string>>,
   probe: AcpModelProbe,
   now: number
 ): Promise<ListedModel[]> {
-  const key = `${executable}\u0000${argv.join('\u0000')}`
+  const key = acpModelKey(executable, version, argv, env)
   const cached = acpModelCache.get(key)
   if (cached && (cached.ok || now - cached.at < ACP_RETRY_MS)) return cached.models
   let result: unknown = null
@@ -325,7 +355,7 @@ async function readAcpModels(
     result = null
   }
   const models = parseAcpSessionModels(result)
-  acpModelCache.set(key, { models, at: now, ok: result !== null })
+  acpModelCache.set(key, { executable, models, at: now, ok: result !== null })
   return models
 }
 
@@ -336,6 +366,8 @@ async function readAcpModels(
 export async function readHarnessModels(options: {
   source: HarnessModelSource | undefined
   executable: string
+  /** The version the probe just read; part of the cached listing's key. */
+  version?: string
   env: DiscoveryEnv
   run?: ModelListingRunner
   /** Opens the ACP session an `acp` source reads; tests inject a stub. */
@@ -351,6 +383,7 @@ export async function readHarnessModels(options: {
   if (source.kind === 'acp')
     return readAcpModels(
       options.executable,
+      options.version,
       source.argv,
       { ...childEnv, ...source.env, LANG: 'C' },
       options.acpProbe ?? spawnAcpModelProbe,

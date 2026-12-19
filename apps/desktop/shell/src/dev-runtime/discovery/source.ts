@@ -276,6 +276,7 @@ export function createLocalExecutableDiscoverySource(
           : readHarnessModels({
               source: spec.modelSource,
               executable: resolved.identity,
+              version: probeResult.version,
               env,
               run: options.modelListing,
               ...(options.acpModelProbe ? { acpProbe: options.acpModelProbe } : {}),
