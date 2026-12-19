@@ -228,6 +228,7 @@ import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-cr
 import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createAutomationsHost } from '../pi-device/local-automations'
+import { createStandingRulesHost } from '../pi-device/local-standing-rules'
 import {
   createAutomationStepWorker,
   automationStepWorkerFile,
@@ -1245,6 +1246,8 @@ const automationStepWorker = createAutomationStepWorker({
   },
 })
 automationStepWorker.start()
+// An agent's standing rules (#448), kept by this machine's Pi host under its tool policy.
+const standingRules = createStandingRulesHost({ host: () => piDevice.localHost() })
 const baseInvoke = createCommandSurface(DATA_DIR, {
   promptLinks: { take: () => promptLinkInbox.take() },
   macPermissions,
@@ -1253,6 +1256,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   usageLimits,
   providerProfiles,
   automations,
+  standingRules,
   authStore,
   appVersion: APP_VERSION,
   localAgent,
