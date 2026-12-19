@@ -905,11 +905,12 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 //
 // Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
 // with Allow once, Always allow and the Rules section (adea#448): the approval card's rule and
-// recommendation model moves into its own chunk, so 8,907,808 raw / 3,026,633 gzip / 717 files
-// (+9,188 / +2,882, one new file). Startup and every view stay inside their caps. The total is set
-// to the measured build, gzip rounded up to 256 bytes.
+// recommendation model moves into its own chunk, and the desktop standing-rules client wires the
+// Rules section to the Pi host, so 8,910,038 raw / 3,027,449 gzip / 717 files (+11,418 / +3,698,
+// one new file). Startup and every view stay inside their caps. The total is set to the measured
+// build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_907_808, gzipBytes: 3_026_688, fileCount: 717 },
+  total: { rawBytes: 8_910_038, gzipBytes: 3_027_456, fileCount: 717 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

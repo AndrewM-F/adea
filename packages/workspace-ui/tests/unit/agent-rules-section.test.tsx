@@ -28,7 +28,14 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const agent = { id: 'agent-octy', name: 'Octy' } as AgentSummary
+const agent = {
+  id: 'agent-octy',
+  name: 'Octy',
+  workspaceId: 'workspace-1',
+  profile: { id: 'prf_01K8Z0CTYEAD0000000000000A', state: 'available', version: 'v' },
+} as AgentSummary
+type Owner = { workspaceId: string; profileId: string }
+const who = (owner: Owner) => `${owner.workspaceId}/${owner.profileId}`
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find(
     (candidate) =>
@@ -58,21 +65,22 @@ const draftMr: Rule = {
   revision: 1,
 }
 
-function fakeService() {
+function fakeService(served = true) {
   let rules: Rule[] = [draftMr]
   const calls: string[] = []
   return {
     calls,
     service: {
-      list: async (agentId: string) => {
-        calls.push(`list:${agentId}`)
+      available: async () => served,
+      list: async (owner: Owner) => {
+        calls.push(`list:${who(owner)}`)
         return rules
       },
       grant: async (
-        agentId: string,
+        owner: Owner,
         draft: Omit<Rule, 'ruleId' | 'source' | 'createdAt' | 'revision'>
       ) => {
-        calls.push(`grant:${agentId}:${draft.tool}:${draft.action}:${draft.scope}`)
+        calls.push(`grant:${who(owner)}:${draft.tool}:${draft.action}:${draft.scope}`)
         const made: Rule = {
           ...draft,
           ruleId: 'rul_2',
@@ -84,18 +92,18 @@ function fakeService() {
         return made
       },
       edit: async (
-        agentId: string,
+        owner: Owner,
         ruleId: string,
         change: { scope: string; label: string; expectedRevision: number }
       ) => {
-        calls.push(`edit:${agentId}:${ruleId}:${change.scope}:${change.expectedRevision}`)
+        calls.push(`edit:${who(owner)}:${ruleId}:${change.scope}:${change.expectedRevision}`)
         rules = rules.map((rule) =>
           rule.ruleId === ruleId ? { ...rule, ...change, revision: rule.revision + 1 } : rule
         )
         return rules.find((rule) => rule.ruleId === ruleId)!
       },
-      revoke: async (agentId: string, ruleId: string) => {
-        calls.push(`revoke:${agentId}:${ruleId}`)
+      revoke: async (owner: Owner, ruleId: string) => {
+        calls.push(`revoke:${who(owner)}:${ruleId}`)
         rules = rules.map((rule) =>
           rule.ruleId === ruleId ? { ...rule, revokedAt: '2026-12-19T11:00:00.000Z' } : rule
         )
@@ -125,6 +133,14 @@ test('lists a rule with where it came from, and names what always asks', async (
   expect(document.body.textContent).toContain('Payments, sign-ins and credentials')
 })
 
+test('a host without rules shows no Rules section', async () => {
+  const { service, calls } = fakeService(false)
+  mount(service)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(document.body.textContent).not.toContain('Rules · what Octy may do without asking')
+  expect(calls).toEqual([])
+})
+
 test('removing a rule revokes it and drops it from the list', async () => {
   const { service, calls } = fakeService()
   mount(service)
@@ -137,7 +153,7 @@ test('removing a rule revokes it and drops it from the list', async () => {
     () => !document.body.textContent?.includes('Open draft merge requests in adea'),
     'removed'
   )
-  expect(calls).toContain('revoke:agent-octy:rul_1')
+  expect(calls).toContain('revoke:workspace-1/prf_01K8Z0CTYEAD0000000000000A:rul_1')
 })
 
 test('editing changes the scope at the rule’s revision', async () => {
