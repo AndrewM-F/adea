@@ -181,7 +181,7 @@ function agentSections(agent: TurnPromptAgent, facts: readonly string[]): string
   if (memory.length)
     sections.push(
       [
-        `What ${name} keeps across all of its conversations (saved by the person, oldest first${
+        `What ${name} keeps across all of its conversations (saved or approved by the person, oldest first, each with where it came from${
           memoryLeft ? `; ${memoryLeft} more not shown` : ''
         }):`,
         ...memory,
