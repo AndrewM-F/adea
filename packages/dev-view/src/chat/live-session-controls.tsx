@@ -2,6 +2,7 @@
 // session's composer, showing what the harness in the TUI runs. A pick is the harness's own command
 // (`/model`, `/effort`, `/thinking`) typed into that TUI, so the session, its process and its
 // conversation stay the same. A harness whose TUI takes no such command shows its model read-only.
+import { modelDisplayName } from '@adea-ai/types/model-providers'
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -42,18 +43,7 @@ type LiveChoice = Readonly<{
 }>
 
 /** A readable name for a model id the harness's inventory does not list: `claude-opus-5-5` reads "Claude Opus 5.5". */
-export function liveModelLabel(id: string): string {
-  // The provider and a dated snapshot suffix say nothing a person picks by.
-  const name = id.slice(id.lastIndexOf('/') + 1).replace(/-\d{8}$/, '')
-  const words: string[] = []
-  for (const part of name.split(/[-_\s]+/).filter(Boolean)) {
-    const previous = words.at(-1)
-    if (/^\d+$/.test(part) && previous !== undefined && /\d$/.test(previous))
-      words[words.length - 1] = `${previous}.${part}`
-    else words.push(/^\d/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1))
-  }
-  return words.join(' ') || id
-}
+export const liveModelLabel = modelDisplayName
 
 /**
  * What the person switched each live run to, by harness run id: the run's `run.created` still

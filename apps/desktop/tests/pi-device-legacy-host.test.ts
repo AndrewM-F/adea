@@ -1,7 +1,15 @@
 // Mixed-version Pi host store inspection is deterministic and mocked; these tests never inspect
 // or signal a live process.
 import { describe, expect, test } from 'bun:test'
-import { closeSync, mkdtempSync, openSync, rmSync } from 'node:fs'
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -15,6 +23,8 @@ import {
   lsofDiagnostics,
   parseLsofPids,
   parsePsLine,
+  parseProcCmdline,
+  parseProcStatPpid,
   type LegacyHostCommand,
   type LegacyStoreInspection,
 } from '../shell/src/pi-device/legacy-host'
@@ -440,6 +450,163 @@ describe('Pi host store inspection on Windows', () => {
   })
 })
 
+type FakeProc = Readonly<{
+  fds?: Readonly<Record<string, string>>
+  ppid?: number
+  cmdline?: string[]
+  tcp?: string
+}>
+
+/** A procfs-shaped tree: fd entries are symlinks, as /proc/<pid>/fd/<n> are. */
+function fakeProc(root: string, procs: Readonly<Record<number, FakeProc>>) {
+  for (const [pid, proc] of Object.entries(procs)) {
+    const dir = join(root, pid)
+    mkdirSync(dir, { recursive: true })
+    if (proc.fds) {
+      mkdirSync(join(dir, 'fd'))
+      for (const [fd, target] of Object.entries(proc.fds)) symlinkSync(target, join(dir, 'fd', fd))
+    }
+    if (proc.ppid !== undefined)
+      writeFileSync(join(dir, 'stat'), `${pid} (b u n) S ${proc.ppid} ${pid} ${pid} 0 -1\n`)
+    if (proc.cmdline) writeFileSync(join(dir, 'cmdline'), proc.cmdline.join('\0') + '\0')
+    if (proc.tcp !== undefined) {
+      mkdirSync(join(dir, 'net'))
+      writeFileSync(join(dir, 'net', 'tcp'), proc.tcp)
+    }
+  }
+}
+
+const TCP_HEADER =
+  '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
+// 127.0.0.1:3210 listening on socket inode 5555, and 0.0.0.0:22 on another process's socket.
+const TCP_LISTEN =
+  TCP_HEADER +
+  '   0: 0100007F:0C8A 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5555 1 0 100 0 0 10 0\n' +
+  '   1: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 7777 1 0 100 0 0 10 0\n'
+
+describe('Pi host store inspection on Linux without lsof', () => {
+  const noLsof: LegacyHostCommand = (argv) => {
+    if (argv[0] === 'lsof') throw new Error('spawn lsof ENOENT')
+    throw new Error(`unexpected ${argv.join(' ')}`)
+  }
+
+  function procFixture(procs: (store: string, decoy: string) => Record<number, FakeProc>) {
+    const scratch = mkdtempSync(join(tmpdir(), 'pi-proc-'))
+    const dataDir = join(scratch, 'data')
+    mkdirSync(dataDir)
+    const store = join(dataDir, 'control-plane.sqlite')
+    writeFileSync(store, '')
+    // Another workspace's store: same file name, different inode, never this store's holder.
+    const decoy = join(scratch, 'other', 'control-plane.sqlite')
+    mkdirSync(join(scratch, 'other'))
+    writeFileSync(decoy, '')
+    const procRoot = join(scratch, 'proc')
+    mkdirSync(procRoot)
+    fakeProc(procRoot, procs(store, decoy))
+    return {
+      inspect: (command: LegacyHostCommand = noLsof, platform: NodeJS.Platform = 'linux') =>
+        findLegacyPiHostCandidates({ dataDir, bundlePath: BUNDLE, procRoot, command, platform }),
+      cleanup: () => rmSync(scratch, { recursive: true, force: true }),
+    }
+  }
+
+  test('reads holders, their parents, commands and loopback listeners from /proc', async () => {
+    const bundleArgs = ['/opt/adea/bun', BUNDLE]
+    const fixture = procFixture((store, decoy) => ({
+      101: {
+        fds: { '3': store, '4': 'socket:[5555]', '5': '/dev/null' },
+        ppid: 1,
+        cmdline: bundleArgs,
+        tcp: TCP_LISTEN,
+      },
+      202: { fds: { '7': store }, ppid: 4242, cmdline: bundleArgs, tcp: TCP_LISTEN },
+      303: { fds: { '3': store }, ppid: 1, cmdline: ['sqlite3', store] },
+      404: { fds: { '3': decoy }, ppid: 1, cmdline: bundleArgs },
+      // An orphan host with no listener of its own (7777 is another process's socket).
+      505: {
+        fds: { '3': store, '4': 'socket:[9999]' },
+        ppid: 1,
+        cmdline: bundleArgs,
+        tcp: TCP_LISTEN,
+      },
+      // A process that exited mid-scan, or another user's, has no readable fd directory.
+      606: { ppid: 1, cmdline: bundleArgs },
+    }))
+    try {
+      const found = holders(await fixture.inspect())
+      expect(found.toSorted((a, b) => a.pid - b.pid)).toEqual([
+        { pid: 101, relation: 'orphan', ports: [3210] },
+        { pid: 202, relation: 'active', ports: [] },
+        { pid: 303, relation: 'unknown', ports: [] },
+        { pid: 505, relation: 'orphan', ports: [] },
+      ])
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
+  test('a store no process holds is clear, and an unreadable /proc is never clear', async () => {
+    const fixture = procFixture((_store, decoy) => ({ 101: { fds: { '3': decoy } } }))
+    try {
+      expect(await fixture.inspect()).toEqual({ status: 'clear' })
+    } finally {
+      fixture.cleanup()
+    }
+    const dataDir = mkdtempSync(join(tmpdir(), 'pi-proc-'))
+    writeFileSync(join(dataDir, 'control-plane.sqlite'), '')
+    try {
+      for (const procRoot of [join(dataDir, 'missing'), dataDir]) {
+        expect(
+          await findLegacyPiHostCandidates({
+            dataDir,
+            bundlePath: BUNDLE,
+            procRoot,
+            command: noLsof,
+            platform: 'linux',
+          })
+        ).toEqual({ status: 'unavailable', reason: 'proc_unavailable' })
+      }
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('lsof stays the listing where it is installed, and macOS still needs it', async () => {
+    const fixture = procFixture((store) => ({
+      101: { fds: { '3': store }, ppid: 1, cmdline: ['x'] },
+    }))
+    try {
+      // lsof answers: /proc is never read.
+      expect(await fixture.inspect(fakeCommand({}))).toEqual({ status: 'clear' })
+      expect(await fixture.inspect(noLsof, 'darwin')).toEqual({
+        status: 'unavailable',
+        reason: 'lsof_unavailable',
+      })
+    } finally {
+      fixture.cleanup()
+    }
+  })
+
+  test.skipIf(process.platform !== 'linux')(
+    'finds this process holding a real store through the real /proc',
+    async () => {
+      const dataDir = mkdtempSync(join(tmpdir(), 'pi-proc-live-'))
+      const store = openSync(join(dataDir, 'control-plane.sqlite'), 'w')
+      try {
+        const found = await findLegacyPiHostCandidates({
+          dataDir,
+          bundlePath: BUNDLE,
+          command: noLsof,
+        })
+        expect(holders(found)).toContainEqual({ pid: process.pid, relation: 'unknown', ports: [] })
+      } finally {
+        closeSync(store)
+        rmSync(dataDir, { recursive: true, force: true })
+      }
+    }
+  )
+})
+
 describe('legacy Pi host store inspection on this machine', () => {
   test.skipIf(
     !Bun.which('lsof') || (process.platform !== 'darwin' && process.platform !== 'linux')
@@ -515,5 +682,9 @@ describe('legacy Pi host parsers', () => {
       args: '/bun /app/pi-host.js',
     })
     expect(parsePsLine('')).toBeUndefined()
+    expect(parseProcStatPpid('86373 (bun (pi) host) S 1 86373 86373 0 -1')).toBe(1)
+    expect(parseProcStatPpid('garbage')).toBeUndefined()
+    expect(parseProcCmdline('/bun\0/app/pi-host.js\0')).toBe('/bun /app/pi-host.js')
+    expect(parseProcCmdline('')).toBeUndefined()
   })
 })

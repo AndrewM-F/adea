@@ -426,7 +426,7 @@ test('Settings holds a Workspaces group between Account and Workflows', async ({
   const labels = await tablist.getByRole('tab').allTextContents()
   expect(labels.indexOf('Your workspaces')).toBeGreaterThan(labels.indexOf('Appearance'))
   expect(labels.indexOf('Your workspaces')).toBeLessThan(labels.indexOf('Agents'))
-  for (const group of ['Account', 'Workspaces', 'Workflows', 'Data & access'])
+  for (const group of ['Account', 'Workspaces', 'Automations', 'Data & access'])
     await expect(tablist.getByText(group, { exact: true }).first()).toBeVisible()
 })
 

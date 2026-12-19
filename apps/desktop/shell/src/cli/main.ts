@@ -930,11 +930,6 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           return result.ok ? 0 : 1
         }
         if (action === 'install') {
-          if (platform === 'linux' && !Bun.which('lsof', { PATH: io.environment.PATH })) {
-            throw new Error(
-              'Linux service setup requires lsof to reopen the Pi store. Install lsof and rerun adea service install.'
-            )
-          }
           // The service runs without a terminal: it must find a store that answers on its own.
           openStore()
           if (!readCliConfig(dataDir).workspaceId)

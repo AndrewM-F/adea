@@ -1857,21 +1857,7 @@ describe('adea service', () => {
         return { status: 0, stderr: '' }
       },
     }
-    let openedStore = false
-    const missingTool = await runCli(['service', 'install'], {
-      ...base,
-      openStore: () => {
-        openedStore = true
-        return createInMemoryVaultKeyStore()
-      },
-    })
-    expect(missingTool).toBe(1)
-    expect(openedStore).toBe(false)
-    expect(runs).toEqual([])
-    expect(stderr.join('\n')).toContain('Linux service setup requires lsof')
-
-    // Resolve the prerequisite locally without installing or invoking a real system tool.
-    writeFileSync(join(serviceBin, 'lsof'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+    // lsof is not a prerequisite: the PATH holds no lsof and the install still reaches the store.
     // A keychain that cannot answer stops the install before anything is written.
     const refused = await runCli(['service', 'install'], {
       ...base,
