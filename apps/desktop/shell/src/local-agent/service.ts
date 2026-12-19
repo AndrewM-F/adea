@@ -682,6 +682,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const leadAgent = (workspaceId: string): AgentSummary => ({
     isWorkspaceLead: true,
     keepsMemory: true,
+    profileSettings: true,
     id: leadAgentId(),
     name: 'Octy',
     roleSummary: 'Your default lead. Coordinates work across your agents.',
@@ -707,6 +708,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
       runsLeadTurns: true,
       // An agent that lives with a provider keeps its own memory there, never this machine's.
       keepsMemory: !link,
+      // Its settings are the provider's too: only an agent that runs here has a profile here.
+      ...(link ? {} : { profileSettings: true }),
       ...(link
         ? {
             external: {
@@ -1011,7 +1014,19 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const text = await openedText(message.bodySealed)
     if (text === undefined) return refuse(409, 'prompt_unreadable')
     const selected = agentOfTurn(turn, channel)
-    const agent = messagingChannel(channel) ? { ...selected, roleSummary: null } : selected
+    // The profile revision the turn was admitted with, never a later one: its instructions, and its
+    // skills that are still installed as they were turned on.
+    const admittedRevision = turn.requested?.agentProfileRevision
+    const profile =
+      typeof admittedRevision === 'number' && admittedRevision > 0
+        ? (await agentProfileAt(selected.id, admittedRevision)).settings
+        : undefined
+    const agent = {
+      ...(messagingChannel(channel) ? { ...selected, roleSummary: null } : selected),
+      ...(profile
+        ? { instructions: profile.instructions, skills: await agentTurnSkills(profile) }
+        : {}),
+    }
     const memory = memoryApplies(channel) ? await agentMemoryTexts(agent.id) : []
     // In a group the agent is one of several, and the person addressed this message to some of them.
     const group =
@@ -1499,6 +1514,317 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return { memory }
   }
 
+  // ---- agent profiles (#437) ------------------------------------------------------------------
+  // Each agent's own instructions, skills, model, effort and machine, saved as revisions. A turn is
+  // admitted with the agent's latest revision and keeps it; a save never touches a running turn,
+  // another agent, or a conversation's transcript.
+
+  const profileBinding = (agentId: string, revision: number) => ({
+    workspaceId: localWorkspace(),
+    messageId: `agent-profile:${agentId}:${revision}`,
+    field: 'body' as const,
+  })
+
+  /** The agent's settings at one revision (its latest by default); revision 0 is the defaults. */
+  async function agentProfileAt(
+    agentId: string,
+    revision?: number
+  ): Promise<Readonly<{ revision: number; settings: ApiAgentProfileSettings }>> {
+    const stored =
+      revision === undefined ? store.agentProfile(agentId) : store.agentProfileAt(agentId, revision)
+    if (!stored) return { revision: 0, settings: parseStoredAgentProfile(undefined) }
+    return {
+      revision: stored.revision,
+      settings: parseStoredAgentProfile(await openedText(stored.bodySealed)),
+    }
+  }
+
+  /** The skills installed on this machine; undefined when they cannot be read. */
+  async function installedSkills(fresh = false): Promise<readonly AgentSkillSource[] | undefined> {
+    if (!options.agentSkills) return undefined
+    return options.agentSkills.inventory(fresh).catch(() => undefined)
+  }
+
+  const pairedMachines = () => options.direct?.machines?.() ?? []
+
+  /** Where an agent's turns go when it names no machine: the choice in Settings › Machines. */
+  function defaultMachine(): AgentProfileContext['defaultMachine'] {
+    const choice: DirectChoice = options.direct?.chosen() ?? { kind: 'local' }
+    if (choice.kind === 'local') return { kind: 'this_machine', name: 'This machine', usable: true }
+    if (choice.kind === 'unavailable')
+      return { kind: 'machine', name: 'The chosen machine', usable: false }
+    const machine = pairedMachines().find((entry) => entry.id === choice.id)
+    return {
+      kind: 'machine',
+      id: choice.id,
+      name: machine?.name ?? 'The chosen machine',
+      usable: machine?.usable ?? true,
+    }
+  }
+
+  /** The machine an agent's new turns run on, or why none can. */
+  function agentDestination(
+    settings: ApiAgentProfileSettings
+  ): DirectChoice | Readonly<{ kind: 'refused'; code: string }> {
+    if (settings.runsOn.kind === 'this_machine') return { kind: 'local' }
+    if (settings.runsOn.kind === 'machine') {
+      const id = settings.runsOn.machineId
+      // A machine that is gone or revoked us takes nothing; the turn never moves elsewhere.
+      return pairedMachines().some((machine) => machine.id === id && machine.usable)
+        ? { kind: 'direct', id }
+        : { kind: 'refused', code: 'agent_target_unavailable' }
+    }
+    return options.direct?.chosen() ?? { kind: 'local' }
+  }
+
+  async function agentModelsAt(direct: string | null, workspaceId: string) {
+    if (options.agentModels) return options.agentModels(direct, workspaceId)
+    const host = await sessionAt(direct)
+    return createRelayModelConnections({
+      call: host.call,
+      workspaceId: host.workspaceId,
+      adeaWorkspaceId: workspaceId,
+      canManage: false,
+    }) as AgentModelsPort
+  }
+
+  /** The models and the workspace's default model the agent's machine serves, when it answers. */
+  async function modelContextAt(
+    choice: DirectChoice | Readonly<{ kind: 'refused'; code: string }>,
+    workspaceId: string
+  ): Promise<Pick<AgentProfileContext, 'models' | 'workspaceModel'>> {
+    if (choice.kind !== 'local' && choice.kind !== 'direct') return { models: undefined }
+    try {
+      const port = await agentModelsAt(choice.kind === 'direct' ? choice.id : null, workspaceId)
+      const [listed, defaults] = await Promise.all([
+        port.listModelConnections(workspaceId),
+        port.getWorkspaceModelDefaults(workspaceId).catch(() => undefined),
+      ])
+      const models: ApiAgentModelOption[] = listed.connections
+        .filter((connection) => connection.status === 'active')
+        .flatMap((connection) =>
+          connection.models.map((model) => ({
+            connectionRef: connection.connectionRef,
+            provider: connection.provider,
+            providerModel: model.providerModel,
+            ready: model.readiness.ready,
+            thinkingLevels: model.thinkingLevels ?? [],
+          }))
+        )
+      const lead = defaults?.defaults?.lead
+      return {
+        models: listed.availability === 'available' ? models : undefined,
+        ...(lead
+          ? {
+              workspaceModel: {
+                connectionRef: lead.connectionRef,
+                providerModel: lead.providerModel,
+                ...(lead.thinkingLevel ? { thinkingLevel: lead.thinkingLevel } : {}),
+              },
+            }
+          : {}),
+      }
+    } catch {
+      return { models: undefined }
+    }
+  }
+
+  async function agentProfileContext(
+    workspaceId: string,
+    settings: ApiAgentProfileSettings,
+    skills: readonly AgentSkillSource[] | undefined
+  ): Promise<AgentProfileContext> {
+    return {
+      skills,
+      ...(await modelContextAt(agentDestination(settings), workspaceId)),
+      machines: pairedMachines(),
+      defaultMachine: defaultMachine(),
+    }
+  }
+
+  /** The agent's conversations a save reaches, and its turns still running that keep theirs. */
+  function agentProfileAffected(agentId: string) {
+    let conversations = 0
+    let running = 0
+    for (const channel of store.listChannels()) {
+      if (channel.lifecycleState !== 'active') continue
+      const inGroup = channel.kind === 'group' && store.channelAgents(channel.id).includes(agentId)
+      const direct = channel.kind !== 'group' && agentOfChannel(channel).id === agentId
+      if (!inGroup && !direct) continue
+      conversations++
+      running += store.openLeadTurns(channel.id, inGroup ? agentId : undefined).length
+    }
+    return { conversations, running }
+  }
+
+  async function agentProfilePreview(workspaceId: string, agentId: string, draftInput: unknown) {
+    const draft = parseAgentProfileDraft(draftInput)
+    if (!draft) throw new Refusal(400, 'invalid_request')
+    const current = await agentProfileAt(agentId)
+    const skills = await installedSkills()
+    let settings: ApiAgentProfileSettings
+    try {
+      settings = normalizeAgentProfile(draft, current.settings, skills)
+    } catch (error) {
+      if (error instanceof AgentProfileRefusal) throw new Refusal(400, error.code)
+      throw error
+    }
+    const effective = effectiveAgentProfile(
+      settings,
+      await agentProfileContext(workspaceId, settings, skills)
+    )
+    return {
+      revision: current.revision,
+      settings,
+      effective,
+      affected: agentProfileAffected(agentId),
+      previewDigest: agentProfilePreviewDigest(agentId, current.revision, settings, effective),
+    }
+  }
+
+  async function agentProfileView(workspaceId: string, agentId: string) {
+    const current = await agentProfileAt(agentId)
+    const skills = await installedSkills()
+    const context = await agentProfileContext(workspaceId, current.settings, skills)
+    return {
+      agentId,
+      revision: current.revision,
+      settings: current.settings,
+      effective: effectiveAgentProfile(current.settings, context),
+      affected: agentProfileAffected(agentId),
+      options: {
+        skills: (skills ?? [])
+          .filter((skill) => skill.scope === 'global')
+          .map((skill) => ({
+            id: skill.id,
+            name: skill.name,
+            ...(skill.description ? { description: skill.description } : {}),
+            state: skill.valid && skill.digest ? ('ready' as const) : ('invalid' as const),
+          })),
+        skillsAvailable: skills !== undefined,
+        models: context.models ?? [],
+        modelsAvailable: context.models !== undefined,
+        ...(context.workspaceModel
+          ? {
+              workspaceModel: {
+                providerModel: context.workspaceModel.providerModel,
+                ...(context.workspaceModel.thinkingLevel
+                  ? { thinkingLevel: context.workspaceModel.thinkingLevel }
+                  : {}),
+              },
+            }
+          : {}),
+        machines: pairedMachines(),
+        defaultMachine: context.defaultMachine.name,
+      },
+    }
+  }
+
+  /**
+   * Saves exactly what was previewed, over the revision the editor opened: a stale revision, or a
+   * preview that no longer matches what would be saved and run, is refused and nothing changes.
+   */
+  async function saveAgentProfile(workspaceId: string, agentId: string, input: unknown) {
+    if (
+      !isRecord(input) ||
+      typeof input.expectedRevision !== 'number' ||
+      !Number.isSafeInteger(input.expectedRevision) ||
+      input.expectedRevision < 0 ||
+      typeof input.previewDigest !== 'string'
+    )
+      throw new Refusal(400, 'invalid_request')
+    const expected = input.expectedRevision
+    if ((store.agentProfile(agentId)?.revision ?? 0) !== expected)
+      throw new Refusal(409, 'agent_profile_conflict')
+    const preview = await agentProfilePreview(workspaceId, agentId, input.draft)
+    if (preview.revision !== expected) throw new Refusal(409, 'agent_profile_conflict')
+    if (preview.previewDigest !== input.previewDigest)
+      throw new Refusal(409, 'agent_profile_preview_stale')
+    const binding = profileBinding(agentId, expected + 1)
+    const sealed = await sealContent(
+      await contentKey(localWorkspace(), CKV),
+      binding,
+      JSON.stringify(preview.settings)
+    )
+    try {
+      store.insertAgentProfile(agentId, expected, { ...binding, ...sealed }, iso())
+    } catch (error) {
+      if (error instanceof LocalStoreConflict) throw new Refusal(409, 'agent_profile_conflict')
+      throw error
+    }
+    return agentProfileView(workspaceId, agentId)
+  }
+
+  /**
+   * What a new turn of the agent is admitted with: its latest profile revision, the machine it runs
+   * on, and its model and effort resolved on that machine. A configured machine or model that is not
+   * there refuses the turn; it never runs somewhere else or on another model.
+   */
+  async function admitAgentProfile(
+    workspaceId: string,
+    agentId: string,
+    explicitModels: boolean,
+    machine?: DirectChoice
+  ): Promise<
+    | Readonly<{ choice: DirectChoice; requested: Record<string, unknown> }>
+    | Readonly<{ refused: string }>
+  > {
+    const stored = store.agentProfile(agentId)
+    if (!stored)
+      return { choice: machine ?? options.direct?.chosen() ?? { kind: 'local' }, requested: {} }
+    const { revision, settings } = await agentProfileAt(agentId, stored.revision)
+    const target = machine ?? agentDestination(settings)
+    if (target.kind === 'refused') return { refused: target.code }
+    const requested: Record<string, unknown> = { agentProfileRevision: revision }
+    if (explicitModels || target.kind === 'unavailable') return { choice: target, requested }
+    const direct = target.kind === 'direct' ? target.id : null
+    let workspaceModel: AgentProfileContext['workspaceModel']
+    if (settings.effort && !settings.model)
+      workspaceModel = (await modelContextAt(target, workspaceId)).workspaceModel
+    const override = agentModelOverride(settings, workspaceModel)
+    if (override === 'none') return { choice: target, requested }
+    if (override === 'unavailable') return { refused: 'agent_model_unavailable' }
+    try {
+      const port = await agentModelsAt(direct, workspaceId)
+      const { selection } = await port.resolveWorkspaceModelSelection(workspaceId, {
+        role: 'lead',
+        override,
+      })
+      requested.requestedModelSelections = {
+        lead: {
+          selectionRef: selection.selectionRef,
+          selectionRevision: selection.selectionRevision,
+        },
+      }
+    } catch {
+      return { refused: 'agent_model_unavailable' }
+    }
+    return { choice: target, requested }
+  }
+
+  /**
+   * The skills a turn of the agent carries: those of its admitted revision that are installed and
+   * still the content that was turned on. Read when the turn is first composed, so a skill removed
+   * or changed since the save is left out.
+   */
+  async function agentTurnSkills(settings: ApiAgentProfileSettings) {
+    if (!settings.skills.length || !options.agentSkills) return []
+    const installed = await installedSkills(true)
+    const turned = []
+    for (const pick of settings.skills) {
+      if (agentSkillState(pick, installed) !== 'on') continue
+      const text = await options.agentSkills.read(pick.id).catch(() => undefined)
+      if (text === undefined) continue
+      const skill = installed!.find((entry) => entry.id === pick.id)!
+      turned.push({
+        name: skill.name,
+        ...(skill.description ? { description: skill.description } : {}),
+        body: skillBody(text),
+      })
+    }
+    return turned
+  }
+
   /**
    * `/agents...`: the lead (always there), the named agents this machine keeps, and each agent's
    * memory: the facts it is given in every one of its conversations and in no other agent's.
@@ -1598,9 +1924,22 @@ export function createLocalAgent(options: LocalAgentOptions) {
       )
       return ok(200, { agent: localAgentSummary(workspaceId, updated) })
     }
-    // Every agent here runs on this machine's host under the lead's profile, and none is filed in
-    // a project (a project's conversations are Adea's).
-    if ((third === 'profile' || third === 'project') && segments.length === 3)
+    // Every agent here runs on this machine's host under the lead's profile pin, and none is filed
+    // in a project (a project's conversations are Adea's). What an agent runs with under that pin
+    // (its instructions, skills, model, effort and machine) is its own profile settings.
+    if (third === 'profile') {
+      if (named && external?.link(named.id)) return ok(409, { code: 'local_operation_unavailable' })
+      if (segments.length === 3 && method === 'GET')
+        return ok(200, await agentProfileView(workspaceId, second))
+      if (segments.length === 4 && fourth === 'preview' && method === 'POST')
+        return ok(200, await agentProfilePreview(workspaceId, second, request.body))
+      if (segments.length === 3 && method === 'PUT')
+        return ok(200, await saveAgentProfile(workspaceId, second, request.body))
+      if (segments.length === 3 && method === 'POST')
+        return ok(409, { code: 'local_operation_unavailable' })
+      return ok(405, { code: 'method_not_allowed' })
+    }
+    if (third === 'project' && segments.length === 3)
       return ok(409, { code: 'local_operation_unavailable' })
     if (third !== 'memory') return { handled: false }
     const agentId = second
@@ -2502,11 +2841,23 @@ export function createLocalAgent(options: LocalAgentOptions) {
       const delivery = external!.deliver(externalLink.agentId, channel.id, message.id)
       return [201, { message: messageSummary(workspaceId, message), externalDelivery: delivery }]
     }
-    // The turn is bound to the host chosen now; a machine chosen but unavailable takes no turn.
-    const choice: DirectChoice = (leadTurn ? options.direct?.chosen() : undefined) ?? {
-      kind: 'local',
+    // The turn is bound to the host chosen now (or the agent's own machine) and to the agent's
+    // profile revision now; a machine chosen but unavailable takes no turn.
+    let choice: DirectChoice = { kind: 'local' }
+    let admitted: Record<string, unknown> = {}
+    if (leadTurn) {
+      const admission = await admitAgentProfile(
+        workspaceId,
+        agentOfChannel(channel).id,
+        isRecord(input.requestedModelSelections)
+      )
+      if ('refused' in admission) return [409, { code: admission.refused }]
+      choice = admission.choice
+      admitted = admission.requested
     }
     if (choice.kind === 'unavailable') return [503, { code: 'local_agent_unavailable' }]
+    // The admission waited on the machine: a retry or a twin that got here first wins.
+    if (store.message(messageId)) return [409, { code: 'conversation_conflict' }]
     const stamp = iso()
     const message = store.appendMessage({
       id: messageId,
@@ -2538,8 +2889,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
         host: choice.kind === 'direct' ? choice.id : null,
         status,
         requested:
-          isRecord(input.requestedModelSelections) || requestedFundingSource
+          isRecord(input.requestedModelSelections) ||
+          requestedFundingSource ||
+          Object.keys(admitted).length
             ? {
+                ...admitted,
                 ...(isRecord(input.requestedModelSelections)
                   ? { requestedModelSelections: input.requestedModelSelections }
                   : {}),
@@ -2557,13 +2911,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
    * @mentions, each one of the group's agents) take a turn, one each; a message that addresses
    * nobody runs nobody. An agent's answer is never a person's message, so it never starts a turn.
    */
-  function postGroupMessage(
+  async function postGroupMessage(
     workspaceId: string,
     channel: StoredChannel,
     input: Json,
     messageId: string,
     key: string | null
-  ): [number, unknown] {
+  ): Promise<[number, unknown]> {
     const requested = isRecord(input.groupAddressRequest) ? input.groupAddressRequest : undefined
     if (
       input.groupAddressRequest !== undefined &&
@@ -2586,11 +2940,19 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (agentIds.length > GROUP_ADDRESS_MAX) return [400, { code: 'too_many_agents' }]
     const links = new Map(agentIds.map((agentId) => [agentId, external?.link(agentId)]))
     const hostTurns = agentIds.filter((agentId) => !links.get(agentId))
-    // The host's turns are bound to the host chosen now; one chosen but unavailable takes none.
-    const choice: DirectChoice = (hostTurns.length ? options.direct?.chosen() : undefined) ?? {
-      kind: 'local',
+    // The host's turns are bound to the host chosen now (or each agent's own machine) and to each
+    // agent's profile revision now; one chosen but unavailable takes none.
+    const admissions = new Map<
+      string,
+      { choice: DirectChoice; requested: Record<string, unknown> }
+    >()
+    for (const agentId of hostTurns) {
+      const admission = await admitAgentProfile(workspaceId, agentId, false)
+      if ('refused' in admission) return [409, { code: admission.refused }]
+      if (admission.choice.kind === 'unavailable') return [503, { code: 'local_agent_unavailable' }]
+      admissions.set(agentId, admission)
     }
-    if (choice.kind === 'unavailable') return [503, { code: 'local_agent_unavailable' }]
+    if (store.message(messageId)) return [409, { code: 'conversation_conflict' }]
     const stamp = iso()
     const message = store.transaction(() => {
       const appended = store.appendMessage({
@@ -2611,6 +2973,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       store.insertMessageAddress(appended.id, channel.id, agentIds)
       for (const agentId of hostTurns) {
         const intentId = groupIntentId(appended.id, agentId)
+        const admission = admissions.get(agentId)!
         store.insertLeadTurn({
           intentId,
           channelId: channel.id,
