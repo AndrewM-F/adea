@@ -1,0 +1,347 @@
+import {
+  scheduledTaskFollowUps,
+  type TaskFollowUp,
+  type TaskLifecycleState,
+  type TaskPriority,
+  type TaskSummary,
+} from '@adea-ai/types'
+
+/**
+ * The Tasks overview, as one model for every place it is drawn: Agent view's Tasks sidebar, its
+ * full-size view, and the phone and web Tasks pages that follow. A Task is the one record for a
+ * piece of agent work (the board's Task, which Octy runs as lead turns in the task's
+ * conversation); this file decides how each one reads at a glance. Pure: no reads, no signals.
+ *
+ * ## Status
+ *
+ * Five words, in the order the person should look at them:
+ *
+ * - `needs_input`: the agent is waiting on the person (a question, an approval, or a run that
+ *   stopped and needs a decision).
+ * - `ready_for_review`: the agent finished and the person has not marked it done.
+ * - `working`: the agent is on it.
+ * - `on_hold`: nothing runs yet: a new task, one queued for the agent, or one whose agent finished
+ *   for now and scheduled a follow-up check for later.
+ * - `resolved`: done, cancelled or archived.
+ *
+ * The task's own lifecycle is the record; the lead turn only sharpens an In progress task, since
+ * the turn knows sooner than the board that the agent stopped to ask something.
+ */
+export type TaskOverviewStatus =
+  | 'needs_input'
+  | 'ready_for_review'
+  | 'working'
+  | 'on_hold'
+  | 'resolved'
+
+export const TASK_OVERVIEW_STATUSES: readonly TaskOverviewStatus[] = [
+  'needs_input',
+  'ready_for_review',
+  'working',
+  'on_hold',
+  'resolved',
+]
+
+/** The four a person filters by; Resolved has its own group. */
+export const TASK_OVERVIEW_FILTERS: readonly Exclude<TaskOverviewStatus, 'resolved'>[] = [
+  'needs_input',
+  'ready_for_review',
+  'working',
+  'on_hold',
+]
+
+export const TASK_OVERVIEW_STATUS_LABELS: Readonly<Record<TaskOverviewStatus, string>> = {
+  needs_input: 'Needs input',
+  ready_for_review: 'Ready for review',
+  working: 'Working',
+  on_hold: 'On hold',
+  resolved: 'Resolved',
+}
+
+/** What the open task's latest lead turn says, when it was read. */
+export type TaskTurnSignal = 'awaiting_input' | 'running' | 'completed' | 'stopped' | undefined
+
+/** A lead turn's state, as the one signal the overview needs from it. */
+export function taskTurnSignal(state: string | undefined): TaskTurnSignal {
+  switch (state) {
+    case 'awaiting_input':
+    case 'blocked':
+      return 'awaiting_input'
+    case 'prepared':
+    case 'dispatch_pending':
+    case 'starting':
+    case 'running':
+    case 'cancelling':
+    case 'unknown':
+      return 'running'
+    case 'completed':
+      return 'completed'
+    case 'failed':
+    case 'cancelled':
+    case 'timed_out':
+      return 'stopped'
+    default:
+      return undefined
+  }
+}
+
+const RESOLVED: ReadonlySet<TaskLifecycleState> = new Set(['completed', 'cancelled', 'archived'])
+
+export function taskOverviewStatus(
+  lifecycle: TaskLifecycleState,
+  turn: TaskTurnSignal = undefined
+): TaskOverviewStatus {
+  if (RESOLVED.has(lifecycle)) return 'resolved'
+  if (lifecycle === 'in_review') return 'ready_for_review'
+  if (lifecycle === 'created' || lifecycle === 'queued') return 'on_hold'
+  // In progress: the turn sharpens it.
+  if (turn === 'awaiting_input' || turn === 'stopped') return 'needs_input'
+  if (turn === 'completed') return 'ready_for_review'
+  return 'working'
+}
+
+export type TaskOverviewItem = Readonly<{
+  id: string
+  title: string
+  status: TaskOverviewStatus
+  /** One line on where it stands: the latest step, the question, or the objective. */
+  update?: string
+  priority: TaskPriority
+  updatedAt: string
+  createdAt: string
+  projectId?: string
+  channelId?: string
+  /** The task's record, for actions that write it. */
+  task: TaskSummary
+}>
+
+/** The first line of a task's objective, for its row while nothing newer says where it stands. */
+export function firstLine(text: string | undefined): string | undefined {
+  const line = text
+    ?.split('\n')
+    .map((part) => part.trim())
+    .find(Boolean)
+  return line ? line.replace(/^#+\s*/, '') : undefined
+}
+
+/**
+ * A job the lead spun off carries its own state, which sharpens an In progress task the way a
+ * lead turn does for a board task. The conversation it came from is the main chat, whose turns
+ * say nothing about this job.
+ */
+export function taskJobSignal(job: TaskSummary['job']): TaskTurnSignal {
+  switch (job?.state) {
+    case 'awaiting_input':
+    case 'manual_intervention':
+      return 'awaiting_input'
+    case 'requested':
+    case 'dispatched':
+    case 'running':
+      return 'running'
+    case 'completed':
+      return 'completed'
+    case 'failed':
+    case 'cancelled':
+      return 'stopped'
+    default:
+      return undefined
+  }
+}
+
+const roleName = (role: string) => {
+  const words = role.replaceAll(/[_-]+/g, ' ').trim() || 'Agent'
+  return `${words[0]!.toUpperCase()}${words.slice(1)}`
+}
+
+/** One line on where a job stands, for its row. */
+export function taskJobUpdate(job: NonNullable<TaskSummary['job']>): string {
+  const who = roleName(job.role)
+  switch (job.state) {
+    case 'requested':
+    case 'dispatched':
+      return `${who} · Starting`
+    case 'awaiting_input':
+      return `${who} · Waiting on you`
+    case 'manual_intervention':
+      return `${who} · Needs a decision`
+    case 'completed':
+      return `${who} · Finished, outcome sent to the chat`
+    case 'failed':
+      return `${who} · Failed, the chat has the details`
+    case 'cancelled':
+      return `${who} · Cancelled`
+    default:
+      return `${who} · On it`
+  }
+}
+
+const sameDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate()
+
+/** `3:30 AM`, `3:30 AM tomorrow`, `Mon 3:30 AM`, `Dec 24, 3:30 AM`: when a follow-up is due. */
+export function followUpWhen(dueAt: string, now: number): string {
+  const due = new Date(dueAt)
+  if (!Number.isFinite(due.getTime())) return ''
+  const time = due.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const today = new Date(now)
+  if (sameDay(due, today)) return time
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1)
+  if (sameDay(due, tomorrow)) return `${time} tomorrow`
+  const elapsed = due.getTime() - now
+  if (elapsed > 0 && elapsed < 6 * 24 * 60 * 60 * 1000)
+    return `${due.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
+  return `${due.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`
+}
+
+/** The waiting check that comes next, if the task scheduled one. */
+export function nextTaskFollowUp(task: TaskSummary): TaskFollowUp | undefined {
+  return scheduledTaskFollowUps(task.followUps)[0]
+}
+
+/** `Next check 3:30 AM tomorrow · Look at the first backup run`: a task waiting on its follow-up. */
+export function followUpUpdate(followUp: TaskFollowUp, now: number): string {
+  const when = followUpWhen(followUp.dueAt, now)
+  return when ? `Next check ${when} · ${followUp.title}` : followUp.title
+}
+
+export function taskOverviewItem(
+  task: TaskSummary,
+  signals: Readonly<{ turn?: TaskTurnSignal; update?: string; now?: number }> = {}
+): TaskOverviewItem {
+  const turn = task.job ? taskJobSignal(task.job) : signals.turn
+  const next = nextTaskFollowUp(task)
+  const base = taskOverviewStatus(task.lifecycleState, turn)
+  // Finished for now with a check scheduled: the task waits on its follow-up, not on the person.
+  const waiting = next && (base === 'ready_for_review' || base === 'on_hold')
+  const status = waiting ? 'on_hold' : base
+  const update =
+    (waiting ? followUpUpdate(next, signals.now ?? Date.now()) : undefined) ??
+    signals.update ??
+    (task.job ? taskJobUpdate(task.job) : undefined) ??
+    (status === 'needs_input' && signals.turn === 'stopped'
+      ? 'The agent stopped. Open the task to decide what happens next.'
+      : status === 'needs_input'
+        ? 'Waiting on you'
+        : firstLine(task.objective))
+  return {
+    id: task.id,
+    title: task.title,
+    status,
+    ...(update ? { update } : {}),
+    priority: task.priority,
+    updatedAt: task.updatedAt,
+    createdAt: task.createdAt,
+    ...(task.projectId ? { projectId: task.projectId } : {}),
+    ...(task.conversation.channelId ? { channelId: task.conversation.channelId } : {}),
+    task,
+  }
+}
+
+export type TaskOverviewSort = 'priority' | 'recent'
+
+const STATUS_RANK: Readonly<Record<TaskOverviewStatus, number>> = {
+  needs_input: 0,
+  ready_for_review: 1,
+  working: 2,
+  on_hold: 3,
+  resolved: 4,
+}
+const PRIORITY_RANK: Readonly<Record<TaskPriority, number>> = {
+  urgent: 0,
+  high: 1,
+  normal: 2,
+  low: 3,
+}
+
+const newestFirst = (a: TaskOverviewItem, b: TaskOverviewItem) =>
+  Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id)
+
+/**
+ * Priority: what needs the person first (status), then the task's own priority, then the newest.
+ * Recent: the newest change first, whatever its status.
+ */
+export function sortTaskOverview(
+  items: readonly TaskOverviewItem[],
+  sort: TaskOverviewSort
+): readonly TaskOverviewItem[] {
+  if (sort === 'recent') return items.toSorted(newestFirst)
+  return items.toSorted(
+    (a, b) =>
+      STATUS_RANK[a.status] - STATUS_RANK[b.status] ||
+      PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
+      newestFirst(a, b)
+  )
+}
+
+export type TaskOverviewQuery = Readonly<{
+  sort: TaskOverviewSort
+  /** Empty: every status. */
+  statuses: ReadonlySet<TaskOverviewStatus>
+  /** Undefined: every project. */
+  projectId?: string
+  search: string
+}>
+
+export const DEFAULT_TASK_OVERVIEW_QUERY: TaskOverviewQuery = {
+  sort: 'priority',
+  statuses: new Set(),
+  search: '',
+}
+
+function matches(item: TaskOverviewItem, query: TaskOverviewQuery): boolean {
+  if (query.projectId !== undefined && item.projectId !== query.projectId) return false
+  if (query.statuses.size > 0 && !query.statuses.has(item.status)) return false
+  const needle = query.search.trim().toLocaleLowerCase()
+  if (!needle) return true
+  return (
+    item.title.toLocaleLowerCase().includes(needle) ||
+    (item.update?.toLocaleLowerCase().includes(needle) ?? false)
+  )
+}
+
+export type TaskOverviewGroups = Readonly<{
+  /** Everything not resolved, in the chosen order. */
+  important: readonly TaskOverviewItem[]
+  /** Newest first, whatever the sort: a resolved task is looked up by when it ended. */
+  resolved: readonly TaskOverviewItem[]
+}>
+
+export function groupTaskOverview(
+  items: readonly TaskOverviewItem[],
+  query: TaskOverviewQuery
+): TaskOverviewGroups {
+  const shown = items.filter((item) => matches(item, query))
+  return {
+    important: sortTaskOverview(
+      shown.filter((item) => item.status !== 'resolved'),
+      query.sort
+    ),
+    resolved: sortTaskOverview(
+      shown.filter((item) => item.status === 'resolved'),
+      'recent'
+    ),
+  }
+}
+
+/** `now`, `2m`, `6h`, `3d`, `5w`: the age a row shows at its right edge. */
+export function compactAge(iso: string, now: number): string {
+  const elapsed = Math.max(0, now - Date.parse(iso))
+  if (!Number.isFinite(elapsed)) return ''
+  const minutes = Math.floor(elapsed / 60_000)
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  if (days < 7) return `${days}d`
+  return `${Math.floor(days / 7)}w`
+}
+
+/** `Updated just now`, `Updated 7h ago`: the detail header's freshness. */
+export function updatedLabel(iso: string, now: number): string {
+  const age = compactAge(iso, now)
+  if (!age) return ''
+  return age === 'now' ? 'Updated just now' : `Updated ${age} ago`
+}

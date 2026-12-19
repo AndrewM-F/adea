@@ -17,6 +17,15 @@
 // A run still working when the lease is about to lapse is reported failed (STEP_TIMED_OUT), so the
 // Control Plane can retry it within the step's maxAttempts; the session itself is left running.
 //
+// Which harness runs the step: the machine's launch default (`dev.session.launchDefault`) when the
+// person set one, as a project or global default, a device default, or their own Pi. Without any,
+// launchDefault refuses, and the step starts where the window would start a chat with nothing
+// picked: the first launchable harness in Adea's default order (`HARNESS_FAMILY_ORDER`), through
+// `dev.session.launchHarness`. Before this, every step on a machine without a launch default (one
+// with Claude Code but no Pi, say) failed as STEP_LAUNCH_REFUSED while its chats sent fine (#400).
+// Every failed attempt is written to the shell log with the Dev operation and its refusal, since
+// the report itself carries only the code.
+//
 // Quitting mid-step: `stop()` reports the attempt as STEP_WORKER_STOPPED, which the Control Plane
 // takes as the attempt handed back (it waits for a worker again without using up an attempt). The
 // claim is also written to the settings file while it runs, so when the app was killed before that
@@ -37,12 +46,14 @@ import { basename, dirname, join } from 'node:path'
 import {
   devOperationDefinitions,
   type DevCommand,
+  type DevError,
   type DevOperation,
   type DevReply,
   type DevResourceBinding,
   type Scope,
 } from '../../../../../packages/types/src/dev-runtime'
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../../../packages/types/src/device-lead-profile'
+import { HARNESS_FAMILY_ORDER } from '../../../../../packages/types/src/harness-catalog'
 import { writeFileDurably } from '../durable-file'
 import { isRecord, type PiDeviceLocalHost } from './local-credentials'
 import {
@@ -132,9 +143,80 @@ export type AutomationStepWorkerDev = Readonly<{
 }>
 
 class StepFailure extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    /** What went wrong, for the shell log only: never reported. */
+    readonly detail?: string,
+    /** The Dev refusal behind it, when the runtime refused an operation. */
+    readonly refusal?: DevError
+  ) {
     super(code)
   }
+}
+
+/** One line of a Dev refusal for the log: its code and message, nothing the agent wrote. */
+function refusalText(operation: DevOperation, error: DevError | undefined): string {
+  if (!error) return `${operation} answered without a value`
+  return `${operation} refused: ${error.code}: ${error.message.replace(/\s+/g, ' ').slice(0, 300)}`
+}
+
+/**
+ * launchDefault's refusal when no default exists at all on this machine: no project, global or
+ * device default and no Pi of the person's own. A default that exists but cannot launch refuses
+ * with another reason (or remediation), and that refusal stands: nothing else is started instead.
+ */
+function noLaunchDefault(error: DevError | undefined): boolean {
+  return (
+    error?.code === 'capability_unavailable' && error.remediation?.action === 'dev.harness.install'
+  )
+}
+
+type LaunchInstallation = Readonly<{ id: string; family: string; acp: boolean }>
+
+const knownFamily = (family: unknown): family is string =>
+  typeof family === 'string' && HARNESS_FAMILY_ORDER.some((each) => each === family)
+
+/**
+ * The installations a chat could start on, as the window reads them (dev-launch-decision.ts): an
+ * eligible one, or one held back only for being unavailable right now, of a family Adea knows.
+ */
+function launchInstallations(value: Record<string, unknown>): {
+  installations: LaunchInstallation[]
+  stale: boolean
+} {
+  const items = Array.isArray(value.items) ? value.items : []
+  const freshness = Array.isArray(value.freshness) ? value.freshness : []
+  const installations: LaunchInstallation[] = []
+  let stale = false
+  items.forEach((item, index) => {
+    if (!isRecord(item) || typeof item.id !== 'string' || !knownFamily(item.family)) return
+    if (freshness[index] === 'stale') stale = true
+    const eligibility = isRecord(item.eligibility) ? item.eligibility : {}
+    const blockers = Array.isArray(eligibility.blockers) ? eligibility.blockers : []
+    const launchable =
+      eligibility.eligible === true ||
+      (item.health !== 'unhealthy' &&
+        blockers.length > 0 &&
+        blockers.every((blocker) => isRecord(blocker) && blocker.code === 'unavailable'))
+    if (launchable)
+      installations.push({
+        id: item.id,
+        family: item.family,
+        acp: item.acpAvailability === 'available',
+      })
+  })
+  return { installations, stale }
+}
+
+/** The first installation in Adea's default family order. */
+function preferredInstallation(
+  installations: readonly LaunchInstallation[]
+): LaunchInstallation | undefined {
+  for (const family of HARNESS_FAMILY_ORDER) {
+    const found = installations.find((installation) => installation.family === family)
+    if (found) return found
+  }
+  return undefined
 }
 
 function decodeHeld(value: unknown): Held | undefined {
@@ -357,11 +439,20 @@ export function createAutomationStepWorker(options: {
   host: () => PiDeviceLocalHost | undefined
   /** Where the chosen checkout per workspace is kept (`automationStepWorkerFile`). */
   settings: Readonly<{ load(): unknown; save(value: unknown): void }>
+  /** The shell log: one line per failed attempt, with the reason. */
+  log?: (line: string) => void
   now?: () => number
   sleep?: (ms: number) => Promise<void>
   claimEveryMs?: number
   watchEveryMs?: number
 }) {
+  const log = (line: string) => {
+    try {
+      options.log?.(`automation step worker: ${line}`)
+    } catch {
+      // A log that cannot be written never changes the step's outcome.
+    }
+  }
   const now = () => options.now?.() ?? Date.now()
   const sleep =
     options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -405,11 +496,74 @@ export function createAutomationStepWorker(options: {
     let reply: DevReply
     try {
       reply = await options.dev.dispatch(command(scope, operation, body, extra))
-    } catch {
-      throw new StepFailure('STEP_DEV_UNAVAILABLE')
+    } catch (error) {
+      throw new StepFailure(
+        'STEP_DEV_UNAVAILABLE',
+        `${operation} did not answer: ${error instanceof Error ? error.message : String(error)}`
+      )
     }
-    if (!reply.ok || !isRecord(reply.value)) throw new StepFailure('STEP_LAUNCH_REFUSED')
+    if (!reply.ok)
+      throw new StepFailure('STEP_LAUNCH_REFUSED', refusalText(operation, reply.error), reply.error)
+    if (!isRecord(reply.value))
+      throw new StepFailure('STEP_LAUNCH_REFUSED', refusalText(operation, undefined))
     return reply.value
+  }
+
+  /**
+   * Where a chat with nothing picked would start: the first launchable installation in the default
+   * order. An empty or stale inventory is looked at again first (detection only, nothing is run),
+   * as the window does, since the inventory is filled only by a scan.
+   */
+  const fallbackInstallation = async (scope: Scope): Promise<LaunchInstallation | undefined> => {
+    const read = await dev(scope, 'dev.harness.inventory', {})
+    const first = launchInstallations(read)
+    if (first.installations.length > 0 && !first.stale)
+      return preferredInstallation(first.installations)
+    const refreshed = await dev(scope, 'dev.harness.inventoryRefresh', { probe: 'none' })
+    return preferredInstallation(launchInstallations(refreshed).installations)
+  }
+
+  /** Starts the step's agent: the launch default, else the harness a chat would start on. */
+  const launch = async (
+    scope: Scope,
+    session: Readonly<{ runtimeSessionId: string; generation: number }>,
+    resource: DevResourceBinding,
+    claim: Claim,
+    key: string
+  ): Promise<Record<string, unknown>> => {
+    const body = {
+      runtimeSessionId: session.runtimeSessionId,
+      expectedGeneration: session.generation,
+      agentProfileId: DEVICE_LEAD_PROFILE_PIN.profileId,
+      agentProfileVersion: 1,
+      initialPrompt: stepPrompt(claim),
+    }
+    try {
+      return await dev(
+        scope,
+        'dev.session.launchDefault',
+        { ...body, attachTerminal: true },
+        { resource, idempotencyKey: `${key}:launch` }
+      )
+    } catch (error) {
+      if (!(error instanceof StepFailure) || !noLaunchDefault(error.refusal)) throw error
+    }
+    const installation = await fallbackInstallation(scope)
+    if (!installation)
+      throw new StepFailure(
+        'STEP_LAUNCH_REFUSED',
+        'no launch default is set and no harness that can start a session is installed here'
+      )
+    log(
+      `run ${claim.runId} step ${claim.stepId}: no launch default here, starting ${installation.family} (${installation.id})`
+    )
+    // An ACP harness runs as its own process; any other runs in the session's terminal.
+    return dev(
+      scope,
+      'dev.session.launchHarness',
+      { ...body, harnessInstallationId: installation.id, attachTerminal: !installation.acp },
+      { resource, idempotencyKey: `${key}:launch-harness` }
+    )
   }
 
   /** The workspace the worker serves now, with its scope and checkout, or undefined to idle. */
@@ -438,9 +592,13 @@ export function createAutomationStepWorker(options: {
   ): Promise<Omit<AutomationStepReport, 'runId' | 'stepId' | 'attempt'>> => {
     const checkout = (await checkoutsIn(scope)).find((item) => item.id === worktreeId)
     if (!checkout || typeof checkout.projectId !== 'string' || typeof checkout.repoId !== 'string')
-      throw new StepFailure('STEP_CHECKOUT_MISSING')
+      throw new StepFailure(
+        'STEP_CHECKOUT_MISSING',
+        `checkout ${worktreeId} is not among this machine's checkouts`
+      )
     const root = typeof checkout.canonicalRoot === 'string' ? checkout.canonicalRoot : undefined
-    if (claim.output && !root) throw new StepFailure('STEP_CHECKOUT_MISSING')
+    if (claim.output && !root)
+      throw new StepFailure('STEP_CHECKOUT_MISSING', `checkout ${worktreeId} has no folder`)
     // One attempt is one session: a repeat of this create after a lost answer is the same one.
     // The pre-rename key, kept so an attempt that spans the upgrade still reuses its session.
     const key = `workflow-step:${claim.runId}:${claim.stepId}:${claim.attempt}`
@@ -453,9 +611,13 @@ export function createAutomationStepWorker(options: {
     const runtimeSessionId = session.id
     const generation = session.generation
     if (typeof runtimeSessionId !== 'string' || typeof generation !== 'number')
-      throw new StepFailure('STEP_LAUNCH_REFUSED')
+      throw new StepFailure('STEP_LAUNCH_REFUSED', 'dev.session.create answered without a session')
     if (current) current = { ...current, runtimeSessionId }
-    const resource = { kind: 'runtime_session', id: runtimeSessionId, generation }
+    const resource: DevResourceBinding = {
+      kind: 'runtime_session',
+      id: runtimeSessionId,
+      generation,
+    }
     await dev(
       scope,
       'dev.session.rename',
@@ -466,21 +628,10 @@ export function createAutomationStepWorker(options: {
       },
       { resource }
     ).catch(() => undefined)
-    const launched = await dev(
-      scope,
-      'dev.session.launchDefault',
-      {
-        runtimeSessionId,
-        expectedGeneration: generation,
-        agentProfileId: DEVICE_LEAD_PROFILE_PIN.profileId,
-        agentProfileVersion: 1,
-        initialPrompt: stepPrompt(claim),
-        attachTerminal: true,
-      },
-      { resource, idempotencyKey: `${key}:launch` }
-    )
+    const launched = await launch(scope, { runtimeSessionId, generation }, resource, claim, key)
     const harnessRunId = launched.id
-    if (typeof harnessRunId !== 'string') throw new StepFailure('STEP_LAUNCH_REFUSED')
+    if (typeof harnessRunId !== 'string')
+      throw new StepFailure('STEP_LAUNCH_REFUSED', 'the launch answered without a harness run')
     const outputReference = `dev-session:${runtimeSessionId}`
     const started = now()
     let seenWorking = false
@@ -608,9 +759,23 @@ export function createAutomationStepWorker(options: {
     let result: Omit<AutomationStepReport, 'runId' | 'stepId' | 'attempt'>
     try {
       result = await run(serve.scope, serve.worktreeId, claim)
+      if (result.outcome === 'failed')
+        log(
+          `run ${claim.runId} step ${claim.stepId} attempt ${claim.attempt} failed: ${result.failureCode ?? 'STEP_FAILED'} (${result.summary})`
+        )
     } catch (error) {
       const code = error instanceof StepFailure ? error.code : 'STEP_WORKER_FAILED'
+      const detail =
+        error instanceof StepFailure
+          ? error.detail
+          : error instanceof Error
+            ? error.message
+            : String(error)
       result = { outcome: 'failed', failureCode: code, summary: 'The step could not start.' }
+      if (code !== 'STEP_WORKER_STOPPED')
+        log(
+          `run ${claim.runId} step ${claim.stepId} attempt ${claim.attempt} could not start: ${code}${detail ? ` (${detail})` : ''}`
+        )
     }
     try {
       await options.lane.report(serve.workspaceId, {

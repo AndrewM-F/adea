@@ -10,7 +10,7 @@ import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { SharedDevUtilityHost } from '@adea-ai/dev-view/utility-host'
 import type { SceneStartPosition } from '@adea-ai/spatial'
 import type { SimSceneEntity } from '@adea-ai/spatial/sim-bridge'
-import type { AgentThreads } from '@adea-ai/workspace-ui/agent-threads'
+import type { AgentTasks } from '@adea-ai/workspace-ui/agent-tasks'
 import type { AppLibraryPageProps } from '@adea-ai/workspace-ui/app-library-page'
 import type {
   ConventionalWorkspaceShell,
@@ -163,8 +163,8 @@ declare module '@adea-ai/app-sdk/host' {
     devWorkspace: DevWorkspaceService
     /** The Agent app's shell wiring (built-in Agent and Kanban only). */
     agentWorkspace: AgentWorkspaceService
-    /** The open conversation's Threads, beside Agent and Virtual (built-in only). */
-    agentThreads: ComponentProps<typeof AgentThreads>
+    /** The open conversation's Tasks, beside Agent and Virtual (built-in only). */
+    agentTasks: ComponentProps<typeof AgentTasks>
     /** The Virtual app's shell wiring (built-in Virtual only). */
     virtualWorkspace: VirtualWorkspaceService
   }

@@ -321,7 +321,11 @@ export function createDesktopHttpSessionBroker({
 
 export type DesktopSessionState =
   | Readonly<{ session: DesktopSession; status: 'authenticated' }>
-  | Readonly<{ reason: 'network_unavailable'; status: 'offline' }>
+  /**
+   * The saved sign-in could not be checked: Adea did not answer (`network_unavailable`), or the
+   * credential store did not answer in time (`vault_unavailable`). Either way it is kept.
+   */
+  | Readonly<{ reason: 'network_unavailable' | 'vault_unavailable'; status: 'offline' }>
   | Readonly<{ status: 'unauthenticated' }>
 
 function isNetworkUnavailable(error: unknown) {
@@ -383,7 +387,10 @@ export function createDesktopSessionManager({
         let stored: DesktopSession | null
         try {
           const value = await loadVaultForStartup()
-          if (value === vaultLoadTimedOut) return { status: 'unauthenticated' as const }
+          // A slow credential store says nothing about the sign-in: keep it and try again later,
+          // rather than opening signed out (a relaunch while the shell is still busy booting).
+          if (value === vaultLoadTimedOut)
+            return { reason: 'vault_unavailable' as const, status: 'offline' as const }
           stored = value ? parseDesktopSession(value) : null
           if (stored && Date.parse(stored.expiresAt) <= Date.now()) {
             throw new Error('Desktop session expired')

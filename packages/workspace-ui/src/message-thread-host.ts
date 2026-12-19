@@ -1,9 +1,9 @@
 import { createSignal } from 'solid-js'
 
 /**
- * Where an open message thread is drawn: Agent view's Threads sidebar registers its slot here
+ * Where an open message thread is drawn: Agent view's Tasks sidebar registers its slot here
  * while it is open, and the conversation draws the thread into it at the sidebar's full width
- * instead of opening a second column beside the transcript. With no slot (Threads closed, or a
+ * instead of opening a second column beside the transcript. With no slot (Tasks closed, or a
  * host without it) the conversation keeps its own thread column.
  */
 const [messageThreadHost, setHost] = createSignal<HTMLElement | undefined>(undefined, {

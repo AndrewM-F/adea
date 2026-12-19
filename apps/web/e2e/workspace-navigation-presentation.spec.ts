@@ -155,7 +155,7 @@ test('the top bar draws only the sidebar toggles the open view composes', async 
   await expect(divider).toHaveCount(1)
 })
 
-test('Agent view puts Threads in the right sidebar instead of the developer utilities', async ({
+test('Agent view puts Tasks in the right sidebar instead of the developer utilities', async ({
   page,
 }) => {
   await page.route('**' + path, (route) =>
@@ -173,17 +173,17 @@ test('Agent view puts Threads in the right sidebar instead of the developer util
   await page.waitForFunction(() => Boolean(window.workspaceNavigationPresentationHarness))
 
   await page.evaluate(() => window.workspaceNavigationPresentationHarness.showAgent())
-  const threads = page.getByRole('complementary', { name: 'Threads' })
-  await expect(threads).toBeVisible()
+  const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
+  await expect(tasksPanel).toBeVisible()
   await expect(page.getByLabel('Shared developer utilities')).toHaveCount(0)
-  await expect(threads.getByText('Open a conversation to see its threads.')).toBeVisible()
+  await expect(tasksPanel.getByText('No tasks yet.', { exact: false })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Collapse threads', exact: true }).click()
-  await expect(threads).toHaveCount(0)
-  const opener = page.getByRole('button', { name: 'Expand threads', exact: true })
+  await page.getByRole('button', { name: 'Collapse tasks', exact: true }).click()
+  await expect(tasksPanel).toHaveCount(0)
+  const opener = page.getByRole('button', { name: 'Expand tasks', exact: true })
   await expect(opener).toBeFocused()
   await opener.click()
-  await expect(threads).toBeVisible()
+  await expect(tasksPanel).toBeVisible()
 })
 
 /** Mounts the production navigation on a bare `/?view=dev` entry: no fixture

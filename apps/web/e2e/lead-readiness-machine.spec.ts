@@ -117,7 +117,7 @@ test('before any key the lead is blocked with its remedy, no model runs, and a d
     page.getByText('No provider yet. Add one to give your agents a model.')
   ).toBeVisible()
   await expect(page.getByText('No model connections yet', { exact: true })).toBeVisible()
-  for (const label of ['Lead', 'Threads', 'Direct sessions'])
+  for (const label of ['Lead', 'Tasks', 'Direct sessions'])
     await expect(defaultTrigger(page, label)).toContainText('Choose a model')
   await defaultTrigger(page, 'Lead').click()
   await expect(page.getByRole('option')).toHaveCount(0)
@@ -179,7 +179,7 @@ test('a key on this machine makes the lead ready on its own provider; revoking t
   await expect(defaultTrigger(page, 'Lead')).toContainText('gpt-fixture')
   await expect(defaultTrigger(page, 'Lead')).toContainText('OpenAI')
   // The child selection is its own saved default, following the lead's first model.
-  await expect(defaultTrigger(page, 'Threads')).toContainText('gpt-fixture')
+  await expect(defaultTrigger(page, 'Tasks')).toContainText('gpt-fixture')
   await expect(leadState(page)).toHaveAttribute('data-state', 'setup_ready')
 
   // A second provider's key and connection exist on the same machine, ready but never chosen.

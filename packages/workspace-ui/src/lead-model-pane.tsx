@@ -28,8 +28,8 @@ import { type JSX } from '@solidjs/web'
 import { connectLocalMachine } from './machine-connection'
 import { createClientRequestId } from './request-id'
 import { providerModelNotice } from './lead-model-notices'
-import { modelDefaultsChoices, projectModelReadiness, threadsFollowLead } from './lead-model-state'
-import { pinnedThreadsModel, pinThreadsModel } from './threads-model-pin'
+import { modelDefaultsChoices, projectModelReadiness, subtasksFollowLead } from './lead-model-state'
+import { pinnedSubtasksModel, pinSubtasksModel } from './subtasks-model-pin'
 import { ModelPaneNotice, type ModelPaneNoticeTone } from './model-pane-notice'
 import { focusWithAttention } from './focus-attention'
 import { ProviderMark } from './provider-mark'
@@ -39,7 +39,7 @@ import { WorkspaceLeadStatus } from './workspace-lead-status'
 
 const roles: readonly { role: ApiModelRole; label: string; verb: string }[] = [
   { role: 'lead', label: 'Lead', verb: 'Lead now uses' },
-  { role: 'child', label: 'Threads', verb: 'Threads now use' },
+  { role: 'child', label: 'Tasks', verb: 'Tasks now use' },
   { role: 'direct', label: 'Direct sessions', verb: 'Direct sessions now use' },
 ]
 
@@ -57,11 +57,11 @@ type ModelOption = Readonly<{
   choice: ApiModelChoice
   /** A saved default whose connection can no longer be chosen: shown, never offered. */
   disabled?: boolean
-  /** Threads only: the entry that keeps Threads on whatever model the lead uses. */
+  /** Subtasks only: the entry that keeps Subtasks on whatever model the lead uses. */
   followsLead?: boolean
 }>
 
-/** The value of the Threads entry that follows the lead; never a connection's value. */
+/** The value of the Subtasks entry that follows the lead; never a connection's value. */
 const FOLLOW_LEAD_VALUE = '\u0000follow-lead'
 
 type Notice = Readonly<{
@@ -170,11 +170,11 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     void connections.refetch()
     void defaults.refetch()
   }
-  /** The Threads model picked on purpose for this workspace, if any (see `threads-model-pin`). */
-  const pinned = () => pinnedThreadsModel(props.workspaceId)
+  /** The Subtasks model picked on purpose for this workspace, if any (see `subtasks-model-pin`). */
+  const pinned = () => pinnedSubtasksModel(props.workspaceId)
   /**
-   * Saves `choice` for `role`. For Threads, `follow` is the "Same as lead" entry: Threads follow
-   * the lead from now on. Any other Threads pick is pinned, even when it is the lead's model.
+   * Saves `choice` for `role`. For Subtasks, `follow` is the "Same as lead" entry: Subtasks follow
+   * the lead from now on. Any other Subtasks pick is pinned, even when it is the lead's model.
    */
   const setDefault = async (role: ApiModelRole, choice: ApiModelChoice, follow = false) => {
     const page = configured()
@@ -193,20 +193,20 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     const verb = roles.find((item) => item.role === role)!.verb
     const message =
       role === 'child' && follow
-        ? 'Saved. Threads now follow the lead.'
-        : role === 'lead' && threadsFollowLead(page?.defaults, pinned())
-          ? `Saved. ${verb} ${choice.providerModel}. Threads follow the lead.`
+        ? 'Saved. Tasks now follow the lead.'
+        : role === 'lead' && subtasksFollowLead(page?.defaults, pinned())
+          ? `Saved. ${verb} ${choice.providerModel}. Subtasks follow the lead.`
           : `Saved. ${verb} ${choice.providerModel}.`
-    // Threads intent is kept beside the saved defaults, which have no room for it.
-    const settleThreads = () => {
-      if (role === 'child') pinThreadsModel(workspaceId, follow ? null : choice)
+    // Subtasks intent is kept beside the saved defaults, which have no room for it.
+    const settleSubtasks = () => {
+      if (role === 'child') pinSubtasksModel(workspaceId, follow ? null : choice)
     }
     const current = page?.defaults?.[role]
-    // The saved model is already this one: only the Threads intent (if any) changes.
+    // The saved model is already this one: only the Subtasks intent (if any) changes.
     if (current && sameModel(current, choice)) {
-      const wasFollowing = threadsFollowLead(page?.defaults, pinned())
+      const wasFollowing = subtasksFollowLead(page?.defaults, pinned())
       if (role !== 'child' || wasFollowing === follow) return
-      settleThreads()
+      settleSubtasks()
       setFailed(undefined)
       setSaved(message)
       return
@@ -220,7 +220,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         expectedRevision: page?.defaults?.revision ?? 0,
         idempotencyKey: createClientRequestId(),
       })
-      settleThreads()
+      settleSubtasks()
       // Marked even if this pane was disposed mid-save: the default is persisted.
       markWorkspaceLeadChanged(workspaceId)
       if (workspaceId === props.workspaceId) setSaved(message)
@@ -281,7 +281,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       disabled: true,
     }
   }
-  /** Threads' entry that follows the lead: offered while the lead has a model. */
+  /** The Subtasks entry that follows the lead: offered while the lead has a model. */
   const followOption = (): ModelOption | undefined => {
     const lead = configured()?.defaults?.lead
     if (!lead) return undefined
@@ -311,7 +311,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     if (
       role === 'child' &&
       configured()?.defaults?.lead &&
-      threadsFollowLead(configured()?.defaults, pinned())
+      subtasksFollowLead(configured()?.defaults, pinned())
     )
       return followOption()
     if (!choice) return undefined

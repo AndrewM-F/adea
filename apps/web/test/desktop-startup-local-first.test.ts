@@ -178,10 +178,38 @@ test('an offline or failed restore behind the local workspace changes nothing', 
       openRestored: async () => {
         replaced = true
       },
+      retryDelaysMs: [0, 0],
     })
     await signedIn
     expect(replaced).toBe(false)
   }
+})
+
+test('a sign-in that could not be checked at launch is checked again and then restored', async () => {
+  // A relaunch: the shell holds the sign-in but is still booting, so the first check cannot
+  // answer. The window must not stay signed out for the rest of the run.
+  const answers = [
+    { reason: 'vault_unavailable' as const, status: 'offline' as const },
+    { reason: 'network_unavailable' as const, status: 'offline' as const },
+    { session: saved, status: 'authenticated' as const },
+  ]
+  const waits: number[] = []
+  const opened: (string | undefined)[] = []
+  const { signedIn } = await openDesktopWorkspaceForStartup({
+    requestIsCurrent: () => true,
+    openLocal: async () => true,
+    restore: async () => answers.shift() ?? { status: 'unauthenticated' },
+    openRestored: async (session) => {
+      opened.push(session?.sessionId)
+    },
+    retryDelaysMs: [3, 10, 30],
+    wait: async (ms) => {
+      waits.push(ms)
+    },
+  })
+  await signedIn
+  expect(waits).toEqual([3, 10])
+  expect(opened).toEqual([saved.sessionId])
 })
 
 test('a newer request supersedes the sign-in restored behind the local workspace', async () => {

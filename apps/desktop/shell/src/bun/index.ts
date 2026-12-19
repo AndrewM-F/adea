@@ -90,6 +90,7 @@ import {
   createSystemKeychainPort,
   describeSavedSignIn,
 } from '../desktop-auth-store'
+import { createDesktopSessionRefresher } from '../desktop-session-refresh'
 import {
   createIdentityCommandSurface,
   type DevRuntimeStatus,
@@ -782,6 +783,14 @@ const authStore = createDesktopAuthStore({
 await prepareDesktopAuthStore(authStore)
 shellLog(`desktop shell: ${describeSavedSignIn(() => authStore.loadUserSession())}`)
 const loadDesktopSession = createDesktopSessionLoader(authStore)
+// Every window's sign-in refresh runs here, so a page reload or a second window cannot lose the
+// rotated credential and sign the app out on the next start.
+const sessionRefresher = createDesktopSessionRefresher({
+  cloudOrigin: CLOUD_ORIGIN,
+  shellOrigin: SHELL_ORIGIN,
+  load: loadDesktopSession,
+  save: (session) => authStore.saveUserSession(session),
+})
 const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,
   verifier: identityVerifier,
@@ -1228,6 +1237,8 @@ const automations = createAutomationsHost({
 const automationStepWorker = createAutomationStepWorker({
   lane: automations,
   host: () => piDevice.localHost(),
+  // A step that could not start says why here: the report carries only its code.
+  log: shellLog,
   // Named workflow-step-worker.json before adea#445: read once from there, then moved.
   settings: automationStepWorkerFile(
     join(DATA_DIR, 'desktop-state', 'automation-step-worker.json'),
@@ -1258,6 +1269,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   automations,
   standingRules,
   authStore,
+  sessionRefresher,
   appVersion: APP_VERSION,
   localAgent,
   relayApprovals: {
@@ -1924,6 +1936,10 @@ const piDevice = createPiDeviceManager({
     isReleaseDesktopBuild(CLIENT_ROOT)
   ),
   readSession: loadDesktopSession,
+  onHostedPairingFailed: (code) =>
+    shellLog(
+      `desktop shell: this machine could not join the signed-in workspace (${code}); it serves locally meanwhile`
+    ),
   currentWorkspaceId: () =>
     identity.identityKind() === 'guest' ? undefined : identity.currentScope().workspaceId,
   localWorkspaceId: () => identity.currentScope().workspaceId,

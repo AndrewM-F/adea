@@ -1,0 +1,2 @@
+ALTER TABLE "app"."tasks" ADD COLUMN "follow_ups" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "app"."tasks" ADD CONSTRAINT "tasks_follow_ups_bounded" CHECK (jsonb_typeof("app"."tasks"."follow_ups") = 'array' and jsonb_array_length("app"."tasks"."follow_ups") <= 20);
