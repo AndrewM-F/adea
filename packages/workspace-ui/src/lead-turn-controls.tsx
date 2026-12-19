@@ -156,7 +156,9 @@ export function LeadTurnControls(props: {
     }
   )
   // A just-sent turn is prepared once, by itself. A refusal then says why, and nothing retries it:
-  // Review stays there for the person to try again.
+  // Review stays there for the person to try again. A prepare that was never tried (the first read
+  // failed, or another read was still running) is tried on the next settled read instead of never:
+  // such a turn used to sit unprepared and read as if Adea could not prepare turns (adea#454).
   const reviewed = new Set<string>()
   const reviewSent = async (intentId: string) => {
     const turn = view().turn
@@ -166,12 +168,31 @@ export function LeadTurnControls(props: {
       turn.state !== 'blocked' ||
       turn.dispatchId ||
       view().lastRefusal ||
-      view().notice
+      view().notice ||
+      view().setupFailure ||
+      view().hostUnreachable ||
+      view().loading ||
+      view().busy
     )
       return
     reviewed.add(intentId)
-    await controller.prepare()
+    if (!(await controller.prepare())) reviewed.delete(intentId)
   }
+  createEffect(
+    () => {
+      const turn = view().turn
+      return props.sent &&
+        props.receipt &&
+        turn?.intentId === props.receipt.intentId &&
+        !view().loading &&
+        !view().busy
+        ? turn.intentId
+        : undefined
+    },
+    (intentId) => {
+      if (intentId) void reviewSent(intentId)
+    }
+  )
   const funding = createMemo(() =>
     leadTurnFunding({
       workspaceId: props.workspaceId,

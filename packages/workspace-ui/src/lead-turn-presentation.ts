@@ -138,12 +138,17 @@ export function leadTurnSetupCopy(
       return LEAD_TURN_ANSWER_INVALID_COPY
     case 'PREPARE_FAILED':
       return 'Nothing ran. Octy couldn’t prepare this turn. Try again.'
+    case 'RELAY_INTENT_EXPIRED':
+      return 'Nothing ran. This turn expired before it reached the machine. Send again.'
     default:
       return `Nothing ran. Octy couldn’t prepare this turn: ${setupFailure}.`
   }
   switch (reasonCode) {
+    // Adea records this on every turn no window has prepared yet: its own reads carry no runtime,
+    // so it never meant the service was down. In a signed-in workspace it reads this way when the
+    // window never handed the turn to the machine (adea#454, Dec 19 device run).
     case 'ADMISSION_SERVICE_UNAVAILABLE':
-      return 'Nothing ran. ADEA can’t prepare Octy turns right now.'
+      return 'Nothing ran. This window didn’t hand the turn to the machine. Review to try again.'
     case 'FUNDING_CONFIRMATION_REQUIRED':
       return 'Nothing ran. No payer was confirmed for this turn.'
     case 'RUNTIME_RESPONSE_INVALID':

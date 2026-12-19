@@ -1167,6 +1167,34 @@ test('a prepare that leaves the turn unprepared keeps why, across the refresh af
   expect(unconnected.controller.view.setupFailure).toBeNull()
 })
 
+test('an intent too old to reach the machine keeps saying so after the refresh (adea#454)', async () => {
+  const blocked: ApiLeadTurnStatus = {
+    ...admitted(),
+    state: 'blocked',
+    availability: 'unavailable',
+    reasonCode: 'ADMISSION_SERVICE_UNAVAILABLE',
+    executionId: undefined,
+    attemptId: undefined,
+    selectionRef: undefined,
+    selectionRevision: undefined,
+    preparationRef: undefined,
+    preparationExpiresAt: undefined,
+  }
+  const h = fixture(blocked)
+  h.overrides.prepare = async () => ({ leadTurn: blocked, machineQueue: { state: 'expired' } })
+  expect(await h.controller.prepare()).toBe(true)
+  expect(h.calls).toEqual(['prepare', 'status'])
+  // The refresh cleared the expiry notice; the turn still names why it never ran.
+  expect(h.controller.view.notice).toBeNull()
+  expect(h.controller.view.setupFailure).toBe('RELAY_INTENT_EXPIRED')
+})
+
+test('a prepare that was not tried says so, so the sent turn is tried again later', async () => {
+  const h = fixture(null)
+  expect(await h.controller.prepare()).toBe(false)
+  expect(h.calls).toEqual([])
+})
+
 test('a failed prepare is named by a bounded code, never by its text', () => {
   expect(leadTurnSetupFailure({ code: 'MACHINE_NOT_CONNECTED' })).toBe('MACHINE_NOT_CONNECTED')
   expect(leadTurnSetupFailure({ code: 'RELAY_SESSION_NOT_APPROVED' })).toBe(
