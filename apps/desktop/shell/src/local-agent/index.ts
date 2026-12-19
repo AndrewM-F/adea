@@ -1,6 +1,7 @@
 // Wires this machine's conversation store to its device identity and its running Pi host.
 import { join } from 'node:path'
 
+import type { ActivityEvent } from '@adea-ai/dev-view/chat/notifications'
 import type { Project } from '../../../../../packages/types/src/dev-runtime'
 import type { DesktopAuthKeychainPort } from '../desktop-auth-store'
 import type { VaultKeyStore } from '../dev-runtime/vault'
@@ -53,6 +54,8 @@ export function createDeviceLocalAgent(
     externalAgentSecretsService?: string
     log?: (line: string) => void
     storePath?: string
+    /** Background updates for delivery (adea#439). */
+    activity?: (event: ActivityEvent) => void
   }>
 ) {
   const secretsService = options.externalAgentSecretsService ?? EXTERNAL_AGENT_SECRETS_SERVICE
@@ -86,6 +89,7 @@ export function createDeviceLocalAgent(
     deviceHomeHistory: options.deviceHomeHistory,
     authorizeProjects: options.authorizeProjects,
     authorizeProjectConversations: options.authorizeProjectConversations,
+    ...(options.activity ? { activity: options.activity } : {}),
     ...(options.externalAgentCloud
       ? {
           externalAgents: {

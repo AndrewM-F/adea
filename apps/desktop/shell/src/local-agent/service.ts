@@ -13,6 +13,8 @@ import { TelegramError, type PrivateMessage } from './messaging/telegram'
 import { createDeliveryBackoff } from './delivery-backoff'
 import { createHash } from 'node:crypto'
 
+import type { ActivityEvent, ActivityKind } from '@adea-ai/dev-view/chat/notifications'
+
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { createRelayLeadTurn } from '@adea-ai/api-client/relay-lead-turn'
 import { createRelayModelConnections } from '@adea-ai/api-client/relay-model-connections'
@@ -151,7 +153,16 @@ export type LocalAgentOptions = Readonly<{
    * credential store for each link's keys. Absent, no external agent can be linked here.
    */
   externalAgents?: Pick<ExternalAgentRelayOptions, 'cloud' | 'secrets' | 'log' | 'fetchImpl'>
+  /**
+   * Background updates (adea#439): a turn that needs input, finished or failed, and a task Octy
+   * started that is ready for review. Each carries a stable source id; delivery decides whether it
+   * notifies or only stays in history. The message in the conversation is the in-app record.
+   */
+  activity?: (event: ActivityEvent) => void
 }>
+
+/** The scope key of this machine's own conversations in background-update records. */
+export const localActivityScopeKey = (workspaceId: string) => `local:${workspaceId}`
 
 /** The directly paired machine that runs turns, when one is chosen (local-agent/direct-host.ts). */
 export type DirectLeadHost = Readonly<{
@@ -773,6 +784,58 @@ export function createLocalAgent(options: LocalAgentOptions) {
     (turn.agentId ? agentNamed(turn.agentId) : undefined) ??
     (channel ? agentOfChannel(channel) : agentNamed(leadAgentId())!)
 
+  /** Hands one background update to delivery; presentation never affects the turn itself. */
+  function announce(
+    turn: Pick<StoredLeadTurn, 'agentId' | 'channelId' | 'messageId'>,
+    id: string,
+    kind: ActivityKind,
+    startedByPerson: boolean
+  ) {
+    if (!options.activity) return
+    try {
+      const workspaceId = localWorkspace()
+      const agentId = agentOfTurn(turn, store.channel(turn.channelId))?.id
+      options.activity({
+        id,
+        kind,
+        source: 'agent',
+        scopeKey: localActivityScopeKey(workspaceId),
+        ...(agentId ? { agentId } : {}),
+        startedByPerson,
+        link: { workspaceId, channelId: turn.channelId, messageId: turn.messageId },
+      })
+    } catch {
+      // A failed notification never fails the turn's own record.
+    }
+  }
+
+  /**
+   * Saves a turn's status and announces a real change of state: the same state read again after a
+   * reconnect is not a change. The id names the turn, its attempt and the state, so a replay of one
+   * transition is one event.
+   */
+  function saveTurnStatus(intentId: string, status: Record<string, unknown>) {
+    const before = store.leadTurn(intentId)
+    store.saveLeadTurnStatus(intentId, status)
+    if (!before || before.restored || before.status.state === status.state) return
+    const kind: ActivityKind | undefined =
+      status.state === 'awaiting_input'
+        ? 'awaiting_input'
+        : status.state === 'completed'
+          ? 'completed'
+          : status.state === 'failed' || status.state === 'timed_out'
+            ? 'failed'
+            : undefined
+    if (!kind) return
+    const attempt =
+      typeof status.attemptId === 'string'
+        ? status.attemptId
+        : typeof status.dispatchId === 'string'
+          ? status.dispatchId
+          : 'none'
+    announce(before, `lead:${intentId}:${attempt}:${kind}`, kind, true)
+  }
+
   /** Who said a message, by display name: the owner reads "Person", an agent its own name. */
   const authorName = (message: Pick<StoredMessage, 'sender'>) =>
     message.sender.kind === 'agent'
@@ -1331,6 +1394,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
           key
         )
       published++
+      // A task Octy ran finished: ready for review, or failed. A cancelled one only stays in
+      // history, since the person (or Octy on their behalf) stopped it.
+      if (child.state !== 'cancelled')
+        announce(turn, key, child.state === 'completed' ? 'ready_for_review' : 'failed', false)
     }
     return published
   }
@@ -1410,7 +1477,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         status = { ...rest, availability: 'unavailable', reasonCode: 'PUBLICATION_WITHHELD' }
       }
     }
-    store.saveLeadTurnStatus(intentId, status)
+    saveTurnStatus(intentId, status)
     switch (step) {
       case 'progress':
         return {
@@ -2338,7 +2405,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         await driver.cancel(turn.intentId, turn.status as never)
         runtimeCancelRequested = true
       } else
-        store.saveLeadTurnStatus(turn.intentId, {
+        saveTurnStatus(turn.intentId, {
           ...turn.status,
           state: 'cancelled',
           reasonCode: 'CANCELLED_BY_PERSON',
@@ -2696,7 +2763,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       [error.answer as unknown as RelayLeadAnswer],
       { now: iso, ...servedProfile(turn) }
     )
-    if (failed) store.saveLeadTurnStatus(turn.intentId, failed)
+    if (failed) saveTurnStatus(turn.intentId, failed)
     return failed !== undefined
   }
 
@@ -2741,7 +2808,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       const latest = store.leadTurn(earlier.intentId)
       if (!latest || !isRunningTurn(latest.status)) continue
       const status = { ...(turn.status as Record<string, unknown>), reasonCode: TURN_HELD }
-      store.saveLeadTurnStatus(turn.intentId, status)
+      saveTurnStatus(turn.intentId, status)
       return {
         leadTurn: status,
         machineQueue: {
@@ -2781,7 +2848,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         if (isHeld(turn)) {
           // Released: the earlier answer is in the conversation now, so this turn's prompt has it.
           const { reasonCode: _held, ...status } = turn.status as Record<string, unknown>
-          store.saveLeadTurnStatus(turn.intentId, status)
+          saveTurnStatus(turn.intentId, status)
           const driver = await turnsOf(turn)
           return await unanswered(turn, () => driver.prepare(turn.intentId))
         }
