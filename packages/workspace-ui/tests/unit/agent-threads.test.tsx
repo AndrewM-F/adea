@@ -19,6 +19,7 @@ afterAll(async () => {
 
 const lead = () => document.querySelector('[aria-label="Lead thread"]')
 const text = () => document.body.textContent ?? ''
+const workTabs = () => [...document.querySelectorAll('[aria-label="Agent work"] [role="tab"]')]
 const shows = (copy: string) => until(() => text().includes(copy), `"${copy}"`)
 const turn = (intentId: string, state: string, runtimeSessionId?: string) =>
   ({ intentId, state, runtimeSessionId }) as never
@@ -804,4 +805,45 @@ test('Threads is resized on its inner edge and keeps the width', async () => {
   const panel = document.querySelector<HTMLElement>('.workspace-threads')!
   expect(panel.style.getPropertyValue('--workspace-threads-width')).toBe('360px')
   window.localStorage.removeItem('adea:agent-threads-width')
+})
+
+test('with automations the header is Threads and Automations; Automations shows the agent’s own (adea#441)', async () => {
+  const asked: string[] = []
+  const service = {
+    available: async (workspaceId: string) => {
+      asked.push(`available:${workspaceId}`)
+      return true
+    },
+    list: async () => [],
+    runs: async () => [],
+    stepWorker: async () => ({ enabled: false }),
+    checkouts: async () => [],
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
+        workspaceId="w"
+        channelId="c"
+        automations={{
+          service: service as never,
+          agent: { id: 'octy', name: 'Octy', ownsHostAutomations: true },
+          header: <div data-pause-card="">Background work on</div>,
+        }}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await until(() => workTabs().length === 2, 'the tabs')
+  expect(workTabs().map((tab) => tab.textContent)).toEqual(['Threads', 'Automations'])
+  expect(asked).toEqual([])
+  ;(workTabs()[1] as HTMLElement).click()
+  await until(() => document.querySelector('[data-agent-automations]') !== null, 'the panel')
+  await shows('No automations yet.')
+  expect(asked).toEqual(['available:w'])
+  expect(document.querySelector('[data-pause-card]')).not.toBeNull()
+  expect(document.querySelector<HTMLElement>('[data-threads-body]')!.hidden).toBe(true)
 })

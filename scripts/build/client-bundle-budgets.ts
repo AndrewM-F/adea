@@ -902,8 +902,17 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // and the shell command fallback): main alone 8,898,158 raw / 3,023,533 gzip / 716 files, with
 // this change 8,898,620 / 3,023,751 / 716 (+462 / +218, no new files). The total is set to the
 // measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
+// f67d151 with and without Agent view's Automations tab (adea#441: the panel and its model in their
+// own lazy `agent-automations` chunk, the Threads header's tab strip, and the small module the shell
+// names the shown agent with): without it 8,898,620 raw / 3,023,556 gzip / 716 files, with it
+// 8,928,868 / 3,034,550 / 719 (+30,248 / +10,994, three new files: the lazy panel, the editor it
+// shares with Settings split out of the Automations pane's chunk, and a visible-interval chunk).
+// Startup grows by 871 raw / 437 gzip and every view stays inside its cap. The total is set to
+// the measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_898_620, gzipBytes: 3_023_872, fileCount: 716 },
+  total: { rawBytes: 8_928_868, gzipBytes: 3_034_624, fileCount: 719 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
