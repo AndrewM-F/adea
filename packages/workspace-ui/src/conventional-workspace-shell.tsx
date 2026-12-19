@@ -26,6 +26,7 @@ import type { SettingsSearchEntry } from './settings-search'
 import { machineSelection, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { createTaskAgentRunner } from './task-agent-runner'
+import { agentMemoryService } from './agent-memory-service'
 import { startExternalAgentCarrier } from './external-agent-carrier'
 import { setTaskReviewRequired, taskReviewRequired } from './task-review-preference'
 import { TaskBoardSurface } from './task-board-surface'
@@ -818,32 +819,7 @@ export function ConventionalWorkspaceShell(props: {
                           : undefined
                       }
                       onExternalAgentsChanged={() => void controller.refreshAgents()}
-                      memory={{
-                        list: async (agentId) =>
-                          (
-                            await controller.client.listAgentMemory(
-                              controller.workspaceId!,
-                              agentId
-                            )
-                          ).memory,
-                        save: async (agentId, text, requestId) =>
-                          (
-                            await controller.client.saveAgentMemory(
-                              controller.workspaceId!,
-                              agentId,
-                              { text },
-                              requestId
-                            )
-                          ).memory,
-                        forget: async (agentId, entryId) =>
-                          (
-                            await controller.client.forgetAgentMemory(
-                              controller.workspaceId!,
-                              agentId,
-                              entryId
-                            )
-                          ).memory,
-                      }}
+                      memory={agentMemoryService(controller.client, () => controller.workspaceId!)}
                     />
                   </Show>
                 }
