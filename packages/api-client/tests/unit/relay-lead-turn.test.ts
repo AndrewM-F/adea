@@ -834,3 +834,73 @@ test('each prepare step that never answers is refused with its own code (adea#45
   })
   expect(await turn.queued(intentId)).toBe(false)
 })
+
+const preparation = (funding: Record<string, unknown>) => ({
+  schemaVersion: 'pi-lead-preparation/v1',
+  preparationRef: `prep_${'a'.repeat(32)}`,
+  intentId,
+  executionId: 'exe_1',
+  attemptId: 'att_1',
+  selectionRef: 'msel_1',
+  selectionRevision: 1,
+  funding: {
+    schemaVersion: 'model-funding-display/v1',
+    workspaceId: 'wsp',
+    executionId: 'exe_1',
+    attemptId: 'att_1',
+    selectionRef: 'msel_1',
+    selectionRevision: 1,
+    expiresAt: '2099-01-01T00:10:00.000Z',
+    ...funding,
+  },
+  expiresAt: '2099-01-01T00:05:00.000Z',
+  replayed: false,
+})
+
+test('an answer Adea calls invalid names which part of it was (adea#454)', async () => {
+  const invalid: ApiLeadTurnStatus = {
+    ...base,
+    state: 'blocked',
+    availability: 'unavailable',
+    reasonCode: 'RUNTIME_RESPONSE_INVALID',
+  }
+  const turns = createRelayLeadTurn({
+    request: async <T>(path: string) =>
+      (path.endsWith('/relay-intent')
+        ? {
+            intent: { intentId, workspaceId: 'wsp', projectId: null, ...DEVICE_LEAD_PROFILE_PIN },
+            admittedAt,
+          }
+        : { leadTurn: invalid }) as T,
+    workspaceId,
+    lead: {
+      collectPrepare: async () => null,
+      deliverIntent: async () => {},
+      prepare: async () => ({
+        data: preparation({ state: 'blocked' }),
+        answer: answer('pi-durable.lead.prepare'),
+      }),
+    } as never,
+  })
+  expect(await turns.prepare(intentId)).toEqual({
+    leadTurn: invalid,
+    machineRefusal: 'PREPARE_ANSWER_FUNDING_BLOCKED',
+  })
+})
+
+test('the window checks a prepare answer on Adea’s terms', async () => {
+  const { relayPreparationIssue } = await import('../../src/relay-lead-preparation')
+  const intent = { intentId, workspaceId: 'wsp' }
+  const at = Date.parse('2026-12-19T00:00:00Z')
+  expect(relayPreparationIssue(preparation({ state: 'ready' }), intent, at)).toBeNull()
+  expect(
+    relayPreparationIssue(preparation({ state: 'ready', workspaceId: 'other' }), intent, at)
+  ).toBe('FUNDING_WORKSPACE_MISMATCH')
+  expect(relayPreparationIssue({ ...preparation({ state: 'ready' }), extra: 1 }, intent, at)).toBe(
+    'UNKNOWN_FIELD'
+  )
+  expect(
+    relayPreparationIssue({ ...preparation({ state: 'ready' }), intentId: 'x' }, intent, at)
+  ).toBe('INTENT_MISMATCH')
+  expect(relayPreparationIssue(null, intent, at)).toBe('NOT_OBJECT')
+})

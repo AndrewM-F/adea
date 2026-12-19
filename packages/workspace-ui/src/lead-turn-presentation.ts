@@ -137,7 +137,7 @@ export function leadTurnSetupCopy(
     case 'RELAY_LEAD_RESPONSE_INVALID':
       return LEAD_TURN_ANSWER_INVALID_COPY
     case 'PREPARE_FAILED':
-      return 'Nothing ran. Octy couldn’t prepare this turn. Try again.'
+      return 'Nothing ran. Octy couldn’t prepare this turn. Try again. (PREPARE_FAILED)'
     case 'PREPARE_NOT_RECORDED':
       return 'Nothing ran. The prepare finished, but Adea didn’t record the turn as prepared.'
     case 'RELAY_INTENT_EXPIRED':

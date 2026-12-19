@@ -359,7 +359,7 @@ test('an unprepared turn names what is missing, never a bare "model connection u
     setupText(unpreparedTurn('RUNTIME_UNAVAILABLE'), 'PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED')
   ).toBe('Nothing ran. Octy couldn’t prepare this turn: PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED.')
   expect(setupText(unpreparedTurn(), 'PREPARE_FAILED')).toBe(
-    'Nothing ran. Octy couldn’t prepare this turn. Try again.'
+    'Nothing ran. Octy couldn’t prepare this turn. Try again. (PREPARE_FAILED)'
   )
   expect(setupText(unpreparedTurn('ADMISSION_SERVICE_UNAVAILABLE'), 'RELAY_INTENT_EXPIRED')).toBe(
     'Nothing ran. This turn expired before it reached the machine. Send again.'

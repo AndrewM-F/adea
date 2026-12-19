@@ -132,6 +132,29 @@ describe('manager device sender keyring', () => {
     }
   })
 
+  test('a refused approval round names the step that refused it (adea#454)', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-refused-'))
+    try {
+      const steps: string[] = []
+      const result = await answerRelaySessionApprovals({
+        cloudOrigin: 'https://octy.ink',
+        shellOrigin: 'http://127.0.0.1:4789',
+        session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+        workspaceId: WORKSPACE,
+        pairing,
+        identity,
+        statePath: join(directory, 'keyring.json'),
+        fetchImpl: (async () => Response.json({}, { status: 403 })) as unknown as typeof fetch,
+        confirm: async () => false,
+        onRefused: (step) => void steps.push(step),
+      })
+      expect(result).toBe('refused')
+      expect(steps).toEqual(['list_http_403'])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   test('the primary signs a first revision listing itself, which every device verifies', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-'))
     try {

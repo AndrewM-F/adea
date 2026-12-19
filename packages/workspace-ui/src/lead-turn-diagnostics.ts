@@ -47,6 +47,15 @@ export function leadTurnRoute(
       ? { name: machine.name, deviceId: machine.deviceId, state: machine.state }
       : null,
     machines: selection?.machines.length ?? null,
+    // Every machine the workspace lists, so stale entries show (names, ids and states only).
+    machineList:
+      selection?.machines.map((entry) => ({
+        name: entry.name,
+        deviceId: entry.deviceId,
+        state: entry.state,
+        lastSeenAt: entry.lastSeenAt,
+        install: entry.install ? `${entry.install.kind} ${entry.install.version}` : null,
+      })) ?? null,
   }
 }
 

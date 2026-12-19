@@ -1095,6 +1095,10 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 2026-12-19 (adea#454): a prepare that does not run, or runs and leaves the turn unprepared,
   // names why on the console, in Review's toast and in a read-only diagnostics reader. Measured on
   // the same build of main: chat +1,525 raw / +523 gzip, total +3,547 raw / +1,221 gzip.
+  // 2026-12-19 (adea#454): a relayed prepare checks the machine's answer on Adea's terms, and a
+  // failed prepare or read carries its code. Measured on the same build of main: chat +821 raw /
+  // +285 gzip, total +3,005 raw / +1,164 gzip; the shared lead-turn chunk moves devTerminal +7 gzip
+  // (cap +256).
   // 2026-12-19: main 1f62d97d merged into the locked review (!1926), re-measured with
   // `bun apps/desktop/scripts/client.ts`: 9,092,712 raw / 3,088,533 gzip / 737 files.
   // 2026-12-19: main a33ae6be merged into the locked review (!1926), re-measured with
@@ -1104,11 +1108,14 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // with `bun apps/desktop/scripts/client.ts` on the combined tree: 9,107,644 raw / 3,093,592 gzip /
   // 738 files. Dev View shell 515,550 raw, Dev terminal 1,135,226 / 359,829, Dev editor 898,998 raw;
   // those caps are set to the measured build.
-  total: { rawBytes: 9_107_644, gzipBytes: 3_093_760, fileCount: 738 },
+  // 2026-12-19: main 576cf345 merged into steering (!1932, with the locked review), re-measured
+  // with `bun apps/desktop/scripts/client.ts`: 9,110,649 raw / 3,094,551 gzip / 738 files; every
+  // view stays inside its cap.
+  total: { rawBytes: 9_110_649, gzipBytes: 3_094_784, fileCount: 738 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 342_946, gzipBytes: 130_964 },
+    chat: { rawBytes: 343_767, gzipBytes: 130_964 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_564 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
