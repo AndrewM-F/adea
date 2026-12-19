@@ -79,7 +79,7 @@
         "@adea-ai/db": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
         "@adea-ai/runtime-gateway-protocol": "1.20.1",
-        "@adea-ai/sdk": "4.9.0",
+        "@adea-ai/sdk": "4.10.0",
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -418,7 +418,7 @@
 
     "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@3.3.1", "", { "dependencies": { "@adea-ai/contracts": "^5.2.6", "zod": "4.6.7" } }, "sha512-o/Q/PKY4eIcniLSscoiJRUBHX/s+esXUGYf3DhpRDzn0+/MoDhdszENB+eYQGutmLVyx/LEnsAestxiTSezWvQ=="],
 
-    "@adea-ai/sdk": ["@adea-ai/sdk@4.9.0", "", { "dependencies": { "@adea-ai/contracts": "^5.7.0", "@adea-ai/runtime-sdk": "^3.3.1", "zod": "4.6.7" } }, "sha512-lkG1014UZF4hLdcEpmX6ml0HX9wsAw/XP5d6mmTySc9k2S+y6306aGnRYhuGhoSar7Ebj7y+eImS7Xd19ahJdQ=="],
+    "@adea-ai/sdk": ["@adea-ai/sdk@4.10.0", "", { "dependencies": { "@adea-ai/contracts": "^5.7.0", "@adea-ai/runtime-sdk": "^3.4.0", "zod": "4.6.7" } }, "sha512-kJLG1oQK59UmpMZw9NFNKasW0YvStHaYaTEdVy4rC43zeVJaZpJXklLVIy+kadAjbbdxNkqutaCPeHbxdJIoRg=="],
 
     "@adea-ai/spatial": ["@adea-ai/spatial@workspace:packages/spatial"],
 
@@ -1957,6 +1957,8 @@
     "yuku": ["yuku@0.29.0", "", { "optionalDependencies": { "@yuku-toolchain/darwin-arm64": "0.29.0", "@yuku-toolchain/darwin-x64": "0.29.0", "@yuku-toolchain/linux-arm64": "0.29.0", "@yuku-toolchain/linux-x64": "0.29.0", "@yuku-toolchain/win32-arm64": "0.29.0", "@yuku-toolchain/win32-x64": "0.29.0" }, "peerDependencies": { "@yuku-toolchain/wasm": "0.29.0" }, "optionalPeers": ["@yuku-toolchain/wasm"] }, "sha512-OH6BnKyiWne+Wl66epz46J1+QfmX1MGu238R/NUsMqsLA06xz2XiaTnFpa93w2y/iT7m39Z3nntSPCbMIH53Iw=="],
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
+
+    "@adea-ai/sdk/@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@3.4.0", "", { "dependencies": { "@adea-ai/contracts": "^5.7.0", "zod": "4.6.7" } }, "sha512-iS4hcrAdxueidHaJCnBVPZd/vmJrCDSwySCJEDRErRP01Xfqru6pJhiJi55uyt18eh0ibi4JeyCELPTrtmu7Xg=="],
 
     "@ampproject/remapping/@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 
