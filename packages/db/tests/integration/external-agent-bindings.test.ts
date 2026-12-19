@@ -4,7 +4,11 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 
-import { DEVICE_LEAD_PROFILE_PIN, type UserPrincipalRef } from '@adea-ai/types'
+import {
+  DEVICE_LEAD_PROFILE_PIN,
+  externalAgentConversationRef,
+  type UserPrincipalRef,
+} from '@adea-ai/types'
 import { eq } from 'drizzle-orm'
 
 import { getAgentForUser, listAgentsForUser } from '../../src/agents'
@@ -18,6 +22,7 @@ import {
   postExternalAgentReply,
 } from '../../src/external-agent-bindings'
 import {
+  acknowledgeExternalAgentReplies,
   createExternalAgentConnection,
   ExternalAgentDeliveryConflictError,
   externalAgentReplyTarget,
@@ -238,6 +243,54 @@ describe.skipIf(!connectionUrl)('external agent bindings (#387)', () => {
     )
     const channel = await createDirectAgentChannel(connection.db, workspaceId, agent.id, owner)
 
+    const now = new Date()
+    const conversationRef = await externalAgentConversationRef(workspaceId, channel.id)
+    const createDelivery = async (deliveryKey: string, origin: string) => {
+      const claimDigest = randomBytes(32).toString('hex')
+      await recordExternalAgentDelivery(connection.db, owner, linked.id, {
+        deliveryKey,
+        conversationRef: origin,
+        purpose: 'message',
+        claimDigest,
+        answerDueAt: new Date(now.getTime() + 60_000),
+        claimExpiresAt: new Date(now.getTime() + 120_000),
+      })
+      const target = await externalAgentReplyTarget(connection.db, {
+        connectionId: linked.id,
+        claimDigest,
+        now,
+      })
+      if ('refused' in target) throw new Error(target.refused)
+      return target
+    }
+    const target = await createDelivery('delivery-1', conversationRef)
+    const otherTarget = await createDelivery('delivery-2', `conv_${'b'.repeat(64)}`)
+    const sealed = { enc: 'sealed-key', ciphertext: 'sealed-body' }
+    expect(
+      await storeExternalAgentReply(connection.db, target, { replyId: 'reply-1', sealed })
+    ).toBe('stored')
+    expect(
+      await storeExternalAgentReply(connection.db, otherTarget, { replyId: 'wrong-origin', sealed })
+    ).toBe('stored')
+    expect(
+      await refusal(
+        postExternalAgentReply(connection.db, workspaceId, channel.id, owner, {
+          agentId: agent.id,
+          replyId: 'wrong-origin',
+          ...sealedBody('wrong origin'),
+        })
+      )
+    ).toBe('not_found')
+    expect(
+      await refusal(
+        postExternalAgentReply(connection.db, workspaceId, channel.id, owner, {
+          agentId: agent.id,
+          replyId: 'no-receipt',
+          ...sealedBody('unsolicited'),
+        })
+      )
+    ).toBe('not_found')
+
     const first = sealedBody('hello from grok')
     const posted = await postExternalAgentReply(connection.db, workspaceId, channel.id, owner, {
       agentId: agent.id,
@@ -261,6 +314,33 @@ describe.skipIf(!connectionUrl)('external agent bindings (#387)', () => {
       .from(messages)
       .where(eq(messages.idempotencyKey, externalAgentReplyIdempotencyKey(linked.id, 'reply-1')))
     expect(stored).toHaveLength(1)
+    const pending = await listExternalAgentReplies(connection.db, owner, linked.id)
+    const receipt = pending?.find((reply) => reply.replyId === 'reply-1')
+    expect(receipt).toBeDefined()
+    expect(
+      await acknowledgeExternalAgentReplies(connection.db, owner, linked.id, [receipt!.id])
+    ).toBe(1)
+    expect(
+      await acknowledgeExternalAgentReplies(connection.db, owner, linked.id, [receipt!.id])
+    ).toBe(0)
+    expect(
+      (await listExternalAgentReplies(connection.db, owner, linked.id))?.map(
+        (reply) => reply.replyId
+      )
+    ).toEqual(['wrong-origin'])
+    expect(
+      await storeExternalAgentReply(connection.db, target, { replyId: 'reply-1', sealed })
+    ).toBe('duplicate')
+    expect(
+      await storeExternalAgentReply(connection.db, otherTarget, { replyId: 'reply-1', sealed })
+    ).toEqual({ refused: 'reply_id_conflict' })
+    expect(
+      await postExternalAgentReply(connection.db, workspaceId, channel.id, owner, {
+        agentId: agent.id,
+        replyId: 'reply-1',
+        ...sealedBody('hello from grok'),
+      })
+    ).toEqual({ message: posted.message, created: false })
 
     expect(
       await refusal(

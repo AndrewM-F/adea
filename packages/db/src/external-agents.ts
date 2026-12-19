@@ -68,6 +68,7 @@ export type ExternalAgentReplyRefusal =
   | 'claim_unknown'
   | 'claim_expired'
   | 'delivery_cancelled'
+  | 'reply_id_conflict'
 
 export class ExternalAgentConnectionLimitError extends Error {
   constructor() {
@@ -428,7 +429,20 @@ export async function storeExternalAgentReply(
         target: [externalAgentReplies.connectionId, externalAgentReplies.replyId],
       })
       .returning({ id: externalAgentReplies.id })
-    if (inserted.length === 0) return 'duplicate'
+    if (inserted.length === 0) {
+      const [existing] = await transaction
+        .select({ deliveryId: externalAgentReplies.deliveryId })
+        .from(externalAgentReplies)
+        .where(
+          and(
+            eq(externalAgentReplies.connectionId, target.connectionId),
+            eq(externalAgentReplies.replyId, input.replyId)
+          )
+        )
+      return existing?.deliveryId === target.deliveryId
+        ? 'duplicate'
+        : { refused: 'reply_id_conflict' }
+    }
     await transaction
       .update(externalAgentDeliveries)
       .set({ state: 'answered', failureCode: null })
@@ -461,7 +475,7 @@ export async function listExternalAgentReplies(
 ): Promise<ExternalAgentReplyRecord[] | undefined> {
   const connection = await ownedConnection(database, principal, connectionId)
   if (!connection) return undefined
-  return database
+  const rows = await database
     .select({
       id: externalAgentReplies.id,
       deliveryKey: externalAgentDeliveries.deliveryKey,
@@ -477,12 +491,18 @@ export async function listExternalAgentReplies(
       externalAgentDeliveries,
       eq(externalAgentDeliveries.id, externalAgentReplies.deliveryId)
     )
-    .where(eq(externalAgentReplies.connectionId, connectionId))
+    .where(
+      and(
+        eq(externalAgentReplies.connectionId, connectionId),
+        isNotNull(externalAgentReplies.sealed)
+      )
+    )
     .orderBy(asc(externalAgentReplies.createdAt), asc(externalAgentReplies.id))
     .limit(Math.min(Math.max(Math.trunc(limit), 1), 100))
+  return rows.flatMap((row) => (row.sealed ? [{ ...row, sealed: row.sealed }] : []))
 }
 
-/** The device has the replies in its chat: they are deleted here. Returns how many went. */
+/** Erases acknowledged ciphertext while keeping the reply id bound to its original delivery. */
 export async function acknowledgeExternalAgentReplies(
   database: AgentHqDatabase,
   principal: UserPrincipalRef,
@@ -492,16 +512,18 @@ export async function acknowledgeExternalAgentReplies(
   const connection = await ownedConnection(database, principal, connectionId)
   if (!connection) return undefined
   if (replyIds.length === 0) return 0
-  const deleted = await database
-    .delete(externalAgentReplies)
+  const acknowledged = await database
+    .update(externalAgentReplies)
+    .set({ sealed: null })
     .where(
       and(
         eq(externalAgentReplies.connectionId, connectionId),
-        inArray(externalAgentReplies.id, [...replyIds])
+        inArray(externalAgentReplies.id, [...replyIds]),
+        isNotNull(externalAgentReplies.sealed)
       )
     )
     .returning({ id: externalAgentReplies.id })
-  return deleted.length
+  return acknowledged.length
 }
 
 // ---- OAuth for provider connectors, and OpenAI dots' MCP Events subscriptions -------------

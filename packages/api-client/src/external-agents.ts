@@ -2,7 +2,7 @@
 // provider's agent (a Grok Bot, an OpenAI dot). The agent answers by calling Adea's MCP tool
 // `reply` with the claim it was handed; the relay seals the reply to the device at once, so a reply
 // is never kept readable on the server. The chat, its transcript and the participant stay on the
-// device; the relay keeps only the link, a claim hash per message and sealed replies until taken.
+// device; the relay keeps the link, a claim hash per message and reply receipts, with ciphertext until taken.
 import { Aes128Gcm, CipherSuite, DhkemX25519HkdfSha256, HkdfSha256 } from '@hpke/core'
 
 export type ExternalAgentProvider = 'grok_bot' | 'openai_dot'
@@ -168,24 +168,7 @@ export function newExternalAgentClaim(): string {
   return randomToken('xac_')
 }
 
-/** SHA-256 hex of a token or claim, which is all the relay keeps of either. */
-export async function sha256Hex(text: string): Promise<string> {
-  const digest = new Uint8Array(
-    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  )
-  return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-/**
- * The provider-neutral reference of a chat, the same one the Pi host keys its session on (#386):
- * `conv_` and the SHA-256 of the workspace and channel.
- */
-export async function externalAgentConversationRef(
-  workspaceId: string,
-  channelId: string
-): Promise<string> {
-  return `conv_${await sha256Hex(`adea-conversation:${workspaceId}:${channelId}`)}`
-}
+export { externalAgentConversationRef, sha256Hex } from '@adea-ai/types'
 
 // RFC 9180 HPKE, base mode: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM.
 const suite = new CipherSuite({
