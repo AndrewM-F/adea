@@ -62,10 +62,10 @@ export function relayKeyringAnchor(
   nodes: readonly RuntimeNodeView[],
   storedKeyring: unknown
 ): RelayPrimaryDevice | null {
-  const parsed = AuthorizedSenderKeyringSchema.safeParse(storedKeyring)
-  if (parsed.success) {
-    const genesis = keyringGenesis(parsed.data)
-    const entry = parsed.data.entries.find(
+  const parsed = parsedKeyring(storedKeyring)
+  if (parsed) {
+    const genesis = keyringGenesis(parsed)
+    const entry = parsed.entries.find(
       (candidate) =>
         candidate.kind === 'device' &&
         candidate.deviceId === genesis.deviceId &&
@@ -130,8 +130,30 @@ export async function verifiedStoredRelayKeyring(
   anchor: RelayPrimaryDevice | null,
   workspaceId: string
 ): Promise<AuthorizedSenderKeyring | null> {
+  if (!anchor || keyring === null || keyring === undefined) return null
+  const text = keyringText(keyring)
+  if (text === undefined) return verifyStoredRelayKeyring(keyring, anchor, workspaceId)
+  // Everything the verification reads is in the key, and nothing else decides its answer.
+  const key = `${workspaceId}\n${anchor.primaryDeviceId}\n${anchor.primarySigningPublicKey}\n${text}`
+  const known = verifiedStoredKeyrings.get(key)
+  if (known) {
+    remember(verifiedStoredKeyrings, key, known)
+    return known
+  }
+  const verified = verifyStoredRelayKeyring(keyring, anchor, workspaceId).then((answer) =>
+    answer ? deepFreeze(answer) : null
+  )
+  remember(verifiedStoredKeyrings, key, verified)
+  return verified
+}
+
+async function verifyStoredRelayKeyring(
+  keyring: unknown,
+  anchor: RelayPrimaryDevice,
+  workspaceId: string
+): Promise<AuthorizedSenderKeyring | null> {
   const parsed = AuthorizedSenderKeyringSchema.safeParse(keyring)
-  if (!anchor || !parsed.success) return null
+  if (!parsed.success) return null
   try {
     return await verifyAuthorizedSenderKeyring({
       keyring: parsed.data,
@@ -142,6 +164,77 @@ export async function verifiedStoredRelayKeyring(
   } catch {
     return null
   }
+}
+
+/*
+ * The stored keyring is read and verified again on most relay polls: a machine waiting to be
+ * approved asks for the approvers, a session for its denial, a pairing for the anchor. Verifying
+ * walks the manager chain (an Ed25519 check per certificate), hashes every entry and the whole
+ * keyring twice, and schema-parses it three times; for a workspace whose keyring grew over many
+ * sessions and machines that was about 5 ms of isolate CPU per poll, half of what a free-plan
+ * Worker may spend on a request. The keyring only changes when a manager publishes a new
+ * revision, and its verification is a pure function of the keyring's bytes, the anchor it is
+ * pinned to and the workspace: it reads no clock, no database and no request. So the isolate keeps
+ * the last few answers, keyed by exactly those inputs, and a new revision is a new key. The
+ * keyring holds public keys and signatures only, so sharing an answer between requests (and
+ * between members of a workspace, who all read the same keyring) shares nothing secret, and an
+ * answer is frozen so no caller can change what the next one gets.
+ */
+const KEYRING_CACHE_LIMIT = 32
+const verifiedStoredKeyrings = new Map<string, Promise<AuthorizedSenderKeyring | null>>()
+const parsedKeyrings = new Map<string, AuthorizedSenderKeyring | null>()
+
+/**
+ * The keyring as JSON, or undefined when it cannot be written as JSON. Written again on each call
+ * (a fraction of a millisecond), so an object a caller changed is never matched by its old bytes.
+ */
+function keyringText(keyring: unknown): string | undefined {
+  if (typeof keyring !== 'object' || keyring === null) return undefined
+  try {
+    const text = JSON.stringify(keyring)
+    return typeof text === 'string' ? text : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The keyring parsed against its schema, or null when it does not parse; parsed once per text. */
+function parsedKeyring(keyring: unknown): AuthorizedSenderKeyring | null {
+  const text = keyringText(keyring)
+  const known = text === undefined ? undefined : parsedKeyrings.get(text)
+  if (known !== undefined) {
+    remember(parsedKeyrings, text!, known)
+    return known
+  }
+  const parsed = AuthorizedSenderKeyringSchema.safeParse(keyring)
+  const answer = parsed.success ? deepFreeze(parsed.data) : null
+  if (text !== undefined) remember(parsedKeyrings, text, answer)
+  return answer
+}
+
+/** Keeps `value` as the most recently used entry, dropping the least recently used past the limit. */
+function remember<V>(cache: Map<string, V>, key: string, value: V) {
+  cache.delete(key)
+  cache.set(key, value)
+  while (cache.size > KEYRING_CACHE_LIMIT) {
+    const oldest = cache.keys().next()
+    if (oldest.done) break
+    cache.delete(oldest.value)
+  }
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const child of Object.values(value)) deepFreeze(child)
+  }
+  return value
+}
+
+/** Forgets every kept keyring answer. For tests. */
+export function forgetVerifiedRelayKeyrings() {
+  verifiedStoredKeyrings.clear()
+  parsedKeyrings.clear()
 }
 
 /**
