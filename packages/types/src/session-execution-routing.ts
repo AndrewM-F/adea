@@ -509,6 +509,7 @@ function errorCodeOf(reason: SessionToolUnavailableReason): ExecutionErrorCode {
     case 'stale':
       return 'stale_context'
     case 'read_only':
+    case 'locked':
       return 'host_read_only'
     default:
       return 'context_unavailable'
@@ -540,6 +541,9 @@ export function refuseOffRouteCommand(
   if (!tool && !targetsWorktree) return undefined
   const result = sessionToolAvailability(context, tool ?? 'files_read', authority)
   if (result.state === 'unavailable') return result
+  // An allowed tool's single operation can still be a write (a harness tool's file save).
+  if (sessionAccessOf(context) === 'locked_read_only' && lockedReviewActionOf(command.operation))
+    return unavailable(result.route.tool, 'locked')
   if (targetsWorktree && result.route.resource.id !== command.resource!.id)
     return unavailable(result.route.tool, 'other_resource')
   return undefined
@@ -548,7 +552,7 @@ export function refuseOffRouteCommand(
 // ─── Reconnect ───────────────────────────────────────────────────────────────
 
 /**
- * The context a reconnect may continue with: the exact session, host, mode and resource. A host
+ * The context a reconnect may continue with: the exact session, host, mode, access and resource. A host
  * that answers with anything else (another worktree, another sandbox, a moved path) has not
  * restored this session, so the reply reads as `unknown` and nothing routes to it.
  */
@@ -558,8 +562,8 @@ export function reconcileReconnectedContext(
 ): SessionExecutionContext {
   if (!after || after.sessionId !== before.sessionId) return { ...before, state: 'unknown' }
   assertExecutionUnchanged(
-    { hostId: before.hostId, mode: before.mode },
-    { hostId: after.hostId, mode: after.mode }
+    { hostId: before.hostId, mode: before.mode, access: before.access },
+    { hostId: after.hostId, mode: after.mode, access: after.access }
   )
   if (!sameResource(before.resource, after.resource)) return { ...before, state: 'unknown' }
   if (after.generation < before.generation) return { ...before, state: 'unknown' }

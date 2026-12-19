@@ -151,7 +151,12 @@ export {
   type ProjectInstanceConflict,
   type ProjectInstancePlan,
 } from './project-binding'
-import { EXECUTION_MODES, type ExecutionMode } from './execution-mode'
+import {
+  EXECUTION_MODES,
+  SESSION_ACCESS,
+  type ExecutionMode,
+  type SessionAccess,
+} from './execution-mode'
 export * from './folder-sync'
 import {
   FOLDER_SYNC_ISSUE_KINDS,
