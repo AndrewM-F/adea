@@ -123,6 +123,7 @@ import {
 import {
   codexControlSocket,
   followCodexAppServer,
+  type CodexAppServerFollower,
   followOpenCodeServer,
   loopbackPort,
   openCodeServesOnPort,
@@ -136,6 +137,7 @@ import { createRunHistoryStore, type RunHistoryStore } from './runs'
 import { RUN_ACTIVE_STATES, RUN_TERMINAL_STATES, canTransitionRun, runEventKind } from './status'
 import { summarizeWorkspaceRuns } from './workspace-summary'
 import { registerFollowUpQueue } from './follow-up-register'
+import { registerSteer } from './steer-register'
 import {
   createLimitRecoveryHost,
   providerReachable,
@@ -624,7 +626,21 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...(status.installationId !== undefined ? { installationId: status.installationId } : {}),
       }),
   })
-  const runs = createRunHistoryStore({ dataDir: input.dataDir, scope: input.scope })
+  const runStore = createRunHistoryStore({ dataDir: input.dataDir, scope: input.scope })
+  /** Every observed run change also reaches the steer coordinator (adea#451). */
+  let onRunObserved: ((run: HarnessRun) => void) | undefined
+  const runs: RunHistoryStore = {
+    ...runStore,
+    observe(observation) {
+      const next = runStore.observe(observation)
+      onRunObserved?.(next)
+      return next
+    },
+    replace(run) {
+      runStore.replace(run)
+      onRunObserved?.(run)
+    },
+  }
   /** Runs whose bound terminal's exit and status this register observes. */
   const observedTerminalRuns = new Set<string>()
 
@@ -675,6 +691,40 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       }
     },
   })
+  /**
+   * adea#451: a correction for the running turn (`dev.session.steer`). Codex in its TUI takes it in
+   * the turn through its own app-server; a structured lane takes it as the same run's next turn.
+   */
+  const steer = registerSteer({
+    authority: input.authority,
+    scope: input.scope,
+    dataDir: input.dataDir,
+    resolveSession: input.resolveSession,
+    runs,
+    lane,
+    structuredDelivery: input.acpDriver?.deliverPrompt !== undefined,
+    codexFollower: (harnessRunId) => codexFollowers.get(harnessRunId),
+    family: (installationId) =>
+      inventory.read(input.scope).connections.find((entry) => entry.id === installationId)?.family,
+    recordDelivered: (delivered) =>
+      appendEventFact({
+        session: delivered.session,
+        harnessRunId: delivered.run.id,
+        kind: 'turn.user_input',
+        classification: 'workspace_private',
+        payload: {
+          harnessRunId: delivered.run.id,
+          ...transcriptPromptText(delivered.text),
+          transport: 'acp',
+          acpConnectionId: delivered.acpConnectionId,
+          acpConnectionGeneration: delivered.acpConnectionGeneration,
+          bytes: delivered.bytes,
+          steerCommandId: delivered.commandId,
+        },
+        sourceEventId: `host:steer:${delivered.commandId}`,
+      }),
+  })
+  onRunObserved = (run) => steer.observeRun(run)
   /**
    * A structured run's harness asking permission for a tool: held for the person's Approve or
    * Deny (`dev.session.answerHarnessApproval`), refused when it cannot be recorded, and expired
@@ -1812,6 +1862,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
 
   /** What follows each terminal run's native session, by run id (native-transcript.ts, native-session.ts). */
   const nativeTranscripts = new Map<string, Readonly<{ stop(): Promise<void> }>>()
+  /** The followed Codex threads among them, which also take a steer (adea#451). */
+  const codexFollowers = new Map<string, CodexAppServerFollower>()
 
   /**
    * The host's own notes on a terminal run's native session, kept across app restarts: the port and
@@ -2119,18 +2171,17 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const known = run.nativeConversationId ?? saved?.conversationId
     const since = options.since ?? (Date.parse(run.startedAt ?? '') || 0)
     if (format === 'codex-app-server') {
-      nativeTranscripts.set(
-        run.id,
-        followCodexAppServer({
-          socketPath: codexControlSocket(env),
-          cwds,
-          since,
-          ...(known !== undefined ? { threadId: known } : {}),
-          onFound,
-          onConversation,
-          onItem: record,
-        })
-      )
+      const follower = followCodexAppServer({
+        socketPath: codexControlSocket(env),
+        cwds,
+        since,
+        ...(known !== undefined ? { threadId: known } : {}),
+        onFound,
+        onConversation,
+        onItem: record,
+      })
+      nativeTranscripts.set(run.id, follower)
+      codexFollowers.set(run.id, follower)
       return
     }
     if (saved?.port === undefined || saved.password === undefined) return
@@ -2168,6 +2219,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
 
   function stopNativeTranscript(runId: string): void {
     forgetNativeSession(runId)
+    codexFollowers.delete(runId)
     const follower = nativeTranscripts.get(runId)
     if (!follower) return
     nativeTranscripts.delete(runId)
@@ -4443,7 +4495,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     reconciled,
     endTerminalRuns,
     endSessionLanes,
-    commands: [...Object.keys(providers), 'dev.session.followUps'] as DevOperation[],
+    commands: [
+      ...Object.keys(providers),
+      'dev.session.followUps',
+      'dev.session.steer',
+    ] as DevOperation[],
     checkpoints,
     installer,
     lane,

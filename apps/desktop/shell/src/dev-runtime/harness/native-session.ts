@@ -17,8 +17,9 @@
 //
 // Only the person's own harness on their own machine is asked, over its local socket or loopback,
 // with no credential of the harness's: the server is the one the harness's own UI uses. Nothing is
-// sent anywhere else, and Adea only reads: it never starts, steers or answers a turn here (chat
-// types into the TUI). What the servers say becomes the same ACP-shaped updates the log readers
+// sent anywhere else, and Adea only reads: it never starts or answers a turn here (chat types
+// into the TUI). The one exception is a steer the person sends (adea#451): Codex's own
+// `turn/steer`, bound to the turn id this follower saw running, never keystrokes in the TUI. What the servers say becomes the same ACP-shaped updates the log readers
 // produce (native-transcript.ts), recorded as canonical events with `source: 'native'`.
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -40,6 +41,39 @@ const text = (value: unknown): string | undefined =>
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/
 
 export type NativeSessionFollower = Readonly<{ stop(): Promise<void> }>
+
+/** What Codex answered to a `turn/steer` (adea#451). */
+type CodexSteerResult =
+  | Readonly<{ ok: true }>
+  | Readonly<{ ok: false; failure: 'turn_ended' | 'turn_mismatch' | 'refused' | 'ambiguous' }>
+
+/** A followed Codex thread that also takes a correction for its running turn. */
+export type CodexAppServerFollower = NativeSessionFollower &
+  Readonly<{
+    /** The turn Codex reported running on the followed thread; absent between turns. */
+    activeTurnId(): string | undefined
+    /**
+     * `turn/steer` on the followed thread, for exactly `expectedTurnId`. Carries the text only:
+     * no model, sandbox or approval setting, so the turn keeps its own.
+     */
+    steer(input: {
+      expectedTurnId: string
+      text: string
+      signal?: AbortSignal
+    }): Promise<CodexSteerResult>
+  }>
+
+/** How Codex words a steer for a turn that is not running (any more). */
+const CODEX_NO_TURN =
+  /no (active|running|in[- ]progress) turn|not (running|active|in progress)|already (completed|finished|ended)/i
+const CODEX_TURN_MISMATCH = /expected.*turn|turn.*mismatch|does not match/i
+
+/** Classifies a JSON-RPC error from `turn/steer`: nothing was taken in any of these cases. */
+export function codexSteerFailure(message: string): 'turn_ended' | 'turn_mismatch' | 'refused' {
+  if (CODEX_NO_TURN.test(message)) return 'turn_ended'
+  if (CODEX_TURN_MISMATCH.test(message)) return 'turn_mismatch'
+  return 'refused'
+}
 
 type FollowCallbacks = Readonly<{
   /** The session was found and is followed: chat may draw these events instead of the screen. */
@@ -344,8 +378,10 @@ export function followCodexAppServer(
       clientVersion?: string
       retryMs?: number
     }>
-): NativeSessionFollower {
+): CodexAppServerFollower {
   const retryMs = input.retryMs ?? 1_000
+  /** The thread's running turn, as Codex reported it (adea#451). */
+  let activeTurn: string | undefined
   let stopped = false
   let socket: LocalWebSocket | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -384,6 +420,12 @@ export function followCodexAppServer(
         found = true
         input.onFound?.()
       }
+      const turns = Array.isArray(result['thread']['turns']) ? result['thread']['turns'] : []
+      const last = turns.at(-1)
+      activeTurn =
+        isRecord(last) && last['status'] === 'inProgress' && typeof last['id'] === 'string'
+          ? last['id']
+          : undefined
       emit(mapper.history(result['thread']))
     })
   }
@@ -428,6 +470,9 @@ export function followCodexAppServer(
       return
     }
     if (params['threadId'] !== threadId || !threadId) return
+    const turn = isRecord(params['turn']) ? params['turn'] : undefined
+    if (method === 'turn/started' && typeof turn?.['id'] === 'string') activeTurn = turn['id']
+    if (method === 'turn/completed' && turn?.['id'] === activeTurn) activeTurn = undefined
     if (!subscribed) {
       // The thread now has a turn: it can be reopened.
       if (method === 'thread/status/changed' || method === 'turn/started') subscribe()
@@ -465,6 +510,11 @@ export function followCodexAppServer(
       close: () => {
         socket = undefined
         subscribed = false
+        // A reply that never came may or may not have been acted on.
+        for (const [id, then] of pending) {
+          pending.delete(id)
+          then({ id, error: { message: 'connection closed before the reply' }, closed: true })
+        }
         retryLater(Math.max(retryMs, 2_000))
       },
     })
@@ -472,6 +522,43 @@ export function followCodexAppServer(
 
   connect()
   return {
+    activeTurnId: () => (subscribed ? activeTurn : undefined),
+    steer({ expectedTurnId, text: said, signal }) {
+      const open = socket
+      if (!open || !threadId || !subscribed || signal?.aborted)
+        return Promise.resolve({ ok: false, failure: 'refused' })
+      const thread = threadId
+      return new Promise<CodexSteerResult>((resolve) => {
+        const id = ++nextId
+        const onAbort = () => {
+          pending.delete(id)
+          resolve({ ok: false, failure: 'ambiguous' })
+        }
+        signal?.addEventListener('abort', onAbort, { once: true })
+        pending.set(id, (message) => {
+          signal?.removeEventListener('abort', onAbort)
+          if (message['closed'] === true) return resolve({ ok: false, failure: 'ambiguous' })
+          const result = message['result']
+          if (isRecord(result)) {
+            const took = result['turnId']
+            return resolve(
+              took === undefined || took === expectedTurnId
+                ? { ok: true }
+                : { ok: false, failure: 'ambiguous' }
+            )
+          }
+          const error = isRecord(message['error']) ? String(message['error']['message'] ?? '') : ''
+          resolve({ ok: false, failure: codexSteerFailure(error) })
+        })
+        open.send(
+          JSON.stringify({
+            id,
+            method: 'turn/steer',
+            params: { threadId: thread, input: [{ type: 'text', text: said }], expectedTurnId },
+          })
+        )
+      })
+    },
     async stop() {
       stopped = true
       if (timer !== undefined) clearTimeout(timer)
