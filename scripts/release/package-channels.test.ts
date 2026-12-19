@@ -690,7 +690,7 @@ test('the Scoop channel installs the portable Windows bundle and agrees with the
     launcher: 'bin/launcher.exe',
     executable: 'adea',
   })
-  expect(rollout.wingetFork).toBe('adea-ai/winget-pkgs')
+  expect(rollout.wingetFork).toBe('andrewm-f/winget-pkgs')
 })
 
 test('the check rejects Scoop and WinGet fork drift', async () => {
@@ -882,7 +882,7 @@ test.skipIf(!hasPlanner())(
       plan: { fork: string }
     }
     expect(result.status).toBe('planned')
-    expect(result.plan.fork).toBe('adea-ai/winget-pkgs')
+    expect(result.plan.fork).toBe('andrewm-f/winget-pkgs')
     expect(result.blockedBy).toEqual([
       'WinGet is staged',
       'the catalog takes only a published Stable',

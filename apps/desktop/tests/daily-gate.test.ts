@@ -229,7 +229,7 @@ describe('Daily gate (adea#290)', () => {
     expect(win).toMatchObject({ raw: 'published', trusted: 'unsigned' })
     const page = downloadsMarkdown(gate, 'https://adea.dev/releases/adea/')
     expect(page).toContain(`[Windows x64 installer]`)
-    expect(page).toContain('- windows-x64: waiting on')
+    expect(page).toContain('- windows-x64: Windows builds are unsigned')
     expect(page).not.toContain('- installer-windows-x64:')
   })
 })
