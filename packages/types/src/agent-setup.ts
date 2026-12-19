@@ -518,3 +518,373 @@ export function parseAgentSetup(text: string): AgentSetupParse {
   }
   return readAgentSetup(value)
 }
+
+// ---- export --------------------------------------------------------------------------------------
+
+/**
+ * What an export may read. Every field is plain configuration; a caller passes nothing else. The
+ * profile's `model`, `effort` and `skills` come from #437's per-agent profile once it exists.
+ */
+export type AgentSetupSource = Readonly<{
+  name: string
+  instructions?: string | null
+  profile?: AgentSetupProfile
+  automations?: readonly AgentSetupAutomation[]
+  notifications?: AgentSetupNotifications
+}>
+
+export type AgentSetupExport =
+  | Readonly<{
+      ok: true
+      bundle: AgentSetupBundle
+      text: string
+      /** Parts the person picked that were left out, and why. */
+      withheld: readonly AgentSetupComponent[]
+    }>
+  | Readonly<{ ok: false; reason: 'too_large' | 'invalid' }>
+
+/**
+ * Builds a bundle of the parts the person picked. Each part is validated by the same reader an
+ * import uses; a part that would not pass (it looks like it holds a secret, a path or code) is
+ * withheld whole and reported, so an export never writes what an import would refuse.
+ */
+export function exportAgentSetup(
+  source: AgentSetupSource,
+  include: ReadonlySet<AgentSetupComponent>,
+  now: Date = new Date()
+): AgentSetupExport {
+  const withheld: AgentSetupComponent[] = []
+  const base = {
+    format: AGENT_SETUP_FORMAT,
+    formatVersion: AGENT_SETUP_FORMAT_VERSION,
+    exportedAt: now.toISOString(),
+    agent: { name: source.name.trim() },
+  }
+  if (!readAgentSetup(base).ok) return { ok: false, reason: 'invalid' }
+  const parts: Record<string, unknown> = {}
+  const tryPart = (component: AgentSetupComponent, apply: () => void, undo: () => void) => {
+    apply()
+    if (!readAgentSetup({ ...base, ...parts, agent: agentPart() }).ok) {
+      undo()
+      withheld.push(component)
+    }
+  }
+  let instructions: string | undefined
+  const agentPart = () => ({
+    ...base.agent,
+    ...(instructions ? { instructions } : {}),
+  })
+  const trimmedInstructions = source.instructions?.trim()
+  if (include.has('instructions') && trimmedInstructions)
+    tryPart(
+      'instructions',
+      () => (instructions = trimmedInstructions),
+      () => (instructions = undefined)
+    )
+  if (include.has('profile') && source.profile) {
+    const profile = source.profile
+    tryPart(
+      'profile',
+      () =>
+        (parts.profile = {
+          id: profile.id,
+          version: profile.version,
+          ...(profile.model ? { model: profile.model } : {}),
+          ...(profile.effort ? { effort: profile.effort } : {}),
+          ...(profile.skills?.length ? { skills: [...profile.skills] } : {}),
+        }),
+      () => delete parts.profile
+    )
+  }
+  if (include.has('automations') && source.automations?.length)
+    tryPart(
+      'automations',
+      () => (parts.automations = source.automations!.map(automationDefinition)),
+      () => delete parts.automations
+    )
+  if (include.has('notifications') && source.notifications)
+    tryPart(
+      'notifications',
+      () => (parts.notifications = notificationChoices(source.notifications!)),
+      () => delete parts.notifications
+    )
+  const read = readAgentSetup({ ...base, agent: agentPart(), ...parts })
+  if (!read.ok) return { ok: false, reason: 'invalid' }
+  const text = `${JSON.stringify(read.bundle, null, 2)}\n`
+  if (agentSetupByteLength(text) > AGENT_SETUP_MAX_BYTES) return { ok: false, reason: 'too_large' }
+  return { ok: true, bundle: read.bundle, text, withheld }
+}
+
+/** Copies one declared field, and only its known keys. */
+function copyField(input: AgentSetupField): AgentSetupField {
+  return {
+    name: input.name,
+    type: input.type,
+    required: input.required,
+    ...(input.description ? { description: input.description } : {}),
+  }
+}
+
+/** Copies an automation's definition field by field: an id, approval or webhook never rides along. */
+function automationDefinition(spec: AgentSetupAutomation): AgentSetupAutomation {
+  return {
+    name: spec.name,
+    ...(spec.description ? { description: spec.description } : {}),
+    inputs: spec.inputs.map(copyField),
+    steps: spec.steps.map((step) => ({
+      id: step.id,
+      title: step.title,
+      kind: step.kind,
+      ...(step.prompt ? { prompt: step.prompt } : {}),
+      maxAttempts: step.maxAttempts,
+      ...(step.output ? { output: { fields: step.output.fields.map(copyField) } } : {}),
+      ...(step.timeout
+        ? {
+            timeout: {
+              afterMinutes: step.timeout.afterMinutes,
+              onTimeout: step.timeout.onTimeout,
+            },
+          }
+        : {}),
+      ...(step.reasonRequiredOn?.length ? { reasonRequiredOn: ['reject' as const] } : {}),
+      ...(step.continueIf ? { continueIf: step.continueIf } : {}),
+    })),
+    ...(spec.schedule
+      ? {
+          schedule: {
+            cron: spec.schedule.cron,
+            timeZone: spec.schedule.timeZone,
+            overlap: spec.schedule.overlap,
+            ...(spec.schedule.expireAfterMinutes !== undefined
+              ? { expireAfterMinutes: spec.schedule.expireAfterMinutes }
+              : {}),
+          },
+        }
+      : {}),
+    maxConcurrentRuns: spec.maxConcurrentRuns,
+  }
+}
+
+function notificationChoices(value: AgentSetupNotifications): AgentSetupNotifications {
+  const out: Partial<Record<(typeof agentSetupNotificationEvents)[number], boolean>> = {}
+  for (const key of agentSetupNotificationEvents)
+    if (typeof value[key] === 'boolean') out[key] = value[key]
+  return out
+}
+
+// ---- preview -------------------------------------------------------------------------------------
+
+/**
+ * What the importing place offers, read under its own authority. A list left out is unknown here,
+ * so every reference to it needs setup; nothing is assumed to exist.
+ */
+export type AgentSetupContext = Readonly<{
+  /** Profiles this workspace approves, by pin. */
+  profiles: readonly Readonly<{
+    profileId: string
+    profileVersion: string
+    label: string
+  }>[]
+  /** The profile a draft uses when the exported one is not available here. */
+  fallbackProfile: Readonly<{
+    profileId: string
+    profileVersion: string
+    label: string
+  }>
+  /** Model ids this workspace can use; undefined where it is not readable here yet. */
+  models?: readonly string[]
+  /** Skill ids approved here; undefined where it is not readable here yet. */
+  skills?: readonly string[]
+  /** Whether this place can save automations (as definitions that are off). */
+  automations: boolean
+  /** Whether this place keeps per-agent notification choices. */
+  notifications: boolean
+}>
+
+export type AgentSetupItemStatus = 'comes_over' | 'needs_setup' | 'cannot_run'
+
+export type AgentSetupItem = Readonly<{
+  component: AgentSetupComponent | 'name'
+  status: AgentSetupItemStatus
+  label: string
+  detail: string
+}>
+
+export type AgentSetupPreview = Readonly<{
+  items: readonly AgentSetupItem[]
+  /** The parts this bundle has, in order; a person may leave any of them out. */
+  components: readonly AgentSetupComponent[]
+}>
+
+/** Reads a bundle against the importing place. Builds nothing and changes nothing. */
+export function previewAgentSetup(
+  bundle: AgentSetupBundle,
+  context: AgentSetupContext
+): AgentSetupPreview {
+  const items: AgentSetupItem[] = [
+    {
+      component: 'name',
+      status: 'comes_over',
+      label: bundle.agent.name,
+      detail: 'Arrives as a draft. It stays off until you enable it.',
+    },
+  ]
+  const components: AgentSetupComponent[] = []
+  if (bundle.agent.instructions) {
+    components.push('instructions')
+    items.push({
+      component: 'instructions',
+      status: 'comes_over',
+      label: 'Instructions',
+      detail: bundle.agent.instructions,
+    })
+  }
+  if (bundle.profile) {
+    components.push('profile')
+    const profile = bundle.profile
+    const match = context.profiles.find(
+      (option) => option.profileId === profile.id && option.profileVersion === profile.version
+    )
+    items.push(
+      match
+        ? {
+            component: 'profile',
+            status: 'comes_over',
+            label: 'Profile',
+            detail: match.label,
+          }
+        : {
+            component: 'profile',
+            status: 'needs_setup',
+            label: 'Profile',
+            detail: `Not available here. Uses ${context.fallbackProfile.label} until you choose one.`,
+          }
+    )
+    if (profile.model)
+      items.push(
+        context.models?.includes(profile.model)
+          ? {
+              component: 'profile',
+              status: 'comes_over',
+              label: 'Model',
+              detail: profile.model,
+            }
+          : {
+              component: 'profile',
+              status: 'needs_setup',
+              label: 'Model',
+              detail: `Choose a model. ${profile.model} isn't confirmed here.`,
+            }
+      )
+    if (profile.effort)
+      items.push({
+        component: 'profile',
+        status: context.models ? 'comes_over' : 'needs_setup',
+        label: 'Effort',
+        detail: context.models ? profile.effort : 'Choose the effort with the model.',
+      })
+    for (const skill of profile.skills ?? [])
+      items.push(
+        context.skills?.includes(skill)
+          ? {
+              component: 'profile',
+              status: 'comes_over',
+              label: 'Skill',
+              detail: skill,
+            }
+          : {
+              component: 'profile',
+              status: 'needs_setup',
+              label: 'Skill',
+              detail: `${skill} isn't approved here. Turn on a skill in Customize.`,
+            }
+      )
+  }
+  if (bundle.automations?.length) {
+    components.push('automations')
+    for (const automation of bundle.automations)
+      items.push(
+        context.automations
+          ? {
+              component: 'automations',
+              status: 'needs_setup',
+              label: automation.name,
+              detail: automation.schedule
+                ? 'Arrives off. Check its schedule, then turn it on in Automations.'
+                : 'Arrives off. Turn it on in Automations.',
+            }
+          : {
+              component: 'automations',
+              status: 'cannot_run',
+              label: automation.name,
+              detail: 'Automations don’t run here.',
+            }
+      )
+  }
+  if (bundle.notifications && Object.keys(bundle.notifications).length) {
+    components.push('notifications')
+    items.push(
+      context.notifications
+        ? {
+            component: 'notifications',
+            status: 'comes_over',
+            label: 'Notifications',
+            detail: 'Your notification choices for this agent.',
+          }
+        : {
+            component: 'notifications',
+            status: 'cannot_run',
+            label: 'Notifications',
+            detail: 'Per-agent notifications aren’t kept here.',
+          }
+    )
+  }
+  return { items, components }
+}
+
+/** What an import creates from the parts the person kept. */
+export type AgentSetupPlan = Readonly<{
+  name: string
+  roleSummary: string | null
+  profile: Readonly<{ profileId: string; profileVersion: string }>
+  /** Saved without a trust grant: none runs until the person turns it on. */
+  automations: readonly AgentSetupAutomation[]
+  notifications?: AgentSetupNotifications
+}>
+
+export function planAgentSetupImport(
+  bundle: AgentSetupBundle,
+  keep: ReadonlySet<AgentSetupComponent>,
+  context: AgentSetupContext
+): AgentSetupPlan {
+  const profile = bundle.profile
+  const match =
+    keep.has('profile') && profile
+      ? context.profiles.find(
+          (option) => option.profileId === profile.id && option.profileVersion === profile.version
+        )
+      : undefined
+  const pin = match ?? context.fallbackProfile
+  return {
+    name: bundle.agent.name,
+    roleSummary: keep.has('instructions') ? (bundle.agent.instructions ?? null) : null,
+    profile: { profileId: pin.profileId, profileVersion: pin.profileVersion },
+    automations:
+      keep.has('automations') && context.automations
+        ? (bundle.automations ?? []).map(automationDefinition)
+        : [],
+    ...(keep.has('notifications') && context.notifications && bundle.notifications
+      ? { notifications: notificationChoices(bundle.notifications) }
+      : {}),
+  }
+}
+
+/** A short file name for a bundle: the agent's name in lowercase words. */
+export function agentSetupFileName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+  return `${slug || 'agent'}-setup.json`
+}
