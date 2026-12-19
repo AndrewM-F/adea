@@ -285,7 +285,11 @@ export function createPiDeviceManager(
      * What an approval round came back with: it answered sessions (or found none), this machine
      * does not manage the workspace's keyring, or Adea refused the round.
      */
-    onApprovalRound?: (outcome: 'answered' | 'not_manager' | 'refused' | 'failed') => void
+    onApprovalRound?: (
+      outcome: 'answered' | 'not_manager' | 'refused' | 'failed',
+      /** The step that refused it, such as `list_http_403` (relay-keyring.ts `onRefused`). */
+      step?: string
+    ) => void
     /**
      * The Cortana add-on's lane for a workspace while the add-on runs. The host is pointed at it
      * and given its agent token; a change of either restarts the host on the next reconcile.
@@ -971,14 +975,22 @@ export function createPiDeviceManager(
       ...(options.relayEager ? { eager: options.relayEager } : {}),
       run: async () => {
         answering = true
+        let refusedStep: string | undefined
         try {
-          const result = await answerApprovals({ ...keyringInput, confirm: confirm! }).catch(
-            (error: unknown) => {
-              options.onApprovalRound?.('failed')
-              throw error
-            }
+          const result = await answerApprovals({
+            ...keyringInput,
+            confirm: confirm!,
+            onRefused: (step) => {
+              refusedStep ??= step
+            },
+          }).catch((error: unknown) => {
+            options.onApprovalRound?.('failed')
+            throw error
+          })
+          options.onApprovalRound?.(
+            typeof result === 'object' ? 'answered' : result,
+            result === 'refused' ? refusedStep : undefined
           )
-          options.onApprovalRound?.(typeof result === 'object' ? 'answered' : result)
           return result
         } finally {
           answering = false

@@ -1249,7 +1249,30 @@ test('a failed prepare is named by a bounded code, never by its text', () => {
     'RELAY_SESSION_NOT_APPROVED'
   )
   expect(leadTurnSetupFailure(new Error('provider said: sk-secret'))).toBe('PREPARE_FAILED')
-  expect(leadTurnSetupFailure({ code: 'invalid_request' })).toBe('PREPARE_FAILED')
+  expect(leadTurnSetupFailure({ code: 'invalid_request' })).toBe('PREPARE_FAILED_INVALID_REQUEST')
+})
+
+test('a failed prepare with no upper-case code carries what is known of it (adea#454)', () => {
+  expect(leadTurnSetupFailure({ code: 'lead_turn_conflict', status: 409 })).toBe(
+    'PREPARE_FAILED_LEAD_TURN_CONFLICT_HTTP_409'
+  )
+  expect(leadTurnSetupFailure({ status: 503 })).toBe('PREPARE_FAILED_HTTP_503')
+  expect(leadTurnSetupFailure(new TypeError('Failed to fetch'))).toBe('PREPARE_FAILED_TYPEERROR')
+  expect(leadTurnSetupFailure({ code: 'has spaces and words' })).toBe('PREPARE_FAILED')
+  expect(leadTurnSetupFailure({ status: 500 }, 'READ_FAILED')).toBe('READ_FAILED_HTTP_500')
+})
+
+test('a read that fails says which step and how', async () => {
+  const h = fixture(unpreparedAdmission())
+  h.overrides.status = async () => {
+    throw Object.assign(new Error('nope'), { status: 500, code: 'internal_error' })
+  }
+  await h.controller.refresh()
+  expect(h.controller.view.notice).toBe('Status unavailable. Draft kept.')
+  expect(h.controller.lastReadFailure).toMatchObject({
+    step: 'status',
+    code: 'READ_FAILED_INTERNAL_ERROR_HTTP_500',
+  })
 })
 
 test('a prepare that does not run says why, on the console and in its record (adea#454)', async () => {

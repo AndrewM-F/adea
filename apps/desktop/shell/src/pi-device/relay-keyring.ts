@@ -81,7 +81,18 @@ export type KeyringInput = Readonly<{
   statePath: string
   now?: () => Date
   fetchImpl?: typeof fetch
+  /**
+   * Told which step refused a keyring operation, as a short code such as `list_http_403` or
+   * `genesis_key_changed`, so the shell's log says why an approval round was refused (adea#454).
+   */
+  onRefused?: (step: string) => void
 }>
+
+/** Reports the refusing step, then refuses. */
+function refusedAt(input: Pick<KeyringInput, 'onRefused'>, step: string): 'refused' {
+  input.onRefused?.(step)
+  return 'refused'
+}
 
 /** A manager's signing key and the newest keyring it manages. */
 export type Managed = Readonly<{ signer: RelaySigningKeyPair; keyring: AuthorizedSenderKeyring }>
@@ -343,10 +354,10 @@ export async function answerRelaySessionApprovals(
       method: 'GET',
       headers: desktopHeaders(input),
     })
-    if (!response.ok) return 'refused'
+    if (!response.ok) return refusedAt(input, `list_http_${response.status}`)
     listed = await response.json()
   } catch {
-    return 'refused'
+    return refusedAt(input, 'list_unreachable')
   }
   const approvals = (
     Array.isArray((listed as { approvals?: unknown } | null)?.approvals)
@@ -365,7 +376,7 @@ export async function answerRelaySessionApprovals(
     (approval) => approval.principalId !== input.pairing.relay.principalId
   )
   const members = others ? await workspaceMembers(input) : new Map<string, WorkspaceMember>()
-  if (!members) return 'refused'
+  if (!members) return refusedAt(input, 'members_unreadable')
   const deviceFingerprint = await piRelayKeyFingerprint(input.pairing.relay.primarySigningPublicKey)
   let approved = 0
   let declined = 0
@@ -422,7 +433,8 @@ export async function answerRelaySessionApprovals(
         // Approving never makes a manager: only a manager's explicit choice does.
         return { entries: [...keyring.entries, entry] }
       })
-      if (committed === 'refused' || committed === 'not_manager') return 'refused'
+      if (committed === 'refused' || committed === 'not_manager')
+        return refusedAt(input, `commit_${committed}`)
       current = committed
       approved += 1
     } else if (!wasKnown) declined += 1
@@ -457,8 +469,9 @@ export async function answerRelaySessionApprovals(
       if (explicitDeviceDenial) denialRefused = true
     }
   }
-  if (approved > 0 && (await publishContentKeys(input, current)) === 'refused') return 'refused'
-  return denialRefused ? 'refused' : { approved, declined }
+  if (approved > 0 && (await publishContentKeys(input, current)) === 'refused')
+    return refusedAt(input, 'publish_content_keys')
+  return denialRefused ? refusedAt(input, 'device_denial') : { approved, declined }
 }
 
 /**
@@ -1259,14 +1272,15 @@ export async function managedKeyring(
   const { pairing, identity } = input
   const signer = await deviceSigningKey(identity)
   const genesis = isGenesis(pairing)
-  if (genesis && signer.publicKey !== pairing.relay.primarySigningPublicKey) return 'refused'
+  if (genesis && signer.publicKey !== pairing.relay.primarySigningPublicKey)
+    return refusedAt(input, 'genesis_key_changed')
   const pinned = await pinnedGenesisKey(pairing).catch(() => null)
-  if (!pinned) return 'refused'
+  if (!pinned) return refusedAt(input, 'genesis_key_unpinned')
   const head = acceptedHead(input.statePath, pairing)
   const stored = await readKeyring(input.statePath, pinned, pairing.controlPlaneWorkspaceId, head)
   // A keyring file that no longer verifies is never replaced by a first revision: that would
   // drop every approval and revocation it recorded.
-  if (stored === 'invalid' && genesis) return 'refused'
+  if (stored === 'invalid' && genesis) return refusedAt(input, 'stored_keyring_invalid')
   let keyring = typeof stored === 'object' ? stored : undefined
   if (genesis && keyring && keyring.revision < CLOUD_KEYRING_FIRST_REVISION) {
     keyring = await carriedForward(keyring, signer, input.now)
@@ -1293,7 +1307,8 @@ export async function managedKeyring(
     keyring = await firstKeyring(input, signer)
     await writeKeyring(input.statePath, keyring)
   }
-  if (!keyring) return head !== undefined && genesis ? 'refused' : 'not_manager'
+  if (!keyring)
+    return head !== undefined && genesis ? refusedAt(input, 'keyring_missing') : 'not_manager'
   return isKeyringManager(keyring, signer.keyId) ? { signer, keyring } : 'not_manager'
 }
 
