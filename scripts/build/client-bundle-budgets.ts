@@ -1061,6 +1061,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // Background work card's inputs, Automations at full size, and an automation's model-free checks.
 // 9,089,511 raw / 3,087,467 gzip / 737 files (+4,920 raw, two new files). The total is set to the
 // measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main 1affa0c with the Start
+// Pi host toast, the Tasks sidebar's shrinking tab strip, model names in the Customize Profile
+// preview and the two-line Background work detail: 9,096,694 raw / 3,090,243 gzip / 738 files
+// against the base's recorded 9,094,969 raw / 737 files (+1,725 raw; the shared model-name helper
+// is one new chunk). Chat +101 raw (342,946) passes its raw cap, which moves to the measured
+// build; startup and every other view stay inside theirs. The total is set to the measured build,
+// gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 2026-12-19 (adea#454): a sent Octy turn is prepared on the next settled read when its first
   // read failed. Measured on the same build of main: chat +215 raw / +53 gzip, total +435 raw.
@@ -1072,11 +1080,11 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 2026-12-19 (adea#454): a prepare that does not run, or runs and leaves the turn unprepared,
   // names why on the console, in Review's toast and in a read-only diagnostics reader. Measured on
   // the same build of main: chat +1,525 raw / +523 gzip, total +3,547 raw / +1,221 gzip.
-  total: { rawBytes: 9_094_969, gzipBytes: 3_089_920, fileCount: 737 },
+  total: { rawBytes: 9_096_694, gzipBytes: 3_090_432, fileCount: 738 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 342_845, gzipBytes: 130_964 },
+    chat: { rawBytes: 342_946, gzipBytes: 130_964 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

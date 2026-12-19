@@ -58,3 +58,21 @@ export function piHostStarting(error: unknown): boolean {
   const { code, reason } = errorFields(error)
   return code === 'pi_device_unavailable' && reason === 'host_starting'
 }
+
+/** The title of the toast a refused Start shows; its description says why. */
+export const PI_HOST_START_FAILED = "Couldn't start Pi host"
+
+/**
+ * Why Start did not bring the host up, in words, for the toast it shows. The refusal names the
+ * host's status when the desktop knows it; anything else still says what to try next.
+ */
+export function piHostStartFailureText(error: unknown): string {
+  const { code, reason, status } = errorFields(error)
+  if (code === 'pi_device_unavailable') {
+    if (reason === 'host_not_ready') return "It started but didn't become ready. Try again."
+    if (typeof reason === 'string' && PI_HOST_REASONS[reason]) return PI_HOST_REASONS[reason].text
+    return 'It stopped before it was ready. Try again.'
+  }
+  if (status === 403) return 'Only a workspace manager can start it.'
+  return "ADEA couldn't reach it on this computer. Try again."
+}

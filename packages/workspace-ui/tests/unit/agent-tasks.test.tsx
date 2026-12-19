@@ -935,6 +935,35 @@ test('Results is the third tab; it reads only when opened and hides the tasks (a
   expect(document.querySelector<HTMLElement>('[data-tasks-body]')!.hidden).toBe(true)
 })
 
+const classes = (element: Element | null) => new Set(element?.getAttribute('class')?.split(/\s+/))
+
+test('in a narrow sidebar the tab labels truncate and never run under the tools', async () => {
+  // Found at 716×427 on Linux: "Results" overlapped Search and Sort and filter. happy-dom has no
+  // layout, so this holds the flex rules that keep them apart: the strip may shrink below its
+  // labels, each label truncates on one line, and the tools never shrink.
+  mount({
+    tasks: source([task({ id: 't1' })]).tasks,
+    automations: quietAutomations,
+    results: { port: resultsPort([]) as never, agent: { id: 'octy', name: 'Octy' } },
+  })
+  await until(() => workTabs().length === 3, 'the tabs')
+  const strip = classes(document.querySelector('[data-tasks-tab-strip]'))
+  for (const rule of ['min-w-0', 'max-w-full', 'shrink']) expect(strip.has(rule)).toBe(true)
+  expect(strip.has('shrink-0')).toBe(false)
+  for (const tab of workTabs()) {
+    const tabClasses = classes(tab)
+    expect(tabClasses.has('min-w-0') && tabClasses.has('shrink')).toBe(true)
+    expect(tabClasses.has('shrink-0')).toBe(false)
+    const label = classes(tab.querySelector('span'))
+    expect(label.has('truncate') && label.has('min-w-0')).toBe(true)
+  }
+  const tools = document.querySelector('[data-tasks-header-tools]')
+  expect(classes(tools).has('shrink-0')).toBe(true)
+  expect(
+    [...tools!.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))
+  ).toEqual(['Search tasks', 'Sort and filter', expect.any(String)])
+})
+
 test('Automations shows the lead’s Background work card above its list (adea#442)', async () => {
   const service = {
     available: async () => true,

@@ -2,7 +2,10 @@
 // Inspection is deliberately three-state: an incomplete process listing must not look like an
 // empty store, because a host from an older build may still be attached to its shell.
 import { statSync } from 'node:fs'
+import { readFile, readdir, readlink, stat } from 'node:fs/promises'
 import { basename, join, win32 } from 'node:path'
+
+import { parseProcNetTcp } from '../dev-runtime/resources/linux-proc-ports'
 
 /** The SQLite file a Local Control Plane keeps under its data directory. */
 export const PI_HOST_STORE_FILE = 'control-plane.sqlite'
@@ -25,6 +28,8 @@ export type LegacyStoreInspection =
         | 'store_inspection_failed'
         | 'lsof_unavailable'
         | 'lsof_failed'
+        | 'proc_unavailable'
+        | 'proc_failed'
         | 'restart_manager_unavailable'
         | 'restart_manager_failed'
     }>
@@ -127,6 +132,8 @@ type InspectionInput = Readonly<{
   platform?: NodeJS.Platform
   /** Windows only: %SystemRoot%, where the inbox PowerShell that lists the holders lives. */
   systemRoot?: string
+  /** Linux only: where procfs is mounted, read when lsof is not installed. */
+  procRoot?: string
 }>
 
 /**
@@ -346,6 +353,8 @@ async function listStoreHolders(
     if (!pids || pids.length === 0) return unavailable('lsof_failed')
     holders = pids
   } catch {
+    // Many Linux installs ship without lsof. procfs answers the same question on its own.
+    if ((input.platform ?? process.platform) === 'linux') return listProcStoreHolders(input, store)
     return unavailable('lsof_unavailable')
   }
 
@@ -409,6 +418,146 @@ async function listStoreHolders(
     }
   }
   return found.length > 0 ? { status: 'holders', holders: found } : { status: 'clear' }
+}
+
+/** A procfs read that failed because its process went away or belongs to another user. */
+function skippableProcError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  // ENOENT/ESRCH: the process exited mid-scan. EACCES/EPERM: another user's process, which lsof
+  // run as this user cannot list either; a Pi host this shell could signal is always our own.
+  return code === 'ENOENT' || code === 'ESRCH' || code === 'EACCES' || code === 'EPERM'
+}
+
+/** `/proc/<pid>/stat`: the parent pid is the second field after the parenthesized command name. */
+export function parseProcStatPpid(line: string): number | undefined {
+  const close = line.lastIndexOf(')')
+  if (close < 0) return undefined
+  const fields = line
+    .slice(close + 1)
+    .trim()
+    .split(/\s+/)
+  const ppid = Number(fields[1])
+  return Number.isSafeInteger(ppid) && ppid >= 0 ? ppid : undefined
+}
+
+/** `/proc/<pid>/cmdline`: NUL-separated arguments, joined with spaces as `ps -o args=` shows them. */
+export function parseProcCmdline(raw: string): string | undefined {
+  const args = raw.replace(/\0+$/, '').split('\0').join(' ').trim()
+  return args || undefined
+}
+
+type ProcScan = Readonly<{ pid: number; holdsStore: boolean; sockets: readonly string[] }>
+
+async function scanProcess(
+  procRoot: string,
+  pid: number,
+  store: Readonly<{ dev: number; ino: number; name: string }>
+): Promise<ProcScan | undefined> {
+  const fdDir = join(procRoot, String(pid), 'fd')
+  let fds: string[]
+  try {
+    fds = await readdir(fdDir)
+  } catch (error) {
+    if (skippableProcError(error)) return undefined
+    throw error
+  }
+  let holdsStore = false
+  const sockets: string[] = []
+  for (const fd of fds) {
+    let target: string
+    try {
+      target = await readlink(join(fdDir, fd))
+    } catch (error) {
+      if (skippableProcError(error)) continue
+      throw error
+    }
+    const socket = /^socket:\[(\d+)\]$/.exec(target)
+    if (socket) {
+      sockets.push(socket[1]!)
+      continue
+    }
+    // The link text is the path in the holder's own mount namespace; the device and inode decide.
+    if (holdsStore || basename(target) !== store.name) continue
+    try {
+      const file = await stat(join(fdDir, fd))
+      if (file.dev === store.dev && file.ino === store.ino) holdsStore = true
+    } catch (error) {
+      if (!skippableProcError(error)) throw error
+    }
+  }
+  return { pid, holdsStore, sockets }
+}
+
+/**
+ * The same three-state answer as the lsof listing, from Linux procfs alone: every process whose
+ * open file descriptors include this store (matched by device and inode), each holder's parent and
+ * command line, and its loopback TCP listeners. An unreadable /proc is unavailable, never clear.
+ */
+export async function listProcStoreHolders(
+  input: Pick<InspectionInput, 'bundlePath' | 'excludePids' | 'procRoot'>,
+  store: string
+): Promise<LegacyStoreInspection> {
+  const procRoot = input.procRoot ?? '/proc'
+  const bundleName = basename(input.bundlePath)
+  const excluded = new Set(input.excludePids ?? [])
+  excluded.add(process.pid)
+
+  let scans: ProcScan[]
+  try {
+    const storeStat = await stat(store)
+    const target = { dev: storeStat.dev, ino: storeStat.ino, name: basename(store) }
+    const entries = await readdir(procRoot)
+    const pids = entries.filter((entry) => /^\d+$/.test(entry)).map(Number)
+    // procfs always lists at least the reading process; an empty listing is not a real /proc.
+    if (pids.length === 0) return unavailable('proc_unavailable')
+    const scanned = await Promise.all(pids.map((pid) => scanProcess(procRoot, pid, target)))
+    scans = scanned.filter((scan): scan is ProcScan => scan?.holdsStore === true)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    return unavailable(code === 'ENOENT' || code === 'EACCES' ? 'proc_unavailable' : 'proc_failed')
+  }
+  if (scans.length === 0) return { status: 'clear' }
+
+  const found: LegacyPiHostHolder[] = []
+  for (const scan of scans) {
+    const { pid } = scan
+    if (excluded.has(pid)) {
+      found.push({ pid, relation: 'unknown', ports: [] })
+      continue
+    }
+    let ppid: number | undefined
+    let args: string | undefined
+    try {
+      ppid = parseProcStatPpid(await readFile(join(procRoot, String(pid), 'stat'), 'utf8'))
+      args = parseProcCmdline(await readFile(join(procRoot, String(pid), 'cmdline'), 'utf8'))
+    } catch {
+      ppid = undefined
+    }
+    if (ppid === undefined || !args || !args.endsWith(`/${bundleName}`)) {
+      found.push({ pid, relation: 'unknown', ports: [] })
+      continue
+    }
+    if (ppid !== 1) {
+      found.push({ pid, relation: 'active', ports: [] })
+      continue
+    }
+    // Listeners in the holder's own network namespace, matched to its socket inodes.
+    let ports: number[]
+    try {
+      const net = join(procRoot, String(pid), 'net')
+      const listeners = new Map(parseProcNetTcp(await readFile(join(net, 'tcp'), 'utf8'), 'ipv4'))
+      const tcp6 = await readFile(join(net, 'tcp6'), 'utf8').catch(() => '')
+      for (const [inode, inodePorts] of parseProcNetTcp(tcp6, 'ipv6'))
+        listeners.set(inode, [...(listeners.get(inode) ?? []), ...inodePorts])
+      ports = [...new Set(scan.sockets.flatMap((inode) => listeners.get(inode) ?? []))]
+    } catch {
+      found.push({ pid, relation: 'unknown', ports: [] })
+      continue
+    }
+    // With no listener the orphan cannot pass the /health check, so it is never signalled.
+    found.push({ pid, relation: 'orphan', ports })
+  }
+  return { status: 'holders', holders: found }
 }
 
 /** Check 4: keeps only candidates whose loopback port answers /health as a Pi host. */

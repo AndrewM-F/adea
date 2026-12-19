@@ -1250,7 +1250,9 @@ export function startPiHost(
       const remediation =
         inspection.reason === 'lsof_unavailable'
           ? '; check that lsof is installed and available on the service PATH'
-          : ''
+          : inspection.reason === 'proc_unavailable'
+            ? '; check that /proc is mounted and readable'
+            : ''
       errorLog(`${notReadyReason}${remediation}; retrying`)
       holdOrRetry()
       return
