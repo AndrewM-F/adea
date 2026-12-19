@@ -72,6 +72,7 @@ import {
 } from './transcript-history'
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { createTranscriptWindow } from './transcript-window'
+import { shownInTranscript } from './octy-proactive-model'
 import { ThreadPanel } from './thread-panel'
 import { messageThreadHost } from './message-thread-host'
 import {
@@ -1030,7 +1031,10 @@ export function ConversationSurface(props: {
     createTranscriptDayKey(dayFormatter),
     (timestamp) => dayFormatter.format(new Date(timestamp))
   )
-  const messagesWithDividers = createMemo(() => projectMessageDays(rootMessages()))
+  // Suggested tasks wait in the Tasks list, not the transcript (adea#446).
+  const messagesWithDividers = createMemo(() =>
+    projectMessageDays(rootMessages().filter(shownInTranscript))
+  )
   // Only the newest loaded rows are mounted; older loaded rows are revealed as
   // the reader scrolls up, before older history is fetched.
   const transcriptWindow = createTranscriptWindow(

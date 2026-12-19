@@ -36,6 +36,8 @@ export type StepDraft = {
    * for none. When the agent reports it false, the later steps are skipped.
    */
   continueIf: string
+  /** A check step's check, kept as saved: the editor does not change it. */
+  check?: AutomationStep['check']
 }
 
 export type OutputFieldDraft = {
@@ -134,6 +136,7 @@ export function draftFromSpec(spec: AutomationSpec, timeZone: string): Automatio
       onTimeout: step.timeout?.onTimeout ?? 'fail',
       reasonRequired: step.reasonRequiredOn?.includes('reject') ?? false,
       continueIf: step.continueIf ?? '',
+      ...(step.check ? { check: step.check } : {}),
     })),
     inputs: spec.inputs.map((input) => ({ ...input })),
     scheduled: spec.schedule !== undefined,
@@ -342,6 +345,7 @@ export function specFromDraft(draft: AutomationDraft): AutomationSpec {
           ? { reasonRequiredOn: ['reject' as const] }
           : {}),
         ...(step.kind === 'agent' && step.continueIf ? { continueIf: step.continueIf } : {}),
+        ...(step.kind === 'check' && step.check ? { check: step.check } : {}),
       }
     }),
     ...(draft.scheduled
