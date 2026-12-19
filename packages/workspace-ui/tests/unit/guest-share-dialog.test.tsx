@@ -11,8 +11,10 @@ const {
   createGuestShare,
   GuestShareRefused,
   guestShareKeys,
+  guestSharesMayChange,
   guestSnapshot,
   guestSuggestionDraft,
+  mergeGuestShares,
   shareableMessages,
 } = await import('../../src/guest-share-model')
 const { openGuestText, parseGuestLinkHash, sealGuestText } =
@@ -419,4 +421,103 @@ test('the link opens on the relay’s guest origin only when it is under this ap
   // A relay cannot send the link, and the key in its fragment, to another domain.
   expect(await linkFor('https://evil.test')).toBe('https://adea.example')
   expect(await linkFor('http://guest.adea.example')).toBe('https://adea.example')
+})
+
+test('the list reads a live link as opened once the guest opens it, without closing (adea#454)', async () => {
+  const shareId = '00000000-0000-4000-8000-000000000003'
+  let opened = false
+  let reads = 0
+  const client = {
+    async relayJson<T>(): Promise<T> {
+      reads += 1
+      return {
+        shares: [
+          {
+            ...listed(shareId, true),
+            firstOpenedAt: opened ? '2026-12-15T09:10:00.000Z' : null,
+            lastOpenedAt: opened ? '2026-12-15T09:10:00.000Z' : null,
+            openCount: opened ? 1 : 0,
+            bound: opened,
+          },
+        ],
+      } as T
+    },
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <GuestShareDialog
+        client={client}
+        workspaceId="00000000-0000-4000-8000-00000000000a"
+        channelId="00000000-0000-4000-8000-00000000000b"
+        title="Login bug"
+        messages={messages}
+        agents={agents}
+        linkOrigin="https://adea.example"
+        onUseSuggestion={() => undefined}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(document.body.textContent).toContain('Not opened yet')
+  // The guest opens the link; the owner's window comes back to the front.
+  opened = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(reads).toBe(2)
+  expect(document.body.textContent).toContain('Opened once')
+  expect(document.body.textContent).toContain('First opened')
+  expect(document.body.textContent).not.toContain('Not opened yet')
+})
+
+test('a background read that fails keeps the list shown', async () => {
+  let fail = false
+  const client = {
+    async relayJson<T>(): Promise<T> {
+      if (fail) throw new Error('offline')
+      return { shares: [listed('00000000-0000-4000-8000-000000000004', true)] } as T
+    },
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <GuestShareDialog
+        client={client}
+        workspaceId="00000000-0000-4000-8000-00000000000a"
+        channelId="00000000-0000-4000-8000-00000000000b"
+        title="Login bug"
+        messages={messages}
+        agents={agents}
+        linkOrigin="https://adea.example"
+        onUseSuggestion={() => undefined}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  fail = true
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(document.body.textContent).toContain('Not opened yet')
+  expect(document.body.textContent).not.toContain('could not be loaded')
+})
+
+test('a list read again keeps unchanged rows and polls only while a link is live', () => {
+  const live = listed('s1', true)
+  const ended = listed('s2', false)
+  const first = [live, ended]
+  // Same content, new objects: the rows already shown stay.
+  expect(mergeGuestShares(first, [{ ...live }, { ...ended }])).toBe(first)
+  const opened = { ...live, firstOpenedAt: '2026-12-15T09:10:00.000Z', openCount: 1 }
+  const next = mergeGuestShares(first, [opened, { ...ended }])
+  expect(next[0]).toBe(opened)
+  expect(next[1]).toBe(ended)
+  expect(guestSharesMayChange(first)).toBe(true)
+  expect(guestSharesMayChange([ended])).toBe(false)
+  expect(guestSharesMayChange('off')).toBe(false)
 })

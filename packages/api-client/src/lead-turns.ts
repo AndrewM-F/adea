@@ -127,6 +127,12 @@ export type ApiLeadTurnMachineQueue =
 export type ApiLeadTurnResponse = Readonly<{
   leadTurn: ApiLeadTurnStatus
   machineQueue?: ApiLeadTurnMachineQueue
+  /**
+   * The code the machine refused this step with, when the turn was left unprepared for a reason
+   * Adea records only as "runtime unavailable" (an upper-case code such as `PI_LEAD_UNAVAILABLE`).
+   * Set by the session that relayed the refusal, never stored: a later read does not repeat it.
+   */
+  machineRefusal?: string
 }>
 export type ApiChannelLeadTurnResponse = Readonly<{ leadTurn: ApiLeadTurnStatus | null }>
 /** A channel's most recent lead turns, newest first. */

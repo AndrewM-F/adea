@@ -56,6 +56,14 @@ export type LeadTurnView = Readonly<{
    * `unknown` status with cause `provider_error`). Kept until a later status says otherwise.
    */
   providerUnreachable?: boolean
+  /**
+   * Why the last prepare left the turn unprepared, as a bounded code: the machine's own refusal
+   * (`machineRefusal`), or this window's failure to reach it (`MACHINE_NOT_CONNECTED`, a relay
+   * code). Adea's record says only "runtime unavailable", or nothing, so without this the turn read
+   * "Model connection unavailable" whatever the cause (adea#454). Kept while the turn stays
+   * unprepared, until a prepare gets an answer.
+   */
+  setupFailure?: string | null
 }>
 export type LeadTurnPort = Readonly<{
   latest: (scope: LeadTurnScope) => Promise<{ leadTurn: ApiLeadTurnStatus | null }>
@@ -86,6 +94,7 @@ const empty = (): LeadTurnView => ({
   machineQueuedUntil: null,
   hostUnreachable: false,
   providerUnreachable: false,
+  setupFailure: null,
 })
 /** A refusal is reported by the check that made it; a new admission result replaces it. */
 const refusalOf = (turn: ApiLeadTurnStatus) =>
@@ -137,6 +146,22 @@ export function leadTurnHostUnanswered(error: unknown): boolean {
   const code =
     typeof error.code === 'string' ? error.code : error instanceof Error ? error.message : undefined
   return code !== undefined && HOST_UNANSWERED.has(code)
+}
+
+/** A turn nothing has prepared or started yet. */
+const unprepared = (turn: ApiLeadTurnStatus) => turn.state === 'blocked' && !turn.dispatchId
+
+/** A bounded upper-case code, such as `MACHINE_NOT_CONNECTED` or `PI_LEAD_UNAVAILABLE`. */
+const SETUP_CODE = /^[A-Z][A-Z0-9_]{2,63}$/
+
+/**
+ * Why a prepare that threw left the turn unprepared, as a bounded code: the error's own code when
+ * it has one (a relay refusal, `MACHINE_NOT_CONNECTED`), else `PREPARE_FAILED`. Never the error's
+ * text, which may carry a provider's or a server's words.
+ */
+export function leadTurnSetupFailure(error: unknown): string {
+  const code = isRecord(error) && typeof error.code === 'string' ? error.code : undefined
+  return code && SETUP_CODE.test(code) ? code : 'PREPARE_FAILED'
 }
 
 /**
@@ -316,13 +341,14 @@ export function createLeadTurnViewController(options: {
   /** A status read does not repeat a refusal, so keep it only while the turn is still unprepared. */
   const carried = (turn: ApiLeadTurnStatus) =>
     refusalOf(turn) ?? (turn.state === 'blocked' && !turn.dispatchId ? view.lastRefusal : null)
-  const accept = (turn: ApiLeadTurnStatus) =>
+  const accept = (turn: ApiLeadTurnStatus, setupFailure: string | null = null) =>
     update({
       turn,
       funding: null,
       lastRefusal: refusalOf(turn),
       hostUnreachable: false,
       providerUnreachable: false,
+      setupFailure: unprepared(turn) ? setupFailure : null,
     })
   /** Whether the host's silence is still what the turn reads as: only while nothing prepared it. */
   const unreachableStill = (turn: ApiLeadTurnStatus) =>
@@ -406,6 +432,7 @@ export function createLeadTurnViewController(options: {
         turn: result.leadTurn,
         lastRefusal: carried(result.leadTurn),
         hostUnreachable: unreachableStill(result.leadTurn),
+        setupFailure: unprepared(result.leadTurn) ? (view.setupFailure ?? null) : null,
         // A turn that is no longer undecided no longer reads as stopped by its provider.
         providerUnreachable:
           Boolean(view.providerUnreachable) && result.leadTurn.state === 'unknown',
@@ -476,7 +503,7 @@ export function createLeadTurnViewController(options: {
     )
       return
     const scope = capture()
-    update({ busy: true, funding: null, notice: null, hostUnreachable: false })
+    update({ busy: true, funding: null, notice: null, hostUnreachable: false, setupFailure: null })
     // An explicit refusal changes nothing on the machine; a refresh would only hide why.
     let refused = false
     try {
@@ -486,7 +513,7 @@ export function createLeadTurnViewController(options: {
         fail()
         return
       }
-      accept(result.leadTurn)
+      accept(result.leadTurn, result.machineRefusal ?? null)
       queue(result.machineQueue)
     } catch (error) {
       // This computer's agent host did not answer: nothing ran and nothing went anywhere else. It
@@ -497,7 +524,11 @@ export function createLeadTurnViewController(options: {
         return
       }
       refused = leadTurnRefusalState(error) !== null
-      if (current(scope)) fail(error)
+      if (current(scope)) {
+        fail(error)
+        // The refresh below clears the notice; the turn keeps saying why it did not prepare.
+        if (!refused) update({ setupFailure: leadTurnSetupFailure(error) })
+      }
     } finally {
       if (current(scope)) update({ busy: false })
     }

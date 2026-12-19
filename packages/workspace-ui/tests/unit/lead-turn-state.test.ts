@@ -13,6 +13,7 @@ import {
   leadTurnHostUnanswered,
   leadTurnFollowed,
   leadTurnProviderUnreachable,
+  leadTurnSetupFailure,
   type LeadTurnPort,
   type LeadTurnScope,
 } from '../../src/lead-turn-state'
@@ -1123,4 +1124,54 @@ test('the same refusal on another machine keeps the general failure, never names
   }
   await h.controller.prepare()
   expect(h.controller.view.hostUnreachable).toBe(false)
+})
+
+test('a prepare that leaves the turn unprepared keeps why, across the refresh after it (adea#454)', async () => {
+  const blocked: ApiLeadTurnStatus = {
+    ...admitted(),
+    state: 'blocked',
+    availability: 'unavailable',
+    reasonCode: 'RUNTIME_UNAVAILABLE',
+    executionId: undefined,
+    attemptId: undefined,
+    selectionRef: undefined,
+    selectionRevision: undefined,
+    preparationRef: undefined,
+    preparationExpiresAt: undefined,
+  }
+  // The machine refused with a code Adea records only as "runtime unavailable".
+  const refused = fixture(blocked)
+  refused.overrides.prepare = async () => ({
+    leadTurn: blocked,
+    machineRefusal: 'PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED',
+  })
+  await refused.controller.prepare()
+  expect(refused.controller.view.setupFailure).toBe('PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED')
+  await refused.controller.refresh()
+  expect(refused.controller.view.setupFailure).toBe('PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED')
+
+  // This window had no machine driver: the prepare threw before anything reached a machine. The
+  // refresh after it used to clear the notice, and the turn read "Model connection unavailable".
+  const unconnected = fixture(blocked)
+  unconnected.overrides.prepare = async () => {
+    throw Object.assign(new Error('MACHINE_NOT_CONNECTED'), { code: 'MACHINE_NOT_CONNECTED' })
+  }
+  await unconnected.controller.prepare()
+  expect(unconnected.calls).toEqual(['prepare', 'status'])
+  expect(unconnected.controller.view.setupFailure).toBe('MACHINE_NOT_CONNECTED')
+
+  // A later prepare that gets the turn prepared clears it.
+  unconnected.overrides.prepare = async () => ({ leadTurn: admitted() })
+  unconnected.overrides.status = async () => ({ leadTurn: admitted() })
+  await unconnected.controller.prepare()
+  expect(unconnected.controller.view.setupFailure).toBeNull()
+})
+
+test('a failed prepare is named by a bounded code, never by its text', () => {
+  expect(leadTurnSetupFailure({ code: 'MACHINE_NOT_CONNECTED' })).toBe('MACHINE_NOT_CONNECTED')
+  expect(leadTurnSetupFailure({ code: 'RELAY_SESSION_NOT_APPROVED' })).toBe(
+    'RELAY_SESSION_NOT_APPROVED'
+  )
+  expect(leadTurnSetupFailure(new Error('provider said: sk-secret'))).toBe('PREPARE_FAILED')
+  expect(leadTurnSetupFailure({ code: 'invalid_request' })).toBe('PREPARE_FAILED')
 })

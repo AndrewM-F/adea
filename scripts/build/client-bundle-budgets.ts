@@ -913,8 +913,15 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // build, gzip rounded up to 256 bytes. 2026-12-19, on main e90a2217: a desktop window whose pinned
 // session fell out of the keyring asks again for approval (machine-relay.ts), 8,936,563 to
 // 8,936,637 raw (+74), gzip 3,034,965 inside its cap, no new files.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main 720d2a9f with and
+// without adea#454 (the guest link list read again while a link is live, and an unprepared Octy
+// turn naming what is missing): 8,936,637 raw / 3,034,965 gzip / 719 files, then 8,939,166 /
+// 3,035,835 / 719 (+2,529 / +870, no new files). The Dev terminal route grows by the shared lead
+// turn copy (+8 gzip) and its cap follows; startup and every other view stay inside their caps.
+// The total is set to the measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_936_637, gzipBytes: 3_035_136, fileCount: 719 },
+  total: { rawBytes: 8_939_166, gzipBytes: 3_035_904, fileCount: 719 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
@@ -923,7 +930,7 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_133_742, gzipBytes: 359_359 },
+    devTerminal: { rawBytes: 1_133_742, gzipBytes: 359_367 },
     devEditor: { rawBytes: 898_461, gzipBytes: 315_604 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },

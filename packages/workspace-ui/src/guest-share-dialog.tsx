@@ -24,20 +24,23 @@ import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
+import { createMemo, createSignal, For, Match, onCleanup, onSettled, Show, Switch } from 'solid-js'
 
 import {
   createGuestShare,
   decideGuestSuggestion,
+  GUEST_SHARE_POLL_MS,
   GuestShareRefused,
   type GuestShareRefusal,
   guestShareKeys,
+  guestSharesMayChange,
   guestShareState,
   guestSnapshot,
   guestSuggestionDraft,
   type GuestSuggestion,
   isLiveGuestShare,
   listGuestShares,
+  mergeGuestShares,
   readGuestSuggestions,
   revokeGuestShare,
   shareableMessages,
@@ -95,17 +98,40 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
   const [chosen, setChosen] = createSignal<ReadonlySet<string>>(new Set())
   const chosenMessages = createMemo(() => shareable().filter(({ id }) => chosen().has(id)))
 
-  const load = async () => {
+  let reading = false
+  /**
+   * Reads the owner's links. A read in the background (`again`) keeps the rows that did not change
+   * and, when it fails, the list already shown: only the first read says the list failed.
+   */
+  const load = async (again = false) => {
+    if (again && reading) return
+    reading = true
     try {
       const read = await listGuestShares(props.client, props.workspaceId, props.channelId)
       if (read !== 'off') keys.prune(props.channelId, read)
-      setShares(read)
+      setShares((previous) => (read === 'off' ? read : mergeGuestShares(previous, read)))
     } catch {
-      setShares('failed')
+      if (!again || !Array.isArray(shares())) setShares('failed')
+    } finally {
+      reading = false
     }
   }
   onSettled(() => {
     void load()
+  })
+  // A guest opens a link whenever they like: while the list shows a live link, it is read again
+  // every few seconds and when the window comes back, so "Not opened yet" turns into when it was
+  // first opened without closing the dialog (adea#454).
+  const readAgain = () => {
+    if (step() !== 'list' || busy() || !guestSharesMayChange(shares())) return
+    if (globalThis.document?.visibilityState === 'hidden') return
+    void load(true)
+  }
+  const poll = setInterval(readAgain, GUEST_SHARE_POLL_MS)
+  globalThis.addEventListener?.('focus', readAgain)
+  onCleanup(() => {
+    clearInterval(poll)
+    globalThis.removeEventListener?.('focus', readAgain)
   })
 
   const compose = () => {

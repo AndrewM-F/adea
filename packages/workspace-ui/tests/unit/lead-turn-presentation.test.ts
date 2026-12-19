@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
+import type { ApiLeadTurnStatus, LeadTurnReasonCode } from '@adea-ai/api-client'
 import {
   LEAD_TURN_HELD_COPY,
   LEAD_TURN_NO_MODEL_COPY,
@@ -9,6 +9,7 @@ import {
   LEAD_TURN_UNKNOWN_COPY,
   leadTurnMachineMismatchCopy,
   leadTurnPresentation,
+  leadTurnSetupCopy,
 } from '../../src/lead-turn-presentation'
 
 const observed = (patch: Partial<ApiLeadTurnStatus> = {}): ApiLeadTurnStatus => ({
@@ -88,7 +89,7 @@ test('setup, preparation expiry and truthful cancellation have distinct labels',
   expect(
     leadTurnPresentation(observed({ state: 'blocked', availability: 'unavailable' }), true).notice
       ?.text
-  ).toBe('Model connection unavailable')
+  ).toBe('Nothing ran. Octy hasn’t prepared this turn yet.')
   expect(
     leadTurnPresentation(observed({ state: 'completed', publishedMessageId: 'published' }), true)
       .notice
@@ -289,7 +290,7 @@ test("an unprepared turn whose host didn't answer says so at once, not preparing
       .label
   ).toBe('Running')
   expect(leadTurnPresentation(blocked, false, null, false, false).notice?.text).toBe(
-    'Model connection unavailable'
+    'Nothing ran. Octy hasn’t prepared this turn yet.'
   )
 })
 
@@ -326,4 +327,50 @@ test('a turn an update left unservable reads as failed, says why in plain words,
   expect(leadTurnPresentation(observed({ state: 'failed', dispatchId: 'dispatch' }), true)).toEqual(
     { label: 'Failed', tone: 'bad', notice: null }
   )
+})
+
+const unpreparedTurn = (reasonCode?: LeadTurnReasonCode) =>
+  observed({ state: 'blocked', availability: 'unavailable', ...(reasonCode ? { reasonCode } : {}) })
+const setupText = (turn: ApiLeadTurnStatus, setupFailure: string | null = null) =>
+  leadTurnPresentation(turn, true, null, false, false, false, setupFailure).notice?.text
+
+test('an unprepared turn names what is missing, never a bare "model connection unavailable" (adea#454)', () => {
+  // The Dec 19 Mac run: in the signed-in Home the machine pill showed the Mac and models loaded,
+  // yet every Octy turn read "Setup blocked · Model connection unavailable".
+  const byReason: Record<string, string> = {
+    ADMISSION_SERVICE_UNAVAILABLE: 'ADEA can’t prepare Octy turns right now',
+    FUNDING_CONFIRMATION_REQUIRED: 'No payer was confirmed',
+    RUNTIME_RESPONSE_INVALID: 'answer couldn’t be checked',
+    AUTHORITY_CHANGED: 'access to this workspace changed',
+    RUNTIME_UNAVAILABLE: 'machine didn’t answer',
+  }
+  for (const [reason, expected] of Object.entries(byReason)) {
+    expect(setupText(unpreparedTurn(reason as LeadTurnReasonCode))).toContain(expected)
+    expect(setupText(unpreparedTurn(reason as LeadTurnReasonCode))).toStartWith('Nothing ran. ')
+  }
+  // What this window knows beats Adea's "runtime unavailable".
+  expect(setupText(unpreparedTurn('RUNTIME_UNAVAILABLE'), 'MACHINE_NOT_CONNECTED')).toBe(
+    'Nothing ran. This window isn’t connected to the workspace’s machine yet.'
+  )
+  expect(setupText(unpreparedTurn('RUNTIME_UNAVAILABLE'), 'RELAY_SESSION_NOT_APPROVED')).toContain(
+    'hasn’t approved this window'
+  )
+  expect(
+    setupText(unpreparedTurn('RUNTIME_UNAVAILABLE'), 'PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED')
+  ).toBe('Nothing ran. Octy couldn’t prepare this turn: PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED.')
+  expect(setupText(unpreparedTurn(), 'PREPARE_FAILED')).toBe(
+    'Nothing ran. Octy couldn’t prepare this turn. Try again.'
+  )
+  for (const reason of [undefined, ...Object.keys(byReason)])
+    for (const failure of [null, 'MACHINE_NOT_CONNECTED', 'PI_LEAD_UNAVAILABLE'])
+      expect(setupText(unpreparedTurn(reason as LeadTurnReasonCode), failure)).not.toContain(
+        'Model connection unavailable'
+      )
+  // A failed prepare says so at once, not "Preparing" for the settle wait.
+  expect(
+    leadTurnPresentation(unpreparedTurn(), true, null, true, false, false, 'MACHINE_NOT_CONNECTED')
+      .label
+  ).toBe('Setup blocked')
+  expect(leadTurnPresentation(unpreparedTurn(), true, null, true).label).toBe('Preparing')
+  expect(leadTurnSetupCopy(undefined)).toBe('Nothing ran. Octy hasn’t prepared this turn yet.')
 })
