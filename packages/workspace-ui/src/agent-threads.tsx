@@ -188,10 +188,12 @@ export function AgentThreads(props: {
   /** This browser's access to the workspace's history, while the main machine has not approved it. */
   access?: Readonly<{ state: RelayAccessState | undefined; onReview?: () => void }>
   automations?: AgentThreadsAutomations
+  results?: AgentThreadsResults
   onClose: () => void
 }) {
-  const [panelTab, setPanelTab] = createSignal<'threads' | 'automations'>('threads')
+  const [panelTab, setPanelTab] = createSignal<'threads' | 'automations' | 'results'>('threads')
   const showsAutomations = () => panelTab() === 'automations' && props.automations !== undefined
+  const showsResults = () => panelTab() === 'results' && props.results !== undefined
   const [read, setRead] = createSignal<ThreadsRead>({ state: 'loading' })
   let epoch = 0
   // A failed read keeps the last list this conversation showed, marked stale; with nothing
@@ -424,18 +426,28 @@ export function AgentThreads(props: {
       />
       {/* The top bar's threads toggle collapses this panel; Escape closes it as an overlay. */}
       <header class="flex items-center gap-2 py-2 ps-3 pe-2">
-        <Show when={props.automations} fallback={<h2 class="text-sm font-medium">Threads</h2>}>
+        <Show
+          when={props.automations || props.results}
+          fallback={<h2 class="text-sm font-medium">Threads</h2>}
+        >
           <Tabs
             value={panelTab()}
             onChange={(value: string) =>
-              setPanelTab(value === 'automations' ? 'automations' : 'threads')
+              setPanelTab(value === 'automations' || value === 'results' ? value : 'threads')
             }
           >
             <TabsList aria-label="Agent work">
               <TabsTrigger value="threads">Threads</TabsTrigger>
-              <TabsTrigger value="automations" data-threads-automations-tab="">
-                Automations
-              </TabsTrigger>
+              <Show when={props.automations}>
+                <TabsTrigger value="automations" data-threads-automations-tab="">
+                  Automations
+                </TabsTrigger>
+              </Show>
+              <Show when={props.results}>
+                <TabsTrigger value="results" data-threads-results-tab="">
+                  Results
+                </TabsTrigger>
+              </Show>
             </TabsList>
           </Tabs>
         </Show>
@@ -453,10 +465,24 @@ export function AgentThreads(props: {
           </Loading>
         )}
       </Show>
+      <Show when={showsResults() ? props.results : undefined}>
+        {(results) => (
+          <Loading fallback={<LoadingSkeleton label="Loading results" count={3} />}>
+            <AgentResults
+              port={results().port}
+              workspaceId={props.workspaceId}
+              agent={results().agent}
+              channelId={props.channelId}
+              onOpenTask={results().onOpenTask}
+              onOpenConversation={results().onOpenConversation}
+            />
+          </Loading>
+        )}
+      </Show>
       <div
         class="flex flex-col gap-3 overflow-y-auto px-3 pb-3"
         data-threads-body=""
-        hidden={showsAutomations()}
+        hidden={showsAutomations() || showsResults()}
       >
         <Show
           when={(() => {
