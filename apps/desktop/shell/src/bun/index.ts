@@ -227,8 +227,11 @@ import { createPiHostSwitch, piHostSwitchPath } from '../pi-device/host-switch'
 import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-credentials'
 import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
-import { createUserWorkflowsHost } from '../pi-device/local-workflows'
-import { createWorkflowStepWorker, workflowStepWorkerFile } from '../pi-device/workflow-step-worker'
+import { createAutomationsHost } from '../pi-device/local-automations'
+import {
+  createAutomationStepWorker,
+  automationStepWorkerFile,
+} from '../pi-device/automation-step-worker'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 import { createSelfRelaySessions } from '../pi-device/self-relay-sessions'
 import { idleUpdateCheckAllowed, nonessentialTrafficDisabled } from '../network-policy'
@@ -1215,16 +1218,20 @@ const promptLinkInbox = createPromptLinkInbox({
   announce: () => announcePromptLink(),
   present: () => presentDesktopShellWindow(),
 })
-// User-authored workflows (adea#400), answered by this machine's Pi host, never the cloud. The
-// step worker runs a workflow's agent steps as Dev sessions here, once a checkout is chosen.
-const userWorkflows = createUserWorkflowsHost({
+// Automations (adea#400, adea#445), answered by this machine's Pi host, never the cloud. The step
+// worker runs an automation's agent steps as Dev sessions here, once a checkout is chosen.
+const automations = createAutomationsHost({
   host: () => piDevice.localHost(),
-  worker: () => workflowStepWorker.control,
+  worker: () => automationStepWorker.control,
 })
-const workflowStepWorker = createWorkflowStepWorker({
-  lane: userWorkflows,
+const automationStepWorker = createAutomationStepWorker({
+  lane: automations,
   host: () => piDevice.localHost(),
-  settings: workflowStepWorkerFile(join(DATA_DIR, 'desktop-state', 'workflow-step-worker.json')),
+  // Named workflow-step-worker.json before adea#445: read once from there, then moved.
+  settings: automationStepWorkerFile(
+    join(DATA_DIR, 'desktop-state', 'automation-step-worker.json'),
+    join(DATA_DIR, 'desktop-state', 'workflow-step-worker.json')
+  ),
   dev: {
     scope: () => {
       try {
@@ -1237,7 +1244,7 @@ const workflowStepWorker = createWorkflowStepWorker({
     dispatch: (command) => authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
   },
 })
-workflowStepWorker.start()
+automationStepWorker.start()
 const baseInvoke = createCommandSurface(DATA_DIR, {
   promptLinks: { take: () => promptLinkInbox.take() },
   macPermissions,
@@ -1245,7 +1252,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   windowCapture,
   usageLimits,
   providerProfiles,
-  userWorkflows,
+  automations,
   authStore,
   appVersion: APP_VERSION,
   localAgent,

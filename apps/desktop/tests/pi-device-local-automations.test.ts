@@ -1,4 +1,4 @@
-// User-authored workflows: the shell asks this machine's Pi host only, as a principal, workspace
+// Automations (adea#445): the shell asks this machine's Pi host only, as a principal, workspace
 // and scope it names itself, builds the command envelope (ids and payload hash) itself, and hands
 // the window a diagnostic code for any refusal. A host without the routes reads as unsupported.
 import { describe, expect, test } from 'bun:test'
@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import type { PiDeviceLocalHost } from '../shell/src/pi-device/local-credentials'
-import { createUserWorkflowsHost } from '../shell/src/pi-device/local-workflows'
+import { createAutomationsHost } from '../shell/src/pi-device/local-automations'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 
 const WORKSPACE = '0b5c1f7e-2d3a-4b6c-8d9e-0f1a2b3c4d5e'
@@ -30,7 +30,7 @@ function harness(
     ready?: boolean
     running?: boolean
     answer?: (call: HostCall) => { status: number; body?: unknown }
-    worker?: Parameters<typeof createUserWorkflowsHost>[0]['worker']
+    worker?: Parameters<typeof createAutomationsHost>[0]['worker']
   } = {}
 ) {
   const calls: HostCall[] = []
@@ -56,7 +56,7 @@ function harness(
     return Response.json(answer.body ?? {}, { status: answer.status })
   }) as typeof fetch
   let secrets = 0
-  const host = createUserWorkflowsHost({
+  const host = createAutomationsHost({
     host: () => (options.running === false ? undefined : local),
     fetchImpl,
     // A fixed fake per call, built by concatenation so no fixture looks like a real secret.
@@ -75,7 +75,7 @@ const refusal = async (promise: Promise<unknown>) => {
   return 'resolved'
 }
 
-describe('user workflows on this machine’s Pi host', () => {
+describe('automations on this machine’s Pi host', () => {
   test('a save is a command the shell builds: its own caller, workspace, ids and payload hash', async () => {
     const { host, calls } = harness()
     const spec = {
@@ -148,12 +148,12 @@ describe('user workflows on this machine’s Pi host', () => {
     expect(calls).toEqual([])
   })
 
-  test('a host without the routes is unsupported, so the window hides Workflows', async () => {
+  test('a host without the routes is unsupported, so the window hides Automations', async () => {
     const { host, calls } = harness({
       answer: () => ({ status: 404, body: { message: 'Not Found' } }),
     })
     expect(await host.call(WORKSPACE, 'available', {})).toEqual({ available: false })
-    expect(await refusal(host.call(WORKSPACE, 'list', {}))).toBe('user_workflows_unsupported')
+    expect(await refusal(host.call(WORKSPACE, 'list', {}))).toBe('automations_unsupported')
     // The answer is kept for a while rather than asked again on every call.
     expect(calls.length).toBe(1)
   })
@@ -312,7 +312,7 @@ describe('user workflows on this machine’s Pi host', () => {
           : { status: 404, body: { message: 'Cannot POST' } },
     })
     expect(await refusal(host.call(WORKSPACE, 'pause', { runId: RUN }))).toBe(
-      'user_workflows_outdated'
+      'automations_outdated'
     )
   })
 

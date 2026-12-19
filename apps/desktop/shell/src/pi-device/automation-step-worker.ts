@@ -1,8 +1,8 @@
-// This machine's step worker for user-authored workflows (adea#400). The Pi host's Control Plane
-// queues each agent step of a run until a worker claims it under a lease
-// (`user-workflow.step.claim`). This worker, once the person picks a checkout for it in Settings ›
-// Machines › Octy › Workflows, claims one step at a time and runs it as an ordinary Dev session in
-// that checkout: `dev.session.create`, then `dev.session.launchDefault` with the step's prompt,
+// This machine's step worker for automations (adea#400; Workflows until adea#445). The Pi host's
+// Control Plane queues each agent step of a run until a worker claims it under a lease
+// (`user-workflow.step.claim`). This worker, once the person picks a checkout for it in
+// Settings › Machines › Octy › Automations, claims one step at a time and runs it as an ordinary
+// Dev session in that checkout: `dev.session.create`, then `dev.session.launchDefault` with the step's prompt,
 // through the Dev Runtime's in-process lane in this machine's own scope, exactly as the window
 // starts a session. The session stays in Dev for the person to read and continue.
 //
@@ -10,7 +10,7 @@
 // run that fails, is cancelled or loses its harness fails the step. The report carries the outcome,
 // a fixed sentence and the session's id as its output reference, never the agent's words or files.
 // The one exception is a step that declares a typed output (control-plane#216): its prompt asks the
-// agent to write those fields as one JSON object to a file under `.adea/workflow-output/` in the
+// agent to write those fields as one JSON object to a file under `.adea/automation-output/` in the
 // checkout. The worker reads that file once the turn ends (a plain file inside the checkout, no
 // link, at most 64 KB), checks it against the declaration, reports only the declared fields, and
 // deletes it. A missing or wrong file fails the step (STEP_OUTPUT_MISSING, STEP_OUTPUT_INVALID).
@@ -46,11 +46,12 @@ import { DEVICE_LEAD_PROFILE_PIN } from '../../../../../packages/types/src/devic
 import { writeFileDurably } from '../durable-file'
 import { isRecord, type PiDeviceLocalHost } from './local-credentials'
 import {
-  UserWorkflowRefusal,
-  type UserWorkflowStepLane,
-  type UserWorkflowStepReport,
-  type UserWorkflowWorkerControl,
-} from './local-workflows'
+  AutomationRefusal,
+  isHostRefusal,
+  type AutomationStepLane,
+  type AutomationStepReport,
+  type AutomationWorkerControl,
+} from './local-automations'
 
 const RUN_ID = /^uwr_[0-9A-HJKMNP-TV-Z]{26}$/
 const STEP_ID = /^[a-z][a-z0-9-]{0,63}$/
@@ -67,7 +68,7 @@ const LEASE_MARGIN_MS = 60_000
 const FIRST_TURN_GRACE_MS = 2 * 60_000
 const CHECKOUT_LIST_LIMIT = 200
 /** Where in the checkout an agent writes a step's declared output, and how large it may be. */
-const OUTPUT_DIRECTORY = ['.adea', 'workflow-output'] as const
+const OUTPUT_DIRECTORY = ['.adea', 'automation-output'] as const
 const OUTPUT_MAX_BYTES = 64 * 1024
 const OUTPUT_FIELD_NAME = /^[a-z][a-zA-Z0-9_]{0,63}$/
 const OUTPUT_MAX_FIELDS = 16
@@ -106,7 +107,7 @@ type Claim = Readonly<{
   output?: readonly OutputField[]
 }>
 
-export type WorkflowStepActivity = Readonly<{
+export type AutomationStepActivity = Readonly<{
   runId: string
   stepId: string
   title: string
@@ -114,7 +115,7 @@ export type WorkflowStepActivity = Readonly<{
   runtimeSessionId?: string
 }>
 
-export type WorkflowStepOutcome = Readonly<{
+export type AutomationStepOutcome = Readonly<{
   runId: string
   stepId: string
   title: string
@@ -123,7 +124,7 @@ export type WorkflowStepOutcome = Readonly<{
   at: string
 }>
 
-export type WorkflowStepWorkerDev = Readonly<{
+export type AutomationStepWorkerDev = Readonly<{
   /** This window's scope; the worker runs only while it is the host's workspace. */
   scope(): Scope | undefined
   /** The Dev Runtime's in-process lane. */
@@ -171,15 +172,33 @@ function decodeSettings(value: unknown): Settings {
   return { v: 1, workspaces, ...(held ? { held } : {}) }
 }
 
-/** The worker's choices kept in one owner-only file. */
-export function workflowStepWorkerFile(path: string) {
+function readJsonFile(at: string): unknown {
+  try {
+    return JSON.parse(readFileSync(at, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The worker's choices kept in one owner-only file. A file still at `legacyPath` (its name before
+ * adea#445) is read once, written to `path` and removed, so the chosen checkout and any attempt
+ * still held survive the rename.
+ */
+export function automationStepWorkerFile(path: string, legacyPath?: string) {
   return {
     load(): unknown {
+      const value = readJsonFile(path)
+      if (value !== undefined || !legacyPath) return value
+      const legacy = readJsonFile(legacyPath)
+      if (legacy === undefined) return undefined
       try {
-        return JSON.parse(readFileSync(path, 'utf8'))
+        writeFileDurably(path, `${JSON.stringify(legacy)}\n`, { mode: 0o600 })
+        rmSync(legacyPath, { force: true })
       } catch {
-        return undefined
+        // Not moved this time: the legacy file stays and is read again on the next start.
       }
+      return legacy
     },
     save(value: unknown) {
       writeFileDurably(path, `${JSON.stringify(value)}\n`, { mode: 0o600 })
@@ -332,11 +351,11 @@ function checkoutLabel(item: Record<string, unknown>): string {
   return 'Checkout'
 }
 
-export function createWorkflowStepWorker(options: {
-  lane: UserWorkflowStepLane
-  dev: WorkflowStepWorkerDev
+export function createAutomationStepWorker(options: {
+  lane: AutomationStepLane
+  dev: AutomationStepWorkerDev
   host: () => PiDeviceLocalHost | undefined
-  /** Where the chosen checkout per workspace is kept (`workflowStepWorkerFile`). */
+  /** Where the chosen checkout per workspace is kept (`automationStepWorkerFile`). */
   settings: Readonly<{ load(): unknown; save(value: unknown): void }>
   now?: () => number
   sleep?: (ms: number) => Promise<void>
@@ -348,8 +367,8 @@ export function createWorkflowStepWorker(options: {
     options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const watchEvery = options.watchEveryMs ?? WATCH_EVERY_MS
   let settings = decodeSettings(options.settings.load())
-  let current: WorkflowStepActivity | undefined
-  let last: WorkflowStepOutcome | undefined
+  let current: AutomationStepActivity | undefined
+  let last: AutomationStepOutcome | undefined
   let timer: ReturnType<typeof setInterval> | undefined
   let stopped = false
   const isStopped = () => stopped
@@ -416,13 +435,14 @@ export function createWorkflowStepWorker(options: {
     scope: Scope,
     worktreeId: string,
     claim: Claim
-  ): Promise<Omit<UserWorkflowStepReport, 'runId' | 'stepId' | 'attempt'>> => {
+  ): Promise<Omit<AutomationStepReport, 'runId' | 'stepId' | 'attempt'>> => {
     const checkout = (await checkoutsIn(scope)).find((item) => item.id === worktreeId)
     if (!checkout || typeof checkout.projectId !== 'string' || typeof checkout.repoId !== 'string')
       throw new StepFailure('STEP_CHECKOUT_MISSING')
     const root = typeof checkout.canonicalRoot === 'string' ? checkout.canonicalRoot : undefined
     if (claim.output && !root) throw new StepFailure('STEP_CHECKOUT_MISSING')
     // One attempt is one session: a repeat of this create after a lost answer is the same one.
+    // The pre-rename key, kept so an attempt that spans the upgrade still reuses its session.
     const key = `workflow-step:${claim.runId}:${claim.stepId}:${claim.attempt}`
     const session = await dev(
       scope,
@@ -442,7 +462,7 @@ export function createWorkflowStepWorker(options: {
       {
         runtimeSessionId,
         expectedGeneration: generation,
-        displayName: `Workflow · ${claim.title}`.slice(0, 120),
+        displayName: `Automation · ${claim.title}`.slice(0, 120),
       },
       { resource }
     ).catch(() => undefined)
@@ -552,8 +572,7 @@ export function createWorkflowStepWorker(options: {
     } catch (error) {
       // The host is not there yet: try again on the next pass. A refusal (the run moved on, was
       // cancelled or settled) means there is nothing left to hand back.
-      if (!(error instanceof UserWorkflowRefusal) || !error.code.startsWith('USER_WORKFLOW_'))
-        return false
+      if (!isHostRefusal(error)) return false
     }
     hold(undefined)
     return true
@@ -586,7 +605,7 @@ export function createWorkflowStepWorker(options: {
       attempt: claim.attempt,
       leaseExpiresAt: claim.leaseExpiresAt,
     })
-    let result: Omit<UserWorkflowStepReport, 'runId' | 'stepId' | 'attempt'>
+    let result: Omit<AutomationStepReport, 'runId' | 'stepId' | 'attempt'>
     try {
       result = await run(serve.scope, serve.worktreeId, claim)
     } catch (error) {
@@ -604,8 +623,7 @@ export function createWorkflowStepWorker(options: {
     } catch (error) {
       // The lease lapsed or the run was cancelled meanwhile: the Control Plane already moved on.
       // Only a host that never answered leaves the attempt held, for the next start to hand back.
-      if (error instanceof UserWorkflowRefusal && error.code.startsWith('USER_WORKFLOW_'))
-        hold(undefined)
+      if (isHostRefusal(error)) hold(undefined)
     }
     last = {
       runId: claim.runId,
@@ -618,7 +636,7 @@ export function createWorkflowStepWorker(options: {
     current = undefined
   }
 
-  const control: UserWorkflowWorkerControl = {
+  const control: AutomationWorkerControl = {
     async status(workspaceId) {
       const chosen = settings.workspaces[workspaceId]
       return {
@@ -634,9 +652,9 @@ export function createWorkflowStepWorker(options: {
       else {
         const scope = options.dev.scope()
         if (typeof input.worktreeId !== 'string' || !scope || scope.workspaceId !== workspaceId)
-          throw new UserWorkflowRefusal('invalid_request')
+          throw new AutomationRefusal('invalid_request')
         const known = (await checkoutsIn(scope)).some((item) => item.id === input.worktreeId)
-        if (!known) throw new UserWorkflowRefusal('invalid_request')
+        if (!known) throw new AutomationRefusal('invalid_request')
         workspaces[workspaceId] = { worktreeId: input.worktreeId }
       }
       settings = { ...settings, workspaces }

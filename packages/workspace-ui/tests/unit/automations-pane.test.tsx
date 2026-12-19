@@ -6,11 +6,11 @@ GlobalRegistrator.register()
 const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
-const { UserWorkflowsPane } = await import('../../src/user-workflows-pane')
-const model = await import('../../src/user-workflows-model')
-type Workflow = import('../../src/platform').UserWorkflow
-type Run = import('../../src/platform').UserWorkflowRun
-type Service = import('../../src/platform').UserWorkflowsService
+const { AutomationsPane } = await import('../../src/automations-pane')
+const model = await import('../../src/automations-model')
+type Automation = import('../../src/platform').Automation
+type Run = import('../../src/platform').AutomationRun
+type Service = import('../../src/platform').AutomationsService
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -27,8 +27,8 @@ const settle = async () => {
 
 const WORKSPACE = '0b5c1f7e-2d3a-4b6c-8d9e-0f1a2b3c4d5e'
 const DIGEST = `sha256:${'a'.repeat(64)}`
-const workflow = (overrides: Partial<Workflow> = {}): Workflow => ({
-  workflowId: 'uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+const automation = (overrides: Partial<Automation> = {}): Automation => ({
+  automationId: 'uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
   version: 2,
   specDigest: DIGEST,
   updatedAt: '2026-12-15T10:00:00Z',
@@ -45,7 +45,7 @@ const workflow = (overrides: Partial<Workflow> = {}): Workflow => ({
 })
 const run = (overrides: Partial<Run> = {}): Run => ({
   runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
-  workflowId: 'uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+  automationId: 'uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
   version: 2,
   trigger: 'manual',
   state: 'running',
@@ -57,25 +57,25 @@ const run = (overrides: Partial<Run> = {}): Run => ({
 function service(overrides: Partial<Service> = {}, calls: string[] = []): Service {
   return {
     available: async () => true,
-    list: async () => [workflow()],
+    list: async () => [automation()],
     save: async (_workspace, spec, existing) => {
-      calls.push(`save:${existing?.workflowId ?? 'new'}:${existing?.expectedVersion ?? ''}`)
-      return workflow({
-        workflowId: existing?.workflowId ?? 'uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CE',
+      calls.push(`save:${existing?.automationId ?? 'new'}:${existing?.expectedVersion ?? ''}`)
+      return automation({
+        automationId: existing?.automationId ?? 'uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CE',
         version: (existing?.expectedVersion ?? 0) + 1,
         spec,
       })
     },
-    approve: async (_workspace, workflowId, version, grant) => {
-      calls.push(`approve:${workflowId}:${version}:${grant}`)
-      return workflow(
+    approve: async (_workspace, automationId, version, grant) => {
+      calls.push(`approve:${automationId}:${version}:${grant}`)
+      return automation(
         grant === 'unattended'
           ? { approval: { version, specDigest: DIGEST, approvedAt: '2026-12-15T10:01:00Z' } }
           : {}
       )
     },
-    run: async (_workspace, workflowId, version, inputs) => {
-      calls.push(`run:${workflowId}:${version}:${JSON.stringify(inputs)}`)
+    run: async (_workspace, automationId, version, inputs) => {
+      calls.push(`run:${automationId}:${version}:${JSON.stringify(inputs)}`)
       return run()
     },
     runs: async () => [run()],
@@ -95,10 +95,10 @@ function service(overrides: Partial<Service> = {}, calls: string[] = []): Servic
       calls.push(`decide:${runId}:${stepId}:${decision}`)
       return run({ state: decision === 'approve' ? 'succeeded' : 'failed' })
     },
-    enableWebhook: async (_workspace, workflowId) => {
-      calls.push(`webhook:on:${workflowId}`)
+    enableWebhook: async (_workspace, automationId) => {
+      calls.push(`webhook:on:${automationId}`)
       return {
-        workflow: workflow({ webhook: { configuredAt: '2026-12-15T10:02:00Z' } }),
+        automation: automation({ webhook: { configuredAt: '2026-12-15T10:02:00Z' } }),
         // A fake built by concatenation, never a real-looking secret in a fixture.
         secret: `${'q'.repeat(43)}-${calls.length}`,
         endpoint: {
@@ -108,9 +108,9 @@ function service(overrides: Partial<Service> = {}, calls: string[] = []): Servic
         },
       }
     },
-    disableWebhook: async (_workspace, workflowId) => {
-      calls.push(`webhook:off:${workflowId}`)
-      return workflow()
+    disableWebhook: async (_workspace, automationId) => {
+      calls.push(`webhook:off:${automationId}`)
+      return automation()
     },
     webhookEndpoint: async () => ({
       url: 'http://127.0.0.1:3210/v1/user-workflows/webhooks/deliver',
@@ -127,11 +127,11 @@ function service(overrides: Partial<Service> = {}, calls: string[] = []): Servic
   }
 }
 
-function mount(workflowsService: Service) {
+function mount(automationsService: Service) {
   const container = document.createElement('div')
   document.body.append(container)
   dispose = render(
-    () => <UserWorkflowsPane service={workflowsService} workspaceId={WORKSPACE} />,
+    () => <AutomationsPane service={automationsService} workspaceId={WORKSPACE} />,
     container
   )
   const button = (text: string, scope: ParentNode = container) =>
@@ -144,7 +144,7 @@ function mount(workflowsService: Service) {
   return { container, button, type }
 }
 
-test('the section stays hidden while the host does not serve workflows', async () => {
+test('the section stays hidden while the host does not serve automations', async () => {
   let listed = false
   const { container } = mount(
     service({
@@ -164,7 +164,7 @@ test('approve the schedule, run now, see history and cancel a running run', asyn
   const calls: string[] = []
   const { container, button } = mount(service({}, calls))
   await settle()
-  const row = container.querySelector('[data-slot="user-workflow-row"]')!
+  const row = container.querySelector('[data-slot="automation-row"]')!
   expect(row.textContent).toContain('Morning triage')
   expect(row.textContent).toContain('Needs approval')
 
@@ -177,27 +177,27 @@ test('approve the schedule, run now, see history and cancel a running run', asyn
   button('Run now').click()
   await settle()
   expect(calls.at(-1)).toBe('run:uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD:2:{}')
-  const history = container.querySelector('[data-slot="user-workflow-run"]')!
+  const history = container.querySelector('[data-slot="automation-run"]')!
   expect(history.textContent).toContain('Running')
   button('Cancel run').click()
   await settle()
   expect(calls.at(-1)).toBe('cancel:uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD')
-  expect(container.querySelector('[data-slot="user-workflow-run"]')!.textContent).toContain(
+  expect(container.querySelector('[data-slot="automation-run"]')!.textContent).toContain(
     'Cancelled'
   )
 })
 
-test('a workflow with inputs asks for them before it runs', async () => {
+test('an automation with inputs asks for them before it runs', async () => {
   const calls: string[] = []
-  const withInputs = workflow({
+  const withInputs = automation({
     spec: {
-      ...workflow().spec,
+      ...automation().spec,
       schedule: undefined,
       inputs: [
         { name: 'branch', type: 'string', required: true },
         { name: 'retries', type: 'number', required: false },
       ],
-    } as Workflow['spec'],
+    } as Automation['spec'],
   })
   const { container, button, type } = mount(service({ list: async () => [withInputs] }, calls))
   await settle()
@@ -220,59 +220,59 @@ test('a workflow with inputs asks for them before it runs', async () => {
   expect(calls.at(-1)).toBe('run:uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD:2:{"branch":"main","retries":2}')
 })
 
-test('a new workflow is checked before it saves; an edit saves the next version', async () => {
+test('a new automation is checked before it saves; an edit saves the next version', async () => {
   const calls: string[] = []
   const { container, button, type } = mount(service({}, calls))
   await settle()
-  button('New workflow').click()
+  button('New automation').click()
   await settle()
   const submit = () =>
     container
-      .querySelector('form[aria-label="New workflow"]')!
+      .querySelector('form[aria-label="New automation"]')!
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   submit()
   await settle()
   expect(calls).toEqual([])
-  expect(container.textContent).toContain('Give the workflow a name.')
+  expect(container.textContent).toContain('Give the automation a name.')
   expect(container.textContent).toContain('Say what the agent should do.')
 
-  type('input[aria-label="Workflow name"]', 'Release notes')
+  type('input[aria-label="Automation name"]', 'Release notes')
   type('input[aria-label="Step 1 title"]', 'Draft notes')
   type('textarea[aria-label="Step 1 prompt"]', 'Write the release notes')
   await settle()
   // The field keeps its place while typing: still one step, holding what was typed.
-  expect(container.querySelectorAll('[data-slot="user-workflow-step"]').length).toBe(1)
+  expect(container.querySelectorAll('[data-slot="automation-step"]').length).toBe(1)
   submit()
   await settle()
   expect(calls).toEqual(['save:new:'])
   expect(container.textContent).toContain('Release notes')
 
-  ;[...container.querySelectorAll('[data-slot="user-workflow-row"]')]
+  ;[...container.querySelectorAll('[data-slot="automation-row"]')]
     .find((row) => row.textContent?.includes('Morning triage'))!
     .querySelectorAll('button')
     .forEach((entry) => entry.textContent?.trim() === 'Edit' && entry.click())
   await settle()
   container
-    .querySelector('form[aria-label="Edit workflow"]')!
+    .querySelector('form[aria-label="Edit automation"]')!
     .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await settle()
   expect(calls.at(-1)).toBe('save:uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD:2')
 })
 
 test('an agent step declares output fields in the editor', async () => {
-  let saved: Workflow['spec'] | undefined
+  let saved: Automation['spec'] | undefined
   const { container, button, type } = mount(
     service({
       save: async (_workspace, spec) => {
         saved = spec
-        return workflow({ spec })
+        return automation({ spec })
       },
     })
   )
   await settle()
-  button('New workflow').click()
+  button('New automation').click()
   await settle()
-  type('input[aria-label="Workflow name"]', 'Triage')
+  type('input[aria-label="Automation name"]', 'Triage')
   type('input[aria-label="Step 1 title"]', 'Sort issues')
   type('textarea[aria-label="Step 1 prompt"]', 'Sort the open issues')
   button('Add output field').click()
@@ -281,7 +281,7 @@ test('an agent step declares output fields in the editor', async () => {
   await settle()
   expect(container.textContent).toContain('{{steps.sort-issues.<name>}}')
   container
-    .querySelector('form[aria-label="New workflow"]')!
+    .querySelector('form[aria-label="New automation"]')!
     .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await settle()
   expect(saved?.steps[0]?.output).toEqual({
@@ -300,7 +300,9 @@ test('a refusal is toasted as a sentence, never the host text', async () => {
   await settle()
   button('Run now').click()
   await settle()
-  expect(recordedTitles()).toContain('This workflow is already running as often as it may at once.')
+  expect(recordedTitles()).toContain(
+    'This automation is already running as often as it may at once.'
+  )
 })
 
 test('draft checks mirror the host rules', () => {
@@ -406,9 +408,9 @@ test('typed outputs, approval deadlines and reasons save and load back (control-
 
 test('history shows a step’s output, and a reject that needs a reason waits for one', async () => {
   const calls: string[] = []
-  const typed = workflow({
+  const typed = automation({
     spec: {
-      ...workflow().spec,
+      ...automation().spec,
       steps: [
         {
           id: 'triage',
@@ -462,7 +464,7 @@ test('history shows a step’s output, and a reject that needs a reason waits fo
   await settle()
   button('History').click()
   await settle()
-  const steps = [...container.querySelectorAll('[data-slot="user-workflow-step-run"]')]
+  const steps = [...container.querySelectorAll('[data-slot="automation-step-run"]')]
   expect(steps[0]!.textContent).toContain('title: Login bug')
   expect(steps[0]!.textContent).toContain('urgent: yes')
   expect(steps[0]!.textContent!.indexOf('title:')).toBeLessThan(
@@ -478,9 +480,9 @@ test('history shows a step’s output, and a reject that needs a reason waits fo
 })
 
 test('an approval that no one decided in time says so', async () => {
-  const approval = workflow({
+  const approval = automation({
     spec: {
-      ...workflow().spec,
+      ...automation().spec,
       steps: [{ id: 'ship', title: 'Ship it', kind: 'approval', maxAttempts: 1 }],
     },
   })
@@ -507,35 +509,39 @@ test('an approval that no one decided in time says so', async () => {
   await settle()
   button('History').click()
   await settle()
-  const entry = container.querySelector('[data-slot="user-workflow-run"]')!
+  const entry = container.querySelector('[data-slot="automation-run"]')!
   expect(entry.textContent).toContain('Ship it: No one decided in time')
   expect(entry.textContent).not.toContain('ran out of time')
 })
 
 test('only the exact approved version may run on its schedule', () => {
   expect(
-    model.workflowTrust(
-      workflow({ spec: { ...workflow().spec, schedule: undefined } as Workflow['spec'] })
+    model.automationTrust(
+      automation({ spec: { ...automation().spec, schedule: undefined } as Automation['spec'] })
     )
   ).toBe('manual')
-  expect(model.workflowTrust(workflow())).toBe('needs-approval')
+  expect(model.automationTrust(automation())).toBe('needs-approval')
   expect(
-    model.workflowTrust(
-      workflow({ approval: { version: 1, specDigest: DIGEST, approvedAt: '2026-12-15T10:00:00Z' } })
+    model.automationTrust(
+      automation({
+        approval: { version: 1, specDigest: DIGEST, approvedAt: '2026-12-15T10:00:00Z' },
+      })
     )
   ).toBe('needs-approval')
   expect(
-    model.workflowTrust(
-      workflow({ approval: { version: 2, specDigest: DIGEST, approvedAt: '2026-12-15T10:00:00Z' } })
+    model.automationTrust(
+      automation({
+        approval: { version: 2, specDigest: DIGEST, approvedAt: '2026-12-15T10:00:00Z' },
+      })
     )
   ).toBe('approved')
 })
 
 test('history shows each step’s evidence, and a waiting approval is decided here', async () => {
   const calls: string[] = []
-  const twoSteps = workflow({
+  const twoSteps = automation({
     spec: {
-      ...workflow().spec,
+      ...automation().spec,
       steps: [
         { id: 'triage', title: 'Triage', kind: 'agent', prompt: 'Sort issues', maxAttempts: 2 },
         { id: 'ship', title: 'Ship it', kind: 'approval', maxAttempts: 1 },
@@ -569,11 +575,11 @@ test('history shows each step’s evidence, and a waiting approval is decided he
   await settle()
   button('History').click()
   await settle()
-  const steps = [...container.querySelectorAll('[data-slot="user-workflow-step-run"]')]
+  const steps = [...container.querySelectorAll('[data-slot="automation-step-run"]')]
   expect(steps.map((step) => step.getAttribute('data-step-id'))).toEqual(['triage', 'ship'])
   expect(steps[0]!.textContent).toContain('Done')
   expect(steps[0]!.textContent).toContain('attempt 2')
-  expect(steps[0]!.textContent).toContain('Workflow · Triage')
+  expect(steps[0]!.textContent).toContain('Automation · Triage')
   expect(steps[1]!.textContent).toContain('Waiting for your decision')
   button('Approve', steps[1]!).click()
   await settle()
@@ -588,9 +594,7 @@ test('a running run pauses and resumes', async () => {
   await settle()
   button('Pause').click()
   await settle()
-  expect(container.querySelector('[data-slot="user-workflow-run"]')!.textContent).toContain(
-    'Paused'
-  )
+  expect(container.querySelector('[data-slot="automation-run"]')!.textContent).toContain('Paused')
   button('Resume').click()
   await settle()
   expect(calls).toEqual([
@@ -603,14 +607,14 @@ test('a webhook secret is shown once when set or rotated, and gone after Done', 
   const calls: string[] = []
   const { container, button } = mount(
     service(
-      { list: async () => [workflow({ spec: { ...workflow().spec, schedule: undefined } })] },
+      { list: async () => [automation({ spec: { ...automation().spec, schedule: undefined } })] },
       calls
     )
   )
   await settle()
   button('Set up webhook').click()
   await settle()
-  const panel = () => container.querySelector('[data-slot="user-workflow-webhook-setup"]')
+  const panel = () => container.querySelector('[data-slot="automation-webhook-setup"]')
   const secret = () =>
     [...(panel()?.querySelectorAll('input') ?? [])]
       .map((input) => input.value)
@@ -619,7 +623,7 @@ test('a webhook secret is shown once when set or rotated, and gone after Done', 
   expect(first).toBeDefined()
   expect(panel()!.textContent).toContain('It is not shown again.')
   expect(container.textContent).toContain('Webhook')
-  // A webhook runs only an approved version, so the workflow asks for approval.
+  // A webhook runs only an approved version, so the automation asks for approval.
   expect(container.textContent).toContain('Needs approval')
   button('Done', panel()!).click()
   await settle()
@@ -723,7 +727,7 @@ test('history says why a run was skipped and how many due times it stands for', 
   await settle()
   button('History').click()
   await settle()
-  const entries = [...container.querySelectorAll('[data-slot="user-workflow-run"]')]
+  const entries = [...container.querySelectorAll('[data-slot="automation-run"]')]
   expect(entries[0]!.textContent).toContain('Skipped')
   expect(entries[0]!.textContent).toContain(
     'Skipped: the previous run was still going (3 due times)'
@@ -731,9 +735,33 @@ test('history says why a run was skipped and how many due times it stands for', 
   expect(entries[1]!.textContent).toContain('Caught up on 4 missed due times')
   expect(entries[1]!.textContent).toContain('restarted once after the app quit')
   expect(model.failureText('STEP_WORKER_STOPPED')).toBe('The app quit while the step ran')
-  expect(model.workflowErrorMessage(new Error('USER_WORKFLOW_WEBHOOK_RATE_LIMITED'))).toContain(
+  expect(model.automationErrorMessage(new Error('USER_WORKFLOW_WEBHOOK_RATE_LIMITED'))).toContain(
     'Too many webhook deliveries'
   )
+})
+
+test('refusal codes from hosts and shells before the rename read like the renamed ones', () => {
+  for (const [legacy, renamed] of [
+    ['USER_WORKFLOW_NOT_FOUND', 'AUTOMATION_NOT_FOUND'],
+    ['user_workflows_outdated', 'automations_outdated'],
+    ['user_workflows_unsupported', 'automations_unsupported'],
+  ] as const) {
+    expect(model.automationErrorMessage(new Error(legacy))).toBe(
+      model.automationErrorMessage(new Error(renamed))
+    )
+    expect(model.automationErrorMessage(new Error(renamed))).not.toBe(
+      'That did not finish. Try again.'
+    )
+  }
+  expect(model.automationErrorMessage(new Error('user_workflows_unsupported'))).toBe(
+    'The agent host on this computer does not support automations yet.'
+  )
+})
+
+test('the webhook example still names the field the host reads', () => {
+  const example = JSON.parse(model.webhookExample('uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD', WORKSPACE))
+  expect(example.workflowId).toBe('uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD')
+  expect(example.workspaceId).toBe(WORKSPACE)
 })
 
 test('history says when the workspace budget stopped a run, and a refused resume is toasted', async () => {
@@ -766,7 +794,7 @@ test('history says when the workspace budget stopped a run, and a refused resume
   await settle()
   button('History').click()
   await settle()
-  const entries = [...container.querySelectorAll('[data-slot="user-workflow-run"]')]
+  const entries = [...container.querySelectorAll('[data-slot="automation-run"]')]
   expect(entries[0]!.textContent).toContain("Not started: the workspace's spend budget was used up")
   expect(entries[0]!.textContent).toContain('3 due times were not started')
   expect(entries[1]!.textContent).toContain('Paused')
@@ -782,13 +810,13 @@ test('history says when the workspace budget stopped a run, and a refused resume
 })
 
 test('names, prompts and evidence render as text, never as markup (secrets canary)', async () => {
-  const markup = '<img src=x onerror="globalThis.adeaWorkflowCanary=1">'
+  const markup = '<img src=x onerror="globalThis.adeaAutomationCanary=1">'
   const { container, button } = mount(
     service({
       list: async () => [
-        workflow({
+        automation({
           spec: {
-            ...workflow().spec,
+            ...automation().spec,
             name: `Triage ${markup}`,
             steps: [{ id: 'triage', title: markup, kind: 'agent', prompt: markup, maxAttempts: 1 }],
           },
@@ -816,5 +844,5 @@ test('names, prompts and evidence render as text, never as markup (secrets canar
   await settle()
   expect(container.querySelector('img')).toBeNull()
   expect(container.textContent).toContain(markup)
-  expect((globalThis as { adeaWorkflowCanary?: number }).adeaWorkflowCanary).toBeUndefined()
+  expect((globalThis as { adeaAutomationCanary?: number }).adeaAutomationCanary).toBeUndefined()
 })

@@ -1,6 +1,6 @@
-// The step worker runs a workflow's agent steps as ordinary Dev sessions on this machine: only for
-// the workspace whose host runs here, only once a checkout is chosen, one step at a time. It reports
-// the outcome with the session as its output reference, never the agent's words.
+// The step worker runs an automation's agent steps as ordinary Dev sessions on this machine: only
+// for the workspace whose host runs here, only once a checkout is chosen, one step at a time. It
+// reports the outcome with the session as its output reference, never the agent's words.
 import { describe, expect, test } from 'bun:test'
 import {
   existsSync,
@@ -16,10 +16,14 @@ import { join } from 'node:path'
 import type { DevCommand, DevReply } from '../../../packages/types/src/dev-runtime'
 import type { PiDeviceLocalHost } from '../shell/src/pi-device/local-credentials'
 import {
-  UserWorkflowRefusal,
-  type UserWorkflowStepReport,
-} from '../shell/src/pi-device/local-workflows'
-import { createWorkflowStepWorker } from '../shell/src/pi-device/workflow-step-worker'
+  AutomationRefusal,
+  isHostRefusal,
+  type AutomationStepReport,
+} from '../shell/src/pi-device/local-automations'
+import {
+  automationStepWorkerFile,
+  createAutomationStepWorker,
+} from '../shell/src/pi-device/automation-step-worker'
 
 const WORKSPACE = '0b5c1f7e-2d3a-4b6c-8d9e-0f1a2b3c4d5e'
 const RUN = 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD'
@@ -57,7 +61,7 @@ function harness(
   let clock = T0
   const claims = [...(options.claims ?? [claim()])]
   const states = [...(options.states ?? ['starting', 'working', 'awaiting_input'])]
-  const reports: UserWorkflowStepReport[] = []
+  const reports: AutomationStepReport[] = []
   const commands: DevCommand[] = []
   const saved: unknown[] = []
   const reportErrors = [...(options.reportErrors ?? [])]
@@ -73,7 +77,7 @@ function harness(
     value,
     observedAt: new Date(clock).toISOString(),
   })
-  const worker = createWorkflowStepWorker({
+  const worker = createAutomationStepWorker({
     host: () => host,
     settings: {
       load: () =>
@@ -137,7 +141,7 @@ function harness(
   return { worker, reports, commands, saved, advance: (ms: number) => void (clock += ms) }
 }
 
-describe('the workflow step worker', () => {
+describe('the automation step worker', () => {
   test('idles until a checkout is chosen, and never claims for another workspace', async () => {
     const idle = harness()
     await idle.worker.tick()
@@ -249,7 +253,7 @@ describe('the workflow step worker', () => {
     const early = harness({
       chosen: 'wt_1',
       held,
-      reportErrors: [new UserWorkflowRefusal('pi_device_unavailable')],
+      reportErrors: [new AutomationRefusal('pi_device_unavailable')],
     })
     await early.worker.tick()
     expect(early.reports).toEqual([])
@@ -313,9 +317,9 @@ describe('the workflow step worker', () => {
         { name: 'urgent', type: 'boolean', required: false },
       ],
     }
-    const file = (root: string) => join(root, '.adea', 'workflow-output', `${RUN}-build-1.json`)
+    const file = (root: string) => join(root, '.adea', 'automation-output', `${RUN}-build-1.json`)
     const writes = (root: string, body: string) => () => {
-      mkdirSync(join(root, '.adea', 'workflow-output'), { recursive: true })
+      mkdirSync(join(root, '.adea', 'automation-output'), { recursive: true })
       writeFileSync(file(root), body)
     }
     const typed = (root: string, onLaunch?: (command: DevCommand) => void) =>
@@ -331,7 +335,7 @@ describe('the workflow step worker', () => {
       const launch = commands.find((command) => command.operation === 'dev.session.launchDefault')!
       const prompt = String(launch.body.initialPrompt)
       expect(prompt.startsWith('Run the build and fix what fails.\n\n')).toBe(true)
-      expect(prompt).toContain(`.adea/workflow-output/${RUN}-build-1.json`)
+      expect(prompt).toContain(`.adea/automation-output/${RUN}-build-1.json`)
       expect(prompt).toContain('- count: a number')
       expect(prompt).toContain('- urgent: true or false (optional')
       expect(reports).toEqual([
@@ -381,7 +385,7 @@ describe('the workflow step worker', () => {
       writeFileSync(secret, JSON.stringify({ title: 'secret', count: 1 }))
       const linked = mkdtempSync(join(tmpdir(), 'adea-step-'))
       const link = typed(linked, () => {
-        mkdirSync(join(linked, '.adea', 'workflow-output'), { recursive: true })
+        mkdirSync(join(linked, '.adea', 'automation-output'), { recursive: true })
         symlinkSync(secret, file(linked))
       })
       await link.worker.tick()
@@ -389,7 +393,7 @@ describe('the workflow step worker', () => {
       const escaped = mkdtempSync(join(tmpdir(), 'adea-step-'))
       const away = typed(escaped, () => {
         mkdirSync(join(escaped, '.adea'), { recursive: true })
-        symlinkSync(outside, join(escaped, '.adea', 'workflow-output'))
+        symlinkSync(outside, join(escaped, '.adea', 'automation-output'))
       })
       await away.worker.tick()
       expect(away.reports[0]).toMatchObject({ failureCode: 'STEP_OUTPUT_INVALID' })
@@ -404,5 +408,37 @@ describe('the workflow step worker', () => {
       await bad.worker.tick()
       expect(bad.commands).toEqual([])
     })
+  })
+})
+
+describe('the step worker file across the rename (adea#445)', () => {
+  test('a file under its pre-rename name is read once, moved, and never lost', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-automation-file-'))
+    const path = join(root, 'automation-step-worker.json')
+    const legacy = join(root, 'workflow-step-worker.json')
+    const stored = { v: 1, workspaces: { w: { worktreeId: 'wt_1' } } }
+    writeFileSync(legacy, JSON.stringify(stored))
+    const file = automationStepWorkerFile(path, legacy)
+    expect(file.load()).toEqual(stored)
+    expect(existsSync(legacy)).toBe(false)
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(stored)
+    // Read again: from the new file, and a stray legacy file no longer wins.
+    writeFileSync(legacy, JSON.stringify({ v: 1, workspaces: {} }))
+    expect(automationStepWorkerFile(path, legacy).load()).toEqual(stored)
+    file.save({ v: 1, workspaces: {} })
+    expect(automationStepWorkerFile(path, legacy).load()).toEqual({ v: 1, workspaces: {} })
+  })
+
+  test('nothing at either name reads as no file', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-automation-file-'))
+    const file = automationStepWorkerFile(join(root, 'a.json'), join(root, 'b.json'))
+    expect(file.load()).toBeUndefined()
+  })
+
+  test("the host's refusals are known under the old and the renamed codes", () => {
+    expect(isHostRefusal(new AutomationRefusal('USER_WORKFLOW_RUN_SETTLED'))).toBe(true)
+    expect(isHostRefusal(new AutomationRefusal('AUTOMATION_RUN_SETTLED'))).toBe(true)
+    expect(isHostRefusal(new AutomationRefusal('pi_device_unavailable'))).toBe(false)
+    expect(isHostRefusal(new Error('USER_WORKFLOW_RUN_SETTLED'))).toBe(false)
   })
 })
