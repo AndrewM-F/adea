@@ -60,10 +60,13 @@ import {
   DISCUSSIONS_QUERY,
   HEAD_JOBS_QUERY,
   LABELS_QUERY,
+  LIST_CACHE_TTL_MS,
   LOGIN_PATTERN,
   LOG_READ_BUDGET,
   LOG_TAIL_MAX,
+  MAX_CONCURRENT_PER_HOST,
   MEMBERS_QUERY,
+  METADATA_CACHE_TTL_MS,
   MR_ID_PATTERN,
   MR_LIST_QUERY,
   MR_QUERY,
@@ -89,6 +92,7 @@ import {
   mapMergeRequest,
   nodes,
   parseGitLabRemote,
+  parseRetryAfterSeconds,
   patchCounts,
   pipelineState,
   projectId,
@@ -126,13 +130,76 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     const env = resolution ? glabTokenEnv(resolution) : undefined
     return baseRunGlab(args, env ? { ...options, env } : options)
   }
+  const explicitCacheTtl = input.cacheTtlMs !== undefined
   const cacheTtlMs = input.cacheTtlMs ?? CACHE_TTL_MS
+  const ttlFor = (tier: 'short' | 'list' | 'metadata'): number => {
+    if (cacheTtlMs <= 0) return 0
+    if (explicitCacheTtl) return cacheTtlMs
+    return tier === 'metadata'
+      ? METADATA_CACHE_TTL_MS
+      : tier === 'list'
+        ? LIST_CACHE_TTL_MS
+        : CACHE_TTL_MS
+  }
   const trustedHosts = [...new Set([...(input.trustedHosts ?? []), DEFAULT_HOST])]
   const plans = new Map<string, Plan>()
   const cache = new Map<string, { value: unknown; at: number }>()
+  const inFlight = new Map<string, Promise<unknown>>()
+  const rateLimitedUntil = new Map<string, number>()
+  const hostLanes = new Map<string, { active: number; queue: Array<() => void> }>()
+  const STALEABLE: ReadonlySet<DevError['code']> = new Set(['rate_limited', 'remote_unavailable'])
   const versions = new Map<string, { updatedAt: string; version: number }>()
   /** Host per project path, learned from the registered remotes. */
   const hosts = new Map<string, string>()
+
+  function withHostSlot<T>(host: string, fn: () => Promise<T>): Promise<T> {
+    let lane = hostLanes.get(host)
+    if (!lane) {
+      lane = { active: 0, queue: [] }
+      hostLanes.set(host, lane)
+    }
+    const run = async (): Promise<T> => {
+      try {
+        return await fn()
+      } finally {
+        lane.active -= 1
+        const next = lane.queue.shift()
+        if (next) {
+          lane.active += 1
+          next()
+        }
+      }
+    }
+    if (lane.active < MAX_CONCURRENT_PER_HOST) {
+      lane.active += 1
+      return run()
+    }
+    return new Promise<T>((resolve, reject) => {
+      lane.queue.push(() => {
+        void run().then(resolve, reject)
+      })
+    })
+  }
+
+  function deleteCachePrefix(prefix: string): void {
+    for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key)
+  }
+
+  function forgetProjectReads(fullPath: string): void {
+    cache.delete(`project:${fullPath}`)
+    deleteCachePrefix(`branch:${fullPath}:`)
+    deleteCachePrefix(`refPipeline:${fullPath}:`)
+  }
+
+  function forgetSummaries(fullPath: string): void {
+    deleteCachePrefix(`summaries:${fullPath}:`)
+  }
+
+  function forgetMergeRequest(parts: Parts): void {
+    forgetSummaries(parts.fullPath)
+    deleteCachePrefix(`mr:${parts.fullPath}!${parts.iid}:`)
+    deleteCachePrefix(`checks:${parts.fullPath}!${parts.iid}:`)
+  }
 
   function requireScope(command: DevCommand): void {
     if (
@@ -191,44 +258,121 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       body?: unknown
       operation: string
       cacheKey?: string
+      ttlMs?: number
+      allowCached?: boolean
+      allowStale?: boolean
       text?: boolean
       maxOutputBytes?: number
     } = {
       operation: 'gitlab read',
     }
   ): Promise<unknown> {
-    if (options.cacheKey) {
-      const hit = cache.get(options.cacheKey)
-      if (hit && now() - hit.at < cacheTtlMs) return hit.value
+    const ttlMs = options.ttlMs ?? cacheTtlMs
+    const cacheKey = ttlMs > 0 ? options.cacheKey : undefined
+    const allowCached = options.allowCached !== false
+    const allowStale = options.allowStale !== false
+    if (cacheKey && allowCached) {
+      const hit = cache.get(cacheKey)
+      if (hit && now() - hit.at < ttlMs) return hit.value
+      const pending = inFlight.get(cacheKey)
+      if (pending) return pending
     }
-    const args = ['api', path, '--hostname', host]
-    if (options.method) args.push('--method', options.method)
-    if (options.body !== undefined)
-      args.push('--input', '-', '--header', 'Content-Type: application/json')
-    const result = await runGlab(args, {
-      ...(options.body !== undefined ? { stdin: JSON.stringify(options.body) } : {}),
-      maxOutputBytes: options.maxOutputBytes ?? READ_BUDGET,
-    })
-    if (result.exitCode !== 0) throw classify(result, options.operation)
-    if (options.text) return result.stdout
-    let parsed: unknown
-    try {
-      parsed = result.stdout.trim().length === 0 ? {} : JSON.parse(result.stdout)
-    } catch {
-      throw devError('corrupt_state', 'glab returned output that is not valid JSON')
+    const staleFallback = (): { ok: true; value: unknown } | { ok: false } => {
+      if (cacheKey && allowStale) {
+        const stale = cache.get(cacheKey)
+        if (stale !== undefined) return { ok: true, value: stale.value }
+      }
+      return { ok: false }
     }
-    if (options.cacheKey) cache.set(options.cacheKey, { value: parsed, at: now() })
-    return parsed
+    const cooldownError = (): DevError | undefined => {
+      const until = rateLimitedUntil.get(host)
+      if (until === undefined) return undefined
+      const remainingMs = until - now()
+      if (remainingMs <= 0) {
+        rateLimitedUntil.delete(host)
+        return undefined
+      }
+      const remainingSec = Math.max(1, Math.ceil(remainingMs / 1000))
+      return devError(
+        'rate_limited',
+        `GitLab rate limit is active; retry after ${remainingSec}s`,
+        true
+      )
+    }
+    const blockedBeforeQueue = cooldownError()
+    if (blockedBeforeQueue) {
+      const stale = staleFallback()
+      if (stale.ok) return stale.value
+      throw blockedBeforeQueue
+    }
+    const execute = async (): Promise<unknown> =>
+      withHostSlot(host, async () => {
+        const blockedAfterQueue = cooldownError()
+        if (blockedAfterQueue) {
+          const stale = staleFallback()
+          if (stale.ok) return stale.value
+          throw blockedAfterQueue
+        }
+        const args = ['api', path, '--hostname', host]
+        if (options.method) args.push('--method', options.method)
+        if (options.body !== undefined)
+          args.push('--input', '-', '--header', 'Content-Type: application/json')
+        const result = await runGlab(args, {
+          ...(options.body !== undefined ? { stdin: JSON.stringify(options.body) } : {}),
+          maxOutputBytes: options.maxOutputBytes ?? READ_BUDGET,
+        })
+        if (result.exitCode !== 0) {
+          const failure = classify(result, options.operation)
+          if (failure.code === 'rate_limited') {
+            const retryAfterSec = parseRetryAfterSeconds(result.stderr)
+            rateLimitedUntil.set(host, now() + retryAfterSec * 1000)
+          }
+          if (STALEABLE.has(failure.code)) {
+            const stale = staleFallback()
+            if (stale.ok) return stale.value
+          }
+          throw failure
+        }
+        if (options.text) return result.stdout
+        let parsed: unknown
+        try {
+          parsed = result.stdout.trim().length === 0 ? {} : JSON.parse(result.stdout)
+        } catch {
+          throw devError('corrupt_state', 'glab returned output that is not valid JSON')
+        }
+        if (cacheKey) cache.set(cacheKey, { value: parsed, at: now() })
+        return parsed
+      })
+    const promise = execute()
+    if (cacheKey && allowCached) {
+      inFlight.set(cacheKey, promise)
+      try {
+        return await promise
+      } finally {
+        if (inFlight.get(cacheKey) === promise) inFlight.delete(cacheKey)
+      }
+    }
+    return promise
   }
 
   async function graphql(
     host: string,
     query: string,
     variables: Record<string, unknown>,
-    operation: string
+    operation: string,
+    cacheOptions?: { cacheKey?: string; allowCached?: boolean; ttlMs?: number }
   ) {
     return graphqlData(
-      await rest(host, 'graphql', { method: 'POST', body: { query, variables }, operation })
+      await rest(host, 'graphql', {
+        method: 'POST',
+        body: { query, variables },
+        operation,
+        ...(cacheOptions?.cacheKey !== undefined ? { cacheKey: cacheOptions.cacheKey } : {}),
+        ...(cacheOptions?.allowCached !== undefined
+          ? { allowCached: cacheOptions.allowCached }
+          : {}),
+        ...(cacheOptions?.ttlMs !== undefined ? { ttlMs: cacheOptions.ttlMs } : {}),
+      })
     )
   }
 
@@ -313,13 +457,15 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       await rest(hostOf(fullPath), projectId(fullPath), {
         operation: 'project read',
         cacheKey: `project:${fullPath}`,
+        ttlMs: ttlFor('metadata'),
       })
     )
   }
 
   async function readSummary(
     parts: Parts,
-    withBehind: boolean
+    withBehind: boolean,
+    allowCached = false
   ): Promise<{ summary: GitHubPullRequestSummary; gid: string }> {
     const host = hostOf(parts.fullPath)
     const [data, settings, repoId] = await Promise.all([
@@ -327,7 +473,11 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         host,
         MR_QUERY,
         { path: parts.fullPath, iid: String(parts.iid) },
-        'merge request read'
+        'merge request read',
+        {
+          cacheKey: `mr:${parts.fullPath}!${parts.iid}:summary`,
+          allowCached,
+        }
       ),
       settingsOf(parts.fullPath),
       repoIdFor(parts.fullPath),
@@ -350,7 +500,11 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         await rest(
           host,
           `${projectId(parts.fullPath)}/repository/compare?from=${summary.headSha}&to=${encodeURIComponent(summary.baseRef)}`,
-          { operation: 'compare' }
+          {
+            operation: 'compare',
+            cacheKey: `mr:${parts.fullPath}!${parts.iid}:compare:${summary.headSha}:${summary.baseRef}`,
+            allowCached,
+          }
         ),
         'compare'
       )
@@ -557,7 +711,11 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       devOperationDecoders['dev.gitlab.account'].request(command.body)
       const host = input.listRepos().length > 0 ? DEFAULT_HOST : DEFAULT_HOST
       const user = obj(
-        await rest(host, 'user', { operation: 'account read', cacheKey: 'account' }),
+        await rest(host, 'user', {
+          operation: 'account read',
+          cacheKey: `account:${host}`,
+          ttlMs: ttlFor('metadata'),
+        }),
         'user'
       )
       const name = optStr(user.name, 'user.name', 256)
@@ -589,7 +747,11 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           await rest(
             DEFAULT_HOST,
             `projects?membership=true&order_by=last_activity_at&sort=desc&per_page=${perPage}&page=${page}`,
-            { operation: 'project list' }
+            {
+              operation: 'project list',
+              cacheKey: `repositories:${DEFAULT_HOST}:${perPage}:${page}`,
+              ttlMs: ttlFor('list'),
+            }
           ),
           'projects'
         )
@@ -619,11 +781,15 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     'dev.gitlab.repository': async (command) => {
       const body = devOperationDecoders['dev.gitlab.repository'].request(command.body)
       const { repoId, fullPath, host } = await repoOf(command)
-      if (body.refresh === true) cache.delete(`project:${fullPath}`)
+      if (body.refresh === true) {
+        forgetProjectReads(fullPath)
+        forgetSummaries(fullPath)
+      }
       const project = obj(
         await rest(host, projectId(fullPath), {
           operation: 'project read',
           cacheKey: `project:${fullPath}`,
+          ttlMs: ttlFor('metadata'),
         }),
         'project'
       )
@@ -634,7 +800,11 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           await rest(
             host,
             `${projectId(fullPath)}/repository/branches/${encodeURIComponent(defaultBranch)}`,
-            { operation: 'branch read' }
+            {
+              operation: 'branch read',
+              cacheKey: `branch:${fullPath}:${defaultBranch}`,
+              ttlMs: ttlFor('list'),
+            }
           ),
           'branch'
         )
@@ -642,7 +812,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           host,
           REF_PIPELINE_QUERY,
           { path: fullPath, ref: defaultBranch },
-          'pipeline read'
+          'pipeline read',
+          { cacheKey: `refPipeline:${fullPath}:${defaultBranch}`, ttlMs: ttlFor('list') }
         )
         const pipeline = nodes(obj(data.project, 'project').pipelines, 'pipelines')[0]
         defaultBranchHead = {
@@ -686,17 +857,23 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         body.cursor === undefined
           ? null
           : Buffer.from(String(body.cursor), 'base64url').toString('utf8')
+      const state = stateMap[String(body.state ?? 'open')]
+      const first = Number(body.limit ?? 25)
       const [data, settings] = await Promise.all([
         graphql(
           host,
           MR_LIST_QUERY,
           {
             path: fullPath,
-            state: stateMap[String(body.state ?? 'open')],
-            first: Number(body.limit ?? 25),
+            state,
+            first,
             after,
           },
-          'merge request listing'
+          'merge request listing',
+          {
+            cacheKey: `summaries:${fullPath}:${state}:${first}:${after ?? ''}`,
+            ttlMs: ttlFor('list'),
+          }
         ),
         settingsOf(fullPath),
       ])
@@ -724,7 +901,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     'dev.gitlab.pullRequestSummary': async (command) => {
       devOperationDecoders['dev.gitlab.pullRequestSummary'].request(command.body)
       const { parts } = prOf(command)
-      return (await readSummary(parts, true)).summary
+      return (await readSummary(parts, true, true)).summary
     },
 
     'dev.gitlab.pullRequest': async (command) => {
@@ -872,7 +1049,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         host,
         HEAD_JOBS_QUERY,
         { path: parts.fullPath, iid: String(parts.iid) },
-        'pipeline read'
+        'pipeline read',
+        { cacheKey: `checks:${parts.fullPath}!${parts.iid}:head` }
       )
       const mr = obj(obj(head.project, 'project').mergeRequest, 'mergeRequest')
       let jobsOwner: unknown = mr.headPipeline
@@ -881,7 +1059,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           host,
           SHA_JOBS_QUERY,
           { path: parts.fullPath, sha: String(body.sha) },
-          'pipeline read'
+          'pipeline read',
+          { cacheKey: `checks:${parts.fullPath}!${parts.iid}:sha:${String(body.sha)}` }
         )
         jobsOwner = nodes(obj(data.project, 'project').pipelines, 'pipelines')[0]
       }
@@ -929,7 +1108,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         host,
         LABELS_QUERY,
         { path: fullPath, after: null },
-        'label listing'
+        'label listing',
+        { cacheKey: `labels:${fullPath}`, ttlMs: ttlFor('list') }
       )
       const items = nodes(obj(data.project, 'project').labels, 'labels').map(
         (entry, index): GitHubLabel => {
@@ -952,11 +1132,13 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       const body = devOperationDecoders['dev.gitlab.assignableUsers'].request(command.body)
       const { fullPath, host } = await repoOf(command)
       const query = String(body.query ?? '')
+      const first = Number(body.limit ?? 50)
       const data = await graphql(
         host,
         MEMBERS_QUERY,
-        { path: fullPath, search: query || null, first: Number(body.limit ?? 50) },
-        'member listing'
+        { path: fullPath, search: query || null, first },
+        'member listing',
+        { cacheKey: `members:${fullPath}:${query}:${first}`, ttlMs: ttlFor('list') }
       )
       const items = nodes(obj(data.project, 'project').projectMembers, 'projectMembers').flatMap(
         (entry, index) => {
@@ -985,6 +1167,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         `${projectId(fullPath)}/repository/branches?per_page=${limit}&page=${start / limit + 1}`,
         {
           operation: 'branch listing',
+          cacheKey: `branches:${fullPath}:${limit}:${start}`,
+          ttlMs: ttlFor('list'),
         }
       )
       const items = arr(payload, 'branches').map((entry, index): GitHubBranch => {
@@ -1089,6 +1273,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         ),
         'note'
       )
+      forgetMergeRequest(parts)
       const author = note.author ? obj(note.author, 'note.author') : undefined
       return {
         kind: 'comment',
@@ -1124,6 +1309,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           operation: 'thread reply',
         }
       )
+      forgetMergeRequest(parts)
       return threadOf(parts, threadId)
     },
 
@@ -1139,6 +1325,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         `${projectId(parts.fullPath)}/merge_requests/${parts.iid}/discussions/${threadId}?resolved=${body.resolved === true}`,
         { method: 'PUT', operation: 'thread resolve' }
       )
+      forgetMergeRequest(parts)
       return threadOf(parts, threadId)
     },
 
@@ -1175,6 +1362,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         body: update,
         operation: 'merge request update',
       })
+      forgetMergeRequest(parts)
       return (await readSummary(parts, true)).summary
     },
 
@@ -1236,8 +1424,13 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           body: { sha: String(body.expectedHeadSha) },
           operation: 'approve',
         })
+      forgetMergeRequest(parts)
       const user = obj(
-        await rest(host, 'user', { operation: 'account read', cacheKey: 'account' }),
+        await rest(host, 'user', {
+          operation: 'account read',
+          cacheKey: `account:${host}`,
+          ttlMs: ttlFor('metadata'),
+        }),
         'user'
       )
       return {
@@ -1269,6 +1462,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         method: 'POST',
         operation: 're-run failed jobs',
       })
+      forgetMergeRequest(parts)
       return { checkId, runId: pipelineId, observedAt: iso(now()) } satisfies GitHubRerunResult
     },
 
@@ -1322,6 +1516,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         }
         throw error
       }
+      forgetSummaries(fullPath)
       return restPullRequest(parts(num(created.iid, 'iid')), created, { reconciled: false })
     },
 
@@ -1405,6 +1600,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         'mergeRequest'
       )
       plans.delete(String(body.planId))
+      forgetMergeRequest(parts)
       return restPullRequest(parts, updated)
     },
 
@@ -1488,6 +1684,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         operation: 'merge',
       })
       plans.delete(String(body.planId))
+      forgetMergeRequest(parts)
+      forgetProjectReads(parts.fullPath)
       const merged = await readRest(parts)
       let headBranchDeleted: boolean | undefined
       if (entry.deleteBranch) {
@@ -1590,6 +1788,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           operation: 'disable auto-merge',
         })
       plans.delete(String(body.planId))
+      forgetMergeRequest(parts)
       return (await readSummary(parts, true)).summary
     },
 
@@ -1645,6 +1844,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         { method: 'PUT', operation: 'rebase' }
       )
       plans.delete(String(body.planId))
+      forgetMergeRequest(parts)
       return (await readSummary(parts, true)).summary
     },
   }

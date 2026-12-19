@@ -1399,11 +1399,41 @@ export const MAX_AWAITING_LEAD_TURNS = 20
  * transaction: a conversation the reader may not read, or whose latest turn for this reader is
  * another one, is left out rather than refusing the rest. Most recently active conversations first.
  */
-export async function listAwaitingLeadTurnsForUser(
+export function listAwaitingLeadTurnsForUser(
   database: AgentHqDatabase,
   workspaceId: string,
   principal: UserPrincipalRef,
   limit = MAX_AWAITING_LEAD_TURNS
+) {
+  return listLatestLeadTurnsInStates(database, workspaceId, principal, ['awaiting_input'], limit)
+}
+
+/**
+ * The conversations whose latest turn is running or waits on the reader, the same way: the turns
+ * whose jobs are live, so the Tasks view can observe them (and Adea record each job as a Task)
+ * without opening every conversation.
+ */
+export function listActiveLeadTurnsForUser(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  limit = MAX_AWAITING_LEAD_TURNS
+) {
+  return listLatestLeadTurnsInStates(
+    database,
+    workspaceId,
+    principal,
+    ['running', 'awaiting_input'],
+    limit
+  )
+}
+
+async function listLatestLeadTurnsInStates(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  states: readonly ('running' | 'awaiting_input')[],
+  limit: number
 ) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_AWAITING_LEAD_TURNS)
     throw new Error('LEAD_TURN_LIMIT_INVALID')
@@ -1433,7 +1463,7 @@ export async function listAwaitingLeadTurnsForUser(
       .where(
         and(
           eq(leadTurnIntents.workspaceId, workspaceId),
-          eq(leadTurnRuntime.state, 'awaiting_input'),
+          inArray(leadTurnRuntime.state, [...states]),
           isNotNull(leadTurnRuntime.dispatchId),
           isNull(messages.deletedAt),
           // The conversation's latest turn: no later live turn in the same channel.

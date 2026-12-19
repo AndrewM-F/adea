@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
-// #1173: one RuntimeSession across Agent view and Dev view. The real Agent view Threads sidebar
+// #1173: one RuntimeSession across Agent view and Dev view. The real Agent view Tasks sidebar
 // opens a lead turn's session in Dev; the real Dev session chat shows that same session, Dev's
 // terminal toggle keeps it, and coming back to Agent view and reading the threads again starts
 // nothing. The Agent view port and the Dev runtime are in-page fakes that refuse any call that
@@ -25,7 +25,7 @@ async function mount(page: Page) {
   await page.evaluate(async (moduleUrl) => {
     await import(/* @vite-ignore */ moduleUrl)
   }, '/@fs' + entry)
-  await expect(page.getByRole('complementary', { name: 'Threads' })).toBeVisible({
+  await expect(page.getByRole('complementary', { name: 'Tasks' })).toBeVisible({
     timeout: 30_000,
   })
 }
@@ -33,18 +33,29 @@ async function mount(page: Page) {
 const report = (page: Page) => page.evaluate(() => window.agentDevSameSession.report())
 const ids = (page: Page) => page.evaluate(() => window.agentDevSameSession.ids)
 
-test('a lead thread opened from Agent view is the same RuntimeSession in Dev chat and terminal, and reading it starts nothing', async ({
+test('a task opened from Agent view is the same RuntimeSession in Dev chat and terminal, and reading it starts nothing', async ({
   page,
 }) => {
   await mount(page)
-  const { lead, earlier, child } = await ids(page)
+  const { lead, child } = await ids(page)
 
-  const threads = page.getByRole('complementary', { name: 'Threads' })
-  const leadThread = threads.getByRole('region', { name: 'Lead thread' })
-  await expect(leadThread).toContainText('completed')
+  const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
+  /** Opens the task (the panel is drawn again after Dev) and waits for its steps. */
+  const openTask = async () => {
+    const detail = tasksPanel.locator('[data-task-detail="task-octy"]')
+    if ((await detail.count()) === 0)
+      await tasksPanel.locator('[data-task-row="task-octy"]').click()
+    await expect(detail).toBeVisible()
+    return detail
+  }
+  const openLeadInDev = async () => {
+    const detail = await openTask()
+    await detail.getByRole('button', { name: 'Task options' }).click()
+    await page.getByRole('menuitem', { name: 'Open in Dev' }).click()
+  }
 
-  // Agent view hands the lead turn's session to Dev.
-  await leadThread.getByRole('button', { name: 'Open in Dev' }).click()
+  // Agent view hands the task's lead turn session to Dev.
+  await openLeadInDev()
   const dev = page.getByRole('region', { name: 'Dev view' })
   await expect(dev).toHaveAttribute('data-runtime-session-id', lead)
   await expect(page.getByRole('heading', { name: 'Lead turn session' })).toBeVisible()
@@ -67,20 +78,12 @@ test('a lead thread opened from Agent view is the same RuntimeSession in Dev cha
     snapshot.conversations.filter((conversation) => conversation.runtimeSessionId === lead)
   ).toEqual([{ runtimeSessionId: lead, draft: 'draft on the lead session' }])
 
-  // Back in Agent view, the earlier turn opens its own session, not the lead's.
+  // A child job of the lead is a subtask that opens its own session, not the lead's.
   await page.getByRole('button', { name: 'Back to Agent view' }).click()
-  const earlierThreads = threads.getByRole('region', { name: 'Earlier threads' })
-  await earlierThreads.getByRole('button', { name: 'Open in Dev' }).click()
-  await expect(dev).toHaveAttribute('data-runtime-session-id', earlier)
-  await expect(page.getByRole('heading', { name: 'Earlier turn session' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Lead turn session' })).toHaveCount(0)
-
-  // A child job of the lead opens its own session, not the lead's.
-  await page.getByRole('button', { name: 'Back to Agent view' }).click()
-  const agents = threads.getByRole('tablist', { name: 'Agents in this turn' })
-  await agents.getByRole('tab', { name: 'reviewer' }).click()
-  await threads
-    .getByRole('region', { name: 'Thread: reviewer' })
+  const detail = await openTask()
+  await detail.getByRole('region', { name: 'Subtasks' }).getByRole('button').first().click()
+  await detail
+    .getByRole('region', { name: 'Subtask: reviewer' })
     .getByRole('button', { name: 'Open job in Dev: reviewer' })
     .click()
   await expect(dev).toHaveAttribute('data-runtime-session-id', child)
@@ -89,21 +92,23 @@ test('a lead thread opened from Agent view is the same RuntimeSession in Dev cha
 
   // And back to the lead: the same session again, with its draft.
   await page.getByRole('button', { name: 'Back to Agent view' }).click()
-  await agents.getByRole('tab', { name: 'Octy' }).click()
-  await threads
-    .getByRole('region', { name: 'Lead thread' })
-    .getByRole('button', { name: 'Open in Dev' })
-    .click()
+  await openLeadInDev()
   await expect(dev).toHaveAttribute('data-runtime-session-id', lead)
   await expect(page.getByRole('heading', { name: 'Lead turn session' })).toBeVisible()
 
-  // Reading status and opening sessions started nothing: Agent view only read the conversation's
-  // turns, the lead's events, its child jobs and the child's own run, Dev only listed and
+  // Reading status and opening sessions started nothing: Agent view only read which turns wait,
+  // the conversation's turns, the lead's events, its child jobs and the child's own run, Dev only listed and
   // attached, and no hosted authority was asked for anything.
   snapshot = await report(page)
   expect(snapshot.refused).toEqual([])
   expect(new Set(snapshot.agentCalls)).toEqual(
-    new Set(['getChannelLeadTurns', 'leadTurnEvents', 'getLeadTurnChildren', 'leadSessionEvents'])
+    new Set([
+      'getAwaitingLeadTurns',
+      'getChannelLeadTurns',
+      'leadTurnEvents',
+      'getLeadTurnChildren',
+      'leadSessionEvents',
+    ])
   )
   expect(snapshot.devCalls.length).toBeGreaterThan(0)
   expect(snapshot.devCalls).toContain('dev.session.list')

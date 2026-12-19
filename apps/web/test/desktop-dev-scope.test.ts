@@ -7,7 +7,7 @@
  * device-local one keeps Dev unavailable (fail closed) without throwing into
  * the workspace switch.
  */
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 import { createEffect, createRoot, flush } from 'solid-js'
 
 import type { DesktopShell } from '../src/lib/desktop-bridge'
@@ -88,6 +88,11 @@ function flakyShell(code: string, refusals: number, status?: () => unknown) {
   return { bridge, invoke, selects: () => selects }
 }
 const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+async function advanceRetryClock(ms: number) {
+  jest.advanceTimersByTime(ms)
+  // A retry schedules the next delay only after the async scope bind settles.
+  for (let turn = 0; turn < 60; turn += 1) await Promise.resolve()
+}
 async function until(check: () => boolean, ms = 1_000) {
   const deadline = Date.now() + ms
   while (!check()) {
@@ -214,12 +219,26 @@ describe('desktop dev scope selection', () => {
   })
 
   test('retries stop after the last delay', async () => {
-    const shell = flakyShell('unavailable', 100)
-    const runtime = serviceFor(shell, [3, 3])
-    await runtime.ready
-    await settle(80)
-    expect(shell.selects()).toBe(3)
-    expect(runtime.state()).toMatchObject({ status: 'unavailable' })
+    jest.useFakeTimers()
+    try {
+      const shell = flakyShell('unavailable', 100)
+      const runtime = serviceFor(shell, [3, 7])
+      await runtime.ready
+      expect(shell.selects()).toBe(1)
+
+      await advanceRetryClock(2)
+      expect(shell.selects()).toBe(1)
+      await advanceRetryClock(1)
+      expect(shell.selects()).toBe(2)
+      await advanceRetryClock(6)
+      expect(shell.selects()).toBe(2)
+      await advanceRetryClock(1)
+      expect(shell.selects()).toBe(3)
+      expect(jest.getTimerCount()).toBe(0)
+      expect(runtime.state()).toMatchObject({ status: 'unavailable' })
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   test('a host the shell could not compose reads as a typed unavailable state with no detail', async () => {

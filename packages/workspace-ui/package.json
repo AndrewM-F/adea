@@ -1,6 +1,6 @@
 {
   "name": "@adea-ai/workspace-ui",
-  "version": "0.165.0",
+  "version": "0.166.0",
   "private": true,
   "type": "module",
   "sideEffects": false,
@@ -158,19 +158,26 @@
       "import": "./dist/agent-automations-agent.js",
       "default": "./dist/agent-automations-agent.js"
     },
-    "./agent-threads": {
-      "types": "./dist/agent-threads.d.ts",
-      "solid": "./src/agent-threads.tsx",
-      "development": "./src/agent-threads.tsx",
-      "import": "./dist/agent-threads.js",
-      "default": "./dist/agent-threads.js"
+    "./agent-tasks": {
+      "types": "./dist/agent-tasks.d.ts",
+      "solid": "./src/agent-tasks.tsx",
+      "development": "./src/agent-tasks.tsx",
+      "import": "./dist/agent-tasks.js",
+      "default": "./dist/agent-tasks.js"
     },
-    "./agent-threads-layout": {
-      "types": "./dist/agent-threads-layout.d.ts",
-      "solid": "./src/agent-threads-layout.ts",
-      "development": "./src/agent-threads-layout.ts",
-      "import": "./dist/agent-threads-layout.js",
-      "default": "./dist/agent-threads-layout.js"
+    "./agent-tasks-source": {
+      "types": "./dist/agent-tasks-source.d.ts",
+      "solid": "./src/agent-tasks-source.ts",
+      "development": "./src/agent-tasks-source.ts",
+      "import": "./dist/agent-tasks-source.js",
+      "default": "./dist/agent-tasks-source.js"
+    },
+    "./agent-tasks-layout": {
+      "types": "./dist/agent-tasks-layout.d.ts",
+      "solid": "./src/agent-tasks-layout.ts",
+      "development": "./src/agent-tasks-layout.ts",
+      "import": "./dist/agent-tasks-layout.js",
+      "default": "./dist/agent-tasks-layout.js"
     },
     "./lead-turn-transcript": {
       "types": "./dist/lead-turn-transcript.d.ts",

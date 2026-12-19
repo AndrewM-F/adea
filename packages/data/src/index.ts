@@ -711,6 +711,16 @@ export const taskMutationOptions = {
     ) => client.setTaskDependencies(workspaceId, input.taskId, input.dependencyIds, input.command),
     onSuccess: taskMutationSuccess(queryClient, workspaceId),
   }),
+  followUp: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
+    mutationFn: (
+      input: Readonly<{
+        command: Parameters<AgentHqApiClient['setTaskFollowUp']>[3]
+        followUp: Parameters<AgentHqApiClient['setTaskFollowUp']>[2]
+        taskId: string
+      }>
+    ) => client.setTaskFollowUp(workspaceId, input.taskId, input.followUp, input.command),
+    onSuccess: taskMutationSuccess(queryClient, workspaceId),
+  }),
   moveProject: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (
       input: Readonly<{
@@ -1435,6 +1445,15 @@ export function useArchiveTaskMutation(
 ) {
   return useMutation(() =>
     taskMutationOptions.archive(client, useQueryClient(), resolveAccessor(workspaceId))
+  )
+}
+/** Schedules, cancels or fires one of a task's one-off follow-ups. */
+export function useSetTaskFollowUpMutation(
+  client: AgentHqApiClient,
+  workspaceId: MaybeAccessor<string>
+) {
+  return useMutation(() =>
+    taskMutationOptions.followUp(client, useQueryClient(), resolveAccessor(workspaceId))
   )
 }
 export function useSetTaskDependenciesMutation(

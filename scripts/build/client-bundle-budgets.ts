@@ -897,11 +897,20 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 716 (+463 / +152, no new files). Startup and every view stay inside their caps. The total is set
 // to the measured build, gzip rounded up to 256 bytes.
 //
-// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main d31c4ac with and
-// without the Workflows to Automations rename (adea#445: the pane's copy, its chunk's new name,
-// and the shell command fallback): main alone 8,898,158 raw / 3,023,533 gzip / 716 files, with
-// this change 8,898,620 / 3,023,751 / 716 (+462 / +218, no new files). The total is set to the
-// measured build, gzip rounded up to 256 bytes.
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main 91942618 with and
+// without the Tasks sidebar (Threads renamed to Tasks; the task list, detail and steps, its task
+// source, every lead job kept as a Task, task follow-ups, and dictation on the Tasks composers):
+// 8,898,158 raw / 3,023,533 gzip / 716 files, then 8,936,349 / 3,034,517 / 719 (+38,191 /
+// +10,984, three new chunks). The Dev terminal route grows by the shared workspace styles and the
+// shared task modules (+262 raw / +263 gzip) and its cap follows. Startup and every other view stay inside their caps. The total is set
+// to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main d4aa883e with and
+// without the #409 sign-in fixes (the window's session refresh done by the shell, startup restores
+// checked again while offline, and the desktop window asking again for its own relay approval):
+// 8,935,742 raw / 3,034,725 gzip / 719 files, then 8,936,563 / 3,034,911 / 719 (+821 / +186, no
+// new files). Startup and every view stay inside their caps. The total is set to the measured
+// build, gzip rounded up to 256 bytes.
 //
 // Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
 // f67d151 with and without Agent view's Automations tab (adea#441: the panel and its model in their
@@ -919,8 +928,19 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // +7,011, three new files: the lazy shelf and two small icon chunks it shares with other views).
 // Startup grows by 238 raw / 94 gzip and every view stays inside its cap. The total is set to the
 // measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging main e90a2217
+// (Tasks sidebar, sign-in fixes) into Agent view's Automations tab, now a tab beside Tasks in the
+// Tasks sidebar: 8,966,996 raw / 3,045,815 gzip / 722 files. The total and any cap the merge passed
+// are set to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging Agent view's
+// Results tab with main e90a2217 and the Automations tab: Results is the third tab of the Tasks
+// sidebar (Tasks, Automations, Results), and a result's task opens on the Tasks tab when the list
+// has it. 8,985,727 raw / 3,052,747 gzip / 725 files. The total and any cap the merge passed are
+// set to the measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_947_563, gzipBytes: 3_041_792, fileCount: 722 },
+  total: { rawBytes: 8_985_727, gzipBytes: 3_052_800, fileCount: 725 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
@@ -929,7 +949,7 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_133_530, gzipBytes: 359_222 },
+    devTerminal: { rawBytes: 1_133_742, gzipBytes: 359_371 },
     devEditor: { rawBytes: 898_461, gzipBytes: 315_604 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
