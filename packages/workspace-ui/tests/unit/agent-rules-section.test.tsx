@@ -153,7 +153,7 @@ test('editing changes the scope at the rule’s revision', async () => {
   await tick()
   button('Save rule')!.click()
   await until(() => calls.some((call) => call.startsWith('edit:')), 'saved')
-  expect(calls).toContain('edit:agent-octy:rul_1:project:adea/*:1')
+  expect(calls).toContain('edit:workspace-1/prf_01K8Z0CTYEAD0000000000000A:rul_1:project:adea/*:1')
 })
 
 test('Add rule refuses an always-ask action with a toast and saves a valid one', async () => {
@@ -176,7 +176,9 @@ test('Add rule refuses an always-ask action with a toast and saves a valid one',
   await tick()
   button('Save rule')!.click()
   await until(() => document.body.textContent?.includes('Save email drafts') === true, 'saved')
-  expect(calls).toContain('grant:agent-octy:gmail:draft.save:mailbox:me')
+  expect(calls).toContain(
+    'grant:workspace-1/prf_01K8Z0CTYEAD0000000000000A:gmail:draft.save:mailbox:me'
+  )
 })
 
 test('the app reads always-ask actions as the Control Plane does', () => {

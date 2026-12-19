@@ -1,3 +1,6 @@
+import type { OctyRulesService } from './octy-rules-model'
+
+export type { OctyRule, OctyRuleDraft, OctyRulesAgent, OctyRulesService } from './octy-rules-model'
 import type { WindowOpacityChoice } from './window-opacity'
 import type { AppPackagesLibraryService } from './app-packages'
 import type { CortanaAddOnLibraryService, CortanaMemoryProposalService } from './cortana-add-on'
@@ -684,6 +687,11 @@ export type WorkspacePlatformServices = Readonly<{
   providerProfiles?: ProviderProfilesService
   /** Desktop-only: automations on this machine's Pi host (adea#400). */
   automations?: AutomationsService
+  /**
+   * Desktop-only: the standing rules this machine's Pi host keeps for the agents it runs (#448):
+   * the Rules section of an agent's Customize dialog, and Always allow on its approvals.
+   */
+  standingRules?: OctyRulesService
   client?: AgentHqApiClient
   capabilities?: CapabilityProvider
   /** Workspace connections; omitted where no Dev Runtime exists (web). */

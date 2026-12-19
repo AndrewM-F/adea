@@ -54,16 +54,24 @@ export type OctyRuleProposal = OctyRuleDraft &
     alwaysAsk?: AlwaysAskClass
   }>
 
-/** What the Rules section needs of the workspace's client, per agent. */
+/** Whose rules: the workspace, and the agent by the Control Plane profile it runs. */
+export type OctyRulesAgent = Readonly<{ workspaceId: string; profileId: string }>
+
+/**
+ * The workspace's rules client: the Control Plane on the machine that runs the agent
+ * (`/v1/standing-rules/*`). Every call fails with an Error whose message is a diagnostic code.
+ */
 export type OctyRulesService = Readonly<{
-  list(agentId: string): Promise<readonly OctyRule[]>
-  grant(agentId: string, rule: OctyRuleDraft, sourceApprovalId?: string): Promise<OctyRule>
+  /** Whether this machine's host keeps rules; false hides the Rules section and Always allow. */
+  available(workspaceId: string): Promise<boolean>
+  list(agent: OctyRulesAgent): Promise<readonly OctyRule[]>
+  grant(agent: OctyRulesAgent, rule: OctyRuleDraft, sourceApprovalId?: string): Promise<OctyRule>
   edit(
-    agentId: string,
+    agent: OctyRulesAgent,
     ruleId: string,
     change: Readonly<{ scope: string; label: string; expectedRevision: number }>
   ): Promise<OctyRule>
-  revoke(agentId: string, ruleId: string): Promise<OctyRule>
+  revoke(agent: OctyRulesAgent, ruleId: string): Promise<OctyRule>
 }>
 
 const SLUG = /^[a-z][a-z0-9._-]{0,127}$/

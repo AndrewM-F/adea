@@ -730,6 +730,7 @@ export function ConventionalWorkspaceShell(props: {
                     }
                   >
                     <AgentRoster
+                      {...(services()?.standingRules ? { rules: services()!.standingRules! } : {})}
                       agents={controller.agents}
                       busy={controller.createAgentBusy || controller.agentBusy}
                       onArchive={controller.agentActions.archive}
