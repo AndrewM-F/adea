@@ -904,8 +904,15 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // +10,984, three new chunks). The Dev terminal route grows by the shared workspace styles and the
 // shared task modules (+262 raw / +263 gzip) and its cap follows. Startup and every other view stay inside their caps. The total is set
 // to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main d4aa883e with and
+// without the #409 sign-in fixes (the window's session refresh done by the shell, startup restores
+// checked again while offline, and the desktop window asking again for its own relay approval):
+// 8,935,742 raw / 3,034,725 gzip / 719 files, then 8,936,563 / 3,034,911 / 719 (+821 / +186, no
+// new files). Startup and every view stay inside their caps. The total is set to the measured
+// build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_936_349, gzipBytes: 3_034_624, fileCount: 719 },
+  total: { rawBytes: 8_936_563, gzipBytes: 3_035_136, fileCount: 719 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
