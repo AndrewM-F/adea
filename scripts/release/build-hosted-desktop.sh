@@ -1,5 +1,16 @@
 #!/usr/bin/env bash
+# Usage: build-hosted-desktop.sh [all|stage|finish]
+#   all (default): build and stage, then smoke and seal, in one run.
+#   stage: build and stage only. finish: smoke and seal the staged output.
+# The Windows job runs stage, signs the staged files in a step of its own (the only step that
+# sees the signing credentials, adea#320), then runs finish, so the smoke and the seal cover the
+# signed bytes.
 set -euo pipefail
+phase=${1:-all}
+case "$phase" in
+  all | stage | finish) ;;
+  *) echo 'Expected all, stage or finish' >&2; exit 2 ;;
+esac
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 case "$DESKTOP_PLATFORM/$(uname -s)/$(uname -m)" in
@@ -10,12 +21,31 @@ case "$DESKTOP_PLATFORM/$(uname -s)/$(uname -m)" in
   *) echo 'Desktop build host does not match its matrix platform' >&2; exit 1 ;;
 esac
 for name in DESKTOP_UPDATE_SIGNING_KEY_B64 MACOS_SIGNING_P12_B64 ADEA_GITHUB_RELEASE_TOKEN \
-  GITHUB_TOKEN R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+  GITHUB_TOKEN R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY WINDOWS_SIGNING_PFX_B64 \
+  WINDOWS_SIGNING_PFX_PASSWORD AZURE_CLIENT_SECRET; do
   [ -z "${!name:-}" ] || { echo "Forbidden credential in build environment: $name" >&2; exit 1; }
 done
 
-bun scripts/release/hosted-desktop-evidence.ts preflight
 output="$root/desktop-hosted-output"
+finish_output() {
+  [ -d "$output" ] && [ ! -L "$output" ] || { echo 'Staged output is missing' >&2; exit 1; }
+  [ ! -e "$output/desktop-build.json" ] || { echo 'Output is already sealed' >&2; exit 1; }
+  cd "$root/apps/desktop"
+  printf '%s\n' 'Hosted desktop: run installer smoke'
+  case "$DESKTOP_PLATFORM" in
+    linux-*) xvfb-run -a bun scripts/smoke-github-preview.ts "$output" ;;
+    *) bun scripts/smoke-github-preview.ts "$output" ;;
+  esac
+  cd "$root"
+  printf '%s\n' 'Hosted desktop: seal verified output'
+  bun scripts/release/hosted-desktop-evidence.ts seal "$output"
+}
+if [[ "$phase" == finish ]]; then
+  finish_output
+  exit 0
+fi
+
+bun scripts/release/hosted-desktop-evidence.ts preflight
 [ ! -e "$output" ] || { echo 'Output must be new' >&2; exit 1; }
 if [[ "$DESKTOP_PLATFORM" == windows-x64 ]]; then
   # Git Bash cannot apply the POSIX mode to a new NTFS directory.
@@ -68,11 +98,5 @@ case "$DESKTOP_PLATFORM" in
     ;;
   *) bun scripts/stage-github-preview.ts "$output" ;;
 esac
-printf '%s\n' 'Hosted desktop: run installer smoke'
-case "$DESKTOP_PLATFORM" in
-  linux-*) xvfb-run -a bun scripts/smoke-github-preview.ts "$output" ;;
-  *) bun scripts/smoke-github-preview.ts "$output" ;;
-esac
 cd "$root"
-printf '%s\n' 'Hosted desktop: seal verified output'
-bun scripts/release/hosted-desktop-evidence.ts seal "$output"
+[[ "$phase" == stage ]] || finish_output

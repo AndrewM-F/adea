@@ -89,6 +89,15 @@
         "devices": ["dri"],
         "sessionTalkNames": []
       }
+    },
+    "scoop": {
+      "bucket": "adea",
+      "repository": "https://gitlab.com/adea-ai/misc/scoop-bucket.git",
+      "token": "adea",
+      "artifact": "Adea-{tag}-windows-x64.tar.zst",
+      "bundleRoot": "Adea",
+      "launcher": "bin/launcher.exe",
+      "executable": "adea"
     }
   }
 }

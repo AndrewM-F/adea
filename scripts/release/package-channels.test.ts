@@ -12,7 +12,9 @@ import {
   loadPolicies,
   main,
   publishPlan,
+  publishScoop,
   publishTap,
+  publishWinget,
   rehearse,
   stage,
 } from './package-channels'
@@ -242,7 +244,11 @@ test('stage generates the cask from the exact Stable release and reports every o
     aur: 'skipped',
     rpm: 'deferred',
     flatpak: 'deferred',
+    scoop: 'skipped',
   })
+  expect(summary.channels.find((row) => row.id === 'scoop')?.reason).toBe(
+    `Adea-${tag}-windows-x64.tar.zst is not in the release`
+  )
   expect(summary.channels.find((row) => row.id === 'winget')?.reason).toBe(
     'no native qualification receipt'
   )
@@ -462,7 +468,14 @@ test('the dry-run publisher lists every channel with its files and leaves closed
   expect(rpm.blockedBy[0]).toStartWith('channel is deferred: ')
   expect(rpm.blockedBy).toContain('not staged (absent)')
   const winget = closed.channels.find((row) => row.id === 'winget')!
-  expect(winget.blockedBy).toContain('published only by a reviewed catalog pull request')
+  expect(winget.publisher).toContain('wingetFork')
+  expect(winget.blockedBy).toContain('the catalog takes only a published Stable')
+  expect(winget.blockedBy).toContain('WINGET_GITHUB_TOKEN is not set')
+  expect(winget.blockedBy).not.toContain('no wingetFork')
+  const scoop = closed.channels.find((row) => row.id === 'scoop')!
+  expect(scoop.repository).toBe('https://gitlab.com/adea-ai/misc/scoop-bucket.git')
+  expect(scoop.blockedBy).toContain('SCOOP_BUCKET_TOKEN is not set')
+  expect(scoop.blockedBy[0]).toStartWith('channel is staged: ')
   expect(JSON.parse(readFileSync(join(stageDir, 'publish-plan.json'), 'utf8'))).toEqual(closed)
   const open = await publishPlan(
     stageDir,
@@ -547,8 +560,12 @@ test.skipIf(!hasPlanner())(
     }
     const stable = JSON.parse(readFileSync(join(out, 'stable', 'package-channels.json'), 'utf8'))
     expect(Object.keys(stable.channels).toSorted()).toEqual(
-      ['apt', 'flatpak', 'homebrew', 'pacman', 'rpm', 'winget'].toSorted()
+      ['apt', 'flatpak', 'homebrew', 'pacman', 'rpm', 'scoop', 'winget'].toSorted()
     )
+    expect(stable.channels.scoop.install).toBe(
+      'scoop bucket add adea https://gitlab.com/adea-ai/misc/scoop-bucket.git; scoop install adea/adea'
+    )
+    expect(existsSync(join(out, 'daily', 'scoop', 'bucket', 'adea-daily.json'))).toBe(true)
     expect(stable.channels.homebrew.install).toBe('brew install --cask adea-ai/tap/adea')
     expect(stable.channels.winget.install).toBe('winget install --exact --id Adea.Adea')
     expect(stable.channels.apt.install).toContain('/apt/adea/adea-desktop.sources')
@@ -654,3 +671,224 @@ test('preflight stages the Adea Flatpak recipe pinned to the exact Linux payload
     '<release version="1.2.3" type="development"/>'
   )
 })
+
+test('the Scoop channel installs the portable Windows bundle and agrees with the planner policy', async () => {
+  const { rollout, policy } = await loadPolicies()
+  const scoop = rollout.channels.find((row) => row.id === 'scoop')!
+  const shared = (policy.channels as Record<string, Record<string, string>>).scoop!
+  expect(scoop).toMatchObject({
+    platform: 'windows-x64',
+    track: 'stable',
+    state: 'staged',
+    generator: 'scoop-bucket',
+    asset: 'Adea-{tag}-windows-x64.tar.zst',
+    repository: shared.repository,
+  })
+  // The portable archive unpacks to Adea/bin/launcher.exe (apps/desktop/scripts/smoke-github-preview.ts).
+  expect(shared).toMatchObject({
+    bundleRoot: 'Adea',
+    launcher: 'bin/launcher.exe',
+    executable: 'adea',
+  })
+  expect(rollout.wingetFork).toBe('adea-ai/winget-pkgs')
+})
+
+test('the check rejects Scoop and WinGet fork drift', async () => {
+  const base = await loadPolicies()
+  const scoopAt = base.rollout.channels.findIndex((row) => row.id === 'scoop')
+  const wingetAt = base.rollout.channels.findIndex((row) => row.id === 'winget')
+  const shared = (p: typeof base) =>
+    (p.policy.channels as Record<string, Record<string, string>>).scoop!
+  const cases: Array<[(p: typeof base) => void, string]> = [
+    [
+      (p) => void (shared(p).repository = 'https://gitlab.com/adea-ai/misc/other-bucket.git'),
+      'scoop: repository differs from package-channels.json',
+    ],
+    [
+      (p) => void (p.rollout.channels[scoopAt]!.install = 'scoop install other/adea'),
+      'scoop: install must name adea/adea',
+    ],
+    [
+      (p) => void (p.rollout.channels[scoopAt]!.setup = []),
+      'scoop: setup must add the adea bucket from the repository',
+    ],
+    [
+      (p) => void (shared(p).artifact = 'Adea-{tag}-windows-x64-Setup.zip'),
+      'scoop: asset differs from package-channels.json',
+    ],
+    [
+      (p) => {
+        p.rollout.channels[scoopAt]!.state = 'live'
+        p.rollout.channels[scoopAt]!.waitingOn = []
+        delete p.rollout.tapCommitter
+      },
+      'scoop: a live bucket needs tapCommitter',
+    ],
+    [
+      (p) => void (p.rollout.wingetFork = 'microsoft/winget'),
+      'channel-rollout.json: wingetFork must be <owner>/winget-pkgs',
+    ],
+    [
+      (p) => {
+        p.rollout.channels[wingetAt]!.state = 'live'
+        p.rollout.channels[wingetAt]!.waitingOn = []
+        delete p.rollout.wingetFork
+      },
+      'winget: a live WinGet channel needs wingetFork',
+    ],
+  ]
+  for (const [mutate, problem] of cases) {
+    const policies = clone(base)
+    mutate(policies)
+    expect(checkPolicies(policies)).toContain(problem)
+  }
+})
+
+function windowsFeed() {
+  const dir = scratch()
+  const feed = join(dir, 'feed')
+  const tag = 'v1.2.3'
+  mkdirSync(join(feed, tag), { recursive: true })
+  // The planner needs every direct download of the release page next to the Scoop payload.
+  const names = [
+    'macos-arm64.dmg',
+    'windows-x64-Setup.zip',
+    'linux-x64.deb',
+    'linux-x64.AppImage',
+    'windows-x64.tar.zst',
+  ].map((suffix) => `Adea-${tag}-${suffix}`)
+  const assets = names.map((name) => {
+    const bytes = Buffer.from(`${name} bytes`)
+    writeFileSync(join(feed, tag, name), bytes)
+    return { name, size: bytes.length, sha256: sha256(bytes) }
+  })
+  const asset = assets.at(-1)!
+  writeFileSync(
+    join(feed, tag, 'release.json'),
+    JSON.stringify({ tag, channel: 'stable', publishedAt: '2026-11-27T00:00:00Z', assets })
+  )
+  const receipts = join(dir, 'receipts')
+  mkdirSync(receipts)
+  return { dir, feed, tag, asset, receipts }
+}
+
+test('stage renders the Scoop manifest only from a passing receipt for the exact payload', async () => {
+  const { dir, feed, tag, asset, receipts } = windowsFeed()
+  const noReceipt = await stage({ tag, out: join(dir, 'a'), phase: 'preflight', feed }, {})
+  expect(noReceipt.channels.find((row) => row.id === 'scoop')).toMatchObject({
+    status: 'skipped',
+    reason: 'no native qualification receipt',
+  })
+
+  writeFileSync(join(receipts, 'scoop.json'), JSON.stringify({ tag, passed: true, asset }))
+  const out = join(dir, 'b')
+  const summary = await stage({ tag, out, phase: 'preflight', feed, receipts }, {})
+  expect(summary.channels.find((row) => row.id === 'scoop')?.status).toBe('staged')
+  const manifest = JSON.parse(readFileSync(join(out, 'scoop/bucket/adea.json'), 'utf8'))
+  expect(manifest).toMatchObject({
+    version: '1.2.3',
+    architecture: {
+      '64bit': { url: `https://adea.dev/releases/adea/${tag}/${asset.name}`, hash: asset.sha256 },
+    },
+    extract_dir: 'Adea',
+    bin: [['bin\\launcher.exe', 'adea']],
+  })
+  expect(manifest.post_install.join('\n')).toContain("'.package-manager'")
+
+  writeFileSync(
+    join(receipts, 'scoop.json'),
+    JSON.stringify({ tag, passed: true, asset: { ...asset, sha256: '0'.repeat(64) } })
+  )
+  const refused = await stage({ tag, out: join(dir, 'c'), phase: 'preflight', feed, receipts }, {})
+  expect(refused.channels.find((row) => row.id === 'scoop')).toMatchObject({
+    status: 'failed',
+    reason: 'the Scoop receipt is not a passing receipt for this exact payload',
+  })
+})
+
+test('the Scoop publisher needs a live channel, the opt-in and its token, then commits once', async () => {
+  const dir = scratch()
+  const remote = join(dir, 'bucket.git')
+  git(dir, 'init', '--quiet', '--bare', '--initial-branch=main', remote)
+  const { rollout } = await loadPolicies()
+  const stageDir = join(dir, 'stage')
+  const file = join(stageDir, 'scoop/bucket/adea.json')
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, '{"version":"1.2.3"}\n')
+  writeFileSync(
+    join(stageDir, 'channels.json'),
+    JSON.stringify({
+      tag: 'v1.2.3',
+      channels: [{ id: 'scoop', status: 'staged', files: ['bucket/adea.json'] }],
+    })
+  )
+  const env = { ADEA_CHANNELS_PUBLISH: '1', SCOOP_BUCKET_TOKEN: 'x' }
+  expect(await publishScoop(stageDir, env, rollout)).toEqual({
+    status: 'skipped',
+    reason: 'Scoop is not live',
+  })
+  const scoop = rollout.channels.find((row) => row.id === 'scoop')!
+  scoop.state = 'live'
+  scoop.waitingOn = []
+  scoop.repository = remote
+  expect(await publishScoop(stageDir, { SCOOP_BUCKET_TOKEN: 'x' }, rollout)).toEqual({
+    status: 'skipped',
+    reason: 'ADEA_CHANNELS_PUBLISH is not 1',
+  })
+  expect(await publishScoop(stageDir, { ADEA_CHANNELS_PUBLISH: '1' }, rollout)).toEqual({
+    status: 'skipped',
+    reason: 'SCOOP_BUCKET_TOKEN is not set',
+  })
+  expect(await publishScoop(stageDir, env, rollout)).toEqual({ status: 'published', tag: 'v1.2.3' })
+  expect(git(remote, 'show', 'main:bucket/adea.json')).toBe('{"version":"1.2.3"}')
+  expect(await publishScoop(stageDir, env, rollout)).toEqual({ status: 'unchanged' })
+})
+
+test.skipIf(!hasPlanner())(
+  'the WinGet publisher only plans the fork pull request while its gates are closed',
+  async () => {
+    // Real manifests from the installed planner's offline rehearsal (Stable 9.0.0).
+    const rehearsal = join(scratch(), 'rehearsal')
+    const error = console.error
+    console.error = () => {}
+    try {
+      expect(await rehearse(rehearsal)).toEqual([])
+    } finally {
+      console.error = error
+    }
+    const stageDir = join(scratch(), 'stage')
+    const base = 'manifests/a/Adea/Adea/9.0.0'
+    const files = ['installer', 'locale.en-US', ''].map(
+      (kind) => `${base}/Adea.Adea${kind ? `.${kind}` : ''}.yaml`
+    )
+    for (const path of files) {
+      mkdirSync(dirname(join(stageDir, 'winget', path)), { recursive: true })
+      writeFileSync(
+        join(stageDir, 'winget', path),
+        readFileSync(join(rehearsal, 'stable', 'winget', path))
+      )
+    }
+    writeFileSync(
+      join(stageDir, 'channels.json'),
+      JSON.stringify({
+        tag: 'v9.0.0',
+        phase: 'preflight',
+        channels: [{ id: 'winget', status: 'staged', files }],
+      })
+    )
+    const result = (await publishWinget(stageDir, true, {})) as {
+      status: string
+      blockedBy: string[]
+      plan: { fork: string }
+    }
+    expect(result.status).toBe('planned')
+    expect(result.plan.fork).toBe('adea-ai/winget-pkgs')
+    expect(result.blockedBy).toEqual([
+      'WinGet is staged',
+      'the catalog takes only a published Stable',
+      'ADEA_CHANNELS_PUBLISH is not 1',
+      'WINGET_GITHUB_TOKEN is not set',
+    ])
+  },
+  120_000
+)

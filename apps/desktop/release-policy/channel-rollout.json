@@ -11,8 +11,11 @@
     "packagingKey": "ADEA_PACKAGING_GPG_KEY_B64",
     "packagingFingerprint": "ADEA_PACKAGING_KEY_FINGERPRINT",
     "publish": "ADEA_CHANNELS_PUBLISH",
-    "tapToken": "HOMEBREW_TAP_TOKEN"
+    "tapToken": "HOMEBREW_TAP_TOKEN",
+    "bucketToken": "SCOOP_BUCKET_TOKEN",
+    "wingetToken": "WINGET_GITHUB_TOKEN"
   },
+  "wingetFork": "adea-ai/winget-pkgs",
   "tapCommitter": {
     "name": "A. Mahoney-Fernandes",
     "email": "noreply@andrewmf.com"
@@ -57,7 +60,8 @@
       "waitingOn": [
         "Authenticode signed Windows x64 installer",
         "native Windows 10 and 11 silent install, upgrade and uninstall receipt",
-        "winget-pkgs submission account and publisher review"
+        "winget-pkgs fork (wingetFork) and WINGET_GITHUB_TOKEN in the release context",
+        "winget-pkgs publisher review"
       ]
     },
     {
@@ -172,6 +176,27 @@
       "waitingOn": [
         "maintained build dependencies, host agent CLIs and qualification on supported desktop environments",
         "Flathub submission and verified app id"
+      ]
+    },
+    {
+      "id": "scoop",
+      "name": "Scoop",
+      "platform": "windows-x64",
+      "track": "stable",
+      "state": "staged",
+      "asset": "Adea-{tag}-windows-x64.tar.zst",
+      "generator": "scoop-bucket",
+      "repository": "https://gitlab.com/adea-ai/misc/scoop-bucket.git",
+      "keyFingerprint": null,
+      "setup": ["scoop bucket add adea https://gitlab.com/adea-ai/misc/scoop-bucket.git"],
+      "install": "scoop install adea/adea",
+      "upgrade": "scoop update adea",
+      "uninstall": "scoop uninstall adea",
+      "updates": "manager",
+      "waitingOn": [
+        "Authenticode signed Windows x64 launcher in the portable archive (adea#320)",
+        "native Windows 10 and 11 Scoop install, upgrade and uninstall receipt (receipts/scoop.json)",
+        "Adea-controlled bucket repository and SCOOP_BUCKET_TOKEN in the release context"
       ]
     }
   ]
