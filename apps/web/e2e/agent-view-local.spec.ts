@@ -42,6 +42,17 @@ test.beforeAll(async () => {
 })
 test.afterAll(() => sidecar?.stop())
 
+/** A lead turn started in the conversation is its task: open it in Tasks and return its detail. */
+async function openConversationTaskDetail(page: Page) {
+  const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
+  const row = tasksPanel.locator('[data-task-row]').first()
+  await expect(row).toBeVisible({ timeout: 60_000 })
+  await row.click()
+  const detail = tasksPanel.locator('[data-task-detail]')
+  await expect(detail).toBeVisible()
+  return detail
+}
+
 test('no account: add a provider from the list, and its models are ready to choose', async ({
   page,
 }) => {
@@ -77,7 +88,7 @@ test('no account: add a provider from the list, and its models are ready to choo
   await dialog.getByRole('tab', { name: 'Octy', exact: true }).click()
   const octy = dialog.getByRole('tabpanel', { name: 'Octy', exact: true })
   await expect(octy.getByRole('heading', { name: 'Agent models' })).toBeVisible()
-  for (const role of [/^Lead\b/u, /^Threads\b/u, /^Direct sessions\b/u]) {
+  for (const role of [/^Lead\b/u, /^Subtasks\b/u, /^Direct sessions\b/u]) {
     // The default-model trigger is a select-only combobox.
     const trigger = octy.getByRole('combobox', { name: role })
     await expectReachable(trigger)
@@ -194,7 +205,7 @@ test('no account: answer a question the lead asks and the turn finishes', async 
   const errors = await openAgentViewLocal(page)
   await openOctyConversation(page)
   await sendAndStart(page, 'please ask me which island')
-  const threads = page.getByRole('complementary', { name: 'Threads' })
+  const threads = await openConversationTaskDetail(page)
   await expect(threads.getByText('Which island?')).toBeVisible({ timeout: 60_000 })
   const vieques = threads.getByText('Vieques', { exact: true })
   await expectReachable(vieques)
@@ -203,11 +214,8 @@ test('no account: answer a question the lead asks and the turn finishes', async 
   await expectReachable(submit)
   await submit.click()
   await expect(submit).toBeHidden({ timeout: 60_000 })
-  await expect(
-    threads.getByRole('region', { name: 'Lead thread' }).getByText('completed')
-  ).toBeVisible({
-    timeout: 60_000,
-  })
+  // The turn finished: its task waits for the person's review.
+  await expect(threads.getByText('Ready for review').first()).toBeVisible({ timeout: 60_000 })
   await expect(page.getByText('Local durable answer from the device Pi host.')).toHaveCount(3)
   await expect(page.locator('body')).not.toContainText(/sign in again|signed out|session expired/i)
   expect(errors).toEqual([])
@@ -242,10 +250,8 @@ test('no account: delegate to a child and read its conclusion in the conversatio
   const errors = await openAgentViewLocal(page)
   await openOctyConversation(page)
   await sendAndStart(page, 'please delegate the ferry research')
-  const threads = page.getByRole('complementary', { name: 'Threads' })
-  await expect(
-    threads.getByRole('region', { name: 'Lead thread' }).getByText('completed', { exact: true })
-  ).toBeVisible({ timeout: 90_000 })
+  const threads = await openConversationTaskDetail(page)
+  await expect(threads.getByText('Ready for review').first()).toBeVisible({ timeout: 90_000 })
   // The child ran on this machine and its conclusion is delivered to the conversation.
   await expect(page.getByText('Local child conclusion: ferries run twice a day.')).toBeVisible({
     timeout: 60_000,

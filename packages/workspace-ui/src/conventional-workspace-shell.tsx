@@ -26,6 +26,8 @@ import type { SettingsSearchEntry } from './settings-search'
 import { machineSelection, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { createTaskAgentRunner } from './task-agent-runner'
+import { agentMemoryService } from './agent-memory-service'
+import { createOctyProactiveRunner } from './octy-proactive-runner'
 import { startExternalAgentCarrier } from './external-agent-carrier'
 import { setTaskReviewRequired, taskReviewRequired } from './task-review-preference'
 import { TaskBoardSurface } from './task-board-surface'
@@ -164,6 +166,39 @@ export function ConventionalWorkspaceShell(props: {
     lead: () => controller.agents.find((agent) => agent.isWorkspaceLead),
     review: taskReviewRequired,
     refresh: controller.refreshTasks,
+    // Kanban cards queued for Octy are unattended starts: they wait while its background work is
+    // paused (adea#442).
+    backgroundHold: () => {
+      const automations = services()?.automations
+      if (!automations?.background) return undefined
+      return (workspaceId, lead) =>
+        automations.background?.(workspaceId, { id: lead.id, lead: true }) ??
+        Promise.reject(new Error('automations_unsupported'))
+    },
+  })
+  // Octy's morning brief and check-ins (adea#446): built-in automations on this machine's host,
+  // whose finished runs post in Octy's own conversation while its background work is on.
+  const leadAgent = () => controller.agents.find((agent) => agent.isWorkspaceLead)
+  createOctyProactiveRunner({
+    client: services()?.client ?? createApiClient(),
+    automations: () => services()?.automations,
+    enabled: taskRunnerEnabled,
+    workspaceId: () => controller.workspaceId,
+    lead: leadAgent,
+    channelId: () => {
+      const lead = leadAgent()
+      return lead
+        ? controller.navigation().directAgentChannels.find((channel) => channel.agentId === lead.id)
+            ?.id
+        : undefined
+    },
+    backgroundHold: () => {
+      const automations = services()?.automations
+      if (!automations?.background) return undefined
+      return (workspaceId, lead) =>
+        automations.background?.(workspaceId, { id: lead.id, lead: true }) ??
+        Promise.reject(new Error('automations_unsupported'))
+    },
   })
   const prefetchChannelMessages = usePrefetchChannelMessages(
     services()?.client ?? createApiClient(),
@@ -182,7 +217,7 @@ export function ConventionalWorkspaceShell(props: {
     return () => clearTimeout(handle)
   })
   // New conversation shows an empty chat in place of the selected one until its first message is
-  // sent. The flag lives in the workspace store so the Threads panel beside the chat follows it.
+  // sent. The flag lives in the workspace store so the Tasks panel beside the chat follows it.
   const newConversation = useWorkspaceState((state) => state.newConversationOpen)
   // The Agent a new conversation starts addressed to (an Agent card's Open chat); none means the
   // composer's own default.
@@ -730,6 +765,7 @@ export function ConventionalWorkspaceShell(props: {
                     }
                   >
                     <AgentRoster
+                      {...(services()?.standingRules ? { rules: services()!.standingRules! } : {})}
                       agents={controller.agents}
                       busy={controller.createAgentBusy || controller.agentBusy}
                       onArchive={controller.agentActions.archive}
@@ -837,32 +873,7 @@ export function ConventionalWorkspaceShell(props: {
                             input
                           ),
                       }}
-                      memory={{
-                        list: async (agentId) =>
-                          (
-                            await controller.client.listAgentMemory(
-                              controller.workspaceId!,
-                              agentId
-                            )
-                          ).memory,
-                        save: async (agentId, text, requestId) =>
-                          (
-                            await controller.client.saveAgentMemory(
-                              controller.workspaceId!,
-                              agentId,
-                              { text },
-                              requestId
-                            )
-                          ).memory,
-                        forget: async (agentId, entryId) =>
-                          (
-                            await controller.client.forgetAgentMemory(
-                              controller.workspaceId!,
-                              agentId,
-                              entryId
-                            )
-                          ).memory,
-                      }}
+                      memory={agentMemoryService(controller.client, () => controller.workspaceId!)}
                     />
                   </Show>
                 }

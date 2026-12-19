@@ -45,6 +45,7 @@ import type {
   ProjectMemberRole,
   ProjectSummary,
   ProjectVisibility,
+  TaskFollowUpCommand,
   TaskSummary,
   WorkspaceSummary,
   WorkspaceUpdate,
@@ -68,6 +69,7 @@ import type {
   ApiAgentProfilePreview,
   ApiAgentProfileSaveInput,
   ApiAgentProfileView,
+  ApiAgentMemoryReview,
   ApiExternalAgentConnected,
   ApiExternalAgentDeliveryStatus,
   ApiExternalAgentHistoryEntry,
@@ -1342,6 +1344,52 @@ export class AgentHqApiClient {
     )
   }
 
+  /** Edits one fact an Agent keeps, at the revision the person saw. */
+  async editAgentMemory(
+    workspaceId: string,
+    agentId: string,
+    entryId: string,
+    input: Readonly<{ text: string; expectedRevision: number }>
+  ): Promise<ApiAgentMemoryResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(entryId)}`,
+      {
+        body: JSON.stringify(input),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'PATCH',
+      }
+    )
+  }
+
+  /** Accepts (as reviewed or edited) or rejects one fact an Agent proposed. */
+  async reviewAgentMemory(
+    workspaceId: string,
+    agentId: string,
+    entryId: string,
+    input: ApiAgentMemoryReview
+  ): Promise<ApiAgentMemoryResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(entryId)}/review`,
+      {
+        body: JSON.stringify(input),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      }
+    )
+  }
+
+  /** Forgets every fact and proposal of one Agent, and no other Agent's. */
+  async resetAgentMemory(workspaceId: string, agentId: string): Promise<ApiAgentMemoryResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/reset`,
+      {
+        body: JSON.stringify({ scope: 'agent' }),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      }
+    )
+  }
+
   /** Links a provider's agent (a Grok Bot) from this machine; its connector token is shown once. */
   async connectExternalAgent(
     workspaceId: string,
@@ -1669,6 +1717,16 @@ export class AgentHqApiClient {
 
   async archiveTask(workspaceId: string, taskId: string, command: ApiTaskCommand) {
     return this.taskCommand(workspaceId, taskId, 'archive', {}, command)
+  }
+
+  /** Schedules, cancels or fires one of a task's one-off follow-ups. */
+  async setTaskFollowUp(
+    workspaceId: string,
+    taskId: string,
+    followUp: TaskFollowUpCommand,
+    command: ApiTaskCommand
+  ): Promise<ApiTaskResponse> {
+    return this.taskCommand(workspaceId, taskId, 'follow-up', followUp, command)
   }
 
   async listArtifacts(workspaceId: string): Promise<readonly ArtifactSummary[]> {
@@ -2165,6 +2223,14 @@ export class AgentHqApiClient {
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns?state=awaiting_input`
     )
+  }
+
+  /**
+   * The lead turns across the workspace whose jobs are live (one workspace-scoped read): each
+   * conversation's latest turn when it is dispatched and running or `awaiting_input`.
+   */
+  async getActiveLeadTurns(workspaceId: string): Promise<ApiAwaitingLeadTurnsResponse> {
+    return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns?state=active`)
   }
 
   /**

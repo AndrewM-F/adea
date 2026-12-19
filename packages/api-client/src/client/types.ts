@@ -7,6 +7,7 @@ import type {
   ChannelSummary,
   ConversationParticipantRef,
   ContentRefSummary,
+  OctyProactiveRef,
   OpenedMessage,
   PrincipalRef,
   ProjectMemberSummary,
@@ -63,16 +64,39 @@ export type ApiAgentProfileInput = Readonly<{
   profileVersion: string
 }>
 export type ApiAgentResponse = Readonly<{ agent: AgentSummary }>
+/**
+ * Where an Agent's fact came from, as its owner reads it (#440). `user`: the person wrote it;
+ * `message`: saved from a message; `conversation` / `task`: the Agent proposed it there and the
+ * person approved it. A pointer (and title) is present only while the source still opens for the
+ * Agent; otherwise `available` is false and nothing of the source is kept.
+ */
+export type ApiAgentMemorySource = Readonly<{
+  kind: 'user' | 'message' | 'conversation' | 'task'
+  available: boolean
+  channelId?: string
+  messageId?: string
+  taskId?: string
+  title?: string
+}>
 /** One fact an Agent keeps across its conversations, as its owner reads it. */
 export type ApiAgentMemoryEntry = Readonly<{
   id: string
   agentId: string
   text: string
-  /** The conversation message it was saved from, if any. */
+  /** The conversation message it was saved from, while that message still opens. */
   sourceMessageId?: string
   createdAt: string
+  /** Absent on an older host: every fact there is active and the person's own. */
+  status?: 'active' | 'pending'
+  revision?: number
+  source?: ApiAgentMemorySource
+  updatedAt?: string
 }>
-export type ApiAgentMemoryResponse = Readonly<{ memory: readonly ApiAgentMemoryEntry[] }>
+export type ApiAgentMemoryResponse = Readonly<{
+  memory: readonly ApiAgentMemoryEntry[]
+  /** Facts the Agent proposed, waiting for the person's review; never given to a turn. */
+  proposals?: readonly ApiAgentMemoryEntry[]
+}>
 
 // ─── Agent profile settings (#437) ─────────────────────────────────────────────
 // What one agent runs with besides its identity: its own instructions, the skills turned on for it,
@@ -189,6 +213,12 @@ export type ApiAgentProfileSaveInput = Readonly<{
   previewDigest: string
 }>
 export type ApiAgentMemoryInput = Readonly<{ text: string; sourceMessageId?: string }>
+/** The person's review of one proposal, at the revision they saw; `text` is their edit. */
+export type ApiAgentMemoryReview = Readonly<{
+  decision: 'accept' | 'reject'
+  expectedRevision: number
+  text?: string
+}>
 /** An agent that lives with a provider, linked from this machine (#387). */
 export type ApiExternalAgentLink = Readonly<{
   agentId: string
@@ -421,6 +451,11 @@ export type ApiMessageCreateInput = Readonly<{
   externalSessionRef?: string
   idempotencyKey: string
   mentions?: readonly ConversationParticipantRef[]
+  /**
+   * Octy's own brief, check-in or suggested task (adea#446): posted from the `octy.*` product
+   * sender in the agent's own conversation, with `octyProactiveIdempotencyKey(proactive)` as key.
+   */
+  proactive?: OctyProactiveRef
   replyToMessageId?: string
   taskId?: string
   threadRootMessageId?: string

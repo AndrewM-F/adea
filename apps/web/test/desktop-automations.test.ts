@@ -49,6 +49,12 @@ test('an automation keeps only what the section shows', () => {
   ).toThrow('corrupt_state')
 })
 
+test('an automation the host ships with reads as built in; any other origin does not', () => {
+  expect(decodeAutomation({ ...stored, origin: 'built-in' }).builtIn).toBe(true)
+  expect(decodeAutomation(stored).builtIn).toBeUndefined()
+  expect(decodeAutomation({ ...stored, origin: 'user' }).builtIn).toBeUndefined()
+})
+
 test('a run decodes its state and trigger, nothing unknown', () => {
   const run = {
     runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
@@ -389,4 +395,111 @@ test('an older shell is asked by the old command after refusing the new one', as
     'user_workflows:list:{}',
     `user_workflows:approve:{"workflowId":"${stored.workflowId}","version":2,"grant":"unattended"}`,
   ])
+})
+
+test('background work (adea#442): the agent and revision go to the shell; the hold is decoded strictly', async () => {
+  const asked: unknown[] = []
+  let answer: unknown = {
+    background: {
+      workspaceId: stored.workspaceId,
+      agentId: 'agt_01JABCDEF0123456789ABCDEFA',
+      state: 'paused',
+      lead: true,
+      revision: 3,
+      changedBy: 'svc_agent-hq',
+      pausedAt: '2026-12-19T13:40:00Z',
+    },
+    finishing: 1,
+  }
+  ;(globalThis as { window?: unknown }).window = {
+    __adeaDesktop: {
+      invoke: async (_cmd: string, args?: Record<string, unknown>) => {
+        asked.push([args?.operation, args?.input])
+        return answer
+      },
+      listen: async () => () => undefined,
+    },
+  }
+  const agent = { id: 'agent-octy', lead: true }
+  expect(await desktopAutomationsService.background!('w', agent)).toEqual({
+    state: 'paused',
+    revision: 3,
+    lead: true,
+    finishing: 1,
+    pausedAt: '2026-12-19T13:40:00Z',
+  })
+  await desktopAutomationsService.setBackground!('w', agent, 'running', 3)
+  expect(asked).toEqual([
+    ['background', { agentId: 'agent-octy', lead: true }],
+    ['backgroundSet', { agentId: 'agent-octy', lead: true, state: 'running', expectedRevision: 3 }],
+  ])
+  answer = { background: { state: 'stopped', lead: true, revision: 1 }, finishing: 0 }
+  await expect(desktopAutomationsService.background!('w', agent)).rejects.toThrow('corrupt_state')
+})
+
+test('built-ins and check steps (adea#446): the marker, the check and its verdict are read', async () => {
+  const checkIns = decodeAutomation({
+    ...stored,
+    origin: 'built-in',
+    builtIn: 'check-ins',
+    spec: {
+      ...stored.spec,
+      inputs: [],
+      steps: [
+        {
+          id: 'attention',
+          title: 'Anything that needs you',
+          kind: 'check',
+          check: { id: 'automations.attention', inputs: {} },
+          maxAttempts: 2,
+        },
+        { id: 'check-in', title: 'Check in', kind: 'agent', prompt: 'Check in', maxAttempts: 1 },
+      ],
+    },
+  })
+  expect(checkIns).toMatchObject({ builtIn: true, builtInKind: 'check-ins' })
+  expect(checkIns.spec.steps[0]).toEqual({
+    id: 'attention',
+    title: 'Anything that needs you',
+    kind: 'check',
+    check: { id: 'automations.attention', inputs: {} },
+    maxAttempts: 2,
+  })
+  expect(decodeAutomation({ ...stored, builtIn: 'check-ins' })).not.toHaveProperty('builtIn')
+  expect(() =>
+    decodeAutomation({
+      ...stored,
+      spec: { ...stored.spec, steps: [{ id: 'a', title: 'A', kind: 'check', maxAttempts: 1 }] },
+    })
+  ).toThrow('corrupt_state')
+  const run = decodeAutomationRun({
+    runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
+    workflowId: stored.workflowId,
+    version: 1,
+    trigger: 'schedule',
+    state: 'skipped',
+    skipReason: 'precheck',
+    createdAt: '2026-12-19T12:00:00Z',
+    updatedAt: '2026-12-19T12:00:01Z',
+    steps: [
+      { stepId: 'attention', kind: 'check', state: 'succeeded', attempts: 1, verdict: 'quiet' },
+    ],
+  })
+  expect(run.steps?.[0]).toMatchObject({ kind: 'check', verdict: 'quiet' })
+
+  const sent: unknown[] = []
+  ;(globalThis as { window?: unknown }).window = {
+    __adeaDesktop: {
+      invoke: async (_cmd: string, args?: Record<string, unknown>) => {
+        sent.push(args?.input)
+        return { workflow: { ...stored, origin: 'built-in', builtIn: 'morning-brief' } }
+      },
+      listen: async () => () => undefined,
+    },
+  }
+  const created = await desktopAutomationsService.save('w', stored.spec as never, undefined, {
+    builtIn: 'morning-brief',
+  })
+  expect(created.builtInKind).toBe('morning-brief')
+  expect(sent).toEqual([{ spec: stored.spec, builtIn: 'morning-brief' }])
 })

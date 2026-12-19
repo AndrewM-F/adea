@@ -1,4 +1,10 @@
-import type { AgentSummary, ArtifactSummary, OpenedMessage, TaskSummary } from '@adea-ai/types'
+import {
+  octyProactiveKindOf,
+  type AgentSummary,
+  type ArtifactSummary,
+  type OpenedMessage,
+  type TaskSummary,
+} from '@adea-ai/types'
 import { MessageBody as SharedMessageBody } from '@adea-ai/ui/components/conversation'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -32,6 +38,7 @@ import { artifactAttachment } from './artifact-attachment'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
+import { OctyBriefCard } from './octy-brief-card'
 import type { RowSizeMemory } from './row-size-memory'
 import { staticIcon } from './static-icon'
 
@@ -40,8 +47,18 @@ const threadIcon = staticIcon(MessageSquareReply)
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
+/** The brief or check-in an `octy.*` product message carries (adea#446), if it is one. */
+function proactiveKind(message: OpenedMessage) {
+  return message.sender.kind === 'system' ? octyProactiveKindOf(message.sender.systemId) : undefined
+}
+
+/** The workspace lead, who speaks Octy's brief and check-ins. */
+const leadOf = (agents: ReadonlyMap<string, AgentSummary>) =>
+  [...agents.values()].find((agent) => agent.isWorkspaceLead)
+
 function senderLabel(message: OpenedMessage, agents: ReadonlyMap<string, AgentSummary>) {
   if (message.sender.kind === 'user') return 'You'
+  if (proactiveKind(message)) return leadOf(agents)?.name ?? 'Octy'
   if (message.sender.kind === 'system') return 'ADEA'
   const agentId = message.sender.agentId
   return (agentId ? agents.get(agentId)?.name : undefined) ?? 'Agent'
@@ -280,8 +297,13 @@ export function MessageRow(props: {
   const failed = () => Boolean(props.retry) || props.notSent === true
   const label = () => senderLabel(props.message, props.agents)
   const senderAgent = () => {
+    if (proactiveKind(props.message)) return leadOf(props.agents)
     const agentId = props.message.sender.kind === 'agent' ? props.message.sender.agentId : undefined
     return agentId ? props.agents.get(agentId) : undefined
+  }
+  const briefKind = () => {
+    const kind = proactiveKind(props.message)
+    return kind === 'brief' || kind === 'check_in' ? kind : undefined
   }
   const time = () => (
     <time datetime={props.message.createdAt}>
@@ -318,7 +340,16 @@ export function MessageRow(props: {
       when={!props.message.deleted}
       fallback={<p class="text-muted-foreground italic">Message deleted</p>}
     >
-      <RowBody message={props.message} privateContent={props.privateContent} />
+      <Show
+        when={briefKind()}
+        fallback={<RowBody message={props.message} privateContent={props.privateContent} />}
+      >
+        {(kind) => (
+          <OctyBriefCard kind={kind()} createdAt={props.message.createdAt}>
+            <RowBody message={props.message} privateContent={props.privateContent} />
+          </OctyBriefCard>
+        )}
+      </Show>
       {props.turns}
     </Show>
   )
@@ -359,7 +390,13 @@ export function MessageRow(props: {
       }
     >
       <Message
-        role={own() ? 'user' : props.message.sender.kind === 'system' ? 'system' : 'assistant'}
+        role={
+          own()
+            ? 'user'
+            : props.message.sender.kind === 'system' && !proactiveKind(props.message)
+              ? 'system'
+              : 'assistant'
+        }
         label={label()}
         streaming={props.pending}
         anchorId={props.message.id}
@@ -374,7 +411,7 @@ export function MessageRow(props: {
               <RowHeader
                 avatar={
                   <ConversationAvatar
-                    kind={props.message.sender.kind}
+                    kind={proactiveKind(props.message) ? 'agent' : props.message.sender.kind}
                     avatarRef={agentAvatarSrc(senderAgent())}
                   />
                 }

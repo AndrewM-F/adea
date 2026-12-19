@@ -522,6 +522,59 @@ describe('the local agent routes', () => {
     const listed = await call(local, 'GET', `/channels/${channel.id}/messages?limit=10`)
     expect(listed.body.messages).toHaveLength(1)
   })
+
+  test("Octy's brief and suggestions (adea#446): one product message per occurrence, never twice", async () => {
+    const local = agent()
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    const post = async (messageId: string, proactive: unknown, key: string) =>
+      call(
+        local,
+        'POST',
+        `/channels/${channel.id}/messages`,
+        {
+          messageId,
+          bodySealed: await local.content.seal(messageId, 'body', 'Three things need you.'),
+          proactive,
+        },
+        { 'idempotency-key': key }
+      )
+    const brief = await post(
+      'brief-1',
+      { kind: 'brief', key: '2026-12-19' },
+      'octy-brief:2026-12-19'
+    )
+    expect(brief.status).toBe(201)
+    expect(brief.body.message.sender).toEqual({ kind: 'system', systemId: 'octy.brief' })
+    // The same morning again, from a retry or a second pass: the same message.
+    const again = await post(
+      'brief-2',
+      { kind: 'brief', key: '2026-12-19' },
+      'octy-brief:2026-12-19'
+    )
+    expect(again.body.message.id).toBe(brief.body.message.id)
+    // A key that does not name the occurrence, or an unknown kind, is refused.
+    expect((await post('brief-3', { kind: 'brief', key: '2026-12-20' }, 'other')).status).toBe(400)
+    expect((await post('brief-4', { kind: 'memo', key: 'x' }, 'octy-memo:x')).status).toBe(400)
+    // A dismissed (deleted) suggestion is never posted again for the same source.
+    const suggested = await post(
+      'sug-1',
+      { kind: 'suggestion', key: 's-1a2b3c4d' },
+      'octy-suggestion:s-1a2b3c4d'
+    )
+    await call(local, 'DELETE', `/messages/${suggested.body.message.id}`, undefined, {
+      'if-match': String(suggested.body.message.version),
+    })
+    const back = await post(
+      'sug-2',
+      { kind: 'suggestion', key: 's-1a2b3c4d' },
+      'octy-suggestion:s-1a2b3c4d'
+    )
+    expect(back.body.message.id).toBe(suggested.body.message.id)
+    expect(back.body.message.deleted).toBe(true)
+  })
 })
 
 describe('recording a lead turn from the host answers', () => {

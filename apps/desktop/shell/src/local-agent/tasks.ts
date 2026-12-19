@@ -3,11 +3,20 @@
 // the board works with no account. Signed in, the workspace is Adea's and these routes never run.
 import { randomUUID } from 'node:crypto'
 
-import type {
-  TaskKind,
-  TaskLifecycleState,
-  TaskPriority,
-  TaskSummary,
+import {
+  LEAD_JOB_MOVES,
+  TASK_LEAD_JOB_DELEGATION,
+  TASK_LEAD_JOB_STATES,
+  applyTaskFollowUp,
+  leadJobLifecycle,
+  leadJobTitle,
+  readTaskFollowUpCommand,
+  settleTaskFollowUps,
+  type TaskKind,
+  type TaskLeadJobState,
+  type TaskLifecycleState,
+  type TaskPriority,
+  type TaskSummary,
 } from '../../../../../packages/types/src/index'
 import type { LocalAgentResponse } from './service'
 import { LocalStoreConflict, type LocalAgentStore } from './store'
@@ -123,7 +132,17 @@ export function localTaskRequest(
       const target = ACTION_TARGETS[action]!
       if (!TASK_TRANSITIONS[task.lifecycleState].includes(target))
         return response(409, { code: 'invalid_transition' })
-      next = { ...task, lifecycleState: target }
+      const followUps = settleTaskFollowUps(task.followUps, target)
+      next = { ...task, lifecycleState: target, ...(followUps ? { followUps } : {}) }
+    } else if (method === 'POST' && action === 'follow-up') {
+      const followUp = readTaskFollowUpCommand(input)
+      if (!followUp) return invalid()
+      const outcome = applyTaskFollowUp(task, followUp, { id: randomUUID(), now: context.now() })
+      if (!outcome.ok)
+        return outcome.reason === 'conflict'
+          ? response(409, { code: 'follow_up_conflict' })
+          : invalid()
+      next = { ...task, followUps: outcome.followUps, lifecycleState: outcome.lifecycleState }
     } else if (method === 'POST' && action === 'assign') {
       const agentId = input.agentId
       if (
@@ -271,4 +290,106 @@ function dependenciesValid(
     return (tasks.get(node)?.dependencyIds ?? []).some((next) => reaches(next, seen))
   }
   return !dependencyIds.some((id) => reaches(id, new Set()))
+}
+
+/** One job a lead turn on this machine reported, as its child observation carries it. */
+export type LocalLeadJob = Readonly<{
+  delegationId: string
+  childExecutionId: string
+  role: string
+  state: TaskLeadJobState
+  title?: string
+}>
+
+/**
+ * Every job the lead spins off is a Task, here as in Adea (packages/db `recordLeadJobTasks`): the
+ * first observation records it on the conversation that asked for it, later ones move it along
+ * the board. A task the person already finished keeps its place. Returns how many changed.
+ */
+export function recordLocalLeadJobTasks(
+  store: LocalAgentStore,
+  scope: Readonly<{ workspaceId: string; userId: string; now: () => string }>,
+  turn: Readonly<{
+    intentId: string
+    channelId: string
+    messageId: string
+    agentId?: string
+    projectId?: string
+  }>,
+  jobs: readonly LocalLeadJob[]
+): number {
+  let changed = 0
+  for (const job of jobs) {
+    if (!TASK_LEAD_JOB_DELEGATION.test(job.delegationId) || !TASK_LEAD_JOB_STATES.has(job.state))
+      continue
+    const key = `lead-job:${job.delegationId}`
+    const target = leadJobLifecycle(job.state)
+    const existing = store.taskByKey(scope.workspaceId, key)
+    const stamp = scope.now()
+    if (!existing) {
+      const title = leadJobTitle(job)
+      store.insertTask(
+        {
+          ...(turn.agentId ? { agentId: turn.agentId } : {}),
+          artifactRefs: [],
+          controlPlaneExecutionRef: job.childExecutionId,
+          conversation: { channelId: turn.channelId, messageId: turn.messageId },
+          createdAt: stamp,
+          creator: { kind: 'user', userId: scope.userId },
+          dependencyIds: [],
+          id: randomUUID(),
+          job: {
+            intentId: turn.intentId,
+            delegationId: job.delegationId,
+            role: job.role,
+            state: job.state,
+          },
+          kind: 'chore',
+          lifecycleState: target,
+          objective: title,
+          priority: 'normal',
+          ...(turn.projectId ? { projectId: turn.projectId } : {}),
+          title,
+          updatedAt: stamp,
+          version: 1,
+          workspaceId: scope.workspaceId,
+        },
+        key
+      )
+      changed++
+      continue
+    }
+    const move =
+      existing.lifecycleState !== target && LEAD_JOB_MOVES[existing.lifecycleState].includes(target)
+    const retitle =
+      job.title !== undefined &&
+      existing.title === leadJobTitle({ role: existing.job?.role ?? job.role })
+    if (!move && existing.job?.state === job.state && !retitle) continue
+    const title = retitle ? leadJobTitle(job) : existing.title
+    const followUps = move ? settleTaskFollowUps(existing.followUps, target) : undefined
+    try {
+      store.saveTask(
+        {
+          ...existing,
+          job: {
+            intentId: turn.intentId,
+            delegationId: job.delegationId,
+            role: job.role,
+            state: job.state,
+          },
+          ...(move ? { lifecycleState: target } : {}),
+          ...(followUps ? { followUps } : {}),
+          ...(retitle ? { objective: title, title } : {}),
+          updatedAt: stamp,
+          version: existing.version + 1,
+        },
+        existing.version
+      )
+      changed++
+    } catch (error) {
+      // Someone moved the task meanwhile; the next observation records the job again.
+      if (!(error instanceof LocalStoreConflict)) throw error
+    }
+  }
+  return changed
 }

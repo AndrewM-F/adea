@@ -48,7 +48,7 @@ test('a guest on the device-local Home switches Dev view → Agent view with no 
   await page.evaluate(() => window.workspaceNavigationPresentationHarness.showAgent())
 
   await expect.poll(async () => (await report()).utility.view).toBe('workspace')
-  await expect(page.getByRole('complementary', { name: 'Threads' })).toBeVisible()
+  await expect(page.getByRole('complementary', { name: 'Tasks' })).toBeVisible()
   await expect(page.getByText('Something interrupted the workspace')).toHaveCount(0)
   await expect(page.getByText('You do not have permission to use this workspace.')).toHaveCount(0)
   expect((await report()).hostedBootstrapRequests).toBe(0)

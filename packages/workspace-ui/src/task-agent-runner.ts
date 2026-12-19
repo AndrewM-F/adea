@@ -4,9 +4,20 @@ import {
   type AgentHqApiClient,
 } from '@adea-ai/api-client'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
-import type { AgentSummary, TaskSummary } from '@adea-ai/types'
+import {
+  scheduledTaskFollowUps,
+  type AgentSummary,
+  type TaskFollowUp,
+  type TaskSummary,
+} from '@adea-ai/types'
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 
+import {
+  backgroundAdmission,
+  readBackgroundHold,
+  type BackgroundAdmission,
+} from './background-admission'
+import type { BackgroundWorkHold } from './platform'
 import { leadFundingBinding, leadTurnRefusalState } from './lead-turn-state'
 import { createClientRequestId } from './request-id'
 
@@ -20,6 +31,11 @@ import { createClientRequestId } from './request-id'
  * Queueing a task is the person's go-ahead for the lead to start it: the runner starts the turn
  * only when the prepared model's funding is ready, and otherwise leaves the task queued with the
  * reason on its card.
+ *
+ * A task's follow-ups are fired here too: once one is due and its task is waiting for review, the
+ * runner asks the lead to do the check in the task's conversation, marks it fired (which puts the
+ * task back to In progress; the version check lets only one machine fire it), and follows the turn
+ * back to review like any other run.
  */
 
 /** What the runner is doing with a task, as its card says it. */
@@ -34,6 +50,8 @@ const PRIORITY_ORDER: Readonly<Record<TaskSummary['priority'], number>> = {
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 const POLL_MS = 3_000
 const RETRY_MS = 30_000
+/** A card held by paused background work is looked at again this often, to start soon on resume. */
+const HELD_RETRY_MS = 10_000
 /** The runs this machine started, so a reload resumes them and never adopts a person's task. */
 const RUNS_KEY = 'adea.task-runs.v1'
 
@@ -47,6 +65,11 @@ type Run = Readonly<{
    * runner's start landed: a task a person started answers it with a conflict, and is never run.
    */
   start?: TaskCommand
+  /**
+   * The follow-up this run does. Firing it is the runner's claim on the task, so a reload resumes
+   * the turn on it the way a recorded start does.
+   */
+  followUpId?: string
 }>
 
 function storedRuns(workspaceId: string): Run[] {
@@ -103,6 +126,36 @@ export function nextRunnableTask(
     )[0]
 }
 
+/**
+ * The follow-up the lead should do next: due, scheduled on a task waiting for review that is the
+ * lead's or nobody's. A task the agent is still working holds its follow-ups until it is done.
+ */
+export function nextDueFollowUp(
+  tasks: readonly TaskSummary[],
+  leadId: string,
+  at: number,
+  skip: ReadonlySet<string> = new Set()
+): Readonly<{ task: TaskSummary; followUp: TaskFollowUp }> | undefined {
+  let found: Readonly<{ task: TaskSummary; followUp: TaskFollowUp }> | undefined
+  for (const task of tasks) {
+    if (task.lifecycleState !== 'in_review' || skip.has(task.id)) continue
+    if (task.agentId && task.agentId !== leadId) continue
+    const followUp = scheduledTaskFollowUps(task.followUps)[0]
+    if (!followUp || Date.parse(followUp.dueAt) > at) continue
+    if (!found || followUp.dueAt < found.followUp.dueAt) found = { task, followUp }
+  }
+  return found
+}
+
+/** The lead's prompt for a follow-up: the check it scheduled, now due. */
+export function followUpPrompt(task: TaskSummary, followUp: TaskFollowUp): string {
+  return [
+    `Follow-up on the task "${task.title}": ${followUp.title}`,
+    '',
+    'This check was scheduled for now. Do it, then say what you found and whether the task needs anything else.',
+  ].join('\n')
+}
+
 /** The lead's prompt for a task: what to do, and how the person will know it is done. */
 export function taskPrompt(task: TaskSummary): string {
   const objective = task.objective?.trim()
@@ -112,6 +165,15 @@ export function taskPrompt(task: TaskSummary): string {
     '',
     'Work on this task. When you are done, say what you changed and how to check it.',
   ].join('\n')
+}
+
+/** Why paused or unconfirmed background work holds a queued card, in words for the card. */
+export function taskRunHeldCopy(
+  admission: Extract<BackgroundAdmission, { admitted: false }>
+): string {
+  return admission.reason === 'background_paused'
+    ? 'Background work is paused. Resume to let Octy start it.'
+    : 'Waiting to confirm background work is on.'
 }
 
 /** Why the lead could not take a task, in words for its card. */
@@ -149,6 +211,13 @@ export function createTaskAgentRunner(options: {
   review?: () => boolean
   /** Re-reads the board after the runner moved a task. */
   refresh: () => void
+  /**
+   * Reads the lead's background-work hold now (adea#442). A card queued for Octy is unattended
+   * work: it starts only while the hold says on. Absent where the host keeps no holds.
+   */
+  backgroundHold?: () =>
+    | ((workspaceId: string, lead: AgentSummary) => Promise<BackgroundWorkHold>)
+    | undefined
   sleep?: (ms: number) => Promise<void>
   now?: () => number
 }) {
@@ -173,6 +242,23 @@ export function createTaskAgentRunner(options: {
   })
 
   const live = (run: number) => !disposed && run === generation && options.enabled()
+
+  /**
+   * Whether the lead may start a queued card now, from a hold read for this decision. Checked
+   * before any write and again just before the claim: a pause that lands first holds the card; a
+   * claim that lands first started it, and the task keeps its own Stop.
+   */
+  async function admission(workspaceId: string, lead: AgentSummary) {
+    const read = options.backgroundHold?.()
+    const current = await readBackgroundHold(read && (() => read(workspaceId, lead)))
+    return backgroundAdmission(current, { kind: 'kanban_card' })
+  }
+
+  /** Leaves a held card queued, with why, and looks again shortly. */
+  function holdCard(taskId: string, held: Extract<BackgroundAdmission, { admitted: false }>) {
+    note(taskId, { tone: 'blocked', text: taskRunHeldCopy(held) })
+    retryAt.set(taskId, now() + HELD_RETRY_MS)
+  }
 
   /** Replays the runner's recorded start: answered only if that very start was applied. */
   async function startLanded(workspaceId: string, run: Run): Promise<boolean> {
@@ -201,7 +287,7 @@ export function createTaskAgentRunner(options: {
       // Claimed, but the dispatch did not land (a reload or a failed call): start it now, only if
       // the runner's own start landed and the task is still the lead's and In progress.
       if (!turn.dispatchId && turn.state === 'prepared') {
-        if (!(await startLanded(workspaceId, run))) {
+        if (!run.followUpId && !(await startLanded(workspaceId, run))) {
           forget(workspaceId, run.taskId)
           note(run.taskId, undefined)
           return
@@ -248,9 +334,94 @@ export function createTaskAgentRunner(options: {
     options.refresh()
   }
 
-  /** Picks up one queued task: its conversation, the lead's turn, then In progress. */
-  async function take(workspaceId: string, task: TaskSummary, lead: AgentSummary, epoch: number) {
-    note(task.id, { tone: 'progress', text: 'Octy is picking this up.' })
+  /**
+   * Asks the lead to do a due follow-up: the message in the task's conversation, a funded turn, the
+   * follow-up fired (the claim), then the turn dispatched and followed back to review.
+   */
+  async function check(
+    workspaceId: string,
+    task: TaskSummary,
+    followUp: TaskFollowUp,
+    lead: AgentSummary,
+    epoch: number
+  ) {
+    note(task.id, { tone: 'progress', text: 'Octy is checking back.' })
+    const channelId = await conversationOf(workspaceId, task, lead, epoch)
+    if (!channelId || !live(epoch)) return
+    const sent = await options.client.createMessage(workspaceId, channelId, {
+      bodyText: followUpPrompt(task, followUp),
+      idempotencyKey: `task-follow-up:${followUp.id}`,
+      leadTurn: true,
+      mentions: [],
+    })
+    const intentId = sent.leadTurn?.intentId ?? sent.message.id
+    const turn = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+    if (!turn.dispatchId && !TERMINAL.has(turn.state) && !(await funded(workspaceId, task, turn)))
+      return
+    if (!live(epoch)) return
+    const current = await latest(workspaceId, task.id)
+    const still = current.followUps?.find((entry) => entry.id === followUp.id)
+    if (current.lifecycleState !== 'in_review' || still?.state !== 'scheduled') {
+      note(task.id, undefined)
+      return
+    }
+    const run: Run = { taskId: task.id, channelId, intentId, followUpId: followUp.id }
+    saveRuns(workspaceId, [
+      ...storedRuns(workspaceId).filter((stored) => stored.taskId !== task.id),
+      run,
+    ])
+    try {
+      await options.client.setTaskFollowUp(
+        workspaceId,
+        task.id,
+        { op: 'fire', followUpId: followUp.id },
+        command('follow-up', current.version)
+      )
+    } catch (error) {
+      // Another machine fired it, or the task moved meanwhile: not this runner's to do.
+      if (error instanceof ApiClientError && error.status === 409) {
+        forget(workspaceId, task.id)
+        note(task.id, undefined)
+        options.refresh()
+        return
+      }
+      throw error
+    }
+    if (!turn.dispatchId && !TERMINAL.has(turn.state) && live(epoch))
+      await options.client.dispatchLeadTurn(workspaceId, intentId)
+    options.refresh()
+    await follow(workspaceId, run, epoch)
+  }
+
+  /** Whether the turn's model can run now; otherwise the task's card says why, and it waits. */
+  async function funded(workspaceId: string, task: TaskSummary, prepared: ApiLeadTurnStatus) {
+    let turn = prepared
+    if (turn.state !== 'prepared')
+      turn = (await options.client.prepareLeadTurn(workspaceId, turn.intentId)).leadTurn
+    const binding = leadFundingBinding(turn)
+    if (turn.state !== 'prepared' || !binding) {
+      note(task.id, { tone: 'blocked', text: 'Octy is waiting to start. Open its conversation.' })
+      retryAt.set(task.id, now() + RETRY_MS)
+      options.refresh()
+      return false
+    }
+    const funding = (await options.client.getModelSelectionFunding(workspaceId, binding)).funding
+    if (funding.state !== 'ready') {
+      note(task.id, { tone: 'blocked', text: 'Set up a model for Octy in Settings › Providers.' })
+      retryAt.set(task.id, now() + RETRY_MS)
+      options.refresh()
+      return false
+    }
+    return true
+  }
+
+  /** The task's conversation, made (once) when it has none yet. */
+  async function conversationOf(
+    workspaceId: string,
+    task: TaskSummary,
+    lead: AgentSummary,
+    epoch: number
+  ): Promise<string | undefined> {
     let channelId = task.conversation.channelId
     let current = task
     if (!channelId) {
@@ -260,7 +431,7 @@ export function createTaskAgentRunner(options: {
       current = await latest(workspaceId, task.id)
       channelId = current.conversation.channelId
     }
-    if (!live(epoch)) return
+    if (!live(epoch)) return undefined
     if (!channelId) {
       channelId = (
         await options.client.createDirectAgentTopic(workspaceId, {
@@ -270,15 +441,25 @@ export function createTaskAgentRunner(options: {
           title: task.title,
         })
       ).channel.id
-      current = (
-        await options.client.setTaskConversationReferences(
-          workspaceId,
-          task.id,
-          { channelId },
-          command('conversation', current.version)
-        )
-      ).task
+      await options.client.setTaskConversationReferences(
+        workspaceId,
+        task.id,
+        { channelId },
+        command('conversation', current.version)
+      )
     }
+    return channelId
+  }
+
+  /** Picks up one queued task: its conversation, the lead's turn, then In progress. */
+  async function take(workspaceId: string, task: TaskSummary, lead: AgentSummary, epoch: number) {
+    const first = await admission(workspaceId, lead)
+    if (!first.admitted) return holdCard(task.id, first)
+    if (!live(epoch)) return
+    note(task.id, { tone: 'progress', text: 'Octy is picking this up.' })
+    const channelId = await conversationOf(workspaceId, task, lead, epoch)
+    if (!channelId) return
+    let current = task
     if (!live(epoch)) return
     const sent = await options.client.createMessage(workspaceId, channelId, {
       bodyText: taskPrompt(current),
@@ -287,25 +468,9 @@ export function createTaskAgentRunner(options: {
       mentions: [],
     })
     const intentId = sent.leadTurn?.intentId ?? sent.message.id
-    let turn = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
-    if (!turn.dispatchId && !TERMINAL.has(turn.state)) {
-      if (turn.state !== 'prepared')
-        turn = (await options.client.prepareLeadTurn(workspaceId, intentId)).leadTurn
-      const binding = leadFundingBinding(turn)
-      if (turn.state !== 'prepared' || !binding) {
-        note(task.id, { tone: 'blocked', text: 'Octy is waiting to start. Open its conversation.' })
-        retryAt.set(task.id, now() + RETRY_MS)
-        options.refresh()
-        return
-      }
-      const funding = (await options.client.getModelSelectionFunding(workspaceId, binding)).funding
-      if (funding.state !== 'ready') {
-        note(task.id, { tone: 'blocked', text: 'Set up a model for Octy in Settings › Providers.' })
-        retryAt.set(task.id, now() + RETRY_MS)
-        options.refresh()
-        return
-      }
-    }
+    const turn = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+    if (!turn.dispatchId && !TERMINAL.has(turn.state) && !(await funded(workspaceId, task, turn)))
+      return
     if (!live(epoch)) return
     // Claim the task before Octy starts: it must still be queued and the lead's or nobody's, and
     // each write names the version it read, so a task cancelled, reassigned or edited meanwhile is
@@ -316,6 +481,15 @@ export function createTaskAgentRunner(options: {
       note(task.id, undefined)
       return
     }
+    // The admission boundary: the hold is read once more right before the claim. The turn stays
+    // undispatched and the task queued, so a resume picks it up on the same conversation.
+    const claim = await admission(workspaceId, lead)
+    if (!claim.admitted) {
+      holdCard(task.id, claim)
+      options.refresh()
+      return
+    }
+    if (!live(epoch)) return
     if (!current.agentId)
       current = (
         await options.client.assignTask(
@@ -369,6 +543,13 @@ export function createTaskAgentRunner(options: {
         return
       }
       const waiting = new Set([...retryAt].filter(([, at]) => at > now()).map(([taskId]) => taskId))
+      // A follow-up that is due comes before new work: it was promised for this time.
+      const due = nextDueFollowUp(tasks, lead.id, now(), waiting)
+      if (due) {
+        target = due.task
+        await check(workspaceId, due.task, due.followUp, lead, epoch)
+        return
+      }
       target = nextRunnableTask(tasks, lead.id, waiting)
       if (target) await take(workspaceId, target, lead, epoch)
     } catch (error) {
