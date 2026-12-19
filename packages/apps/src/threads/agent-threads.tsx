@@ -19,6 +19,7 @@ export function AgentThreadsView() {
           memoryProposals={threads().memoryProposals}
           isOwner={threads().isOwner}
           access={threads().access}
+          automations={threads().automations}
           onOpenSession={threads().onOpenSession}
           renderAgentPane={threads().renderAgentPane}
           onClose={threads().onClose}

@@ -190,6 +190,7 @@ export function decodeAutomation(value: unknown): Automation {
       : {}),
     ...(nextRunAt === undefined ? {} : { nextRunAt }),
     ...(webhook ? { webhook: { configuredAt: text(webhook.configuredAt) } } : {}),
+    ...(item.origin === 'built-in' ? { builtIn: true as const } : {}),
   }
 }
 

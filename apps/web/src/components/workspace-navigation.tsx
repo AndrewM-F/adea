@@ -71,6 +71,7 @@ import type {
   WorkspacePluginsProvider,
 } from '@adea-ai/workspace-ui/platform'
 import type { RegistryPluginsProviderOptions } from '@adea-ai/workspace-ui/plugins'
+import { automationsAgentFor } from '@adea-ai/workspace-ui/agent-automations-agent'
 import { installComposerSendKey } from '@adea-ai/workspace-ui/composer-send-key'
 import {
   captureDialogBackgroundState,
@@ -2224,6 +2225,17 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       workspaceHost: breadcrumbHostFor('agent'),
     },
   }
+  // The agent of the conversation Threads follows; its Automations show only that agent's.
+  const threadsAgents = useAgentListQuery(props.client, () =>
+    props.services.automations ? props.activeWorkspace?.id : undefined
+  )
+  const threadsAgent = () =>
+    automationsAgentFor({
+      workspaceId: props.activeWorkspace?.id,
+      channelId: threadsChannelId(),
+      channels: settledData(homeChannels) ?? [],
+      agents: settledData(threadsAgents) ?? [],
+    })
   // Threads, the right utilities of Agent and Virtual: the open conversation's lead and child jobs.
   const agentThreads: AppServices['agentThreads'] = {
     get client() {
@@ -2263,6 +2275,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     },
     get access() {
       return { state: relayAccess(), onReview: () => openSettings('machines') }
+    },
+    // Agent view's Automations tab: the shown agent's automations on this computer (desktop only).
+    get automations() {
+      const service = props.services.automations
+      return service ? { service, agent: threadsAgent() } : undefined
     },
     renderAgentPane: (runtimeSessionId) => (
       <Show when={agentPaneApps().length > 0 && props.services.devRuntime} keyed>
