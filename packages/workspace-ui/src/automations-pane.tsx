@@ -71,7 +71,8 @@ const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 
 const when = (iso: string) => new Date(iso).toLocaleString()
 const stepCount = (count: number) => (count === 1 ? '1 step' : `${count} steps`)
 
-type Editing = { automation?: Automation; draft: AutomationDraft }
+/** The editor's subject: an automation's next version, or a new one. */
+export type Editing = { automation?: Automation; draft: AutomationDraft }
 type RunForm = { automation: Automation; values: Record<string, string | boolean> }
 /** How often open history is read again while one of its runs is still going. */
 const LIVE_HISTORY_MS = 5_000
@@ -902,7 +903,8 @@ function FieldProblem(props: { message: string | undefined }) {
   )
 }
 
-function AutomationEditor(props: {
+/** The one automation editor, shared by Settings › Machines and Agent view › Automations. */
+export function AutomationEditor(props: {
   editing: Editing
   busy: boolean
   problem: (field: string) => string | undefined

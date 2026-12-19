@@ -12,7 +12,18 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
-import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  Loading,
+  onCleanup,
+  onSettled,
+  Show,
+} from 'solid-js'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
 import { PixelResizeHandle } from '@adea-ai/ui/components/layout/pixel-resize-handle'
 import { AGENT_THREADS_OVERLAY_QUERY } from './agent-threads-layout'
@@ -30,7 +41,8 @@ import {
   type ApprovalRequest,
 } from './approval-requests'
 import type { CortanaProposalView } from './cortana-add-on'
-import type { SpendAlertNotice } from './platform'
+import type { AutomationsService, SpendAlertNotice } from './platform'
+import type { AutomationsAgent } from './agent-automations-agent'
 import { CortanaMemoryProposals } from './cortana-memory-proposals'
 import { LeadApprovalDecision, pendingLeadApprovals } from './lead-approval-decision'
 import { AgentChildThread } from './agent-child-thread'
@@ -45,6 +57,22 @@ import { visibleInterval } from './visible-interval'
 import { leadTurnCanCancel } from './lead-turn-state'
 import type { RelayAccessState } from './relay-access'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+
+// The Automations tab loads on first open, so Agent view pays nothing for it until then.
+const AgentAutomations = lazy(() =>
+  import('./agent-automations').then((module) => ({ default: module.AgentAutomations }))
+)
+
+/**
+ * Agent view's Automations tab (adea#441): the shown agent's automations on this computer's agent
+ * host. Desktop only; without it the sidebar is Threads alone.
+ */
+export type AgentThreadsAutomations = Readonly<{
+  service: AutomationsService
+  agent: AutomationsAgent | undefined
+  /** Above the list: the Background work card (adea#442). */
+  header?: JSX.Element
+}>
 
 export type AgentThreadsPort = Pick<
   AgentHqApiClient,
@@ -159,8 +187,11 @@ export function AgentThreads(props: {
   spendAlert?: Readonly<{ notice: SpendAlertNotice | undefined; onDismiss: () => void }>
   /** This browser's access to the workspace's history, while the main machine has not approved it. */
   access?: Readonly<{ state: RelayAccessState | undefined; onReview?: () => void }>
+  automations?: AgentThreadsAutomations
   onClose: () => void
 }) {
+  const [panelTab, setPanelTab] = createSignal<'threads' | 'automations'>('threads')
+  const showsAutomations = () => panelTab() === 'automations' && props.automations !== undefined
   const [read, setRead] = createSignal<ThreadsRead>({ state: 'loading' })
   let epoch = 0
   // A failed read keeps the last list this conversation showed, marked stale; with nothing
@@ -393,9 +424,40 @@ export function AgentThreads(props: {
       />
       {/* The top bar's threads toggle collapses this panel; Escape closes it as an overlay. */}
       <header class="flex items-center gap-2 py-2 ps-3 pe-2">
-        <h2 class="text-sm font-medium">Threads</h2>
+        <Show when={props.automations} fallback={<h2 class="text-sm font-medium">Threads</h2>}>
+          <Tabs
+            value={panelTab()}
+            onChange={(value: string) =>
+              setPanelTab(value === 'automations' ? 'automations' : 'threads')
+            }
+          >
+            <TabsList aria-label="Agent work">
+              <TabsTrigger value="threads">Threads</TabsTrigger>
+              <TabsTrigger value="automations" data-threads-automations-tab="">
+                Automations
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </Show>
       </header>
-      <div class="flex flex-col gap-3 overflow-y-auto px-3 pb-3" data-threads-body="">
+      <Show when={showsAutomations() ? props.automations : undefined}>
+        {(automations) => (
+          <Loading fallback={<LoadingSkeleton label="Loading automations" count={3} />}>
+            <AgentAutomations
+              service={automations().service}
+              workspaceId={props.workspaceId}
+              agent={automations().agent}
+              header={automations().header}
+              onOpenSession={props.onOpenSession}
+            />
+          </Loading>
+        )}
+      </Show>
+      <div
+        class="flex flex-col gap-3 overflow-y-auto px-3 pb-3"
+        data-threads-body=""
+        hidden={showsAutomations()}
+      >
         <Show
           when={(() => {
             const state = props.access?.state
