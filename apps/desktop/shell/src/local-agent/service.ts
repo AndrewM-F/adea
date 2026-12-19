@@ -31,6 +31,11 @@ import {
 import { MAX_RELAY_INTENT_LIFETIME_MS } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../../../packages/types/src/device-lead-profile'
+import {
+  octyProactiveIdempotencyKey,
+  octyProactiveSenderId,
+  parseOctyProactive,
+} from '../../../../../packages/types/src/octy-proactive'
 import type {
   AgentSummary,
   ChannelReadStateSummary,
@@ -2471,6 +2476,33 @@ export function createLocalAgent(options: LocalAgentOptions) {
       return [400, { code: 'invalid_request' }]
     if (!isSealedFor(input.bodySealed, messageId, leadTurn ? 'prompt' : 'body'))
       return [400, { code: 'body_must_be_sealed' }]
+    if (input.proactive !== undefined) {
+      // Octy's brief, check-in or suggested task (adea#446), as on Adea: one sealed message from
+      // the `octy.*` product sender per occurrence, in the agent's own conversation.
+      const proactive = parseOctyProactive(input.proactive)
+      if (
+        !proactive ||
+        leadTurn ||
+        channel.kind !== 'direct_agent' ||
+        key !== octyProactiveIdempotencyKey(proactive)
+      )
+        return [400, { code: 'invalid_request' }]
+      const stamp = iso()
+      const message = store.appendMessage({
+        id: messageId,
+        channelId: channel.id,
+        sender: { kind: 'system', systemId: octyProactiveSenderId(proactive.kind) },
+        bodySealed: input.bodySealed,
+        bodyStatus: null,
+        mentions: [],
+        replyToMessageId: null,
+        threadRootMessageId: null,
+        createdAt: stamp,
+        updatedAt: stamp,
+        idempotencyKey: key,
+      })
+      return [201, { message: messageSummary(workspaceId, message) }]
+    }
     if (channel.kind === 'group')
       return leadTurn
         ? [400, { code: 'invalid_request' }]

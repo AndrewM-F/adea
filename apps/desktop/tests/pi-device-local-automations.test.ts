@@ -107,6 +107,24 @@ describe('automations on this machine’s Pi host', () => {
     expect(save.body.payloadHash).toBe(createHash('sha256').update(canonical).digest('hex'))
   })
 
+  test('a built-in (adea#446) is named only on create, and only by a known name', async () => {
+    const { host, calls } = harness()
+    const spec = { name: 'Morning brief', steps: [{ id: 'a', title: 'A', kind: 'approval' }] }
+    await host.call(WORKSPACE, 'save', { spec, builtIn: 'morning-brief' })
+    expect(calls.at(-1)!.body.payload).toEqual({ spec, builtIn: 'morning-brief' })
+    expect(await refusal(host.call(WORKSPACE, 'save', { spec, builtIn: 'anything' }))).toBe(
+      'invalid_request'
+    )
+    // A later version never carries it.
+    await host.call(WORKSPACE, 'save', {
+      spec,
+      workflowId: WORKFLOW,
+      expectedVersion: 1,
+      builtIn: 'check-ins',
+    })
+    expect(calls.at(-1)!.body.payload).toEqual({ workflowId: WORKFLOW, expectedVersion: 1, spec })
+  })
+
   test('each operation carries only its own scope', async () => {
     const { host, calls } = harness()
     await host.call(WORKSPACE, 'list', {})

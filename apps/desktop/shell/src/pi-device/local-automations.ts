@@ -143,7 +143,13 @@ const ROUTES: Readonly<Record<string, Route>> = {
     kind: 'command',
     shape: (input) => {
       if (!isRecord(input.spec)) return undefined
-      if (input.workflowId === undefined) return { spec: input.spec }
+      // One of the host's built-in automations (adea#446): only on create, and only by its name.
+      if (input.workflowId === undefined)
+        return input.builtIn === undefined
+          ? { spec: input.spec }
+          : input.builtIn === 'morning-brief' || input.builtIn === 'check-ins'
+            ? { spec: input.spec, builtIn: input.builtIn }
+            : undefined
       const expectedVersion = version(input.expectedVersion)
       return typeof input.workflowId === 'string' &&
         AUTOMATION_ID.test(input.workflowId) &&

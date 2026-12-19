@@ -20,6 +20,7 @@ export * from './identifiers'
 export * from './management'
 export * from './migration-snapshot'
 export * from './native-session-inventory'
+export * from './octy-proactive'
 export type * from './portable-export'
 export * from './retained-child-observation'
 
