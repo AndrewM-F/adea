@@ -1,4 +1,5 @@
 /// <reference lib="es2023.array" />
+import { Effect, Result } from 'effect'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -17,6 +18,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 import {
   ACCEPTANCE_IDS,
   checkExecutionReference,
@@ -626,47 +628,62 @@ export function isHelperOnlyPath(path: unknown): boolean {
  * directory: the token covers every test file below `scripts/`, at whatever
  * depth its domain directory puts it.
  */
-export function repositoryLaneFiles(revision: string, cwd: string): RepositoryLanes {
-  const manifestBlob = runCommand('git', ['show', `${revision}:package.json`], { cwd })
-  const manifest: { scripts?: Record<string, string> } = JSON.parse(manifestBlob)
-  const coverage = manifest.scripts?.['test:coverage'] ?? ''
-  const unitPaths = new Set<string>()
-  const unitDirectories = new Set<string>()
-  for (const token of coverage.split(/\s+/).filter(Boolean)) {
-    if (token.includes('*')) continue
-    if (!token.startsWith('packages/') && !token.startsWith('apps/')) continue
-    unitPaths.add(token)
-  }
-  const tree: string[] = runCommand('git', ['ls-tree', '-r', '--name-only', revision], {
-    cwd,
-    maxBuffer: 1024 * 1024 * 64,
+const failWith = (error: unknown) => Effect.fail(new HostOperationFailure(error))
+
+function repositoryLaneFilesEffect(
+  revision: string,
+  cwd: string
+): Effect.Effect<RepositoryLanes, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const manifestBlob = yield* hostSync(() =>
+      runCommand('git', ['show', `${revision}:package.json`], { cwd })
+    )
+    const manifest: { scripts?: Record<string, string> } = JSON.parse(manifestBlob)
+    const coverage = manifest.scripts?.['test:coverage'] ?? ''
+    const unitPaths = new Set<string>()
+    const unitDirectories = new Set<string>()
+    for (const token of coverage.split(/\s+/).filter(Boolean)) {
+      if (token.includes('*')) continue
+      if (!token.startsWith('packages/') && !token.startsWith('apps/')) continue
+      unitPaths.add(token)
+    }
+    const tree: string[] = (yield* hostSync(() =>
+      runCommand('git', ['ls-tree', '-r', '--name-only', revision], {
+        cwd,
+        maxBuffer: 1024 * 1024 * 64,
+      })
+    ))
+      .split('\n')
+      .filter(Boolean)
+    // A lane entry can name a directory as well as a file. A token that is a
+    // directory in the tree covers every file under it.
+    for (const token of unitPaths) {
+      if (tree.some((path) => path.startsWith(`${token}/`))) unitDirectories.add(token)
+    }
+    const unit = new Set<string>()
+    const integration = new Set<string>()
+    const scriptsLane = coverage.includes('scripts/*.test.ts')
+    for (const path of tree) {
+      if (scriptsLane && /^scripts\/(?:[^/]+\/)*[^/]+\.test\.ts$/.test(path)) {
+        unit.add(path)
+      }
+      if (unitPaths.has(path)) unit.add(path)
+      for (const directory of unitDirectories) {
+        if (path.startsWith(`${directory}/`)) unit.add(path)
+      }
+      if (path.startsWith('packages/') && path.includes('/tests/integration/')) {
+        if (isIntegrationTestFile(path)) integration.add(path)
+      }
+      if (path.startsWith('apps/web/test/integration/') && isIntegrationTestFile(path)) {
+        integration.add(path)
+      }
+    }
+    return { unit, integration }
   })
-    .split('\n')
-    .filter(Boolean)
-  // A lane entry can name a directory as well as a file. A token that is a
-  // directory in the tree covers every file under it.
-  for (const token of unitPaths) {
-    if (tree.some((path) => path.startsWith(`${token}/`))) unitDirectories.add(token)
-  }
-  const unit = new Set<string>()
-  const integration = new Set<string>()
-  const scriptsLane = coverage.includes('scripts/*.test.ts')
-  for (const path of tree) {
-    if (scriptsLane && /^scripts\/(?:[^/]+\/)*[^/]+\.test\.ts$/.test(path)) {
-      unit.add(path)
-    }
-    if (unitPaths.has(path)) unit.add(path)
-    for (const directory of unitDirectories) {
-      if (path.startsWith(`${directory}/`)) unit.add(path)
-    }
-    if (path.startsWith('packages/') && path.includes('/tests/integration/')) {
-      if (isIntegrationTestFile(path)) integration.add(path)
-    }
-    if (path.startsWith('apps/web/test/integration/') && isIntegrationTestFile(path)) {
-      integration.add(path)
-    }
-  }
-  return { unit, integration }
+}
+
+export function repositoryLaneFiles(revision: string, cwd: string): RepositoryLanes {
+  return runHostSync(repositoryLaneFilesEffect(revision, cwd))
 }
 
 /**
@@ -687,25 +704,35 @@ export function repositoryLaneFor(
  * files need a second, separately provisioned disposable instance; they refuse
  * to skip silently, so they are named rather than run without it.
  */
+function captureProvisioningFilesEffect(
+  revision: string,
+  cwd: string,
+  files: readonly string[]
+): Effect.Effect<string[]> {
+  return Effect.gen(function* () {
+    const required: string[] = []
+    for (const file of files) {
+      const read = yield* Effect.result(
+        hostSync(() =>
+          runCommand('git', ['show', `${revision}:${file}`], {
+            cwd,
+            maxBuffer: 1024 * 1024 * 16,
+          })
+        )
+      )
+      if (Result.isFailure(read)) continue
+      if (read.success.includes('MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL')) required.push(file)
+    }
+    return required
+  })
+}
+
 export function captureProvisioningFiles(
   revision: string,
   cwd: string,
   files: readonly string[]
 ): string[] {
-  const required: string[] = []
-  for (const file of files) {
-    let source: string
-    try {
-      source = runCommand('git', ['show', `${revision}:${file}`], {
-        cwd,
-        maxBuffer: 1024 * 1024 * 16,
-      })
-    } catch {
-      continue
-    }
-    if (source.includes('MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL')) required.push(file)
-  }
-  return required
+  return runHostSync(captureProvisioningFilesEffect(revision, cwd, files))
 }
 
 /** The evidence class a test file can produce at most. */
@@ -797,25 +824,39 @@ export function owningPackage(
  * How far the pinned manifest is behind the certification base. `behind` is
  * null when the two revisions are unrelated or the base is not known locally.
  */
+function revisionDistanceEffect(
+  checkout: CertificationCheckout,
+  pinned: string,
+  base: string
+): Effect.Effect<RevisionDistance, HostOperationFailure> {
+  return Effect.gen(function* () {
+    if (pinned === base) return { behind: 0, relation: 'same' }
+    if (
+      !(yield* hostSync(() => checkout.commitExists(pinned))) ||
+      !(yield* hostSync(() => checkout.commitExists(base)))
+    ) {
+      return { behind: null, relation: 'unknown' }
+    }
+    const output = yield* Effect.result(
+      hostSync(() =>
+        runCommand('git', ['rev-list', '--count', `${pinned}..${base}`], {
+          cwd: checkout.root,
+        })
+      )
+    )
+    if (Result.isFailure(output)) return { behind: null, relation: 'unknown' }
+    const behind = Number(output.success.trim())
+    if (!Number.isSafeInteger(behind) || behind < 0) return { behind: null, relation: 'unknown' }
+    return { behind, relation: behind === 0 ? 'same' : 'descendant' }
+  })
+}
+
 export function revisionDistance(
   checkout: CertificationCheckout,
   pinned: string,
   base: string
 ): RevisionDistance {
-  if (pinned === base) return { behind: 0, relation: 'same' }
-  if (!checkout.commitExists(pinned) || !checkout.commitExists(base)) {
-    return { behind: null, relation: 'unknown' }
-  }
-  try {
-    const output = runCommand('git', ['rev-list', '--count', `${pinned}..${base}`], {
-      cwd: checkout.root,
-    })
-    const behind = Number(output.trim())
-    if (!Number.isSafeInteger(behind) || behind < 0) return { behind: null, relation: 'unknown' }
-    return { behind, relation: behind === 0 ? 'same' : 'descendant' }
-  } catch {
-    return { behind: null, relation: 'unknown' }
-  }
+  return runHostSync(revisionDistanceEffect(checkout, pinned, base))
 }
 
 /**
@@ -824,23 +865,40 @@ export function revisionDistance(
  * a tree that no longer exists, so it is stale and has to be re-run.
  * Returns null when an endpoint is unavailable; this is not an empty diff.
  */
+function changedSinceEffect(
+  checkout: CertificationCheckout,
+  pinned: string,
+  base: string,
+  paths: readonly string[]
+): Effect.Effect<string[] | null, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const unique = [...new Set(paths)].toSorted()
+    if (unique.length === 0) return []
+    // Unknown history is not evidence of unchanged content. The report keeps
+    // this comparison unavailable and refuses to carry pinned receipts.
+    if (
+      !(yield* hostSync(() => checkout.commitExists(pinned))) ||
+      !(yield* hostSync(() => checkout.commitExists(base)))
+    )
+      return null
+    const output = yield* hostSync(() =>
+      runCommand('git', ['diff', '--name-only', `${pinned}..${base}`, '--', ...unique], {
+        cwd: checkout.root,
+        maxBuffer: 1024 * 1024 * 8,
+      })
+    )
+    const changed = new Set(output.split('\n').filter(Boolean))
+    return unique.filter((path) => changed.has(path))
+  })
+}
+
 export function changedSince(
   checkout: CertificationCheckout,
   pinned: string,
   base: string,
   paths: readonly string[]
 ): string[] | null {
-  const unique = [...new Set(paths)].toSorted()
-  if (unique.length === 0) return []
-  // Unknown history is not evidence of unchanged content. The report keeps
-  // this comparison unavailable and refuses to carry pinned receipts.
-  if (!checkout.commitExists(pinned) || !checkout.commitExists(base)) return null
-  const output = runCommand('git', ['diff', '--name-only', `${pinned}..${base}`, '--', ...unique], {
-    cwd: checkout.root,
-    maxBuffer: 1024 * 1024 * 8,
-  })
-  const changed = new Set(output.split('\n').filter(Boolean))
-  return unique.filter((path) => changed.has(path))
+  return runHostSync(changedSinceEffect(checkout, pinned, base, paths))
 }
 
 /**
@@ -849,74 +907,96 @@ export function changedSince(
  * from the working tree and binds them to the pinned revision, so a receipt
  * copied from another repository or revision cannot be used here.
  */
+function readReceiptsEffect(
+  manifest: ManifestDocument,
+  root: string
+): Effect.Effect<
+  { receipts: Map<string, EvidenceReceipt>; problems: string[] },
+  HostOperationFailure
+> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const receipts = new Map<string, EvidenceReceipt>()
+      const rejectedPaths = new Set<string>()
+      const problems: string[] = []
+      const io = yield* Effect.acquireRelease(
+        hostSync(() => repositoryIo({ [HOME_REPOSITORY]: root })),
+        (owned) => Effect.sync(() => owned.close())
+      )
+      for (const entry of manifest.entries ?? []) {
+        for (const item of entry.repoEvidence ?? []) {
+          if (item.kind !== 'execution-reference') continue
+          // Both citation kinds carry `kind`, so the check above is what narrows this one.
+          const executionReference = item as ExecutionReference
+          const path = safePath(String(item.path))
+          let problem: string | null | undefined =
+            path === null ? 'unsafe execution reference path' : null
+          const checked: ExecutionCheck | null =
+            path === null
+              ? null
+              : yield* hostSync(() =>
+                  checkExecutionReference(executionReference, entry.id, io, manifest)
+                )
+          // A citation refused before it was checked keeps that refusal; a checked one reports its
+          // own problem, which is `undefined` when there is none.
+          if (checked !== null) problem ??= 'problem' in checked ? checked.problem : undefined
+          const record = checked === null || 'problem' in checked ? undefined : checked.record
+          const passing = checked === null || 'problem' in checked ? undefined : checked.passing
+          const references = (entry.repoEvidence ?? []).filter(
+            (reference) => reference.kind === 'test-reference'
+          )
+          if (
+            problem === undefined &&
+            references.length > 0 &&
+            !references.some(
+              (reference) =>
+                reference.repository === item.repository && reference.path === record?.file
+            )
+          ) {
+            problem = 'execution receipt file does not match any cited test reference'
+          }
+          if (
+            !problem &&
+            passing !== undefined &&
+            references.some(
+              (reference) =>
+                reference.repository === item.repository &&
+                reference.path === record?.file &&
+                !passing.has(reference.name ?? '')
+            )
+          ) {
+            problem = 'execution receipt does not pass every cited test title for its file'
+          }
+          if (path === null || record === undefined || passing === undefined || problem) {
+            rejectedPaths.add(String(item.path))
+            problems.push(`${entry.id}: execution receipt ${String(item.path)}: ${problem}`)
+            continue
+          }
+          const envelope = record as unknown as EvidenceReceiptRecord
+          receipts.set(path, {
+            path,
+            file: envelope.file,
+            command: envelope.command,
+            sourceSha: envelope.sourceSha,
+            ids: envelope.ids,
+            pass: envelope.summary.pass,
+            fail: envelope.summary.fail,
+            passing: [...passing],
+          })
+        }
+      }
+      // A passing citation cannot mask another invalid citation of the same artifact.
+      for (const path of rejectedPaths) receipts.delete(path)
+      return { receipts, problems }
+    })
+  )
+}
+
 export function readReceipts(
   manifest: ManifestDocument,
   root: string
 ): { receipts: Map<string, EvidenceReceipt>; problems: string[] } {
-  const receipts = new Map<string, EvidenceReceipt>()
-  const rejectedPaths = new Set<string>()
-  const problems: string[] = []
-  const io = repositoryIo({ [HOME_REPOSITORY]: root })
-  for (const entry of manifest.entries ?? []) {
-    for (const item of entry.repoEvidence ?? []) {
-      if (item.kind !== 'execution-reference') continue
-      // Both citation kinds carry `kind`, so the check above is what narrows this one.
-      const executionReference = item as ExecutionReference
-      const path = safePath(String(item.path))
-      let problem: string | null | undefined =
-        path === null ? 'unsafe execution reference path' : null
-      const checked: ExecutionCheck | null =
-        path === null ? null : checkExecutionReference(executionReference, entry.id, io, manifest)
-      // A citation refused before it was checked keeps that refusal; a checked one reports its
-      // own problem, which is `undefined` when there is none.
-      if (checked !== null) problem ??= 'problem' in checked ? checked.problem : undefined
-      const record = checked === null || 'problem' in checked ? undefined : checked.record
-      const passing = checked === null || 'problem' in checked ? undefined : checked.passing
-      const references = (entry.repoEvidence ?? []).filter(
-        (reference) => reference.kind === 'test-reference'
-      )
-      if (
-        problem === undefined &&
-        references.length > 0 &&
-        !references.some(
-          (reference) => reference.repository === item.repository && reference.path === record?.file
-        )
-      ) {
-        problem = 'execution receipt file does not match any cited test reference'
-      }
-      if (
-        !problem &&
-        passing !== undefined &&
-        references.some(
-          (reference) =>
-            reference.repository === item.repository &&
-            reference.path === record?.file &&
-            !passing.has(reference.name ?? '')
-        )
-      ) {
-        problem = 'execution receipt does not pass every cited test title for its file'
-      }
-      if (path === null || record === undefined || passing === undefined || problem) {
-        rejectedPaths.add(String(item.path))
-        problems.push(`${entry.id}: execution receipt ${String(item.path)}: ${problem}`)
-        continue
-      }
-      const envelope = record as unknown as EvidenceReceiptRecord
-      receipts.set(path, {
-        path,
-        file: envelope.file,
-        command: envelope.command,
-        sourceSha: envelope.sourceSha,
-        ids: envelope.ids,
-        pass: envelope.summary.pass,
-        fail: envelope.summary.fail,
-        passing: [...passing],
-      })
-    }
-  }
-  // A passing citation cannot mask another invalid citation of the same artifact.
-  for (const path of rejectedPaths) receipts.delete(path)
-  return { receipts, problems }
+  return runHostSync(readReceiptsEffect(manifest, root))
 }
 
 /**
@@ -1124,7 +1204,7 @@ export function validateCandidateArtifacts(
         break
       }
       const absolute = join(root, path)
-      if (!existsSync(absolute)) {
+      if (!runHostSync(hostSync(() => existsSync(absolute)))) {
         artifactProblem = `The candidate artifact ${path} is missing.`
         break
       }
@@ -1132,7 +1212,7 @@ export function validateCandidateArtifacts(
         artifactProblem = `The candidate artifact ${path} does not declare a sha256.`
         break
       }
-      if (sha256Hex(readFileSync(absolute)) !== artifact.sha256) {
+      if (sha256Hex(runHostSync(hostSync(() => readFileSync(absolute)))) !== artifact.sha256) {
         artifactProblem = `The candidate artifact ${path} does not match its sha256.`
         break
       }
@@ -1443,77 +1523,106 @@ export function dispositionFor({
  * Exports a clean checkout of one commit into a temporary directory and
  * verifies that the exported tree is exactly that commit's tree.
  */
+function exportCleanCheckoutEffect(
+  checkout: CertificationCheckout,
+  sha: string,
+  target: string
+): Effect.Effect<
+  { expected: number; actual: number; missing: string[]; extra: string[] },
+  HostOperationFailure
+> {
+  return Effect.gen(function* () {
+    yield* hostSync(() => mkdirSync(target, { recursive: true }))
+    // The archive is binary. It is read as bytes, never as text.
+    const archive = yield* hostSync(() =>
+      runCommand('git', ['archive', '--format=tar', sha], {
+        cwd: checkout.root,
+        maxBuffer: 1024 * 1024 * 512,
+        encoding: 'buffer',
+      })
+    )
+    const result = yield* hostSync(() =>
+      spawnSync('tar', ['-x', '-C', target], {
+        input: archive,
+        maxBuffer: 1024 * 1024 * 512,
+      })
+    )
+    if (result.error) return yield* failWith(result.error)
+    if (result.status !== 0) {
+      return yield* failWith(
+        new Error(
+          `tar could not unpack the ${sha} archive: ${result.stderr?.toString().trim() ?? ''}`
+        )
+      )
+    }
+    const expected = (yield* hostSync(() =>
+      runCommand('git', ['ls-tree', '-r', '--name-only', sha], {
+        cwd: checkout.root,
+        maxBuffer: 1024 * 1024 * 64,
+      })
+    ))
+      .split('\n')
+      .filter(Boolean)
+      .toSorted()
+    const actual: string[] = []
+    const walkEffect = (
+      directory: string,
+      prefix: string
+    ): Effect.Effect<void, HostOperationFailure> =>
+      Effect.gen(function* () {
+        const entries = yield* hostSync(() => readdirSync(directory).toSorted())
+        for (const name of entries) {
+          const absolute = join(directory, name)
+          const path = prefix === '' ? name : `${prefix}/${name}`
+          const stat = yield* hostSync(() => lstatSync(absolute))
+          if (stat.isDirectory()) yield* walkEffect(absolute, path)
+          else actual.push(path)
+        }
+      })
+    yield* walkEffect(target, '')
+    actual.toSorted()
+    const missing = expected.filter((path: string) => !actual.includes(path))
+    const extra = actual.filter((path) => !expected.includes(path))
+    return { expected: expected.length, actual: actual.length, missing, extra }
+  })
+}
+
 export function exportCleanCheckout(
   checkout: CertificationCheckout,
   sha: string,
   target: string
 ): { expected: number; actual: number; missing: string[]; extra: string[] } {
-  mkdirSync(target, { recursive: true })
-  // The archive is binary. It is read as bytes, never as text.
-  const archive = runCommand('git', ['archive', '--format=tar', sha], {
-    cwd: checkout.root,
-    maxBuffer: 1024 * 1024 * 512,
-    encoding: 'buffer',
-  })
-  const result = spawnSync('tar', ['-x', '-C', target], {
-    input: archive,
-    maxBuffer: 1024 * 1024 * 512,
-  })
-  if (result.error) throw result.error
-  if (result.status !== 0) {
-    throw new Error(
-      `tar could not unpack the ${sha} archive: ${result.stderr?.toString().trim() ?? ''}`
-    )
-  }
-  const expected = runCommand('git', ['ls-tree', '-r', '--name-only', sha], {
-    cwd: checkout.root,
-    maxBuffer: 1024 * 1024 * 64,
-  })
-    .split('\n')
-    .filter(Boolean)
-    .toSorted()
-  const actual: string[] = []
-  const walk = (directory: string, prefix: string): void => {
-    for (const name of readdirSync(directory).toSorted()) {
-      const absolute = join(directory, name)
-      const path = prefix === '' ? name : `${prefix}/${name}`
-      const stat = lstatSync(absolute)
-      if (stat.isDirectory()) walk(absolute, path)
-      else actual.push(path)
-    }
-  }
-  walk(target, '')
-  actual.toSorted()
-  const missing = expected.filter((path: string) => !actual.includes(path))
-  const extra = actual.filter((path) => !expected.includes(path))
-  return { expected: expected.length, actual: actual.length, missing, extra }
+  return runHostSync(exportCleanCheckoutEffect(checkout, sha, target))
 }
 
 /**
  * The workspace directories of the repository, read from the root manifest.
  * The workspace globs are `apps/*` and `packages/*`.
  */
-function workspaceDirectories(root: string): string[] {
-  const manifestPath = join(root, 'package.json')
-  if (!existsSync(manifestPath)) return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  } catch {
-    return []
-  }
-  const globs = isObject(parsed) && Array.isArray(parsed.workspaces) ? parsed.workspaces : []
-  const directories: string[] = []
-  for (const glob of globs) {
-    if (typeof glob !== 'string' || !glob.endsWith('/*')) continue
-    const parent = glob.slice(0, -2)
-    const absolute = join(root, parent)
-    if (!existsSync(absolute)) continue
-    for (const name of readdirSync(absolute).toSorted()) {
-      if (existsSync(join(absolute, name, 'package.json'))) directories.push(`${parent}/${name}`)
+function workspaceDirectoriesEffect(root: string): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const manifestPath = join(root, 'package.json')
+    if (!(yield* hostSync(() => existsSync(manifestPath)))) return []
+    const parsedResult = yield* Effect.result(
+      hostSync((): unknown => JSON.parse(readFileSync(manifestPath, 'utf8')))
+    )
+    if (Result.isFailure(parsedResult)) return []
+    const parsed = parsedResult.success
+    const globs = isObject(parsed) && Array.isArray(parsed.workspaces) ? parsed.workspaces : []
+    const directories: string[] = []
+    for (const glob of globs) {
+      if (typeof glob !== 'string' || !glob.endsWith('/*')) continue
+      const parent = glob.slice(0, -2)
+      const absolute = join(root, parent)
+      if (!(yield* hostSync(() => existsSync(absolute)))) continue
+      const names = yield* hostSync(() => readdirSync(absolute).toSorted())
+      for (const name of names) {
+        if (yield* hostSync(() => existsSync(join(absolute, name, 'package.json'))))
+          directories.push(`${parent}/${name}`)
+      }
     }
-  }
-  return directories
+    return directories
+  })
 }
 
 /**
@@ -1524,27 +1633,32 @@ function workspaceDirectories(root: string): string[] {
  * is a link to the checkout's own package directory, so the clean checkout
  * resolves its own source and not the working tree's.
  */
-function linkScope(
+function linkScopeEffect(
   checkoutRoot: string,
   scopeTarget: string,
   sourceScope: string,
   scopeName = '@adea-ai'
-): string[] {
-  const linked: string[] = []
-  if (!existsSync(sourceScope)) return linked
-  mkdirSync(scopeTarget, { recursive: true })
-  for (const name of readdirSync(sourceScope)) {
-    const source = join(sourceScope, name)
-    const target = join(scopeTarget, name)
-    const local = localPackageByName(checkoutRoot, `${scopeName}/${name}`)
-    if (local !== null) {
-      symlinkSync(relative(scopeTarget, join(checkoutRoot, local.directory)), target)
-      linked.push(`workspace:${name}`)
-      continue
+): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const linked: string[] = []
+    if (!(yield* hostSync(() => existsSync(sourceScope)))) return linked
+    yield* hostSync(() => mkdirSync(scopeTarget, { recursive: true }))
+    const names = yield* hostSync(() => readdirSync(sourceScope))
+    for (const name of names) {
+      const source = join(sourceScope, name)
+      const target = join(scopeTarget, name)
+      const local = yield* localPackageByNameEffect(checkoutRoot, `${scopeName}/${name}`)
+      if (local !== null) {
+        yield* hostSync(() =>
+          symlinkSync(relative(scopeTarget, join(checkoutRoot, local.directory)), target)
+        )
+        linked.push(`workspace:${name}`)
+        continue
+      }
+      yield* hostSync(() => symlinkSync(source, target))
     }
-    symlinkSync(source, target)
-  }
-  return linked
+    return linked
+  })
 }
 
 /**
@@ -1556,42 +1670,61 @@ function linkScope(
  * rather than copied, so the run does not duplicate the whole tree; the
  * workspace packages themselves are linked to the checkout's own packages.
  */
+function installWorkspaceDependenciesEffect(
+  sourceRoot: string,
+  checkoutRoot: string
+): Effect.Effect<InstalledDependencies, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const source = join(sourceRoot, 'node_modules')
+    if (!(yield* hostSync(() => existsSync(source)))) {
+      return { installed: false, reason: 'the repository has no installed node_modules tree' }
+    }
+    const rootTarget = join(checkoutRoot, 'node_modules')
+    yield* hostSync(() => {
+      rmSync(rootTarget, { recursive: true, force: true })
+      mkdirSync(rootTarget, { recursive: true })
+    })
+    const linked: string[] = []
+    for (const name of yield* hostSync(() => readdirSync(source))) {
+      if (name === '@adea-ai') continue
+      yield* hostSync(() => symlinkSync(join(source, name), join(rootTarget, name)))
+    }
+    linked.push(
+      ...(yield* linkScopeEffect(
+        checkoutRoot,
+        join(rootTarget, '@adea-ai'),
+        join(source, '@adea-ai')
+      ))
+    )
+    const workspaces: string[] = []
+    for (const workspace of yield* workspaceDirectoriesEffect(sourceRoot)) {
+      const from = join(sourceRoot, workspace, 'node_modules')
+      if (!(yield* hostSync(() => existsSync(from)))) continue
+      const to = join(checkoutRoot, workspace, 'node_modules')
+      yield* hostSync(() => {
+        rmSync(to, { recursive: true, force: true })
+        mkdirSync(to, { recursive: true })
+      })
+      for (const name of yield* hostSync(() => readdirSync(from))) {
+        if (name === '@adea-ai') continue
+        yield* hostSync(() => symlinkSync(join(from, name), join(to, name)))
+      }
+      linked.push(
+        ...(yield* linkScopeEffect(checkoutRoot, join(to, '@adea-ai'), join(from, '@adea-ai'))).map(
+          (entry) => `${workspace}/${entry}`
+        )
+      )
+      workspaces.push(workspace)
+    }
+    return { installed: true, workspaces: workspaces.length, linked }
+  })
+}
+
 export function installWorkspaceDependencies(
   sourceRoot: string,
   checkoutRoot: string
 ): InstalledDependencies {
-  const source = join(sourceRoot, 'node_modules')
-  if (!existsSync(source)) {
-    return { installed: false, reason: 'the repository has no installed node_modules tree' }
-  }
-  const rootTarget = join(checkoutRoot, 'node_modules')
-  rmSync(rootTarget, { recursive: true, force: true })
-  mkdirSync(rootTarget, { recursive: true })
-  const linked: string[] = []
-  for (const name of readdirSync(source)) {
-    if (name === '@adea-ai') continue
-    symlinkSync(join(source, name), join(rootTarget, name))
-  }
-  linked.push(...linkScope(checkoutRoot, join(rootTarget, '@adea-ai'), join(source, '@adea-ai')))
-  const workspaces: string[] = []
-  for (const workspace of workspaceDirectories(sourceRoot)) {
-    const from = join(sourceRoot, workspace, 'node_modules')
-    if (!existsSync(from)) continue
-    const to = join(checkoutRoot, workspace, 'node_modules')
-    rmSync(to, { recursive: true, force: true })
-    mkdirSync(to, { recursive: true })
-    for (const name of readdirSync(from)) {
-      if (name === '@adea-ai') continue
-      symlinkSync(join(from, name), join(to, name))
-    }
-    linked.push(
-      ...linkScope(checkoutRoot, join(to, '@adea-ai'), join(from, '@adea-ai')).map(
-        (entry) => `${workspace}/${entry}`
-      )
-    )
-    workspaces.push(workspace)
-  }
-  return { installed: true, workspaces: workspaces.length, linked }
+  return runHostSync(installWorkspaceDependenciesEffect(sourceRoot, checkoutRoot))
 }
 
 /**
@@ -1618,47 +1751,52 @@ export function valueWorkspaceImports(source: string): string[] {
 }
 
 /** The local workspace package that declares a package name, with its directory. */
-function localPackageByName(
+function localPackageByNameEffect(
   checkoutRoot: string,
   name: string
-): { directory: string; name: string } | null {
-  for (const workspace of workspaceDirectories(checkoutRoot)) {
-    const manifestPath = join(checkoutRoot, workspace, 'package.json')
-    if (!existsSync(manifestPath)) continue
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    } catch {
-      continue
+): Effect.Effect<{ directory: string; name: string } | null, HostOperationFailure> {
+  return Effect.gen(function* () {
+    for (const workspace of yield* workspaceDirectoriesEffect(checkoutRoot)) {
+      const manifestPath = join(checkoutRoot, workspace, 'package.json')
+      if (!(yield* hostSync(() => existsSync(manifestPath)))) continue
+      const parsedResult = yield* Effect.result(
+        hostSync((): unknown => JSON.parse(readFileSync(manifestPath, 'utf8')))
+      )
+      if (Result.isFailure(parsedResult)) continue
+      const parsed = parsedResult.success
+      if (isObject(parsed) && parsed.name === name) return { directory: workspace, name }
     }
-    if (isObject(parsed) && parsed.name === name) return { directory: workspace, name }
-  }
-  return null
+    return null
+  })
 }
 
 /** The workspace packages a package depends on, by its own manifest. */
-function workspaceDependencies(checkoutRoot: string, directory: string): string[] {
-  const manifestPath = join(checkoutRoot, directory, 'package.json')
-  if (!existsSync(manifestPath)) return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  } catch {
-    return []
-  }
-  const declared: Record<string, unknown> = isObject(parsed)
-    ? {
-        ...(isObject(parsed.dependencies) ? parsed.dependencies : {}),
-        ...(isObject(parsed.devDependencies) ? parsed.devDependencies : {}),
-      }
-    : {}
-  const dependencies: string[] = []
-  for (const [name, range] of Object.entries(declared)) {
-    if (typeof range !== 'string' || !range.startsWith('workspace:')) continue
-    const local = localPackageByName(checkoutRoot, name)
-    if (local !== null) dependencies.push(local.directory)
-  }
-  return dependencies
+function workspaceDependenciesEffect(
+  checkoutRoot: string,
+  directory: string
+): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const manifestPath = join(checkoutRoot, directory, 'package.json')
+    if (!(yield* hostSync(() => existsSync(manifestPath)))) return []
+    const parsedResult = yield* Effect.result(
+      hostSync((): unknown => JSON.parse(readFileSync(manifestPath, 'utf8')))
+    )
+    if (Result.isFailure(parsedResult)) return []
+    const parsed = parsedResult.success
+    const declared: Record<string, unknown> = isObject(parsed)
+      ? {
+          ...(isObject(parsed.dependencies) ? parsed.dependencies : {}),
+          ...(isObject(parsed.devDependencies) ? parsed.devDependencies : {}),
+        }
+      : {}
+    const dependencies: string[] = []
+    for (const [name, range] of Object.entries(declared)) {
+      if (typeof range !== 'string' || !range.startsWith('workspace:')) continue
+      const local = yield* localPackageByNameEffect(checkoutRoot, name)
+      if (local !== null) dependencies.push(local.directory)
+    }
+    return dependencies
+  })
 }
 
 /**
@@ -1667,18 +1805,27 @@ function workspaceDependencies(checkoutRoot: string, directory: string): string[
  * dependencies are included, because a package cannot be built before the
  * packages it compiles against.
  */
-function buildOrder(checkoutRoot: string, directories: Iterable<string>): string[] {
-  const ordered: string[] = []
-  const visit = (directory: string, stack: string[]): void => {
-    if (ordered.includes(directory)) return
-    if (stack.includes(directory)) return
-    for (const dependency of workspaceDependencies(checkoutRoot, directory)) {
-      visit(dependency, [...stack, directory])
-    }
-    ordered.push(directory)
-  }
-  for (const directory of [...directories].toSorted()) visit(directory, [])
-  return ordered
+function buildOrderEffect(
+  checkoutRoot: string,
+  directories: Iterable<string>
+): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const ordered: string[] = []
+    const visitEffect = (
+      directory: string,
+      stack: string[]
+    ): Effect.Effect<void, HostOperationFailure> =>
+      Effect.gen(function* () {
+        if (ordered.includes(directory)) return
+        if (stack.includes(directory)) return
+        for (const dependency of yield* workspaceDependenciesEffect(checkoutRoot, directory)) {
+          yield* visitEffect(dependency, [...stack, directory])
+        }
+        ordered.push(directory)
+      })
+    for (const directory of [...directories].toSorted()) yield* visitEffect(directory, [])
+    return ordered
+  })
 }
 
 /**
@@ -1688,42 +1835,54 @@ function buildOrder(checkoutRoot: string, directories: Iterable<string>): string
  * build is part of the evidence: a source-class result is only meaningful when
  * the built artifact came from the same commit as the test.
  */
+function buildWorkspacePackagesEffect(
+  checkoutRoot: string,
+  directories: readonly string[],
+  timeoutMs = 900_000
+): Effect.Effect<JourneyBuild[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const results: JourneyBuild[] = []
+    for (const directory of directories) {
+      const manifestPath = join(checkoutRoot, directory, 'package.json')
+      if (!(yield* hostSync(() => existsSync(manifestPath)))) continue
+      const parsed: { scripts?: Record<string, string> } = yield* hostSync(() =>
+        JSON.parse(readFileSync(manifestPath, 'utf8'))
+      )
+      const script = parsed?.scripts?.build
+      if (typeof script !== 'string' || script.length === 0) {
+        results.push({ package: directory, status: 'no-build-script', exitCode: null })
+        continue
+      }
+      const started = Date.now()
+      const result = yield* hostSync(() =>
+        spawnSync('bun', ['run', 'build'], {
+          cwd: join(checkoutRoot, directory),
+          encoding: 'utf8',
+          timeout: timeoutMs,
+          maxBuffer: 1024 * 1024 * 32,
+          env: { ...process.env, CI: '1' },
+        })
+      )
+      results.push({
+        package: directory,
+        status: result.status === 0 ? 'built' : 'failed',
+        exitCode: result.status,
+        durationMs: Date.now() - started,
+        command: `bun run build (cwd ${directory})`,
+        stderr: result.status === 0 ? null : (result.stderr ?? '').slice(0, 2000),
+      })
+      if (result.status !== 0) break
+    }
+    return results
+  })
+}
+
 function buildWorkspacePackages(
   checkoutRoot: string,
   directories: readonly string[],
   timeoutMs = 900_000
 ): JourneyBuild[] {
-  const results: JourneyBuild[] = []
-  for (const directory of directories) {
-    const manifestPath = join(checkoutRoot, directory, 'package.json')
-    if (!existsSync(manifestPath)) continue
-    const parsed: { scripts?: Record<string, string> } = JSON.parse(
-      readFileSync(manifestPath, 'utf8')
-    )
-    const script = parsed?.scripts?.build
-    if (typeof script !== 'string' || script.length === 0) {
-      results.push({ package: directory, status: 'no-build-script', exitCode: null })
-      continue
-    }
-    const started = Date.now()
-    const result = spawnSync('bun', ['run', 'build'], {
-      cwd: join(checkoutRoot, directory),
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      maxBuffer: 1024 * 1024 * 32,
-      env: { ...process.env, CI: '1' },
-    })
-    results.push({
-      package: directory,
-      status: result.status === 0 ? 'built' : 'failed',
-      exitCode: result.status,
-      durationMs: Date.now() - started,
-      command: `bun run build (cwd ${directory})`,
-      stderr: result.status === 0 ? null : (result.stderr ?? '').slice(0, 2000),
-    })
-    if (result.status !== 0) break
-  }
-  return results
+  return runHostSync(buildWorkspacePackagesEffect(checkoutRoot, directories, timeoutMs))
 }
 
 /**
@@ -1731,23 +1890,33 @@ function buildWorkspacePackages(
  * test files. A test file that value-imports a workspace package needs that
  * package's built artifact.
  */
-export function requiredBuilds(checkoutRoot: string, files: readonly string[]): string[] {
-  const specifiers = new Set<string>()
-  for (const file of files) {
-    const absolute = join(checkoutRoot, file)
-    if (!existsSync(absolute)) continue
-    for (const specifier of valueWorkspaceImports(readFileSync(absolute, 'utf8'))) {
-      specifiers.add(specifier)
+function requiredBuildsEffect(
+  checkoutRoot: string,
+  files: readonly string[]
+): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const specifiers = new Set<string>()
+    for (const file of files) {
+      const absolute = join(checkoutRoot, file)
+      if (!(yield* hostSync(() => existsSync(absolute)))) continue
+      const content = yield* hostSync(() => readFileSync(absolute, 'utf8'))
+      for (const specifier of valueWorkspaceImports(content)) {
+        specifiers.add(specifier)
+      }
     }
-  }
-  const directories = new Set<string>()
-  for (const specifier of specifiers) {
-    const root = specifier.split('/').slice(0, 2).join('/')
-    const local = localPackageByName(checkoutRoot, root)
-    if (local === null) continue
-    directories.add(local.directory)
-  }
-  return buildOrder(checkoutRoot, directories)
+    const directories = new Set<string>()
+    for (const specifier of specifiers) {
+      const root = specifier.split('/').slice(0, 2).join('/')
+      const local = yield* localPackageByNameEffect(checkoutRoot, root)
+      if (local === null) continue
+      directories.add(local.directory)
+    }
+    return yield* buildOrderEffect(checkoutRoot, directories)
+  })
+}
+
+export function requiredBuilds(checkoutRoot: string, files: readonly string[]): string[] {
+  return runHostSync(requiredBuildsEffect(checkoutRoot, files))
 }
 
 /**
@@ -1760,33 +1929,49 @@ export function requiredBuilds(checkoutRoot: string, files: readonly string[]): 
  */
 /** A successful process with real passing testcases is the only passing execution. */
 /** Preserve the owning package's native Bun preload and export condition. */
-export function testRuntimeArguments(checkoutRoot: string, file: string): string[] {
-  let directory = dirname(join(checkoutRoot, file))
-  while (directory === checkoutRoot || directory.startsWith(checkoutRoot + sep)) {
-    const path = join(directory, 'package.json')
-    if (existsSync(path)) {
-      const manifest: { scripts?: Record<string, string> } = JSON.parse(readFileSync(path, 'utf8'))
-      const script = manifest.scripts?.test ?? ''
-      const args: string[] = []
-      const condition = /--conditions(?:=|\s+)([A-Za-z0-9_-]+)/.exec(script)?.[1]
-      if (condition) args.push(`--conditions=${condition}`)
-      const preload = /--preload(?:=|\s+)([^\s]+)/.exec(script)?.[1]
-      if (preload) {
-        // A package specifier (the shared `@adea-ai/ui/testing/solid-transform`) resolves through the
-        // candidate's own install, so it still has to land inside the pinned checkout.
-        const resolved =
-          preload.startsWith('.') || isAbsolute(preload)
-            ? resolve(directory, preload)
-            : createRequire(path).resolve(preload)
-        if (!resolved.startsWith(checkoutRoot + sep) || !existsSync(resolved))
-          throw new Error('the native test preload is not in the pinned candidate')
-        args.push('--preload', resolved)
+function testRuntimeArgumentsEffect(
+  checkoutRoot: string,
+  file: string
+): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    let directory = dirname(join(checkoutRoot, file))
+    while (directory === checkoutRoot || directory.startsWith(checkoutRoot + sep)) {
+      const path = join(directory, 'package.json')
+      if (yield* hostSync(() => existsSync(path))) {
+        const manifest: { scripts?: Record<string, string> } = yield* hostSync(() =>
+          JSON.parse(readFileSync(path, 'utf8'))
+        )
+        const script = manifest.scripts?.test ?? ''
+        const args: string[] = []
+        const condition = /--conditions(?:=|\s+)([A-Za-z0-9_-]+)/.exec(script)?.[1]
+        if (condition) args.push(`--conditions=${condition}`)
+        const preload = /--preload(?:=|\s+)([^\s]+)/.exec(script)?.[1]
+        if (preload) {
+          // A package specifier (the shared `@adea-ai/ui/testing/solid-transform`) resolves through the
+          // candidate's own install, so it still has to land inside the pinned checkout.
+          const resolved =
+            preload.startsWith('.') || isAbsolute(preload)
+              ? resolve(directory, preload)
+              : yield* hostSync(() => createRequire(path).resolve(preload))
+          if (
+            !resolved.startsWith(checkoutRoot + sep) ||
+            !(yield* hostSync(() => existsSync(resolved)))
+          )
+            return yield* failWith(
+              new Error('the native test preload is not in the pinned candidate')
+            )
+          args.push('--preload', resolved)
+        }
+        return args
       }
-      return args
+      directory = dirname(directory)
     }
-    directory = dirname(directory)
-  }
-  return []
+    return []
+  })
+}
+
+export function testRuntimeArguments(checkoutRoot: string, file: string): string[] {
+  return runHostSync(testRuntimeArgumentsEffect(checkoutRoot, file))
 }
 
 export function testExecutionStatus(result: CommandResult, parsed: JunitReceipt | null): string {
@@ -1821,7 +2006,7 @@ export interface CleanCheckoutJourneyOptions {
   readonly consumePackage?: typeof runPackageConsumerJourney
 }
 
-export function runCleanCheckoutJourney({
+function runCleanCheckoutJourneyEffect({
   checkout,
   baseHead,
   files,
@@ -1832,128 +2017,145 @@ export function runCleanCheckoutJourney({
   execute = spawnSync,
   buildPackages = buildWorkspacePackages,
   consumePackage = runPackageConsumerJourney,
-}: CleanCheckoutJourneyOptions): Journey {
-  const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-checkout-'))
-  const checkoutRoot = join(scratch, 'checkout')
-  const junitRoot = join(scratch, 'junit')
-  mkdirSync(junitRoot, { recursive: true })
-  const results: JourneyTestResult[] = []
-  try {
-    const exported = exportCleanCheckout(checkout, baseHead, checkoutRoot)
-    if (exported.missing.length > 0 || exported.extra.length > 0) {
-      return {
-        kind: 'clean-checkout',
-        status: 'failed',
-        command: `git archive --format=tar ${baseHead}`,
-        exitCode: null,
-        checkout: checkoutRoot,
-        results,
-        reason: 'the exported tree does not match the pinned commit',
-        detail: { missing: exported.missing.slice(0, 20), extra: exported.extra.slice(0, 20) },
+}: CleanCheckoutJourneyOptions): Effect.Effect<Journey, HostOperationFailure> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const scratch = yield* Effect.acquireRelease(
+        hostSync(() => mkdtempSync(join(tmpdir(), 'adea-certification-checkout-'))),
+        (dir) => hostSync(() => rmSync(dir, { recursive: true, force: true })).pipe(Effect.orDie)
+      )
+      const checkoutRoot = join(scratch, 'checkout')
+      const junitRoot = join(scratch, 'junit')
+      yield* hostSync(() => mkdirSync(junitRoot, { recursive: true }))
+      const results: JourneyTestResult[] = []
+      const exported = yield* exportCleanCheckoutEffect(checkout, baseHead, checkoutRoot)
+      if (exported.missing.length > 0 || exported.extra.length > 0) {
+        return {
+          kind: 'clean-checkout',
+          status: 'failed',
+          command: `git archive --format=tar ${baseHead}`,
+          exitCode: null,
+          checkout: checkoutRoot,
+          results,
+          reason: 'the exported tree does not match the pinned commit',
+          detail: { missing: exported.missing.slice(0, 20), extra: exported.extra.slice(0, 20) },
+        }
       }
-    }
-    const dependencies = installWorkspaceDependencies(sourceRoot, checkoutRoot)
-    const builds = requiredBuilds(checkoutRoot, files)
-    const buildResults = builds.length === 0 ? [] : buildPackages(checkoutRoot, builds)
-    const buildFailure = buildResults.find((result) => result.status === 'failed')
-    if (buildFailure !== undefined) {
+      const dependencies = yield* installWorkspaceDependenciesEffect(sourceRoot, checkoutRoot)
+      const builds = yield* requiredBuildsEffect(checkoutRoot, files)
+      const buildResults =
+        builds.length === 0 ? [] : yield* hostSync(() => buildPackages(checkoutRoot, builds))
+      const buildFailure = buildResults.find((result) => result.status === 'failed')
+      if (buildFailure !== undefined) {
+        return {
+          kind: 'clean-checkout',
+          status: 'failed',
+          command: `git archive --format=tar ${baseHead}`,
+          exitCode: buildFailure.exitCode,
+          checkout: checkoutRoot,
+          dependencies,
+          builds: buildResults,
+          results,
+          reason: `the pinned package ${buildFailure.package} could not be built in the clean checkout`,
+        }
+      }
+      // Every package the lane built is also packed and installed into a
+      // consumer, so the evidence rests on an artifact a consumer can install,
+      // not only on a build that happened to succeed.
+      const consumers: JourneyConsumer[] = []
+      for (const directory of builds) {
+        const manifestPath = join(checkoutRoot, directory, 'package.json')
+        if (!(yield* hostSync(() => existsSync(manifestPath)))) continue
+        const declared = yield* hostSync(() => JSON.parse(readFileSync(manifestPath, 'utf8')))
+        consumers.push(
+          yield* hostSync(() =>
+            consumePackage({
+              packageRoot: join(checkoutRoot, directory),
+              packagePath: directory,
+              declared,
+            })
+          )
+        )
+      }
+      for (const file of files) {
+        const junitFile = join(junitRoot, `${file.replace(/[^a-zA-Z0-9.-]/g, '__')}.xml`)
+        const nativeArguments = yield* testRuntimeArgumentsEffect(checkoutRoot, file)
+        const conditionFlag =
+          conditions === null
+            ? nativeArguments
+            : [
+                ...nativeArguments.filter((arg) => !arg.startsWith('--conditions=')),
+                `--conditions=${conditions}`,
+              ]
+        const command = `bun test ${conditionFlag.join(' ')} ${file} --reporter=junit --reporter-outfile=${junitFile}`
+        const started = process.hrtime.bigint()
+        const result = yield* hostSync(() =>
+          execute(
+            'bun',
+            ['test', ...conditionFlag, file, '--reporter=junit', `--reporter-outfile=${junitFile}`],
+            {
+              cwd: checkoutRoot,
+              encoding: 'utf8',
+              timeout: timeoutMs,
+              maxBuffer: 1024 * 1024 * 32,
+              env: { ...process.env, CI: '1' },
+            }
+          )
+        )
+        const durationMs = Number(process.hrtime.bigint() - started) / 1_000_000
+        const junit = (yield* hostSync(() => existsSync(junitFile)))
+          ? yield* hostSync(() => readFileSync(junitFile, 'utf8'))
+          : null
+        const parsed = junit === null ? null : parseJunit(junit)
+        const passCount = parsed?.passCount ?? 0
+        const failCount = parsed?.failCount ?? 0
+        const timeouts = (
+          String(result.stderr ?? '').match(/this test timed out after \d+ms/g) ?? []
+        ).length
+        results.push({
+          file,
+          command,
+          exitCode: result.status,
+          status: testExecutionStatus(result, parsed),
+          pass: passCount,
+          fail: failCount,
+          timeouts,
+          durationMs: Math.round(durationMs),
+          passing:
+            parsed === null ? [] : [...parsed.passed].filter((title) => !parsed.failed.has(title)),
+          failed: parsed === null ? [] : [...parsed.failed],
+          stderr: result.status === 0 ? null : String(result.stderr ?? '').slice(0, 2000),
+        })
+      }
+      const failed = results.filter((result) => result.status !== 'passed')
+      const failedConsumers = consumers.filter((consumer) => consumer.status === 'failed')
+      const skipped = results.filter((result) => result.status === 'skipped')
       return {
-        kind: 'clean-checkout',
-        status: 'failed',
+        kind,
+        status: journeyStatus(results, consumers),
         command: `git archive --format=tar ${baseHead}`,
-        exitCode: buildFailure.exitCode,
+        exitCode: journeyStatus(results, consumers) === 'passed' ? 0 : 1,
         checkout: checkoutRoot,
+        conditions,
         dependencies,
         builds: buildResults,
+        consumers,
         results,
-        reason: `the pinned package ${buildFailure.package} could not be built in the clean checkout`,
+        skipped: skipped.length,
+        reason:
+          journeyStatus(results, consumers) === 'passed'
+            ? null
+            : `${failed.length} of ${results.length} files did not pass in the clean checkout; ${failedConsumers.length} consumer checks failed` +
+              (skipped.length > 0
+                ? `; ${skipped.length} file(s) did not run under this runner`
+                : ''),
       }
-    }
-    // Every package the lane built is also packed and installed into a
-    // consumer, so the evidence rests on an artifact a consumer can install,
-    // not only on a build that happened to succeed.
-    const consumers: JourneyConsumer[] = []
-    for (const directory of builds) {
-      const manifestPath = join(checkoutRoot, directory, 'package.json')
-      if (!existsSync(manifestPath)) continue
-      const declared = JSON.parse(readFileSync(manifestPath, 'utf8'))
-      consumers.push(
-        consumePackage({
-          packageRoot: join(checkoutRoot, directory),
-          packagePath: directory,
-          declared,
-        })
-      )
-    }
-    for (const file of files) {
-      const junitFile = join(junitRoot, `${file.replace(/[^a-zA-Z0-9.-]/g, '__')}.xml`)
-      const nativeArguments = testRuntimeArguments(checkoutRoot, file)
-      const conditionFlag =
-        conditions === null
-          ? nativeArguments
-          : [
-              ...nativeArguments.filter((arg) => !arg.startsWith('--conditions=')),
-              `--conditions=${conditions}`,
-            ]
-      const command = `bun test ${conditionFlag.join(' ')} ${file} --reporter=junit --reporter-outfile=${junitFile}`
-      const started = process.hrtime.bigint()
-      const result = execute(
-        'bun',
-        ['test', ...conditionFlag, file, '--reporter=junit', `--reporter-outfile=${junitFile}`],
-        {
-          cwd: checkoutRoot,
-          encoding: 'utf8',
-          timeout: timeoutMs,
-          maxBuffer: 1024 * 1024 * 32,
-          env: { ...process.env, CI: '1' },
-        }
-      )
-      const durationMs = Number(process.hrtime.bigint() - started) / 1_000_000
-      const junit = existsSync(junitFile) ? readFileSync(junitFile, 'utf8') : null
-      const parsed = junit === null ? null : parseJunit(junit)
-      const passCount = parsed?.passCount ?? 0
-      const failCount = parsed?.failCount ?? 0
-      const timeouts = (String(result.stderr ?? '').match(/this test timed out after \d+ms/g) ?? [])
-        .length
-      results.push({
-        file,
-        command,
-        exitCode: result.status,
-        status: testExecutionStatus(result, parsed),
-        pass: passCount,
-        fail: failCount,
-        timeouts,
-        durationMs: Math.round(durationMs),
-        passing:
-          parsed === null ? [] : [...parsed.passed].filter((title) => !parsed.failed.has(title)),
-        failed: parsed === null ? [] : [...parsed.failed],
-        stderr: result.status === 0 ? null : String(result.stderr ?? '').slice(0, 2000),
-      })
-    }
-    const failed = results.filter((result) => result.status !== 'passed')
-    const failedConsumers = consumers.filter((consumer) => consumer.status === 'failed')
-    const skipped = results.filter((result) => result.status === 'skipped')
-    return {
-      kind,
-      status: journeyStatus(results, consumers),
-      command: `git archive --format=tar ${baseHead}`,
-      exitCode: journeyStatus(results, consumers) === 'passed' ? 0 : 1,
-      checkout: checkoutRoot,
-      conditions,
-      dependencies,
-      builds: buildResults,
-      consumers,
-      results,
-      skipped: skipped.length,
-      reason:
-        journeyStatus(results, consumers) === 'passed'
-          ? null
-          : `${failed.length} of ${results.length} files did not pass in the clean checkout; ${failedConsumers.length} consumer checks failed` +
-            (skipped.length > 0 ? `; ${skipped.length} file(s) did not run under this runner` : ''),
-    }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
+    })
+  )
+}
+
+export function runCleanCheckoutJourney(options: CleanCheckoutJourneyOptions): Journey {
+  return runHostSync(runCleanCheckoutJourneyEffect(options))
 }
 
 /**
@@ -1962,16 +2164,23 @@ export function runCleanCheckoutJourney({
  * The package-consumer check uses it for a wildcard export, where the target
  * is a pattern rather than a file.
  */
-function matchingFiles(root: string, prefix = ''): string[] {
-  const files: string[] = []
-  if (!existsSync(root)) return files
-  for (const name of readdirSync(root).toSorted()) {
-    const absolute = join(root, name)
-    const path = prefix === '' ? name : `${prefix}/${name}`
-    if (lstatSync(absolute).isDirectory()) files.push(...matchingFiles(absolute, path))
-    else files.push(path)
-  }
-  return files.toSorted()
+function matchingFilesEffect(
+  root: string,
+  prefix = ''
+): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const files: string[] = []
+    if (!(yield* hostSync(() => existsSync(root)))) return files
+    const names = yield* hostSync(() => readdirSync(root).toSorted())
+    for (const name of names) {
+      const absolute = join(root, name)
+      const path = prefix === '' ? name : `${prefix}/${name}`
+      if ((yield* hostSync(() => lstatSync(absolute))).isDirectory())
+        files.push(...(yield* matchingFilesEffect(absolute, path)))
+      else files.push(path)
+    }
+    return files.toSorted()
+  })
 }
 
 /**
@@ -1992,169 +2201,189 @@ export interface PackageConsumerJourneyOptions {
   readonly execute?: JourneyExecutor
 }
 
-export function runPackageConsumerJourney({
+function runPackageConsumerJourneyEffect({
   packageRoot,
   packagePath,
   declared,
   timeoutMs = 300_000,
   execute = spawnSync,
-}: PackageConsumerJourneyOptions): JourneyConsumer {
-  const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-consumer-'))
-  const consumerRoot = join(scratch, 'consumer')
-  mkdirSync(consumerRoot, { recursive: true })
-  try {
-    const pack = execute('bun', ['pm', 'pack', '--destination', scratch], {
-      cwd: packageRoot,
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      maxBuffer: 1024 * 1024 * 16,
-    })
-    if (pack.error || pack.status !== 0) {
-      return {
-        kind: 'package-consumer',
-        package: packagePath,
-        status: 'failed',
-        command: `bun pm pack --destination <tmp> (cwd ${packagePath})`,
-        exitCode: pack.status ?? null,
-        reason: `the package could not be packed: ${
-          String(pack.stderr ?? '')
-            .trim()
-            .split('\n')[0] ?? 'unknown error'
-        }`,
-      }
-    }
-    const tarballs = readdirSync(scratch).filter((name) => name.endsWith('.tgz'))
-    if (tarballs.length === 0) {
-      return {
-        kind: 'package-consumer',
-        package: packagePath,
-        status: 'failed',
-        command: 'bun pm pack --destination <tmp>',
-        exitCode: null,
-        reason: 'the package produced no tarball',
-      }
-    }
-    const tarball = join(scratch, tarballs[0])
-    const digest = sha256Hex(readFileSync(tarball))
-    // A package that depends on another workspace package declares a
-    // `workspace:` range. That range only resolves inside the workspace, so
-    // the packed artifact cannot be installed by an outside consumer. This is
-    // a property of the package, not a failure of the lane, and it is
-    // recorded as such.
-    const declaredDependencies = { ...declared.dependencies, ...declared.devDependencies }
-    const workspaceRanges = Object.entries(declaredDependencies)
-      .filter(([, range]) => typeof range === 'string' && range.startsWith('workspace:'))
-      .map(([name]) => name)
-    if (workspaceRanges.length > 0) {
-      return {
-        kind: 'package-consumer',
-        package: packagePath,
-        status: 'workspace-only',
-        command: `bun pm pack --destination <tmp> (packed ${declared.name}@${declared.version})`,
-        exitCode: 0,
-        artifactDigest: digest,
-        declared: { name: declared.name, version: declared.version },
-        workspaceRanges,
-        reason: `the package declares ${workspaceRanges.join(' ')} and is consumed inside the workspace, not by an outside consumer`,
-      }
-    }
-    writeFileSync(
-      join(consumerRoot, 'package.json'),
-      `${JSON.stringify({ name: 'adea-certification-consumer', private: true, version: '0.0.0' }, null, 2)}\n`
-    )
-    const install = execute('bun', ['add', tarball], {
-      cwd: consumerRoot,
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      maxBuffer: 1024 * 1024 * 16,
-    })
-    if (install.error || install.status !== 0) {
-      return {
-        kind: 'package-consumer',
-        package: packagePath,
-        status: 'failed',
-        command: `bun add <packed ${declared.name}>`,
-        exitCode: install.status ?? null,
-        artifactDigest: digest,
-        reason: `the consumer could not install the packed artifact: ${
-          String(install.stderr ?? '')
-            .trim()
-            .split('\n')[0] ?? 'unknown error'
-        }`,
-      }
-    }
-    const installedManifestPath = join(consumerRoot, 'node_modules', declared.name, 'package.json')
-    if (!existsSync(installedManifestPath)) {
-      return {
-        kind: 'package-consumer',
-        package: packagePath,
-        status: 'failed',
-        command: `bun add <packed ${declared.name}>`,
-        exitCode: install.status,
-        artifactDigest: digest,
-        reason: 'the installed artifact has no package.json',
-      }
-    }
-    const installed: { name: string; version: string } = JSON.parse(
-      readFileSync(installedManifestPath, 'utf8')
-    )
-    const problems: string[] = []
-    if (installed.name !== declared.name) {
-      problems.push(`the installed package is named ${installed.name}, not ${declared.name}`)
-    }
-    if (installed.version !== declared.version) {
-      problems.push(
-        `the installed package is version ${installed.version}, not ${declared.version} as declared in the pinned tree`
+}: PackageConsumerJourneyOptions): Effect.Effect<JourneyConsumer, HostOperationFailure> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const scratch = yield* Effect.acquireRelease(
+        hostSync(() => mkdtempSync(join(tmpdir(), 'adea-certification-consumer-'))),
+        (dir) => hostSync(() => rmSync(dir, { recursive: true, force: true })).pipe(Effect.orDie)
       )
-    }
-    const exports = isObject(declared.exports) ? declared.exports : {}
-    for (const [subpath, target] of Object.entries(exports)) {
-      const candidates = isObject(target) ? Object.values(target) : [target]
-      for (const candidate of candidates) {
-        if (typeof candidate !== 'string') continue
-        const relativePath = candidate.replace(/^\.\//, '')
-        const installedFile = join(consumerRoot, 'node_modules', declared.name, relativePath)
-        if (relativePath.includes('*')) {
-          // A wildcard export names a pattern, not a file. The pattern has to
-          // match at least one file in the packed artifact.
-          const pattern = new RegExp(
-            `^${relativePath
-              .split('*')
-              .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-              .join('[^/]*')}$`
-          )
-          const matches = matchingFiles(join(consumerRoot, 'node_modules', declared.name)).filter(
-            (file) => pattern.test(file)
-          )
-          if (matches.length === 0) {
+      const consumerRoot = join(scratch, 'consumer')
+      yield* hostSync(() => mkdirSync(consumerRoot, { recursive: true }))
+      const pack = yield* hostSync(() =>
+        execute('bun', ['pm', 'pack', '--destination', scratch], {
+          cwd: packageRoot,
+          encoding: 'utf8',
+          timeout: timeoutMs,
+          maxBuffer: 1024 * 1024 * 16,
+        })
+      )
+      if (pack.error || pack.status !== 0) {
+        return {
+          kind: 'package-consumer',
+          package: packagePath,
+          status: 'failed',
+          command: `bun pm pack --destination <tmp> (cwd ${packagePath})`,
+          exitCode: pack.status ?? null,
+          reason: `the package could not be packed: ${
+            String(pack.stderr ?? '')
+              .trim()
+              .split('\n')[0] ?? 'unknown error'
+          }`,
+        }
+      }
+      const tarballs = (yield* hostSync(() => readdirSync(scratch))).filter((name) =>
+        name.endsWith('.tgz')
+      )
+      if (tarballs.length === 0) {
+        return {
+          kind: 'package-consumer',
+          package: packagePath,
+          status: 'failed',
+          command: 'bun pm pack --destination <tmp>',
+          exitCode: null,
+          reason: 'the package produced no tarball',
+        }
+      }
+      const tarball = join(scratch, tarballs[0])
+      const digest = sha256Hex(yield* hostSync(() => readFileSync(tarball)))
+      // A package that depends on another workspace package declares a
+      // `workspace:` range. That range only resolves inside the workspace, so
+      // the packed artifact cannot be installed by an outside consumer. This is
+      // a property of the package, not a failure of the lane, and it is
+      // recorded as such.
+      const declaredDependencies = { ...declared.dependencies, ...declared.devDependencies }
+      const workspaceRanges = Object.entries(declaredDependencies)
+        .filter(([, range]) => typeof range === 'string' && range.startsWith('workspace:'))
+        .map(([name]) => name)
+      if (workspaceRanges.length > 0) {
+        return {
+          kind: 'package-consumer',
+          package: packagePath,
+          status: 'workspace-only',
+          command: `bun pm pack --destination <tmp> (packed ${declared.name}@${declared.version})`,
+          exitCode: 0,
+          artifactDigest: digest,
+          declared: { name: declared.name, version: declared.version },
+          workspaceRanges,
+          reason: `the package declares ${workspaceRanges.join(' ')} and is consumed inside the workspace, not by an outside consumer`,
+        }
+      }
+      yield* hostSync(() =>
+        writeFileSync(
+          join(consumerRoot, 'package.json'),
+          `${JSON.stringify({ name: 'adea-certification-consumer', private: true, version: '0.0.0' }, null, 2)}\n`
+        )
+      )
+      const install = yield* hostSync(() =>
+        execute('bun', ['add', tarball], {
+          cwd: consumerRoot,
+          encoding: 'utf8',
+          timeout: timeoutMs,
+          maxBuffer: 1024 * 1024 * 16,
+        })
+      )
+      if (install.error || install.status !== 0) {
+        return {
+          kind: 'package-consumer',
+          package: packagePath,
+          status: 'failed',
+          command: `bun add <packed ${declared.name}>`,
+          exitCode: install.status ?? null,
+          artifactDigest: digest,
+          reason: `the consumer could not install the packed artifact: ${
+            String(install.stderr ?? '')
+              .trim()
+              .split('\n')[0] ?? 'unknown error'
+          }`,
+        }
+      }
+      const installedManifestPath = join(
+        consumerRoot,
+        'node_modules',
+        declared.name,
+        'package.json'
+      )
+      if (!(yield* hostSync(() => existsSync(installedManifestPath)))) {
+        return {
+          kind: 'package-consumer',
+          package: packagePath,
+          status: 'failed',
+          command: `bun add <packed ${declared.name}>`,
+          exitCode: install.status,
+          artifactDigest: digest,
+          reason: 'the installed artifact has no package.json',
+        }
+      }
+      const installed: { name: string; version: string } = yield* hostSync(() =>
+        JSON.parse(readFileSync(installedManifestPath, 'utf8'))
+      )
+      const problems: string[] = []
+      if (installed.name !== declared.name) {
+        problems.push(`the installed package is named ${installed.name}, not ${declared.name}`)
+      }
+      if (installed.version !== declared.version) {
+        problems.push(
+          `the installed package is version ${installed.version}, not ${declared.version} as declared in the pinned tree`
+        )
+      }
+      const exports = isObject(declared.exports) ? declared.exports : {}
+      for (const [subpath, target] of Object.entries(exports)) {
+        const candidates = isObject(target) ? Object.values(target) : [target]
+        for (const candidate of candidates) {
+          if (typeof candidate !== 'string') continue
+          const relativePath = candidate.replace(/^\.\//, '')
+          const installedFile = join(consumerRoot, 'node_modules', declared.name, relativePath)
+          if (relativePath.includes('*')) {
+            // A wildcard export names a pattern, not a file. The pattern has to
+            // match at least one file in the packed artifact.
+            const pattern = new RegExp(
+              `^${relativePath
+                .split('*')
+                .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+                .join('[^/]*')}$`
+            )
+            const matches = (yield* matchingFilesEffect(
+              join(consumerRoot, 'node_modules', declared.name)
+            )).filter((file) => pattern.test(file))
+            if (matches.length === 0) {
+              problems.push(
+                `the export ${subpath} names the pattern ${relativePath}, which the packed artifact does not satisfy`
+              )
+            }
+            continue
+          }
+          if (!(yield* hostSync(() => existsSync(installedFile)))) {
             problems.push(
-              `the export ${subpath} names the pattern ${relativePath}, which the packed artifact does not satisfy`
+              `the export ${subpath} names ${relativePath}, which the packed artifact does not contain`
             )
           }
-          continue
-        }
-        if (!existsSync(installedFile)) {
-          problems.push(
-            `the export ${subpath} names ${relativePath}, which the packed artifact does not contain`
-          )
         }
       }
-    }
-    return {
-      kind: 'package-consumer',
-      package: packagePath,
-      status: problems.length === 0 ? 'passed' : 'failed',
-      command: `bun pm pack --destination <tmp> && bun add <tarball> (consumer asserts ${declared.name}@${declared.version})`,
-      exitCode: problems.length === 0 ? install.status : 1,
-      artifactDigest: digest,
-      declared: { name: declared.name, version: declared.version },
-      installed: { name: installed.name, version: installed.version },
-      problems,
-      reason: problems.length === 0 ? null : problems.join('; '),
-    }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
+      return {
+        kind: 'package-consumer',
+        package: packagePath,
+        status: problems.length === 0 ? 'passed' : 'failed',
+        command: `bun pm pack --destination <tmp> && bun add <tarball> (consumer asserts ${declared.name}@${declared.version})`,
+        exitCode: problems.length === 0 ? install.status : 1,
+        artifactDigest: digest,
+        declared: { name: declared.name, version: declared.version },
+        installed: { name: installed.name, version: installed.version },
+        problems,
+        reason: problems.length === 0 ? null : problems.join('; '),
+      }
+    })
+  )
+}
+
+export function runPackageConsumerJourney(options: PackageConsumerJourneyOptions): JourneyConsumer {
+  return runHostSync(runPackageConsumerJourneyEffect(options))
 }
 
 /**
@@ -2182,36 +2411,49 @@ export function readinessCriteriaForId(
  * optional test-file filter. A pattern that matches nothing is a result, not
  * an error.
  */
-export function probeFiles(revision: string, probe: ReadinessProbe, cwd: string): string[] {
-  let files: string[]
-  const pathPattern = probe.pathPattern
-  if (pathPattern) {
-    const listed = runCommand(
-      'git',
-      ['ls-tree', '-r', '--name-only', revision, '--', ...probe.paths],
-      { cwd, maxBuffer: 1024 * 1024 * 64 }
-    )
-    files = listed
-      .split('\n')
-      .filter(Boolean)
-      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
-      .filter((path: string) => new RegExp(pathPattern, 'i').test(path))
-  } else {
-    const args = ['grep', '-l', '-I', '-E', '-e', probe.pattern]
-    if (probe.ignoreCase) args.push('-i')
-    args.push(revision, '--', ...probe.paths)
-    const grep = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1024 * 1024 * 64 })
-    if (grep.error) throw grep.error
-    if (grep.status !== 0 && grep.status !== 1) {
-      throw new Error(`git grep failed at ${revision}: ${grep.stderr ?? ''}`)
+function probeFilesEffect(
+  revision: string,
+  probe: ReadinessProbe,
+  cwd: string
+): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    let files: string[]
+    const pathPattern = probe.pathPattern
+    if (pathPattern) {
+      const listed = yield* hostSync(() =>
+        runCommand('git', ['ls-tree', '-r', '--name-only', revision, '--', ...probe.paths], {
+          cwd,
+          maxBuffer: 1024 * 1024 * 64,
+        })
+      )
+      files = listed
+        .split('\n')
+        .filter(Boolean)
+        // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
+        .filter((path: string) => new RegExp(pathPattern, 'i').test(path))
+    } else {
+      const args = ['grep', '-l', '-I', '-E', '-e', probe.pattern]
+      if (probe.ignoreCase) args.push('-i')
+      args.push(revision, '--', ...probe.paths)
+      const grep = yield* hostSync(() =>
+        spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1024 * 1024 * 64 })
+      )
+      if (grep.error) return yield* failWith(grep.error)
+      if (grep.status !== 0 && grep.status !== 1) {
+        return yield* failWith(new Error(`git grep failed at ${revision}: ${grep.stderr ?? ''}`))
+      }
+      files = (grep.stdout ?? '')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => line.slice(revision.length + 1))
     }
-    files = (grep.stdout ?? '')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => line.slice(revision.length + 1))
-  }
-  if (probe.testFilesOnly) files = files.filter((path) => TEST_FILE.test(path))
-  return [...new Set(files)].toSorted()
+    if (probe.testFilesOnly) files = files.filter((path) => TEST_FILE.test(path))
+    return [...new Set(files)].toSorted()
+  })
+}
+
+export function probeFiles(revision: string, probe: ReadinessProbe, cwd: string): string[] {
+  return runHostSync(probeFilesEffect(revision, probe, cwd))
 }
 
 /**
@@ -2385,19 +2627,27 @@ export function gapTokens(text: unknown): string[] {
  * a term inside a title, a comment or a fixture. A term that matches nothing
  * is a result, not an error.
  */
-function filesMentioning(revision: string, term: string, cwd: string): string[] {
-  const grep = spawnSync('git', ['grep', '-l', '-I', '-i', '-F', '-e', term, revision], {
-    cwd,
-    encoding: 'utf8',
-    maxBuffer: 1024 * 1024 * 64,
+function filesMentioningEffect(
+  revision: string,
+  term: string,
+  cwd: string
+): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const grep = yield* hostSync(() =>
+      spawnSync('git', ['grep', '-l', '-I', '-i', '-F', '-e', term, revision], {
+        cwd,
+        encoding: 'utf8',
+        maxBuffer: 1024 * 1024 * 64,
+      })
+    )
+    if (grep.error) return yield* failWith(grep.error)
+    if (grep.status !== 0 && grep.status !== 1) return []
+    return (grep.stdout ?? '')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.slice(revision.length + 1))
+      .filter((path) => TEST_FILE.test(path))
   })
-  if (grep.error) throw grep.error
-  if (grep.status !== 0 && grep.status !== 1) return []
-  return (grep.stdout ?? '')
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => line.slice(revision.length + 1))
-    .filter((path) => TEST_FILE.test(path))
 }
 
 /**
@@ -2418,53 +2668,63 @@ export interface QualificationDiscovery {
   readonly cache?: Map<string, string[]>
 }
 
-export function discoverQualifications({
+function discoverQualificationsEffect({
   gaps,
   revision,
   cwd,
   cache = new Map(),
-}: QualificationDiscovery): DiscoveredQualification[] {
-  const mentions = (term: string): string[] => {
-    if (!cache.has(term)) cache.set(term, filesMentioning(revision, term, cwd))
-    return cache.get(term) ?? []
-  }
-  const found: DiscoveredQualification[] = []
-  for (const gap of gaps ?? []) {
-    const tokens = gapTokens(gap)
-    if (tokens.length === 0) {
-      found.push({ gap, tokens: [], subject: null, leads: [], unmentioned: [] })
-      continue
-    }
-    const perToken = tokens.map((token) => ({ token, files: mentions(token) }))
-    // The subject of the gap is its rarest content word: the word the fewest
-    // test files mention. A file that mentions it is a lead, and the score
-    // says how many of the gap's other words it also mentions.
-    const subject = perToken.toSorted((left, right) => left.files.length - right.files.length)[0]
-    const scores = new Map<string, number>()
-    for (const entry of perToken) {
-      for (const file of entry.files) scores.set(file, (scores.get(file) ?? 0) + 1)
-    }
-    const leads = [...scores.entries()]
-      .map(([file, score]) => ({
-        file,
-        score,
-        tokens: perToken.filter((e) => e.files.includes(file)).map((e) => e.token),
-        ...leadLane(file),
-      }))
-      .toSorted((left, right) => right.score - left.score || left.file.localeCompare(right.file))
-      .slice(0, 8)
-    found.push({
-      gap,
-      tokens,
-      subject: subject.token,
-      subjectMatches: subject.files.length,
-      leads,
-      // A subject word that no test file mentions is the strongest form of the
-      // gap: the behaviour has no trace in the repository at all.
-      unmentioned: subject.files.length === 0 ? [subject.token] : [],
+}: QualificationDiscovery): Effect.Effect<DiscoveredQualification[], HostOperationFailure> {
+  const mentionsEffect = (term: string): Effect.Effect<string[], HostOperationFailure> =>
+    Effect.gen(function* () {
+      if (!cache.has(term)) cache.set(term, yield* filesMentioningEffect(revision, term, cwd))
+      return cache.get(term) ?? []
     })
-  }
-  return found
+  return Effect.gen(function* () {
+    const found: DiscoveredQualification[] = []
+    for (const gap of gaps ?? []) {
+      const tokens = gapTokens(gap)
+      if (tokens.length === 0) {
+        found.push({ gap, tokens: [], subject: null, leads: [], unmentioned: [] })
+        continue
+      }
+      const perToken: { token: string; files: string[] }[] = []
+      for (const token of tokens) {
+        perToken.push({ token, files: yield* mentionsEffect(token) })
+      }
+      // The subject of the gap is its rarest content word: the word the fewest
+      // test files mention. A file that mentions it is a lead, and the score
+      // says how many of the gap's other words it also mentions.
+      const subject = perToken.toSorted((left, right) => left.files.length - right.files.length)[0]
+      const scores = new Map<string, number>()
+      for (const entry of perToken) {
+        for (const file of entry.files) scores.set(file, (scores.get(file) ?? 0) + 1)
+      }
+      const leads = [...scores.entries()]
+        .map(([file, score]) => ({
+          file,
+          score,
+          tokens: perToken.filter((e) => e.files.includes(file)).map((e) => e.token),
+          ...leadLane(file),
+        }))
+        .toSorted((left, right) => right.score - left.score || left.file.localeCompare(right.file))
+        .slice(0, 8)
+      found.push({
+        gap,
+        tokens,
+        subject: subject.token,
+        subjectMatches: subject.files.length,
+        leads,
+        // A subject word that no test file mentions is the strongest form of the
+        // gap: the behaviour has no trace in the repository at all.
+        unmentioned: subject.files.length === 0 ? [subject.token] : [],
+      })
+    }
+    return found
+  })
+}
+
+export function discoverQualifications(options: QualificationDiscovery): DiscoveredQualification[] {
+  return runHostSync(discoverQualificationsEffect(options))
 }
 
 /**
@@ -2591,7 +2851,7 @@ export interface DisposableIntegrationJourneyOptions {
   readonly buildPackages?: (checkoutRoot: string, directories: readonly string[]) => JourneyBuild[]
 }
 
-export function runDisposableIntegrationJourney({
+function runDisposableIntegrationJourneyEffect({
   checkout,
   baseHead,
   files,
@@ -2600,117 +2860,132 @@ export function runDisposableIntegrationJourney({
   timeoutMs = 600_000,
   execute = spawnSync,
   buildPackages = buildWorkspacePackages,
-}: DisposableIntegrationJourneyOptions): Journey {
-  if (files.length === 0) {
-    return {
-      kind: 'disposable-integration',
-      status: 'not-required',
-      command: null,
-      exitCode: null,
-      results: [],
-      reason: 'no cited test needs a local database',
-    }
-  }
-  if (!isLoopbackDatabaseUrl(databaseUrl)) {
-    return {
-      kind: 'disposable-integration',
-      status: 'unavailable',
-      command: null,
-      exitCode: null,
-      results: [],
-      reason:
-        'no disposable local database was supplied, and only a loopback database may be used for this lane',
-    }
-  }
-  const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-disposable-'))
-  const checkoutRoot = join(scratch, 'checkout')
-  const junitRoot = join(scratch, 'junit')
-  mkdirSync(junitRoot, { recursive: true })
-  const results: JourneyTestResult[] = []
-  try {
-    exportCleanCheckout(checkout, baseHead, checkoutRoot)
-    installWorkspaceDependencies(checkout.root, checkoutRoot)
-    const builds = requiredBuilds(checkoutRoot, files)
-    const buildResults = builds.length === 0 ? [] : buildPackages(checkoutRoot, builds)
-    const buildFailure = buildResults.find((result) => result.status === 'failed')
-    if (buildFailure !== undefined) {
+}: DisposableIntegrationJourneyOptions): Effect.Effect<Journey, HostOperationFailure> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      if (files.length === 0) {
+        return {
+          kind: 'disposable-integration',
+          status: 'not-required',
+          command: null,
+          exitCode: null,
+          results: [],
+          reason: 'no cited test needs a local database',
+        }
+      }
+      if (!isLoopbackDatabaseUrl(databaseUrl)) {
+        return {
+          kind: 'disposable-integration',
+          status: 'unavailable',
+          command: null,
+          exitCode: null,
+          results: [],
+          reason:
+            'no disposable local database was supplied, and only a loopback database may be used for this lane',
+        }
+      }
+      const scratch = yield* Effect.acquireRelease(
+        hostSync(() => mkdtempSync(join(tmpdir(), 'adea-certification-disposable-'))),
+        (dir) => hostSync(() => rmSync(dir, { recursive: true, force: true })).pipe(Effect.orDie)
+      )
+      const checkoutRoot = join(scratch, 'checkout')
+      const junitRoot = join(scratch, 'junit')
+      yield* hostSync(() => mkdirSync(junitRoot, { recursive: true }))
+      const results: JourneyTestResult[] = []
+      yield* exportCleanCheckoutEffect(checkout, baseHead, checkoutRoot)
+      yield* installWorkspaceDependenciesEffect(checkout.root, checkoutRoot)
+      const builds = yield* requiredBuildsEffect(checkoutRoot, files)
+      const buildResults =
+        builds.length === 0 ? [] : yield* hostSync(() => buildPackages(checkoutRoot, builds))
+      const buildFailure = buildResults.find((result) => result.status === 'failed')
+      if (buildFailure !== undefined) {
+        return {
+          kind: 'disposable-integration',
+          status: 'failed',
+          command: null,
+          exitCode: buildFailure.exitCode,
+          builds: buildResults,
+          results: [],
+          reason: `the pinned package ${buildFailure.package} could not be built in the clean checkout`,
+        }
+      }
+      for (const file of files) {
+        const junitFile = join(junitRoot, `${file.replace(/[^a-zA-Z0-9.-]/g, '__')}.xml`)
+        const command = `bun test --conditions=react-server --timeout 120000 ${file} --reporter=junit --reporter-outfile=${junitFile}`
+        const started = process.hrtime.bigint()
+        const result = yield* hostSync(() =>
+          execute(
+            'bun',
+            [
+              'test',
+              '--conditions=react-server',
+              '--timeout',
+              '120000',
+              file,
+              '--reporter=junit',
+              `--reporter-outfile=${junitFile}`,
+            ],
+            {
+              cwd: checkoutRoot,
+              encoding: 'utf8',
+              timeout: timeoutMs,
+              maxBuffer: 1024 * 1024 * 32,
+              env: {
+                ...process.env,
+                CI: '1',
+                DATABASE_URL: databaseUrl,
+                DATABASE_URL_UNPOOLED: databaseUrl,
+                ...(databaseMigrationUrl ? { DATABASE_MIGRATION_URL: databaseMigrationUrl } : {}),
+              },
+            }
+          )
+        )
+        const durationMs = Number(process.hrtime.bigint() - started) / 1_000_000
+        const junit = (yield* hostSync(() => existsSync(junitFile)))
+          ? yield* hostSync(() => readFileSync(junitFile, 'utf8'))
+          : null
+        const parsed = junit === null ? null : parseJunit(junit)
+        const passCount = parsed?.passCount ?? 0
+        const failCount = parsed?.failCount ?? 0
+        const timeouts = (
+          String(result.stderr ?? '').match(/this test timed out after \d+ms/g) ?? []
+        ).length
+        results.push({
+          file,
+          command,
+          exitCode: result.status,
+          status: testExecutionStatus(result, parsed),
+          pass: passCount,
+          fail: failCount,
+          timeouts,
+          durationMs: Math.round(durationMs),
+          passing:
+            parsed === null ? [] : [...parsed.passed].filter((title) => !parsed.failed.has(title)),
+          failed: parsed === null ? [] : [...parsed.failed],
+          stderr: result.status === 0 ? null : String(result.stderr ?? '').slice(0, 2000),
+        })
+      }
+      const failed = results.filter((result) => result.status !== 'passed')
       return {
         kind: 'disposable-integration',
-        status: 'failed',
-        command: null,
-        exitCode: buildFailure.exitCode,
+        status: journeyStatus(results),
+        command: `bun test --conditions=react-server <file> (disposable loopback database)`,
+        exitCode: journeyStatus(results) === 'passed' ? 0 : 1,
         builds: buildResults,
-        results: [],
-        reason: `the pinned package ${buildFailure.package} could not be built in the clean checkout`,
+        results,
+        reason:
+          failed.length === 0
+            ? null
+            : `${failed.length} of ${results.length} cited files did not pass against the disposable database`,
       }
-    }
-    for (const file of files) {
-      const junitFile = join(junitRoot, `${file.replace(/[^a-zA-Z0-9.-]/g, '__')}.xml`)
-      const command = `bun test --conditions=react-server --timeout 120000 ${file} --reporter=junit --reporter-outfile=${junitFile}`
-      const started = process.hrtime.bigint()
-      const result = execute(
-        'bun',
-        [
-          'test',
-          '--conditions=react-server',
-          '--timeout',
-          '120000',
-          file,
-          '--reporter=junit',
-          `--reporter-outfile=${junitFile}`,
-        ],
-        {
-          cwd: checkoutRoot,
-          encoding: 'utf8',
-          timeout: timeoutMs,
-          maxBuffer: 1024 * 1024 * 32,
-          env: {
-            ...process.env,
-            CI: '1',
-            DATABASE_URL: databaseUrl,
-            DATABASE_URL_UNPOOLED: databaseUrl,
-            ...(databaseMigrationUrl ? { DATABASE_MIGRATION_URL: databaseMigrationUrl } : {}),
-          },
-        }
-      )
-      const durationMs = Number(process.hrtime.bigint() - started) / 1_000_000
-      const junit = existsSync(junitFile) ? readFileSync(junitFile, 'utf8') : null
-      const parsed = junit === null ? null : parseJunit(junit)
-      const passCount = parsed?.passCount ?? 0
-      const failCount = parsed?.failCount ?? 0
-      const timeouts = (String(result.stderr ?? '').match(/this test timed out after \d+ms/g) ?? [])
-        .length
-      results.push({
-        file,
-        command,
-        exitCode: result.status,
-        status: testExecutionStatus(result, parsed),
-        pass: passCount,
-        fail: failCount,
-        timeouts,
-        durationMs: Math.round(durationMs),
-        passing:
-          parsed === null ? [] : [...parsed.passed].filter((title) => !parsed.failed.has(title)),
-        failed: parsed === null ? [] : [...parsed.failed],
-        stderr: result.status === 0 ? null : String(result.stderr ?? '').slice(0, 2000),
-      })
-    }
-    const failed = results.filter((result) => result.status !== 'passed')
-    return {
-      kind: 'disposable-integration',
-      status: journeyStatus(results),
-      command: `bun test --conditions=react-server <file> (disposable loopback database)`,
-      exitCode: journeyStatus(results) === 'passed' ? 0 : 1,
-      builds: buildResults,
-      results,
-      reason:
-        failed.length === 0
-          ? null
-          : `${failed.length} of ${results.length} cited files did not pass against the disposable database`,
-    }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
+    })
+  )
+}
+
+export function runDisposableIntegrationJourney(
+  options: DisposableIntegrationJourneyOptions
+): Journey {
+  return runHostSync(runDisposableIntegrationJourneyEffect(options))
 }
 
 /** Counts by status and by evidence class. */
@@ -2989,13 +3264,13 @@ function readReadinessInventory(value: unknown): ReadinessInventory | null {
 
 /** Reads a JSON file, returning null when it does not exist and undefined when it cannot be
  * parsed. The value is untrusted: every reader narrows it before reading a field. */
-function readJsonOrNull(path: string): unknown {
-  if (!existsSync(path)) return null
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch {
-    return undefined
-  }
+function readJsonOrNullEffect(path: string): Effect.Effect<unknown, HostOperationFailure> {
+  return Effect.gen(function* () {
+    if (!(yield* hostSync(() => existsSync(path)))) return null
+    return yield* hostSync((): unknown => JSON.parse(readFileSync(path, 'utf8'))).pipe(
+      Effect.orElseSucceed(() => undefined)
+    )
+  })
 }
 
 /** The real CLI boundary, also callable with isolated roots and output streams. */
@@ -3013,7 +3288,7 @@ export interface CertificationCommandOptions {
   readonly operations?: CertificationCommandOperations
 }
 
-export function runCertificationCommand(
+function runCertificationCommandEffect(
   args: readonly string[],
   {
     repositoryRoot = defaultRepositoryRoot,
@@ -3021,19 +3296,19 @@ export function runCertificationCommand(
     writeError = (text: string) => process.stderr.write(text),
     operations = {},
   }: CertificationCommandOptions = {}
-): number {
-  const repoRoot = repositoryRoot
-  const cleanJourney = operations.clean ?? runCleanCheckoutJourney
-  const disposableJourney = operations.disposable ?? runDisposableIntegrationJourney
-  const json = args.includes('--json')
-  const strict = args.includes('--strict')
-  const run = args.includes('--run')
-  const positional = []
-  let baseOverride = null
-  let databaseUrl = null
-  let databaseMigrationUrl = null
-  let candidateManifestPath = defaultCandidateArtifacts
-  try {
+): Effect.Effect<number> {
+  return Effect.gen(function* () {
+    const repoRoot = repositoryRoot
+    const cleanJourney = operations.clean ?? runCleanCheckoutJourney
+    const disposableJourney = operations.disposable ?? runDisposableIntegrationJourney
+    const json = args.includes('--json')
+    const strict = args.includes('--strict')
+    const run = args.includes('--run')
+    const positional = []
+    let baseOverride = null
+    let databaseUrl = null
+    let databaseMigrationUrl = null
+    let candidateManifestPath = defaultCandidateArtifacts
     for (let index = 0; index < args.length; index += 1) {
       const arg = args[index]
       if (arg === '--base') baseOverride = args[(index += 1)] ?? null
@@ -3044,37 +3319,53 @@ export function runCertificationCommand(
       else if (arg === '--repo') index += 1
       else if (arg === '--json' || arg === '--strict' || arg === '--run') {
         // A boolean flag; its effect was already read from the argument list.
-      } else if (arg.startsWith('--')) throw new Error(`unknown option ${arg}`)
+      } else if (arg.startsWith('--')) return yield* failWith(new Error(`unknown option ${arg}`))
       else positional.push(arg)
     }
     const manifestPath = resolve(repoRoot, positional[0] ?? defaultManifest)
     // A directory here means an option value was mistaken for the manifest
     // path. The runner refuses rather than reading a directory as a file.
-    if (existsSync(manifestPath) && !statSync(manifestPath).isFile()) {
-      throw new Error(`the manifest path ${manifestPath} is not a file`)
+    if (
+      (yield* hostSync(() => existsSync(manifestPath))) &&
+      !(yield* hostSync(() => statSync(manifestPath).isFile()))
+    ) {
+      return yield* failWith(new Error(`the manifest path ${manifestPath} is not a file`))
     }
-    const manifest: ManifestDocument = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const manifest: ManifestDocument = yield* hostSync(() =>
+      JSON.parse(readFileSync(manifestPath, 'utf8'))
+    )
     const checkout = repositoryCheckout(repoRoot)
     const requestedBase =
-      baseOverride ?? runCommand('git', ['rev-parse', 'HEAD'], { cwd: repoRoot }).trim()
-    if (!SHA.test(requestedBase) || !checkout.commitExists(requestedBase))
-      throw new Error('certification base must be an existing full 40-character commit SHA')
-    const baseHead = runCommand('git', ['rev-parse', `${requestedBase}^{commit}`], {
-      cwd: repoRoot,
-    }).trim()
-    const branch = runCommand('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
-      cwd: repoRoot,
-    }).trim()
+      baseOverride ??
+      (yield* hostSync(() => runCommand('git', ['rev-parse', 'HEAD'], { cwd: repoRoot }).trim()))
+    if (!SHA.test(requestedBase) || !(yield* hostSync(() => checkout.commitExists(requestedBase))))
+      return yield* failWith(
+        new Error('certification base must be an existing full 40-character commit SHA')
+      )
+    const baseHead = yield* hostSync(() =>
+      runCommand('git', ['rev-parse', `${requestedBase}^{commit}`], {
+        cwd: repoRoot,
+      }).trim()
+    )
+    const branch = yield* hostSync(() =>
+      runCommand('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+        cwd: repoRoot,
+      }).trim()
+    )
     const clean =
-      runCommand('git', ['status', '--porcelain'], { cwd: repoRoot }).trim().length === 0
-    const { receipts, problems } = readReceipts(manifest, repoRoot)
-    const candidateRaw = readJsonOrNull(resolve(repoRoot, candidateManifestPath))
-    const candidateArtifacts = validateCandidateArtifacts(candidateRaw ?? null, {
-      baseHead,
-      contractVersions: manifest.compatibility?.contractVersions ?? [],
-      checkout,
-      root: repoRoot,
-    })
+      (yield* hostSync(() =>
+        runCommand('git', ['status', '--porcelain'], { cwd: repoRoot }).trim()
+      )).length === 0
+    const { receipts, problems } = yield* readReceiptsEffect(manifest, repoRoot)
+    const candidateRaw = yield* readJsonOrNullEffect(resolve(repoRoot, candidateManifestPath))
+    const candidateArtifacts = yield* hostSync(() =>
+      validateCandidateArtifacts(candidateRaw ?? null, {
+        baseHead,
+        contractVersions: manifest.compatibility?.contractVersions ?? [],
+        checkout,
+        root: repoRoot,
+      })
+    )
     const pinned = manifest.repositories?.[HOME_REPOSITORY]?.sourceSha ?? null
     const citedTestPaths = [
       ...new Set(
@@ -3094,11 +3385,11 @@ export function runCertificationCommand(
     ].filter((path) => safePath(path) !== null)
     const changedTests =
       pinned !== null && pinned !== baseHead
-        ? changedSince(checkout, pinned, baseHead, citedTestPaths)
+        ? yield* changedSinceEffect(checkout, pinned, baseHead, citedTestPaths)
         : []
     const changedReceipts =
       pinned !== null && pinned !== baseHead
-        ? changedSince(checkout, pinned, baseHead, citedReceiptPaths)
+        ? yield* changedSinceEffect(checkout, pinned, baseHead, citedReceiptPaths)
         : []
     const changedTestFiles = new Set(changedTests ?? [])
     const changedReceiptFiles = new Set(changedReceipts ?? [])
@@ -3108,7 +3399,7 @@ export function runCertificationCommand(
     // comes from, and it defines the presence probes that qualify a criterion
     // against product source at a revision.
     const inventoryPath = resolve(repoRoot, defaultInventory)
-    const inventory = readReadinessInventory(readJsonOrNull(inventoryPath) ?? null)
+    const inventory = readReadinessInventory((yield* readJsonOrNullEffect(inventoryPath)) ?? null)
     const readiness = new Map()
     if (inventory !== null && Array.isArray(inventory.criteria)) {
       for (const id of REQUIRED_IDS) {
@@ -3119,27 +3410,31 @@ export function runCertificationCommand(
     const readinessProbes =
       inventory === null
         ? []
-        : executeReadinessProbes({
-            criteria: inventory.criteria,
-            probes: inventory.probes,
-            revision: baseHead,
-            cwd: repoRoot,
-          })
+        : yield* hostSync(() =>
+            executeReadinessProbes({
+              criteria: inventory.criteria,
+              probes: inventory.probes,
+              revision: baseHead,
+              cwd: repoRoot,
+            })
+          )
 
     const journeys: Journey[] = []
     let reproduced: Map<string, Reproduction> = new Map()
     let discovered: Map<string, DiscoveredQualification[]> = new Map()
     let unrunnableQualifications: UnrunnableQualification[] = []
     if (run) {
-      const map = buildCertificationMap({
-        manifest,
-        receipts,
-        checkout,
-        baseHead,
-        changedTestFiles,
-        reproduced,
-        readiness,
-      })
+      const map = yield* hostSync(() =>
+        buildCertificationMap({
+          manifest,
+          receipts,
+          checkout,
+          baseHead,
+          changedTestFiles,
+          reproduced,
+          readiness,
+        })
+      )
       // A row the manifest maps no evidence for still gets an inventory: the
       // available qualifications at the frozen candidate are searched for, and
       // the ones that can be run are run.
@@ -3148,7 +3443,7 @@ export function runCertificationCommand(
       discovered = new Map()
       for (const entry of map) {
         if (entry.status !== CLASS_STATUS.pending) continue
-        const found = discoverQualifications({
+        const found = yield* discoverQualificationsEffect({
           gaps: entry.gaps,
           revision: baseHead,
           cwd: repoRoot,
@@ -3170,7 +3465,7 @@ export function runCertificationCommand(
       // that no lane runs here is named in the report instead of being run in
       // the wrong lane, where an environment difference would look like a
       // product failure.
-      const lanes = repositoryLaneFiles(baseHead, repoRoot)
+      const lanes = yield* repositoryLaneFilesEffect(baseHead, repoRoot)
       const discoveredUnitFiles = new Set<string>()
       const discoveredIntegrationFiles = new Set<string>()
       const discoveredOutsideLanes = new Set<string>()
@@ -3193,7 +3488,7 @@ export function runCertificationCommand(
       // separately provisioned disposable instance. It refuses to skip
       // silently, so it is named with that prerequisite rather than run
       // without it.
-      const captureProvisioning = captureProvisioningFiles(baseHead, repoRoot, [
+      const captureProvisioning = yield* captureProvisioningFilesEffect(baseHead, repoRoot, [
         ...discoveredIntegrationFiles,
       ])
       for (const file of captureProvisioning) discoveredIntegrationFiles.delete(file)
@@ -3209,12 +3504,14 @@ export function runCertificationCommand(
             'the file requires the Docker capture provisioning (MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL), a second separately provisioned disposable instance',
         })),
       ]
-      const journey = cleanJourney({
-        checkout,
-        baseHead,
-        files: lane.map((file) => file.path),
-        sourceRoot: repoRoot,
-      })
+      const journey = yield* hostSync(() =>
+        cleanJourney({
+          checkout,
+          baseHead,
+          files: lane.map((file) => file.path),
+          sourceRoot: repoRoot,
+        })
+      )
       journeys.push(journey)
       reproduced = new Map<string, Reproduction>(
         journey.results.map((result) => [
@@ -3226,13 +3523,15 @@ export function runCertificationCommand(
       // mismatch in a discovered file cannot make the cited lane fail.
       const discoveredLaneFiles = [...discoveredUnitFiles].toSorted()
       if (discoveredLaneFiles.length > 0) {
-        const discoveredJourney = cleanJourney({
-          checkout,
-          baseHead,
-          files: discoveredLaneFiles,
-          sourceRoot: repoRoot,
-          kind: 'discovered',
-        })
+        const discoveredJourney = yield* hostSync(() =>
+          cleanJourney({
+            checkout,
+            baseHead,
+            files: discoveredLaneFiles,
+            sourceRoot: repoRoot,
+            kind: 'discovered',
+          })
+        )
         journeys.push(discoveredJourney)
         for (const result of discoveredJourney.results ?? []) {
           reproduced.set(result.file, { status: result.status, passing: result.passing })
@@ -3240,34 +3539,38 @@ export function runCertificationCommand(
       }
       const browser = browserConditionLane(map)
       if (browser.length > 0) {
-        const browserJourney = cleanJourney({
-          checkout,
-          baseHead,
-          files: browser,
-          sourceRoot: repoRoot,
-          kind: 'browser-condition',
-          conditions: 'browser',
-        })
+        const browserJourney = yield* hostSync(() =>
+          cleanJourney({
+            checkout,
+            baseHead,
+            files: browser,
+            sourceRoot: repoRoot,
+            kind: 'browser-condition',
+            conditions: 'browser',
+          })
+        )
         journeys.push(browserJourney)
         for (const result of browserJourney.results ?? []) {
           reproduced.set(result.file, { status: result.status, passing: result.passing })
         }
       }
-      const disposable = disposableJourney({
-        checkout,
-        baseHead,
-        // The cited database-backed files, and the discovered ones that the
-        // same disposable database can qualify.
-        files: [...new Set([...disposableLane(map), ...discoveredIntegrationFiles])].toSorted(),
-        databaseUrl: databaseUrl ?? '',
-        databaseMigrationUrl: databaseMigrationUrl ?? null,
-      })
+      const disposable = yield* hostSync(() =>
+        disposableJourney({
+          checkout,
+          baseHead,
+          // The cited database-backed files, and the discovered ones that the
+          // same disposable database can qualify.
+          files: [...new Set([...disposableLane(map), ...discoveredIntegrationFiles])].toSorted(),
+          databaseUrl: databaseUrl ?? '',
+          databaseMigrationUrl: databaseMigrationUrl ?? null,
+        })
+      )
       journeys.push(disposable)
       for (const result of disposable.results ?? []) {
         reproduced.set(result.file, { status: result.status, passing: result.passing })
       }
     }
-    const candidatePackageVersion: string | null = (() => {
+    const candidatePackageVersion: string | null = yield* hostSync(() => {
       const blob = checkout.blobAtSha(baseHead, 'package.json')
       if (blob === null || !blob.regular) return null
       try {
@@ -3277,41 +3580,57 @@ export function runCertificationCommand(
       } catch {
         return null
       }
-    })()
-    const report = buildReport({
-      manifest,
-      manifestPath: relative(repoRoot, manifestPath),
-      receipts,
-      receiptProblems: problems,
-      checkout,
-      baseHead,
-      branch,
-      clean,
-      candidateArtifacts,
-      journeys,
-      changedTestFiles,
-      changedReceipts: changedReceiptFiles,
-      reproduced,
-      readiness,
-      readinessProbes,
-      discovered,
-      unrunnableQualifications,
-      candidatePackageVersion,
     })
-    writeOut(json ? `${JSON.stringify(report, null, 2)}\n` : `${summarize(report)}\n`)
-    if (strict && !json && report.certification.state !== 'complete') {
-      writeOut('strict: not every id is certified\n')
-    }
+    const report = yield* hostSync(() =>
+      buildReport({
+        manifest,
+        manifestPath: relative(repoRoot, manifestPath),
+        receipts,
+        receiptProblems: problems,
+        checkout,
+        baseHead,
+        branch,
+        clean,
+        candidateArtifacts,
+        journeys,
+        changedTestFiles,
+        changedReceipts: changedReceiptFiles,
+        reproduced,
+        readiness,
+        readinessProbes,
+        discovered,
+        unrunnableQualifications,
+        candidatePackageVersion,
+      })
+    )
+    yield* Effect.sync(() => {
+      writeOut(json ? `${JSON.stringify(report, null, 2)}\n` : `${summarize(report)}\n`)
+      if (strict && !json && report.certification.state !== 'complete') {
+        writeOut('strict: not every id is certified\n')
+      }
+    })
     return certificationExitCode(report, { strict })
-  } catch (error) {
-    // An internal failure is a failure. The stack is printed so the cause is
-    // diagnosable, and the exit code is non-zero.
-    writeError(`${error instanceof Error ? error.stack : String(error)}\n`)
-    return 1
-  }
+  }).pipe(
+    Effect.catch((failure) =>
+      Effect.sync(() => {
+        const error = failure instanceof HostOperationFailure ? failure.original : failure
+        // An internal failure is a failure. The stack is printed so the cause is
+        // diagnosable, and the exit code is non-zero.
+        writeError(`${error instanceof Error ? error.stack : String(error)}\n`)
+        return 1
+      })
+    )
+  )
+}
+
+export function runCertificationCommand(
+  args: readonly string[],
+  options: CertificationCommandOptions = {}
+): number {
+  return runHostSync(runCertificationCommandEffect(args, options))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  process.exitCode = runCertificationCommand(process.argv.slice(2))
+  process.exitCode = runHostSync(runCertificationCommandEffect(process.argv.slice(2)))
 
 export { ACCEPTANCE_IDS, REQUIREMENT_IDS, REQUIRED_IDS }

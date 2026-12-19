@@ -213,7 +213,7 @@ describe('desktop shell boot', () => {
     expect(existsSync(join(root, 'apps/desktop/vite.config.ts'))).toBe(false)
     expect(existsSync(join(root, 'apps/desktop/src'))).toBe(false)
     expect(existsSync(join(root, 'apps/desktop/index.html'))).toBe(false)
-    const clientBuild = await readFile(join(root, 'apps/desktop/scripts/client.ts'), 'utf8')
+    const clientBuild = await readFile(join(root, 'scripts/desktop/client.ts'), 'utf8')
     expect(clientBuild).toContain("'build:desktop-client-deps'")
     expect(clientBuild).toContain("'desktop:build'")
 

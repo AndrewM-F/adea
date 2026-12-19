@@ -2,7 +2,9 @@
 // The complete overlay exhausts the 4 GiB Linux runner when one process keeps every file.
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { Effect } from 'effect'
 import { parseJunit } from '../evidence/junit.ts'
+import { hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 export function testCommand(extra: readonly string[], timeout?: string): string[] {
   return [
@@ -42,45 +44,83 @@ export function mergeReports(documents: readonly string[]): string {
   return merged
 }
 
+function childEffect(extra: readonly string[]) {
+  return hostSync(() => {
+    const result = Bun.spawnSync(
+      [process.execPath, ...testCommand(extra, process.env['ADEA_TEST_TIMEOUT_MS'])],
+      { stdio: ['inherit', 'inherit', 'inherit'] }
+    )
+    if (result.signalCode) console.error(`Dev View test process stopped with ${result.signalCode}`)
+    return result.exitCode ?? 1
+  })
+}
+
 function child(extra: readonly string[]): number {
-  const result = Bun.spawnSync(
-    [process.execPath, ...testCommand(extra, process.env['ADEA_TEST_TIMEOUT_MS'])],
-    { stdio: ['inherit', 'inherit', 'inherit'] }
-  )
-  if (result.signalCode) console.error(`Dev View test process stopped with ${result.signalCode}`)
-  return result.exitCode ?? 1
+  return runHostSync(childEffect(extra))
+}
+
+function runEffect(extra: readonly string[], test: (extra: readonly string[]) => number = child) {
+  return Effect.gen(function* () {
+    const target = junitTarget(extra)
+    if (!target) return yield* hostSync(() => test(extra))
+    const dest = resolve(target)
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const temporary = yield* Effect.acquireRelease(
+          hostSync(() => mkdtempSync(join(dirname(dest), '.dev-view-junit-'))),
+          (directory) =>
+            Effect.sync(() => {
+              rmSync(directory, { force: true, recursive: true })
+            })
+        )
+        const parts = [1, 2].map((n) => join(temporary, `shard-${n}.xml`))
+        const statuses: number[] = []
+        for (const [index, part] of parts.entries()) {
+          statuses.push(
+            yield* hostSync(() =>
+              test([`--shard=${index + 1}/2`, '--reporter=junit', `--reporter-outfile=${part}`])
+            )
+          )
+        }
+        // Preserve complete assertion failures for CI. An interrupted shard without a full report
+        // cannot yield a passed or partial canonical report, regardless of the shell exit status.
+        const documents: string[] = []
+        for (const part of parts) {
+          documents.push(yield* hostSync(() => readFileSync(part, 'utf8')))
+        }
+        const merged = yield* hostSync(() => mergeReports(documents))
+        const staged = join(temporary, 'complete.xml')
+        yield* hostSync(() => writeFileSync(staged, merged, { flag: 'wx' }))
+        yield* hostSync(() => renameSync(staged, dest))
+        return statuses.find((status) => status !== 0) ?? 0
+      })
+    )
+  })
 }
 
 export function run(
   extra: readonly string[],
   test: (extra: readonly string[]) => number = child
 ): number {
-  const target = junitTarget(extra)
-  if (!target) return test(extra)
-  const dest = resolve(target)
-  const temporary = mkdtempSync(join(dirname(dest), '.dev-view-junit-'))
-  try {
-    const parts = [1, 2].map((n) => join(temporary, `shard-${n}.xml`))
-    const statuses = parts.map((part, index) =>
-      test([`--shard=${index + 1}/2`, '--reporter=junit', `--reporter-outfile=${part}`])
-    )
-    // Preserve complete assertion failures for CI. An interrupted shard without a full report
-    // cannot yield a passed or partial canonical report, regardless of the shell exit status.
-    const merged = mergeReports(parts.map((part) => readFileSync(part, 'utf8')))
-    const staged = join(temporary, 'complete.xml')
-    writeFileSync(staged, merged, { flag: 'wx' })
-    renameSync(staged, dest)
-    return statuses.find((status) => status !== 0) ?? 0
-  } finally {
-    rmSync(temporary, { force: true, recursive: true })
-  }
+  return runHostSync(runEffect(extra, test))
+}
+
+function mainEffect(argv: readonly string[]) {
+  return runEffect(argv).pipe(
+    Effect.catch((failure) => {
+      const error = failure.original
+      console.error(error instanceof Error ? error.message : 'Dev View tests could not report')
+      return Effect.succeed(1)
+    }),
+    Effect.tap((code) =>
+      Effect.sync(() => {
+        process.exitCode = code
+      })
+    ),
+    Effect.asVoid
+  )
 }
 
 if (import.meta.main) {
-  try {
-    process.exitCode = run(process.argv.slice(2))
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : 'Dev View tests could not report')
-    process.exitCode = 1
-  }
+  runHostSync(mainEffect(process.argv.slice(2)))
 }

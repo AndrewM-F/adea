@@ -2,10 +2,15 @@ import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { runInNewContext } from 'node:vm'
+import { runInNewContext as vmRunInNewContext } from 'node:vm'
+import { Effect } from 'effect'
 
 import { E2E_DEV_SERVER_SPECS } from '../e2e/e2e-dev-server-specs.ts'
 import { E2E_NOT_IN_LANE, e2eLaneSpecs, e2eSpecFiles } from '../e2e/e2e-inventory.ts'
+import { hostSync, runHostSync } from '../tooling/host-effect.ts'
+
+const runInNewContext = (script: string, context: Record<string, unknown>) =>
+  vmRunInNewContext(script, { Effect, hostSync, runHostSync, ...context })
 
 const root = resolve(import.meta.dir, '../..')
 const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
@@ -19,6 +24,8 @@ function e2eRunnerScript() {
   const source = readFileSync(resolve(root, 'scripts/e2e/e2e-playwright.ts'), 'utf8')
     .replace("import { spawnSync } from 'node:child_process'", '')
     .replace("import { readFileSync } from 'node:fs'", '')
+    .replace("import { Effect } from 'effect'", '')
+    .replace("import { hostSync, runHostSync } from '../tooling/host-effect.ts'", '')
     .replace(
       "import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.ts'",
       `const E2E_DEV_SERVER_SPECS = ${JSON.stringify(E2E_DEV_SERVER_SPECS)}`
@@ -962,7 +969,7 @@ describe('test suite boundaries', () => {
     expect(build).toContain(
       "stageShellBuildInputs({ ...process.env, ADEA_DESKTOP_RELEASE_BUILD: 'true' })"
     )
-    const stage = readFileSync(resolve(root, 'apps/desktop/scripts/stage-shell.ts'), 'utf8')
+    const stage = readFileSync(resolve(root, 'scripts/desktop/stage-shell.ts'), 'utf8')
     expect(stage).toContain('stageHerdrCore')
     expect(stage).toContain('@adea-ai/app-framework/update-helper.js')
     // The device Pi host is staged only at its pinned release and digest.
@@ -995,7 +1002,7 @@ describe('test suite boundaries', () => {
     expect(existsSync(resolve(iconset, 'icon_512x512@2x.png'))).toBeTrue()
     // The old post-build stamp workaround must not come back: it cannot reach
     // the already-packed artifacts.
-    const shellScript = readFileSync(resolve(root, 'apps/desktop/scripts/shell.ts'), 'utf8')
+    const shellScript = readFileSync(resolve(root, 'scripts/desktop/shell.ts'), 'utf8')
     expect(shellScript).not.toContain('stampAppIcons')
   })
 

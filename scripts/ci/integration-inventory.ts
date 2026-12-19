@@ -12,6 +12,8 @@
 
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { Effect } from 'effect'
+import { type HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 const ROUTE_FLOW_SHARD = 1
 
@@ -187,40 +189,65 @@ export function planIntegrationRun(
 // Reads directory listings only and returns repository-relative paths. Each package's
 // tests/integration directory is included when it exists, and the route-flow directory
 // must exist.
-export function discoverIntegrationInventory(root: string): IntegrationInventory {
-  const packagesDirectory = resolve(root, 'packages')
-  const packageRoots = readdirSync(packagesDirectory, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => resolve(packagesDirectory, entry.name, 'tests', 'integration'))
-    .filter((path) => isDirectory(path))
-    .toSorted(compareText)
-  if (packageRoots.length === 0) {
-    throw new Error('No package integration test directories were found')
-  }
-  const routeFlowRoot = resolve(root, 'apps', 'web', 'test', 'integration')
-  if (!isDirectory(routeFlowRoot)) {
-    throw new Error(
-      'apps/web/test/integration is missing; the route-flow lane cannot be silently skipped'
+function discoverIntegrationInventoryEffect(root: string) {
+  return Effect.gen(function* () {
+    const packagesDirectory = resolve(root, 'packages')
+    const packageEntries = yield* hostSync(() =>
+      readdirSync(packagesDirectory, { withFileTypes: true })
     )
-  }
-  return {
-    packageFiles: packageRoots.flatMap((directory) => listIntegrationTestFiles(root, directory)),
-    routeFiles: listIntegrationTestFiles(root, routeFlowRoot),
-  }
+    const candidateRoots = packageEntries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => resolve(packagesDirectory, entry.name, 'tests', 'integration'))
+    const packageRoots: string[] = []
+    for (const path of candidateRoots) {
+      if (yield* isDirectoryEffect(path)) packageRoots.push(path)
+    }
+    const sortedPackageRoots = packageRoots.toSorted(compareText)
+    if (sortedPackageRoots.length === 0) {
+      return yield* Effect.fail(new Error('No package integration test directories were found'))
+    }
+    const routeFlowRoot = resolve(root, 'apps', 'web', 'test', 'integration')
+    if (!(yield* isDirectoryEffect(routeFlowRoot))) {
+      return yield* Effect.fail(
+        new Error(
+          'apps/web/test/integration is missing; the route-flow lane cannot be silently skipped'
+        )
+      )
+    }
+    const packageFiles: string[] = []
+    for (const directory of sortedPackageRoots) {
+      packageFiles.push(...(yield* listIntegrationTestFilesEffect(root, directory)))
+    }
+    const routeFiles = yield* listIntegrationTestFilesEffect(root, routeFlowRoot)
+    return { packageFiles, routeFiles }
+  })
 }
 
-function isDirectory(path: string): boolean {
-  return existsSync(path) && statSync(path).isDirectory()
+export function discoverIntegrationInventory(root: string): IntegrationInventory {
+  return runHostSync(discoverIntegrationInventoryEffect(root))
 }
 
-function listIntegrationTestFiles(root: string, directory: string): string[] {
-  return readdirSync(directory, { withFileTypes: true })
-    .flatMap((entry) => {
+function isDirectoryEffect(path: string) {
+  return hostSync(() => existsSync(path) && statSync(path).isDirectory())
+}
+
+function listIntegrationTestFilesEffect(
+  root: string,
+  directory: string
+): Effect.Effect<string[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const entries = yield* hostSync(() => readdirSync(directory, { withFileTypes: true }))
+    const files: string[] = []
+    for (const entry of entries) {
       const path = join(directory, entry.name)
       if (entry.isDirectory()) {
-        return entry.name === 'node_modules' ? [] : listIntegrationTestFiles(root, path)
+        if (entry.name !== 'node_modules') {
+          files.push(...(yield* listIntegrationTestFilesEffect(root, path)))
+        }
+      } else if (entry.isFile() && isIntegrationTestFile(entry.name)) {
+        files.push(relative(root, path))
       }
-      return entry.isFile() && isIntegrationTestFile(entry.name) ? [relative(root, path)] : []
-    })
-    .toSorted(compareText)
+    }
+    return files.toSorted(compareText)
+  })
 }

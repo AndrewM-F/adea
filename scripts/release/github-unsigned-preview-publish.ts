@@ -7,6 +7,15 @@ import { lstat, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/
 import { dirname, join, resolve } from 'node:path'
 import type { KeyObject } from 'node:crypto'
 import type * as SignedRelease from '@adea-ai/app-framework/signed-release'
+import { Effect } from 'effect'
+import {
+  type HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+} from '../tooling/host-effect.ts'
+import { scopedHostResponse } from '../tooling/host-http.ts'
 import { advanceGithubDaily, publicFeed, r2Store } from './github-daily-feed.ts'
 
 const repo = 'AndrewM-F/adea'
@@ -266,52 +275,188 @@ export function authorizePreview(
 
 const fileIdentity = ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs', 'nlink'] as const
 
-async function inspectFile(directory: string, asset: PreviewAsset): Promise<string> {
-  const path = join(directory, asset.name)
-  const input = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
-  try {
-    const before = await input.stat({ bigint: true })
-    check(
-      before.isFile() && before.nlink === 1n && before.size === BigInt(asset.size),
-      'Artifact is not an exact regular staging file'
-    )
-    const digest = createHash('sha256')
-    let size = 0
-    for await (const chunk of input.createReadStream({ autoClose: false })) {
-      size += chunk.length
-      check(size <= asset.size, 'Artifact grew during inspection')
-      digest.update(chunk)
-    }
-    const [after, named] = await Promise.all([
-      input.stat({ bigint: true }),
-      lstat(path, { bigint: true }),
-    ])
-    check(
-      size === asset.size &&
-        digest.digest('hex') === asset.sha256 &&
-        fileIdentity.every(
-          (field) => before[field] === after[field] && before[field] === named[field]
-        ),
-      'Artifact bytes or identity changed after intake'
-    )
-    return path
-  } finally {
-    await input.close()
-  }
-}
-
-async function localJson(path: string, bound = 256 * 1024): Promise<unknown> {
-  const before = await lstat(path)
-  check(
-    before.isFile() && before.nlink === 1 && before.size > 0 && before.size <= bound,
-    'Invalid protected release evidence file'
+function inspectFileEffect(
+  directory: string,
+  asset: PreviewAsset
+): Effect.Effect<string, HostOperationFailure | Error> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const path = join(directory, asset.name)
+      const input = yield* Effect.acquireRelease(
+        hostNative(() => open(path, constants.O_RDONLY | constants.O_NOFOLLOW)),
+        (owned) => hostNative(() => owned.close()).pipe(Effect.ignore)
+      )
+      const before = yield* hostNative(() => input.stat({ bigint: true }))
+      yield* hostSync(() =>
+        check(
+          before.isFile() && before.nlink === 1n && before.size === BigInt(asset.size),
+          'Artifact is not an exact regular staging file'
+        )
+      )
+      const { size, sha256 } = yield* hostNative(async (signal) => {
+        const digest = createHash('sha256')
+        let readSize = 0
+        const stream = input.createReadStream({ autoClose: false })
+        const onAbort = () => stream.destroy()
+        signal.addEventListener('abort', onAbort, { once: true })
+        try {
+          for await (const chunk of stream) {
+            readSize += chunk.length
+            check(readSize <= asset.size, 'Artifact grew during inspection')
+            digest.update(chunk)
+          }
+        } finally {
+          signal.removeEventListener('abort', onAbort)
+        }
+        return { size: readSize, sha256: digest.digest('hex') }
+      })
+      const [after, named] = yield* Effect.all(
+        [
+          hostNative(() => input.stat({ bigint: true })),
+          hostNative(() => lstat(path, { bigint: true })),
+        ],
+        { concurrency: 'unbounded' }
+      )
+      yield* hostSync(() =>
+        check(
+          size === asset.size &&
+            sha256 === asset.sha256 &&
+            fileIdentity.every(
+              (field) => before[field] === after[field] && before[field] === named[field]
+            ),
+          'Artifact bytes or identity changed after intake'
+        )
+      )
+      return path
+    })
   )
-  const bytes = await readFile(path)
-  check(bytes.length === before.size, 'Protected release evidence changed')
-  return JSON.parse(bytes.toString('utf8'))
 }
 
-export async function stagePreview(
+function localJsonEffect(
+  path: string,
+  bound = 256 * 1024
+): Effect.Effect<unknown, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const before = yield* hostNative(() => lstat(path))
+    yield* hostSync(() =>
+      check(
+        before.isFile() && before.nlink === 1 && before.size > 0 && before.size <= bound,
+        'Invalid protected release evidence file'
+      )
+    )
+    const bytes = yield* hostNative(() => readFile(path))
+    yield* hostSync(() => check(bytes.length === before.size, 'Protected release evidence changed'))
+    return yield* hostSync(() => JSON.parse(bytes.toString('utf8')) as unknown)
+  })
+}
+
+function stagePreviewEffect(
+  context: PreviewContext,
+  directory: string,
+  scratch: string,
+  signer: PreviewSigner,
+  config: PackagedReleaseConfig,
+  signingKey: KeyObject
+): Effect.Effect<PreparedPreview, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const { tag, source, pipeline, updates, intake, installers, createdAt } = context
+    yield* hostSync(() =>
+      check(
+        config.appId === 'dev.adea.desktop' &&
+          config.repository === 'adea-ai/adea' &&
+          config.releaseFeed?.base === 'https://adea.dev/releases/' &&
+          config.releaseFeed.app === 'adea',
+        'Unexpected packaged updater trust configuration'
+      )
+    )
+    const keys = new Map(Object.entries(config.releaseSigningKeys))
+    yield* hostSync(() =>
+      check(keys.size === 1, 'Expected exactly one active packaged updater signing key')
+    )
+    const [keyId] = keys.keys()
+    const local = yield* hostNative(() => readdir(directory))
+    yield* hostSync(() =>
+      check(
+        local.length === intake.assets.length + 1 && local.includes('hosted-intake.json'),
+        'Unexpected staging files'
+      )
+    )
+    const paths = new Map<string, string>()
+    for (const asset of intake.assets)
+      paths.set(asset.name, yield* inspectFileEffect(directory, asset))
+    const assets = [...intake.assets]
+    const stageJson = (name: string, data: unknown): Effect.Effect<void, HostOperationFailure> =>
+      Effect.gen(function* () {
+        const contents = Buffer.from(JSON.stringify(data) + '\n')
+        const path = join(scratch, name)
+        yield* hostNative(() => writeFile(path, contents, { flag: 'wx', mode: 0o600 }))
+        assets.push({
+          name,
+          size: contents.length,
+          sha256: createHash('sha256').update(contents).digest('hex'),
+        })
+        paths.set(name, path)
+      })
+    for (const asset of intake.assets) {
+      const target = updates.get(asset.name)
+      if (!target) continue
+      // The configuration check above pinned appId and repository.
+      const trust = {
+        appId: config.appId as string,
+        repository: config.repository as string,
+        channel: 'daily' as const,
+        platform: target.os,
+        arch: target.arch,
+        feed: 'https://adea.dev/releases/adea/',
+        keys,
+      }
+      const { feed, keys: _keys, ...identity } = trust
+      const envelope = yield* hostSync(() =>
+        signer.signReleaseDescriptor(
+          {
+            ...identity,
+            schema: 2,
+            tag,
+            version: tag.slice(1),
+            sourceSha: source,
+            workflowSha: source,
+            runId: pipeline,
+            runAttempt: 1,
+            keyId: keyId!,
+            asset: { ...asset, url: `${feed}${tag}/${asset.name}` },
+          },
+          signingKey
+        )
+      )
+      yield* hostSync(() =>
+        check(
+          signer.verifyReleaseDescriptor(envelope, trust)?.ok,
+          'Preview updater descriptor is not trusted by the packaged app'
+        )
+      )
+      yield* stageJson(`daily-${target.platform}.json`, envelope)
+    }
+    // The website expects a receipt on this exact GitHub tag. Use the protected pipeline time to
+    // keep retries byte-identical; Stable soak must use GitHub's actual public publication time.
+    const filteredInstallers = intake.assets.filter((asset) => installers.has(asset.name))
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    const sortedInstallers = filteredInstallers.sort((a, b) => a.name.localeCompare(b.name))
+    yield* stageJson(`Adea-${tag}-installer-receipt.json`, {
+      schema: 'adea/github-installer-receipt/v1',
+      app: 'adea',
+      repository: repo,
+      tag,
+      sourceSha: source,
+      channel: 'daily',
+      pipelineId: Number(pipeline),
+      publishedAt: new Date(createdAt).toISOString(),
+      assets: sortedInstallers,
+    })
+    return { assets, paths }
+  })
+}
+
+export function stagePreview(
   context: PreviewContext,
   directory: string,
   scratch: string,
@@ -319,90 +464,222 @@ export async function stagePreview(
   config: PackagedReleaseConfig,
   signingKey: KeyObject
 ): Promise<PreparedPreview> {
-  const { tag, source, pipeline, updates, intake, installers, createdAt } = context
-  check(
-    config.appId === 'dev.adea.desktop' &&
-      config.repository === 'adea-ai/adea' &&
-      config.releaseFeed?.base === 'https://adea.dev/releases/' &&
-      config.releaseFeed.app === 'adea',
-    'Unexpected packaged updater trust configuration'
-  )
-  const keys = new Map(Object.entries(config.releaseSigningKeys))
-  check(keys.size === 1, 'Expected exactly one active packaged updater signing key')
-  const [keyId] = keys.keys()
-  const local = await readdir(directory)
-  check(
-    local.length === intake.assets.length + 1 && local.includes('hosted-intake.json'),
-    'Unexpected staging files'
-  )
-  const paths = new Map<string, string>()
-  for (const asset of intake.assets) paths.set(asset.name, await inspectFile(directory, asset))
-  const assets = [...intake.assets]
-  async function stageJson(name: string, data: unknown): Promise<void> {
-    const contents = Buffer.from(JSON.stringify(data) + '\n')
-    const path = join(scratch, name)
-    await writeFile(path, contents, { flag: 'wx', mode: 0o600 })
-    assets.push({
-      name,
-      size: contents.length,
-      sha256: createHash('sha256').update(contents).digest('hex'),
-    })
-    paths.set(name, path)
-  }
-  for (const asset of intake.assets) {
-    const target = updates.get(asset.name)
-    if (!target) continue
-    // The configuration check above pinned appId and repository.
-    const trust = {
-      appId: config.appId as string,
-      repository: config.repository as string,
-      channel: 'daily' as const,
-      platform: target.os,
-      arch: target.arch,
-      feed: 'https://adea.dev/releases/adea/',
-      keys,
-    }
-    const { feed, keys: _keys, ...identity } = trust
-    const envelope = signer.signReleaseDescriptor(
-      {
-        ...identity,
-        schema: 2,
-        tag,
-        version: tag.slice(1),
-        sourceSha: source,
-        workflowSha: source,
-        runId: pipeline,
-        runAttempt: 1,
-        keyId,
-        asset: { ...asset, url: `${feed}${tag}/${asset.name}` },
-      },
-      signingKey
-    )
-    check(
-      signer.verifyReleaseDescriptor(envelope, trust)?.ok,
-      'Preview updater descriptor is not trusted by the packaged app'
-    )
-    await stageJson(`daily-${target.platform}.json`, envelope)
-  }
-  // The website expects a receipt on this exact GitHub tag. Use the protected pipeline time to
-  // keep retries byte-identical; Stable soak must use GitHub's actual public publication time.
-  await stageJson(`Adea-${tag}-installer-receipt.json`, {
-    schema: 'adea/github-installer-receipt/v1',
-    app: 'adea',
-    repository: repo,
-    tag,
-    sourceSha: source,
-    channel: 'daily',
-    pipelineId: Number(pipeline),
-    publishedAt: new Date(createdAt).toISOString(),
-    assets: intake.assets
-      .filter((asset) => installers.has(asset.name))
-      .toSorted((a, b) => a.name.localeCompare(b.name)),
-  })
-  return { assets, paths }
+  return runHostEffect(stagePreviewEffect(context, directory, scratch, signer, config, signingKey))
 }
 
-export async function publishPreview({
+interface PublishEffectPorts {
+  context: PreviewContext
+  prepared: PreparedPreview
+  gh: (
+    method: string,
+    path: string,
+    body?: unknown,
+    optional?: boolean
+  ) => Effect.Effect<unknown, HostOperationFailure | Error>
+  publicRead: (path: string) => Effect.Effect<unknown, HostOperationFailure | Error>
+  upload: (
+    releaseId: number,
+    asset: PreviewAsset,
+    path: string
+  ) => Effect.Effect<void, HostOperationFailure | Error>
+  active: () => Effect.Effect<unknown, HostOperationFailure | Error>
+}
+
+function publishPreviewEffect({
+  context,
+  prepared,
+  gh,
+  publicRead,
+  upload,
+  active,
+}: PublishEffectPorts): Effect.Effect<
+  { releaseId: number; assets: number[]; publishedAt: string },
+  HostOperationFailure | Error
+> {
+  return Effect.gen(function* () {
+    const { tag, source, pipeline } = context
+    const marker = `<!-- adea-gitlab-unsigned-preview:${source}:${pipeline} -->`
+    const installerMarker = `<!-- adea-gitlab-installer-mirror:${source} -->`
+    const body = `Adea desktop preview. macOS installers are not Developer ID-signed/notarized; Windows has no Authenticode signature. Verify the installer independently before use. This is not a Stable release.\n\n${marker}\n${installerMarker}`
+    const expected = new Map(prepared.assets.map((asset) => [asset.name, asset]))
+    yield* hostSync(() =>
+      check(
+        expected.size === prepared.assets.length && expected.size < 100,
+        'Prepared preview assets are duplicate or unbounded'
+      )
+    )
+    const exactTag = (): Effect.Effect<void, HostOperationFailure | Error> =>
+      Effect.gen(function* () {
+        const ref = (yield* gh('GET', `/git/ref/tags/${tag}`)) as GithubRef | null
+        yield* hostSync(() =>
+          check(
+            ref?.ref === `refs/tags/${tag}` && ref.object && sha.test(ref.object.sha ?? ''),
+            'GitHub does not have the exact protected release tag'
+          )
+        )
+        const refObj = ref!.object!
+        const peeled =
+          refObj.type === 'tag'
+            ? ((yield* gh('GET', `/git/tags/${refObj.sha}`)) as GithubRef | null)
+            : null
+        const object = peeled && peeled.sha === refObj.sha ? peeled.object : refObj
+        yield* hostSync(() =>
+          check(
+            object?.type === 'commit' && object.sha === source,
+            'GitHub does not have the exact protected release commit'
+          )
+        )
+      })
+    const validate = (rows: unknown): Map<string, number> => {
+      check(Array.isArray(rows) && rows.length < 100, 'Unbounded GitHub asset inventory')
+      const present = new Map<string, number>()
+      const ids = new Set<number>()
+      for (const row of rows as (GithubRow | null)[]) {
+        const asset = expected.get(row?.name ?? '')
+        check(
+          asset &&
+            row &&
+            row.name !== undefined &&
+            id(row.id) &&
+            !ids.has(row.id) &&
+            !present.has(row.name) &&
+            row.state === 'uploaded' &&
+            row.size === asset.size &&
+            row.digest === `sha256:${asset.sha256}`,
+          'GitHub asset is unexpected or its SHA/size changed'
+        )
+        ids.add(row.id)
+        present.set(row.name, row.id)
+      }
+      return present
+    }
+    yield* active()
+    yield* exactTag()
+    let release = (yield* gh('GET', `/releases/tags/${tag}`, null, true)) as GithubRow | null
+    if (!release) {
+      // The by-tag endpoint is not a complete draft inventory. Never create a
+      // second release when an earlier owned draft may be awaiting verification.
+      for (let page = 1; page <= 10; page++) {
+        const rows: unknown = yield* gh('GET', `/releases?per_page=100&page=${page}`)
+        yield* hostSync(() =>
+          check(Array.isArray(rows) && rows.length <= 100, 'Invalid GitHub release listing')
+        )
+        const list = rows as (GithubRow | null)[]
+        const matches = list.filter((candidate) => candidate?.tag_name === tag)
+        yield* hostSync(() =>
+          check(
+            matches.length <= 1 && !(release && matches.length),
+            'Ambiguous GitHub release listing'
+          )
+        )
+        release ??= matches[0] ?? null
+        if (list.length < 100) break
+        yield* hostSync(() => check(page < 10, 'GitHub draft lookup is unbounded'))
+      }
+    }
+    if (!release) {
+      yield* active()
+      yield* exactTag()
+      yield* active()
+      release = (yield* gh('POST', '/releases', {
+        tag_name: tag,
+        name: tag,
+        body,
+        draft: true,
+        prerelease: true,
+        make_latest: 'false',
+      })) as GithubRow | null
+    }
+    yield* hostSync(() =>
+      check(
+        release &&
+          id(release.id) &&
+          release.tag_name === tag &&
+          typeof release.draft === 'boolean' &&
+          release.prerelease === true &&
+          release.body?.split('\n').includes(marker) &&
+          release.body.split('\n').includes(installerMarker),
+        'Refusing to use a Stable or foreign GitHub release'
+      )
+    )
+    const releaseId = release!.id as number
+    const readAssets = () =>
+      gh('GET', `/releases/${releaseId}/assets?per_page=100`).pipe(
+        Effect.flatMap((rows) => hostSync(() => validate(rows)))
+      )
+    let present = yield* readAssets()
+    if (release!.draft) {
+      for (const asset of expected.values()) {
+        if (present.has(asset.name)) continue
+        const file = prepared.paths.get(asset.name)
+        yield* hostSync(() => check(file, 'Prepared GitHub payload is missing'))
+        // Rehash the actual bytes being handed to the upload port, not only the
+        // upstream transport receipt. The private signer workspace is exclusive.
+        yield* inspectFileEffect(dirname(file!), asset)
+        yield* active()
+        yield* upload(releaseId, asset, file!)
+      }
+      present = yield* readAssets()
+      yield* hostSync(() =>
+        check(present.size === expected.size, 'GitHub draft is missing verified assets')
+      )
+      yield* exactTag()
+      yield* active()
+      const result = (yield* gh('PATCH', `/releases/${releaseId}`, {
+        name: tag,
+        draft: false,
+        prerelease: true,
+        make_latest: 'false',
+      })) as GithubRow | null
+      yield* hostSync(() =>
+        check(
+          result?.id === releaseId &&
+            result.tag_name === tag &&
+            result.draft === false &&
+            result.prerelease === true,
+          'GitHub preview did not publish as expected'
+        )
+      )
+    }
+    yield* hostSync(() =>
+      check(present.size === expected.size, 'GitHub preview assets are incomplete')
+    )
+    const view = (yield* publicRead(`/releases/tags/${tag}`)) as GithubRow | null
+    yield* hostSync(() =>
+      check(
+        view?.id === releaseId &&
+          view.tag_name === tag &&
+          view.draft === false &&
+          view.prerelease === true &&
+          view.body?.split('\n').includes(marker) &&
+          view.body.split('\n').includes(installerMarker),
+        'Unsigned preview is not public on the exact release ID'
+      )
+    )
+    const publicAssets = yield* hostSync(() => validate(view!.assets))
+    yield* hostSync(() =>
+      check(
+        publicAssets.size === present.size &&
+          [...present].every(([name, assetId]) => publicAssets.get(name) === assetId),
+        'Exact uploaded assets are not visible without the release token'
+      )
+    )
+    const publishedAt = view!.published_at
+    yield* hostSync(() =>
+      check(
+        typeof publishedAt === 'string' &&
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(publishedAt) &&
+          Number.isFinite(Date.parse(publishedAt)) &&
+          new Date(publishedAt).toISOString().replace('.000Z', 'Z') === publishedAt,
+        'Invalid GitHub publication timestamp'
+      )
+    )
+    yield* exactTag()
+    return { releaseId, assets: [...publicAssets.values()], publishedAt: publishedAt as string }
+  })
+}
+
+export function publishPreview({
   context,
   prepared,
   gh,
@@ -410,272 +687,183 @@ export async function publishPreview({
   upload,
   active,
 }: PublishPorts): Promise<{ releaseId: number; assets: number[]; publishedAt: string }> {
-  const { tag, source, pipeline } = context
-  const marker = `<!-- adea-gitlab-unsigned-preview:${source}:${pipeline} -->`
-  const installerMarker = `<!-- adea-gitlab-installer-mirror:${source} -->`
-  const body = `Adea desktop preview. macOS installers are not Developer ID-signed/notarized; Windows has no Authenticode signature. Verify the installer independently before use. This is not a Stable release.\n\n${marker}\n${installerMarker}`
-  const expected = new Map(prepared.assets.map((asset) => [asset.name, asset]))
-  check(
-    expected.size === prepared.assets.length && expected.size < 100,
-    'Prepared preview assets are duplicate or unbounded'
-  )
-  const exactTag = async (): Promise<void> => {
-    const ref = (await gh('GET', `/git/ref/tags/${tag}`)) as GithubRef | null
-    check(
-      ref?.ref === `refs/tags/${tag}` && ref.object && sha.test(ref.object.sha ?? ''),
-      'GitHub does not have the exact protected release tag'
-    )
-    const peeled =
-      ref.object.type === 'tag'
-        ? ((await gh('GET', `/git/tags/${ref.object.sha}`)) as GithubRef | null)
-        : null
-    const object = peeled && peeled.sha === ref.object.sha ? peeled.object : ref.object
-    check(
-      object?.type === 'commit' && object.sha === source,
-      'GitHub does not have the exact protected release commit'
-    )
-  }
-  const validate = (rows: unknown): Map<string, number> => {
-    check(Array.isArray(rows) && rows.length < 100, 'Unbounded GitHub asset inventory')
-    const present = new Map<string, number>()
-    const ids = new Set<number>()
-    for (const row of rows as (GithubRow | null)[]) {
-      const asset = expected.get(row?.name ?? '')
-      check(
-        asset &&
-          row &&
-          row.name !== undefined &&
-          id(row.id) &&
-          !ids.has(row.id) &&
-          !present.has(row.name) &&
-          row.state === 'uploaded' &&
-          row.size === asset.size &&
-          row.digest === `sha256:${asset.sha256}`,
-        'GitHub asset is unexpected or its SHA/size changed'
-      )
-      ids.add(row.id)
-      present.set(row.name, row.id)
-    }
-    return present
-  }
-  active()
-  await exactTag()
-  let release = (await gh('GET', `/releases/tags/${tag}`, null, true)) as GithubRow | null
-  if (!release) {
-    // The by-tag endpoint is not a complete draft inventory. Never create a
-    // second release when an earlier owned draft may be awaiting verification.
-    for (let page = 1; page <= 10; page++) {
-      const rows: unknown = await gh('GET', `/releases?per_page=100&page=${page}`)
-      check(Array.isArray(rows) && rows.length <= 100, 'Invalid GitHub release listing')
-      const matches = (rows as (GithubRow | null)[]).filter(
-        (candidate) => candidate?.tag_name === tag
-      )
-      check(matches.length <= 1 && !(release && matches.length), 'Ambiguous GitHub release listing')
-      release ??= matches[0] ?? null
-      if (rows.length < 100) break
-      check(page < 10, 'GitHub draft lookup is unbounded')
-    }
-  }
-  if (!release) {
-    active()
-    await exactTag()
-    active()
-    release = (await gh('POST', '/releases', {
-      tag_name: tag,
-      name: tag,
-      body,
-      draft: true,
-      prerelease: true,
-      make_latest: 'false',
-    })) as GithubRow | null
-  }
-  check(
-    release &&
-      id(release.id) &&
-      release.tag_name === tag &&
-      typeof release.draft === 'boolean' &&
-      release.prerelease === true &&
-      release.body?.split('\n').includes(marker) &&
-      release.body.split('\n').includes(installerMarker),
-    'Refusing to use a Stable or foreign GitHub release'
-  )
-  const releaseId = release.id
-  const readAssets = async () =>
-    validate(await gh('GET', `/releases/${releaseId}/assets?per_page=100`))
-  let present = await readAssets()
-  if (release.draft) {
-    for (const asset of expected.values()) {
-      if (present.has(asset.name)) continue
-      const file = prepared.paths.get(asset.name)
-      check(file, 'Prepared GitHub payload is missing')
-      // Rehash the actual bytes being handed to the upload port, not only the
-      // upstream transport receipt. The private signer workspace is exclusive.
-      await inspectFile(dirname(file), asset)
-      active()
-      await upload(releaseId, asset, file)
-    }
-    present = await readAssets()
-    check(present.size === expected.size, 'GitHub draft is missing verified assets')
-    await exactTag()
-    active()
-    const result = (await gh('PATCH', `/releases/${releaseId}`, {
-      name: tag,
-      draft: false,
-      prerelease: true,
-      make_latest: 'false',
-    })) as GithubRow | null
-    check(
-      result?.id === releaseId &&
-        result.tag_name === tag &&
-        result.draft === false &&
-        result.prerelease === true,
-      'GitHub preview did not publish as expected'
-    )
-  }
-  check(present.size === expected.size, 'GitHub preview assets are incomplete')
-  const view = (await publicRead(`/releases/tags/${tag}`)) as GithubRow | null
-  check(
-    view?.id === releaseId &&
-      view.tag_name === tag &&
-      view.draft === false &&
-      view.prerelease === true &&
-      view.body?.split('\n').includes(marker) &&
-      view.body.split('\n').includes(installerMarker),
-    'Unsigned preview is not public on the exact release ID'
-  )
-  const publicAssets = validate(view.assets)
-  check(
-    publicAssets.size === present.size &&
-      [...present].every(([name, assetId]) => publicAssets.get(name) === assetId),
-    'Exact uploaded assets are not visible without the release token'
-  )
-  const publishedAt = view.published_at
-  check(
-    typeof publishedAt === 'string' &&
-      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(publishedAt) &&
-      Number.isFinite(Date.parse(publishedAt)) &&
-      new Date(publishedAt).toISOString().replace('.000Z', 'Z') === publishedAt,
-    'Invalid GitHub publication timestamp'
-  )
-  await exactTag()
-  return { releaseId, assets: [...publicAssets.values()], publishedAt }
-}
-
-async function main(): Promise<void> {
-  const [incoming, evidence, ...extra] = process.argv.slice(2)
-  check(
-    incoming && evidence && extra.length === 0,
-    'Usage: github-unsigned-preview-publish.ts PRIVATE_INTAKE ADMISSION_JSON'
-  )
-  const directory = resolve(incoming)
-  for (const path of [directory, dirname(directory)]) {
-    const stat = await lstat(path)
-    check(
-      stat.isDirectory() &&
-        stat.uid === (process.getuid as () => number)() &&
-        (stat.mode & 0o077) === 0,
-      'Expected a protected private staging directory'
-    )
-  }
-  const admission = (await localJson(resolve(evidence))) as PreviewAdmission | null
-  const intake = (await localJson(join(directory, 'hosted-intake.json'))) as PreviewIntake | null
-  const active = () => authorizePreview(process.env, admission, intake)
-  const context = active()
-  const token = process.env.ADEA_GITHUB_RELEASE_TOKEN
-  const signing = process.env.DESKTOP_UPDATE_SIGNING_KEY_B64
-  check(token && signing, 'Missing existing protected GitHub release or updater signing credential')
-  const signer = await import('@adea-ai/app-framework/signed-release')
-  const signingKey = createPrivateKey(Buffer.from(signing, 'base64'))
-  check(signingKey.asymmetricKeyType === 'ed25519', 'Invalid protected updater key type')
-  const config = (await localJson(
-    resolve('apps/desktop/release-config.json')
-  )) as PackagedReleaseConfig
-  const scratch = await mkdtemp(join(dirname(directory), 'preview-sign-'))
-  try {
-    const prepared = await stagePreview(context, directory, scratch, signer, config, signingKey)
-    const opts: RequestInit = {
-      redirect: 'error',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(300_000),
-    }
-    const api = `https://api.github.com/repos/${repo}`
-    const apiHeaders = {
-      accept: 'application/vnd.github+json',
-      'x-github-api-version': '2022-11-28',
-    }
-    const authorized = { ...apiHeaders, authorization: `Bearer ${token}` }
-    const receipt = await publishPreview({
+  return runHostEffect(
+    publishPreviewEffect({
       context,
       prepared,
-      active,
-      async gh(method, path, body, optional = false) {
-        const response = await fetch(api + path, {
-          ...opts,
-          signal: AbortSignal.timeout(45_000),
-          method,
-          headers: { ...authorized, 'content-type': 'application/json' },
-          ...(body == null ? {} : { body: JSON.stringify(body) }),
-        })
-        if (optional && response.status === 404) {
-          await response.body?.cancel()
-          return null
-        }
-        check(response.ok, `GitHub release request returned HTTP ${response.status}`)
-        return response.json()
-      },
-      async publicRead(path) {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const response = await fetch(api + path, {
-            ...opts,
-            signal: AbortSignal.timeout(45_000),
-            headers: apiHeaders,
-            credentials: 'omit',
-          })
-          if (response.ok) return response.json()
-          await response.body?.cancel()
-          if (response.status !== 404 || attempt === 2) return null
-          await new Promise((retry) => setTimeout(retry, 2000))
-        }
-        return null
-      },
-      async upload(releaseId, asset, path) {
-        const where = `https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(asset.name)}`
-        const response = await fetch(where, {
-          ...opts,
-          signal: AbortSignal.timeout(300_000),
-          method: 'POST',
-          headers: {
-            ...authorized,
-            'content-type': asset.name.endsWith('.json')
-              ? 'application/json'
-              : 'application/octet-stream',
-            'content-length': String(asset.size),
-          },
-          body: Bun.file(path),
-        })
-        check(response.status === 201, `GitHub preview upload returned HTTP ${response.status}`)
-        await response.body?.cancel()
-      },
+      gh: (method, path, body, optional) => hostNative(() => gh(method, path, body, optional)),
+      publicRead: (path) => hostNative(() => publicRead(path)),
+      upload: (releaseId, asset, path) => hostNative(() => upload(releaseId, asset, path)),
+      active: () => hostSync(() => active()),
     })
-    console.log(JSON.stringify({ policy, tag: context.tag, sourceSha: context.source, ...receipt }))
-    // The protected publication is the qualified Daily: point adea.dev at it.
-    await advanceGithubDaily({
-      app: 'adea',
-      tag: context.tag,
-      sourceSha: context.source,
-      publishedAt: receipt.publishedAt,
-      assets: prepared.assets,
-      store: r2Store(process.env),
-      readPublic: publicFeed(),
+  )
+}
+
+function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const [incoming, evidence, ...extra] = process.argv.slice(2)
+      yield* hostSync(() =>
+        check(
+          incoming && evidence && extra.length === 0,
+          'Usage: github-unsigned-preview-publish.ts PRIVATE_INTAKE ADMISSION_JSON'
+        )
+      )
+      const directory = resolve(incoming!)
+      for (const path of [directory, dirname(directory)]) {
+        const stat = yield* hostNative(() => lstat(path))
+        yield* hostSync(() =>
+          check(
+            stat.isDirectory() &&
+              stat.uid === (process.getuid as () => number)() &&
+              (stat.mode & 0o077) === 0,
+            'Expected a protected private staging directory'
+          )
+        )
+      }
+      const admission = (yield* localJsonEffect(resolve(evidence!))) as PreviewAdmission | null
+      const intake = (yield* localJsonEffect(
+        join(directory, 'hosted-intake.json')
+      )) as PreviewIntake | null
+      const active = () => hostSync(() => authorizePreview(process.env, admission, intake))
+      const context = yield* active()
+      const token = process.env.ADEA_GITHUB_RELEASE_TOKEN
+      const signing = process.env.DESKTOP_UPDATE_SIGNING_KEY_B64
+      yield* hostSync(() =>
+        check(
+          token && signing,
+          'Missing existing protected GitHub release or updater signing credential'
+        )
+      )
+      const signer = yield* hostNative(() => import('@adea-ai/app-framework/signed-release'))
+      const signingKey = yield* hostSync(() => createPrivateKey(Buffer.from(signing!, 'base64')))
+      yield* hostSync(() =>
+        check(signingKey.asymmetricKeyType === 'ed25519', 'Invalid protected updater key type')
+      )
+      const config = (yield* localJsonEffect(
+        resolve('apps/desktop/release-config.json')
+      )) as PackagedReleaseConfig
+      const scratch = yield* Effect.acquireRelease(
+        hostNative(() => mkdtemp(join(dirname(directory), 'preview-sign-'))),
+        (dir) => hostNative(() => rm(dir, { recursive: true, force: true })).pipe(Effect.ignore)
+      )
+      const prepared = yield* stagePreviewEffect(
+        context,
+        directory,
+        scratch,
+        signer,
+        config,
+        signingKey
+      )
+      const opts: RequestInit = {
+        redirect: 'error',
+        cache: 'no-store',
+      }
+      const api = `https://api.github.com/repos/${repo}`
+      const apiHeaders = {
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+      }
+      const authorized = { ...apiHeaders, authorization: `Bearer ${token}` }
+      const receipt = yield* publishPreviewEffect({
+        context,
+        prepared,
+        active,
+        gh: (method, path, body, optional = false) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const { response } = yield* scopedHostResponse((signal) =>
+                fetch(api + path, {
+                  ...opts,
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+                  method,
+                  headers: { ...authorized, 'content-type': 'application/json' },
+                  ...(body == null ? {} : { body: JSON.stringify(body) }),
+                })
+              )
+              if (optional && response.status === 404) return null
+              yield* hostSync(() =>
+                check(response.ok, `GitHub release request returned HTTP ${response.status}`)
+              )
+              return yield* hostNative(() => response.json())
+            })
+          ),
+        publicRead: (path) =>
+          Effect.gen(function* () {
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const result = yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const { response } = yield* scopedHostResponse((signal) =>
+                    fetch(api + path, {
+                      ...opts,
+                      signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+                      headers: apiHeaders,
+                      credentials: 'omit',
+                    })
+                  )
+                  if (response.ok)
+                    return { done: true as const, value: yield* hostNative(() => response.json()) }
+                  return {
+                    done: response.status !== 404 || attempt === 2,
+                    value: null as unknown,
+                  }
+                })
+              )
+              if (result.done) return result.value
+              yield* Effect.sleep(2_000)
+            }
+            return null
+          }),
+        upload: (releaseId, asset, path) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const where = `https://uploads.github.com/repos/${repo}/releases/${releaseId}/assets?name=${encodeURIComponent(asset.name)}`
+              const { response } = yield* scopedHostResponse((signal) =>
+                fetch(where, {
+                  ...opts,
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
+                  method: 'POST',
+                  headers: {
+                    ...authorized,
+                    'content-type': asset.name.endsWith('.json')
+                      ? 'application/json'
+                      : 'application/octet-stream',
+                    'content-length': String(asset.size),
+                  },
+                  body: Bun.file(path),
+                })
+              )
+              yield* hostSync(() =>
+                check(
+                  response.status === 201,
+                  `GitHub preview upload returned HTTP ${response.status}`
+                )
+              )
+            })
+          ),
+      })
+      console.log(
+        JSON.stringify({ policy, tag: context.tag, sourceSha: context.source, ...receipt })
+      )
+      // The protected publication is the qualified Daily: point adea.dev at it.
+      yield* hostNative(() =>
+        advanceGithubDaily({
+          app: 'adea',
+          tag: context.tag,
+          sourceSha: context.source,
+          publishedAt: receipt.publishedAt,
+          assets: prepared.assets,
+          store: r2Store(process.env),
+          readPublic: publicFeed(),
+        })
+      )
     })
-  } finally {
-    await rm(scratch, { recursive: true, force: true })
-  }
+  )
 }
 
 if (import.meta.main) {
   try {
-    await main()
+    await runHostMain(mainEffect())
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'GitHub preview verification failed')
     process.exitCode = 1

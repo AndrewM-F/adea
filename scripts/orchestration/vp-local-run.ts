@@ -36,6 +36,7 @@
 // commit, cleanliness or cache directory no longer matches the plan, nothing is launched against the shared directory.
 // The root tsconfig targets ES2022; these scripts sort arrays and need the ES2023 array lib for `toSorted`.
 /// <reference lib="es2023.array" />
+import { Effect, Result } from 'effect'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -53,6 +54,14 @@ import {
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+  runHostSync,
+} from '../tooling/host-effect.ts'
 
 export const DEFAULT_TASK = 'orch:build'
 
@@ -175,40 +184,51 @@ export function failureCategory(error: unknown): string {
   return error instanceof UsageError ? CATEGORY.usage : CATEGORY.failed
 }
 
+const failWith = (error: unknown) => Effect.fail(new HostOperationFailure(error))
 const sha256 = (data: string | Uint8Array): string =>
   createHash('sha256').update(data).digest('hex')
 const shortHash = (value: string): string => sha256(value).slice(0, 32)
-const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 
-function git(root: string, args: readonly string[]): string {
-  return execFileSync('git', ['-C', root, ...args], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  }).trim()
+function gitEffect(
+  root: string,
+  args: readonly string[]
+): Effect.Effect<string, HostOperationFailure> {
+  return hostSync(() =>
+    execFileSync('git', ['-C', root, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  )
+}
+
+function checkoutStateEffect(root: string): Effect.Effect<CheckoutState> {
+  return Effect.gen(function* () {
+    const head = yield* gitEffect(root, ['rev-parse', '--verify', '--quiet', 'HEAD'])
+    const dirty =
+      (yield* gitEffect(root, ['status', '--porcelain', '--untracked-files=all'])) !== ''
+    return { head: /^[0-9a-f]{40,64}$/.test(head) ? head : null, dirty }
+  }).pipe(Effect.orElseSucceed(() => ({ head: null, dirty: true })))
 }
 
 /** The commit the checkout is at, and whether it has changes that commit does not record (untracked files count). */
 export function checkoutState(root: string): CheckoutState {
-  try {
-    const head = git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'])
-    const dirty = git(root, ['status', '--porcelain', '--untracked-files=all']) !== ''
-    return { head: /^[0-9a-f]{40,64}$/.test(head) ? head : null, dirty }
-  } catch {
-    return { head: null, dirty: true }
-  }
+  return runHostSync(checkoutStateEffect(root))
+}
+
+function repositoryDirectoryEffect(root: string): Effect.Effect<string | null> {
+  return Effect.gen(function* () {
+    const commonDir = yield* gitEffect(root, ['rev-parse', '--git-common-dir'])
+    return yield* hostSync(() => realpathSync(resolve(root, commonDir)))
+  }).pipe(Effect.orElseSucceed(() => null))
 }
 
 /** The canonical git common directory: every worktree of one repository names the same one. `null` if there is none. */
 export function repositoryDirectory(root: string): string | null {
-  try {
-    return realpathSync(resolve(root, git(root, ['rev-parse', '--git-common-dir'])))
-  } catch {
-    return null
-  }
+  return runHostSync(repositoryDirectoryEffect(root))
 }
 
-function fileDigest(file: string): string {
-  return existsSync(file) ? sha256(readFileSync(file)) : 'absent'
+function fileDigestEffect(file: string): Effect.Effect<string, HostOperationFailure> {
+  return hostSync(() => (existsSync(file) ? sha256(readFileSync(file)) : 'absent'))
 }
 
 /** The build-relevant environment, as sorted pairs. Variables outside the prefixes never affect the key. */
@@ -223,26 +243,36 @@ export function relevantEnvironment(
     .map((name) => [name, env[name]])
 }
 
-/** Everything outside the commit and the input files that changes what a cached build means, hashed into one name. */
-export function environmentKey({
+function environmentKeyEffect({
   root,
   env,
   nodeVersion,
   platform,
   arch,
   vitePlusVersion,
-}: EnvironmentKeyInput): string {
-  const material = {
-    schema: SCHEMA,
-    vitePlus: vitePlusVersion,
-    node: nodeVersion,
-    platform,
-    arch,
-    lockfile: fileDigest(join(root, 'bun.lock')) + fileDigest(join(root, 'bun.lockb')),
-    config: fileDigest(join(root, 'vite.config.ts')),
-    env: relevantEnvironment(env),
-  }
-  return shortHash(JSON.stringify(material))
+}: EnvironmentKeyInput): Effect.Effect<string, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const lockfile =
+      (yield* fileDigestEffect(join(root, 'bun.lock'))) +
+      (yield* fileDigestEffect(join(root, 'bun.lockb')))
+    const config = yield* fileDigestEffect(join(root, 'vite.config.ts'))
+    const material = {
+      schema: SCHEMA,
+      vitePlus: vitePlusVersion,
+      node: nodeVersion,
+      platform,
+      arch,
+      lockfile,
+      config,
+      env: relevantEnvironment(env),
+    }
+    return shortHash(JSON.stringify(material))
+  })
+}
+
+/** Everything outside the commit and the input files that changes what a cached build means, hashed into one name. */
+export function environmentKey(input: EnvironmentKeyInput): string {
+  return runHostSync(environmentKeyEffect(input))
 }
 
 /** The cache home: ADEA_VP_CACHE_HOME, else $XDG_CACHE_HOME/adea-vp, else ~/.cache/adea-vp. Only absolute paths count. */
@@ -257,11 +287,7 @@ export function defaultCacheHome(
   return null
 }
 
-/**
- * Chooses the cache for one run (see the header). Nothing is created here; `ensurePrivateDirectory` does that and can
- * still refuse the directory, in which case the run falls back to bypass.
- */
-export function planCache({
+function planCacheEffect({
   root,
   env,
   nodeVersion,
@@ -269,53 +295,73 @@ export function planCache({
   arch,
   vitePlusVersion,
   home,
-}: PlanCacheInput): CachePlan {
-  if (env.CI) return { mode: 'bypass', reason: 'CI is set' }
-  if (env.VITE_CACHE_PATH !== undefined)
-    return { mode: 'bypass', reason: 'VITE_CACHE_PATH is already set' }
-  const cacheHome = defaultCacheHome(env, home)
-  if (cacheHome === null) return { mode: 'bypass', reason: 'no absolute cache home' }
-  const environment = environmentKey({ root, env, nodeVersion, platform, arch, vitePlusVersion })
-  const state = checkoutState(root)
-  const repository = repositoryDirectory(root)
-  if (state.head && !state.dirty && repository !== null)
+}: PlanCacheInput): Effect.Effect<CachePlan, HostOperationFailure> {
+  return Effect.gen(function* () {
+    if (env.CI) return { mode: 'bypass', reason: 'CI is set' } as CachePlan
+    if (env.VITE_CACHE_PATH !== undefined)
+      return { mode: 'bypass', reason: 'VITE_CACHE_PATH is already set' } as CachePlan
+    const cacheHome = defaultCacheHome(env, home)
+    if (cacheHome === null) return { mode: 'bypass', reason: 'no absolute cache home' } as CachePlan
+    const environment = yield* environmentKeyEffect({
+      root,
+      env,
+      nodeVersion,
+      platform,
+      arch,
+      vitePlusVersion,
+    })
+    const state = yield* checkoutStateEffect(root)
+    const repository = yield* repositoryDirectoryEffect(root)
+    if (state.head && !state.dirty && repository !== null)
+      return {
+        mode: 'clean',
+        reason: 'clean checkout, shared by the repository at this commit',
+        cacheHome,
+        directory: join(
+          cacheHome,
+          `repo-${shortHash(repository)}`,
+          `head-${state.head}`,
+          environment
+        ),
+      } as CachePlan
+    const realRoot = yield* hostSync(() => realpathSync(root))
+    const checkout = `checkout-${shortHash(realRoot)}`
+    const reason = !state.head
+      ? 'no commit'
+      : state.dirty
+        ? 'local changes or untracked files'
+        : 'no git repository'
     return {
-      mode: 'clean',
-      reason: 'clean checkout, shared by the repository at this commit',
+      mode: 'working',
+      reason,
       cacheHome,
       directory: join(
         cacheHome,
-        `repo-${shortHash(repository)}`,
-        `head-${state.head}`,
+        checkout,
+        state.head ? 'state-changed' : 'state-no-commit',
         environment
       ),
-    }
-  const checkout = `checkout-${shortHash(realpathSync(root))}`
-  const reason = !state.head
-    ? 'no commit'
-    : state.dirty
-      ? 'local changes or untracked files'
-      : 'no git repository'
-  return {
-    mode: 'working',
-    reason,
-    cacheHome,
-    directory: join(
-      cacheHome,
-      checkout,
-      state.head ? 'state-changed' : 'state-no-commit',
-      environment
-    ),
-  }
+    } as CachePlan
+  })
 }
 
-function lstatOrNull(path: string): Stats | null {
-  try {
-    return lstatSync(path)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
+/**
+ * Chooses the cache for one run (see the header). Nothing is created here; `ensurePrivateDirectory` does that and can
+ * still refuse the directory, in which case the run falls back to bypass.
+ */
+export function planCache(input: PlanCacheInput): CachePlan {
+  return runHostSync(planCacheEffect(input))
+}
+
+function lstatOrNullEffect(path: string): Effect.Effect<Stats | null, HostOperationFailure> {
+  return hostSync(() => {
+    try {
+      return lstatSync(path)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+  })
 }
 
 /** Components above the cache home may be system directories: owned by the user or root, not writable by others. */
@@ -337,11 +383,63 @@ function assertOwned(path: string, stats: Stats, uid: number | null): void {
 }
 
 /** Checks every ancestor of `home` that exists: a real directory, not writable by others unless sticky. */
-function checkAncestors(home: string, uid: number | null): void {
-  for (let ancestor = dirname(home); ancestor !== dirname(ancestor); ancestor = dirname(ancestor)) {
-    const stats = lstatOrNull(ancestor)
-    if (stats !== null) assertAncestor(ancestor, stats, uid)
-  }
+function checkAncestorsEffect(
+  home: string,
+  uid: number | null
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    for (
+      let ancestor = dirname(home);
+      ancestor !== dirname(ancestor);
+      ancestor = dirname(ancestor)
+    ) {
+      const stats = yield* lstatOrNullEffect(ancestor)
+      if (stats !== null) yield* hostSync(() => assertAncestor(ancestor, stats, uid))
+    }
+  })
+}
+
+function ensurePrivateDirectoryEffect(
+  home: string,
+  directory: string,
+  { beforeCreate }: { beforeCreate?: (path: string) => void } = {}
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    if (!isAbsolute(home) || !isAbsolute(directory))
+      return yield* failWith(new CacheRefusal('cache home and directory must be absolute'))
+    const inside = relative(home, directory)
+    if (inside.startsWith('..') || isAbsolute(inside))
+      return yield* failWith(new CacheRefusal(`${directory} is outside the cache home`))
+    const uid = typeof process.getuid === 'function' ? process.getuid() : null
+
+    // Existing ancestors are checked before anything is created. Missing ones are created with owner-only mode, and every
+    // ancestor is checked again afterwards, so a component that appeared meanwhile is judged by what it is.
+    yield* checkAncestorsEffect(home, uid)
+    if ((yield* lstatOrNullEffect(home)) === null)
+      yield* hostSync(() => mkdirSync(home, { recursive: true, mode: 0o700 }))
+    yield* checkAncestorsEffect(home, uid)
+    let current = home
+    for (const part of ['', ...inside.split(sep).filter(Boolean)]) {
+      if (part) current = join(current, part)
+      let stats = yield* lstatOrNullEffect(current)
+      if (stats === null) {
+        if (beforeCreate) yield* hostSync(() => beforeCreate(current))
+        const created = yield* Effect.result(hostSync(() => mkdirSync(current, { mode: 0o700 })))
+        if (Result.isFailure(created)) {
+          // Another run created it first. It is judged by what it is, not by which run made it.
+          if ((created.failure.original as NodeJS.ErrnoException).code !== 'EEXIST')
+            return yield* Effect.fail(created.failure)
+        }
+        stats = yield* lstatOrNullEffect(current)
+        if (stats === null)
+          return yield* failWith(new CacheRefusal(`${current} could not be created`))
+      }
+      const checkedStats = stats
+      yield* hostSync(() => assertOwned(current, checkedStats, uid))
+    }
+    if ((yield* hostSync(() => realpathSync(directory))) !== directory)
+      return yield* failWith(new CacheRefusal(`${directory} is not its own real path`))
+  })
 }
 
 /**
@@ -356,39 +454,9 @@ function checkAncestors(home: string, uid: number | null): void {
 export function ensurePrivateDirectory(
   home: string,
   directory: string,
-  { beforeCreate }: { beforeCreate?: (path: string) => void } = {}
+  options: { beforeCreate?: (path: string) => void } = {}
 ): void {
-  if (!isAbsolute(home) || !isAbsolute(directory))
-    throw new CacheRefusal('cache home and directory must be absolute')
-  const inside = relative(home, directory)
-  if (inside.startsWith('..') || isAbsolute(inside))
-    throw new CacheRefusal(`${directory} is outside the cache home`)
-  const uid = typeof process.getuid === 'function' ? process.getuid() : null
-
-  // Existing ancestors are checked before anything is created. Missing ones are created with owner-only mode, and every
-  // ancestor is checked again afterwards, so a component that appeared meanwhile is judged by what it is.
-  checkAncestors(home, uid)
-  if (lstatOrNull(home) === null) mkdirSync(home, { recursive: true, mode: 0o700 })
-  checkAncestors(home, uid)
-  let current = home
-  for (const part of ['', ...inside.split(sep).filter(Boolean)]) {
-    if (part) current = join(current, part)
-    let stats = lstatOrNull(current)
-    if (stats === null) {
-      beforeCreate?.(current)
-      try {
-        mkdirSync(current, { mode: 0o700 })
-      } catch (error) {
-        // Another run created it first. It is judged by what it is, not by which run made it.
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      }
-      stats = lstatOrNull(current)
-      if (stats === null) throw new CacheRefusal(`${current} could not be created`)
-    }
-    assertOwned(current, stats, uid)
-  }
-  if (realpathSync(directory) !== directory)
-    throw new CacheRefusal(`${directory} is not its own real path`)
+  runHostSync(ensurePrivateDirectoryEffect(home, directory, options))
 }
 
 function alive(pid: number): boolean {
@@ -417,25 +485,32 @@ const parseToken = (content: string): LockToken | null => {
 }
 
 /** Publishes `content` at `path` only if nothing is there. The file is complete before it gets its name. */
-function tryCreate(path: string, content: string): boolean {
-  const staging = `${path}.${process.pid}.${randomUUID()}`
-  writeFileSync(staging, content)
-  try {
-    linkSync(staging, path)
-    return true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
-    throw error
-  } finally {
-    rmSync(staging, { force: true })
-  }
+function tryCreateEffect(
+  path: string,
+  content: string
+): Effect.Effect<boolean, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const staging = `${path}.${process.pid}.${randomUUID()}`
+    yield* hostSync(() => writeFileSync(staging, content))
+    return yield* hostSync(() => {
+      try {
+        linkSync(staging, path)
+        return true
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+        throw error
+      }
+    }).pipe(Effect.ensuring(hostSync(() => rmSync(staging, { force: true })).pipe(Effect.orDie)))
+  })
 }
 
 /** Replaces `path` with `content` atomically. Used only by the owner of a lock, for its own run record. */
-function replace(path: string, content: string): void {
-  const staging = `${path}.${process.pid}.${randomUUID()}`
-  writeFileSync(staging, content)
-  renameSync(staging, path)
+function replaceEffect(path: string, content: string): Effect.Effect<void, HostOperationFailure> {
+  return hostSync(() => {
+    const staging = `${path}.${process.pid}.${randomUUID()}`
+    writeFileSync(staging, content)
+    renameSync(staging, path)
+  })
 }
 
 /**
@@ -446,66 +521,85 @@ function replace(path: string, content: string): void {
  * being absent, not a failure, so the read reports `null` and the caller waits for the lock again. The check is what
  * refuses a symbolic link before it is followed, so it stays in front of the read.
  */
-function readRegular(path: string, beforeRead?: (path: string) => void): string | null {
-  const stats = lstatOrNull(path)
-  if (stats === null) return null
-  if (!stats.isFile()) throw new LockRefused(`${path} is not a regular file`)
-  beforeRead?.(path)
-  try {
-    return readFileSync(path, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
+function readRegularEffect(
+  path: string,
+  beforeRead?: (path: string) => void
+): Effect.Effect<string | null, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const stats = yield* lstatOrNullEffect(path)
+    if (stats === null) return null
+    if (!stats.isFile()) return yield* failWith(new LockRefused(`${path} is not a regular file`))
+    if (beforeRead) yield* hostSync(() => beforeRead(path))
+    return yield* hostSync(() => {
+      try {
+        return readFileSync(path, 'utf8')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+        throw error
+      }
+    })
+  })
 }
 
 /**
  * Whether the lock's owner is gone. `live` = the owner process runs, or a process group it recorded is still running;
  * `dead` = neither; a malformed lock or run record is refused rather than judged.
  */
-function ownerState(
+function ownerStateEffect(
   lock: string,
   content: string,
   hooks: LockHooks = {}
-): { state: 'live' | 'dead'; owner: LockToken } {
-  const owner = parseToken(content)
-  if (owner === null) throw new LockRefused(`${lock} is not a recognised lock record`)
-  if (alive(owner.pid)) return { state: 'live', owner }
-  const run = readRegular(`${lock}.run`, hooks.beforeRead)
-  if (run === null) return { state: 'dead', owner }
-  const record = parseToken(run)
-  if (record === null) throw new LockRefused(`${lock}.run is not a recognised run record`)
-  if (record.uuid !== owner.uuid) return { state: 'dead', owner }
-  return { state: groupAlive(record.pid) ? 'live' : 'dead', owner }
+): Effect.Effect<{ state: 'live' | 'dead'; owner: LockToken }, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const owner = parseToken(content)
+    if (owner === null)
+      return yield* failWith(new LockRefused(`${lock} is not a recognised lock record`))
+    if (alive(owner.pid)) return { state: 'live', owner }
+    const run = yield* readRegularEffect(`${lock}.run`, hooks.beforeRead)
+    if (run === null) return { state: 'dead', owner }
+    const record = parseToken(run)
+    if (record === null)
+      return yield* failWith(new LockRefused(`${lock}.run is not a recognised run record`))
+    if (record.uuid !== owner.uuid) return { state: 'dead', owner }
+    return { state: groupAlive(record.pid) ? 'live' : 'dead', owner }
+  })
 }
 
 /**
  * Removes the dead lock `observed` while holding the reclaim mutex, after checking under the mutex that it still holds
  * the same bytes and is still dead. A held mutex is never broken: the caller waits, bounded by its timeout.
  */
-async function reclaimDead(
+function reclaimDeadEffect(
   lock: string,
   observed: string,
   owner: LockToken,
   hooks: LockHooks
-): Promise<boolean> {
-  const mutex = `${lock}.reclaim`
-  const mine = newToken()
-  if (!tryCreate(mutex, mine)) return false
-  try {
-    await hooks.reclaimLocked?.()
-    if (readRegular(lock, hooks.beforeRead) !== observed) return false
-    if (ownerState(lock, observed, hooks).state !== 'dead') return false
-    // The stale lock still excludes every successor, so its run record is removed first: no successor can register
-    // a new run record that this removal could then take away. The lock goes last.
-    const run = readRegular(`${lock}.run`, hooks.beforeRead)
-    if (run !== null && parseToken(run)?.uuid === owner.uuid) rmSync(`${lock}.run`, { force: true })
-    await hooks.reclaimRunRemoved?.()
-    rmSync(lock, { force: true })
-    return true
-  } finally {
-    if (readRegular(mutex, hooks.beforeRead) === mine) rmSync(mutex, { force: true })
-  }
+): Effect.Effect<boolean, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const mutex = `${lock}.reclaim`
+    const mine = newToken()
+    if (!(yield* tryCreateEffect(mutex, mine))) return false
+    return yield* Effect.gen(function* () {
+      if (hooks.reclaimLocked) yield* hostNative(() => hooks.reclaimLocked!())
+      if ((yield* readRegularEffect(lock, hooks.beforeRead)) !== observed) return false
+      if ((yield* ownerStateEffect(lock, observed, hooks)).state !== 'dead') return false
+      // The stale lock still excludes every successor, so its run record is removed first: no successor can register
+      // a new run record that this removal could then take away. The lock goes last.
+      const run = yield* readRegularEffect(`${lock}.run`, hooks.beforeRead)
+      if (run !== null && parseToken(run)?.uuid === owner.uuid)
+        yield* hostSync(() => rmSync(`${lock}.run`, { force: true }))
+      if (hooks.reclaimRunRemoved) yield* hostNative(() => hooks.reclaimRunRemoved!())
+      yield* hostSync(() => rmSync(lock, { force: true }))
+      return true
+    }).pipe(
+      Effect.ensuring(
+        Effect.gen(function* () {
+          if ((yield* readRegularEffect(mutex, hooks.beforeRead)) === mine)
+            yield* hostSync(() => rmSync(mutex, { force: true }))
+        }).pipe(Effect.orDie)
+      )
+    )
+  })
 }
 
 /**
@@ -513,22 +607,77 @@ async function reclaimDead(
  * lock is left in place: the next run finds its owner dead, sees the group still running, and waits. A malformed or foreign
  * file is left alone too.
  */
-function release(
+function releaseEffect(
   lock: string,
   run: string,
   mine: string,
   uuid: string,
   hooks: LockHooks = {}
-): void {
-  try {
-    if (readRegular(lock, hooks.beforeRead) !== mine) return
-    const record = parseToken(readRegular(run, hooks.beforeRead) ?? '')
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    if ((yield* readRegularEffect(lock, hooks.beforeRead)) !== mine) return
+    const record = parseToken((yield* readRegularEffect(run, hooks.beforeRead)) ?? '')
     if (record !== null && record.uuid === uuid && groupAlive(record.pid)) return
-    if (record !== null && record.uuid === uuid) rmSync(run, { force: true })
-    rmSync(lock, { force: true })
-  } catch (error) {
-    if (!(error instanceof LockRefused)) throw error
-  }
+    if (record !== null && record.uuid === uuid) yield* hostSync(() => rmSync(run, { force: true }))
+    yield* hostSync(() => rmSync(lock, { force: true }))
+  }).pipe(
+    Effect.catch((failure) =>
+      failure.original instanceof LockRefused ? Effect.void : Effect.fail(failure)
+    )
+  )
+}
+
+function withLockProgramEffect<T>(
+  directory: string,
+  work: (register: Register) => Effect.Effect<T, HostOperationFailure>,
+  { timeoutMs = LOCK_TIMEOUT_MS, pollMs = LOCK_POLL_MS, hooks = {} }: LockOptions = {}
+): Effect.Effect<T, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const lock = `${directory}.lock`
+    const run = `${lock}.run`
+    yield* hostSync(() => mkdirSync(dirname(directory), { recursive: true, mode: 0o700 }))
+    const mine = newToken()
+    // newToken() writes the form parseToken() reads, so the token is always understood.
+    const { uuid } = parseToken(mine)!
+    const deadline = Date.now() + timeoutMs
+    let waiting = 'the owner is live'
+    for (;;) {
+      if (yield* tryCreateEffect(lock, mine)) break
+      if (Date.now() >= deadline)
+        return yield* failWith(
+          new Error(`timed out waiting for the cache lock ${lock} (${waiting})`)
+        )
+      const observed = yield* readRegularEffect(lock, hooks.beforeRead)
+      if (observed === null) continue
+      const { state, owner } = yield* ownerStateEffect(lock, observed, hooks)
+      if (state === 'dead') {
+        if (hooks.staleObserved) yield* hostNative(() => hooks.staleObserved!())
+        if (yield* reclaimDeadEffect(lock, observed, owner, hooks)) continue
+        waiting = `the reclaim mutex ${lock}.reclaim is held`
+      } else {
+        waiting = `owner ${owner.pid} is live`
+      }
+      yield* Effect.sleep(pollMs)
+    }
+    // A run record present when a lock is newly acquired was left by something other than a clean release, and it may
+    // describe a group that is still running. It is preserved, never overwritten, and nothing is run.
+    const leftoverResult = yield* Effect.result(readRegularEffect(run, hooks.beforeRead))
+    if (Result.isFailure(leftoverResult)) {
+      if ((yield* readRegularEffect(lock, hooks.beforeRead)) === mine)
+        yield* hostSync(() => rmSync(lock, { force: true }))
+      return yield* Effect.fail(leftoverResult.failure)
+    }
+    if (leftoverResult.success !== null) {
+      if ((yield* readRegularEffect(lock, hooks.beforeRead)) === mine)
+        yield* hostSync(() => rmSync(lock, { force: true }))
+      return yield* failWith(
+        new LockRefused(`${run} is left from an earlier run; it is kept and nothing was run`)
+      )
+    }
+    return yield* work((pid: number) => runHostSync(replaceEffect(run, `${pid}\n${uuid}`))).pipe(
+      Effect.ensuring(releaseEffect(lock, run, mine, uuid, hooks).pipe(Effect.orDie))
+    )
+  })
 }
 
 /**
@@ -541,53 +690,53 @@ function release(
  * `hooks.beforeRead` runs after a lock or run record has been checked and before it is read, so a test can remove it in
  * that window and prove what the run does when the file it was reading is released. Tests use them to force interleavings.
  */
-export async function withLock<T>(
+export function withLock<T>(
   directory: string,
   work: (register: Register) => T | Promise<T>,
-  { timeoutMs = LOCK_TIMEOUT_MS, pollMs = LOCK_POLL_MS, hooks = {} }: LockOptions = {}
+  options: LockOptions = {}
 ): Promise<T> {
-  const lock = `${directory}.lock`
-  const run = `${lock}.run`
-  mkdirSync(dirname(directory), { recursive: true, mode: 0o700 })
-  const mine = newToken()
-  // newToken() writes the form parseToken() reads, so the token is always understood.
-  const { uuid } = parseToken(mine)!
-  const deadline = Date.now() + timeoutMs
-  let waiting = 'the owner is live'
-  for (;;) {
-    if (tryCreate(lock, mine)) break
-    if (Date.now() >= deadline)
-      throw new Error(`timed out waiting for the cache lock ${lock} (${waiting})`)
-    const observed = readRegular(lock, hooks.beforeRead)
-    if (observed === null) continue
-    const { state, owner } = ownerState(lock, observed, hooks)
-    if (state === 'dead') {
-      await hooks.staleObserved?.()
-      if (await reclaimDead(lock, observed, owner, hooks)) continue
-      waiting = `the reclaim mutex ${lock}.reclaim is held`
-    } else {
-      waiting = `owner ${owner.pid} is live`
-    }
-    await sleep(pollMs)
-  }
-  // A run record present when a lock is newly acquired was left by something other than a clean release, and it may
-  // describe a group that is still running. It is preserved, never overwritten, and nothing is run.
-  let leftover
-  try {
-    leftover = readRegular(run, hooks.beforeRead)
-  } catch (error) {
-    if (readRegular(lock, hooks.beforeRead) === mine) rmSync(lock, { force: true })
-    throw error
-  }
-  if (leftover !== null) {
-    if (readRegular(lock, hooks.beforeRead) === mine) rmSync(lock, { force: true })
-    throw new LockRefused(`${run} is left from an earlier run; it is kept and nothing was run`)
-  }
-  try {
-    return await work((pid: number) => replace(run, `${pid}\n${uuid}`))
-  } finally {
-    release(lock, run, mine, uuid, hooks)
-  }
+  return runHostEffect(
+    withLockProgramEffect(
+      directory,
+      (register) => hostNative(() => Promise.resolve(work(register))),
+      options
+    )
+  )
+}
+
+function runUnderLockEffect<T>({
+  plan,
+  replan,
+  run,
+}: {
+  plan: SharedCachePlan
+  replan: () => CachePlan
+  run: (register: Register) => Effect.Effect<T, HostOperationFailure>
+}): Effect.Effect<LockedOutcome<T>, HostOperationFailure> {
+  return withLockProgramEffect(plan.directory, (register) =>
+    Effect.gen(function* () {
+      const current = yield* hostSync(() => replan())
+      if (
+        current.mode !== plan.mode ||
+        !('directory' in current) ||
+        current.directory !== plan.directory
+      )
+        return {
+          replanned: true,
+          reason: 'the checkout changed while waiting for the cache lock',
+        } as LockedOutcome<T>
+      const prepared = yield* Effect.result(
+        ensurePrivateDirectoryEffect(current.cacheHome, current.directory)
+      )
+      if (Result.isFailure(prepared)) {
+        return {
+          replanned: true,
+          reason: directoryCategory(prepared.failure.original),
+        } as LockedOutcome<T>
+      }
+      return { replanned: false, value: yield* run(register) } as LockedOutcome<T>
+    })
+  )
 }
 
 /**
@@ -595,7 +744,7 @@ export async function withLock<T>(
  * its cleanliness or its cache directory no longer matches `plan`, nothing is launched and `{ replanned: true }` is
  * returned, so the caller can run without the shared directory.
  */
-export async function runUnderLock<T>({
+export function runUnderLock<T>({
   plan,
   replan,
   run,
@@ -604,21 +753,13 @@ export async function runUnderLock<T>({
   replan: () => CachePlan
   run: (register: Register) => Promise<T>
 }): Promise<LockedOutcome<T>> {
-  return withLock(plan.directory, async (register) => {
-    const current = replan()
-    if (
-      current.mode !== plan.mode ||
-      !('directory' in current) ||
-      current.directory !== plan.directory
-    )
-      return { replanned: true, reason: 'the checkout changed while waiting for the cache lock' }
-    try {
-      ensurePrivateDirectory(current.cacheHome, current.directory)
-    } catch (error) {
-      return { replanned: true, reason: directoryCategory(error) }
-    }
-    return { replanned: false, value: await run(register) }
-  })
+  return runHostEffect(
+    runUnderLockEffect({
+      plan,
+      replan,
+      run: (register) => hostNative(() => run(register)),
+    })
+  )
 }
 
 /** Argument parsing: an optional task name, then everything after `--` goes to `vp run` unchanged. */
@@ -660,17 +801,18 @@ export function withGitExcludesFile(env: Environment, excludeFile: string): Envi
   }
 }
 
-export function readVitePlusVersion(root: string): string {
+function readVitePlusVersionEffect(root: string): Effect.Effect<string, HostOperationFailure> {
   const manifest = join(root, 'node_modules', 'vite-plus', 'package.json')
-  return existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')).version : 'absent'
+  return hostSync(() =>
+    existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')).version : 'absent'
+  )
 }
 
-/**
- * Runs `vp`. With `register`, `vp` starts in its own process group, which is recorded through `register` so the lock
- * stays held while it runs, and signals go to the whole group. A signal that reaches the wrapper is reported even when
- * `vp` exits 0 after it.
- */
-export function runVp({
+export function readVitePlusVersion(root: string): string {
+  return runHostSync(readVitePlusVersionEffect(root))
+}
+
+function runVpEffect({
   root,
   env,
   args,
@@ -680,33 +822,81 @@ export function runVp({
   env: Environment
   args: readonly string[]
   register?: Register
-}): Promise<VpRun> {
-  return new Promise<VpRun>((done, fail) => {
+}): Effect.Effect<VpRun, HostOperationFailure> {
+  return Effect.callback<VpRun, HostOperationFailure>((resume) => {
     let received: NodeJS.Signals | null = null
+    let settled = false
     const signals: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM']
-    const child = spawn(join(root, 'node_modules', '.bin', 'vp'), args, {
-      cwd: root,
-      env,
-      stdio: 'inherit',
-      detached: register !== undefined,
-    })
-    if (register && child.pid !== undefined) register(child.pid)
-    const forward = (signal: NodeJS.Signals) => {
-      received = signal
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(join(root, 'node_modules', '.bin', 'vp'), args, {
+        cwd: root,
+        env,
+        stdio: 'inherit',
+        detached: register !== undefined,
+      })
+      if (register && child.pid !== undefined) register(child.pid)
+    } catch (error) {
+      resume(failWith(error))
+      return
+    }
+    const signalChild = (signal: NodeJS.Signals) => {
       try {
-        if (register) process.kill(-child.pid!, signal)
+        if (register && child.pid !== undefined) process.kill(-child.pid, signal)
         else child.kill(signal)
       } catch {
         // the group has already exited
       }
     }
-    for (const signal of signals) process.on(signal, forward)
-    child.on('error', fail)
-    child.on('exit', (code, signal) => {
+    const forward = (signal: NodeJS.Signals) => {
+      received = signal
+      signalChild(signal)
+    }
+    const detach = () => {
       for (const sig of signals) process.off(sig, forward)
-      done({ code, signal: received ?? signal })
+    }
+    for (const signal of signals) process.on(signal, forward)
+    const onError = (error: Error) => {
+      if (settled) return
+      settled = true
+      detach()
+      resume(failWith(error))
+    }
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return
+      settled = true
+      detach()
+      resume(Effect.succeed({ code, signal: received ?? signal }))
+    }
+    child.once('error', onError)
+    child.once('exit', onExit)
+    return Effect.callback<void>((done) => {
+      detach()
+      child.off('error', onError)
+      child.off('exit', onExit)
+      if (settled || child.exitCode !== null || child.signalCode !== null) {
+        done(Effect.void)
+        return
+      }
+      child.once('exit', () => done(Effect.void))
+      child.once('error', () => done(Effect.void))
+      signalChild(received ?? 'SIGTERM')
     })
   })
+}
+
+/**
+ * Runs `vp`. With `register`, `vp` starts in its own process group, which is recorded through `register` so the lock
+ * stays held while it runs, and signals go to the whole group. A signal that reaches the wrapper is reported even when
+ * `vp` exits 0 after it.
+ */
+export function runVp(options: {
+  root: string
+  env: Environment
+  args: readonly string[]
+  register?: Register
+}): Promise<VpRun> {
+  return runHostEffect(runVpEffect(options))
 }
 
 export function exitCodeFor({
@@ -720,65 +910,93 @@ export function exitCodeFor({
   return code ?? 1
 }
 
-function resolveRoot() {
-  return realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '../..'))
+function resolveRootEffect(): Effect.Effect<string, HostOperationFailure> {
+  return hostSync(() => realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '../..')))
+}
+
+function mainEffect(
+  argv: readonly string[],
+  root?: string
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const resolvedRoot = root ?? (yield* resolveRootEffect())
+    const { task, passthrough } = yield* hostSync(() => parseArgs(argv))
+    const env: Environment = { ...process.env }
+    const replan = () =>
+      planCache({
+        root: resolvedRoot,
+        env,
+        nodeVersion: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        vitePlusVersion: readVitePlusVersion(resolvedRoot),
+        home: homedir(),
+      })
+    let plan = yield* hostSync(() => replan())
+    if (plan.mode !== 'bypass') {
+      const prepared = yield* Effect.result(
+        ensurePrivateDirectoryEffect(plan.cacheHome, plan.directory)
+      )
+      if (Result.isFailure(prepared)) {
+        console.warn(
+          `vp-local-run: not using a shared cache: ${directoryCategory(prepared.failure.original)}`
+        )
+        plan = { mode: 'bypass', reason: 'cache directory refused' }
+      }
+    }
+    const bypassArgs = vpRunArguments({ task, passthrough, cacheEnabled: false })
+    const bypassEffect = (reason: string) =>
+      Effect.gen(function* () {
+        console.log(`vp-local-run: ${task}, no shared cache (${reason})`)
+        const outcome = yield* runVpEffect({ root: resolvedRoot, env, args: bypassArgs })
+        process.exitCode = exitCodeFor(outcome)
+      })
+    if (plan.mode === 'bypass') return yield* bypassEffect(plan.reason)
+
+    const cachedEnv = { ...env, VITE_CACHE_PATH: plan.directory }
+    const args = vpRunArguments({ task, passthrough, cacheEnabled: true })
+    console.log(`vp-local-run: ${task}, ${plan.mode} cache (${plan.reason})`)
+    const locked = yield* Effect.result(
+      runUnderLockEffect({
+        plan,
+        replan,
+        run: (register: Register) =>
+          runVpEffect({ root: resolvedRoot, env: cachedEnv, args, register }),
+      })
+    )
+    if (Result.isFailure(locked)) {
+      if (!(locked.failure.original instanceof LockRefused))
+        return yield* Effect.fail(locked.failure)
+      console.warn(`vp-local-run: not using a shared cache: ${CATEGORY.lockRecord}`)
+      return yield* bypassEffect('lock refused')
+    }
+    const outcome = locked.success
+    if (outcome.replanned) {
+      console.warn(`vp-local-run: ${outcome.reason}; running without the shared cache`)
+      return yield* bypassEffect('checkout changed')
+    }
+    process.exitCode = exitCodeFor(outcome.value)
+  })
 }
 
 /** The command: `argv` after the script name. `root` defaults to the checkout the script lives in. */
-export async function main(argv: readonly string[], root: string = resolveRoot()): Promise<void> {
-  const { task, passthrough } = parseArgs(argv)
-  const env: Environment = { ...process.env }
-  const replan = () =>
-    planCache({
-      root,
-      env,
-      nodeVersion: process.version,
-      platform: process.platform,
-      arch: process.arch,
-      vitePlusVersion: readVitePlusVersion(root),
-      home: homedir(),
-    })
-  let plan = replan()
-  if (plan.mode !== 'bypass') {
-    try {
-      ensurePrivateDirectory(plan.cacheHome, plan.directory)
-    } catch (error) {
-      console.warn(`vp-local-run: not using a shared cache: ${directoryCategory(error)}`)
-      plan = { mode: 'bypass', reason: 'cache directory refused' }
-    }
-  }
-  const bypassArgs = vpRunArguments({ task, passthrough, cacheEnabled: false })
-  const bypass = async (reason: string) => {
-    console.log(`vp-local-run: ${task}, no shared cache (${reason})`)
-    process.exitCode = exitCodeFor(await runVp({ root, env, args: bypassArgs }))
-  }
-  if (plan.mode === 'bypass') return bypass(plan.reason)
-
-  const cachedEnv = { ...env, VITE_CACHE_PATH: plan.directory }
-  const args = vpRunArguments({ task, passthrough, cacheEnabled: true })
-  console.log(`vp-local-run: ${task}, ${plan.mode} cache (${plan.reason})`)
-  let outcome
-  try {
-    outcome = await runUnderLock({
-      plan,
-      replan,
-      run: (register: Register) => runVp({ root, env: cachedEnv, args, register }),
-    })
-  } catch (error) {
-    if (!(error instanceof LockRefused)) throw error
-    console.warn(`vp-local-run: not using a shared cache: ${CATEGORY.lockRecord}`)
-    return bypass('lock refused')
-  }
-  if (outcome.replanned) {
-    console.warn(`vp-local-run: ${outcome.reason}; running without the shared cache`)
-    return bypass('checkout changed')
-  }
-  process.exitCode = exitCodeFor(outcome.value)
+export function main(
+  argv: readonly string[],
+  root: string = runHostSync(resolveRootEffect())
+): Promise<void> {
+  return runHostEffect(mainEffect(argv, root))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main(process.argv.slice(2)).catch((error) => {
-    console.error(failureCategory(error))
-    process.exitCode = 1
-  })
+  await runHostMain(
+    mainEffect(process.argv.slice(2)).pipe(
+      Effect.catch((failure) =>
+        Effect.sync(() => {
+          const error = failure instanceof HostOperationFailure ? failure.original : failure
+          console.error(failureCategory(error))
+          process.exitCode = 1
+        })
+      )
+    )
+  )
 }

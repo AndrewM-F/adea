@@ -1,3 +1,4 @@
+import { Effect, Result } from 'effect'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
@@ -5,6 +6,7 @@ import {
   fallbackImages,
   isRegistryRateLimit,
 } from '../ci/docker-pull-backoff.ts'
+import { HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 
 // The migration-snapshot capture proofs build a disposable PostgreSQL scratch
 // database per run: a capture inventories the whole app schema and the
@@ -104,13 +106,21 @@ const captureStartBudgetMs = 120_000
 // Bounds one removal, so a stuck Docker daemon cannot hold the caller, or a heavy-validation slot, forever.
 const defaultRemovalTimeoutMs = 30_000
 
-export function dockerDaemonAvailable() {
-  const result = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 15_000,
+const failWith = (error: unknown) => Effect.fail(new HostOperationFailure(error))
+
+function dockerDaemonAvailableEffect(): Effect.Effect<boolean, HostOperationFailure> {
+  return hostSync(() => {
+    const result = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 15_000,
+    })
+    return !result.error && result.status === 0
   })
-  return !result.error && result.status === 0
+}
+
+export function dockerDaemonAvailable() {
+  return runHostSync(dockerDaemonAvailableEffect())
 }
 
 // Synchronous sleep; the runner is single-threaded and the next step needs the instance healthy.
@@ -118,17 +128,31 @@ function sleepSync(milliseconds: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 }
 
-export function dockerCaptureRun(args: string[], what: string, timeoutMs?: number): string {
-  const result = spawnSync('docker', args, {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
+function dockerCaptureRunEffect(
+  args: string[],
+  what: string,
+  timeoutMs?: number
+): Effect.Effect<string, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const result = yield* hostSync(() =>
+      spawnSync('docker', args, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
+      })
+    )
+    if (result.error) return yield* failWith(result.error)
+    if (result.status !== 0) {
+      return yield* failWith(
+        new Error(`${what} failed: ${result.stderr.trim() || `exit code ${result.status}`}`)
+      )
+    }
+    return result.stdout.trim()
   })
-  if (result.error) throw result.error
-  if (result.status !== 0) {
-    throw new Error(`${what} failed: ${result.stderr.trim() || `exit code ${result.status}`}`)
-  }
-  return result.stdout.trim()
+}
+
+export function dockerCaptureRun(args: string[], what: string, timeoutMs?: number): string {
+  return runHostSync(dockerCaptureRunEffect(args, what, timeoutMs))
 }
 
 // What an inspection answered.
@@ -155,32 +179,44 @@ const ABSENT_VOLUME = /no such volume/iu
 // object" for one that does not, and with a failure, a timeout or unreadable
 // output when the answer could not be trusted. The last group is never an
 // absence.
-function inspectContainerMounts(name: string, timeoutMs: number): ContainerInspection {
-  const result = spawnSync('docker', ['inspect', '--format', '{{json .Mounts}}', name], {
-    encoding: 'utf8',
-    // SIGKILL, because the bound holds only if the killed client exits.
-    killSignal: 'SIGKILL',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: timeoutMs,
+function inspectContainerMountsEffect(
+  name: string,
+  timeoutMs: number
+): Effect.Effect<ContainerInspection, HostOperationFailure> {
+  return hostSync(() => {
+    const result = spawnSync('docker', ['inspect', '--format', '{{json .Mounts}}', name], {
+      encoding: 'utf8',
+      // SIGKILL, because the bound holds only if the killed client exits.
+      killSignal: 'SIGKILL',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: timeoutMs,
+    })
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
+      return { state: UNREADABLE, reason: 'the inspection timed out' } as ContainerInspection
+    if (result.error)
+      return { state: UNREADABLE, reason: 'the inspection failed' } as ContainerInspection
+    if (result.status === 0) {
+      let mounts
+      try {
+        mounts = JSON.parse(result.stdout)
+      } catch {
+        return {
+          state: UNREADABLE,
+          reason: 'the inspection returned unreadable output',
+        } as ContainerInspection
+      }
+      if (!Array.isArray(mounts)) {
+        return {
+          state: UNREADABLE,
+          reason: 'the inspection returned unreadable output',
+        } as ContainerInspection
+      }
+      return { state: INSPECTED, mounts } as ContainerInspection
+    }
+    // Docker's own answer for a container that is not there, in either spelling it uses.
+    if (ABSENT_CONTAINER.test(result.stderr)) return { state: ABSENT } as ContainerInspection
+    return { state: UNREADABLE, reason: 'the inspection was refused' } as ContainerInspection
   })
-  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
-    return { state: UNREADABLE, reason: 'the inspection timed out' }
-  if (result.error) return { state: UNREADABLE, reason: 'the inspection failed' }
-  if (result.status === 0) {
-    let mounts
-    try {
-      mounts = JSON.parse(result.stdout)
-    } catch {
-      return { state: UNREADABLE, reason: 'the inspection returned unreadable output' }
-    }
-    if (!Array.isArray(mounts)) {
-      return { state: UNREADABLE, reason: 'the inspection returned unreadable output' }
-    }
-    return { state: INSPECTED, mounts }
-  }
-  // Docker's own answer for a container that is not there, in either spelling it uses.
-  if (ABSENT_CONTAINER.test(result.stderr)) return { state: ABSENT }
-  return { state: UNREADABLE, reason: 'the inspection was refused' }
 }
 
 // Whether Docker created one volume itself.
@@ -188,63 +224,87 @@ function inspectContainerMounts(name: string, timeoutMs: number): ContainerInspe
 // A volume Docker reports as absent is gone. A volume whose labels cannot be
 // read is not an answer either: an unreadable volume is never removed, and
 // never reported as one that is not there.
-function inspectVolumeOwnership(volume: string, timeoutMs: number): VolumeInspection {
-  const result = spawnSync(
-    'docker',
-    ['volume', 'inspect', '--format', '{{json .Labels}}', volume],
-    {
-      encoding: 'utf8',
-      // SIGKILL, because the bound holds only if the killed client exits.
-      killSignal: 'SIGKILL',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: timeoutMs,
+function inspectVolumeOwnershipEffect(
+  volume: string,
+  timeoutMs: number
+): Effect.Effect<VolumeInspection, HostOperationFailure> {
+  return hostSync(() => {
+    const result = spawnSync(
+      'docker',
+      ['volume', 'inspect', '--format', '{{json .Labels}}', volume],
+      {
+        encoding: 'utf8',
+        // SIGKILL, because the bound holds only if the killed client exits.
+        killSignal: 'SIGKILL',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: timeoutMs,
+      }
+    )
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
+      return { state: UNREADABLE, reason: 'the inspection timed out' } as VolumeInspection
+    if (result.error)
+      return { state: UNREADABLE, reason: 'the inspection failed' } as VolumeInspection
+    if (result.status === 0) {
+      let labels
+      try {
+        labels = JSON.parse(result.stdout)
+      } catch {
+        return {
+          state: UNREADABLE,
+          reason: 'the inspection returned unreadable output',
+        } as VolumeInspection
+      }
+      if (labels === null || typeof labels !== 'object') {
+        return {
+          state: UNREADABLE,
+          reason: 'the inspection returned unreadable output',
+        } as VolumeInspection
+      }
+      return {
+        state: INSPECTED,
+        anonymous: Object.prototype.hasOwnProperty.call(labels, 'com.docker.volume.anonymous'),
+      } as VolumeInspection
     }
-  )
-  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
-    return { state: UNREADABLE, reason: 'the inspection timed out' }
-  if (result.error) return { state: UNREADABLE, reason: 'the inspection failed' }
-  if (result.status === 0) {
-    let labels
-    try {
-      labels = JSON.parse(result.stdout)
-    } catch {
-      return { state: UNREADABLE, reason: 'the inspection returned unreadable output' }
-    }
-    if (labels === null || typeof labels !== 'object') {
-      return { state: UNREADABLE, reason: 'the inspection returned unreadable output' }
-    }
-    return {
-      state: INSPECTED,
-      anonymous: Object.prototype.hasOwnProperty.call(labels, 'com.docker.volume.anonymous'),
-    }
-  }
-  // Docker's own answer for a volume that is not there.
-  if (ABSENT_VOLUME.test(result.stderr)) return { state: ABSENT }
-  return { state: UNREADABLE, reason: 'the inspection was refused' }
+    // Docker's own answer for a volume that is not there.
+    if (ABSENT_VOLUME.test(result.stderr)) return { state: ABSENT } as VolumeInspection
+    return { state: UNREADABLE, reason: 'the inspection was refused' } as VolumeInspection
+  })
 }
 
 // Removes one container by its exact name. A container Docker reports as absent
 // is already removed. A removal that outlives its bound is killed with SIGKILL
 // and throws, and every other failure throws too. Each error names the container,
 // so a leaked instance fails the run and the operator knows which one to remove.
-function removeNamedContainer(name: string, timeoutMs: number): void {
-  const result = spawnSync('docker', ['rm', '-f', name], {
-    encoding: 'utf8',
-    // SIGKILL, because the bound holds only if the killed client exits.
-    killSignal: 'SIGKILL',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: timeoutMs,
+function removeNamedContainerEffect(
+  name: string,
+  timeoutMs: number
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const result = yield* hostSync(() =>
+      spawnSync('docker', ['rm', '-f', name], {
+        encoding: 'utf8',
+        // SIGKILL, because the bound holds only if the killed client exits.
+        killSignal: 'SIGKILL',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: timeoutMs,
+      })
+    )
+    const subject = `removing the throwaway capture provisioning container ${name}`
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
+      return yield* failWith(new Error(`${subject} timed out after ${timeoutMs} ms`))
+    }
+    if (result.error)
+      return yield* failWith(new Error(`${subject} failed: ${result.error.message}`))
+    if (result.status === 0 || result.stderr.includes('No such container')) return
+    const detail =
+      result.stderr.trim() ||
+      (result.signal ? `ended by ${result.signal}` : `exit code ${result.status}`)
+    return yield* failWith(new Error(`${subject} failed: ${detail}`))
   })
-  const subject = `removing the throwaway capture provisioning container ${name}`
-  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
-    throw new Error(`${subject} timed out after ${timeoutMs} ms`)
-  }
-  if (result.error) throw new Error(`${subject} failed: ${result.error.message}`)
-  if (result.status === 0 || result.stderr.includes('No such container')) return
-  const detail =
-    result.stderr.trim() ||
-    (result.signal ? `ended by ${result.signal}` : `exit code ${result.status}`)
-  throw new Error(`${subject} failed: ${detail}`)
+}
+
+function removeNamedContainer(name: string, timeoutMs: number): void {
+  runHostSync(removeNamedContainerEffect(name, timeoutMs))
 }
 
 // Removes one anonymous volume this helper owns, by its exact name.
@@ -252,25 +312,30 @@ function removeNamedContainer(name: string, timeoutMs: number): void {
 // A volume Docker already removed is gone, and nothing is left to do. Any other
 // failure throws, so a volume that survives fails the run instead of leaving a
 // green result behind a leaked instance.
-function removeOwnedVolume(volume: string): void {
-  const result = spawnSync('docker', ['volume', 'rm', volume], {
-    encoding: 'utf8',
-    // SIGKILL, because the bound holds only if the killed client exits.
-    killSignal: 'SIGKILL',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: volumeRemovalTimeoutMs,
+function removeOwnedVolumeEffect(volume: string): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const result = yield* hostSync(() =>
+      spawnSync('docker', ['volume', 'rm', volume], {
+        encoding: 'utf8',
+        // SIGKILL, because the bound holds only if the killed client exits.
+        killSignal: 'SIGKILL',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: volumeRemovalTimeoutMs,
+      })
+    )
+    const subject = `removing the throwaway volume ${volume}`
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
+      return yield* failWith(new Error(`${subject} timed out after ${volumeRemovalTimeoutMs} ms`))
+    }
+    if (result.error)
+      return yield* failWith(new Error(`${subject} failed: ${result.error.message}`))
+    if (result.status === 0) return
+    if (ABSENT_VOLUME.test(result.stderr)) return
+    const detail =
+      result.stderr.trim() ||
+      (result.signal ? `ended by ${result.signal}` : `exit code ${result.status}`)
+    return yield* failWith(new Error(`${subject} failed: ${detail}`))
   })
-  const subject = `removing the throwaway volume ${volume}`
-  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
-    throw new Error(`${subject} timed out after ${volumeRemovalTimeoutMs} ms`)
-  }
-  if (result.error) throw new Error(`${subject} failed: ${result.error.message}`)
-  if (result.status === 0) return
-  if (ABSENT_VOLUME.test(result.stderr)) return
-  const detail =
-    result.stderr.trim() ||
-    (result.signal ? `ended by ${result.signal}` : `exit code ${result.status}`)
-  throw new Error(`${subject} failed: ${detail}`)
 }
 
 // Removes the volumes that are still on the host, by their exact identities.
@@ -279,17 +344,21 @@ function removeOwnedVolume(volume: string): void {
 // ones that could not be removed stay pending, so a later attempt takes them.
 // The pending set is the handle's own: it holds the exact identities that are
 // still there.
-function removePendingVolumes(pending: Set<string>): Error[] {
-  const failures: Error[] = []
-  for (const volume of pending) {
-    try {
-      removeOwnedVolume(volume)
-      pending.delete(volume)
-    } catch (error) {
-      failures.push(error as Error)
+function removePendingVolumesEffect(
+  pending: Set<string>
+): Effect.Effect<Error[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const failures: Error[] = []
+    for (const volume of pending) {
+      const removed = yield* Effect.result(removeOwnedVolumeEffect(volume))
+      if (Result.isSuccess(removed)) {
+        pending.delete(volume)
+      } else {
+        failures.push(removed.failure.original as Error)
+      }
     }
-  }
-  return failures
+    return failures
+  })
 }
 
 // Inspects the ownership of the candidates again, now that the container that
@@ -299,33 +368,38 @@ function removePendingVolumes(pending: Set<string>): Error[] {
 // removed without a verified anonymous ownership, and it is never lost either:
 // an ownership that is still unreadable keeps the candidate, and the failure
 // with it, so a later attempt can read it again.
-function resolveCandidates(state: CaptureProvisioningState, inspectionTimeoutMs: number): Error[] {
-  const failures: Error[] = []
-  for (const candidate of state.candidates) {
-    const ownership = inspectVolumeOwnership(candidate, inspectionTimeoutMs)
-    if (ownership.state === UNREADABLE) {
-      state.discoveryCertain = false
-      state.discoveryReason = `the volume ${candidate} could not be inspected: ${ownership.reason}`
-      failures.push(
-        new Error(`the throwaway volume ${candidate} could not be inspected: ${ownership.reason}`)
-      )
-      continue
-    }
-    if (ownership.state === ABSENT) {
-      // The volume is gone, so there is nothing left to remove.
+function resolveCandidatesEffect(
+  state: CaptureProvisioningState,
+  inspectionTimeoutMs: number
+): Effect.Effect<Error[], HostOperationFailure> {
+  return Effect.gen(function* () {
+    const failures: Error[] = []
+    for (const candidate of state.candidates) {
+      const ownership = yield* inspectVolumeOwnershipEffect(candidate, inspectionTimeoutMs)
+      if (ownership.state === UNREADABLE) {
+        state.discoveryCertain = false
+        state.discoveryReason = `the volume ${candidate} could not be inspected: ${ownership.reason}`
+        failures.push(
+          new Error(`the throwaway volume ${candidate} could not be inspected: ${ownership.reason}`)
+        )
+        continue
+      }
+      if (ownership.state === ABSENT) {
+        // The volume is gone, so there is nothing left to remove.
+        state.candidates.delete(candidate)
+        continue
+      }
+      if (!ownership.anonymous) {
+        // A named volume can belong to the operator or to another lane, and it is
+        // never this helper's to remove.
+        state.candidates.delete(candidate)
+        continue
+      }
       state.candidates.delete(candidate)
-      continue
+      state.pendingVolumes.add(candidate)
     }
-    if (!ownership.anonymous) {
-      // A named volume can belong to the operator or to another lane, and it is
-      // never this helper's to remove.
-      state.candidates.delete(candidate)
-      continue
-    }
-    state.candidates.delete(candidate)
-    state.pendingVolumes.add(candidate)
-  }
-  return failures
+    return failures
+  })
 }
 
 // Removes the owned container and the anonymous volumes Docker created for it.
@@ -341,118 +415,124 @@ function resolveCandidates(state: CaptureProvisioningState, inspectionTimeoutMs:
 // and the exact identities that are still on the host. A failure is retained
 // until the removal it belongs to is verified, so a later attempt tries it
 // again.
-function cleanupOwnedResources(
+function cleanupOwnedResourcesEffect(
   name: string,
   state: CaptureProvisioningState,
   removalTimeoutMs: number,
   inspectionTimeoutMs: number
-): void {
-  const failures: Error[] = []
-  const inspection = inspectContainerMounts(name, inspectionTimeoutMs)
-  if (inspection.state === UNREADABLE) {
-    // The volumes this container owns are unknown, and unknown is not absent.
-    state.discoveryCertain = false
-    state.discoveryReason = `the container could not be inspected: ${inspection.reason}`
-    failures.push(
-      new Error(
-        `the throwaway capture provisioning container ${name} could not be inspected: ${inspection.reason}`
-      )
-    )
-  }
-  if (inspection.state === ABSENT && !state.discoveryComplete) {
-    if (state.creation === 'not-created') {
-      // The container was never created, so it owned nothing and there is
-      // nothing of it left behind.
-      state.discoveryComplete = true
-    } else {
-      // The creation was never confirmed, so the container may have been
-      // created and removed again, and what it owned is unknown.
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const failures: Error[] = []
+    const inspection = yield* inspectContainerMountsEffect(name, inspectionTimeoutMs)
+    if (inspection.state === UNREADABLE) {
+      // The volumes this container owns are unknown, and unknown is not absent.
       state.discoveryCertain = false
-      state.discoveryReason =
-        'the container may have been created and removed before its volumes could be read'
+      state.discoveryReason = `the container could not be inspected: ${inspection.reason}`
       failures.push(
         new Error(
-          `the anonymous volumes of the throwaway capture provisioning container ${name} are still unknown: ${state.discoveryReason}`
+          `the throwaway capture provisioning container ${name} could not be inspected: ${inspection.reason}`
         )
       )
     }
-  }
-  if (inspection.state === INSPECTED) {
-    state.discoveryComplete = true
-    for (const mount of inspection.mounts) {
-      if (mount?.Type !== 'volume') continue
-      if (typeof mount?.Name !== 'string' || !mount.Name) continue
-      const ownership = inspectVolumeOwnership(mount.Name, inspectionTimeoutMs)
-      if (ownership.state === UNREADABLE) {
-        // The candidate is kept: its ownership is not verified, so it is never
-        // removed, and it is not lost either.
-        state.candidates.add(mount.Name)
+    if (inspection.state === ABSENT && !state.discoveryComplete) {
+      if (state.creation === 'not-created') {
+        // The container was never created, so it owned nothing and there is
+        // nothing of it left behind.
+        state.discoveryComplete = true
+      } else {
+        // The creation was never confirmed, so the container may have been
+        // created and removed again, and what it owned is unknown.
         state.discoveryCertain = false
-        state.discoveryReason = `the volume ${mount.Name} could not be inspected: ${ownership.reason}`
+        state.discoveryReason =
+          'the container may have been created and removed before its volumes could be read'
         failures.push(
           new Error(
-            `the throwaway volume ${mount.Name} could not be inspected: ${ownership.reason}`
+            `the anonymous volumes of the throwaway capture provisioning container ${name} are still unknown: ${state.discoveryReason}`
           )
         )
-        continue
       }
-      if (ownership.state === ABSENT) continue
-      if (!ownership.anonymous) {
-        // A named volume can belong to the operator or to another lane, and it is
-        // never this helper's to remove.
-        state.candidates.delete(mount.Name)
-        continue
-      }
-      state.candidates.delete(mount.Name)
-      state.pendingVolumes.add(mount.Name)
     }
-  }
-  // The container is known and owned, so it is removed even when the
-  // inspection of its mounts was uncertain.
-  try {
-    removeNamedContainer(name, removalTimeoutMs)
-    // The removal is verified only when Docker confirmed it.
-    state.containerRemoved = true
-  } catch (error) {
-    state.containerRemoved = false
-    // The volumes that are still on the host are named, so the operator knows
-    // what the failed removal left behind.
-    const owned = [...state.pendingVolumes]
-    const removalFailure = error as Error
-    failures.push(
-      owned.length
-        ? new Error(
-            `${removalFailure.message}; its anonymous volume ${owned.join(', ')} was not removed with it`,
-            { cause: removalFailure }
+    if (inspection.state === INSPECTED) {
+      state.discoveryComplete = true
+      for (const mount of inspection.mounts) {
+        if (mount?.Type !== 'volume') continue
+        if (typeof mount?.Name !== 'string' || !mount.Name) continue
+        const ownership = yield* inspectVolumeOwnershipEffect(mount.Name, inspectionTimeoutMs)
+        if (ownership.state === UNREADABLE) {
+          // The candidate is kept: its ownership is not verified, so it is never
+          // removed, and it is not lost either.
+          state.candidates.add(mount.Name)
+          state.discoveryCertain = false
+          state.discoveryReason = `the volume ${mount.Name} could not be inspected: ${ownership.reason}`
+          failures.push(
+            new Error(
+              `the throwaway volume ${mount.Name} could not be inspected: ${ownership.reason}`
+            )
           )
-        : removalFailure
+          continue
+        }
+        if (ownership.state === ABSENT) continue
+        if (!ownership.anonymous) {
+          // A named volume can belong to the operator or to another lane, and it is
+          // never this helper's to remove.
+          state.candidates.delete(mount.Name)
+          continue
+        }
+        state.candidates.delete(mount.Name)
+        state.pendingVolumes.add(mount.Name)
+      }
+    }
+    // The container is known and owned, so it is removed even when the
+    // inspection of its mounts was uncertain.
+    const removed = yield* Effect.result(
+      hostSync(() => removeNamedContainer(name, removalTimeoutMs))
     )
-  }
-  // The candidates are inspected again now that the container that held them is
-  // gone, so a volume whose ownership is only unknown right now can still be
-  // removed.
-  failures.push(...resolveCandidates(state, inspectionTimeoutMs))
-  // Every known volume is attempted, even when an earlier one failed.
-  failures.push(...removePendingVolumes(state.pendingVolumes))
-  // The volumes are known when the container's mounts were read and no mount id
-  // is left unaccounted for.
-  state.discoveryCertain = state.discoveryComplete && state.candidates.size === 0
-  if (state.pendingVolumes.size > 0) {
-    failures.push(
-      new Error(
-        `the anonymous volumes of the throwaway capture provisioning container ${name} are still on the host: ${[...state.pendingVolumes].join(', ')}`
+    if (Result.isSuccess(removed)) {
+      // The removal is verified only when Docker confirmed it.
+      state.containerRemoved = true
+    } else {
+      state.containerRemoved = false
+      // The volumes that are still on the host are named, so the operator knows
+      // what the failed removal left behind.
+      const owned = [...state.pendingVolumes]
+      const removalFailure = removed.failure.original as Error
+      failures.push(
+        owned.length
+          ? new Error(
+              `${removalFailure.message}; its anonymous volume ${owned.join(', ')} was not removed with it`,
+              { cause: removalFailure }
+            )
+          : removalFailure
+      )
+    }
+    // The candidates are inspected again now that the container that held them is
+    // gone, so a volume whose ownership is only unknown right now can still be
+    // removed.
+    failures.push(...(yield* resolveCandidatesEffect(state, inspectionTimeoutMs)))
+    // Every known volume is attempted, even when an earlier one failed.
+    failures.push(...(yield* removePendingVolumesEffect(state.pendingVolumes)))
+    // The volumes are known when the container's mounts were read and no mount id
+    // is left unaccounted for.
+    state.discoveryCertain = state.discoveryComplete && state.candidates.size === 0
+    if (state.pendingVolumes.size > 0) {
+      failures.push(
+        new Error(
+          `the anonymous volumes of the throwaway capture provisioning container ${name} are still on the host: ${[...state.pendingVolumes].join(', ')}`
+        )
+      )
+    }
+    if (failures.length === 0) return
+    if (failures.length === 1) return yield* failWith(failures[0])
+    // The message carries every failure, so the operator learns what is still on the host.
+    return yield* failWith(
+      new AggregateError(
+        failures,
+        `the throwaway capture provisioning cleanup did not finish: ${failures
+          .map((failure) => failure.message)
+          .join('; ')}`
       )
     )
-  }
-  if (failures.length === 0) return
-  if (failures.length === 1) throw failures[0]
-  // The message carries every failure, so the operator learns what is still on the host.
-  throw new AggregateError(
-    failures,
-    `the throwaway capture provisioning cleanup did not finish: ${failures
-      .map((failure) => failure.message)
-      .join('; ')}`
-  )
+  })
 }
 
 // Ties one handle's removal to the process. The exit listener covers a normal exit and an error exit (an
@@ -524,7 +604,7 @@ function limited(result: CaptureStartResult): boolean {
 // which image runs. Only a registry rate limit on the canonical reference moves on; a failing fallback
 // is logged and the next registry is tried. `start` returns a spawnSync result; every
 // caller that starts a container from this image goes through here, so none pulls it bare.
-export function startFromCaptureImage(
+function startFromCaptureImageEffect(
   start: (image: string, remainingMs: number) => CaptureStartResult,
   {
     backoffMs = defaultPullBackoffMs,
@@ -532,75 +612,283 @@ export function startFromCaptureImage(
     now = Date.now,
     sleep = sleepSync,
   }: CaptureImageOptions = {}
-): CaptureStartResult {
-  const [canonical, ...fallbacks] = [
-    captureProvisioningImage,
-    ...fallbackImages(captureProvisioningImage),
-  ]
-  // One deadline covers every attempt and every wait, so the retries can never outlast the caller's
-  // startup budget. Each attempt is told how long it has left and must bound itself to that.
-  const deadline = now() + budgetMs
-  const remaining = () => deadline - now()
-  let last
-  for (let retry = 0; ; retry += 1) {
-    last = start(canonical, remaining())
-    // Only a rate limit on the canonical reference moves on: any other outcome there is final.
-    if (last.error || !limited(last)) return last
-    console.warn(`Container registry rate-limited an image pull for ${canonical}.`)
-    for (const image of fallbacks) {
-      if (remaining() <= 0) return last
-      last = start(image, remaining())
-      if (last.error || last.status === 0) return last
-      // A fallback that fails, rate-limited or not, must not hide the registries after it.
-      console.warn(`Starting from ${image} failed: ${last.stderr.trim() || `exit ${last.status}`}`)
+): Effect.Effect<CaptureStartResult, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const [canonical, ...fallbacks] = [
+      captureProvisioningImage,
+      ...fallbackImages(captureProvisioningImage),
+    ]
+    // One deadline covers every attempt and every wait, so the retries can never outlast the caller's
+    // startup budget. Each attempt is told how long it has left and must bound itself to that.
+    const deadline = (yield* hostSync(() => now())) + budgetMs
+    const remaining = () => hostSync(() => deadline - now())
+    let last
+    for (let retry = 0; ; retry += 1) {
+      const left = yield* remaining()
+      last = yield* hostSync(() => start(canonical, left))
+      // Only a rate limit on the canonical reference moves on: any other outcome there is final.
+      if (last.error || !limited(last)) return last
+      console.warn(`Container registry rate-limited an image pull for ${canonical}.`)
+      for (const image of fallbacks) {
+        const fallbackLeft = yield* remaining()
+        if (fallbackLeft <= 0) return last
+        last = yield* hostSync(() => start(image, fallbackLeft))
+        if (last.error || last.status === 0) return last
+        // A fallback that fails, rate-limited or not, must not hide the registries after it.
+        console.warn(
+          `Starting from ${image} failed: ${last.stderr.trim() || `exit ${last.status}`}`
+        )
+      }
+      // A wait that would leave no time for another attempt ends the retries instead of sleeping.
+      if (retry >= backoffMs.length || (yield* remaining()) <= backoffMs[retry]) return last
+      console.warn(
+        `Container registries rate-limited the capture image pull; retry ${retry + 1} of ${backoffMs.length} in ${backoffMs[retry] / 1000}s.`
+      )
+      yield* hostSync(() => sleep(backoffMs[retry]))
     }
-    // A wait that would leave no time for another attempt ends the retries instead of sleeping.
-    if (retry >= backoffMs.length || remaining() <= backoffMs[retry]) return last
-    console.warn(
-      `Container registries rate-limited the capture image pull; retry ${retry + 1} of ${backoffMs.length} in ${backoffMs[retry] / 1000}s.`
-    )
-    sleep(backoffMs[retry])
-  }
+  })
+}
+
+export function startFromCaptureImage(
+  start: (image: string, remainingMs: number) => CaptureStartResult,
+  options: CaptureImageOptions = {}
+): CaptureStartResult {
+  return runHostSync(startFromCaptureImageEffect(start, options))
 }
 
 // Runs the throwaway container. The container name is fixed up front, so every attempt is removed by
 // the same cleanup, and a start that fails before the container exists leaves nothing to remove.
-function runCaptureContainer(name: string, password: string, options: CaptureImageOptions): void {
-  const result = startFromCaptureImage(
-    (image, remainingMs) =>
-      spawnSync(
-        'docker',
-        [
-          'run',
-          '-d',
-          '--rm',
-          // Loopback-only ephemeral host port: a plain `-P` publishes the port on
-          // every host interface, which would put the throwaway instance on the
-          // LAN. The mapping is read back below instead of guessing a port.
-          '-p',
-          '127.0.0.1::5432',
-          '--name',
-          name,
-          '-e',
-          `POSTGRES_PASSWORD=${password}`,
-          image,
-        ],
-        {
-          encoding: 'utf8',
-          // SIGKILL, because the bound holds only if the killed client exits.
-          killSignal: 'SIGKILL',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: Math.max(1, remainingMs),
-        }
-      ),
-    options
-  )
-  if (result.error) throw result.error
-  if (result.status !== 0) {
-    throw new Error(
-      `starting the throwaway capture provisioning container (${captureProvisioningImage}) failed: ${result.stderr.trim() || `exit code ${result.status}`}`
+function runCaptureContainerEffect(
+  name: string,
+  password: string,
+  options: CaptureImageOptions
+): Effect.Effect<void, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const result = yield* startFromCaptureImageEffect(
+      (image, remainingMs) =>
+        spawnSync(
+          'docker',
+          [
+            'run',
+            '-d',
+            '--rm',
+            // Loopback-only ephemeral host port: a plain `-P` publishes the port on
+            // every host interface, which would put the throwaway instance on the
+            // LAN. The mapping is read back below instead of guessing a port.
+            '-p',
+            '127.0.0.1::5432',
+            '--name',
+            name,
+            '-e',
+            `POSTGRES_PASSWORD=${password}`,
+            image,
+          ],
+          {
+            encoding: 'utf8',
+            // SIGKILL, because the bound holds only if the killed client exits.
+            killSignal: 'SIGKILL',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: Math.max(1, remainingMs),
+          }
+        ),
+      options
     )
-  }
+    if (result.error) return yield* failWith(result.error)
+    if (result.status !== 0) {
+      return yield* failWith(
+        new Error(
+          `starting the throwaway capture provisioning container (${captureProvisioningImage}) failed: ${result.stderr.trim() || `exit code ${result.status}`}`
+        )
+      )
+    }
+  })
+}
+
+function startCaptureProvisioningEffect(
+  register: (handle: CaptureProvisioningHandle) => void = () => {},
+  {
+    removalTimeoutMs = defaultRemovalTimeoutMs,
+    inspectionTimeoutMs = defaultInspectionTimeoutMs,
+    backoffMs = defaultPullBackoffMs,
+    budgetMs = captureStartBudgetMs,
+    manageSignals = true,
+  }: CaptureProvisioningOptions = {}
+): Effect.Effect<CaptureProvisioningHandle | null, HostOperationFailure> {
+  return Effect.gen(function* () {
+    if (!(yield* dockerDaemonAvailableEffect())) return null
+    // Random hex doubles as URL-safe: no percent-encoding concerns in the URL.
+    const password = randomBytes(24).toString('hex')
+    const name = `adea-capture-prov-${randomBytes(6).toString('hex')}`
+    // What the cleanup has established so far.
+    const state: CaptureProvisioningState = {
+      // Whether the container was created at all: 'not-attempted' before the run
+      // is issued, 'not-created' when the image never arrived, 'attempted' when
+      // the run was issued but never confirmed the creation, and 'created' when
+      // the run succeeded. Only a proved non-creation clears the uncertainty
+      // about the volumes the container owned.
+      creation: 'not-attempted',
+      // Whether the container's removal was verified. It is verified only when
+      // Docker confirmed it, so a removal that failed is tried again.
+      containerRemoved: false,
+      // Whether the container's mounts were read at least once.
+      discoveryComplete: false,
+      // Whether every mount id is accounted for: the mounts were read and no
+      // candidate is unresolved. An unresolved discovery is not an absence, and
+      // it keeps failing until a discovery completes.
+      discoveryCertain: false,
+      discoveryReason: 'the container was never inspected',
+      // The mount ids whose ownership could not be read. They are never removed
+      // without a verified anonymous ownership, and they are never lost.
+      candidates: new Set(),
+      // The exact identities of the volumes that are still on the host.
+      pendingVolumes: new Set(),
+    }
+    let stopped = false
+    const stopOwnedResourcesEffect = (): Effect.Effect<void, HostOperationFailure> =>
+      Effect.gen(function* () {
+        if (!state.containerRemoved) {
+          // The container's removal was not verified, so it is tried again, and
+          // the volumes it owns are discovered again.
+          yield* cleanupOwnedResourcesEffect(
+            name,
+            state,
+            removalTimeoutMs,
+            inspectionTimeoutMs
+          ).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                // The exit listener is detached only once the container is verified
+                // gone, so a removal that failed is retried when the process ends.
+                if (state.containerRemoved) detachExit()
+              })
+            )
+          )
+          return
+        }
+        // The container is verified gone. The candidates whose ownership could not
+        // be read are inspected again first, now that nothing holds them, so a
+        // volume whose ownership only became readable is removed in this same
+        // attempt. The verified pending volumes are removed afterwards, so every
+        // one of them is gone before the cleanup reports itself clean.
+        const failures: Error[] = []
+        failures.push(...(yield* resolveCandidatesEffect(state, inspectionTimeoutMs)))
+        failures.push(...(yield* removePendingVolumesEffect(state.pendingVolumes)))
+        state.discoveryCertain = state.discoveryComplete && state.candidates.size === 0
+        if (!state.discoveryCertain) {
+          failures.push(
+            new Error(
+              `the anonymous volumes of the throwaway capture provisioning container ${name} are still unknown: ${state.discoveryReason}`
+            )
+          )
+        }
+        if (state.pendingVolumes.size > 0) {
+          failures.push(
+            new Error(
+              `the anonymous volumes of the throwaway capture provisioning container ${name} are still on the host: ${[...state.pendingVolumes].join(', ')}`
+            )
+          )
+        }
+        if (failures.length === 1) return yield* failWith(failures[0])
+        if (failures.length > 1) {
+          return yield* failWith(
+            new AggregateError(
+              failures,
+              `the throwaway capture provisioning cleanup did not finish: ${failures
+                .map((failure) => failure.message)
+                .join('; ')}`
+            )
+          )
+        }
+      })
+    const handle: CaptureProvisioningHandle = {
+      containerName: name,
+      databaseUrl: null,
+      retain() {
+        removalListeners.detachAll()
+      },
+      stop() {
+        if (stopped) return
+        stopped = true
+        try {
+          runHostSync(stopOwnedResourcesEffect())
+        } finally {
+          // The cleanup has finished, so a later stop may retry what it did not
+          // verify.
+          stopped = false
+        }
+      },
+    }
+    const removalListeners = attachRemoval(handle, manageSignals)
+    const detachExit = removalListeners.detachExit
+    yield* hostSync(() => register(handle))
+    return yield* Effect.gen(function* () {
+      // The creation is attempted from here on. A run that fails can still have
+      // created the container, so the attempt is what is tracked, not the success.
+      state.creation = 'attempted'
+      yield* runCaptureContainerEffect(name, password, { backoffMs, budgetMs })
+      // The container exists from here on, so it may own a volume.
+      state.creation = 'created'
+      // Read the loopback ephemeral host port mapping back instead of guessing
+      // one. The image's default POSTGRES_USER (postgres, superuser) owns the
+      // default `postgres` admin database.
+      const mapping = yield* dockerCaptureRunEffect(
+        ['port', name, '5432/tcp'],
+        'reading the provisioning port mapping'
+      )
+      const port = mapping.split(/\r?\n/).at(-1)?.split(':').at(-1)
+      if (!port)
+        return yield* failWith(new Error(`unreadable provisioning port mapping: ${mapping}`))
+      const deadline = Date.now() + 60_000
+      let ready = false
+      while (Date.now() < deadline) {
+        // Probe over TCP inside the container. The image's init phase runs a temporary server that
+        // listens on its socket only, so a socket probe can succeed before the final server starts.
+        const probe = yield* hostSync(() =>
+          spawnSync('docker', ['exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres'], {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: 10_000,
+          })
+        )
+        if (probe.error) return yield* failWith(probe.error)
+        if (probe.status === 0) {
+          ready = true
+          break
+        }
+        // Wait between readiness probes.
+        yield* hostSync(() => sleepSync(1_000))
+      }
+      if (!ready)
+        return yield* failWith(
+          new Error('the throwaway capture provisioning instance never became ready')
+        )
+      handle.databaseUrl = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres?sslmode=disable`
+      return handle
+    }).pipe(
+      Effect.catch((failure) => {
+        const error = failure.original
+        // An image that never arrived never created the container, and that is a
+        // positive proof that there is nothing of it behind. Any other failure may
+        // have created it, and the uncertainty stays.
+        if (isRegistryRateLimit(error instanceof Error ? error.message : String(error))) {
+          state.creation = 'not-created'
+        }
+        // A container that started but never became healthy must not leak. The
+        // removal failure is surfaced on stderr but never replaces the original
+        // error — the caller's cleanup would report it again anyway.
+        return hostSync(() => handle.stop()).pipe(
+          Effect.catch((cleanupFailure) =>
+            Effect.sync(() => {
+              console.error(
+                `capture provisioning cleanup failed: ${(cleanupFailure.original as Error).message}`
+              )
+            })
+          ),
+          Effect.flatMap(() => failWith(error))
+        )
+      })
+    )
+  })
 }
 
 /**
@@ -615,166 +903,7 @@ function runCaptureContainer(name: string, password: string, options: CaptureIma
  */
 export function startCaptureProvisioning(
   register: (handle: CaptureProvisioningHandle) => void = () => {},
-  {
-    removalTimeoutMs = defaultRemovalTimeoutMs,
-    inspectionTimeoutMs = defaultInspectionTimeoutMs,
-    backoffMs = defaultPullBackoffMs,
-    budgetMs = captureStartBudgetMs,
-    manageSignals = true,
-  }: CaptureProvisioningOptions = {}
+  options: CaptureProvisioningOptions = {}
 ): CaptureProvisioningHandle | null {
-  if (!dockerDaemonAvailable()) return null
-  // Random hex doubles as URL-safe: no percent-encoding concerns in the URL.
-  const password = randomBytes(24).toString('hex')
-  const name = `adea-capture-prov-${randomBytes(6).toString('hex')}`
-  // What the cleanup has established so far.
-  const state: CaptureProvisioningState = {
-    // Whether the container was created at all: 'not-attempted' before the run
-    // is issued, 'not-created' when the image never arrived, 'attempted' when
-    // the run was issued but never confirmed the creation, and 'created' when
-    // the run succeeded. Only a proved non-creation clears the uncertainty
-    // about the volumes the container owned.
-    creation: 'not-attempted',
-    // Whether the container's removal was verified. It is verified only when
-    // Docker confirmed it, so a removal that failed is tried again.
-    containerRemoved: false,
-    // Whether the container's mounts were read at least once.
-    discoveryComplete: false,
-    // Whether every mount id is accounted for: the mounts were read and no
-    // candidate is unresolved. An unresolved discovery is not an absence, and
-    // it keeps failing until a discovery completes.
-    discoveryCertain: false,
-    discoveryReason: 'the container was never inspected',
-    // The mount ids whose ownership could not be read. They are never removed
-    // without a verified anonymous ownership, and they are never lost.
-    candidates: new Set(),
-    // The exact identities of the volumes that are still on the host.
-    pendingVolumes: new Set(),
-  }
-  let stopped = false
-  const handle: CaptureProvisioningHandle = {
-    containerName: name,
-    databaseUrl: null,
-    retain() {
-      removalListeners.detachAll()
-    },
-    stop() {
-      if (stopped) return
-      stopped = true
-      try {
-        stopOwnedResources()
-      } finally {
-        // The cleanup has finished, so a later stop may retry what it did not
-        // verify.
-        stopped = false
-      }
-    },
-  }
-  const stopOwnedResources = () => {
-    if (!state.containerRemoved) {
-      // The container's removal was not verified, so it is tried again, and
-      // the volumes it owns are discovered again.
-      try {
-        cleanupOwnedResources(name, state, removalTimeoutMs, inspectionTimeoutMs)
-      } finally {
-        // The exit listener is detached only once the container is verified
-        // gone, so a removal that failed is retried when the process ends.
-        if (state.containerRemoved) detachExit()
-      }
-      return
-    }
-    // The container is verified gone. The candidates whose ownership could not
-    // be read are inspected again first, now that nothing holds them, so a
-    // volume whose ownership only became readable is removed in this same
-    // attempt. The verified pending volumes are removed afterwards, so every
-    // one of them is gone before the cleanup reports itself clean.
-    const failures = []
-    failures.push(...resolveCandidates(state, inspectionTimeoutMs))
-    failures.push(...removePendingVolumes(state.pendingVolumes))
-    state.discoveryCertain = state.discoveryComplete && state.candidates.size === 0
-    if (!state.discoveryCertain) {
-      failures.push(
-        new Error(
-          `the anonymous volumes of the throwaway capture provisioning container ${name} are still unknown: ${state.discoveryReason}`
-        )
-      )
-    }
-    if (state.pendingVolumes.size > 0) {
-      failures.push(
-        new Error(
-          `the anonymous volumes of the throwaway capture provisioning container ${name} are still on the host: ${[...state.pendingVolumes].join(', ')}`
-        )
-      )
-    }
-    if (failures.length === 1) throw failures[0]
-    if (failures.length > 1) {
-      throw new AggregateError(
-        failures,
-        `the throwaway capture provisioning cleanup did not finish: ${failures
-          .map((failure) => failure.message)
-          .join('; ')}`
-      )
-    }
-  }
-  const removalListeners = attachRemoval(handle, manageSignals)
-  const detachExit = removalListeners.detachExit
-  register(handle)
-  try {
-    // The creation is attempted from here on. A run that fails can still have
-    // created the container, so the attempt is what is tracked, not the success.
-    state.creation = 'attempted'
-    runCaptureContainer(name, password, { backoffMs, budgetMs })
-    // The container exists from here on, so it may own a volume.
-    state.creation = 'created'
-    // Read the loopback ephemeral host port mapping back instead of guessing
-    // one. The image's default POSTGRES_USER (postgres, superuser) owns the
-    // default `postgres` admin database.
-    const mapping = dockerCaptureRun(
-      ['port', name, '5432/tcp'],
-      'reading the provisioning port mapping'
-    )
-    const port = mapping.split(/\r?\n/).at(-1)?.split(':').at(-1)
-    if (!port) throw new Error(`unreadable provisioning port mapping: ${mapping}`)
-    const deadline = Date.now() + 60_000
-    let ready = false
-    while (Date.now() < deadline) {
-      // Probe over TCP inside the container. The image's init phase runs a temporary server that
-      // listens on its socket only, so a socket probe can succeed before the final server starts.
-      const probe = spawnSync(
-        'docker',
-        ['exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres'],
-        {
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: 10_000,
-        }
-      )
-      if (probe.error) throw probe.error
-      if (probe.status === 0) {
-        ready = true
-        break
-      }
-      // Wait between readiness probes.
-      sleepSync(1_000)
-    }
-    if (!ready) throw new Error('the throwaway capture provisioning instance never became ready')
-    handle.databaseUrl = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres?sslmode=disable`
-    return handle
-  } catch (error) {
-    // An image that never arrived never created the container, and that is a
-    // positive proof that there is nothing of it behind. Any other failure may
-    // have created it, and the uncertainty stays.
-    if (isRegistryRateLimit(error instanceof Error ? error.message : String(error))) {
-      state.creation = 'not-created'
-    }
-    // A container that started but never became healthy must not leak. The
-    // removal failure is surfaced on stderr but never replaces the original
-    // error — the caller's cleanup would report it again anyway.
-    try {
-      handle.stop()
-    } catch (cleanupError) {
-      console.error(`capture provisioning cleanup failed: ${(cleanupError as Error).message}`)
-    }
-    throw error
-  }
+  return runHostSync(startCaptureProvisioningEffect(register, options))
 }

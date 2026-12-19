@@ -139,8 +139,8 @@ describe('desktop packaging and single-UI client boundary', () => {
     const frameworkManifest = JSON.parse(
       await readFile(join(root, 'node_modules/@adea-ai/app-framework/package.json'), 'utf8')
     )
-    const clientBuild = await readFile(join(root, 'apps/desktop/scripts/client.ts'), 'utf8')
-    const shellRunner = await readFile(join(root, 'apps/desktop/scripts/shell.ts'), 'utf8')
+    const clientBuild = await readFile(join(root, 'scripts/desktop/client.ts'), 'utf8')
+    const shellRunner = await readFile(join(root, 'scripts/desktop/shell.ts'), 'utf8')
     const webBuild = await readFile(join(root, 'apps/web/vite.desktop.config.ts'), 'utf8')
 
     expect(manifest.scripts['shell:client:build']).toBe('bun scripts/client.ts')

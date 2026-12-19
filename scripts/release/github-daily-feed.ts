@@ -98,7 +98,8 @@ export function releaseDocument({
   const rows = assets
     .map(({ name, size, sha256: digest }) => ({ name, size, sha256: digest }))
     // Rows without a name sort as the JavaScript comparison leaves them; the check below refuses them.
-    .toSorted((a, b) => {
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    .sort((a, b) => {
       const [x, y] = [a.name as string, b.name as string]
       return x < y ? -1 : x > y ? 1 : 0
     })
@@ -138,7 +139,8 @@ export function ledgerDocument(
   const releases = [
     ...known,
     { tag, kind: 'daily', version: tag.slice(1), sourceSha, publishedAt },
-  ].toSorted((a, b) => newer(b?.tag ?? '', a?.tag ?? ''))
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+  ].sort((a, b) => newer(b?.tag ?? '', a?.tag ?? ''))
   return JSON.stringify({ ...ledger, releases })
 }
 

@@ -72,9 +72,11 @@ const sha256Of = (bytes: string | Uint8Array) => createHash('sha256').update(byt
 function linkCertificationParser(directory: string) {
   const require = createRequire(import.meta.url)
   const parser = dirname(require.resolve('saxes/package.json'))
+  const effectDir = dirname(require.resolve('effect/package.json'))
   const modules = join(directory, 'node_modules')
   mkdirSync(modules)
   symlinkSync(parser, join(modules, 'saxes'), 'dir')
+  symlinkSync(effectDir, join(modules, 'effect'), 'dir')
 }
 
 /** The checkout a case reads, with the commit history it reports. */
@@ -1616,6 +1618,7 @@ describe('fail-closed certification boundaries', () => {
         'evidence/evidence-manifest.ts',
         'evidence/junit.ts',
         'ci/integration-inventory.ts',
+        'tooling/host-effect.ts',
       ]) {
         mkdirSync(join(scratch, 'scripts', dirname(file)), { recursive: true })
         writeFileSync(join(scratch, 'scripts', file), readFileSync(join(root, 'scripts', file)))
@@ -1872,6 +1875,7 @@ test('a depth-one synthetic merge reports unavailable historical comparison with
       'evidence/evidence-manifest.ts',
       'evidence/junit.ts',
       'ci/integration-inventory.ts',
+      'tooling/host-effect.ts',
     ]) {
       mkdirSync(join(repo, 'scripts', dirname(file)), { recursive: true })
       writeFileSync(join(repo, 'scripts', file), readFileSync(join(root, 'scripts', file)))
