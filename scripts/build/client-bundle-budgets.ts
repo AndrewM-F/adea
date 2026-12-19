@@ -902,8 +902,15 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // and the shell command fallback): main alone 8,898,158 raw / 3,023,533 gzip / 716 files, with
 // this change 8,898,620 / 3,023,751 / 716 (+462 / +218, no new files). The total is set to the
 // measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on the Automations rename
+// (8,898,620 raw / 3,023,751 gzip / 716 files) with an agent's Profile and Skills settings
+// (adea#437: the Customize dialog's Profile and Skills sections and their preview, in the agent
+// roster's lazy chunk): 8,911,545 / 3,027,038 / 716 (+12,925 / +3,287, no new files). Startup and
+// every view stay inside their caps. The total is set to the measured build, gzip rounded up to
+// 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_898_620, gzipBytes: 3_023_872, fileCount: 716 },
+  total: { rawBytes: 8_911_545, gzipBytes: 3_027_200, fileCount: 716 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
