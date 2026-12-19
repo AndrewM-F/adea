@@ -59,6 +59,14 @@ import {
 } from './project-conversations'
 import { localTaskRequest } from './tasks'
 import {
+  AGENT_MEMORY_PENDING_MAX,
+  agentMemoryPromptSource,
+  agentMemorySource,
+  decideAgentMemoryReview,
+  type AgentMemoryEntryView,
+  type AgentMemorySourceLookup,
+} from './agent-memory'
+import {
   createExternalAgentRelay,
   ExternalAgentRefusal,
   isExternalAgentWebhook,
@@ -82,6 +90,7 @@ import {
   LocalStoreConflict,
   type LocalAgentStore,
   type StoredAgent,
+  type StoredAgentMemory,
   type StoredChannel,
   type LeadTurnDelivery,
   type StoredLeadTurn,
@@ -361,6 +370,12 @@ async function messagingHostReady(host: LocalHostSession): Promise<boolean> {
     'leadIntentConversationSession' in info.features &&
     info.features.leadIntentConversationSession === true
   )
+}
+
+/** A fact's text as the store bounds it, or undefined when it is not one. */
+const memoryTextOf = (value: unknown) => {
+  const text = typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : ''
+  return text && text.length <= AGENT_MEMORY_TEXT_MAX && !text.includes('\0') ? text : undefined
 }
 
 export function createLocalAgent(options: LocalAgentOptions) {
@@ -981,12 +996,39 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }).catch(() => undefined)
   }
 
-  /** The agent's memory, oldest first, as text. */
+  /** Whether an agent is in a conversation: one of a group's, or the direct chat's own. */
+  const agentInChannel = (channel: StoredChannel, agentId: string) =>
+    channel.kind === 'group'
+      ? store.channelAgents(channel.id).includes(agentId)
+      : agentOfChannel(channel).id === agentId
+
+  /** What decides whether a fact's source still opens for its agent (agent-memory.ts). */
+  const memorySourceLookup = (agentId: string): AgentMemorySourceLookup => ({
+    channelTitle: (channelId) => {
+      const channel = store.channel(channelId)
+      return channel && agentInChannel(channel, agentId) ? (channel.title ?? '') : undefined
+    },
+    messageOpens: (messageId) => {
+      const message = store.message(messageId)
+      const channel = message ? store.channel(message.channelId) : undefined
+      return Boolean(channel && agentInChannel(channel, agentId))
+    },
+    taskTitle: (taskId) => store.taskById(taskId)?.title,
+  })
+
+  /**
+   * The agent's memory, oldest first, as text: active facts only (a proposal is given to no turn),
+   * each with where it came from, so the agent can say what it knows and why.
+   */
   async function agentMemoryTexts(agentId: string): Promise<string[]> {
     const texts: string[] = []
-    for (const entry of store.agentMemory(agentId)) {
+    const lookup = memorySourceLookup(agentId)
+    for (const entry of store.agentMemory(agentId, 'active')) {
       const text = await openedText(entry.textSealed)
-      if (text) texts.push(text)
+      if (text)
+        texts.push(
+          `${text} (${agentMemoryPromptSource(agentMemorySource(entry, lookup), entry.createdAt)})`
+        )
     }
     return texts
   }
@@ -1483,20 +1525,100 @@ export function createLocalAgent(options: LocalAgentOptions) {
   }
 
   // ---- agents ---------------------------------------------------------------------------------
+  /** The agent's facts and the proposals waiting for review, as its owner reads them. */
   async function agentMemoryView(agentId: string) {
-    const memory = []
+    const memory: AgentMemoryEntryView[] = []
+    const proposals: AgentMemoryEntryView[] = []
+    const lookup = memorySourceLookup(agentId)
     for (const entry of store.agentMemory(agentId)) {
       const text = await openedText(entry.textSealed)
       if (text === undefined) continue
-      memory.push({
+      const source = agentMemorySource(entry, lookup)
+      ;(entry.status === 'pending' ? proposals : memory).push({
         id: entry.id,
         agentId: entry.agentId,
         text,
-        ...(entry.sourceMessageId ? { sourceMessageId: entry.sourceMessageId } : {}),
+        status: entry.status,
+        revision: entry.revision,
+        source,
+        ...(source.messageId ? { sourceMessageId: source.messageId } : {}),
         createdAt: entry.createdAt,
+        updatedAt: entry.updatedAt,
       })
     }
-    return { memory }
+    return { memory, proposals }
+  }
+
+  /** A fact's text sealed for its own row. */
+  async function sealedMemoryText(id: string, text: string) {
+    const binding = {
+      workspaceId: localWorkspace(),
+      messageId: `agent-memory:${id}`,
+      field: 'body' as const,
+    }
+    return {
+      ...binding,
+      ...(await sealContent(await contentKey(localWorkspace(), CKV), binding, text)),
+    }
+  }
+
+  /** A new row of an agent's memory, keyed so a retry writes it once. */
+  async function insertMemory(
+    agentId: string,
+    text: string,
+    key: string | undefined,
+    source: Pick<
+      StoredAgentMemory,
+      'status' | 'sourceKind' | 'sourceMessageId' | 'sourceChannelId' | 'sourceTaskId'
+    >
+  ) {
+    const id = crypto.randomUUID()
+    const stamp = iso()
+    store.insertAgentMemory({
+      id,
+      agentId,
+      textSealed: await sealedMemoryText(id, text),
+      createdAt: stamp,
+      updatedAt: stamp,
+      idempotencyKey: key ?? null,
+      revision: 1,
+      ...source,
+    })
+  }
+
+  /**
+   * A fact the agent proposes during one of its turns (#440). It is recorded `pending`, with the
+   * turn's conversation (or that conversation's task) as its source, and is given to no turn until
+   * the person accepts it. Only this machine's own host bridge calls it, in process, for a turn it
+   * runs, and only for a turn whose answer the owner alone reads, so no one else's conversation can
+   * put words in an agent's memory. A retry with the same key proposes it once.
+   */
+  async function proposeAgentMemory(
+    input: Readonly<{ intentId: string; text: string; key?: string }>
+  ): Promise<Readonly<{ status: number; code?: string }>> {
+    const turn = store.leadTurn(input.intentId)
+    const channel = turn ? store.channel(turn.channelId) : undefined
+    if (!turn || !channel) return { status: 404, code: 'not_found' }
+    const text = memoryTextOf(input.text)
+    if (!text || (input.key !== undefined && (!input.key || input.key.length > 128)))
+      return { status: 400, code: 'invalid_request' }
+    if (!memoryApplies(channel)) return { status: 409, code: 'memory_not_applicable' }
+    const agentId = agentOfTurn(turn, channel).id
+    const key = input.key === undefined ? undefined : `proposal:${input.intentId}:${input.key}`
+    if (key && store.agentMemoryByKey(agentId, key)) return { status: 200 }
+    if (store.agentMemoryCount(agentId, 'pending') >= AGENT_MEMORY_PENDING_MAX)
+      return { status: 409, code: 'agent_memory_review_full' }
+    if (store.agentMemoryCount(agentId) >= AGENT_MEMORY_MAX)
+      return { status: 409, code: 'agent_memory_full' }
+    const task = store.taskOfChannel(channel.id)
+    await insertMemory(agentId, text, key, {
+      status: 'pending',
+      sourceKind: task ? 'task' : 'conversation',
+      sourceMessageId: null,
+      sourceChannelId: channel.id,
+      sourceTaskId: task?.id ?? null,
+    })
+    return { status: 201 }
   }
 
   /**
@@ -1607,12 +1729,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (segments.length === 3 && method === 'GET') return ok(200, await agentMemoryView(agentId))
     if (segments.length === 3 && method === 'POST') {
       const key = headerOf(request, 'Idempotency-Key')
-      const text = typeof input.text === 'string' ? input.text.replace(/\r\n?/g, '\n').trim() : ''
+      const text = memoryTextOf(input.text)
       const source = input.sourceMessageId
       if (
         !text ||
-        text.length > AGENT_MEMORY_TEXT_MAX ||
-        text.includes('\0') ||
         (key !== undefined && (!key || key.length > 128)) ||
         (source !== undefined && (typeof source !== 'string' || !SAFE_ID.test(source)))
       )
@@ -1621,41 +1741,80 @@ export function createLocalAgent(options: LocalAgentOptions) {
       if (typeof source === 'string') {
         const message = store.message(source)
         const owner = message ? store.channel(message.channelId) : undefined
-        if (
-          !owner ||
-          (owner.kind === 'group'
-            ? !store.channelAgents(owner.id).includes(agentId)
-            : agentOfChannel(owner).id !== agentId)
-        )
-          return ok(400, { code: 'invalid_request' })
+        if (!owner || !agentInChannel(owner, agentId)) return ok(400, { code: 'invalid_request' })
       }
       const existing = key ? store.agentMemoryByKey(agentId, key) : undefined
       if (!existing) {
         if (store.agentMemoryCount(agentId) >= AGENT_MEMORY_MAX)
           return ok(409, { code: 'agent_memory_full' })
-        const id = crypto.randomUUID()
-        const binding = {
-          workspaceId: localWorkspace(),
-          messageId: `agent-memory:${id}`,
-          field: 'body' as const,
-        }
-        store.insertAgentMemory({
-          id,
-          agentId,
-          textSealed: {
-            ...binding,
-            ...(await sealContent(await contentKey(localWorkspace(), CKV), binding, text)),
-          },
+        // The person writes it, so it is memory at once.
+        await insertMemory(agentId, text, key, {
+          status: 'active',
+          sourceKind: typeof source === 'string' ? 'message' : 'user',
           sourceMessageId: typeof source === 'string' ? source : null,
-          createdAt: iso(),
-          idempotencyKey: key ?? null,
+          sourceChannelId: null,
+          sourceTaskId: null,
         })
       }
       return ok(201, await agentMemoryView(agentId))
     }
-    if (segments.length === 4 && method === 'DELETE') {
-      const entry = fourth ? store.agentMemoryEntry(fourth) : undefined
-      if (!entry || entry.agentId !== agentId) return ok(404, { code: 'not_found' })
+    // Reset: every fact and proposal of this agent, and no other agent's. Asked for by name so a
+    // stray request cannot clear it.
+    if (segments.length === 4 && fourth === 'reset' && method === 'POST') {
+      if (input.scope !== 'agent') return ok(400, { code: 'invalid_request' })
+      const forgotten = store.resetAgentMemory(agentId)
+      return ok(200, { ...(await agentMemoryView(agentId)), forgotten })
+    }
+    const entry = fourth ? store.agentMemoryEntry(fourth) : undefined
+    // A proposal is accepted (as reviewed, edited or not) or rejected, once, at the revision shown.
+    if (segments.length === 5 && segments[4] === 'review' && method === 'POST') {
+      const decision = decideAgentMemoryReview({
+        entry,
+        agentId,
+        decision: input.decision,
+        expectedRevision: input.expectedRevision,
+      })
+      if (!decision.allowed) return ok(decision.status, { code: decision.reason })
+      if (decision.action === 'reject') {
+        store.deleteAgentMemory(entry!.id)
+        return ok(200, await agentMemoryView(agentId))
+      }
+      const edited = input.text === undefined ? undefined : memoryTextOf(input.text)
+      if (input.text !== undefined && !edited) return ok(400, { code: 'invalid_request' })
+      const applied = store.reviseAgentMemory(
+        entry!.id,
+        agentId,
+        entry!.revision,
+        {
+          status: 'active',
+          ...(edited ? { textSealed: await sealedMemoryText(entry!.id, edited) } : {}),
+        },
+        iso()
+      )
+      if (!applied) return ok(409, { code: 'memory_stale_revision' })
+      return ok(200, await agentMemoryView(agentId))
+    }
+    if (segments.length !== 4) return ok(405, { code: 'method_not_allowed' })
+    if (!entry || entry.agentId !== agentId) return ok(404, { code: 'not_found' })
+    // The person edits a fact the agent keeps, at the revision they saw.
+    if (method === 'PATCH') {
+      const text = memoryTextOf(input.text)
+      if (!text || typeof input.expectedRevision !== 'number' || entry.status !== 'active')
+        return ok(entry.status !== 'active' ? 409 : 400, {
+          code: entry.status !== 'active' ? 'memory_invalid_state' : 'invalid_request',
+        })
+      const applied = store.reviseAgentMemory(
+        entry.id,
+        agentId,
+        input.expectedRevision,
+        { status: 'active', textSealed: await sealedMemoryText(entry.id, text) },
+        iso()
+      )
+      if (!applied) return ok(409, { code: 'memory_stale_revision' })
+      return ok(200, await agentMemoryView(agentId))
+    }
+    // Forget one fact: gone from the store, so from every later turn.
+    if (method === 'DELETE') {
       store.deleteAgentMemory(entry.id)
       return ok(200, await agentMemoryView(agentId))
     }
@@ -3045,6 +3204,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
   return {
     request: (request: LocalAgentRequest) => route(request),
+    /** A fact an agent proposes in one of its turns, waiting for the person's review (#440). */
+    proposeAgentMemory,
     backup: createHomeBackup({
       store,
       authorize: options.authorizeProjectConversations,
