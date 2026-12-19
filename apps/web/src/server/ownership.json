@@ -33,6 +33,7 @@
   "control-plane-project-state.ts": "promise-legacy",
   "control-plane-scope.ts": "promise-legacy",
   "control-plane-sdk.ts": "promise-legacy",
+  "control-plane-transport.ts": "promise-legacy",
   "conversation-request.ts": "promise-legacy",
   "conversation-response.ts": "promise-legacy",
   "database-connection.ts": "promise-legacy",
