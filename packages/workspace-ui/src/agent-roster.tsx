@@ -412,6 +412,8 @@ function AgentRosterCard(props: {
 export function AgentRoster(props: Props) {
   const [creating, setCreating] = createSignal(false)
   const [connectProvider, setConnectProvider] = createSignal<ExternalProvider | undefined>()
+  const [importing, setImporting] = createSignal(false)
+  const setup = createMemo(() => (props.setup ? createAgentSetupService(props.setup) : undefined))
   // Keep the opening revision through refetches; a concurrent edit must conflict.
   const [editingAgent, setEditingAgent] = createSignal<AgentSummary | null>(null)
   const [error, setError] = createSignal<string | null>(null)
@@ -463,17 +465,36 @@ export function AgentRoster(props: Props) {
         <Heading as="h1" size="title" id="agent-roster-title">
           Agents
         </Heading>
-        <Button
-          type="button"
-          onClick={() => {
-            setError(null)
-            setCreating(true)
-          }}
-        >
-          <Plus aria-hidden="true" />
-          New Agent
-        </Button>
+        <div class="flex items-center gap-2">
+          <Show when={setup()?.importing}>
+            <Button type="button" variant="outline" onClick={() => setImporting(true)}>
+              <FileUp aria-hidden="true" />
+              Import setup
+            </Button>
+          </Show>
+          <Button
+            type="button"
+            onClick={() => {
+              setError(null)
+              setCreating(true)
+            }}
+          >
+            <Plus aria-hidden="true" />
+            New Agent
+          </Button>
+        </div>
       </header>
+      <Show when={importing() && setup()?.importing}>
+        {(service) => (
+          <Loading fallback={null}>
+            <AgentSetupImportDialog
+              service={service()}
+              onClose={() => setImporting(false)}
+              onImported={() => props.onSetupChanged?.()}
+            />
+          </Loading>
+        )}
+      </Show>
       <Show when={connectProvider() && props.externalAgents}>
         {(service) => (
           <Loading fallback={null}>
@@ -535,6 +556,11 @@ export function AgentRoster(props: Props) {
             }}
             projects={props.projects}
             memory={props.memory}
+            setup={setup()}
+            onEnabled={() => {
+              setEditingAgent(null)
+              props.onSetupChanged?.()
+            }}
           />
         )}
       </Show>
@@ -572,8 +598,33 @@ function AgentCustomizationForm(props: {
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
   memory?: AgentMemoryService
+  setup?: AgentSetupService
+  onEnabled?: () => void
   readImage?: (file: Blob) => Promise<string>
 }) {
+  const draft = () => props.agent.lifecycleState === 'draft'
+  const [exporting, setExporting] = createSignal(false)
+  const [enabling, setEnabling] = createSignal(false)
+  // A plain flag, not the signal: a second press in the same turn must see the first one.
+  let enablingNow = false
+  const enable = async () => {
+    const service = props.setup?.importing
+    if (!service || enablingNow) return
+    enablingNow = true
+    setEnabling(true)
+    try {
+      await service.enable(props.agent)
+      notifySuccess(`${props.agent.name} is on`, { key: 'agent-setup-enable' })
+      props.onEnabled?.()
+    } catch {
+      notifyError('Couldn’t enable this agent. Try again.', {
+        key: 'agent-setup-enable',
+      })
+    } finally {
+      enablingNow = false
+      setEnabling(false)
+    }
+  }
   // The chosen Project lives in a signal so a refreshed project list, which rebuilds
   // the native options, keeps the user's choice instead of resetting the select.
   const [projectId, setProjectId] = createSignal(untrack(() => props.agent.projectId ?? ''))
@@ -709,22 +760,39 @@ function AgentCustomizationForm(props: {
           {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
         </Show>
         <div class="flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={props.busy}>
+          <Show when={draft() && props.setup?.importing}>
+            <Button type="button" disabled={props.busy || enabling()} onClick={() => void enable()}>
+              <Show when={enabling()}>
+                <Spinner size="inline" label={false} />
+              </Show>
+              Enable
+            </Button>
+          </Show>
+          <Button type="submit" variant={draft() ? 'outline' : 'default'} disabled={props.busy}>
             <Show when={props.busy}>
               <Spinner size="inline" label={false} />
             </Show>
             Save changes
           </Button>
+          <Show when={props.setup && !props.agent.external}>
+            <Button type="button" variant="outline" onClick={() => setExporting(true)}>
+              <Download aria-hidden="true" />
+              Export setup
+            </Button>
+          </Show>
           <AlertDialog>
             <AlertDialogTrigger as={Button} type="button" variant="outline" disabled={props.busy}>
-              Archive Agent
+              {draft() ? 'Discard draft' : 'Archive Agent'}
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>{`Archive ${props.agent.name}`}</AlertDialogTitle>
+                <AlertDialogTitle>
+                  {draft() ? `Discard ${props.agent.name}` : `Archive ${props.agent.name}`}
+                </AlertDialogTitle>
                 <AlertDialogDescription>
-                  Archive this Agent? Durable conversations and history remain linked to its stable
-                  identity.
+                  {draft()
+                    ? 'Discard this draft? Nothing else changes, including the agent it came from.'
+                    : 'Archive this Agent? Durable conversations and history remain linked to its stable identity.'}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -738,13 +806,24 @@ function AgentCustomizationForm(props: {
                   disabled={props.busy}
                   onClick={() => void props.onArchive(props.agent)}
                 >
-                  Confirm archive
+                  {draft() ? 'Discard draft' : 'Confirm archive'}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
         </div>
       </form>
+      <Show when={exporting() && props.setup}>
+        {(service) => (
+          <Loading fallback={null}>
+            <AgentSetupExportDialog
+              agent={props.agent}
+              service={service()}
+              onClose={() => setExporting(false)}
+            />
+          </Loading>
+        )}
+      </Show>
     </ModalDialog>
   )
 }

@@ -55,7 +55,12 @@ export const workspacePermissions = [
 
 export type WorkspacePermission = (typeof workspacePermissions)[number]
 
-export type AgentLifecycleState = 'active' | 'archived' | 'configuration_error'
+/**
+ * `draft` is an agent imported from a setup bundle (#443) and not enabled yet: it is listed and can
+ * be customized, but takes no turns and joins no conversation until the person enables it. Only a
+ * machine's own agents can be drafts today; the signed-in roster has no draft state.
+ */
+export type AgentLifecycleState = 'active' | 'archived' | 'configuration_error' | 'draft'
 /** Read-time availability; only the exact saved pin is checked, never a newer version. */
 export type AgentProfileState =
   | 'available'
