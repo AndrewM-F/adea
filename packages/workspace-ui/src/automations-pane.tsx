@@ -1,19 +1,20 @@
 /*
- * Settings › Machines › Octy › Workflows (adea#400): workflows a person writes for this workspace,
- * kept and run by this computer's agent host (its Control Plane, `user-workflow.*`). A workflow is
- * a named list of steps (an agent step with its prompt, or a person's approval), optional typed
- * inputs, and an optional schedule. Every save is a new version. Run now runs the version shown.
+ * Settings › Machines › Octy › Automations (adea#400; Workflows until adea#445): automations a
+ * person writes for this workspace, kept and run by this computer's agent host (its Control Plane,
+ * `user-workflow.*` until the rename ships there). An automation is a named list of steps (an
+ * agent step with its prompt, or a person's approval), optional typed inputs, and an optional
+ * schedule. Every save is a new version. Run now runs the version shown.
  * A schedule runs unattended only after the person approves that exact version, and saving again
  * withdraws the approval. History lists runs newest first with each step's evidence: a queued or
  * running run can be paused, resumed or cancelled, and an approval step waiting for a person is
  * approved or rejected here, with a reason when the step asks for one. An agent step may declare
  * typed output fields that later prompts use as `{{steps.<id>.<field>}}`; history shows the values
- * it reported. An approval step may have a deadline that fails or rejects the run. A workflow's
+ * it reported. An approval step may have a deadline that fails or rejects the run. An automation's
  * webhook lets a signed request start its approved version; the secret is shown once when it is
  * set or rotated and never again. Agent steps run as Dev sessions in the checkout the person picks
  * for this computer's step worker.
  *
- * Hidden entirely until the host says it serves workflows, so it stays out of sight on a host
+ * Hidden entirely until the host says it serves automations, so it stays out of sight on a host
  * from before the capability shipped.
  */
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
@@ -31,14 +32,14 @@ import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js'
 
 import type {
-  UserWorkflow,
-  UserWorkflowCheckout,
-  UserWorkflowInputValues,
-  UserWorkflowRun,
-  UserWorkflowStepRun,
-  UserWorkflowStepWorker,
-  UserWorkflowWebhookSetup,
-  UserWorkflowsService,
+  Automation,
+  AutomationCheckout,
+  AutomationInputValues,
+  AutomationRun,
+  AutomationStepRun,
+  AutomationStepWorker,
+  AutomationWebhookSetup,
+  AutomationsService,
 } from './platform'
 import {
   MAX_INPUTS,
@@ -61,20 +62,20 @@ import {
   stepDetail,
   stepSessionId,
   webhookExample,
-  workflowErrorMessage,
-  workflowTrust,
-  type WorkflowDraft,
-} from './user-workflows-model'
+  automationErrorMessage,
+  automationTrust,
+  type AutomationDraft,
+} from './automations-model'
 
 const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const when = (iso: string) => new Date(iso).toLocaleString()
 const stepCount = (count: number) => (count === 1 ? '1 step' : `${count} steps`)
 
-type Editing = { workflow?: UserWorkflow; draft: WorkflowDraft }
-type RunForm = { workflow: UserWorkflow; values: Record<string, string | boolean> }
+type Editing = { automation?: Automation; draft: AutomationDraft }
+type RunForm = { automation: Automation; values: Record<string, string | boolean> }
 /** How often open history is read again while one of its runs is still going. */
 const LIVE_HISTORY_MS = 5_000
-const stepBadge = (state: UserWorkflowStepRun['state']) =>
+const stepBadge = (state: AutomationStepRun['state']) =>
   state === 'succeeded'
     ? 'success'
     : state === 'failed'
@@ -83,27 +84,27 @@ const stepBadge = (state: UserWorkflowStepRun['state']) =>
         ? 'info'
         : 'outline'
 
-export function UserWorkflowsPane(props: { service: UserWorkflowsService; workspaceId: string }) {
+export function AutomationsPane(props: { service: AutomationsService; workspaceId: string }) {
   const [available, setAvailable] = createSignal(false)
-  const [workflows, setWorkflows] = createSignal<readonly UserWorkflow[]>()
+  const [automations, setAutomations] = createSignal<readonly Automation[]>()
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
-  createNoticeToast(error, { key: 'user-workflow-error' })
+  createNoticeToast(error, { key: 'automation-error' })
   const [editing, setEditing] = createSignal<Editing>()
   const [showProblems, setShowProblems] = createSignal(false)
   const [runForm, setRunForm] = createSignal<RunForm>()
   const [historyFor, setHistoryFor] = createSignal<string>()
-  const [runs, setRuns] = createSignal<readonly UserWorkflowRun[]>()
-  const [webhookSetup, setWebhookSetup] = createSignal<UserWorkflowWebhookSetup>()
-  const [worker, setWorker] = createSignal<UserWorkflowStepWorker>()
-  const [checkouts, setCheckouts] = createSignal<readonly UserWorkflowCheckout[]>()
+  const [runs, setRuns] = createSignal<readonly AutomationRun[]>()
+  const [webhookSetup, setWebhookSetup] = createSignal<AutomationWebhookSetup>()
+  const [worker, setWorker] = createSignal<AutomationStepWorker>()
+  const [checkouts, setCheckouts] = createSignal<readonly AutomationCheckout[]>()
 
   const refresh = async () => {
     try {
-      setWorkflows(await props.service.list(props.workspaceId))
+      setAutomations(await props.service.list(props.workspaceId))
     } catch (failure) {
-      setWorkflows([])
-      setError(workflowErrorMessage(failure))
+      setAutomations([])
+      setError(automationErrorMessage(failure))
     }
   }
   // The step worker's state is this computer's own; a host without it just shows no choice.
@@ -133,12 +134,12 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
   createEffect(live, (on) => {
     if (!on) return
     const timer = setInterval(() => {
-      const workflowId = historyFor()
-      if (!workflowId) return
+      const automationId = historyFor()
+      if (!automationId) return
       void props.service
-        .runs(props.workspaceId, workflowId)
+        .runs(props.workspaceId, automationId)
         .then((answer) => {
-          if (historyFor() === workflowId) setRuns(answer)
+          if (historyFor() === automationId) setRuns(answer)
         })
         .catch(() => undefined)
       void props.service
@@ -155,50 +156,50 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
     try {
       return await change()
     } catch (failure) {
-      setError(workflowErrorMessage(failure))
+      setError(automationErrorMessage(failure))
       return undefined
     } finally {
       setBusy(undefined)
     }
   }
 
-  const replace = (workflow: UserWorkflow) =>
-    setWorkflows((current) => {
+  const replace = (automation: Automation) =>
+    setAutomations((current) => {
       const list = current ?? []
-      return list.some((entry) => entry.workflowId === workflow.workflowId)
-        ? list.map((entry) => (entry.workflowId === workflow.workflowId ? workflow : entry))
-        : [...list, workflow]
+      return list.some((entry) => entry.automationId === automation.automationId)
+        ? list.map((entry) => (entry.automationId === automation.automationId ? automation : entry))
+        : [...list, automation]
     })
 
-  const loadHistory = async (workflowId: string) => {
-    setHistoryFor(workflowId)
+  const loadHistory = async (automationId: string) => {
+    setHistoryFor(automationId)
     setRuns(undefined)
-    const answer = await act(`history:${workflowId}`, () =>
-      props.service.runs(props.workspaceId, workflowId)
+    const answer = await act(`history:${automationId}`, () =>
+      props.service.runs(props.workspaceId, automationId)
     )
-    if (historyFor() === workflowId) setRuns(answer ?? [])
+    if (historyFor() === automationId) setRuns(answer ?? [])
   }
 
-  const startRun = async (workflow: UserWorkflow, values: UserWorkflowInputValues) => {
-    const run = await act(`run:${workflow.workflowId}`, () =>
-      props.service.run(props.workspaceId, workflow.workflowId, workflow.version, values)
+  const startRun = async (automation: Automation, values: AutomationInputValues) => {
+    const run = await act(`run:${automation.automationId}`, () =>
+      props.service.run(props.workspaceId, automation.automationId, automation.version, values)
     )
     if (!run) return
     setRunForm(undefined)
-    await loadHistory(workflow.workflowId)
+    await loadHistory(automation.automationId)
   }
 
-  const runNow = (workflow: UserWorkflow) => {
-    if (workflow.spec.inputs.length === 0) return void startRun(workflow, {})
+  const runNow = (automation: Automation) => {
+    if (automation.spec.inputs.length === 0) return void startRun(automation, {})
     const values: Record<string, string | boolean> = {}
-    for (const input of workflow.spec.inputs)
+    for (const input of automation.spec.inputs)
       values[input.name] = input.type === 'boolean' ? false : ''
-    setRunForm({ workflow, values })
+    setRunForm({ automation, values })
   }
 
-  const runValues = (form: RunForm): UserWorkflowInputValues | string => {
+  const runValues = (form: RunForm): AutomationInputValues | string => {
     const values: Record<string, string | number | boolean> = {}
-    for (const input of form.workflow.spec.inputs) {
+    for (const input of form.automation.spec.inputs) {
       const value = form.values[input.name]
       if (input.type === 'boolean') values[input.name] = value === true
       else if (typeof value === 'string' && value.trim()) {
@@ -212,24 +213,24 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
     return values
   }
 
-  const changeRun = async (key: string, change: () => Promise<UserWorkflowRun>) => {
+  const changeRun = async (key: string, change: () => Promise<AutomationRun>) => {
     const next = await act(key, change)
     if (next)
       setRuns((current) =>
         (current ?? []).map((entry) => (entry.runId === next.runId ? next : entry))
       )
   }
-  const cancelRun = (run: UserWorkflowRun) =>
+  const cancelRun = (run: AutomationRun) =>
     changeRun(`cancel:${run.runId}`, () => props.service.cancel(props.workspaceId, run.runId))
-  const pauseRun = (run: UserWorkflowRun) =>
+  const pauseRun = (run: AutomationRun) =>
     changeRun(`pause:${run.runId}`, () =>
       run.paused
         ? props.service.resume(props.workspaceId, run.runId)
         : props.service.pause(props.workspaceId, run.runId)
     )
   const decide = (
-    run: UserWorkflowRun,
-    step: UserWorkflowStepRun,
+    run: AutomationRun,
+    step: AutomationStepRun,
     decision: 'approve' | 'reject',
     note: string
   ) =>
@@ -237,21 +238,22 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
       props.service.decide(props.workspaceId, run.runId, step.stepId, decision, note)
     )
 
-  const enableWebhook = async (workflow: UserWorkflow) => {
-    const setup = await act(`webhook:${workflow.workflowId}`, () =>
-      props.service.enableWebhook(props.workspaceId, workflow.workflowId)
+  const enableWebhook = async (automation: Automation) => {
+    const setup = await act(`webhook:${automation.automationId}`, () =>
+      props.service.enableWebhook(props.workspaceId, automation.automationId)
     )
     if (!setup) return
-    replace(setup.workflow)
+    replace(setup.automation)
     setWebhookSetup(setup)
   }
-  const disableWebhook = async (workflow: UserWorkflow) => {
-    const next = await act(`webhook:${workflow.workflowId}`, () =>
-      props.service.disableWebhook(props.workspaceId, workflow.workflowId)
+  const disableWebhook = async (automation: Automation) => {
+    const next = await act(`webhook:${automation.automationId}`, () =>
+      props.service.disableWebhook(props.workspaceId, automation.automationId)
     )
     if (!next) return
     replace(next)
-    if (webhookSetup()?.workflow.workflowId === workflow.workflowId) setWebhookSetup(undefined)
+    if (webhookSetup()?.automation.automationId === automation.automationId)
+      setWebhookSetup(undefined)
   }
 
   const chooseCheckout = async (worktreeId: string | null) => {
@@ -261,16 +263,16 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
     if (next) setWorker(next)
   }
 
-  const edit = (workflow?: UserWorkflow) => {
+  const edit = (automation?: Automation) => {
     setShowProblems(false)
     setRunForm(undefined)
     setEditing(
-      workflow
-        ? { workflow, draft: draftFromSpec(workflow.spec, localTimeZone()) }
+      automation
+        ? { automation, draft: draftFromSpec(automation.spec, localTimeZone()) }
         : { draft: emptyDraft(localTimeZone()) }
     )
   }
-  const update = (change: (draft: WorkflowDraft) => WorkflowDraft) =>
+  const update = (change: (draft: AutomationDraft) => AutomationDraft) =>
     setEditing((current) => (current ? { ...current, draft: change(current.draft) } : current))
   const problems = createMemo(() => {
     const current = editing()
@@ -287,8 +289,11 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
       props.service.save(
         props.workspaceId,
         specFromDraft(current.draft),
-        current.workflow
-          ? { workflowId: current.workflow.workflowId, expectedVersion: current.workflow.version }
+        current.automation
+          ? {
+              automationId: current.automation.automationId,
+              expectedVersion: current.automation.version,
+            }
           : undefined
       )
     )
@@ -300,17 +305,17 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
   return (
     <Show when={available()}>
       <SettingsSection
-        title="Workflows"
+        title="Automations"
         help="Steps you write once and run on this computer’s agent host. A schedule runs on its own only after you approve that version."
       >
         <Show
           when={editing()}
           fallback={
             <Show
-              when={workflows()}
+              when={automations()}
               fallback={
                 <div class="p-4">
-                  <LoadingSkeleton label="Loading workflows" count={2} />
+                  <LoadingSkeleton label="Loading automations" count={2} />
                 </div>
               }
             >
@@ -326,90 +331,90 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                     when={list().length > 0}
                     fallback={
                       <p class="p-4 text-sm text-muted-foreground">
-                        No workflows yet. Write one to run the same steps whenever you need them.
+                        No automations yet. Write one to run the same steps whenever you need them.
                       </p>
                     }
                   >
-                    <ul class="divide-y divide-border" aria-label="Workflows">
+                    <ul class="divide-y divide-border" aria-label="Automations">
                       <For each={list()}>
-                        {(workflow) => (
+                        {(automation) => (
                           <li
-                            data-slot="user-workflow-row"
-                            data-workflow-id={workflow.workflowId}
+                            data-slot="automation-row"
+                            data-automation-id={automation.automationId}
                             class="flex flex-col gap-3 p-4"
                           >
                             <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
                               <div class="flex min-w-0 flex-auto flex-col gap-1">
                                 <span class="truncate text-sm font-medium">
-                                  {workflow.spec.name}
+                                  {automation.spec.name}
                                   <span class="text-muted-foreground">
-                                    {` · v${workflow.version}`}
+                                    {` · v${automation.version}`}
                                   </span>
                                 </span>
                                 <span class="text-sm text-pretty text-muted-foreground contain-inline-size">
                                   {[
-                                    stepCount(workflow.spec.steps.length),
-                                    workflow.spec.schedule
-                                      ? `${workflow.spec.schedule.cron} (${workflow.spec.schedule.timeZone})`
+                                    stepCount(automation.spec.steps.length),
+                                    automation.spec.schedule
+                                      ? `${automation.spec.schedule.cron} (${automation.spec.schedule.timeZone})`
                                       : 'Run by hand',
-                                    ...(workflow.nextRunAt
-                                      ? [`next ${when(workflow.nextRunAt)}`]
+                                    ...(automation.nextRunAt
+                                      ? [`next ${when(automation.nextRunAt)}`]
                                       : []),
                                   ].join(' · ')}
                                 </span>
                               </div>
                               <div class="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-                                <Show when={workflowTrust(workflow) === 'approved'}>
+                                <Show when={automationTrust(automation) === 'approved'}>
                                   <Badge variant="success">Approved</Badge>
                                 </Show>
-                                <Show when={workflowTrust(workflow) === 'needs-approval'}>
+                                <Show when={automationTrust(automation) === 'needs-approval'}>
                                   <Badge variant="warning">Needs approval</Badge>
                                 </Show>
-                                <Show when={workflow.webhook}>
+                                <Show when={automation.webhook}>
                                   <Badge variant="outline">Webhook</Badge>
                                 </Show>
                                 <Button
                                   size="sm"
                                   disabled={busy() !== undefined}
-                                  onClick={() => runNow(workflow)}
+                                  onClick={() => runNow(automation)}
                                 >
-                                  <Show when={busy() === `run:${workflow.workflowId}`}>
+                                  <Show when={busy() === `run:${automation.automationId}`}>
                                     <Spinner size="inline" label={false} />
                                   </Show>
                                   Run now
                                 </Button>
-                                <Show when={workflowTrust(workflow) === 'needs-approval'}>
+                                <Show when={automationTrust(automation) === 'needs-approval'}>
                                   <Button
                                     size="sm"
                                     variant="outline"
                                     disabled={busy() !== undefined}
                                     onClick={() =>
-                                      void act(`approve:${workflow.workflowId}`, () =>
+                                      void act(`approve:${automation.automationId}`, () =>
                                         props.service.approve(
                                           props.workspaceId,
-                                          workflow.workflowId,
-                                          workflow.version,
+                                          automation.automationId,
+                                          automation.version,
                                           'unattended'
                                         )
                                       ).then((approved) => approved && replace(approved))
                                     }
                                   >
-                                    {workflow.spec.schedule
+                                    {automation.spec.schedule
                                       ? 'Approve schedule'
                                       : 'Approve for webhook'}
                                   </Button>
                                 </Show>
-                                <Show when={workflowTrust(workflow) === 'approved'}>
+                                <Show when={automationTrust(automation) === 'approved'}>
                                   <Button
                                     size="sm"
                                     variant="ghost"
                                     disabled={busy() !== undefined}
                                     onClick={() =>
-                                      void act(`approve:${workflow.workflowId}`, () =>
+                                      void act(`approve:${automation.automationId}`, () =>
                                         props.service.approve(
                                           props.workspaceId,
-                                          workflow.workflowId,
-                                          workflow.version,
+                                          automation.automationId,
+                                          automation.version,
                                           'revoked'
                                         )
                                       ).then((revoked) => revoked && replace(revoked))
@@ -419,13 +424,13 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                   </Button>
                                 </Show>
                                 <Show
-                                  when={workflow.webhook}
+                                  when={automation.webhook}
                                   fallback={
                                     <Button
                                       size="sm"
                                       variant="outline"
                                       disabled={busy() !== undefined}
-                                      onClick={() => void enableWebhook(workflow)}
+                                      onClick={() => void enableWebhook(automation)}
                                     >
                                       Set up webhook
                                     </Button>
@@ -435,7 +440,7 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                     size="sm"
                                     variant="ghost"
                                     disabled={busy() !== undefined}
-                                    onClick={() => void enableWebhook(workflow)}
+                                    onClick={() => void enableWebhook(automation)}
                                   >
                                     Rotate secret
                                   </Button>
@@ -443,7 +448,7 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                     size="sm"
                                     variant="ghost"
                                     disabled={busy() !== undefined}
-                                    onClick={() => void disableWebhook(workflow)}
+                                    onClick={() => void disableWebhook(automation)}
                                   >
                                     Turn off webhook
                                   </Button>
@@ -452,7 +457,7 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                   size="sm"
                                   variant="outline"
                                   disabled={busy() !== undefined}
-                                  onClick={() => edit(workflow)}
+                                  onClick={() => edit(automation)}
                                 >
                                   Edit
                                 </Button>
@@ -460,12 +465,12 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                   size="sm"
                                   variant="ghost"
                                   aria-expanded={
-                                    historyFor() === workflow.workflowId ? 'true' : 'false'
+                                    historyFor() === automation.automationId ? 'true' : 'false'
                                   }
                                   onClick={() =>
-                                    historyFor() === workflow.workflowId
+                                    historyFor() === automation.automationId
                                       ? setHistoryFor(undefined)
-                                      : void loadHistory(workflow.workflowId)
+                                      : void loadHistory(automation.automationId)
                                   }
                                 >
                                   History
@@ -474,7 +479,7 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                             </div>
                             <Show
                               when={
-                                webhookSetup()?.workflow.workflowId === workflow.workflowId
+                                webhookSetup()?.automation.automationId === automation.automationId
                                   ? webhookSetup()
                                   : undefined
                               }
@@ -486,9 +491,11 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                 />
                               )}
                             </Show>
-                            <Show when={runForm()?.workflow.workflowId === workflow.workflowId}>
+                            <Show
+                              when={runForm()?.automation.automationId === automation.automationId}
+                            >
                               <form
-                                aria-label={`Run ${workflow.spec.name}`}
+                                aria-label={`Run ${automation.spec.name}`}
                                 autocomplete="off"
                                 class="flex flex-col gap-2 rounded-lg border border-border p-3"
                                 onSubmit={(event) => {
@@ -497,10 +504,10 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                   if (!form) return
                                   const values = runValues(form)
                                   if (typeof values === 'string') return void setError(values)
-                                  void startRun(form.workflow, values)
+                                  void startRun(form.automation, values)
                                 }}
                               >
-                                <For each={workflow.spec.inputs}>
+                                <For each={automation.spec.inputs}>
                                   {(input) => (
                                     <SettingsRow
                                       orientation="vertical"
@@ -568,12 +575,12 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                 </div>
                               </form>
                             </Show>
-                            <Show when={historyFor() === workflow.workflowId}>
+                            <Show when={historyFor() === automation.automationId}>
                               <Show
                                 when={runs()}
                                 fallback={
                                   <LoadingSkeleton
-                                    label={`Loading ${workflow.spec.name} runs`}
+                                    label={`Loading ${automation.spec.name} runs`}
                                     shape="lines"
                                     count={2}
                                   />
@@ -588,13 +595,13 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                                   >
                                     <ul
                                       class="flex flex-col gap-2"
-                                      aria-label={`${workflow.spec.name} runs`}
+                                      aria-label={`${automation.spec.name} runs`}
                                     >
                                       <For each={history()}>
                                         {(run) => (
                                           <RunEntry
                                             run={run}
-                                            workflow={workflow}
+                                            automation={automation}
                                             busy={busy() !== undefined}
                                             onCancel={() => void cancelRun(run)}
                                             onPause={() => void pauseRun(run)}
@@ -616,7 +623,7 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
                   </Show>
                   <div class="p-4">
                     <Button size="sm" variant="outline" onClick={() => edit()}>
-                      New workflow
+                      New automation
                     </Button>
                   </div>
                 </>
@@ -625,7 +632,7 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
           }
         >
           {(current) => (
-            <WorkflowEditor
+            <AutomationEditor
               editing={current()}
               busy={busy() !== undefined}
               problem={problem}
@@ -641,8 +648,8 @@ export function UserWorkflowsPane(props: { service: UserWorkflowsService; worksp
 }
 
 function StepWorkerRow(props: {
-  worker: UserWorkflowStepWorker | undefined
-  checkouts: readonly UserWorkflowCheckout[] | undefined
+  worker: AutomationStepWorker | undefined
+  checkouts: readonly AutomationCheckout[] | undefined
   busy: boolean
   onChoose: (worktreeId: string | null) => void
 }) {
@@ -678,10 +685,7 @@ function StepWorkerRow(props: {
               fallback={
                 <Show when={worker().last}>
                   {(last) => (
-                    <span
-                      class="text-sm text-muted-foreground"
-                      data-slot="user-workflow-worker-last"
-                    >
+                    <span class="text-sm text-muted-foreground" data-slot="automation-worker-last">
                       {`Last: ${last().title} · ${
                         last().outcome === 'succeeded'
                           ? 'Done'
@@ -695,7 +699,7 @@ function StepWorkerRow(props: {
               {(current) => (
                 <span
                   class="flex items-center gap-2 text-sm text-muted-foreground"
-                  data-slot="user-workflow-worker-current"
+                  data-slot="automation-worker-current"
                 >
                   <Spinner size="inline" label={false} />
                   {`Working on ${current().title}`}
@@ -709,11 +713,11 @@ function StepWorkerRow(props: {
   )
 }
 
-function WebhookSetupPanel(props: { setup: UserWorkflowWebhookSetup; onDone: () => void }) {
+function WebhookSetupPanel(props: { setup: AutomationWebhookSetup; onDone: () => void }) {
   return (
     <section
       aria-label="Webhook setup"
-      data-slot="user-workflow-webhook-setup"
+      data-slot="automation-webhook-setup"
       class="flex flex-col gap-3 rounded-lg border border-border p-3"
     >
       <p class="text-sm font-medium">Copy the secret now. It is not shown again.</p>
@@ -729,7 +733,7 @@ function WebhookSetupPanel(props: { setup: UserWorkflowWebhookSetup; onDone: () 
       <CodeBlock
         language="json"
         size="sm"
-        code={webhookExample(props.setup.workflow.workflowId, props.setup.endpoint.workspaceId)}
+        code={webhookExample(props.setup.automation.automationId, props.setup.endpoint.workspaceId)}
       />
       <div>
         <Button size="sm" onClick={() => props.onDone()}>
@@ -741,15 +745,16 @@ function WebhookSetupPanel(props: { setup: UserWorkflowWebhookSetup; onDone: () 
 }
 
 function RunEntry(props: {
-  run: UserWorkflowRun
-  workflow: UserWorkflow
+  run: AutomationRun
+  automation: Automation
   busy: boolean
   onCancel: () => void
   onPause: () => void
-  onDecide: (step: UserWorkflowStepRun, decision: 'approve' | 'reject', note: string) => void
+  onDecide: (step: AutomationStepRun, decision: 'approve' | 'reject', note: string) => void
 }) {
   // The steps as this version declares them; an older run's version is the closest we have.
-  const declared = (stepId: string) => props.workflow.spec.steps.find((step) => step.id === stepId)
+  const declared = (stepId: string) =>
+    props.automation.spec.steps.find((step) => step.id === stepId)
   const title = (stepId: string) => declared(stepId)?.title ?? stepId
   const kindOf = (stepId: string | undefined) =>
     props.run.steps?.find((step) => step.stepId === stepId)?.kind
@@ -758,7 +763,7 @@ function RunEntry(props: {
     declared(stepId)?.reasonRequiredOn?.includes('reject') === true
   return (
     <li
-      data-slot="user-workflow-run"
+      data-slot="automation-run"
       data-run-id={props.run.runId}
       class="flex flex-col gap-2 text-sm"
     >
@@ -818,7 +823,7 @@ function RunEntry(props: {
           <For each={props.run.steps ?? []}>
             {(step) => (
               <li
-                data-slot="user-workflow-step-run"
+                data-slot="automation-step-run"
                 data-step-id={step.stepId}
                 class="flex flex-col gap-1"
               >
@@ -877,7 +882,7 @@ function RunEntry(props: {
                 </For>
                 <Show when={stepSessionId(step)}>
                   <span class="text-muted-foreground">
-                    In Dev on this computer: {`Workflow · ${title(step.stepId)}`}
+                    In Dev on this computer: {`Automation · ${title(step.stepId)}`}
                   </span>
                 </Show>
               </li>
@@ -897,11 +902,11 @@ function FieldProblem(props: { message: string | undefined }) {
   )
 }
 
-function WorkflowEditor(props: {
+function AutomationEditor(props: {
   editing: Editing
   busy: boolean
   problem: (field: string) => string | undefined
-  update: (change: (draft: WorkflowDraft) => WorkflowDraft) => void
+  update: (change: (draft: AutomationDraft) => AutomationDraft) => void
   onSave: () => void
   onCancel: () => void
 }) {
@@ -909,12 +914,12 @@ function WorkflowEditor(props: {
   // Rows follow positions, not objects, so typing in a step keeps its field focused.
   const stepIndexes = () => draft().steps.map((_, index) => index)
   const inputIndexes = () => draft().inputs.map((_, index) => index)
-  const setStep = (index: number, change: Partial<WorkflowDraft['steps'][number]>) =>
+  const setStep = (index: number, change: Partial<AutomationDraft['steps'][number]>) =>
     props.update((current) => ({
       ...current,
       steps: current.steps.map((step, at) => (at === index ? { ...step, ...change } : step)),
     }))
-  type OutputField = WorkflowDraft['steps'][number]['outputs'][number]
+  type OutputField = AutomationDraft['steps'][number]['outputs'][number]
   const setOutputs = (index: number, change: (outputs: OutputField[]) => OutputField[]) =>
     props.update((current) => ({
       ...current,
@@ -927,7 +932,7 @@ function WorkflowEditor(props: {
       outputs.map((field, position) => (position === at ? { ...field, ...change } : field))
     )
   const stepIds = createMemo(() => draftStepIds(draft()))
-  const setInput = (index: number, change: Partial<WorkflowDraft['inputs'][number]>) =>
+  const setInput = (index: number, change: Partial<AutomationDraft['inputs'][number]>) =>
     props.update((current) => ({
       ...current,
       inputs: current.inputs.map((input, at) => (at === index ? { ...input, ...change } : input)),
@@ -935,7 +940,7 @@ function WorkflowEditor(props: {
 
   return (
     <form
-      aria-label={props.editing.workflow ? 'Edit workflow' : 'New workflow'}
+      aria-label={props.editing.automation ? 'Edit automation' : 'New automation'}
       autocomplete="off"
       class="flex flex-col"
       onSubmit={(event) => {
@@ -943,14 +948,14 @@ function WorkflowEditor(props: {
         props.onSave()
       }}
     >
-      <Show when={props.editing.workflow?.approval}>
+      <Show when={props.editing.automation?.approval}>
         <p class="px-4 pt-4 text-sm text-muted-foreground">
           Saving makes a new version. Its schedule waits for a new approval.
         </p>
       </Show>
       <SettingsRow orientation="vertical" label="Name">
         <Input
-          aria-label="Workflow name"
+          aria-label="Automation name"
           maxlength={120}
           value={draft().name}
           onInput={(event) => {
@@ -962,7 +967,7 @@ function WorkflowEditor(props: {
       </SettingsRow>
       <SettingsRow orientation="vertical" label="Description">
         <Textarea
-          aria-label="Workflow description"
+          aria-label="Automation description"
           rows={2}
           maxlength={2000}
           value={draft().description}
@@ -977,7 +982,7 @@ function WorkflowEditor(props: {
           <For each={stepIndexes()}>
             {(index) => (
               <li
-                data-slot="user-workflow-step"
+                data-slot="automation-step"
                 class="flex flex-col gap-2 rounded-lg border border-border p-3"
               >
                 <div class="flex flex-wrap items-center gap-2">
@@ -1346,7 +1351,7 @@ function WorkflowEditor(props: {
           <Show when={props.busy}>
             <Spinner size="inline" label={false} />
           </Show>
-          {props.editing.workflow ? 'Save new version' : 'Save workflow'}
+          {props.editing.automation ? 'Save new version' : 'Save automation'}
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={props.onCancel}>
           Cancel

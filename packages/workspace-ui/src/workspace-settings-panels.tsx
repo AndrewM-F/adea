@@ -37,9 +37,9 @@ const ProviderAccountsPane = lazy(() =>
 const LimitResumeSection = lazy(() =>
   import('./provider-accounts-pane').then((module) => ({ default: module.LimitResumeSection }))
 )
-// User-authored workflows (adea#400): desktop only, and drawn only once the host serves them.
-const UserWorkflowsPane = lazy(() =>
-  import('./user-workflows-pane').then((module) => ({ default: module.UserWorkflowsPane }))
+// Automations (adea#400, adea#445): desktop only, and drawn only once the host serves them.
+const AutomationsPane = lazy(() =>
+  import('./automations-pane').then((module) => ({ default: module.AutomationsPane }))
 )
 const ConnectionsPane = lazy(() =>
   import('./connections-pane').then((module) => ({ default: module.ConnectionsPane }))
@@ -287,7 +287,7 @@ export function MachineProvidersBody(props: {
 
 /**
  * Settings › Machines › Octy on This computer: Octy's access on each machine, its Pi host (on or
- * off), the models each kind of chat uses, who pays by default, and the workspace's own workflows
+ * off), the models each kind of chat uses, who pays by default, and the workspace's own automations
  * that host runs (once it serves them). The workspace's machine is connected here, so a signed-in
  * workspace reads its models without the Agent view open, and on the desktop this computer's own
  * models answer while no machine is connected.
@@ -334,10 +334,10 @@ export function MachineOctyBody(props: {
           </Loading>
         )}
       </Show>
-      <Show when={props.services?.userWorkflows}>
+      <Show when={props.services?.automations}>
         {(service) => (
-          <Loading fallback={<LoadingSkeleton label="Loading workflows" />}>
-            <UserWorkflowsPane service={service()} workspaceId={props.workspace.id} />
+          <Loading fallback={<LoadingSkeleton label="Loading automations" />}>
+            <AutomationsPane service={service()} workspaceId={props.workspace.id} />
           </Loading>
         )}
       </Show>

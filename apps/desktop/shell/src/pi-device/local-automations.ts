@@ -1,18 +1,22 @@
-// User-authored workflows (adea#400): Settings › Machines › Octy asks this machine's Pi host's Control
-// Plane to list, save, approve, run and cancel the workspace's own workflows
+// Automations (adea#400; Workflows until adea#445): Settings › Machines › Octy asks this machine's
+// Pi host's Control Plane to list, save, approve, run and cancel the workspace's own automations
 // (`user-workflow.*`, `POST /v1/user-workflows/...`). Nothing reaches the cloud. The call comes over
 // the shell's own authenticated bridge, so it is the machine's owner asking. The host is reached
 // with a short-lived assertion signed by this machine's local key that carries only the one
 // `user-workflow:*` scope the operation needs. The shell builds the whole envelope itself (caller,
 // workspace, ids, payload hash), so the window names only the operation and its fields.
 //
+// TODO(#445): the Control Plane keeps its user-workflow routes, operations, scopes, webhook header
+// and `workflowId` field until its rename ships, then serves the old names as a deprecated alias
+// for one release. Switch every name below to the `automations` ones after that release.
+//
 // Hosts from before the capability shipped answer the list route with 404; `available`
-// reports that, and the window then shows no Workflows section at all.
+// reports that, and the window then shows no Automations section at all.
 //
 // Webhooks: the shell makes each secret (32 random bytes) and hands it to the window once, in the
 // answer to the call that set it; the host keeps it sealed and never returns it. Step claims and
-// reports (`user-workflow:execute`) are this machine's step worker's (workflow-step-worker.ts), so
-// the window cannot name them.
+// reports (`user-workflow:execute`) are this machine's step worker's (automation-step-worker.ts),
+// so the window cannot name them.
 import { createHash, randomBytes } from 'node:crypto'
 
 import { PI_DEVICE_PRINCIPAL_ID, piHostAssertionIssuer, signPiDeviceAssertion } from './assertion'
@@ -28,7 +32,7 @@ import {
 } from './local-credentials'
 
 const CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
-const WORKFLOW_ID = /^uwf_[0-9A-HJKMNP-TV-Z]{26}$/
+const AUTOMATION_ID = /^uwf_[0-9A-HJKMNP-TV-Z]{26}$/
 const RUN_ID = /^uwr_[0-9A-HJKMNP-TV-Z]{26}$/
 const CURSOR = /^cur_[A-Za-z0-9_-]{4,508}$/
 const DIAGNOSTIC = /^[A-Z][A-Z0-9_]{0,63}$/
@@ -40,20 +44,32 @@ const WEBHOOK_SIGNATURE_HEADER = 'x-user-workflow-signature'
 const PROBE_RETRY_MS = 5 * 60_000
 
 /** A refusal the window may show: a diagnostic code (the host's own, or this shell's). */
-export class UserWorkflowRefusal extends Error {
+export class AutomationRefusal extends Error {
   constructor(readonly code: string) {
     super(code)
-    this.name = 'UserWorkflowRefusal'
+    this.name = 'AutomationRefusal'
   }
 }
 
-export type UserWorkflowsHost = Readonly<{
+/**
+ * Whether this is the host's own refusal of the request (the run moved on, was cancelled or
+ * settled), not a host that could not be reached. TODO(#445): `USER_WORKFLOW_*` until the Control
+ * Plane rename ships, then `AUTOMATION_*`; keep both for one release.
+ */
+export function isHostRefusal(error: unknown): boolean {
+  return (
+    error instanceof AutomationRefusal &&
+    (error.code.startsWith('USER_WORKFLOW_') || error.code.startsWith('AUTOMATION_'))
+  )
+}
+
+export type AutomationsHost = Readonly<{
   /** One operation for the workspace whose host runs here; resolves with the host's `data`. */
   call(workspaceId: string, operation: string, input: unknown): Promise<unknown>
 }>
 
 /** What the step worker reports for one claimed attempt (`user-workflow.step.report`). */
-export type UserWorkflowStepReport = Readonly<{
+export type AutomationStepReport = Readonly<{
   runId: string
   stepId: string
   attempt: number
@@ -66,14 +82,14 @@ export type UserWorkflowStepReport = Readonly<{
 }>
 
 /** The step worker's own lane to the host: never reachable from the window. */
-export type UserWorkflowStepLane = Readonly<{
+export type AutomationStepLane = Readonly<{
   /** The next agent step for this machine to run, or undefined when none waits. */
   claim(workspaceId: string): Promise<Record<string, unknown> | undefined>
-  report(workspaceId: string, report: UserWorkflowStepReport): Promise<void>
+  report(workspaceId: string, report: AutomationStepReport): Promise<void>
 }>
 
-/** The window's controls for this machine's step worker (workflow-step-worker.ts). */
-export type UserWorkflowWorkerControl = Readonly<{
+/** The window's controls for this machine's step worker (automation-step-worker.ts). */
+export type AutomationWorkerControl = Readonly<{
   status(workspaceId: string): Promise<Record<string, unknown>>
   configure(workspaceId: string, input: Record<string, unknown>): Promise<Record<string, unknown>>
   checkouts(workspaceId: string): Promise<Record<string, unknown>>
@@ -100,6 +116,8 @@ const page = (input: Record<string, unknown>) =>
       ? { limit: 100, cursor: input.cursor }
       : undefined
 
+// TODO(#445): user-workflow routes, operations and scopes until the Control Plane rename ships.
+// The window's `workflowId` field is the host's, passed through as it is.
 const ROUTES: Readonly<Record<string, Route>> = {
   list: {
     path: '/v1/user-workflows/list',
@@ -114,7 +132,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
     scope: 'user-workflow:read',
     kind: 'read',
     shape: (input) =>
-      typeof input.workflowId === 'string' && WORKFLOW_ID.test(input.workflowId)
+      typeof input.workflowId === 'string' && AUTOMATION_ID.test(input.workflowId)
         ? { workflowId: input.workflowId }
         : undefined,
   },
@@ -128,7 +146,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
       if (input.workflowId === undefined) return { spec: input.spec }
       const expectedVersion = version(input.expectedVersion)
       return typeof input.workflowId === 'string' &&
-        WORKFLOW_ID.test(input.workflowId) &&
+        AUTOMATION_ID.test(input.workflowId) &&
         expectedVersion
         ? { workflowId: input.workflowId, expectedVersion, spec: input.spec }
         : undefined
@@ -142,7 +160,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
     shape: (input) => {
       const at = version(input.version)
       return typeof input.workflowId === 'string' &&
-        WORKFLOW_ID.test(input.workflowId) &&
+        AUTOMATION_ID.test(input.workflowId) &&
         at &&
         (input.grant === 'unattended' || input.grant === 'revoked')
         ? { workflowId: input.workflowId, version: at, grant: input.grant }
@@ -158,7 +176,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
       const at = version(input.version)
       const inputs = input.inputs ?? {}
       return typeof input.workflowId === 'string' &&
-        WORKFLOW_ID.test(input.workflowId) &&
+        AUTOMATION_ID.test(input.workflowId) &&
         at &&
         isRecord(inputs)
         ? { workflowId: input.workflowId, version: at, inputs }
@@ -174,7 +192,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
       const paging = page(input)
       if (!paging) return undefined
       if (input.workflowId === undefined) return paging
-      return typeof input.workflowId === 'string' && WORKFLOW_ID.test(input.workflowId)
+      return typeof input.workflowId === 'string' && AUTOMATION_ID.test(input.workflowId)
         ? { ...paging, workflowId: input.workflowId }
         : undefined
     },
@@ -222,7 +240,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
         : undefined
     },
   },
-  // The window names the workflow and on or off; the secret is the shell's own (`call` below).
+  // The window names the automation and on or off; the secret is the shell's own (`call` below).
   webhook: {
     path: '/v1/user-workflows/webhook',
     operation: 'user-workflow.webhook.configure',
@@ -230,7 +248,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
     kind: 'command',
     shape: (input) =>
       typeof input.workflowId === 'string' &&
-      WORKFLOW_ID.test(input.workflowId) &&
+      AUTOMATION_ID.test(input.workflowId) &&
       typeof input.enabled === 'boolean'
         ? { workflowId: input.workflowId, enabled: input.enabled }
         : undefined,
@@ -253,7 +271,7 @@ const REPORT: Route = {
   shape: (input) => input,
 }
 
-/** Where and how a sender delivers to a workflow's webhook on this computer. */
+/** Where and how a sender delivers to an automation's webhook on this computer. */
 function webhookEndpoint(host: PiDeviceLocalHost) {
   return {
     url: new URL(WEBHOOK_DELIVERY_PATH, host.hostOrigin).href,
@@ -274,15 +292,15 @@ function canonicalJson(value: unknown): string {
     .join(',')}}`
 }
 
-export function createUserWorkflowsHost(options: {
+export function createAutomationsHost(options: {
   host: () => PiDeviceLocalHost | undefined
   /** This machine's step worker, once it exists; absent, its operations are refused. */
-  worker?: () => UserWorkflowWorkerControl | undefined
+  worker?: () => AutomationWorkerControl | undefined
   fetchImpl?: typeof fetch
   now?: () => number
   /** A new webhook secret: 32 random bytes, base64url. */
   webhookSecret?: () => string
-}): UserWorkflowsHost & UserWorkflowStepLane {
+}): AutomationsHost & AutomationStepLane {
   const newSecret = options.webhookSecret ?? (() => randomBytes(32).toString('base64url'))
   const doFetch = options.fetchImpl ?? fetch
   const now = () => options.now?.() ?? Date.now()
@@ -320,7 +338,7 @@ export function createUserWorkflowsHost(options: {
   ): Promise<Readonly<{ status: number; data?: unknown; code?: string }>> => {
     const body = envelope(host, route, fields)
     const text = JSON.stringify(body)
-    if (text.length > MAX_BODY_BYTES) throw new UserWorkflowRefusal('request_too_large')
+    if (text.length > MAX_BODY_BYTES) throw new AutomationRefusal('request_too_large')
     const { token } = signPiDeviceAssertion({
       audience: CONTROL_PLANE_AUDIENCE,
       keyId: PI_DEVICE_LOCAL_KEY_ID,
@@ -346,7 +364,7 @@ export function createUserWorkflowsHost(options: {
       })
     } catch {
       host.recheck()
-      throw new UserWorkflowRefusal('pi_device_unavailable')
+      throw new AutomationRefusal('pi_device_unavailable')
     }
     if (response.status >= 500) host.recheck()
     const answer: unknown = await response.json().catch(() => null)
@@ -361,7 +379,7 @@ export function createUserWorkflowsHost(options: {
   const runningHost = (workspaceId: string) => {
     const running = options.host()
     if (!running || running.workspaceId !== workspaceId || !running.ready())
-      throw new UserWorkflowRefusal('pi_device_unavailable')
+      throw new AutomationRefusal('pi_device_unavailable')
     return running
   }
 
@@ -377,20 +395,19 @@ export function createUserWorkflowsHost(options: {
   }
 
   const send = async (host: PiDeviceLocalHost, route: Route, fields: Record<string, unknown>) => {
-    if (!(await available(host))) throw new UserWorkflowRefusal('user_workflows_unsupported')
+    if (!(await available(host))) throw new AutomationRefusal('automations_unsupported')
     const answer = await post(host, route, fields)
     if (answer.status >= 200 && answer.status < 300 && isRecord(answer.data)) return answer.data
     // A host from before step runs, pause or webhooks has no such route.
-    if (answer.status === 404 && !answer.code)
-      throw new UserWorkflowRefusal('user_workflows_outdated')
-    throw new UserWorkflowRefusal(answer.code ?? 'pi_device_unavailable')
+    if (answer.status === 404 && !answer.code) throw new AutomationRefusal('automations_outdated')
+    throw new AutomationRefusal(answer.code ?? 'pi_device_unavailable')
   }
 
   const WORKER_OPERATIONS: Readonly<
     Record<
       string,
       (
-        control: UserWorkflowWorkerControl,
+        control: AutomationWorkerControl,
         workspaceId: string,
         input: Record<string, unknown>
       ) => Promise<Record<string, unknown>>
@@ -407,13 +424,13 @@ export function createUserWorkflowsHost(options: {
       if (operation === 'available') return { available: await available(host) }
       if (Object.hasOwn(WORKER_OPERATIONS, operation)) {
         const control = options.worker?.()
-        if (!control || !isRecord(input)) throw new UserWorkflowRefusal('invalid_request')
+        if (!control || !isRecord(input)) throw new AutomationRefusal('invalid_request')
         return WORKER_OPERATIONS[operation]!(control, workspaceId, input)
       }
       if (operation === 'endpoint') return webhookEndpoint(host)
       const route = Object.hasOwn(ROUTES, operation) ? ROUTES[operation] : undefined
       const fields = route && isRecord(input) ? route.shape(input) : undefined
-      if (!route || !fields) throw new UserWorkflowRefusal('invalid_request')
+      if (!route || !fields) throw new AutomationRefusal('invalid_request')
       if (route === ROUTES.webhook && fields.enabled === true) {
         // Turning on and rotating both set a fresh secret; the window sees it in this answer only.
         const secret = newSecret()

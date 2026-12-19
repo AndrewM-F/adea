@@ -1,26 +1,27 @@
 /*
- * Settings › Machines › Octy › Workflows (adea#400): the editor's draft of a user-authored workflow,
- * the checks it gets before Save (the same rules the Control Plane applies again on the host), and
- * the words the section uses for a workflow's trust and a run's state. Pure: no service, no DOM.
+ * Settings › Machines › Octy › Automations (adea#400; Workflows until adea#445): the editor's
+ * draft of an automation, the checks it gets before Save (the same rules the Control Plane applies
+ * again on the host), and the words the section uses for an automation's trust and a run's state.
+ * Pure: no service, no DOM.
  */
 import type {
-  UserWorkflow,
-  UserWorkflowInput,
-  UserWorkflowOutputField,
-  UserWorkflowRun,
-  UserWorkflowRunState,
-  UserWorkflowSkipReason,
-  UserWorkflowSpec,
-  UserWorkflowStep,
-  UserWorkflowStepRun,
-  UserWorkflowStepRunState,
+  Automation,
+  AutomationInput,
+  AutomationOutputField,
+  AutomationRun,
+  AutomationRunState,
+  AutomationSkipReason,
+  AutomationSpec,
+  AutomationStep,
+  AutomationStepRun,
+  AutomationStepRunState,
 } from './platform'
 
 export type StepDraft = {
   /** The saved step's id; empty for a new step, which gets one from its title on save. */
   id: string
   title: string
-  kind: UserWorkflowStep['kind']
+  kind: AutomationStep['kind']
   prompt: string
   maxAttempts: number
   /** An agent step's declared output fields; none means the step has no typed output. */
@@ -39,7 +40,7 @@ export type StepDraft = {
 
 export type OutputFieldDraft = {
   name: string
-  type: UserWorkflowOutputField['type']
+  type: AutomationOutputField['type']
   required: boolean
   /** Kept from the saved field; the editor does not show it. */
   description?: string
@@ -47,11 +48,11 @@ export type OutputFieldDraft = {
 
 export type InputDraft = {
   name: string
-  type: UserWorkflowInput['type']
+  type: AutomationInput['type']
   required: boolean
 }
 
-export type WorkflowDraft = {
+export type AutomationDraft = {
   name: string
   description: string
   steps: StepDraft[]
@@ -103,7 +104,7 @@ export function newStep(): StepDraft {
   }
 }
 
-export function emptyDraft(timeZone: string): WorkflowDraft {
+export function emptyDraft(timeZone: string): AutomationDraft {
   return {
     name: '',
     description: '',
@@ -118,7 +119,7 @@ export function emptyDraft(timeZone: string): WorkflowDraft {
   }
 }
 
-export function draftFromSpec(spec: UserWorkflowSpec, timeZone: string): WorkflowDraft {
+export function draftFromSpec(spec: AutomationSpec, timeZone: string): AutomationDraft {
   return {
     name: spec.name,
     description: spec.description ?? '',
@@ -187,7 +188,7 @@ export function isTimeZone(timeZone: string): boolean {
 }
 
 /** Each step's id as it saves: its own, or one made from its title. */
-export function draftStepIds(draft: WorkflowDraft): string[] {
+export function draftStepIds(draft: AutomationDraft): string[] {
   const taken = new Set(draft.steps.map((step) => step.id).filter((id) => STEP_ID.test(id)))
   return draft.steps.map((step) => {
     if (STEP_ID.test(step.id)) return step.id
@@ -215,15 +216,15 @@ export function precheckFields(step: StepDraft): string[] {
     .map((field) => field.name)
 }
 
-export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
+export function draftProblems(draft: AutomationDraft): DraftProblem[] {
   const problems: DraftProblem[] = []
   const add = (field: string, message: string) => problems.push({ field, message })
-  if (!draft.name.trim()) add('name', 'Give the workflow a name.')
+  if (!draft.name.trim()) add('name', 'Give the automation a name.')
   else if (draft.name.trim().length > 120) add('name', 'Keep the name under 120 characters.')
   if (draft.description.length > 2000)
     add('description', 'Keep the description under 2,000 characters.')
   if (draft.steps.length === 0) add('steps', 'Add at least one step.')
-  if (draft.steps.length > MAX_STEPS) add('steps', `A workflow has at most ${MAX_STEPS} steps.`)
+  if (draft.steps.length > MAX_STEPS) add('steps', `An automation has at most ${MAX_STEPS} steps.`)
   draft.steps.forEach((step, index) => {
     if (!step.title.trim()) add(`steps.${index}.title`, 'Give the step a title.')
     else if (step.title.trim().length > 200)
@@ -273,7 +274,7 @@ export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
       )
   })
   if (draft.inputs.length > MAX_INPUTS)
-    add('inputs', `A workflow has at most ${MAX_INPUTS} inputs.`)
+    add('inputs', `An automation has at most ${MAX_INPUTS} inputs.`)
   const names = new Set<string>()
   draft.inputs.forEach((input, index) => {
     if (!INPUT_NAME.test(input.name))
@@ -290,7 +291,7 @@ export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
     if (!isTimeZone(draft.timeZone))
       add('schedule.timeZone', 'Use a time zone such as Europe/London.')
     if (draft.inputs.some((input) => input.required))
-      add('schedule', 'A scheduled workflow cannot have required inputs.')
+      add('schedule', 'A scheduled automation cannot have required inputs.')
     if (
       draft.expireAfterMinutes.trim() &&
       wholeMinutes(draft.expireAfterMinutes, MAX_EXPIRE_MINUTES) === undefined
@@ -304,7 +305,7 @@ export function draftProblems(draft: WorkflowDraft): DraftProblem[] {
 }
 
 /** The spec a valid draft saves as. New steps get ids from their titles. */
-export function specFromDraft(draft: WorkflowDraft): UserWorkflowSpec {
+export function specFromDraft(draft: AutomationDraft): AutomationSpec {
   const ids = draftStepIds(draft)
   const description = draft.description.trim()
   return {
@@ -361,18 +362,18 @@ export function specFromDraft(draft: WorkflowDraft): UserWorkflowSpec {
 }
 
 /**
- * Whether a workflow may run unattended (on its schedule or from its webhook): only the exact
+ * Whether an automation may run unattended (on its schedule or from its webhook): only the exact
  * version that was approved.
  */
-export function workflowTrust(workflow: UserWorkflow): 'manual' | 'approved' | 'needs-approval' {
-  if (!workflow.spec.schedule && !workflow.webhook) return 'manual'
-  return workflow.approval?.version === workflow.version &&
-    workflow.approval.specDigest === workflow.specDigest
+export function automationTrust(automation: Automation): 'manual' | 'approved' | 'needs-approval' {
+  if (!automation.spec.schedule && !automation.webhook) return 'manual'
+  return automation.approval?.version === automation.version &&
+    automation.approval.specDigest === automation.specDigest
     ? 'approved'
     : 'needs-approval'
 }
 
-export const RUN_STATE_LABELS: Readonly<Record<UserWorkflowRunState, string>> = {
+export const RUN_STATE_LABELS: Readonly<Record<AutomationRunState, string>> = {
   queued: 'Queued',
   running: 'Running',
   succeeded: 'Succeeded',
@@ -381,7 +382,7 @@ export const RUN_STATE_LABELS: Readonly<Record<UserWorkflowRunState, string>> = 
   skipped: 'Skipped',
 }
 
-const SKIP_REASON_TEXT: Readonly<Record<UserWorkflowSkipReason, string>> = {
+const SKIP_REASON_TEXT: Readonly<Record<AutomationSkipReason, string>> = {
   overlap: 'the previous run was still going',
   concurrency_limit: 'it was already running as often as it may',
   expired: 'it was due while this computer was off',
@@ -392,7 +393,7 @@ const SKIP_REASON_TEXT: Readonly<Record<UserWorkflowSkipReason, string>> = {
  * Why a skipped run did not run, and how many due times it stands for; for a late run, how many
  * missed due times it caught up on. Empty for any other run.
  */
-export function runSkipDetail(run: UserWorkflowRun): string {
+export function runSkipDetail(run: AutomationRun): string {
   if (run.paused?.budget && runIsActive(run))
     return "Paused: the workspace's spend budget is used up. Resume it once there is budget."
   const more = run.coalesced ?? 0
@@ -406,66 +407,70 @@ export function runSkipDetail(run: UserWorkflowRun): string {
   return ''
 }
 
-export function runIsActive(run: UserWorkflowRun): boolean {
+export function runIsActive(run: AutomationRun): boolean {
   return run.state === 'queued' || run.state === 'running'
 }
 
 /** The sentence for a refusal code the shell passes on; never the host's own text. */
-export function workflowErrorMessage(error: unknown): string {
-  const code = error instanceof Error ? error.message : ''
+export function automationErrorMessage(error: unknown): string {
+  // TODO(#445): hosts before the Control Plane rename answer `USER_WORKFLOW_*`, and shells before
+  // it `user_workflows_*`; both read as the renamed code. Drop the mapping after one release.
+  const code = (error instanceof Error ? error.message : '')
+    .replace(/^USER_WORKFLOW_/, 'AUTOMATION_')
+    .replace(/^user_workflows_/, 'automations_')
   switch (code) {
-    case 'USER_WORKFLOW_VERSION_CONFLICT':
-      return 'Someone saved a newer version. Reopen the workflow to edit that one.'
-    case 'USER_WORKFLOW_NOT_FOUND':
-      return 'That workflow no longer exists.'
-    case 'USER_WORKFLOW_LIMIT_REACHED':
-      return 'This workspace already has the 100 workflows it can keep.'
-    case 'USER_WORKFLOW_INPUT_INVALID':
-      return 'The inputs do not match what the workflow asks for.'
-    case 'USER_WORKFLOW_CONCURRENCY_LIMIT':
-      return 'This workflow is already running as often as it may at once.'
-    case 'USER_WORKFLOW_RUN_NOT_FOUND':
+    case 'AUTOMATION_VERSION_CONFLICT':
+      return 'Someone saved a newer version. Reopen the automation to edit that one.'
+    case 'AUTOMATION_NOT_FOUND':
+      return 'That automation no longer exists.'
+    case 'AUTOMATION_LIMIT_REACHED':
+      return 'This workspace already has the 100 automations it can keep.'
+    case 'AUTOMATION_INPUT_INVALID':
+      return 'The inputs do not match what the automation asks for.'
+    case 'AUTOMATION_CONCURRENCY_LIMIT':
+      return 'This automation is already running as often as it may at once.'
+    case 'AUTOMATION_RUN_NOT_FOUND':
       return 'That run no longer exists.'
-    case 'USER_WORKFLOW_RUN_SETTLED':
+    case 'AUTOMATION_RUN_SETTLED':
       return 'That run has already finished.'
-    case 'USER_WORKFLOW_STEP_NOT_WAITING':
+    case 'AUTOMATION_STEP_NOT_WAITING':
       return 'That step is no longer waiting for a decision.'
-    case 'USER_WORKFLOW_NOT_APPROVED':
+    case 'AUTOMATION_NOT_APPROVED':
       return 'Approve this version before a webhook can start it.'
-    case 'USER_WORKFLOW_PROPOSAL_NOT_APPROVED':
+    case 'AUTOMATION_PROPOSAL_NOT_APPROVED':
       return 'Only you can start a version no one has approved.'
-    case 'USER_WORKFLOW_BUDGET_EXHAUSTED':
+    case 'AUTOMATION_BUDGET_EXHAUSTED':
       return "The workspace's spend budget is used up, so no agent step can start."
-    case 'USER_WORKFLOW_WEBHOOK_RATE_LIMITED':
-      return 'Too many webhook deliveries for this workflow. Try again shortly.'
-    case 'USER_WORKFLOW_WEBHOOK_UNAVAILABLE':
+    case 'AUTOMATION_WEBHOOK_RATE_LIMITED':
+      return 'Too many webhook deliveries for this automation. Try again shortly.'
+    case 'AUTOMATION_WEBHOOK_UNAVAILABLE':
       return 'The agent host on this computer cannot keep webhook secrets.'
-    case 'user_workflows_outdated':
+    case 'automations_outdated':
       return 'Update ADEA to use this: the agent host on this computer is older.'
     case 'VALIDATION_ERROR':
     case 'invalid_request':
-      return 'The agent host refused the workflow as written. Check each field.'
+      return 'The agent host refused the automation as written. Check each field.'
     case 'pi_device_unavailable':
       return 'The agent host on this computer is not running.'
-    case 'user_workflows_unsupported':
-      return 'The agent host on this computer does not support workflows yet.'
+    case 'automations_unsupported':
+      return 'The agent host on this computer does not support automations yet.'
     default:
       return 'That did not finish. Try again.'
   }
 }
 
-const TRIGGER_LABELS: Readonly<Record<UserWorkflowRun['trigger'], string>> = {
+const TRIGGER_LABELS: Readonly<Record<AutomationRun['trigger'], string>> = {
   manual: 'Run now',
   schedule: 'On schedule',
   webhook: 'By webhook',
 }
 
 /** The run's line in history: when, how it started, and which version ran. */
-export function runSummary(run: UserWorkflowRun, format: (iso: string) => string): string {
+export function runSummary(run: AutomationRun, format: (iso: string) => string): string {
   return `${TRIGGER_LABELS[run.trigger]} · v${run.version} · ${format(run.scheduledFor ?? run.createdAt)}`
 }
 
-export const STEP_STATE_LABELS: Readonly<Record<UserWorkflowStepRunState, string>> = {
+export const STEP_STATE_LABELS: Readonly<Record<AutomationStepRunState, string>> = {
   pending: 'Not started',
   waiting: 'Waiting',
   running: 'Running',
@@ -476,7 +481,7 @@ export const STEP_STATE_LABELS: Readonly<Record<UserWorkflowStepRunState, string
 }
 
 /** What a step's state means for this step: who it waits for, or how it ended. */
-export function stepDetail(step: UserWorkflowStepRun, format: (iso: string) => string): string {
+export function stepDetail(step: AutomationStepRun, format: (iso: string) => string): string {
   const parts: string[] = []
   if (step.state === 'waiting')
     parts.push(step.kind === 'approval' ? 'Waiting for your decision' : 'Waiting for a step worker')
@@ -495,7 +500,7 @@ export function stepDetail(step: UserWorkflowStepRun, format: (iso: string) => s
 }
 
 /** Plain words for a step or run failure code; an unknown code is shown as it is. */
-export function failureText(code: string, kind?: UserWorkflowStep['kind']): string {
+export function failureText(code: string, kind?: AutomationStep['kind']): string {
   if (code === 'STEP_TIMED_OUT' && kind === 'approval') return 'No one decided in time'
   switch (code) {
     case 'STEP_REJECTED':
@@ -534,8 +539,8 @@ export function failureText(code: string, kind?: UserWorkflowStep['kind']): stri
 
 /** A step's reported output as `field: value` lines, in the order the step declares them. */
 export function outputLines(
-  step: UserWorkflowStepRun,
-  declared: UserWorkflowStep | undefined
+  step: AutomationStepRun,
+  declared: AutomationStep | undefined
 ): string[] {
   const output = step.output
   if (!output) return []
@@ -551,13 +556,13 @@ export function outputLines(
 }
 
 /** The Dev session a step ran in, from its output reference, when it names one. */
-export function stepSessionId(step: UserWorkflowStepRun): string | undefined {
+export function stepSessionId(step: AutomationStepRun): string | undefined {
   const match = /^dev-session:(.{1,256})$/.exec(step.outputReference ?? '')
   return match?.[1]
 }
 
 /** The approval step that waits for a person in this run, if any. */
-export function waitingApproval(run: UserWorkflowRun): UserWorkflowStepRun | undefined {
+export function waitingApproval(run: AutomationRun): AutomationStepRun | undefined {
   return run.steps?.find((step) => step.kind === 'approval' && step.state === 'waiting')
 }
 
@@ -565,11 +570,12 @@ export function waitingApproval(run: UserWorkflowRun): UserWorkflowStepRun | und
  * How a sender delivers: the JSON body it signs and the header it sends, for the setup panel.
  * Placeholders only; the person fills in their own values.
  */
-export function webhookExample(workflowId: string, workspaceId: string): string {
+export function webhookExample(automationId: string, workspaceId: string): string {
   return JSON.stringify(
     {
       workspaceId,
-      workflowId,
+      // TODO(#445): the host's delivery route still names the field `workflowId`.
+      workflowId: automationId,
       deliveryId: '<unique id, 16 to 128 characters>',
       sentAt: '<now, ISO 8601 UTC>',
       inputs: {},

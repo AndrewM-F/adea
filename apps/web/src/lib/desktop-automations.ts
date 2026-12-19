@@ -1,28 +1,33 @@
-// Settings › Machines › Octy › Workflows (adea#400): the workspace's user-authored workflows, kept by
-// this machine's Pi host's Control Plane (apps/desktop/shell/src/pi-device/local-workflows.ts).
+// Settings › Machines › Octy › Automations (adea#400, adea#445): the workspace's automations,
+// kept by this machine's Pi host's Control Plane
+// (apps/desktop/shell/src/pi-device/local-automations.ts).
+//
+// TODO(#445): the host still speaks the Control Plane's user-workflow names (`workflowId`, and
+// `workflow` / `workflows` in its answers). Both spellings are read here and only the old one is
+// sent; send the new one and drop the old once the Control Plane release that renames them ships.
 // Every reply is decoded strictly to the fields the window shows; a refusal is its code only.
 import type {
-  UserWorkflow,
-  UserWorkflowCheckout,
-  UserWorkflowInput,
-  UserWorkflowOutputField,
-  UserWorkflowOutputValues,
-  UserWorkflowRun,
-  UserWorkflowRunState,
-  UserWorkflowSkipReason,
-  UserWorkflowSpec,
-  UserWorkflowStep,
-  UserWorkflowStepRun,
-  UserWorkflowStepRunState,
-  UserWorkflowStepWorker,
-  UserWorkflowWebhookEndpoint,
-  UserWorkflowsService,
+  Automation,
+  AutomationCheckout,
+  AutomationInput,
+  AutomationOutputField,
+  AutomationOutputValues,
+  AutomationRun,
+  AutomationRunState,
+  AutomationSkipReason,
+  AutomationSpec,
+  AutomationStep,
+  AutomationStepRun,
+  AutomationStepRunState,
+  AutomationStepWorker,
+  AutomationWebhookEndpoint,
+  AutomationsService,
 } from '@adea-ai/workspace-ui/platform'
 
 import { invoke } from './desktop-bridge'
 
 type Fields = Record<string, unknown>
-const RUN_STATES: readonly UserWorkflowRunState[] = [
+const RUN_STATES: readonly AutomationRunState[] = [
   'queued',
   'running',
   'succeeded',
@@ -32,7 +37,7 @@ const RUN_STATES: readonly UserWorkflowRunState[] = [
 ]
 /** Who the agent host names as having paused a run whose agent step met a used-up budget. */
 const BUDGET_PAUSER = 'workspace-budget'
-const SKIP_REASONS: readonly UserWorkflowSkipReason[] = [
+const SKIP_REASONS: readonly AutomationSkipReason[] = [
   'overlap',
   'concurrency_limit',
   'expired',
@@ -54,7 +59,7 @@ const count = (value: unknown): number => {
   return value
 }
 const optionalText = (value: unknown) => (typeof value === 'string' ? value : undefined)
-const STEP_STATES: readonly UserWorkflowStepRunState[] = [
+const STEP_STATES: readonly AutomationStepRunState[] = [
   'pending',
   'waiting',
   'running',
@@ -73,7 +78,7 @@ function texts<K extends string>(item: Fields, keys: readonly K[]): Partial<Reco
   return out
 }
 
-function decodeInput(value: unknown): UserWorkflowInput {
+function decodeInput(value: unknown): AutomationInput {
   const item = record(value)
   if (item.type !== 'string' && item.type !== 'number' && item.type !== 'boolean')
     throw new Error('corrupt_state')
@@ -86,12 +91,12 @@ function decodeInput(value: unknown): UserWorkflowInput {
   }
 }
 
-function decodeOutputField(value: unknown): UserWorkflowOutputField {
+function decodeOutputField(value: unknown): AutomationOutputField {
   const { name, type, required, description } = decodeInput(value)
   return { name, type, required, ...(description === undefined ? {} : { description }) }
 }
 
-function decodeStep(value: unknown): UserWorkflowStep {
+function decodeStep(value: unknown): AutomationStep {
   const item = record(value)
   if (item.kind !== 'agent' && item.kind !== 'approval') throw new Error('corrupt_state')
   const prompt = optionalText(item.prompt)
@@ -123,7 +128,7 @@ function decodeStep(value: unknown): UserWorkflowStep {
 }
 
 /** Reported output values: text, finite numbers, and true or false only. */
-function decodeOutputValues(value: unknown): UserWorkflowOutputValues {
+function decodeOutputValues(value: unknown): AutomationOutputValues {
   const out: Record<string, string | number | boolean> = {}
   for (const [name, entry] of Object.entries(record(value))) {
     if (
@@ -137,7 +142,7 @@ function decodeOutputValues(value: unknown): UserWorkflowOutputValues {
   return out
 }
 
-function decodeSpec(value: unknown): UserWorkflowSpec {
+function decodeSpec(value: unknown): AutomationSpec {
   const item = record(value)
   if (!Array.isArray(item.inputs) || !Array.isArray(item.steps)) throw new Error('corrupt_state')
   const description = optionalText(item.description)
@@ -163,13 +168,13 @@ function decodeSpec(value: unknown): UserWorkflowSpec {
   }
 }
 
-export function decodeUserWorkflow(value: unknown): UserWorkflow {
+export function decodeAutomation(value: unknown): Automation {
   const item = record(value)
   const approval = item.approval === undefined ? undefined : record(item.approval)
   const nextRunAt = optionalText(item.nextRunAt)
   const webhook = item.webhook === undefined ? undefined : record(item.webhook)
   return {
-    workflowId: text(item.workflowId),
+    automationId: text(item.automationId ?? item.workflowId),
     version: count(item.version),
     spec: decodeSpec(item.spec),
     specDigest: text(item.specDigest),
@@ -188,15 +193,14 @@ export function decodeUserWorkflow(value: unknown): UserWorkflow {
   }
 }
 
-function decodeStepRun(value: unknown): UserWorkflowStepRun {
+function decodeStepRun(value: unknown): AutomationStepRun {
   const item = record(value)
   if (item.kind !== 'agent' && item.kind !== 'approval') throw new Error('corrupt_state')
-  if (!STEP_STATES.includes(item.state as UserWorkflowStepRunState))
-    throw new Error('corrupt_state')
+  if (!STEP_STATES.includes(item.state as AutomationStepRunState)) throw new Error('corrupt_state')
   return {
     stepId: text(item.stepId),
     kind: item.kind,
-    state: item.state as UserWorkflowStepRunState,
+    state: item.state as AutomationStepRunState,
     attempts: count(item.attempts),
     ...(item.releases === undefined ? {} : { releases: count(item.releases) }),
     ...texts(item, [
@@ -211,9 +215,9 @@ function decodeStepRun(value: unknown): UserWorkflowStepRun {
   }
 }
 
-export function decodeUserWorkflowRun(value: unknown): UserWorkflowRun {
+export function decodeAutomationRun(value: unknown): AutomationRun {
   const item = record(value)
-  if (!RUN_STATES.includes(item.state as UserWorkflowRunState)) throw new Error('corrupt_state')
+  if (!RUN_STATES.includes(item.state as AutomationRunState)) throw new Error('corrupt_state')
   if (item.trigger !== 'manual' && item.trigger !== 'schedule' && item.trigger !== 'webhook')
     throw new Error('corrupt_state')
   const paused = item.paused === undefined ? undefined : record(item.paused)
@@ -222,15 +226,15 @@ export function decodeUserWorkflowRun(value: unknown): UserWorkflowRun {
   const failedStep = failure ? optionalText(failure.stepId) : undefined
   if (
     item.skipReason !== undefined &&
-    !SKIP_REASONS.includes(item.skipReason as UserWorkflowSkipReason)
+    !SKIP_REASONS.includes(item.skipReason as AutomationSkipReason)
   )
     throw new Error('corrupt_state')
   return {
     runId: text(item.runId),
-    workflowId: text(item.workflowId),
+    automationId: text(item.automationId ?? item.workflowId),
     version: count(item.version),
     trigger: item.trigger,
-    state: item.state as UserWorkflowRunState,
+    state: item.state as AutomationRunState,
     createdAt: text(item.createdAt),
     updatedAt: text(item.updatedAt),
     ...texts(item, ['scheduledFor', 'finishedAt'] as const),
@@ -254,12 +258,12 @@ export function decodeUserWorkflowRun(value: unknown): UserWorkflowRun {
       : {}),
     ...(item.skipReason === undefined
       ? {}
-      : { skipReason: item.skipReason as UserWorkflowSkipReason }),
+      : { skipReason: item.skipReason as AutomationSkipReason }),
     ...(item.coalesced === undefined ? {} : { coalesced: count(item.coalesced) }),
   }
 }
 
-function decodeEndpoint(value: unknown): UserWorkflowWebhookEndpoint {
+function decodeEndpoint(value: unknown): AutomationWebhookEndpoint {
   const item = record(value)
   return {
     url: text(item.url),
@@ -268,7 +272,7 @@ function decodeEndpoint(value: unknown): UserWorkflowWebhookEndpoint {
   }
 }
 
-function decodeStepWorker(value: Fields): UserWorkflowStepWorker {
+function decodeStepWorker(value: Fields): AutomationStepWorker {
   const current = value.current === undefined ? undefined : record(value.current)
   const last = value.last === undefined ? undefined : record(value.last)
   if (last && last.outcome !== 'succeeded' && last.outcome !== 'failed')
@@ -302,47 +306,82 @@ function decodeStepWorker(value: Fields): UserWorkflowStepWorker {
   }
 }
 
-function decodeCheckout(value: unknown): UserWorkflowCheckout {
+function decodeCheckout(value: unknown): AutomationCheckout {
   const item = record(value)
   return { worktreeId: text(item.worktreeId), label: text(item.label) }
 }
 
-const call = (workspaceId: string, operation: string, input: Fields = {}) =>
-  invoke<unknown>('user_workflows', { workspaceId, operation, input }).then(record)
+/**
+ * The shell command: `automations`, or `user_workflows` on a shell from before the rename, which
+ * answers the new name as an unknown command. TODO(#445): drop the fallback after one release.
+ */
+let command: 'automations' | 'user_workflows' = 'automations'
+const call = async (workspaceId: string, operation: string, input: Fields = {}) => {
+  const args = { workspaceId, operation, input }
+  try {
+    return record(await invoke<unknown>(command, args))
+  } catch (error) {
+    if (
+      command !== 'automations' ||
+      !(error instanceof Error) ||
+      error.message !== 'unknown command: automations'
+    )
+      throw error
+    command = 'user_workflows'
+    return record(await invoke<unknown>(command, args))
+  }
+}
+/** An answer's automation or automations, under the host's old field name or the new one. */
+const one = (answer: Fields) => answer.automation ?? answer.workflow
+const many = (answer: Fields) => answer.automations ?? answer.workflows
 
-export const desktopUserWorkflowsService: UserWorkflowsService = Object.freeze({
+export const desktopAutomationsService: AutomationsService = Object.freeze({
   available: async (workspaceId) =>
     (await call(workspaceId, 'available').catch(() => ({}) as Fields)).available === true,
   list: async (workspaceId) => {
-    const workflows = (await call(workspaceId, 'list')).workflows
-    if (!Array.isArray(workflows)) throw new Error('corrupt_state')
-    return workflows.map(decodeUserWorkflow)
+    const automations = many(await call(workspaceId, 'list'))
+    if (!Array.isArray(automations)) throw new Error('corrupt_state')
+    return automations.map(decodeAutomation)
   },
   save: async (workspaceId, spec, existing) =>
-    decodeUserWorkflow(
-      (await call(workspaceId, 'save', { ...existing, spec: spec as unknown as Fields })).workflow
+    decodeAutomation(
+      one(
+        await call(workspaceId, 'save', {
+          ...(existing
+            ? { workflowId: existing.automationId, expectedVersion: existing.expectedVersion }
+            : {}),
+          spec: spec as unknown as Fields,
+        })
+      )
     ),
-  approve: async (workspaceId, workflowId, version, grant) =>
-    decodeUserWorkflow(
-      (await call(workspaceId, 'approve', { workflowId, version, grant })).workflow
+  approve: async (workspaceId, automationId, version, grant) =>
+    decodeAutomation(
+      one(await call(workspaceId, 'approve', { workflowId: automationId, version, grant }))
     ),
-  run: async (workspaceId, workflowId, version, inputs) =>
-    decodeUserWorkflowRun(
-      (await call(workspaceId, 'run', { workflowId, version, inputs: { ...inputs } })).run
+  run: async (workspaceId, automationId, version, inputs) =>
+    decodeAutomationRun(
+      (
+        await call(workspaceId, 'run', {
+          workflowId: automationId,
+          version,
+          inputs: { ...inputs },
+        })
+      ).run
     ),
-  runs: async (workspaceId, workflowId) => {
-    const runs = (await call(workspaceId, 'runs', workflowId ? { workflowId } : {})).runs
+  runs: async (workspaceId, automationId) => {
+    const runs = (await call(workspaceId, 'runs', automationId ? { workflowId: automationId } : {}))
+      .runs
     if (!Array.isArray(runs)) throw new Error('corrupt_state')
-    return runs.map(decodeUserWorkflowRun)
+    return runs.map(decodeAutomationRun)
   },
   cancel: async (workspaceId, runId) =>
-    decodeUserWorkflowRun((await call(workspaceId, 'cancel', { runId })).run),
+    decodeAutomationRun((await call(workspaceId, 'cancel', { runId })).run),
   pause: async (workspaceId, runId) =>
-    decodeUserWorkflowRun((await call(workspaceId, 'pause', { runId })).run),
+    decodeAutomationRun((await call(workspaceId, 'pause', { runId })).run),
   resume: async (workspaceId, runId) =>
-    decodeUserWorkflowRun((await call(workspaceId, 'resume', { runId })).run),
+    decodeAutomationRun((await call(workspaceId, 'resume', { runId })).run),
   decide: async (workspaceId, runId, stepId, decision, note) =>
-    decodeUserWorkflowRun(
+    decodeAutomationRun(
       (
         await call(workspaceId, 'decide', {
           runId,
@@ -352,17 +391,17 @@ export const desktopUserWorkflowsService: UserWorkflowsService = Object.freeze({
         })
       ).run
     ),
-  enableWebhook: async (workspaceId, workflowId) => {
-    const answer = await call(workspaceId, 'webhook', { workflowId, enabled: true })
+  enableWebhook: async (workspaceId, automationId) => {
+    const answer = await call(workspaceId, 'webhook', { workflowId: automationId, enabled: true })
     return {
-      workflow: decodeUserWorkflow(answer.workflow),
+      automation: decodeAutomation(one(answer)),
       secret: text(answer.secret),
       endpoint: decodeEndpoint(answer.endpoint),
     }
   },
-  disableWebhook: async (workspaceId, workflowId) =>
-    decodeUserWorkflow(
-      (await call(workspaceId, 'webhook', { workflowId, enabled: false })).workflow
+  disableWebhook: async (workspaceId, automationId) =>
+    decodeAutomation(
+      one(await call(workspaceId, 'webhook', { workflowId: automationId, enabled: false }))
     ),
   webhookEndpoint: async (workspaceId) => decodeEndpoint(await call(workspaceId, 'endpoint')),
   stepWorker: async (workspaceId) => decodeStepWorker(await call(workspaceId, 'worker')),
