@@ -28,15 +28,22 @@ export type NotificationPreferences = Readonly<{
   completionSound: CompletionSound
 }>
 
-export function readNotificationPreferences(dataDir: string): NotificationPreferences {
+/**
+ * Every notification choice, quiet hours and each agent's switches included (adea#439). Read at
+ * each event from the saved file, so a choice survives a restart and applies with no restart.
+ */
+export function readNotificationPreferenceValues(dataDir: string): NotificationPreferenceValues {
   let saved: unknown
   try {
     saved = JSON.parse(readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8'))
   } catch {
     // No saved preferences yet: everything is on.
   }
+  return normalizeNotificationPreferences(saved)
+}
 
-  const preferences = normalizeNotificationPreferences(saved)
+export function readNotificationPreferences(dataDir: string): NotificationPreferences {
+  const preferences = readNotificationPreferenceValues(dataDir)
   const enabled = new Set<ChatNotificationKind>()
   for (const [kind, key] of Object.entries(KIND_PREFERENCE))
     if (preferences[key]) enabled.add(kind as ChatNotificationKind)
