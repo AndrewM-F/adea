@@ -274,6 +274,18 @@ export function createPiDeviceManager(
      * pairs it: `code` says why (unreachable, refused, malformed), never a credential.
      */
     onHostedPairingFailed?: (code: string) => void
+    /** A hosted pairing succeeded: this machine now serves the signed-in workspace. */
+    onHostedPaired?: (workspaceId: string) => void
+    /**
+     * A reconcile left this machine on its device-local pairing without trying the hosted one:
+     * nobody is signed in, or the shell's identity names no signed-in workspace.
+     */
+    onServingLocally?: (reason: 'signed_out' | 'no_signed_in_workspace') => void
+    /**
+     * What an approval round came back with: it answered sessions (or found none), this machine
+     * does not manage the workspace's keyring, or Adea refused the round.
+     */
+    onApprovalRound?: (outcome: 'answered' | 'not_manager' | 'refused' | 'failed') => void
     /**
      * The Cortana add-on's lane for a workspace while the add-on runs. The host is pointed at it
      * and given its agent token; a change of either restarts the host on the next reconcile.
@@ -302,6 +314,8 @@ export function createPiDeviceManager(
      * at once when they come back. Always, when there is no window.
      */
     relayAttended?: () => boolean
+    /** This app's own window is waiting to be approved: approval rounds run at the active pace. */
+    relayEager?: () => boolean
     /**
      * The encrypted synced folder (adea-ai/adea#1866); off unless a folder is named. A function is
      * read on every reconcile, so turning sync on or off, or moving the folder, takes effect on the
@@ -635,6 +649,7 @@ export function createPiDeviceManager(
     if (!session || !workspaceId || !UUID.test(workspaceId)) {
       hostedFailures = 0
       clearHostedRetry()
+      options.onServingLocally?.(session ? 'no_signed_in_workspace' : 'signed_out')
       return startDeviceLocal(target, capturedGeneration)
     }
     if (running?.key === key) {
@@ -726,6 +741,7 @@ export function createPiDeviceManager(
     clearHostedRetry()
     relayUpdateRequiredFor = undefined
     relayRevokedFor = undefined
+    options.onHostedPaired?.(workspaceId)
     try {
       pairing = pinRelayPrimary(options.credentialStore, pairing)
     } catch {
@@ -952,10 +968,18 @@ export function createPiDeviceManager(
       now,
       blocked: () => revoking,
       ...(options.relayAttended ? { attended: options.relayAttended } : {}),
+      ...(options.relayEager ? { eager: options.relayEager } : {}),
       run: async () => {
         answering = true
         try {
-          return await answerApprovals({ ...keyringInput, confirm: confirm! })
+          const result = await answerApprovals({ ...keyringInput, confirm: confirm! }).catch(
+            (error: unknown) => {
+              options.onApprovalRound?.('failed')
+              throw error
+            }
+          )
+          options.onApprovalRound?.(typeof result === 'object' ? 'answered' : result)
+          return result
         } finally {
           answering = false
         }

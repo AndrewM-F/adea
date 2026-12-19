@@ -33,6 +33,15 @@ describe('the desktop window approves its own relay session', () => {
     })
   })
 
+  test('says a registered window is waiting until its session is approved', async () => {
+    const sessions = createSelfRelaySessions()
+    expect(sessions.waiting()).toBe(false)
+    await sessions.register('SESS-FPRT-0000-0001')
+    expect(sessions.waiting()).toBe(true)
+    sessions.accepts(prompt())
+    expect(sessions.waiting()).toBe(false)
+  })
+
   test('never approves another member, a machine, read-only access or another key', async () => {
     const sessions = createSelfRelaySessions()
     await sessions.register('SESS-FPRT-0000-0001')

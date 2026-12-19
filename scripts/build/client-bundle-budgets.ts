@@ -910,9 +910,11 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // checked again while offline, and the desktop window asking again for its own relay approval):
 // 8,935,742 raw / 3,034,725 gzip / 719 files, then 8,936,563 / 3,034,911 / 719 (+821 / +186, no
 // new files). Startup and every view stay inside their caps. The total is set to the measured
-// build, gzip rounded up to 256 bytes.
+// build, gzip rounded up to 256 bytes. 2026-12-19, on main e90a2217: a desktop window whose pinned
+// session fell out of the keyring asks again for approval (machine-relay.ts), 8,936,563 to
+// 8,936,637 raw (+74), gzip 3,034,965 inside its cap, no new files.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_936_563, gzipBytes: 3_035_136, fileCount: 719 },
+  total: { rawBytes: 8_936_637, gzipBytes: 3_035_136, fileCount: 719 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

@@ -22,6 +22,12 @@ export function createRelayApprovalPoll(
     now?: () => number
     /** Whether the person is at the app window; always, when there is none (`adea serve`). */
     attended?: () => boolean
+    /**
+     * Whether a session is known to be waiting right now (this app's own window asked to be
+     * approved): rounds then run at the active pace instead of backing off, so the window is not
+     * left past its own approval wait.
+     */
+    eager?: () => boolean
   }>
 ) {
   const now = input.now ?? Date.now
@@ -39,10 +45,21 @@ export function createRelayApprovalPoll(
       return true
     }
   }
+  const eager = () => {
+    try {
+      return input.eager?.() ?? false
+    } catch {
+      return false
+    }
+  }
   const tick = async () => {
     if (stopped || busy || input.blocked?.()) return
     // The wait is read at each tick, so coming back to the window shortens one already running.
-    const wait = idle && !attended() ? Math.max(delay, RELAY_APPROVAL_UNATTENDED_MS) : delay
+    const wait = eager()
+      ? RELAY_APPROVAL_ACTIVE_MS
+      : idle && !attended()
+        ? Math.max(delay, RELAY_APPROVAL_UNATTENDED_MS)
+        : delay
     if (!due && now() < finishedAt + wait) return
     busy = true
     due = false

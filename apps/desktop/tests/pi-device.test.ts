@@ -1575,6 +1575,32 @@ describe('Pi device manager', () => {
     }
   })
 
+  test('says why it serves locally, and when it joined the signed-in workspace', async () => {
+    // The shell writes these to its log: a relaunch that kept the sign-in but never joined the
+    // workspace left nothing there to tell "no workspace selected" from "never tried".
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    const events: string[] = []
+    const { instance, state } = manager({
+      credentialStore: store,
+      onHostedPaired: (workspaceId) => events.push(`hosted:${workspaceId}`),
+      onServingLocally: (reason) => events.push(`local:${reason}`),
+    })
+    try {
+      state.workspace = undefined
+      expect(await instance.reconcile()).toBe('running')
+      expect(events).toEqual(['local:no_signed_in_workspace'])
+      state.workspace = WORKSPACE
+      expect(await instance.reconcile()).toBe('running')
+      expect(events.at(-1)).toBe(`hosted:${WORKSPACE}`)
+      state.session = undefined
+      await instance.reconcile()
+      expect(events.at(-1)).toBe('local:signed_out')
+    } finally {
+      await instance.stop()
+    }
+  })
+
   for (const result of ['offline', 'refused', 'success'] as const) {
     for (const change of ['workspace', 'signout', 'stop'] as const) {
       test(`ignores a delayed ${result} pairing after ${change}`, async () => {
