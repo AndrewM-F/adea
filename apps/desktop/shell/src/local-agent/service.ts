@@ -8,7 +8,9 @@ import {
   MessagingRefusal,
   type WorkerResult,
 } from './messaging/connector'
+import { ChannelError } from './messaging/channel-transport'
 import type { MessagingBinding } from './messaging/contract'
+import type { GatewayMessage } from './messaging/gateway'
 import { TelegramError, type PrivateMessage } from './messaging/telegram'
 import { createDeliveryBackoff } from './delivery-backoff'
 import { createHash } from 'node:crypto'
@@ -1185,7 +1187,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const fromMessaging = messagingChannel(channel)
     if (fromMessaging) {
       const bindingId = channel.idempotencyKey?.slice('messaging:'.length)
-      const binding = bindingId && store.messagingBinding(bindingId)
+      const binding =
+        bindingId && (store.messagingBinding(bindingId) ?? store.messagingChannelBinding(bindingId))
       if (
         !binding ||
         !binding.read ||
@@ -1898,7 +1901,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
           return ok(404, { code: 'not_found' })
         if (!messaging)
           return method === 'GET'
-            ? ok(200, { bindings: [], unsupported: ['slack', 'discord'], telegramAvailable: false })
+            ? ok(200, {
+                bindings: [],
+                unsupported: ['slack', 'discord'],
+                telegramAvailable: false,
+                available: { telegram: false, slack: false, discord: false },
+              })
             : ok(409, { code: 'messaging_host_unsupported' })
         return await messagingRequest(workspaceId, second, third, segments.length, method, body)
       }
@@ -2849,6 +2857,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return client[method]!(workspaceId, ...rest)
   }
 
+  const MESSAGING_TITLES = { telegram: 'Telegram', slack: 'Slack', discord: 'Discord' } as const
+
   const ownMessagingHostReady = (host: LocalHostSession) =>
     host.workspaceId === localWorkspace() && host.principalId === principalId()
       ? messagingHostReady(host)
@@ -2860,7 +2870,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
   async function runMessagingTurn(
     binding: MessagingBinding,
-    incoming: PrivateMessage,
+    incoming: PrivateMessage | GatewayMessage,
     signal: AbortSignal
   ): Promise<WorkerResult> {
     if (!incoming.text || !messagingAgent(binding.agentId)) return { state: 'policy_blocked' }
@@ -2898,7 +2908,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
             id: channelId,
             kind: 'direct_agent',
             agentId: binding.agentId,
-            title: 'Telegram',
+            title: MESSAGING_TITLES[binding.provider],
             lifecycleState: 'active',
             visibility: 'participants',
             sortOrder: 0,
@@ -2990,20 +3000,31 @@ export function createLocalAgent(options: LocalAgentOptions) {
     input: unknown
   ): Promise<LocalAgentResponse> {
     try {
-      if (length === 2 && method === 'GET')
+      if (length === 2 && method === 'GET') {
+        // Every provider runs through the same Pi host, so each is available on the same terms;
+        // one provider's failure never makes another unavailable.
+        const ready =
+          messagingAgent(agentId) &&
+          Boolean(options.host()?.ready()) &&
+          (await sessionAt(null)
+            .then(ownMessagingHostReady)
+            .catch(() => false))
         return ok(200, {
           bindings: messaging!.list(agentId),
-          unsupported: ['slack', 'discord'],
-          telegramAvailable:
-            messagingAgent(agentId) &&
-            Boolean(options.host()?.ready()) &&
-            (await sessionAt(null)
-              .then(ownMessagingHostReady)
-              .catch(() => false)),
+          unsupported: [],
+          telegramAvailable: ready,
+          available: { telegram: ready, slack: ready, discord: ready },
         })
+      }
       if (length === 2 && method === 'POST' && isRecord(input)) {
-        if (input.provider !== 'telegram') return ok(409, { code: 'unsupported_provider' })
-        if (typeof input.token !== 'string') return ok(400, { code: 'invalid_request' })
+        const provider = input.provider
+        if (provider !== 'telegram' && provider !== 'slack' && provider !== 'discord')
+          return ok(409, { code: 'unsupported_provider' })
+        if (
+          typeof input.token !== 'string' ||
+          (provider === 'slack' && typeof input.appToken !== 'string')
+        )
+          return ok(400, { code: 'invalid_request' })
         if (
           !options.host()?.ready() ||
           !(await sessionAt(null)
@@ -3011,6 +3032,21 @@ export function createLocalAgent(options: LocalAgentOptions) {
             .catch(() => false))
         )
           return ok(409, { code: 'messaging_host_unsupported' })
+        const authorized = () =>
+          options.authorizeMessaging?.(workspaceId) ?? workspaceId === localWorkspace()
+        if (provider !== 'telegram')
+          return ok(
+            201,
+            await messaging!.connectChannel(
+              agentId,
+              provider,
+              {
+                token: input.token.trim(),
+                ...(typeof input.appToken === 'string' ? { appToken: input.appToken.trim() } : {}),
+              },
+              authorized
+            )
+          )
         return ok(
           201,
           await messaging!.connect(
@@ -3038,7 +3074,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
       return ok(400, { code: 'invalid_request' })
     } catch (error) {
       if (error instanceof MessagingRefusal) return ok(409, { code: error.code })
-      if (error instanceof TelegramError) return ok(409, { code: error.code })
+      if (error instanceof TelegramError || error instanceof ChannelError)
+        return ok(409, { code: error.code })
       return ok(503, { code: 'messaging_unavailable' })
     }
   }

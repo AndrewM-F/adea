@@ -850,36 +850,121 @@ export function openLocalAgentStore(path: string) {
       })()
     },
 
-    messagingBindings(): MessagingBinding[] {
+    messagingBindings(): TelegramBinding[] {
       return all('SELECT body FROM messaging_bindings').map(
-        (row) => JSON.parse(row.body as string) as MessagingBinding
+        (row) => JSON.parse(row.body as string) as TelegramBinding
       )
     },
-    messagingBinding(id: string): MessagingBinding | undefined {
+    messagingBinding(id: string): TelegramBinding | undefined {
       const row = one('SELECT body FROM messaging_bindings WHERE id = ?', id)
-      return row ? (JSON.parse(row.body as string) as MessagingBinding) : undefined
+      return row ? (JSON.parse(row.body as string) as TelegramBinding) : undefined
     },
-    insertMessagingBinding(binding: MessagingBinding): void {
+    insertMessagingBinding(binding: TelegramBinding): void {
       db.query(
         "INSERT INTO messaging_bindings (id, agent_id, bot_id, body, activity) VALUES (?, ?, ?, ?, 'waiting_for_pairing')"
       ).run(binding.id, binding.agentId, binding.botId, JSON.stringify(binding))
     },
-    updateMessagingBinding(binding: MessagingBinding): void {
+    updateMessagingBinding(binding: TelegramBinding): void {
       db.query('UPDATE messaging_bindings SET body = ? WHERE id = ?').run(
         JSON.stringify(binding),
         binding.id
       )
     },
     messagingActivity(id: string): MessagingActivity | undefined {
-      return one('SELECT activity FROM messaging_bindings WHERE id = ?', id)?.activity as
-        | MessagingActivity
-        | undefined
+      return (
+        one('SELECT activity FROM messaging_bindings WHERE id = ?', id) ??
+        one('SELECT activity FROM messaging_channel_bindings WHERE id = ?', id)
+      )?.activity as MessagingActivity | undefined
     },
     saveMessagingActivity(id: string, activity: MessagingActivity): void {
       db.query('UPDATE messaging_bindings SET activity = ? WHERE id = ?').run(activity, id)
+      db.query('UPDATE messaging_channel_bindings SET activity = ? WHERE id = ?').run(activity, id)
     },
     removeMessagingBinding(id: string): void {
       db.query('DELETE FROM messaging_bindings WHERE id = ?').run(id)
+      db.query('DELETE FROM messaging_channel_bindings WHERE id = ?').run(id)
+    },
+    messagingChannelBindings(): ChannelBinding[] {
+      return all('SELECT body FROM messaging_channel_bindings').map(
+        (row) => JSON.parse(row.body as string) as ChannelBinding
+      )
+    },
+    messagingChannelBinding(id: string): ChannelBinding | undefined {
+      const row = one('SELECT body FROM messaging_channel_bindings WHERE id = ?', id)
+      return row ? (JSON.parse(row.body as string) as ChannelBinding) : undefined
+    },
+    insertMessagingChannelBinding(binding: ChannelBinding): void {
+      db.query(
+        "INSERT INTO messaging_channel_bindings (id, agent_id, provider, account_id, body, activity) VALUES (?, ?, ?, ?, ?, 'waiting_for_pairing')"
+      ).run(
+        binding.id,
+        binding.agentId,
+        binding.provider,
+        binding.account.id,
+        JSON.stringify(binding)
+      )
+    },
+    updateMessagingChannelBinding(binding: ChannelBinding): void {
+      db.query('UPDATE messaging_channel_bindings SET body = ? WHERE id = ?').run(
+        JSON.stringify(binding),
+        binding.id
+      )
+    },
+    channelDelivery(bindingId: string, messageId: string): ChannelDelivery | undefined {
+      const row = one(
+        'SELECT * FROM messaging_channel_deliveries WHERE binding_id = ? AND message_id = ?',
+        bindingId,
+        messageId
+      )
+      return row ? channelDeliveryFromRow(row) : undefined
+    },
+    /** Records an admitted message once; false when the same message was already admitted. */
+    admitChannelDelivery(delivery: ChannelDelivery): boolean {
+      return (
+        db
+          .query(
+            `INSERT INTO messaging_channel_deliveries
+               (binding_id, message_id, event_id, conversation_id, sender_id, reply_target,
+                binding_revision, state, admitted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (binding_id, message_id) DO NOTHING`
+          )
+          .run(
+            delivery.bindingId,
+            delivery.messageId,
+            delivery.eventId,
+            delivery.conversationId,
+            delivery.senderId,
+            delivery.replyTarget,
+            delivery.bindingRevision,
+            delivery.state,
+            delivery.admittedAt
+          ).changes > 0
+      )
+    },
+    saveChannelDeliveryState(
+      bindingId: string,
+      messageId: string,
+      state: ChannelDelivery['state']
+    ): void {
+      db.query(
+        'UPDATE messaging_channel_deliveries SET state = ? WHERE binding_id = ? AND message_id = ?'
+      ).run(state, bindingId, messageId)
+    },
+    /** Admitted messages whose reply is not settled yet, in the order they were admitted. */
+    openChannelDeliveries(bindingId: string): ChannelDelivery[] {
+      return all(
+        `SELECT * FROM messaging_channel_deliveries
+          WHERE binding_id = ? AND state IN ('received', 'sending')
+          ORDER BY admitted_at, rowid`,
+        bindingId
+      ).map(channelDeliveryFromRow)
+    },
+    pruneChannelDeliveries(bindingId: string, before: number): void {
+      db.query(
+        `DELETE FROM messaging_channel_deliveries
+          WHERE binding_id = ? AND admitted_at < ? AND state IN ('sent', 'settled')`
+      ).run(bindingId, before)
     },
     messagingReceipt(bindingId: string, messageId: number): MessagingReceipt | undefined {
       const row = one(
