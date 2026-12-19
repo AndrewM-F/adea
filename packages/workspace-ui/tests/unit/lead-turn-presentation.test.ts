@@ -338,7 +338,7 @@ test('an unprepared turn names what is missing, never a bare "model connection u
   // The Dec 19 Mac run: in the signed-in Home the machine pill showed the Mac and models loaded,
   // yet every Octy turn read "Setup blocked · Model connection unavailable".
   const byReason: Record<string, string> = {
-    ADMISSION_SERVICE_UNAVAILABLE: 'ADEA can’t prepare Octy turns right now',
+    ADMISSION_SERVICE_UNAVAILABLE: 'didn’t hand the turn to the machine',
     FUNDING_CONFIRMATION_REQUIRED: 'No payer was confirmed',
     RUNTIME_RESPONSE_INVALID: 'answer couldn’t be checked',
     AUTHORITY_CHANGED: 'access to this workspace changed',
@@ -360,6 +360,13 @@ test('an unprepared turn names what is missing, never a bare "model connection u
   ).toBe('Nothing ran. Octy couldn’t prepare this turn: PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED.')
   expect(setupText(unpreparedTurn(), 'PREPARE_FAILED')).toBe(
     'Nothing ran. Octy couldn’t prepare this turn. Try again.'
+  )
+  expect(setupText(unpreparedTurn('ADMISSION_SERVICE_UNAVAILABLE'), 'RELAY_INTENT_EXPIRED')).toBe(
+    'Nothing ran. This turn expired before it reached the machine. Send again.'
+  )
+  // Adea's own reads stamp this on any turn nobody prepared: never "ADEA can't prepare turns".
+  expect(setupText(unpreparedTurn('ADMISSION_SERVICE_UNAVAILABLE'))).toBe(
+    'Nothing ran. This window didn’t hand the turn to the machine. Review to try again.'
   )
   for (const reason of [undefined, ...Object.keys(byReason)])
     for (const failure of [null, 'MACHINE_NOT_CONNECTED', 'PI_LEAD_UNAVAILABLE'])

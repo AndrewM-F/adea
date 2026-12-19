@@ -489,7 +489,8 @@ export function createLeadTurnViewController(options: {
     }
   }
 
-  async function prepare() {
+  /** Prepares the shown turn. Resolves false when it was not tried (nothing to prepare, or busy). */
+  async function prepare(): Promise<boolean> {
     const turn = view.turn
     if (
       !turn ||
@@ -501,19 +502,25 @@ export function createLeadTurnViewController(options: {
       (turn.state === 'prepared' && !leadPreparationCurrent(turn, now())) ||
       (turn.state !== 'blocked' && turn.state !== 'prepared')
     )
-      return
+      return false
     const scope = capture()
     update({ busy: true, funding: null, notice: null, hostUnreachable: false, setupFailure: null })
     // An explicit refusal changes nothing on the machine; a refresh would only hide why.
     let refused = false
     try {
       const result = await options.port.prepare(scope, turn.intentId)
-      if (!current(scope)) return
+      if (!current(scope)) return true
       if (!accepts(result.leadTurn, turn.intentId)) {
         fail()
-        return
+        return true
       }
-      accept(result.leadTurn, result.machineRefusal ?? null)
+      // An intent too old to send never reached the machine. Its notice goes with the refresh
+      // below, so the turn keeps saying why, not "not handed to the machine" (adea#454).
+      accept(
+        result.leadTurn,
+        result.machineRefusal ??
+          (result.machineQueue?.state === 'expired' ? 'RELAY_INTENT_EXPIRED' : null)
+      )
       queue(result.machineQueue)
     } catch (error) {
       // This computer's agent host did not answer: nothing ran and nothing went anywhere else. It
@@ -521,7 +528,7 @@ export function createLeadTurnViewController(options: {
       if (leadTurnHostUnanswered(error) && onThisComputer(scope.workspaceId)) {
         refused = true
         if (current(scope)) update({ funding: null, notice: null, hostUnreachable: true })
-        return
+        return true
       }
       refused = leadTurnRefusalState(error) !== null
       if (current(scope)) {
@@ -533,6 +540,7 @@ export function createLeadTurnViewController(options: {
       if (current(scope)) update({ busy: false })
     }
     if (current(scope) && !refused) await refresh()
+    return true
   }
 
   async function start(confirmedFunding: ApiModelFundingView) {

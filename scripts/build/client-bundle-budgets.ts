@@ -1056,11 +1056,13 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // gzip / 735 files. The total and any cap the merge passed are set to the measured build, gzip
 // rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 9_084_156, gzipBytes: 3_085_568, fileCount: 735 },
+  // 2026-12-19 (adea#454): a sent Octy turn is prepared on the next settled read when its first
+  // read failed. Measured on the same build of main: chat +215 raw / +53 gzip, total +435 raw.
+  total: { rawBytes: 9_084_591, gzipBytes: 3_085_568, fileCount: 735 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 340_572, gzipBytes: 129_684 },
+    chat: { rawBytes: 340_787, gzipBytes: 129_940 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
