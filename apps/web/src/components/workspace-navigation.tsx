@@ -2225,10 +2225,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       workspaceHost: breadcrumbHostFor('agent'),
     },
   }
-  // The agent of the conversation Threads follows; its Automations show only that agent's.
-  const threadsAgents = useAgentListQuery(props.client, () =>
-    props.services.automations ? props.activeWorkspace?.id : undefined
-  )
+  // The agent of the conversation Threads follows; its Automations and Results show only its own.
+  const threadsAgents = useAgentListQuery(props.client, () => props.activeWorkspace?.id)
   const threadsAgent = () =>
     automationsAgentFor({
       workspaceId: props.activeWorkspace?.id,
@@ -2280,6 +2278,16 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get automations() {
       const service = props.services.automations
       return service ? { service, agent: threadsAgent() } : undefined
+    },
+    // Agent view's Results tab: what the shown agent's Tasks and conversation produced.
+    get results() {
+      const agent = threadsAgent()
+      return {
+        port: props.client,
+        agent: agent && { id: agent.id, name: agent.name },
+        onOpenTask: (task: string) => void applySearch({ task }),
+        onOpenConversation: (channel: string) => void applySearch({ channel }),
+      }
     },
     renderAgentPane: (runtimeSessionId) => (
       <Show when={agentPaneApps().length > 0 && props.services.devRuntime} keyed>
