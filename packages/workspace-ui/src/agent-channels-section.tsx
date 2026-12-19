@@ -19,7 +19,7 @@ import {
 } from '@adea-ai/ui/components/ui/item'
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
-import { messagingProviderAvailable } from './messaging-settings'
+import { messagingProviderAvailable, messagingProviderUnsupported } from './messaging-settings'
 import { ServiceMark } from './service-mark'
 import {
   MESSAGING_PROVIDER_NAMES,
@@ -55,9 +55,15 @@ export function channelLine(
   provider: MessagingProvider,
   row: MessagingConnection | undefined,
   available: boolean,
-  now = Date.now()
+  now = Date.now(),
+  unsupported = false
 ) {
-  if (!row) return available ? 'Not connected' : 'Needs Octy’s Pi host on this computer'
+  if (!row) {
+    if (available) return 'Not connected'
+    return unsupported
+      ? 'Not supported on this computer yet'
+      : 'Needs Octy’s Pi host on this computer'
+  }
   const who = row.team ? `@${row.username} · ${row.team}` : `@${row.username}`
   if (messagingConnectionReady(row) && row.provedAt !== null)
     return `${who} · tested ${tested(row.provedAt, now)}`
@@ -93,6 +99,10 @@ export function AgentChannelsSection(props: {
     return current
       ? messagingProviderAvailable(current, provider, props.service.pair !== undefined)
       : false
+  }
+  const unsupported = (provider: MessagingProvider) => {
+    const current = state()
+    return current ? messagingProviderUnsupported(current, provider) : false
   }
   const disconnect = async (row: MessagingConnection) => {
     setBusy(true)
@@ -173,7 +183,13 @@ export function AgentChannelsSection(props: {
               <ItemDescription clamp={false}>
                 <span class="block truncate">
                   {state()
-                    ? channelLine(provider, binding(provider), available(provider))
+                    ? channelLine(
+                        provider,
+                        binding(provider),
+                        available(provider),
+                        Date.now(),
+                        unsupported(provider)
+                      )
                     : 'Checking…'}
                 </span>
               </ItemDescription>

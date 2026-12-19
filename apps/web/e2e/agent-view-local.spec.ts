@@ -109,7 +109,10 @@ test('private messaging setup follows the local host capability', async ({ page 
   await expect(panel).toContainText('Slack')
   await expect(panel).toContainText('Discord')
   const open = panel.getByRole('button', { name: 'Connect', exact: true })
-  const unavailable = panel.getByText('Needs Octy’s Pi host running on this computer.')
+  // Waiting on the Pi host, or a computer with no OS store for bot tokens (a keyring-less runner).
+  const unavailable = panel.getByText(
+    /^(Needs Octy’s Pi host running on this computer|Not supported on this computer yet)\.$/u
+  )
   await expect(open.and(page.locator(':enabled')).or(unavailable)).toBeVisible()
   if (await unavailable.isVisible()) {
     await expect(open).toBeDisabled()

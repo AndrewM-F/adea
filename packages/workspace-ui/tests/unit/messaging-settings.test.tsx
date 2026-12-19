@@ -134,6 +134,19 @@ describe('Messaging in Settings › Connections', () => {
     expect(button(root, 'Connect')?.disabled).toBe(true)
   })
 
+  test('says when this computer cannot run any chat app, not that the Pi host is missing', async () => {
+    const { client } = fakeClient({
+      bindings: [],
+      unsupported: ['telegram', 'slack', 'discord'],
+      telegramAvailable: false,
+      available: { telegram: false, slack: false, discord: false },
+    })
+    const root = mount(client)
+    await until(() => root.textContent?.includes('Not supported on this computer yet') ?? false)
+    expect(root.textContent?.match(/Not supported on this computer yet/gu)?.length).toBe(3)
+    expect(root.textContent).not.toContain('Needs Octy’s Pi host')
+  })
+
   test('a browser without Adea Desktop shows the rows but nothing to connect', async () => {
     const { client } = fakeClient(undefined)
     const root = mount(client)

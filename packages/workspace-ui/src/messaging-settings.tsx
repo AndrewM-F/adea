@@ -17,6 +17,8 @@ const PROVIDERS: readonly MessagingProvider[] = ['telegram', 'slack', 'discord']
 
 type ProviderStatus = Readonly<{
   available: boolean
+  /** Every Agent's host says this computer cannot run the provider at all. */
+  unsupported?: boolean
   connections: readonly Readonly<{ agent: string; binding: MessagingConnection }>[]
 }>
 
@@ -38,6 +40,14 @@ export function messagingProviderAvailable(
     : canPair && state.available?.[provider] === true
 }
 
+/** Whether this computer cannot run a provider at all, rather than waiting on Octy's Pi host. */
+export function messagingProviderUnsupported(
+  state: MessagingConnections,
+  provider: MessagingProvider
+) {
+  return state.unsupported.includes(provider)
+}
+
 /** What a provider's row says: who is connected, or why nothing can be yet. */
 function summary(
   provider: MessagingProvider,
@@ -51,7 +61,10 @@ function summary(
     const others = rest.length > 0 ? ` and ${rest.length} more` : ''
     return `@${first.binding.username} talks to ${first.agent}${others}.`
   }
-  if (!status.available) return 'Needs Octy’s Pi host running on this computer.'
+  if (!status.available)
+    return status.unsupported
+      ? 'Not supported on this computer yet.'
+      : 'Needs Octy’s Pi host running on this computer.'
   return provider === 'telegram'
     ? 'Message your Agents from a private Telegram chat.'
     : `Message your Agents from a direct message on ${MESSAGING_PROVIDER_NAMES[provider]}.`
@@ -84,6 +97,9 @@ export function MessagingSettingsSection(props: {
       setAgents(listed)
       const of = (provider: MessagingProvider): ProviderStatus => ({
         available: states.some((state) => messagingProviderAvailable(state, provider, canPair)),
+        unsupported:
+          states.length > 0 &&
+          states.every((state) => messagingProviderUnsupported(state, provider)),
         connections: states.flatMap((state, index) =>
           state.bindings
             .filter((binding) => binding.provider === provider)

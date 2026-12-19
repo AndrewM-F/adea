@@ -1903,7 +1903,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
           return method === 'GET'
             ? ok(200, {
                 bindings: [],
-                unsupported: ['slack', 'discord'],
+                // No token store on this platform (local-agent/messaging/token-store.ts): none runs.
+                unsupported: ['telegram', 'slack', 'discord'],
                 telegramAvailable: false,
                 available: { telegram: false, slack: false, discord: false },
               })

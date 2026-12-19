@@ -36,7 +36,12 @@ export type MessagingConnection = Readonly<{
 
 export type MessagingConnections = Readonly<{
   bindings: readonly MessagingConnection[]
-  unsupported: readonly ('slack' | 'discord')[]
+  /**
+   * Providers this computer cannot run at all (no OS store for their tokens here), as opposed to
+   * ones waiting on Octy's Pi host. Older hosts list only Slack and Discord, and only when they
+   * predate them.
+   */
+  unsupported: readonly MessagingProvider[]
   telegramAvailable: boolean
   /** Whether each provider can be connected for this agent now; older hosts leave it out. */
   available?: Readonly<Record<MessagingProvider, boolean>>

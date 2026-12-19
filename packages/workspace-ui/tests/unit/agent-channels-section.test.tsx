@@ -166,6 +166,10 @@ describe('Customize › Channels', () => {
     expect(messagingConnectionReady({ ...telegram, post: false, activity: 'paused' })).toBe(false)
     expect(messagingConnectionReady({ ...telegram, activity: 'delivery_uncertain' })).toBe(false)
     expect(channelLine('slack', undefined, false)).toBe('Needs Octy’s Pi host on this computer')
+    expect(channelLine('discord', undefined, false, Date.now(), true)).toBe(
+      'Not supported on this computer yet'
+    )
+    expect(channelLine('discord', undefined, true, Date.now(), true)).toBe('Not connected')
     expect(
       channelLine(
         'discord',

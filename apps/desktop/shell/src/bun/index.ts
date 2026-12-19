@@ -210,6 +210,10 @@ import {
   requestDeveloperStart,
 } from '../developer-handoff'
 import { createDeviceLocalAgent } from '../local-agent'
+import {
+  createMessagingTokenStore,
+  MESSAGING_TOKENS_ACCOUNT,
+} from '../local-agent/messaging/token-store'
 import { requestLocalServeInvite } from '../cli/direct'
 import { cliDataDir } from '../cli/state'
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
@@ -1002,19 +1006,35 @@ const directMachines = createDeviceDirectMachines(
 const machineProviderKeys = createDeviceMachineProviderKeys(DATA_DIR, credentialStore, () =>
   opaqueId('crd', Date.now())
 )
+// Chat-app bot tokens: one Keychain item per binding on macOS; on Linux one Secret Service item
+// holding them all (token-store.ts), since Bun.secrets reads only accounts declared at boot. Windows
+// stays off: Credential Manager caps an item at 2.5 KB, which eight Slack bindings can pass. Without
+// a store the gateway is off and the Channels rows say this computer is not supported.
+const messagingService = isolatedCredentialServiceName(
+  'com.adea.desktop.messaging',
+  ACTIVE_DESKTOP_PROFILE
+)
+const messagingSecrets =
+  process.platform === 'darwin'
+    ? createSystemKeychainPort({ service: messagingService })
+    : process.platform === 'linux'
+      ? await createPlatformKeychainPort({
+          service: messagingService,
+          accounts: [MESSAGING_TOKENS_ACCOUNT],
+          onWriteFailure: (problem) =>
+            shellLog(`desktop shell: the OS keyring refused a messaging token write (${problem})`),
+        }).then((port) => {
+          if (port.problem === null) return createMessagingTokenStore(port)
+          shellLog(
+            `desktop shell: messaging is off, the OS keyring is unavailable (${port.problem})`
+          )
+          return undefined
+        })
+      : undefined
 const localAgent = createDeviceLocalAgent({
   dataDir: DATA_DIR,
   credentialStore,
-  ...(process.platform === 'darwin'
-    ? {
-        messagingSecrets: createSystemKeychainPort({
-          service: isolatedCredentialServiceName(
-            'com.adea.desktop.messaging',
-            ACTIVE_DESKTOP_PROFILE
-          ),
-        }),
-      }
-    : {}),
+  ...(messagingSecrets ? { messagingSecrets } : {}),
   authorizeMessaging: (workspaceId) =>
     identity.currentScope().workspaceId === workspaceId &&
     !workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }),
