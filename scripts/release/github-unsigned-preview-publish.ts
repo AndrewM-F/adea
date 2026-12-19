@@ -110,6 +110,7 @@ interface GithubRow {
   body?: string
   draft?: unknown
   prerelease?: unknown
+  published_at?: unknown
   state?: unknown
   size?: unknown
   digest?: unknown
@@ -408,7 +409,7 @@ export async function publishPreview({
   publicRead,
   upload,
   active,
-}: PublishPorts): Promise<{ releaseId: number; assets: number[] }> {
+}: PublishPorts): Promise<{ releaseId: number; assets: number[]; publishedAt: string }> {
   const { tag, source, pipeline } = context
   const marker = `<!-- adea-gitlab-unsigned-preview:${source}:${pipeline} -->`
   const installerMarker = `<!-- adea-gitlab-installer-mirror:${source} -->`
@@ -548,8 +549,16 @@ export async function publishPreview({
       [...present].every(([name, assetId]) => publicAssets.get(name) === assetId),
     'Exact uploaded assets are not visible without the release token'
   )
+  const publishedAt = view.published_at
+  check(
+    typeof publishedAt === 'string' &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(publishedAt) &&
+      Number.isFinite(Date.parse(publishedAt)) &&
+      new Date(publishedAt).toISOString().replace('.000Z', 'Z') === publishedAt,
+    'Invalid GitHub publication timestamp'
+  )
   await exactTag()
-  return { releaseId, assets: [...publicAssets.values()] }
+  return { releaseId, assets: [...publicAssets.values()], publishedAt }
 }
 
 async function main(): Promise<void> {
@@ -654,7 +663,7 @@ async function main(): Promise<void> {
       app: 'adea',
       tag: context.tag,
       sourceSha: context.source,
-      publishedAt: new Date(context.createdAt).toISOString(),
+      publishedAt: receipt.publishedAt,
       assets: prepared.assets,
       store: r2Store(process.env),
       readPublic: publicFeed(),
