@@ -374,6 +374,7 @@ export const devOperationMetadata = {
   'dev.session.restoreCheckpoint': { capabilities: capabilities30, resource: resource10 },
   'dev.session.sleep': { capabilities: capabilities30, resource: resource10 },
   'dev.session.resumeHarness': { capabilities: capabilities30, resource: resource10 },
+  'dev.session.steer': { capabilities: capabilities30, resource: resource10 },
   'dev.session.transferInput': { capabilities: capabilities30, resource: resource10 },
   'dev.session.unarchive': { capabilities: capabilities30, resource: resource10 },
   'dev.session.wake': { capabilities: capabilities30, resource: resource10 },

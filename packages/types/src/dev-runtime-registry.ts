@@ -2164,6 +2164,13 @@ export const devOperationDefinitions = {
     resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },
     stream: null,
   },
+  'dev.session.steer': {
+    body: 'SteerRequest',
+    capabilities: ['dev.session.manage'],
+    reply: 'SteerSnapshot',
+    resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },
+    stream: null,
+  },
   'dev.session.transferInput': {
     body: "{ runtimeSessionId: string; expectedGeneration: integer; fromView: 'chat'|'dev'; toView: 'chat'|'dev'; expectedOwnerVersion: integer }",
     capabilities: ['dev.session.manage'],

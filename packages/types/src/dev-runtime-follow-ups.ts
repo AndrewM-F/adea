@@ -198,3 +198,24 @@ function decodeSnapshot(value: unknown): FollowUpQueueSnapshot {
 export function decodeFollowUpQueueSnapshot(value: unknown): FollowUpQueueSnapshot {
   return decodeSnapshot(value)
 }
+
+// Steer (adea#451) shares this focused entry: a surface that queues follow-ups also steers.
+export {
+  decodeSteerRequest,
+  decodeSteerSnapshot,
+  STEER_COMMANDS_RETAINED,
+  STEER_TEXT_MAX_BYTES,
+  steerTextBytes,
+} from './dev-runtime-steer'
+export type {
+  SteerCapability,
+  SteerCommand,
+  SteerCommandState,
+  SteerFailure,
+  SteerMode,
+  SteerRequest,
+  SteerSnapshot,
+  SteerSupersededBy,
+  SteerTarget,
+  SteerUnsupportedReason,
+} from './dev-runtime-steer'
