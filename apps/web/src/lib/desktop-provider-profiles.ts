@@ -9,7 +9,7 @@ import type {
 
 import { invoke } from './desktop-bridge'
 
-const FAMILIES: readonly ProviderProfileFamily[] = ['claude-code', 'codex']
+const FAMILIES: readonly ProviderProfileFamily[] = ['claude-code', 'codex', 'gemini']
 const isFamily = (value: unknown): value is ProviderProfileFamily =>
   FAMILIES.includes(value as ProviderProfileFamily)
 

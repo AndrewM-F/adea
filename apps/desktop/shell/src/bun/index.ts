@@ -206,7 +206,13 @@ import {
   runProviderCli,
   USAGE_LIMIT_PROVIDERS,
 } from '../usage-limits'
-import { createProviderProfiles, findProviderCli } from '../provider-profiles'
+import { runGeminiSignIn } from '../gemini-sign-in'
+import {
+  createProviderProfiles,
+  findProviderCli,
+  geminiAccountIdentity,
+  geminiOauthCredsPath,
+} from '../provider-profiles'
 import { RUN_ACTIVE_STATES } from '../dev-runtime/harness/status'
 import { createAppCoreHost } from '../herdr-core'
 import { shippedCcusageDir } from '../ccusage/install'
@@ -1195,16 +1201,26 @@ const providerProfiles = createProviderProfiles({
   root: join(DATA_DIR, 'provider-profiles'),
   findCli: findProviderCli,
   runCli: runProviderCli,
+  runAcpSignIn: runGeminiSignIn,
   keychainHas: defaultKeychainHas,
   activeRuns: (profileId) =>
     (host?.harness?.history.list() ?? []).filter(
       (run) => run.providerProfileId === profileId && RUN_ACTIVE_STATES.includes(run.state)
     ).length,
-  systemIdentity: (family) => usageLimits.systemIdentity(family === 'codex' ? 'codex' : 'claude'),
+  systemIdentity: (family) =>
+    family === 'gemini'
+      ? geminiAccountIdentity(geminiOauthCredsPath(process.env.GEMINI_CLI_HOME || homedir()))
+      : usageLimits.systemIdentity(family === 'codex' ? 'codex' : 'claude'),
 })
 const usageLimits = createUsageLimitsHost({
   stateDir: join(DATA_DIR, 'usage'),
-  profiles: () => providerProfiles.sources(),
+  // Gemini CLI reports no usage windows Adea reads, so only Claude Code and Codex accounts are read.
+  profiles: () =>
+    providerProfiles
+      .sources()
+      .flatMap((profile) =>
+        profile.family === 'gemini' ? [] : [{ ...profile, family: profile.family }]
+      ),
   // An isolated profile (a named profile or its own data directory) never reads the real install's
   // Claude Code, Codex, Cursor or OpenCode sign-ins; only keys pasted into it. The Adea (Dev)
   // developer app is the developer's own app, so it reads them like the default install.

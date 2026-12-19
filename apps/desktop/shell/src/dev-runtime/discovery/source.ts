@@ -327,6 +327,7 @@ function classifyAuth(
   probe: PathProbe
 ): AuthClassification {
   if (spec.selfManagedAuth === true) return { state: 'ready' }
+  if (spec.authAnyOf) return classifyAnyOf(spec.authAnyOf, env, probe)
   if (spec.authMarkers.length === 0) return { state: 'unknown' }
   const home = env.HOME
   if (!home) return { state: 'unknown' }
@@ -347,4 +348,25 @@ function classifyAuth(
   if (sawAny && !sawMissing) return { state: 'ready' }
   if (!sawAny) return { state: 'required' }
   return { state: 'unknown' }
+}
+
+/** Any one sign-in present classifies `ready`; none `required`. Existence only, as above. */
+function classifyAnyOf(
+  signals: NonNullable<HarnessFamilySpec['authAnyOf']>,
+  env: DiscoveryEnv,
+  probe: PathProbe
+): AuthClassification {
+  if (signals.env.some((name) => (env[name] ?? '').trim() !== '')) return { state: 'ready' }
+  const configured = signals.homeEnv ? env[signals.homeEnv]?.trim() : undefined
+  const root = configured || env.HOME
+  if (!root) return { state: 'unknown' }
+  for (const file of signals.files) {
+    try {
+      if (probe.isRegularFile(`${root}/${file}`)) return { state: 'ready' }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EACCES')
+        return { state: 'unknown', permissionDenied: true }
+    }
+  }
+  return { state: 'required' }
 }

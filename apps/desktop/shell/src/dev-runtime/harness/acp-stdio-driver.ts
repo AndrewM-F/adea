@@ -154,8 +154,11 @@ export function createStdioAcpDriver(
      * (a stand-in harness) brings its own isolation too, or none.
      */
     isolate?: (input: Parameters<typeof nativeConfigIsolation>[0]) => Promise<NativeConfigIsolation>
+    /** How long `initialize` and opening the session may take; 30 s unless a test shortens it. */
+    handshakeTimeoutMs?: number
   }> = {}
 ): AcpLaneDriver {
+  const handshakeTimeoutMs = options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS
   const launchFor = options.launchFor ?? acpLaunchFor
   const isolate =
     options.isolate ??
@@ -392,7 +395,10 @@ export function createStdioAcpDriver(
           input.onExit?.(detail)
         },
       })
-      const fail = async (message: string) => {
+      const fail = async (
+        message: string,
+        code: 'spawn_failed' | 'auth_required' = 'spawn_failed'
+      ) => {
         connection.closing = true
         ended(connection)
         try {
@@ -407,13 +413,10 @@ export function createStdioAcpDriver(
           }
           await awaitHarnessExit(child.exited)
         }
-        return { ok: false as const, code: 'spawn_failed' as const, message }
+        return { ok: false as const, code, message }
       }
       const timeout = new Promise<Json>((resolve) =>
-        setTimeout(
-          () => resolve({ error: { message: 'timed out' } }),
-          HANDSHAKE_TIMEOUT_MS
-        ).unref?.()
+        setTimeout(() => resolve({ error: { message: 'timed out' } }), handshakeTimeoutMs).unref?.()
       )
       const initialized = await Promise.race([
         request(connection, 'initialize', { protocolVersion: 1, clientCapabilities: {} }),
@@ -474,6 +477,13 @@ export function createStdioAcpDriver(
         timeout,
       ])
       const sessionId = resumeId ?? ((created['result'] ?? {}) as Json)['sessionId']
+      // ACP's -32000 is "authentication required" (Gemini CLI signed out): said as such, so the
+      // person signs in again instead of reading a failed start.
+      if (
+        created['error'] &&
+        acpErrorFailure(created['error'], Date.now()).class === 'auth_required'
+      )
+        return fail('the harness is signed out; sign in to it again', 'auth_required')
       if (created['error'] || typeof sessionId !== 'string')
         return fail(
           resumeId !== undefined

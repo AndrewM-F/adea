@@ -22,7 +22,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-type Family = 'claude-code' | 'pi' | 'opencode' | 'codex'
+type Family = 'claude-code' | 'pi' | 'opencode' | 'codex' | 'gemini'
 
 const PROFILE_A = '00000000-0000-4000-8000-0000000000a1'
 const PROFILE_B = '00000000-0000-4000-8000-0000000000b2'
@@ -132,6 +132,11 @@ function fixture(family: Family, options: { acp?: boolean; profiles?: boolean } 
               throw Object.assign(new Error('this account belongs to another harness'), {
                 code: 'identity_mismatch',
               })
+            if (family === 'gemini')
+              return {
+                GEMINI_CLI_HOME: '/profiles/a',
+                GEMINI_FORCE_ENCRYPTED_FILE_STORAGE: 'false',
+              }
             return family === 'codex'
               ? { CODEX_HOME: '/profiles/a' }
               : { CLAUDE_CONFIG_DIR: '/profiles/a' }
@@ -228,6 +233,29 @@ describe('launch under a provider account', () => {
     // The native-config probe reads the profile's own config, not the system one.
     expect(probes[0]).toMatchObject({ CLAUDE_CONFIG_DIR: '/profiles/a' })
     expect(JSON.stringify(run)).not.toContain('/profiles/a')
+  })
+
+  test('Gemini CLI (adea#450): its account reaches the terminal, never the structured lane', async () => {
+    const terminal = fixture('gemini')
+    const run = await terminal.launch({ attachTerminal: true, providerProfileId: PROFILE_A })
+    expect(run.providerProfileId).toBe(PROFILE_A)
+    expect(terminal.terminals[0]!.env).toMatchObject({
+      GEMINI_CLI_HOME: '/profiles/a',
+      GEMINI_FORCE_ENCRYPTED_FILE_STORAGE: 'false',
+    })
+    expect(JSON.stringify(run)).not.toContain('/profiles/a')
+
+    const structured = fixture('gemini')
+    expect(await refusal(structured.launch({ providerProfileId: PROFILE_A }))).toMatchObject({
+      code: 'capability_unavailable',
+    })
+    expect(structured.structured).toHaveLength(0)
+
+    const signedOut = fixture('gemini')
+    expect(
+      await refusal(signedOut.launch({ attachTerminal: true, providerProfileId: PROFILE_B }))
+    ).toMatchObject({ code: 'auth_required' })
+    expect(signedOut.terminals).toHaveLength(0)
   })
 
   test('no profile: the system sign-in, no config home in the environment', async () => {

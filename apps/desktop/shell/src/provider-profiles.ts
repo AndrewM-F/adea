@@ -9,6 +9,13 @@
 //   `<home>/.claude.json` (`oauthAccount`).
 // - Codex: `CODEX_HOME=<home> codex login`, with `cli_auth_credentials_store = "file"` written to
 //   `<home>/config.toml` first, so the sign-in stays in `<home>/auth.json` and nowhere shared.
+// - Gemini CLI (adea#450): `GEMINI_CLI_HOME=<home> gemini --acp` answers ACP `authenticate` with
+//   its own "Log in with Google" browser flow (no consent prompt in ACP mode) and keeps the sign-in
+//   in `<home>/.gemini/oauth_creds.json`, with `security.auth.selectedType` in
+//   `<home>/.gemini/settings.json`. Every run under the profile gets
+//   `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=false`, so the sign-in is never moved to the one
+//   `gemini-cli-oauth` Keychain item every home would share. Gemini has no sign-out command:
+//   removing the profile deletes the home, and with it the only copy of that sign-in.
 //
 // The machine's own sign-in (the "system default") is never read, copied, refreshed or rewritten
 // here; a profile never leaves this machine; removing one asks the tool to sign itself out of that
@@ -29,14 +36,20 @@ import { harnessFamilySpec } from './dev-runtime/discovery/families'
 import { resolveExecutable } from './dev-runtime/discovery/probe'
 import { defaultPathProbe } from './dev-runtime/discovery/source'
 
-const PROVIDER_PROFILE_FAMILIES = ['claude-code', 'codex'] as const
+const PROVIDER_PROFILE_FAMILIES = ['claude-code', 'codex', 'gemini'] as const
 export type ProviderProfileFamily = (typeof PROVIDER_PROFILE_FAMILIES)[number]
 
 /** The environment variable each family's CLI reads its config home from. */
 const HOME_ENV: Record<ProviderProfileFamily, string> = {
   'claude-code': 'CLAUDE_CONFIG_DIR',
   codex: 'CODEX_HOME',
+  gemini: 'GEMINI_CLI_HOME',
 }
+/**
+ * What every run of a Gemini profile also gets: file storage for its sign-in, never the Keychain item
+ * all homes share. The machine's own setting is not read or changed.
+ */
+const GEMINI_PROFILE_ENV = { GEMINI_FORCE_ENCRYPTED_FILE_STORAGE: 'false' } as const
 const PROFILES_MAX = 16
 const LABEL = /^[^\p{Cc}]{1,80}$/u
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -144,6 +157,22 @@ export function codexAccountIdentity(authJsonPath: string): ProviderAccountIdent
   }
 }
 
+/**
+ * Gemini CLI's Google account, from the id token its sign-in keeps beside the access token. Google's
+ * own subject id, never the cached email; a sign-in without an id token is `unverified`.
+ */
+export function geminiAccountIdentity(oauthCredsPath: string): ProviderAccountIdentity {
+  const user = nonEmpty(jwtClaims(readJson(oauthCredsPath)?.id_token)?.sub)
+  return user
+    ? { state: 'verified', accountKey: providerAccountKey('gemini', { user }) }
+    : { state: 'unverified' }
+}
+
+/** Where a Gemini CLI home keeps its Google sign-in. */
+export function geminiOauthCredsPath(home: string): string {
+  return join(home, '.gemini', 'oauth_creds.json')
+}
+
 /** The macOS Keychain item Claude Code keeps a non-default config home's sign-in in. */
 export function claudeKeychainService(configHome: string): string {
   return `Claude Code-credentials-${createHash('sha256').update(configHome).digest('hex').slice(0, 8)}`
@@ -159,6 +188,15 @@ export type ProviderProfilesInput = Readonly<{
   /** Runs the CLI with a fixed argv and extra environment; resolves its exit code. */
   runCli: (
     argv: readonly string[],
+    env: Readonly<Record<string, string>>,
+    timeoutMs: number
+  ) => Promise<number>
+  /**
+   * Gemini CLI's sign-in: its ACP server started with the extra environment, asked to
+   * `authenticate` with its Google login; resolves 0 once it signed in, else non-zero.
+   */
+  runAcpSignIn?: (
+    cli: string,
     env: Readonly<Record<string, string>>,
     timeoutMs: number
   ) => Promise<number>
@@ -245,6 +283,10 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
       const tokens = record(readJson(join(home, 'auth.json'))?.tokens)
       return typeof tokens?.access_token === 'string'
     }
+    if (profile.family === 'gemini') {
+      const creds = readJson(geminiOauthCredsPath(home))
+      return typeof creds?.refresh_token === 'string' || typeof creds?.access_token === 'string'
+    }
     if (existsSync(join(home, '.credentials.json'))) return true
     if (platform !== 'darwin') return false
     if (
@@ -259,6 +301,7 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
   function identityOf(id: string): ProviderAccountIdentity {
     const profile = need(id)
     const home = homeOf(id)
+    if (profile.family === 'gemini') return geminiAccountIdentity(geminiOauthCredsPath(home))
     return profile.family === 'codex'
       ? codexAccountIdentity(join(home, 'auth.json'))
       : claudeAccountIdentity(join(home, '.claude.json'))
@@ -325,6 +368,16 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
       writeFileSync(join(home, 'config.toml'), 'cli_auth_credentials_store = "file"\n', {
         mode: 0o600,
       })
+    // Gemini CLI sends usage statistics unless its settings say not to, and has no environment
+    // switch for it; this home is ADEA's own, so its settings start with them off (docs/privacy.md).
+    if (family === 'gemini') {
+      mkdirSync(join(home, '.gemini'), { recursive: true, mode: 0o700 })
+      writeFileSync(
+        join(home, '.gemini', 'settings.json'),
+        `${JSON.stringify({ privacy: { usageStatisticsEnabled: false } }, null, 2)}\n`,
+        { mode: 0o600 }
+      )
+    }
     save([...profiles, profile])
     return view(profile.id)
   }
@@ -334,6 +387,12 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     const cli = input.findCli(profile.family)
     if (!cli) fail('capability_unavailable', 'the harness is not installed on this machine')
     const env = { [HOME_ENV[profile.family]]: homeOf(id) }
+    if (profile.family === 'gemini') {
+      if (!input.runAcpSignIn)
+        fail('capability_unavailable', 'Gemini CLI sign-in is not available on this machine')
+      await input.runAcpSignIn!(cli!, { ...env, ...GEMINI_PROFILE_ENV }, SIGN_IN_TIMEOUT_MS)
+      return view(id)
+    }
     const argv = profile.family === 'codex' ? [cli!, 'login'] : [cli!, 'auth', 'login']
     await input.runCli(argv, env, SIGN_IN_TIMEOUT_MS)
     return view(id)
@@ -346,8 +405,9 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     const home = homeOf(id)
     const cli = input.findCli(profile.family)
     // The tool signs itself out of this home (on macOS that removes its own Keychain item); the
-    // machine's own sign-in lives elsewhere and is never touched.
-    if (cli && (await signedInAt(profile)))
+    // machine's own sign-in lives elsewhere and is never touched. Gemini has no sign-out command;
+    // its sign-in is a file in the home, deleted below.
+    if (cli && profile.family !== 'gemini' && (await signedInAt(profile)))
       await input
         .runCli(
           profile.family === 'codex' ? [cli, 'logout'] : [cli, 'auth', 'logout'],
@@ -370,7 +430,10 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     // Never started signed out: the CLI would open its own sign-in inside the session's terminal.
     if (!existsSync(home) || !(await signedInAt(profile)))
       fail('auth_required', 'this account is signed out; sign in again under Providers')
-    return { [HOME_ENV[profile.family]]: home }
+    return {
+      [HOME_ENV[profile.family]]: home,
+      ...(profile.family === 'gemini' ? GEMINI_PROFILE_ENV : {}),
+    }
   }
 
   return {
