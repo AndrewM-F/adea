@@ -67,6 +67,7 @@ import {
   type AutomationDraft,
 } from './automations-model'
 import { BackgroundWorkCard } from './background-work-card'
+import { backgroundWorkNext, backgroundWorkSources } from './background-work-inputs'
 import type { BackgroundWorkAgent } from './background-work-model'
 
 const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -336,10 +337,8 @@ export function AutomationsPane(props: {
                           service={props.service}
                           workspaceId={props.workspaceId}
                           agent={agent()}
-                          sources={{
-                            automationsOn: list().filter((item) => item.nextRunAt).length,
-                            eventStarts: list().filter((item) => item.webhook).length,
-                          }}
+                          sources={backgroundWorkSources(list())}
+                          next={backgroundWorkNext(list())}
                         />
                       </div>
                     )}

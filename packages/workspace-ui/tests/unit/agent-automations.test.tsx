@@ -482,3 +482,124 @@ test('a change answered after a workspace switch never lands in the new workspac
   expect(container.querySelector('[data-automation-row]')).toBeNull()
   expect(container.textContent).toContain('No automations yet.')
 })
+
+// ---- Model-free checks (canvas ChM6AutomationsFull) --------------------------------------------
+
+const checked = () =>
+  automation({
+    spec: {
+      ...automation().spec,
+      name: 'Watch CI',
+      steps: [
+        {
+          id: 'ci',
+          title: 'Watch CI',
+          kind: 'check',
+          check: { id: 'ci.status', inputs: { project: 'adea-ai/ade/adea', ref: 'main' } },
+          maxAttempts: 1,
+        },
+        { id: 'fix', title: 'Look into it', kind: 'agent', prompt: 'Fix', maxAttempts: 1 },
+      ],
+    },
+  })
+
+test('an automation’s check step shows what it watches and its last verdict', async () => {
+  const { container } = mount(
+    service({
+      list: async () => [checked()],
+      runs: async () => [
+        run({
+          runId: 'uwr_old',
+          finishedAt: '2026-12-11T19:02:00Z',
+          updatedAt: '2026-12-11T19:02:00Z',
+          steps: [
+            { stepId: 'ci', kind: 'check', verdict: 'actionable', state: 'succeeded', attempts: 1 },
+          ],
+        }),
+        run({
+          runId: 'uwr_new',
+          state: 'skipped',
+          skipReason: 'precheck',
+          steps: [
+            { stepId: 'ci', kind: 'check', verdict: 'quiet', state: 'succeeded', attempts: 1 },
+          ],
+        }),
+      ],
+    })
+  )
+  await settle()
+  container.querySelector<HTMLButtonElement>('[data-automation-row]')!.click()
+  await settle()
+  const section = container.querySelector('section[aria-label="Checks without a model"]')!
+  expect(section).not.toBeNull()
+  const entry = section.querySelector('[data-automation-check="ci"]')!
+  expect(entry.textContent).toContain('CI status')
+  expect(entry.textContent).toContain('Latest CI pipeline of adea-ai/ade/adea · main')
+  expect(entry.getAttribute('data-check-verdict')).toBe('quiet')
+  expect(entry.textContent).toContain('Quiet')
+  // The step list names the check as one.
+  const steps = container.querySelector('section[aria-label="Steps"]')!
+  expect(steps.textContent).toContain('Check')
+})
+
+test('an automation without a check step has no checks section', async () => {
+  const { container } = mount(service())
+  await settle()
+  container.querySelector<HTMLButtonElement>('[data-automation-row]')!.click()
+  await settle()
+  expect(container.querySelector('[data-automation-checks]')).toBeNull()
+})
+
+test('automationChecks: titles, inputs and the newest verdict, failure included', () => {
+  const attention = automation({
+    spec: {
+      ...automation().spec,
+      steps: [
+        {
+          id: 'attention',
+          title: 'Anything need me?',
+          kind: 'check',
+          check: { id: 'automations.attention', inputs: {} },
+          maxAttempts: 1,
+        },
+      ],
+    },
+  })
+  expect(model.automationChecks(attention, [])).toEqual([
+    {
+      stepId: 'attention',
+      title: 'Automations that need you',
+      watches: 'This workspace’s other automations',
+    },
+  ])
+  const failed = run({
+    finishedAt: '2026-12-13T08:00:00Z',
+    steps: [
+      { stepId: 'attention', kind: 'check', verdict: 'failure', state: 'failed', attempts: 1 },
+    ],
+  })
+  expect(model.automationChecks(attention, [run(), failed])[0]).toMatchObject({
+    verdict: 'failure',
+    at: '2026-12-13T08:00:00Z',
+  })
+  expect(model.CHECK_VERDICT_TEXT.failure).toBe('Failed')
+})
+
+test('onAutomations hears each read, so a header can use the list', async () => {
+  const heard: (readonly Automation[] | undefined)[] = []
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(
+    () => (
+      <AgentAutomations
+        service={service()}
+        workspaceId={WORKSPACE}
+        agent={OCTY}
+        onAutomations={(list) => heard.push(list)}
+      />
+    ),
+    container
+  )
+  await settle()
+  expect(heard.at(-1)?.map((entry) => entry.automationId)).toEqual([ID])
+})

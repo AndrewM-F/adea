@@ -31,7 +31,9 @@ import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Pencil, Play } from '@lu
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js'
 
 import {
+  automationChecks,
   automationsScopeKey,
+  CHECK_VERDICT_TEXT,
   automationSwitch,
   groupAutomations,
   isProposal,
@@ -44,6 +46,7 @@ import {
   scheduleText,
   zonedTime,
   type AutomationsAgent,
+  type CheckVerdict,
   type RunLink,
   type RunTone,
 } from './agent-automations-model'
@@ -92,6 +95,12 @@ const RUN_TONES: Readonly<Record<RunTone, StatusTone>> = {
   stopped: 'unknown',
 }
 
+const VERDICT_TONES: Readonly<Record<CheckVerdict, StatusTone>> = {
+  quiet: 'neutral',
+  actionable: 'info',
+  failure: 'danger',
+}
+
 function readOpen(scope: string): string | undefined {
   try {
     return window.localStorage.getItem(OPEN_STORAGE_PREFIX + scope) ?? undefined
@@ -135,6 +144,8 @@ export function AgentAutomations(props: {
   onOpenTask?: (taskId: string) => void
   /** Opens the session a run's step ran in; without it a session reference is not a link. */
   onOpenSession?: (runtimeSessionId: string) => void
+  /** The automations after each read (undefined while none are known), e.g. for the header. */
+  onAutomations?: (automations: readonly Automation[] | undefined) => void
 }) {
   const scope = createMemo(() => automationsScopeKey(props.workspaceId, props.agent))
   const [available, setAvailable] = createSignal<boolean>()
@@ -246,6 +257,10 @@ export function AgentAutomations(props: {
       }, LIST_POLL_MS)
     }
   )
+
+  createEffect(automations, (list) => {
+    props.onAutomations?.(list)
+  })
 
   const live = createMemo(() => (runs() ?? []).some((run) => runOutcome(run).tone === 'active'))
   createEffect(live, (on) => {
@@ -784,10 +799,11 @@ function AutomationDetail(props: {
     if (!worktreeId) return 'No checkout chosen for agent steps'
     return props.checkouts.find((entry) => entry.worktreeId === worktreeId)?.label ?? worktreeId
   }
-  const runTime = (run: AutomationRun) => {
-    const iso = run.scheduledFor ?? run.createdAt
-    return schedule() ? zonedTime(iso, schedule()!.timeZone, false) : shortWhen(iso)
-  }
+  const runTimeOf = (iso: string) =>
+    schedule() ? zonedTime(iso, schedule()!.timeZone, false) : shortWhen(iso)
+  const runTime = (run: AutomationRun) => runTimeOf(run.scheduledFor ?? run.createdAt)
+  // Each check step and its last answer in the runs shown.
+  const checks = createMemo(() => automationChecks(automation(), props.runs ?? []))
 
   return (
     <div
@@ -964,13 +980,62 @@ function AutomationDetail(props: {
                   {step.title}
                 </span>
                 <span class="shrink-0 text-xs text-muted-foreground">
-                  {step.kind === 'approval' ? 'Your approval' : 'Agent'}
+                  {step.kind === 'approval'
+                    ? 'Your approval'
+                    : step.kind === 'check'
+                      ? 'Check'
+                      : 'Agent'}
                 </span>
               </li>
             )}
           </For>
         </ol>
       </section>
+
+      <Show when={checks().length > 0}>
+        <section
+          aria-label="Checks without a model"
+          class="flex flex-col gap-2"
+          data-automation-checks=""
+        >
+          <h4 class="m-0 truncate text-sm font-medium">Checks without a model</h4>
+          <ul class="m-0 flex list-none flex-col gap-2 p-0">
+            <For each={checks()} keyed={(check) => check.stepId}>
+              {(check) => (
+                <li
+                  class="flex min-w-0 items-start gap-2 text-sm"
+                  data-automation-check={check().stepId}
+                  data-check-verdict={check().verdict ?? 'none'}
+                >
+                  <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span class="truncate font-medium" title={check().title}>
+                      {check().title}
+                    </span>
+                    <span class="truncate text-xs text-muted-foreground" title={check().watches}>
+                      {check().watches}
+                    </span>
+                  </span>
+                  <span class="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <Show when={check().verdict} fallback="No answer yet">
+                      {(verdict) => (
+                        <>
+                          <span
+                            class={statusDotVariants({ tone: VERDICT_TONES[verdict()] })}
+                            aria-hidden="true"
+                          />
+                          {check().at
+                            ? `${CHECK_VERDICT_TEXT[verdict()]} · ${runTimeOf(check().at!)}`
+                            : CHECK_VERDICT_TEXT[verdict()]}
+                        </>
+                      )}
+                    </Show>
+                  </span>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
 
       <section aria-label="Recent runs" class="flex flex-col gap-2">
         <h4 class="m-0 text-sm font-medium">Recent runs</h4>

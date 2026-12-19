@@ -29,6 +29,7 @@ import {
   ListFilter,
   Maximize2,
   Minimize2,
+  Pause,
   Search,
   X,
 } from '@lucide/solid'
@@ -61,7 +62,13 @@ import {
 import type { CortanaProposalView } from './cortana-add-on'
 import { CortanaMemoryProposals } from './cortana-memory-proposals'
 import { registerMessageThreadHost } from './message-thread-host'
-import type { AutomationsService, SpendAlertNotice } from './platform'
+import { backgroundWorkNext, backgroundWorkSources } from './background-work-inputs'
+import type {
+  Automation,
+  AutomationsService,
+  BackgroundWorkHold,
+  SpendAlertNotice,
+} from './platform'
 import type { AutomationsAgent } from './agent-automations-agent'
 import type { AgentResultsPort } from './agent-results'
 import type { ResultsAgent } from './agent-results-model'
@@ -74,6 +81,7 @@ import {
   groupTaskOverview,
   TASK_OVERVIEW_FILTERS,
   TASK_OVERVIEW_STATUS_LABELS,
+  nextTaskFollowUp,
   taskOverviewItem,
   taskTurnSignal,
   type TaskOverviewItem,
@@ -447,6 +455,14 @@ export function AgentTasks(props: {
   }
   const expandLabel = () =>
     expanded() ? 'Collapse tasks to the sidebar' : 'Expand tasks to full size'
+  // Automations has its own full size (list and open automation side by side), kept across tab
+  // switches: back on Automations it opens as it was left.
+  const [automationsExpanded, setAutomationsExpanded] = createSignal(false)
+  const fullSize = () => expanded() || (showsAutomations() && automationsExpanded())
+  const automationsExpandLabel = () =>
+    automationsExpanded()
+      ? 'Collapse automations to the sidebar'
+      : 'Expand automations to full size'
 
   // ---- The sidebar itself --------------------------------------------------------------------
   let panel: HTMLElement | undefined
@@ -493,7 +509,7 @@ export function AgentTasks(props: {
       closeSearch()
       return
     }
-    if (openId() && !expanded()) {
+    if (openId() && !fullSize()) {
       event.preventDefault()
       setOpenId(undefined)
       return
@@ -505,7 +521,21 @@ export function AgentTasks(props: {
 
   const filterChanged = () => query().statuses.size > 0 || query().sort !== 'priority'
 
-  // The lead's Background work card: its automations here are the ones this computer runs.
+  // The lead's Background work card: its automations here are the ones this computer runs. It is
+  // given what Settings' card is (what a pause holds, the next start), and its hold marks the tab.
+  const [automationList, setAutomationList] = createSignal<readonly Automation[]>()
+  const [backgroundHold, setBackgroundHold] = createSignal<BackgroundWorkHold>()
+  createEffect(
+    () => props.automations?.agent?.id,
+    () => {
+      setAutomationList(undefined)
+      setBackgroundHold(undefined)
+    }
+  )
+  const backgroundPaused = () => {
+    const hold = backgroundHold()
+    return hold !== undefined && hold.state !== 'running'
+  }
   const backgroundWorkCard = (automations: AgentTasksAutomations) => (
     <Show
       when={
@@ -517,6 +547,11 @@ export function AgentTasks(props: {
           service={automations.service}
           workspaceId={props.workspaceId!}
           agent={{ id: agent().id, name: agent().name, isWorkspaceLead: true }}
+          sources={backgroundWorkSources(automationList() ?? [], {
+            followUps: items().some((item) => nextTaskFollowUp(item.task) !== undefined),
+          })}
+          next={backgroundWorkNext(automationList() ?? [])}
+          onHold={setBackgroundHold}
         />
       )}
     </Show>
@@ -550,8 +585,16 @@ export function AgentTasks(props: {
           <TabsList aria-label="Agent work">
             <TabsTrigger value="tasks">Tasks</TabsTrigger>
             <Show when={props.automations}>
-              <TabsTrigger value="automations" data-tasks-automations-tab="">
+              <TabsTrigger
+                value="automations"
+                data-tasks-automations-tab=""
+                data-background-paused={backgroundPaused() ? '' : undefined}
+              >
                 Automations
+                <Show when={backgroundPaused()}>
+                  <Pause aria-hidden="true" class="size-3 text-warning" />
+                  <span class="sr-only">, background work paused</span>
+                </Show>
               </TabsTrigger>
             </Show>
             <Show when={props.results}>
@@ -563,6 +606,22 @@ export function AgentTasks(props: {
         </Tabs>
       </Show>
       <Show when={showsTasks()}>{taskTools()}</Show>
+      <Show when={showsAutomations()}>
+        <ActionButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tooltip={automationsExpandLabel()}
+          aria-label={automationsExpandLabel()}
+          aria-pressed={automationsExpanded() ? 'true' : 'false'}
+          data-automations-expand=""
+          onClick={() => setAutomationsExpanded((open) => !open)}
+        >
+          <Show when={automationsExpanded()} fallback={<Maximize2 aria-hidden="true" />}>
+            <Minimize2 aria-hidden="true" />
+          </Show>
+        </ActionButton>
+      </Show>
     </header>
   )
 
@@ -748,6 +807,8 @@ export function AgentTasks(props: {
               workspaceId={props.workspaceId}
               agent={automations().agent}
               header={automations().header ?? backgroundWorkCard(automations())}
+              layout={automationsExpanded() ? 'split' : 'stack'}
+              onAutomations={setAutomationList}
               onOpenSession={props.onOpenSession}
             />
           </Loading>
@@ -945,12 +1006,13 @@ export function AgentTasks(props: {
     <aside
       ref={(element) => (panel = element)}
       class="workspace-tasks"
-      data-expanded={expanded() ? '' : undefined}
+      data-expanded={fullSize() ? '' : undefined}
+      data-expanded-view={fullSize() ? (showsAutomations() ? 'automations' : 'tasks') : undefined}
       aria-label="Tasks"
       tabindex={-1}
       onKeyDown={onKeyDown}
     >
-      <Show when={!expanded()}>
+      <Show when={!fullSize()}>
         <div class="workspace-tasks__splitter">
           <PixelResizeHandle
             side="right"
