@@ -970,7 +970,7 @@ export function tightestUsageWindow(
 }
 
 /** The harnesses whose CLI can keep a separate sign-in in a folder ADEA owns (adea#403). */
-export type ProviderProfileFamily = 'claude-code' | 'codex'
+export type ProviderProfileFamily = 'claude-code' | 'codex' | 'gemini'
 
 /**
  * One isolated provider account on this machine (apps/desktop/shell/src/provider-profiles.ts): a

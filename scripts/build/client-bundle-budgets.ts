@@ -1075,7 +1075,11 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 2026-12-19 (adea#454): every step of an Octy prepare has a deadline and a named failure, and
   // Review always answers. Measured on the same build of main: chat +533 raw / +235 gzip, total
   // +1,902 raw / +786 gzip.
-  total: { rawBytes: 9_092_703, gzipBytes: 3_088_640, fileCount: 737 },
+  // 2026-12-19 (adea#450): Gemini CLI provider accounts; the client only learns one more harness
+  // name. Measured on main dc457f5d: total 9,091,422 raw / 3,088,061 gzip / 737 files (+9 raw).
+  // 2026-12-19: main 1f62d97d merged into the locked review (!1926), re-measured with
+  // `bun apps/desktop/scripts/client.ts`: 9,092,712 raw / 3,088,533 gzip / 737 files.
+  total: { rawBytes: 9_092_712, gzipBytes: 3_088_640, fileCount: 737 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
