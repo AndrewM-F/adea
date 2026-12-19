@@ -37,6 +37,13 @@
 //   stands in for uncommitted or untracked work (#336 Q18, an untracked guest file was lost).
 //   `refs/sandboxes/*` left in the base repository are cleaned on delete. `sbx stop` drops the
 //   git remote, so a delete starts a stopped sandbox to export it.
+// - A locked review (adea#452, `access: 'locked_read_only'`) starts only where
+//   `lockedReviewCapability` is ready, only from a clone (the source is a read-only mount), never
+//   from a warm sandbox and never with the shared Claude Code folder. Before the session is used,
+//   `sbx ls --json` must list every mount read-only with the source among them, and the guest's
+//   lock check must find the source unwritable and no credential; otherwise the sandbox is removed
+//   and the start fails. Its saves, index changes and ports are refused, and delete fetches
+//   nothing into the project.
 // - Published ports bind 127.0.0.1 on this host. A guest server that listens on loopback only
 //   cannot be reached through them; that is reported (`loopback_only`) so the person can bind it
 //   to 0.0.0.0.
@@ -48,6 +55,8 @@ import { join } from 'node:path'
 import {
   assertExecutionUnchanged,
   ExecutionError,
+  sessionAccessOf,
+  type SessionAccess,
   type ExecutionHostFacts,
   type ExecutionModeCapability,
   type ExecutionPrepareRequest,
@@ -57,6 +66,19 @@ import {
   type SessionExecutionContext,
 } from '../../../../../../../packages/types/src/execution-mode'
 import type { PrerequisiteStatus } from '../../../../../../../packages/types/src/dev-runtime-prerequisites'
+import {
+  LOCKED_GUEST_PROBE,
+  LOCKED_PROOF_MESSAGES,
+  LOCKED_SOURCE_TARGET,
+  LockedReviewError,
+  lockedReviewCapability,
+  proveLockedMounts,
+  readLockedGuestProbe,
+  type LockedProofFailure,
+  type LockedReviewCapability,
+  type LockedReviewQualification,
+  type RunnerMount,
+} from '../../../../../../../packages/types/src/locked-review'
 import { SANDBOX_HARNESSES } from '../../../../../../../packages/types/src/sandbox-preferences'
 import type { SandboxSource } from '../../../../../../../packages/types/src/sandbox-session'
 import type { SessionWorkState } from '../../../../../../../packages/types/src/session-execution-routing'
@@ -235,7 +257,28 @@ export function sandboxCapability(
 
 // ─── sbx output ──────────────────────────────────────────────────────────────
 
-export type SbxListEntry = Readonly<{ name: string; state: 'running' | 'stopped' | 'other' }>
+export type SbxListEntry = Readonly<{
+  name: string
+  state: 'running' | 'stopped' | 'other'
+  /** The mounts sbx reports, when it reports them (`source`, `target`, `read_only`). */
+  mounts?: readonly RunnerMount[]
+}>
+
+/** sbx's mount list, or undefined when any entry is not one it can be read as. */
+function parseSbxMounts(value: unknown): readonly RunnerMount[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const mounts: RunnerMount[] = []
+  for (const item of value as unknown[]) {
+    if (typeof item !== 'object' || item === null) return undefined
+    const mount = item as Record<string, unknown>
+    const source = mount.source ?? mount.Source
+    const target = mount.target ?? mount.Target ?? mount.destination ?? mount.Destination
+    const readOnly = mount.read_only ?? mount.readOnly ?? mount.ReadOnly
+    if (typeof source !== 'string' || typeof target !== 'string') return undefined
+    mounts.push({ source, target, readOnly: readOnly === true })
+  }
+  return mounts
+}
 
 /** `sbx ls --json`: an array of sandboxes, or an object holding one. */
 export function parseSbxList(stdout: string): readonly SbxListEntry[] {
@@ -260,8 +303,10 @@ export function parseSbxList(stdout: string): readonly SbxListEntry[] {
     const status = record.status ?? record.state ?? record.Status ?? record.State
     if (typeof name !== 'string') continue
     const text = typeof status === 'string' ? status.toLowerCase() : ''
+    const mounts = parseSbxMounts(record.mounts ?? record.Mounts)
     entries.push({
       name,
+      ...(mounts ? { mounts } : {}),
       state: /running|^up\b/.test(text)
         ? 'running'
         : /stopped|exited|created|^down\b/.test(text)
@@ -452,6 +497,8 @@ type SandboxPrepareRequest = ExecutionPrepareRequest &
     source?: SandboxSource
     /** Docker agent kits the sandbox is made with (`sbx create --kit`), in order. */
     kits?: readonly string[]
+    /** `locked_read_only` launches a locked review (adea#452); absent is `write`. */
+    access?: SessionAccess
   }>
 
 export type GuestBinding = 'all' | 'loopback_only' | 'not_listening' | 'unknown'
@@ -572,6 +619,15 @@ export type SandboxExecutionProviderInput = Readonly<{
    * Unset, the file is not touched.
    */
   credentialsFile?: string
+  /**
+   * What locked review (adea#452) checks this host against: the qualified hosts (the shipped
+   * table when absent) and this host's platform and architecture (this process's when absent).
+   */
+  lockedReview?: Readonly<{
+    qualifications?: readonly LockedReviewQualification[]
+    platform?: string
+    arch?: string
+  }>
 }>
 
 export type SandboxExecutionProvider = ExecutionProvider &
@@ -615,6 +671,8 @@ export type SandboxExecutionProvider = ExecutionProvider &
     ): Promise<SandboxPaneLaunch>
     /** Why Sandbox can or cannot start on this machine now. */
     readiness(): Promise<Readonly<{ state: SandboxCapabilityState; hint: string }>>
+    /** Whether a locked review (adea#452) can start on this machine now, with its reason. */
+    lockedReadiness(): Promise<LockedReviewCapability>
     /**
      * Whether Docker Sandboxes answers now (`sbx ls --json` succeeds within a few seconds): false
      * while its daemon is down or restarting.
@@ -1075,6 +1133,7 @@ export function createSandboxExecutionProvider(
       projectId: record.projectId,
       hostId,
       mode: 'sandbox',
+      ...(record.access === 'locked_read_only' ? { access: record.access } : {}),
       resource: {
         kind: 'sandbox',
         sandboxId: record.name,
@@ -1100,7 +1159,62 @@ export function createSandboxExecutionProvider(
       throw new ExecutionError('context_unavailable', 'the session sandbox is gone')
     if (record.guestPath && record.guestPath !== context.resource.guestPath)
       throw new ExecutionError('context_unavailable', 'the session sandbox moved')
+    // The record's access is the launch's; a context that says otherwise is not this session.
+    assertExecutionUnchanged(
+      { hostId, mode: 'sandbox', access: record.access },
+      { hostId, mode: 'sandbox', access: context.access }
+    )
     return record
+  }
+
+  /** Whether this host can start a locked review (adea#452), given its Docker Sandboxes state. */
+  function lockedCapability(
+    target: SessionExecutionContext['hostId'],
+    status: DockerSandboxesStatus | undefined
+  ): LockedReviewCapability {
+    return lockedReviewCapability(
+      {
+        hostId: target,
+        reachable: true,
+        platform: input.lockedReview?.platform ?? process.platform,
+        arch: input.lockedReview?.arch ?? process.arch,
+        mode: 'sandbox',
+        sandboxReady: sandboxCapability(status).state === 'ready',
+        ...(status?.version ? { runnerVersion: status.version } : {}),
+      },
+      input.lockedReview?.qualifications
+    )
+  }
+
+  /** Refuses a change a locked review may not make, with that action's reason. */
+  function refuseLocked(
+    context: SessionExecutionContext,
+    action: 'edit_file' | 'stage' | 'open_port'
+  ): void {
+    const record = input.store.get(context.sessionId)
+    if (
+      sessionAccessOf(context) === 'locked_read_only' ||
+      sessionAccessOf(record) === 'locked_read_only'
+    )
+      throw new LockedReviewError(action)
+  }
+
+  /**
+   * Proves a new locked review's sandbox is locked before anything uses it: the runner lists every
+   * mount read-only with the project's source among them, and the guest's lock check finds the
+   * source unwritable and no credential. A sandbox that is not proven is removed and the start
+   * fails; it is never handed out unlocked.
+   */
+  async function proveLocked(record: SandboxRecord): Promise<void> {
+    const fail = (reason: LockedProofFailure) =>
+      new ProviderExecutionError('host_read_only', LOCKED_PROOF_MESSAGES[reason], 'lock_unproven')
+    const entry = await listed(record.name)
+    const mounts = entry === 'missing' || entry === 'unknown' ? undefined : entry.mounts
+    const mountFailure = proveLockedMounts(mounts)
+    if (mountFailure) throw fail(mountFailure)
+    const probe = await guest(record.name, LOCKED_GUEST_PROBE, [LOCKED_SOURCE_TARGET], 30_000)
+    const probeFailure = readLockedGuestProbe(probe.exitCode, probe.stdout)
+    if (probeFailure) throw fail(probeFailure)
   }
 
   async function runningGuest(context: SessionExecutionContext, ownsLifecycle: boolean) {
@@ -1298,8 +1412,11 @@ export function createSandboxExecutionProvider(
     // after the workspace (sbx 0.55 takes `--mount` only for a path a kit declares). A `forge`
     // sandbox has no workspace mount to put it after, so it keeps its own sign-in.
     allowSignIn(kits)
+    // A locked review keeps its own sign-in: the shared folder is a writable folder of this host.
     const claudeHome =
-      record.source !== 'forge' && kits.some((kit) => CLAUDE_KIT.test(kit))
+      record.source !== 'forge' &&
+      sessionAccessOf(record) !== 'locked_read_only' &&
+      kits.some((kit) => CLAUDE_KIT.test(kit))
         ? sharedClaudeHome()
         : undefined
     const shared = claudeHome ? [`${claudeHome}:${GUEST_CLAUDE_HOME}`] : []
@@ -1541,7 +1658,8 @@ export function createSandboxExecutionProvider(
       // Nothing to export, and that was proven.
       if (files.length === 0) writeFileSync(join(dir, 'empty'), '', { mode: 0o600 })
     }
-    if (record.source === 'clone') {
+    // A locked review fetches nothing into the project: its scratch work leaves only as patches.
+    if (record.source === 'clone' && sessionAccessOf(record) !== 'locked_read_only') {
       // The sandbox's own remote (present while it runs), into ADEA's handoff refs. A copy of the
       // branch besides the patches: never instead of them.
       const remote = `sandbox-${record.name}`
@@ -1752,9 +1870,22 @@ export function createSandboxExecutionProvider(
           capability.hint,
           sandboxCapabilityState(status).state
         )
+      const access = sessionAccessOf(request)
+      const source = request.source ?? 'clone'
+      if (access === 'locked_read_only') {
+        // Never an unlocked sandbox instead: a host the rule does not qualify refuses.
+        const locked = lockedCapability(request.hostId, status)
+        if (locked.state !== 'ready')
+          throw new ProviderExecutionError('unsupported_mode', locked.hint, 'locked_unavailable')
+        if (source !== 'clone') throw new LockedReviewError('unlocked_source')
+      }
       const existing = input.store.get(request.sessionId)
-      if (existing && existing.state !== 'removed' && existing.state !== 'creating')
+      if (existing && existing.state !== 'removed' && existing.state !== 'creating') {
+        // A session's access is bound at its first launch; asking again with other access is a
+        // new session, never this one opened up or locked down.
+        if (sessionAccessOf(existing) !== access) throw new LockedReviewError('change_access')
         return resume(contextOf(existing, 'unknown'))
+      }
 
       const repo = repoForBase(
         input.worktrees.listRepos(input.scope),
@@ -1777,7 +1908,8 @@ export function createSandboxExecutionProvider(
         sessionId: request.sessionId,
         projectId: request.projectId,
         name,
-        source: request.source ?? 'clone',
+        source,
+        ...(access === 'locked_read_only' ? { access } : {}),
         basePath: primary.canonicalRoot,
         ...(chosen ? { ref: safeRef(chosen, 'the ref') } : {}),
         branch: safeRef(request.name ?? `adea/${name}`, 'the branch'),
@@ -1807,6 +1939,12 @@ export function createSandboxExecutionProvider(
       }
       try {
         request.signal?.throwIfAborted()
+        if (access === 'locked_read_only') {
+          // Made for this session alone: a warm sandbox was made without the lock's checks.
+          const ready = await provision(record, repo.remote, request.kits)
+          await proveLocked(ready)
+          return contextOf(ready, 'ready')
+        }
         const warm = await takeWarm(warmSpec)
         const ready = await provision(record, repo.remote, request.kits, warm)
         void prewarm(warmSpec)
@@ -2024,6 +2162,16 @@ export function createSandboxExecutionProvider(
       return sandboxCapabilityState(status)
     },
 
+    async lockedReadiness() {
+      let status: DockerSandboxesStatus | undefined
+      try {
+        status = await input.docker()
+      } catch {
+        status = undefined
+      }
+      return lockedCapability(hostId, status)
+    },
+
     async answers() {
       const result = await input
         .sbx(['ls', '--json'], { timeoutMs: SBX_ANSWER_TIMEOUT_MS })
@@ -2038,6 +2186,7 @@ export function createSandboxExecutionProvider(
 
     saveGuestFile(context, request) {
       return withLifecycle(context.sessionId, async () => {
+        refuseLocked(context, 'edit_file')
         if (request.expectedGeneration !== context.generation)
           throw new ExecutionError('stale_context', 'Refresh the sandbox before saving.')
         const record = await runningGuest(context, true)
@@ -2069,6 +2218,7 @@ export function createSandboxExecutionProvider(
 
     changeGuestIndex(context, request) {
       return withLifecycle(context.sessionId, async () => {
+        refuseLocked(context, 'stage')
         if (request.expectedGeneration !== context.generation)
           throw new ExecutionError(
             'stale_context',
@@ -2133,6 +2283,7 @@ export function createSandboxExecutionProvider(
     openPreview(context, listener, signal) {
       return withPreviewCheck(context.sessionId, async () => {
         signal.throwIfAborted()
+        refuseLocked(context, 'open_port')
         const { name } = await runningGuest(context, false)
         return openGuestPreview(name, listener, signal)
       })
@@ -2142,6 +2293,7 @@ export function createSandboxExecutionProvider(
       if (!Number.isInteger(guestPort) || guestPort < 1 || guestPort > 65_535)
         throw new ExecutionError('context_unavailable', 'a port is 1 to 65535')
       return withLifecycle(context.sessionId, async () => {
+        refuseLocked(context, 'open_port')
         const record = requireRecord(routableExecutionContext(context))
         if (record.archived)
           throw new ExecutionError('context_unavailable', 'the session is archived')
