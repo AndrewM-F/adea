@@ -5,6 +5,7 @@ import {
   modelConnectionsQueryKeys,
   useModelConnectionsQuery,
 } from '@adea-ai/data/model-connections'
+import { notify } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { useQueryClient } from '@tanstack/solid-query'
@@ -13,6 +14,7 @@ import { createEffect, createSignal, Show } from 'solid-js'
 import { inheritMachineKeys } from './inherited-key-setup'
 import { projectSelectableModels } from './lead-model-state'
 import { type ModelSetupAction, type ModelSetupBlock, modelSetupBlock } from './model-setup-state'
+import { PI_HOST_START_FAILED, piHostStartFailureText } from './pi-host-status'
 import { requestAddProvider } from './provider-setup-intent'
 import { settingsSectionHash } from './settings-section'
 
@@ -80,7 +82,11 @@ export function useModelSetup(client: AgentHqApiClient, workspaceId: () => strin
         try {
           await client.startPiHost(workspaceId())
         } catch (error) {
-          // The keys read below names the host's reason; the console keeps the refusal for support.
+          // Say why in a toast; the button stays for another try. The console keeps the refusal.
+          notify('error', PI_HOST_START_FAILED, {
+            description: piHostStartFailureText(error),
+            key: 'pi-host-start',
+          })
           console.warn('ADEA: the Pi host did not start', error)
         }
       }

@@ -647,6 +647,11 @@ export class AgentHqApiClient {
     return this.localAgents.has(workspaceId)
   }
 
+  /** Whether a machine driver (the relay's, or this machine's own) drives the workspace's turns. */
+  hasMachineLeadTurns(workspaceId: string): boolean {
+    return this.machineLeadTurns.has(workspaceId)
+  }
+
   /** The port to a workspace's own machine, for the drivers that live beside the routes. */
   localAgentPort(workspaceId: string): LocalAgentPort | undefined {
     return this.localAgents.get(workspaceId)

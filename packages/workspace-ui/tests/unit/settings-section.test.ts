@@ -31,7 +31,7 @@ const groupOf = (key: string) => page(key).group
 const labelOf = (key: string) => page(key).label
 
 describe('Adea settings sections', () => {
-  test('Settings holds the workspace sections between Account and Workflows', () => {
+  test('Settings holds the workspace sections between Account and Automations', () => {
     expect(settingsSections).toEqual([
       'account',
       'terminal',
@@ -112,14 +112,14 @@ describe('Adea settings sections', () => {
     expect(settingsSectionHash('machine-execution')).toBe('#settings/machine-execution')
   })
 
-  test('Source control sits in Workflows, after Agents', () => {
-    expect(groupOf('source-control')).toBe('Workflows')
+  test('Source control sits in Automations, after Agents', () => {
+    expect(groupOf('source-control')).toBe('Automations')
     expect(labelOf('source-control')).toBe('Source control')
     expect(settingsSections.indexOf('source-control')).toBe(settingsSections.indexOf('agents') + 1)
   })
 
-  test('Voice sits in Workflows, after Input & notifications', () => {
-    expect(groupOf('voice')).toBe('Workflows')
+  test('Voice sits in Automations, after Input & notifications', () => {
+    expect(groupOf('voice')).toBe('Automations')
     expect(labelOf('voice')).toBe('Voice')
     expect(settingsSections.indexOf('voice')).toBe(
       settingsSections.indexOf('input-notifications') + 1
@@ -130,7 +130,7 @@ describe('Adea settings sections', () => {
     const groups = [
       ...new Set(orderSettingsPages(settingsPageContributions()).map((entry) => entry.group)),
     ]
-    expect(groups).toEqual(['Account', 'Machines', 'Workspaces', 'Workflows', 'Data & access'])
+    expect(groups).toEqual(['Account', 'Machines', 'Workspaces', 'Automations', 'Data & access'])
     expect(settingsSections).not.toContain('updates')
   })
 

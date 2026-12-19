@@ -1062,6 +1062,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 9,089,511 raw / 3,087,467 gzip / 737 files (+4,920 raw, two new files). The total is set to the
 // measured build, gzip rounded up to 256 bytes.
 //
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main 1affa0c with the Start
+// Pi host toast, the Tasks sidebar's shrinking tab strip, model names in the Customize Profile
+// preview and the two-line Background work detail: 9,096,694 raw / 3,090,243 gzip / 738 files
+// against the base's recorded 9,094,969 raw / 737 files (+1,725 raw; the shared model-name helper
+// is one new chunk). Chat +101 raw (342,946) passes its raw cap, which moves to the measured
+// build; startup and every other view stay inside theirs. The total is set to the measured build,
+// gzip rounded up to 256 bytes.
+//
 // Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` for locked review (adea#452):
 // session access bound with host and mode, and the routing rule that withholds every writing tool
 // from a locked session. Against main dc457f5 on the same machine (9,091,413 raw / 3,088,253 gzip
@@ -1077,13 +1085,18 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // +1,902 raw / +786 gzip.
   // 2026-12-19 (adea#450): Gemini CLI provider accounts; the client only learns one more harness
   // name. Measured on main dc457f5d: total 9,091,422 raw / 3,088,061 gzip / 737 files (+9 raw).
+  // 2026-12-19 (adea#454): a prepare that does not run, or runs and leaves the turn unprepared,
+  // names why on the console, in Review's toast and in a read-only diagnostics reader. Measured on
+  // the same build of main: chat +1,525 raw / +523 gzip, total +3,547 raw / +1,221 gzip.
   // 2026-12-19: main 1f62d97d merged into the locked review (!1926), re-measured with
   // `bun apps/desktop/scripts/client.ts`: 9,092,712 raw / 3,088,533 gzip / 737 files.
-  total: { rawBytes: 9_092_712, gzipBytes: 3_088_640, fileCount: 737 },
+  // 2026-12-19: main a33ae6be merged into the locked review (!1926), re-measured with
+  // `bun apps/desktop/scripts/client.ts`: 9,097,984 raw / 3,090,571 gzip / 738 files.
+  total: { rawBytes: 9_097_984, gzipBytes: 3_090_688, fileCount: 738 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 341_320, gzipBytes: 130_196 },
+    chat: { rawBytes: 342_946, gzipBytes: 130_964 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_520, gzipBytes: 189_564 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

@@ -26,6 +26,7 @@ import {
 } from './lead-turn-presentation'
 import { LeadChildJobs, leadChildJobsObserved } from './lead-child-jobs'
 import { refreshLocalMachine } from './machine-connection'
+import { leadTurnRoute, publishLeadTurnDiagnostics, sentPrepareSkip } from './lead-turn-diagnostics'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { LeadTurnTranscript } from './lead-turn-transcript'
 import { useViewActive } from './view-active'
@@ -139,6 +140,7 @@ export function LeadTurnControls(props: {
       start: (scope, intentId) => props.client.dispatchLeadTurn(scope.workspaceId, intentId),
       cancel: (scope, intentId) => props.client.cancelLeadTurn(scope.workspaceId, intentId),
     },
+    describe: () => leadTurnRoute(props.client, props.workspaceId),
   })
   createEffect(
     () => [props.workspaceId, props.channelId, props.audienceEpoch, props.receipt ?? null] as const,
@@ -161,24 +163,52 @@ export function LeadTurnControls(props: {
   // failed, or another read was still running) is tried on the next settled read instead of never:
   // such a turn used to sit unprepared and read as if Adea could not prepare turns (adea#454).
   const reviewed = new Set<string>()
+  // Why the sent turn was last not prepared by itself, said on the console once per reason.
+  let sentSkip: string | null = null
   const reviewSent = async (intentId: string) => {
-    const turn = view().turn
-    if (
-      reviewed.has(intentId) ||
-      turn?.intentId !== intentId ||
-      turn.state !== 'blocked' ||
-      turn.dispatchId ||
-      view().lastRefusal ||
-      view().notice ||
-      view().setupFailure ||
-      view().hostUnreachable ||
-      view().loading ||
-      view().busy
-    )
+    const skip = sentPrepareSkip(view(), intentId, reviewed.has(intentId))
+    if (skip) {
+      if (skip !== sentSkip)
+        console.info(`ADEA lead turn: sent turn not prepared ${skip}`, {
+          workspaceId: props.workspaceId,
+          intentId,
+          shownIntentId: view().turn?.intentId ?? null,
+          ...leadTurnRoute(props.client, props.workspaceId),
+        })
+      sentSkip = skip
       return
+    }
+    sentSkip = null
     reviewed.add(intentId)
     if (!(await controller.prepare())) reviewed.delete(intentId)
   }
+  onCleanup(
+    publishLeadTurnDiagnostics(props.workspaceId, () => {
+      const current = view()
+      return {
+        channelId: props.channelId,
+        sent: Boolean(props.sent),
+        receiptIntentId: props.receipt?.intentId ?? null,
+        intentId: current.turn?.intentId ?? null,
+        state: current.turn?.state ?? null,
+        reasonCode: current.turn?.reasonCode ?? null,
+        dispatched: Boolean(current.turn?.dispatchId),
+        loading: current.loading,
+        busy: current.busy,
+        notice: Boolean(current.notice),
+        setupFailure: current.setupFailure ?? null,
+        lastRefusal: current.lastRefusal,
+        hostUnreachable: Boolean(current.hostUnreachable),
+        machineQueuedUntil: current.machineQueuedUntil ?? null,
+        requiresNewAdmission: current.requiresNewAdmission,
+        prepareSkip: controller.prepareSkip(),
+        sentSkip,
+        reviewedSent: props.receipt ? reviewed.has(props.receipt.intentId) : false,
+        lastPrepare: controller.lastPrepare,
+        ...leadTurnRoute(props.client, props.workspaceId),
+      }
+    })
+  )
   createEffect(
     () => {
       const turn = view().turn
@@ -381,13 +411,31 @@ export function LeadTurnControls(props: {
   // read that never answered held the view (adea#454).
   const review = async () => {
     const before = view()
-    if (await controller.prepare()) return
+    const ran = await controller.prepare()
+    // Review names its outcome as a code, so a turn that still reads the same says why (adea#454).
+    const code = controller.lastPrepare?.code ?? 'PREPARE_SKIPPED_NO_TURN'
+    const after = view()
+    if (ran) {
+      if (
+        after.turn?.state === 'blocked' &&
+        !after.turn.dispatchId &&
+        !after.setupFailure &&
+        !after.notice &&
+        !after.hostUnreachable
+      )
+        notifyInfo(`Octy didn’t prepare this turn (${code}).`, {
+          key: `lead-turn-review:${props.workspaceId}`,
+        })
+      return
+    }
     notifyInfo(
-      before.busy
-        ? 'Octy is already preparing this turn.'
-        : before.loading
-          ? 'Octy is still reading this turn. Try Review again in a moment.'
-          : 'This turn can’t be prepared again. Send your message again.',
+      `${
+        before.busy
+          ? 'Octy is already preparing this turn.'
+          : before.loading
+            ? 'Octy is still reading this turn. Try Review again in a moment.'
+            : 'This turn can’t be prepared again. Send your message again.'
+      } (${code})`,
       { key: `lead-turn-review:${props.workspaceId}` }
     )
   }

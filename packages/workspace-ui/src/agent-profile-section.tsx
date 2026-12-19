@@ -30,6 +30,7 @@ import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
 import {
+  affectedLine,
   draftChanged,
   draftOfSettings,
   effectiveLines,
@@ -373,15 +374,7 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
                           )}
                         </For>
                       </dl>
-                      <p class="text-xs text-muted-foreground">
-                        {`Next turn in ${shown().affected.conversations} ${
-                          shown().affected.conversations === 1 ? 'chat' : 'chats'
-                        }.${
-                          shown().affected.running
-                            ? ` ${shown().affected.running} running keep their settings.`
-                            : ''
-                        }`}
-                      </p>
+                      <p class="text-xs text-muted-foreground">{affectedLine(shown().affected)}</p>
                     </>
                   )}
                 </Show>

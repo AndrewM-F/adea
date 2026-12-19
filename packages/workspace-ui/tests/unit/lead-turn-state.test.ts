@@ -13,6 +13,7 @@ import {
   leadTurnHostUnanswered,
   leadTurnFollowed,
   leadTurnProviderUnreachable,
+  leadTurnPrepareSkip,
   leadTurnSetupFailure,
   type LeadTurnPort,
   type LeadTurnScope,
@@ -1249,4 +1250,84 @@ test('a failed prepare is named by a bounded code, never by its text', () => {
   )
   expect(leadTurnSetupFailure(new Error('provider said: sk-secret'))).toBe('PREPARE_FAILED')
   expect(leadTurnSetupFailure({ code: 'invalid_request' })).toBe('PREPARE_FAILED')
+})
+
+test('a prepare that does not run says why, on the console and in its record (adea#454)', async () => {
+  const h = fixture({ ...admitted(), state: 'running', dispatchId: 'dsp_1' } as ApiLeadTurnStatus)
+  const logged: unknown[][] = []
+  const info = console.info
+  console.info = (...args: unknown[]) => void logged.push(args)
+  try {
+    expect(await h.controller.prepare()).toBe(false)
+  } finally {
+    console.info = info
+  }
+  expect(h.calls).toEqual([])
+  expect(h.controller.lastPrepare).toMatchObject({
+    outcome: 'skipped',
+    code: 'PREPARE_SKIPPED_DISPATCHED',
+  })
+  expect(h.controller.prepareSkip()).toBe('PREPARE_SKIPPED_DISPATCHED')
+  expect(String(logged[0]?.[0])).toBe('ADEA lead turn: prepare skipped PREPARE_SKIPPED_DISPATCHED')
+})
+
+test('each skip reason is its own code', () => {
+  const view = {
+    turn: unpreparedAdmission(),
+    funding: null,
+    loading: false,
+    busy: false,
+    cursor: 0,
+    notice: null,
+    requiresNewAdmission: false,
+    lastRefusal: null,
+  }
+  expect(leadTurnPrepareSkip(view, true, now)).toBeNull()
+  expect(leadTurnPrepareSkip({ ...view, turn: null }, true, now)).toBe('PREPARE_SKIPPED_NO_TURN')
+  expect(leadTurnPrepareSkip({ ...view, busy: true }, true, now)).toBe('PREPARE_SKIPPED_BUSY')
+  expect(leadTurnPrepareSkip({ ...view, loading: true }, true, now)).toBe('PREPARE_SKIPPED_LOADING')
+  expect(leadTurnPrepareSkip(view, false, now)).toBe('PREPARE_SKIPPED_NO_PORT')
+  expect(
+    leadTurnPrepareSkip({ ...view, turn: { ...admitted(), state: 'completed' } }, true, now)
+  ).toBe('PREPARE_SKIPPED_STATE_COMPLETED')
+})
+
+test('a prepare that answers with its own reason keeps it across the refresh (adea#454)', async () => {
+  const runtime = { ...unpreparedAdmission(), reasonCode: 'RUNTIME_UNAVAILABLE' as const }
+  const h = fixture(unpreparedAdmission())
+  h.overrides.prepare = async () => ({ leadTurn: runtime })
+  h.overrides.status = async () => ({ leadTurn: unpreparedAdmission() })
+  expect(await h.controller.prepare()).toBe(true)
+  expect(h.calls).toEqual(['prepare', 'status'])
+  expect(h.controller.view.setupFailure).toBe('RUNTIME_UNAVAILABLE')
+  expect(h.controller.lastPrepare).toMatchObject({
+    outcome: 'resolved',
+    code: 'RUNTIME_UNAVAILABLE',
+    reasonCode: 'RUNTIME_UNAVAILABLE',
+  })
+})
+
+test('a prepare held behind its conversation records the queue as its code', async () => {
+  const h = fixture(unpreparedAdmission())
+  h.overrides.prepare = async () => ({
+    leadTurn: unpreparedAdmission(),
+    machineQueue: { state: 'queued', reason: 'conversation', expiresAt: '2026-10-08T10:05:00Z' },
+  })
+  await h.controller.prepare()
+  expect(h.controller.lastPrepare).toMatchObject({
+    code: 'MACHINE_QUEUE_QUEUED_CONVERSATION',
+    machineQueue: 'MACHINE_QUEUE_QUEUED_CONVERSATION',
+  })
+})
+
+test('a prepare that throws records its bounded code', async () => {
+  const h = fixture(unpreparedAdmission())
+  h.overrides.prepare = async () => {
+    throw Object.assign(new Error('MACHINE_NOT_CONNECTED'), { code: 'MACHINE_NOT_CONNECTED' })
+  }
+  await h.controller.prepare()
+  expect(h.controller.lastPrepare).toMatchObject({
+    outcome: 'threw',
+    code: 'MACHINE_NOT_CONNECTED',
+  })
 })

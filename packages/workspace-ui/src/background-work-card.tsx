@@ -150,7 +150,13 @@ export function BackgroundWorkCard(props: {
           </span>
           <span class="flex min-w-0 flex-1 flex-col">
             <span class="truncate text-sm font-medium">{copy().title}</span>
-            <span class="text-muted-foreground truncate text-xs">{copy().detail}</span>
+            {/* The detail may take a second line in a narrow sidebar; the title stays on one. */}
+            <span
+              class="text-muted-foreground line-clamp-2 text-xs break-words"
+              data-background-work-detail=""
+            >
+              {copy().detail}
+            </span>
           </span>
           <Switch>
             <Match when={status().kind === 'on'}>

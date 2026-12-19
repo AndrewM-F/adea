@@ -84,6 +84,13 @@ test('pause lists the scope first, then applies against the revision shown', asy
   expect(card().getAttribute('data-state')).toBe('paused')
   expect(recordedTitles()).toContain('Background work paused')
   expect(button('Resume')).toBeDefined()
+  // "Since … · your messages still go through" is longer than a 416px sidebar's line: the detail
+  // takes a second line instead of being cut off, and the title still never wraps.
+  const detail = card().querySelector('[data-background-work-detail]')!
+  expect(detail.textContent).toContain('your messages still go through')
+  expect(detail.classList.contains('line-clamp-2')).toBe(true)
+  expect(detail.classList.contains('truncate')).toBe(false)
+  expect(detail.previousElementSibling?.classList.contains('truncate')).toBe(true)
 })
 
 test('a stale resume is refused, toasted, and the latest hold is shown', async () => {

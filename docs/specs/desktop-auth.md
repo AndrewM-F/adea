@@ -157,7 +157,9 @@ pinned Pi host bundle, listens on loopback and answers `/health` with an instanc
 waits for process exit and re-enumerates the store before starting a replacement. Inspection
 errors and unsupported platforms are unavailable, never clear.
 
-The current handle enumerator uses `lsof` on macOS and Linux. Windows has no supported handle
+The current handle enumerator uses `lsof` on macOS and Linux; on Linux without `lsof` it reads
+the same answer from `/proc` (each process's open descriptors, matched by device and inode, its
+parent and command line, and its loopback listeners). Windows has no supported handle
 enumeration yet: a fresh data directory with no SQLite file can start, but an existing store file
 keeps host startup held and retrying until a safe Windows enumerator is available. A point-in-time
 scan also cannot stop an older build opening the store immediately after the rescan; the

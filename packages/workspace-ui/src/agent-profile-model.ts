@@ -8,6 +8,7 @@ import type {
   ApiAgentRunsOn,
 } from '@adea-ai/api-client'
 import type { ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
+import { modelDisplayName } from '@adea-ai/types/model-providers'
 
 export type AgentProfileChoice = Readonly<{ value: string; label: string; detail?: string }>
 
@@ -53,18 +54,24 @@ export function modelChoices(
     {
       value: '',
       label: 'Default',
-      ...(options.workspaceModel ? { detail: options.workspaceModel.providerModel } : {}),
+      ...(options.workspaceModel
+        ? { detail: modelDisplayName(options.workspaceModel.providerModel) }
+        : {}),
     },
     ...options.models
       .filter((model) => model.ready)
       .map((model) => ({
         value: modelKey(model),
-        label: model.providerModel,
+        label: modelDisplayName(model.providerModel),
         detail: model.provider,
       })),
   ]
   if (saved && !choices.some((choice) => choice.value === modelKey(saved)))
-    choices.push({ value: modelKey(saved), label: saved.providerModel, detail: 'Not available' })
+    choices.push({
+      value: modelKey(saved),
+      label: modelDisplayName(saved.providerModel),
+      detail: 'Not available',
+    })
   return choices
 }
 
@@ -161,7 +168,7 @@ export function effectiveLines(
   const lines = [
     {
       label: 'Model',
-      value: `${effective.model.providerModel ?? 'Default'}${inherited(effective.model.source)}${unavailable(effective.model.state)}`,
+      value: `${effective.model.providerModel ? modelDisplayName(effective.model.providerModel) : 'Default'}${inherited(effective.model.source)}${unavailable(effective.model.state)}`,
       problem: effective.model.state === 'unavailable',
     },
     {
@@ -187,4 +194,13 @@ export function effectiveLines(
     },
   ]
   return lines
+}
+
+/** The preview's last line: which chats take the change, and which running turns keep theirs. */
+export function affectedLine(affected: Readonly<{ conversations: number; running: number }>) {
+  const chats = `Next turn in ${affected.conversations} ${affected.conversations === 1 ? 'chat' : 'chats'}.`
+  if (!affected.running) return chats
+  return affected.running === 1
+    ? `${chats} 1 running turn keeps its settings.`
+    : `${chats} ${affected.running} running turns keep their settings.`
 }
