@@ -1,0 +1,378 @@
+// An agent's memory on this machine (#440): a fact the agent proposes waits for the person's
+// review and is never memory before it; reject leaves nothing; a stale or wrong-agent review
+// changes nothing; Reset clears one agent's memory and no other's; review and facts survive a
+// restart; each fact says where it came from, or that its source no longer opens.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  agentMemoryPromptSource,
+  agentMemorySource,
+  decideAgentMemoryReview,
+} from '../shell/src/local-agent/agent-memory'
+import { createLocalAgent } from '../shell/src/local-agent/service'
+import { openLocalAgentStore } from '../shell/src/local-agent/store'
+import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
+import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const WORKSPACE = 'wrk_personal'
+const base = `/v1/workspaces/${WORKSPACE}`
+const identity = derivePiDeviceIdentity(Buffer.alloc(32, 9))
+const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 9), identity)
+
+function open(file: string) {
+  const store = openLocalAgentStore(file)
+  const local = createLocalAgent({
+    store,
+    scope: () => ({ identity, pairing }),
+    host: () => undefined,
+  })
+  const call = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    headers?: Record<string, string>
+  ) => {
+    const result = await local.request({
+      method,
+      path: `${base}${path}`,
+      ...(headers ? { headers } : {}),
+      ...(body === undefined ? {} : { body }),
+    })
+    if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
+    return result as { handled: true; status: number; body: any }
+  }
+  return { store, local, call }
+}
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'local-agent-memory-'))
+  dirs.push(dir)
+  const path = join(dir, 'memory.sqlite')
+  return { path, ...open(path) }
+}
+
+type Context = ReturnType<typeof setup>
+
+/** A direct chat with an agent, and one turn in it the agent can propose a fact from. */
+async function chatTurn(context: Context, agentId: string, title?: string) {
+  const channel = (
+    await context.call(
+      'POST',
+      '/channels',
+      { kind: 'direct_agent', agentId, ...(title ? { title } : {}) },
+      { 'Idempotency-Key': crypto.randomUUID() }
+    )
+  ).body.channel
+  const intentId = crypto.randomUUID()
+  context.store.insertLeadTurn({
+    intentId,
+    channelId: channel.id,
+    messageId: crypto.randomUUID(),
+    status: {},
+    requested: null,
+    admittedAt: new Date().toISOString(),
+  })
+  return { channel, intentId }
+}
+
+const memoryOf = async (context: Context, agentId: string) =>
+  (await context.call('GET', `/agents/${agentId}/memory`)).body as {
+    memory: any[]
+    proposals: any[]
+  }
+
+describe("an agent's memory review", () => {
+  test('a proposal is never memory until the person saves it, and reject leaves nothing', async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { intentId } = await chatTurn(context, octy.id)
+    const proposed = await context.local.proposeAgentMemory({
+      intentId,
+      text: 'Design reviews are on Fridays',
+      key: 'p1',
+    })
+    expect(proposed.status).toBe(201)
+    // The same proposal retried is proposed once.
+    await context.local.proposeAgentMemory({
+      intentId,
+      text: 'Design reviews are on Fridays',
+      key: 'p1',
+    })
+    await context.local.proposeAgentMemory({ intentId, text: 'Prefers tabs' })
+    const view = await memoryOf(context, octy.id)
+    expect(view.memory).toEqual([])
+    expect(view.proposals.map((entry) => entry.text)).toEqual([
+      'Design reviews are on Fridays',
+      'Prefers tabs',
+    ])
+    expect(view.proposals[0]).toMatchObject({
+      status: 'pending',
+      revision: 1,
+      source: { kind: 'conversation', available: true },
+    })
+    expect(context.store.agentMemory(octy.id, 'active')).toEqual([])
+
+    const [fridays, tabs] = view.proposals
+    const rejected = await context.call('POST', `/agents/${octy.id}/memory/${tabs.id}/review`, {
+      decision: 'reject',
+      expectedRevision: 1,
+    })
+    expect(rejected.status).toBe(200)
+    expect(rejected.body.memory).toEqual([])
+    expect(rejected.body.proposals.map((entry: any) => entry.id)).toEqual([fridays.id])
+    // Nothing of a rejected proposal is kept, and it cannot be saved afterwards.
+    expect(context.store.agentMemoryEntry(tabs.id)).toBeUndefined()
+    const late = await context.call('POST', `/agents/${octy.id}/memory/${tabs.id}/review`, {
+      decision: 'accept',
+      expectedRevision: 1,
+    })
+    expect(late.status).toBe(404)
+    expect((await memoryOf(context, octy.id)).memory).toEqual([])
+  })
+
+  test('save applies the reviewed revision once, as edited; a stale review changes nothing', async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { intentId } = await chatTurn(context, octy.id)
+    await context.local.proposeAgentMemory({ intentId, text: 'Reviews on Friday' })
+    const [proposal] = (await memoryOf(context, octy.id)).proposals
+    const stale = await context.call('POST', `/agents/${octy.id}/memory/${proposal.id}/review`, {
+      decision: 'accept',
+      expectedRevision: 7,
+    })
+    expect(stale).toMatchObject({ status: 409, body: { code: 'memory_stale_revision' } })
+    expect((await memoryOf(context, octy.id)).memory).toEqual([])
+
+    const saved = await context.call('POST', `/agents/${octy.id}/memory/${proposal.id}/review`, {
+      decision: 'accept',
+      expectedRevision: 1,
+      text: 'Design reviews are on Fridays at 2 PM',
+    })
+    expect(saved.status).toBe(200)
+    expect(saved.body.proposals).toEqual([])
+    expect(saved.body.memory).toEqual([
+      expect.objectContaining({
+        id: proposal.id,
+        text: 'Design reviews are on Fridays at 2 PM',
+        status: 'active',
+        revision: 2,
+        source: expect.objectContaining({ kind: 'conversation', available: true }),
+      }),
+    ])
+    // Reviewed once: a second save is refused and changes nothing.
+    const again = await context.call('POST', `/agents/${octy.id}/memory/${proposal.id}/review`, {
+      decision: 'accept',
+      expectedRevision: 2,
+      text: 'Something else',
+    })
+    expect(again).toMatchObject({ status: 409, body: { code: 'memory_invalid_state' } })
+    // A manual edit is at the revision shown, too.
+    const staleEdit = await context.call('PATCH', `/agents/${octy.id}/memory/${proposal.id}`, {
+      text: 'Old view',
+      expectedRevision: 1,
+    })
+    expect(staleEdit.status).toBe(409)
+    const edited = await context.call('PATCH', `/agents/${octy.id}/memory/${proposal.id}`, {
+      text: 'Design reviews are on Fridays',
+      expectedRevision: 2,
+    })
+    expect(edited.body.memory[0]).toMatchObject({
+      text: 'Design reviews are on Fridays',
+      revision: 3,
+    })
+  })
+
+  test("a fact proposed in a task's conversation names the task", async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { channel, intentId } = await chatTurn(context, octy.id)
+    const task = (
+      await context.call(
+        'POST',
+        '/tasks',
+        { title: 'Review the Octy mobile wireframes', objective: 'Leave comments.' },
+        { 'idempotency-key': 't1' }
+      )
+    ).body.task
+    const linked = await context.call(
+      'POST',
+      `/tasks/${task.id}/conversation`,
+      { channelId: channel.id },
+      { 'if-match': String(task.version) }
+    )
+    expect(linked.status).toBe(200)
+    await context.local.proposeAgentMemory({ intentId, text: 'Wireframes live in Figma' })
+    const [proposal] = (await memoryOf(context, octy.id)).proposals
+    expect(proposal.source).toEqual({
+      kind: 'task',
+      available: true,
+      taskId: task.id,
+      title: 'Review the Octy mobile wireframes',
+    })
+  })
+})
+
+describe("an agent's memory stays its own", () => {
+  test("no agent sees, reviews or forgets another's memory, and Reset clears one agent only", async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const researcher = (await context.call('POST', '/agents', { name: 'Researcher' })).body.agent
+    const octyChat = await chatTurn(context, octy.id)
+    const researcherChat = await chatTurn(context, researcher.id)
+    await context.call(
+      'POST',
+      `/agents/${octy.id}/memory`,
+      { text: 'Prefers short replies' },
+      { 'Idempotency-Key': 'o1' }
+    )
+    await context.call(
+      'POST',
+      `/agents/${researcher.id}/memory`,
+      { text: 'Cites primary sources' },
+      { 'Idempotency-Key': 'r1' }
+    )
+    await context.local.proposeAgentMemory({ intentId: octyChat.intentId, text: 'Octy only' })
+    await context.local.proposeAgentMemory({
+      intentId: researcherChat.intentId,
+      text: 'Researcher only',
+    })
+
+    const octyView = await memoryOf(context, octy.id)
+    const researcherView = await memoryOf(context, researcher.id)
+    expect(octyView.memory.map((entry) => entry.text)).toEqual(['Prefers short replies'])
+    expect(octyView.memory[0].source).toEqual({ kind: 'user', available: true })
+    expect(octyView.proposals.map((entry) => entry.text)).toEqual(['Octy only'])
+    expect(researcherView.memory.map((entry) => entry.text)).toEqual(['Cites primary sources'])
+    expect(researcherView.proposals.map((entry) => entry.text)).toEqual(['Researcher only'])
+
+    // Octy's proposal and fact cannot be reached through the Researcher.
+    const [octyProposal] = octyView.proposals
+    const [octyFact] = octyView.memory
+    const wrongReview = await context.call(
+      'POST',
+      `/agents/${researcher.id}/memory/${octyProposal.id}/review`,
+      { decision: 'accept', expectedRevision: 1 }
+    )
+    expect(wrongReview.status).toBe(404)
+    expect(
+      (await context.call('DELETE', `/agents/${researcher.id}/memory/${octyFact.id}`)).status
+    ).toBe(404)
+    expect(
+      (
+        await context.call('PATCH', `/agents/${researcher.id}/memory/${octyFact.id}`, {
+          text: 'Hijacked',
+          expectedRevision: 1,
+        })
+      ).status
+    ).toBe(404)
+    expect(await memoryOf(context, octy.id)).toEqual(octyView)
+
+    // Reset names its scope, and clears Octy's facts and proposals only.
+    expect((await context.call('POST', `/agents/${octy.id}/memory/reset`, {})).status).toBe(400)
+    const reset = await context.call('POST', `/agents/${octy.id}/memory/reset`, {
+      scope: 'agent',
+    })
+    expect(reset.body).toEqual({ memory: [], proposals: [], forgotten: 2 })
+    expect(context.store.agentMemory(octy.id)).toEqual([])
+    expect(await memoryOf(context, researcher.id)).toEqual(researcherView)
+  })
+
+  test('a proposal for a turn this machine does not have is refused', async () => {
+    const context = setup()
+    const result = await context.local.proposeAgentMemory({
+      intentId: crypto.randomUUID(),
+      text: 'Nobody asked',
+    })
+    expect(result.status).toBe(404)
+  })
+
+  test('review and facts survive a restart', async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { intentId } = await chatTurn(context, octy.id)
+    await context.call(
+      'POST',
+      `/agents/${octy.id}/memory`,
+      { text: 'Lives in Puerto Rico' },
+      { 'Idempotency-Key': 'k' }
+    )
+    await context.local.proposeAgentMemory({ intentId, text: 'Ships daily at 4 AM' })
+    const before = await memoryOf(context, octy.id)
+    const reopened = open(context.path)
+    const after = (await reopened.call('GET', `/agents/${octy.id}/memory`)).body
+    expect(after).toEqual(before)
+    const saved = await reopened.call(
+      'POST',
+      `/agents/${octy.id}/memory/${before.proposals[0].id}/review`,
+      { decision: 'accept', expectedRevision: 1 }
+    )
+    expect(saved.body.memory.map((entry: any) => entry.text)).toEqual([
+      'Lives in Puerto Rico',
+      'Ships daily at 4 AM',
+    ])
+  })
+})
+
+describe('memory provenance', () => {
+  const lookup = {
+    channelTitle: () => undefined,
+    messageOpens: () => false,
+    taskTitle: () => undefined,
+  }
+  test('a source that no longer opens keeps no pointer and no title', () => {
+    for (const sourceKind of ['message', 'conversation', 'task'] as const) {
+      const source = agentMemorySource(
+        {
+          sourceKind,
+          sourceMessageId: 'm1',
+          sourceChannelId: 'c1',
+          sourceTaskId: 't1',
+        },
+        lookup
+      )
+      expect(source).toEqual({ kind: sourceKind, available: false })
+      expect(agentMemoryPromptSource(source, '2026-12-02T10:00:00.000Z')).toBe(
+        'source no longer available, 2026-12-02'
+      )
+    }
+  })
+
+  test('the agent is told where each fact came from', () => {
+    expect(
+      agentMemoryPromptSource({ kind: 'user', available: true }, '2026-12-12T00:00:00.000Z')
+    ).toBe('the person told you, 2026-12-12')
+    expect(
+      agentMemoryPromptSource(
+        { kind: 'task', available: true, taskId: 't', title: 'Ship it' },
+        '2026-12-12T00:00:00.000Z'
+      )
+    ).toBe('from the task "Ship it", approved by the person, 2026-12-12')
+  })
+
+  test('a review must be for a pending proposal of this agent at the revision shown', () => {
+    const entry = { agentId: 'a', status: 'pending' as const, revision: 1 }
+    const decide = (overrides: Record<string, unknown>) =>
+      decideAgentMemoryReview({
+        entry,
+        agentId: 'a',
+        decision: 'accept',
+        expectedRevision: 1,
+        ...overrides,
+      })
+    expect(decide({})).toEqual({ allowed: true, action: 'accept' })
+    expect(decide({ agentId: 'b' })).toMatchObject({ allowed: false, reason: 'not_found' })
+    expect(decide({ expectedRevision: 2 })).toMatchObject({ reason: 'memory_stale_revision' })
+    expect(decide({ decision: 'maybe' })).toMatchObject({ reason: 'invalid_request' })
+    expect(decide({ entry: { ...entry, status: 'active' } })).toMatchObject({
+      reason: 'memory_invalid_state',
+    })
+  })
+})
