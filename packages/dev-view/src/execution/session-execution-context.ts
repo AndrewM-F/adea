@@ -18,6 +18,7 @@ import {
   executionModeOfWorktreeKind,
   type ExecutionContextState,
   type ExecutionMode,
+  type SessionAccess,
   type SessionExecutionContext,
   type SessionExecutionResource,
 } from '@adea-ai/types/execution-mode'
@@ -44,6 +45,8 @@ export type SessionExecutionRecord = Readonly<{
   generation?: number
   executionMode?: ExecutionMode
   hostId?: FolderHostId
+  /** `locked_read_only`: a locked review (adea#452); its tools say "Locked review". */
+  access?: SessionAccess
 }>
 
 type WorktreeItem = Readonly<{
@@ -134,6 +137,7 @@ export function sessionExecutionContextOf(input: {
     return {
       ...base,
       mode: 'sandbox',
+      ...(session.access === 'locked_read_only' ? { access: session.access } : {}),
       resource: {
         kind: 'sandbox',
         sandboxId: session.worktreeId ?? session.id,
@@ -203,7 +207,10 @@ export async function readSessionExecutionContext(
       const { readSandboxReport, sandboxContextOf } = await import('./sandbox-session')
       const report = await readSandboxReport(runtime, scope, session.id)
       if (report.runtimeSessionId !== session.id) throw new SessionContextChangedError()
-      return sandboxContextOf(report, { id: session.id, projectId, hostId })
+      const context = sandboxContextOf(report, { id: session.id, projectId, hostId })
+      return session.access === 'locked_read_only'
+        ? { ...context, access: session.access }
+        : context
     } catch {
       return sessionExecutionContextOf({
         projectId,
@@ -350,6 +357,7 @@ const REFUSAL_CODES: Readonly<Record<SessionToolUnavailableReason, DevErrorCode>
   stale: 'stale_generation',
   revoked: 'runtime_node_revoked',
   read_only: 'capability_denied',
+  locked: 'capability_denied',
   wrong_host: 'identity_mismatch',
   other_resource: 'identity_mismatch',
 }

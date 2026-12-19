@@ -1069,6 +1069,21 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // is one new chunk). Chat +101 raw (342,946) passes its raw cap, which moves to the measured
 // build; startup and every other view stay inside theirs. The total is set to the measured build,
 // gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` for locked review (adea#452):
+// session access bound with host and mode, and the routing rule that withholds every writing tool
+// from a locked session. Against main dc457f5 on the same machine (9,091,413 raw / 3,088,253 gzip
+// / 737 files): 9,092,703 / 3,088,501 / 737 (+1,290 / +248, no new files). Dev View shell 515,520 /
+// 189,564 (+1,109 / +391), Dev terminal 1,135,023 / 359,824 (+1,146 / +408), Dev editor 898,968 /
+// 315,735 (+1,109 / +390); startup +79 / +47, inside its cap. Each cap it passed is set to the
+// measured build; the total's gzip stays inside its rounded cap.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main 1affa0c with steering a
+// running coding agent (adea#451): the Dev chat's Steer control reads what a steer would do, and the
+// person's corrections are drawn with the host's state. 9,104,629 raw / 3,092,347 gzip / 737 files
+// (+9,660 raw / +2,427 gzip on the previous cap, no new file). Dev terminal 1,134,080 / 359,430
+// (+203 raw / +8 gzip). The total and the Dev terminal cap are set to the measured build, gzip
+// rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 2026-12-19 (adea#454): a sent Octy turn is prepared on the next settled read when its first
   // read failed. Measured on the same build of main: chat +215 raw / +53 gzip, total +435 raw.
@@ -1084,17 +1099,29 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // failed prepare or read carries its code. Measured on the same build of main: chat +821 raw /
   // +285 gzip, total +3,005 raw / +1,164 gzip; the shared lead-turn chunk moves devTerminal +7 gzip
   // (cap +256).
-  total: { rawBytes: 9_099_699, gzipBytes: 3_091_712, fileCount: 738 },
+  // 2026-12-19: main 1f62d97d merged into the locked review (!1926), re-measured with
+  // `bun apps/desktop/scripts/client.ts`: 9,092,712 raw / 3,088,533 gzip / 737 files.
+  // 2026-12-19: main a33ae6be merged into the locked review (!1926), re-measured with
+  // `bun apps/desktop/scripts/client.ts`: 9,097,984 raw / 3,090,571 gzip / 738 files.
+  // 2026-12-19 (adea#451): steering a running coding agent, see above.
+  // 2026-12-19: main a33ae6be and the locked review (!1926) merged into steering (!1932), re-measured
+  // with `bun apps/desktop/scripts/client.ts` on the combined tree: 9,107,644 raw / 3,093,592 gzip /
+  // 738 files. Dev View shell 515,550 raw, Dev terminal 1,135,226 / 359,829, Dev editor 898,998 raw;
+  // those caps are set to the measured build.
+  // 2026-12-19: main 576cf345 merged into steering (!1932, with the locked review), re-measured
+  // with `bun apps/desktop/scripts/client.ts`: 9,110,649 raw / 3,094,551 gzip / 738 files; every
+  // view stays inside its cap.
+  total: { rawBytes: 9_110_649, gzipBytes: 3_094_784, fileCount: 738 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 343_767, gzipBytes: 130_964 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
-    devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
+    devShell: { rawBytes: 515_550, gzipBytes: 189_564 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_133_877, gzipBytes: 359_680 },
-    devEditor: { rawBytes: 898_461, gzipBytes: 315_604 },
+    devTerminal: { rawBytes: 1_135_226, gzipBytes: 359_829 },
+    devEditor: { rawBytes: 898_998, gzipBytes: 315_735 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }

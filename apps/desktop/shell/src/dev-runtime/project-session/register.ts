@@ -22,8 +22,11 @@ import type {
 import {
   executionModeOfWorktreeKind,
   isExecutionMode,
+  isSessionAccess,
   type ExecutionMode,
+  type SessionAccess,
 } from '../../../../../../packages/types/src/execution-mode'
+import { LOCKED_REVIEW_UNAVAILABLE_HINTS } from '../../../../../../packages/types/src/locked-review'
 import {
   decodeRuntimeSession,
   deviceFolderHostId,
@@ -165,8 +168,15 @@ export type ProjectSessionRuntime = Readonly<{
 
 /** What the register asks of the host's Sandbox sessions (adea#329). */
 type SandboxSessionStarter = Readonly<{
-  assertReady(): Promise<void>
-  start(session: Readonly<{ id: string; projectId: string; worktreeId: string }>): void
+  assertReady(access?: SessionAccess): Promise<void>
+  start(
+    session: Readonly<{
+      id: string
+      projectId: string
+      worktreeId: string
+      access?: SessionAccess
+    }>
+  ): void
   /** Makes the warm sandbox for a project whose default is Sandbox (background). */
   prewarm?(projectId?: string): void
 }>
@@ -405,7 +415,8 @@ function validateStoredRecord(record: AuthorityRecord): void {
       !positive(session.version) ||
       !positive(session.generation) ||
       !inScope(session.scope) ||
-      (session.executionMode !== undefined && !isExecutionMode(session.executionMode))
+      (session.executionMode !== undefined && !isExecutionMode(session.executionMode)) ||
+      (session.access !== undefined && !isSessionAccess(session.access))
     )
       throw fail()
   }
@@ -1048,9 +1059,16 @@ export function registerProjectSessionRuntime(input: {
       agentProfileVersion?: number
       harnessInstallationId?: string
       executionMode?: ExecutionMode
+      access?: SessionAccess
     }
     if (body.executionMode !== undefined && !isExecutionMode(body.executionMode))
       throw devError('invalid_state', 'session create names an unknown execution mode')
+    if (body.access !== undefined && !isSessionAccess(body.access))
+      throw devError('invalid_state', 'session create names an unknown access')
+    // A locked review (adea#452) is a Sandbox launch; a folder or worktree cannot be locked.
+    const locked = body.access === 'locked_read_only'
+    if (locked && (body.executionMode !== 'sandbox' || !sandbox))
+      throw devError('unsupported_capability', LOCKED_REVIEW_UNAVAILABLE_HINTS.mode)
     const key = command.idempotencyKey
     if (key !== undefined && !/^[\x20-\x7e]{1,128}$/.test(key))
       throw devError('invalid_state', 'session create idempotency key is invalid')
@@ -1065,6 +1083,7 @@ export function registerProjectSessionRuntime(input: {
         agentProfileVersion: body.agentProfileVersion,
         harnessInstallationId: body.harnessInstallationId,
         executionMode: body.executionMode,
+        access: locked ? body.access : undefined,
       })
     )
     const retained = (record.sessionCreates ?? []).filter(
@@ -1124,6 +1143,7 @@ export function registerProjectSessionRuntime(input: {
       hostId: deviceFolderHostId(input.scope.runtimeNodeId),
       ...(folderPath ? { folderPath } : {}),
       ...(executionMode ? { executionMode } : {}),
+      ...(locked ? { access: 'locked_read_only' as const } : {}),
     }
     record = {
       ...record,
@@ -1573,8 +1593,11 @@ export function registerProjectSessionRuntime(input: {
       // Sandbox (adea#329): the provider's capability decides before anything is recorded, and a
       // refusal carries its state; nothing is created in another mode instead.
       const sandbox = input.sandbox?.()
-      if ((command.body as { executionMode?: unknown }).executionMode === 'sandbox' && sandbox)
-        return sandbox.assertReady().then(() => createSession(command, sandbox))
+      const body = command.body as { executionMode?: unknown; access?: unknown }
+      if (body.executionMode === 'sandbox' && sandbox)
+        return sandbox
+          .assertReady(body.access === 'locked_read_only' ? 'locked_read_only' : undefined)
+          .then(() => createSession(command, sandbox))
       return createSession(command, undefined)
     },
     'dev.session.list': (command) => {

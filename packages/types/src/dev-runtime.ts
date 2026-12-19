@@ -83,6 +83,8 @@ export type {
   FollowUpQueueEventPayload,
 } from './dev-runtime-follow-ups'
 import { decodeFollowUpQueueSnapshot, type FollowUpQueueSnapshot } from './dev-runtime-follow-ups'
+export type { SteerRequest, SteerSnapshot } from './dev-runtime-steer'
+import { decodeSteerSnapshot } from './dev-runtime-steer'
 import { isMacPermissionId, type MacPermissionId } from './desktop-permissions'
 import {
   decodeScope,
@@ -151,7 +153,12 @@ export {
   type ProjectInstanceConflict,
   type ProjectInstancePlan,
 } from './project-binding'
-import { EXECUTION_MODES, type ExecutionMode } from './execution-mode'
+import {
+  EXECUTION_MODES,
+  SESSION_ACCESS,
+  type ExecutionMode,
+  type SessionAccess,
+} from './execution-mode'
 export * from './folder-sync'
 import {
   FOLDER_SYNC_ISSUE_KINDS,
@@ -1118,6 +1125,11 @@ export type LocalRuntimeSession = Readonly<{
    * Sessions created before modes were have none; their checkout says (`sessionExecutionMode`).
    */
   executionMode?: ExecutionMode
+  /**
+   * `locked_read_only`: a locked review (adea#452), recorded when it was created and never
+   * changed. Absent is `write`.
+   */
+  access?: SessionAccess
   /**
    * The branch a Sandbox session works on in its guest (list replies only): its worktree is the
    * project's main checkout, whose branch is not the session's (#336 Ubuntu run).
@@ -3376,6 +3388,14 @@ function namedType(name: string, value: unknown, path: string): unknown {
     // resource without pulling the queue's full schema into every client.
     // The host operation provider applies decodeFollowUpQueueRequest before
     // authorization, locking, or mutation.
+    const item = record(value, path)
+    stringValue(item.runtimeSessionId, `${path}.runtimeSessionId`, 1, 256)
+    integerValue(item.expectedGeneration, `${path}.expectedGeneration`, 0)
+    return value
+  }
+  if (name === 'SteerRequest') {
+    // As for the queue: bind the body to its session here; the host applies
+    // decodeSteerRequest before authorization, locking or any effect (adea#451).
     const item = record(value, path)
     stringValue(item.runtimeSessionId, `${path}.runtimeSessionId`, 1, 256)
     integerValue(item.expectedGeneration, `${path}.expectedGeneration`, 0)
@@ -6502,6 +6522,7 @@ export function decodeRuntimeSession(
       'hostId',
       'folderPath',
       'executionMode',
+      'access',
       'branch',
       'work',
       'sleep',
@@ -6548,6 +6569,7 @@ export function decodeRuntimeSession(
   if (item.folderPath !== undefined) folderPathValue(item.folderPath, `${path}.folderPath`)
   if (item.executionMode !== undefined)
     literal(item.executionMode, EXECUTION_MODES, `${path}.executionMode`)
+  if (item.access !== undefined) literal(item.access, SESSION_ACCESS, `${path}.access`)
   if (item.branch !== undefined) stringValue(item.branch, `${path}.branch`, 1, 256)
   if (item.work !== undefined) decodeRuntimeSessionWork(item.work, `${path}.work`)
   if (item.sleep !== undefined) decodeRuntimeSessionSleep(item.sleep, `${path}.sleep`)
@@ -6630,6 +6652,7 @@ function decodeRuntimeSessionWork(value: unknown, path: string): void {
 // Success reply decoders, installed by the slice that owns each operation's
 // DTO. Every operation without an entry keeps failing closed in decodeDevReply.
 const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => unknown>> = {
+  'dev.session.steer': (value) => decodeSteerSnapshot(value),
   'dev.session.attachRemote': (value) => {
     const session = decodeRuntimeSession(value)
     if (session.kind !== 'control_plane_remote') fail('reply.value', 'expected remote session')

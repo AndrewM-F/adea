@@ -170,7 +170,8 @@ describe('Dev Runtime operation registry', () => {
     // Paired worktree watching adds dev.git.watch.
     // Paired Sandbox sessions add dev.sandbox.saveFile and gitIndex.
     // Direct placement and preview add four peer operations.
-    expect(devOperations).toHaveLength(358)
+    // Steering a running turn (adea#451) adds dev.session.steer.
+    expect(devOperations).toHaveLength(359)
     expect(devOperations).toEqual(
       expect.arrayContaining([
         'dev.peer.placementPlan',

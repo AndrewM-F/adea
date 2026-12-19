@@ -13,6 +13,7 @@
 import type { DevError, FileWriteResult } from '../../../../../../../packages/types/src/dev-runtime'
 import {
   ExecutionError,
+  type SessionAccess,
   type SessionExecutionContext,
 } from '../../../../../../../packages/types/src/execution-mode'
 import type { FolderHostId } from '../../../../../../../packages/types/src/machine-host'
@@ -40,6 +41,8 @@ type SandboxSessionRecord = Readonly<{
   worktreeId: string
   executionMode?: string
   hostId?: string
+  /** `locked_read_only`: a locked review (adea#452). */
+  access?: SessionAccess
 }>
 
 export type SandboxSessionsInput = Readonly<{
@@ -79,7 +82,7 @@ export type SandboxSessions = Readonly<{
   /** The provider's capability state on this machine, with its one-line hint. */
   readiness(): Promise<Readonly<{ state: SandboxCapabilityState; hint: string }>>
   /** Refuses with the capability's state when Sandbox cannot start here. */
-  assertReady(): Promise<void>
+  assertReady(access?: SessionAccess): Promise<void>
   /** Starts making the session's sandbox; `status` reports it while it runs. */
   start(session: SandboxSessionRecord): void
   /**
@@ -295,14 +298,18 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
   return {
     readiness,
 
-    async assertReady() {
+    async assertReady(access) {
       const { state, hint } = await readiness()
-      if (state === 'ready') return
-      throw devError(
-        state === 'unsupported' ? 'unsupported_capability' : 'capability_unavailable',
-        hint,
-        state === 'installing' || state === 'check_failed'
-      )
+      if (state !== 'ready')
+        throw devError(
+          state === 'unsupported' ? 'unsupported_capability' : 'capability_unavailable',
+          hint,
+          state === 'installing' || state === 'check_failed'
+        )
+      // A locked review starts only where the host can enforce it; never as an unlocked session.
+      if (access !== 'locked_read_only') return
+      const locked = await input.provider.lockedReadiness()
+      if (locked.state !== 'ready') throw devError('unsupported_capability', locked.hint)
     },
 
     start(session) {
@@ -318,8 +325,10 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
             projectId: session.projectId,
             hostId: input.hostId,
             basePath,
-            source: input.source?.() ?? 'clone',
+            // A locked review is always a read-only clone, whatever new sandboxes use.
+            source: session.access === 'locked_read_only' ? 'clone' : (input.source?.() ?? 'clone'),
             kits: input.kits?.() ?? [],
+            ...(session.access === 'locked_read_only' ? { access: session.access } : {}),
           })
         } catch (error) {
           const refused = sandboxDevError(error)

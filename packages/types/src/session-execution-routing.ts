@@ -12,11 +12,13 @@
 import {
   ExecutionError,
   assertExecutionUnchanged,
+  sessionAccessOf,
   type ExecutionErrorCode,
   type ExecutionMode,
   type SessionExecutionContext,
   type SessionExecutionResource,
 } from './execution-mode'
+import { LOCKED_REVIEW_LABEL, lockedReviewActionOf } from './locked-review'
 import { parseFolderHostId, type FolderHostId } from './machine-host'
 import { PEER_DEV_OPERATIONS, peerAccessAllows, type PeerAccess } from './peer-dev'
 
@@ -162,6 +164,20 @@ const GUEST_OPERATIONS: Readonly<Record<SessionTool, readonly string[]>> = {
   preview: ['guest.port.forward'],
 }
 
+/**
+ * The tools a locked review (adea#452) offers: reading files, search, Source control and its
+ * watcher, and the review agent itself, which runs inside the locked guest. Everything that
+ * edits, runs a person's command, changes git or opens a port is withheld.
+ */
+export const LOCKED_REVIEW_TOOLS: ReadonlySet<SessionTool> = new Set<SessionTool>([
+  'files_read',
+  'search',
+  'source_control',
+  'watcher',
+  'harness_tui',
+  'harness_chat',
+])
+
 /** Which tool a runtime operation belongs to; undefined for one that is not session-scoped. */
 export function sessionToolOfOperation(operation: string): SessionTool | undefined {
   for (const tool of SESSION_TOOLS) if (RUNTIME_OPERATIONS[tool].includes(operation)) return tool
@@ -251,6 +267,8 @@ export type SessionToolUnavailableReason =
   | 'revoked'
   /** The grant lets this device look but not change anything. */
   | 'read_only'
+  /** The session was launched as a locked review: nothing in it may change the project. */
+  | 'locked'
   /** The client is bound to a different machine than the session's. */
   | 'wrong_host'
   /** The command names a resource that is not the session's own (the base checkout, say). */
@@ -270,6 +288,7 @@ export const SESSION_TOOL_UNAVAILABLE_LABELS: Readonly<
   stale: 'Session changed',
   revoked: 'Access revoked',
   read_only: 'View only',
+  locked: LOCKED_REVIEW_LABEL,
   wrong_host: 'Session is on another machine',
   other_resource: 'Outside this session',
 }
@@ -390,6 +409,10 @@ export function sessionToolAvailability(
     return unavailable(tool, reason, reason === 'offline' || reason === 'starting')
   }
   if (authority.granted === false) return unavailable(tool, 'revoked')
+  // Bound at launch with the context, never by the client: a locked session withholds every
+  // tool that could change something, whatever the grant or the route.
+  if (sessionAccessOf(context) === 'locked_read_only' && !LOCKED_REVIEW_TOOLS.has(tool))
+    return unavailable(tool, 'locked')
   const via = viaFor(context.hostId, context.resource)
   if (!via) return unavailable(tool, 'unknown')
   if (via === 'guest') {
@@ -509,6 +532,7 @@ function errorCodeOf(reason: SessionToolUnavailableReason): ExecutionErrorCode {
     case 'stale':
       return 'stale_context'
     case 'read_only':
+    case 'locked':
       return 'host_read_only'
     default:
       return 'context_unavailable'
@@ -540,6 +564,9 @@ export function refuseOffRouteCommand(
   if (!tool && !targetsWorktree) return undefined
   const result = sessionToolAvailability(context, tool ?? 'files_read', authority)
   if (result.state === 'unavailable') return result
+  // An allowed tool's single operation can still be a write (a harness tool's file save).
+  if (sessionAccessOf(context) === 'locked_read_only' && lockedReviewActionOf(command.operation))
+    return unavailable(result.route.tool, 'locked')
   if (targetsWorktree && result.route.resource.id !== command.resource!.id)
     return unavailable(result.route.tool, 'other_resource')
   return undefined
@@ -548,7 +575,7 @@ export function refuseOffRouteCommand(
 // ─── Reconnect ───────────────────────────────────────────────────────────────
 
 /**
- * The context a reconnect may continue with: the exact session, host, mode and resource. A host
+ * The context a reconnect may continue with: the exact session, host, mode, access and resource. A host
  * that answers with anything else (another worktree, another sandbox, a moved path) has not
  * restored this session, so the reply reads as `unknown` and nothing routes to it.
  */
@@ -558,8 +585,8 @@ export function reconcileReconnectedContext(
 ): SessionExecutionContext {
   if (!after || after.sessionId !== before.sessionId) return { ...before, state: 'unknown' }
   assertExecutionUnchanged(
-    { hostId: before.hostId, mode: before.mode },
-    { hostId: after.hostId, mode: after.mode }
+    { hostId: before.hostId, mode: before.mode, access: before.access },
+    { hostId: after.hostId, mode: after.mode, access: after.access }
   )
   if (!sameResource(before.resource, after.resource)) return { ...before, state: 'unknown' }
   if (after.generation < before.generation) return { ...before, state: 'unknown' }

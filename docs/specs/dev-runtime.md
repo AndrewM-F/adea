@@ -312,6 +312,26 @@ Remote is a location, not a mode. The shared contract is
   provider's `reconcile`, run when the host starts and before each create,
   removes it once `sbx ls --json` answers and only then drops the record, and
   the same session's next create refuses until it is gone.
+- A locked review (adea#452) is `dev.session.create` with `executionMode:
+  'sandbox'` and `access: 'locked_read_only'`. The host refuses it
+  (`unsupported_capability`, nothing recorded) unless `lockedReviewCapability`
+  is ready: this computer, Sandbox, Docker Sandboxes ready, and an entry in
+  `LOCKED_REVIEW_QUALIFICATIONS` for its platform, architecture and `sbx`
+  version that proves every guarantee. The table ships empty, so every host is
+  unsupported until a device run qualifies it. A locked session is always a
+  fresh `--clone` (the source is sbx's read-only mount), never a warm sandbox,
+  never the shared Claude Code folder. Before it is used, `sbx ls --json` must
+  list every mount read-only with `/run/sandbox/source` among them, and the
+  guest's read-only lock check must find the source unwritable and no
+  credential variable or git credential; otherwise the sandbox is removed and
+  the start fails with `lock_unproven`. The access is recorded on the session
+  and the sandbox record and bound with the host and mode: a context or
+  reconnect with other access is refused, a second prepare with other access
+  is refused, and a child launch inherits it (`childLaunchAccess`). Routing
+  offers only `LOCKED_REVIEW_TOOLS` (reads, Source control, the agent itself);
+  every other tool reads "Locked review", distinct from a view grant's "View
+  only". Saves, index changes, ports and previews are refused with their own
+  reasons, and delete fetches nothing into the project.
 - `dev.sandbox.status` reports the session's sandbox (`preparing`, `ready`
   with its id and guest folder, `stopped` with `stoppedBy` and the `restart`
   action, `failed` with the provider's code and line). A sandbox still
@@ -8695,6 +8715,60 @@ verified empty default still permits the existing local harness-default path.
 This only preserves selection intent: Control Plane denials and native launch
 eligibility remain authoritative, and no account or access requirement changes.
 
+### Steering a running turn (adea#451)
+
+`dev.session.steer` is one host operation under `dev.session.manage` and a
+`runtime_session` resource binding (peer tier `operate`). Its `SteerRequest`
+carries `runtimeSessionId`, `expectedGeneration` and `action`:
+
+- `read` returns the `SteerSnapshot`: `capability` (`immediate`, `next_turn`, or
+  `unsupported` with a reason: `no_active_run`, `turn_not_running`,
+  `awaiting_approval`, `adapter_unsupported`, `not_connected`, `archived`), the
+  live `target` while a turn runs, and the generation's bounded command ledger
+  (32 entries).
+- `send` adds `commandId` (the client's stable id), `sequence` (monotonic per
+  client), `mode` (the one `read` showed), `text` (1 to 16,384 UTF-8 bytes, no C0
+  controls but tab/CR/LF) and `target` `{ harnessRunId, harnessInstallationId,
+  agentProfileId, agentProfileVersion, providerProfileId?, turnId }`.
+
+The host applies the strict `decodeSteerRequest` before admission; a body with
+any other field (model, mode, permission, sandbox) is refused. Admission
+re-checks the channel before replay or any effect. A known `commandId` with the
+same digest replays the ledger; another body is `idempotency_conflict`. Only the
+command id, its digest and the sequence high-water mark reach disk, so a retry
+after a host restart replays rather than redelivers; text stays in memory.
+
+Each command ends `accepted`, `delivered`, `superseded`
+(`newer_steer` | `stopped` | `run_ended`) or `failed` (`turn_ended` |
+`turn_mismatch` | `target_changed` | `refused` | `ambiguous`):
+
+- A run of another session is `identity_mismatch`. The same run under another
+  installation, agent profile or provider account is `target_changed`. A
+  replaced run, an idle run, or another running turn is `turn_ended` with
+  `nextTurnOffered`: the client offers the person's own Send and never applies it
+  to another turn by itself.
+- A command whose sequence is not above the highest already taken is
+  `superseded` (`newer_steer`). Commands for one session run one at a time in
+  arrival order.
+- `immediate` (Codex in its TUI): Codex app-server `turn/steer` with
+  `{ threadId, input: [{ type: 'text', text }], expectedTurnId }` on the thread
+  the native follower already reads. Codex's own refusal maps to `turn_ended`,
+  `turn_mismatch` or `refused`; a 5 s timeout or a lost connection is
+  `ambiguous` and is never resent.
+- `next_turn` (Claude Code stream-json and other structured lanes with prompt
+  delivery): the host holds the command and hands it to the same run, over the
+  ready lane of the same installation, at the next observed `awaiting_input`
+  boundary of the same run version, one command per boundary. Stop, a new
+  generation or the run ending supersedes held commands. A delivery records one
+  `turn.user_input` (`sourceEventId` `host:steer:<commandId>`).
+- A run in a terminal with no structured server is `unsupported`
+  (`adapter_unsupported`). No PTY keystroke fallback exists.
+
+Chat reads `capability` before sending and shows it on the Steer control, draws
+each command with its state above the composer, and records submit-to-ack as
+the `steer.submit_to_ack` phase for the shared latency benchmark (#449). It
+never reports a provider response time.
+
 ### Authorized queued follow-ups (#1393)
 
 `dev.session.followUps` is one host operation under the existing
@@ -8804,11 +8878,10 @@ changes the canonical session generation before awaiting queue cleanup. It
 then cancels/discards that old generation's remaining queue before returning;
 an in-flight item has an ambiguous receipt and late completion cannot report
 accepted or deliver a second item. An unreadable cleanup journal produces a
-degraded recovery fact; the old generation is still inert. Steer remains its
-existing separately authorized host slot: enqueue never invokes it, and no
-Steer operation is invented. Queue delivery refuses working/approval/unknown,
-archived and disconnected states. Future Steer implementations must preserve
-these run/connection fences rather than drain this queue as a side effect.
+degraded recovery fact; the old generation is still inert. Steer is its own
+separately authorized operation (`dev.session.steer`, below): enqueue never
+invokes it and it never drains this queue. Queue delivery refuses
+working/approval/unknown, archived and disconnected states.
 
 Every mutation publishes a strict `queue.updated` replacement snapshot with
 IDs, ordering, byte counts, item states, `change`, and any delivery receipt;

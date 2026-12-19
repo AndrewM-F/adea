@@ -221,6 +221,15 @@ describe('the context comes from the host', () => {
     expect(read(session({ hostId: hostB }), [PRIMARY, SESSION_WT]).hostId).toBe(hostB)
   })
 
+  test('a locked review keeps its access, so its write tools say Locked review (adea#452)', () => {
+    const locked = read(
+      session({ executionMode: 'sandbox', access: 'locked_read_only' }),
+      undefined
+    )
+    expect(locked).toMatchObject({ mode: 'sandbox', access: 'locked_read_only' })
+    expect(read(session({ executionMode: 'sandbox' }), undefined).access).toBeUndefined()
+  })
+
   test('nothing the host does not list as ready is ready, and nothing falls back', () => {
     expect(read(session(), [PRIMARY]).state).toBe('unknown')
     expect(read(session({ worktreeId: undefined }), [PRIMARY]).state).toBe('unknown')

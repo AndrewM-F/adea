@@ -156,6 +156,8 @@ export const PEER_DEV_OPERATIONS = {
   'dev.harness.runs': 'read',
   'dev.session.answerHarnessApproval': 'operate',
   'dev.session.followUps': 'operate',
+  // Steering a running turn (adea#451) changes what the agent does, as the queue does.
+  'dev.session.steer': 'operate',
   // The machine's own harnesses (#332): discovery and install run there, never on the asker.
   'dev.harness.inventory': 'read',
   'dev.harness.installStatus': 'read',
