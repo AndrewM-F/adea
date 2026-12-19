@@ -133,6 +133,28 @@ function messageConflict(error: unknown): RelayLeadError | undefined {
   return new RelayLeadError(LEAD_TURN_MESSAGE_CONFLICT, 409, error.answer)
 }
 
+/**
+ * Adea records a machine's refusal it does not know as "runtime unavailable"; the session that
+ * relayed it still knows the machine's own code, so an unprepared turn can say what the machine
+ * refused (adea#454) instead of a bare "model connection unavailable". A readiness refusal already
+ * reads as its own reason, and a turn that went ahead needs none.
+ */
+function withMachineRefusal(
+  recorded: ApiLeadTurnResponse,
+  refusal: string | undefined
+): ApiLeadTurnResponse {
+  const turn = recorded.leadTurn
+  if (
+    refusal === undefined ||
+    !/^[A-Z][A-Z0-9_]{2,63}$/.test(refusal) ||
+    turn.dispatchId ||
+    turn.state !== 'blocked' ||
+    turn.reasonCode === 'MODEL_NOT_READY'
+  )
+    return recorded
+  return { ...recorded, machineRefusal: refusal }
+}
+
 const offline = (error: unknown) => isRecord(error) && error.code === 'RELAY_DEVICE_OFFLINE'
 
 function dispatched(current: ApiLeadTurnStatus) {
@@ -192,7 +214,7 @@ export function createRelayLeadTurn(options: {
     if (refusal !== undefined && DEVICE_LEAD_PROFILE_REFUSAL_CODES.includes(refusal))
       throw new RelayLeadError(LEAD_PROFILE_NOT_ON_DEVICE, 0)
     if (authority) throw new RelayLeadError(LEAD_TURN_MACHINE_AUTHORITY_INVALID, 0)
-    return recorded
+    return withMachineRefusal(recorded, refusal)
   }
 
   const relayIntent = (intentId: string) =>

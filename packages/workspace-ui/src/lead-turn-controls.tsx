@@ -209,6 +209,7 @@ export function LeadTurnControls(props: {
     !view().turn?.dispatchId &&
     now() < settleUntil() &&
     !view().hostUnreachable &&
+    !view().setupFailure &&
     !(view().notice && !view().machineQueuedUntil)
   const presentation = createMemo(() =>
     leadTurnPresentation(
@@ -217,7 +218,8 @@ export function LeadTurnControls(props: {
       view().lastRefusal,
       settling(),
       view().hostUnreachable,
-      view().providerUnreachable
+      view().providerUnreachable,
+      view().setupFailure ?? null
     )
   )
   // The shown turn's message, and whether this computer's host refused its turn before it ran.
