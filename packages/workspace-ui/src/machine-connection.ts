@@ -180,6 +180,11 @@ export function createMachineConnection(options: {
   // the newer one.
   let connectGeneration = 0
   const membership = createMembershipHintFlight()
+  // The desktop window's own session is approved by the machine it runs on, which pairs with the
+  // workspace only after the person signs in: right after sign-in the workspace may have no keyring
+  // yet, and a first pairing can outlast the approval wait. Until a connect comes back approved, the
+  // presence round connects again instead of leaving "No machines are available" up for good.
+  let awaitingApproval: { workspaceId: string; inFlight: boolean } | null = null
 
   // A workspace served by this machine itself needs no account, no relay and no presence: its
   // content key, turns, events and model connections are the machine's own, registered once.
@@ -247,6 +252,10 @@ export function createMachineConnection(options: {
       const timer = setInterval(() => {
         // A hidden window shows no picker; the next read after it is shown again catches up.
         if (globalThis.document?.visibilityState === 'hidden') return
+        if (options.selfRelaySession && awaitingApproval?.workspaceId === workspaceId) {
+          if (!awaitingApproval.inFlight) setRoute((count) => count + 1)
+          return
+        }
         void readSelection({
           client: options.client,
           workspaceId,
@@ -291,6 +300,7 @@ export function createMachineConnection(options: {
       const generation = ++connectGeneration
       if (!workspaceId || !userId || options.client.hasLocalAgent(workspaceId)) {
         membership.clear()
+        awaitingApproval = null
         return
       }
       const sameScope = () =>
@@ -318,6 +328,13 @@ export function createMachineConnection(options: {
         return current() && result
       }
       const service = options.selfRelaySession
+      const attempt = { workspaceId, inFlight: true }
+      if (service) awaitingApproval = attempt
+      const settleAttempt = (approved: boolean) => {
+        if (awaitingApproval !== attempt) return
+        if (approved || !current()) awaitingApproval = null
+        else attempt.inFlight = false
+      }
       void (
         service
           ? approveOwn({ client: options.client, workspaceId, service }).catch(() => false)
@@ -336,7 +353,12 @@ export function createMachineConnection(options: {
             : undefined
         )
         .then((connection) => {
-          if (!connection || !current()) return
+          if (!connection || !current()) {
+            settleAttempt(false)
+            return
+          }
+          // An approved session opens history; an unapproved one comes back with nothing.
+          settleAttempt(connection.historyOpens)
           publishMachineSelection(workspaceId, {
             machines: connection.machines,
             choice: connection.choice,
@@ -345,7 +367,7 @@ export function createMachineConnection(options: {
           if (connection.historyOpens) void refetchSealedMessages(workspaceId)
           if (connection.choice?.machine) void refetchModels(workspaceId)
         })
-        .catch(() => undefined)
+        .catch(() => settleAttempt(false))
       return () => {
         if (generation === connectGeneration) ++connectGeneration
       }

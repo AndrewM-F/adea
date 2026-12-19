@@ -1,5 +1,5 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
+import type { AgentSummary, WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
@@ -298,6 +298,8 @@ export function MachineOctyBody(props: {
   workspace: WorkspaceSummary
   /** Opens Settings › Machines › Your machines (Runs on › Add machine). */
   onAddMachine?: () => void
+  /** The workspace lead, whose background work the Automations section can pause (adea#442). */
+  lead?: AgentSummary
 }) {
   const client = () => props.client ?? props.services?.client
   return (
@@ -337,7 +339,19 @@ export function MachineOctyBody(props: {
       <Show when={props.services?.automations}>
         {(service) => (
           <Loading fallback={<LoadingSkeleton label="Loading automations" />}>
-            <AutomationsPane service={service()} workspaceId={props.workspace.id} />
+            <AutomationsPane
+              service={service()}
+              workspaceId={props.workspace.id}
+              {...(props.lead
+                ? {
+                    agent: {
+                      id: props.lead.id,
+                      name: props.lead.name,
+                      isWorkspaceLead: true,
+                    },
+                  }
+                : {})}
+            />
           </Loading>
         )}
       </Show>

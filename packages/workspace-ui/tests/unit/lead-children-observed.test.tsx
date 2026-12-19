@@ -6,7 +6,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { useLeadChildren } = await import('../../src/lead-children')
-const { subagentProgress } = await import('../../src/agent-thread-handoff')
+const { subagentProgress } = await import('../../src/agent-subtask-handoff')
 type LeadChildJobsPort = import('../../src/lead-child-jobs-state').LeadChildJobsPort
 type RuntimeEvent = import('@adea-ai/types/dev-runtime-wire').RuntimeEvent
 

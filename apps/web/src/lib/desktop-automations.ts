@@ -8,6 +8,8 @@
 // Every reply is decoded strictly to the fields the window shows; a refusal is its code only.
 import type {
   Automation,
+  AutomationBuiltInKind,
+  AutomationCheck,
   AutomationCheckout,
   AutomationInput,
   AutomationOutputField,
@@ -22,6 +24,7 @@ import type {
   AutomationStepWorker,
   AutomationWebhookEndpoint,
   AutomationsService,
+  BackgroundWorkHold,
 } from '@adea-ai/workspace-ui/platform'
 
 import { invoke } from './desktop-bridge'
@@ -42,6 +45,7 @@ const SKIP_REASONS: readonly AutomationSkipReason[] = [
   'concurrency_limit',
   'expired',
   'precheck',
+  'background_paused',
 ]
 
 function record(value: unknown): Fields {
@@ -96,9 +100,20 @@ function decodeOutputField(value: unknown): AutomationOutputField {
   return { name, type, required, ...(description === undefined ? {} : { description }) }
 }
 
+/** A check step's check: its id and the values of its declared inputs. */
+function decodeCheck(value: unknown): AutomationCheck {
+  const item = record(value)
+  return {
+    id: text(item.id),
+    inputs: item.inputs === undefined ? {} : decodeOutputValues(item.inputs),
+  }
+}
+
 function decodeStep(value: unknown): AutomationStep {
   const item = record(value)
-  if (item.kind !== 'agent' && item.kind !== 'approval') throw new Error('corrupt_state')
+  if (item.kind !== 'agent' && item.kind !== 'approval' && item.kind !== 'check')
+    throw new Error('corrupt_state')
+  if (item.kind === 'check' && item.check === undefined) throw new Error('corrupt_state')
   const prompt = optionalText(item.prompt)
   const output = item.output === undefined ? undefined : record(item.output)
   if (output && !Array.isArray(output.fields)) throw new Error('corrupt_state')
@@ -110,6 +125,7 @@ function decodeStep(value: unknown): AutomationStep {
     title: text(item.title),
     kind: item.kind,
     ...(prompt === undefined ? {} : { prompt }),
+    ...(item.kind === 'check' ? { check: decodeCheck(item.check) } : {}),
     maxAttempts: count(item.maxAttempts),
     ...(output ? { output: { fields: (output.fields as unknown[]).map(decodeOutputField) } } : {}),
     ...(timeout
@@ -190,12 +206,20 @@ export function decodeAutomation(value: unknown): Automation {
       : {}),
     ...(nextRunAt === undefined ? {} : { nextRunAt }),
     ...(webhook ? { webhook: { configuredAt: text(webhook.configuredAt) } } : {}),
+    ...(item.origin === 'built-in' ? { builtIn: true as const } : {}),
+    ...(item.origin === 'built-in' && BUILT_IN_KINDS.includes(item.builtIn as AutomationBuiltInKind)
+      ? { builtInKind: item.builtIn as AutomationBuiltInKind }
+      : {}),
   }
 }
 
+const BUILT_IN_KINDS: readonly AutomationBuiltInKind[] = ['morning-brief', 'check-ins']
+const VERDICTS = ['quiet', 'actionable', 'failure'] as const
+
 function decodeStepRun(value: unknown): AutomationStepRun {
   const item = record(value)
-  if (item.kind !== 'agent' && item.kind !== 'approval') throw new Error('corrupt_state')
+  if (item.kind !== 'agent' && item.kind !== 'approval' && item.kind !== 'check')
+    throw new Error('corrupt_state')
   if (!STEP_STATES.includes(item.state as AutomationStepRunState)) throw new Error('corrupt_state')
   return {
     stepId: text(item.stepId),
@@ -212,6 +236,9 @@ function decodeStepRun(value: unknown): AutomationStepRun {
       'failureCode',
     ] as const),
     ...(item.output === undefined ? {} : { output: decodeOutputValues(item.output) }),
+    ...(VERDICTS.includes(item.verdict as (typeof VERDICTS)[number])
+      ? { verdict: item.verdict as (typeof VERDICTS)[number] }
+      : {}),
   }
 }
 
@@ -306,6 +333,21 @@ function decodeStepWorker(value: Fields): AutomationStepWorker {
   }
 }
 
+/** The host's `{ background, finishing }` answer (adea#442). */
+function decodeBackgroundWork(value: unknown): BackgroundWorkHold {
+  const answer = record(value)
+  const item = record(answer.background)
+  if (item.state !== 'running' && item.state !== 'paused') throw new Error('corrupt_state')
+  if (typeof item.lead !== 'boolean') throw new Error('corrupt_state')
+  return {
+    state: item.state,
+    revision: count(item.revision),
+    lead: item.lead,
+    finishing: count(answer.finishing),
+    ...texts(item, ['pausedAt', 'resumedAt'] as const),
+  }
+}
+
 function decodeCheckout(value: unknown): AutomationCheckout {
   const item = record(value)
   return { worktreeId: text(item.worktreeId), label: text(item.label) }
@@ -343,7 +385,7 @@ export const desktopAutomationsService: AutomationsService = Object.freeze({
     if (!Array.isArray(automations)) throw new Error('corrupt_state')
     return automations.map(decodeAutomation)
   },
-  save: async (workspaceId, spec, existing) =>
+  save: async (workspaceId, spec, existing, options) =>
     decodeAutomation(
       one(
         await call(workspaceId, 'save', {
@@ -351,6 +393,7 @@ export const desktopAutomationsService: AutomationsService = Object.freeze({
             ? { workflowId: existing.automationId, expectedVersion: existing.expectedVersion }
             : {}),
           spec: spec as unknown as Fields,
+          ...(!existing && options?.builtIn ? { builtIn: options.builtIn } : {}),
         })
       )
     ),
@@ -407,6 +450,19 @@ export const desktopAutomationsService: AutomationsService = Object.freeze({
   stepWorker: async (workspaceId) => decodeStepWorker(await call(workspaceId, 'worker')),
   setStepWorker: async (workspaceId, worktreeId) =>
     decodeStepWorker(await call(workspaceId, 'workerSet', { worktreeId })),
+  background: async (workspaceId, agent) =>
+    decodeBackgroundWork(
+      await call(workspaceId, 'background', { agentId: agent.id, lead: agent.lead })
+    ),
+  setBackground: async (workspaceId, agent, state, expectedRevision) =>
+    decodeBackgroundWork(
+      await call(workspaceId, 'backgroundSet', {
+        agentId: agent.id,
+        lead: agent.lead,
+        state,
+        expectedRevision,
+      })
+    ),
   checkouts: async (workspaceId) => {
     const checkouts = (await call(workspaceId, 'checkouts')).checkouts
     if (!Array.isArray(checkouts)) throw new Error('corrupt_state')

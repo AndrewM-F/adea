@@ -212,7 +212,7 @@ describe('the dev-runtime lane report writer', () => {
   })
 })
 
-test('the CLI passes the lane result to process exit after running its finalizer', async () => {
+test('the CLI finalizes and exits with the lane result despite an ambient process exit code', async () => {
   const events: string[] = []
   const stopped = new Error('exit invoked')
   const program = Effect.succeed(7).pipe(
@@ -224,7 +224,7 @@ test('the CLI passes the lane result to process exit after running its finalizer
   )
   const previous = process.exitCode
   try {
-    process.exitCode = undefined
+    process.exitCode = 0
     await expect(
       runLaneMain(program, (code) => {
         events.push(`exit:${code}`)

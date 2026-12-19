@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib'
 import { minify } from 'terser'
 import type { Plugin } from 'vite'
 
@@ -6,6 +7,8 @@ const scopedChunks = new Set([
   'terminal-pane',
   'dev-session-chat',
   'chart',
+  'browser-pane',
+  'editor-mirror',
 ])
 
 export async function compressDevChunk(code: string, name: string, fileName: string) {
@@ -23,7 +26,13 @@ export async function compressDevChunk(code: string, name: string, fileName: str
       sourceMap: { asObject: true },
     }
   )
-  if (!result.code || Buffer.byteLength(result.code) >= Buffer.byteLength(code)) return null
+  if (
+    !result.code ||
+    Buffer.byteLength(result.code) >= Buffer.byteLength(code) ||
+    gzipSync(result.code).byteLength >= gzipSync(code).byteLength
+  ) {
+    return null
+  }
   return {
     code: result.code,
     map: typeof result.map === 'string' ? result.map : JSON.stringify(result.map),

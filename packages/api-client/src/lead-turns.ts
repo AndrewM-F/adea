@@ -179,6 +179,8 @@ export type ApiLeadTurnChild = Readonly<{
   /** The child attempt's own RuntimeSession on its machine, which Dev opens; absent until it starts. */
   runtimeSessionId?: string
   role: string
+  /** The job's short title, when the runtime gives one; the role names it otherwise. */
+  title?: string
   state:
     | 'requested'
     | 'dispatched'

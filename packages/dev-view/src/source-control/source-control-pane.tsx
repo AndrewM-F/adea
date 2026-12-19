@@ -1870,6 +1870,31 @@ function ChangeRow(props: {
   )
 }
 
+type CachedRemoteState = Readonly<{
+  provider: RemoteProvider
+  repository?: GitHubRepository
+  remoteElsewhere: boolean
+  openPullRequests: readonly RemotePullRequest[]
+  loadedAt: number
+}>
+
+const REMOTE_CACHE_TTL_MS = 2 * 60_000
+/** Scoped per runtime instance so switching projects or toggling sidebar tabs reuses loaded forge state without leaking across sessions or tests. */
+const remoteRepoCaches = new WeakMap<DevRuntimeService, Map<string, CachedRemoteState>>()
+
+function remoteCacheFor(runtime: DevRuntimeService): Map<string, CachedRemoteState> {
+  let map = remoteRepoCaches.get(runtime)
+  if (!map) {
+    map = new Map()
+    remoteRepoCaches.set(runtime, map)
+  }
+  return map
+}
+
+function remoteCacheKey(scope: Scope, repoId: string): string {
+  return `${scope.accountId}\u0000${scope.workspaceId}\u0000${scope.runtimeNodeId}\u0000${repoId}`
+}
+
 /*
  * Remote (#423): GitHub availability, push (plan/commit with a second-press
  * confirmation), draft-PR creation for the current branch, PR/check state,
@@ -1900,7 +1925,12 @@ function createRemote(input: {
     onRefresh: input.onRefresh,
   }
   const [repository, setRepository] = createSignal<GitHubRepository | undefined>()
-  const [pullRequest, setPullRequest] = createSignal<RemotePullRequest | undefined>()
+  const [openPullRequests, setOpenPullRequests] = createSignal<readonly RemotePullRequest[]>([])
+  const pullRequest = createMemo(() => {
+    const headRef = props.status?.headRef
+    if (headRef === undefined) return undefined
+    return openPullRequests().find((pr) => pr.headRef === headRef)
+  })
   const [checks, setChecks] = createSignal<readonly GitHubCheck[]>([])
   const [prBase, setPrBase] = createSignal('main')
   const [pushArmed, setPushArmed] = createSignal(false)
@@ -1914,49 +1944,108 @@ function createRemote(input: {
     { key: 'source-control-remote', tone: 'info' }
   )
 
-  // Keyed on the worktree and its repository, not on "a repository exists":
-  // switching between two sessions' worktrees re-reads the remote state
-  // instead of showing the previous worktree's pull request and checks.
-  // The remote's forge decides the section: GitHub pull requests, or GitLab merge requests
-  // (nested groups and all). A remote on any other host keeps local source control and a plain
-  // `git push`, with no error.
+  const repoCache = remoteCacheFor(props.runtime)
+
+  function rememberRemote(activeScope: Scope, repoId: string): void {
+    const repo = untrack(repository)
+    const elsewhere = untrack(remoteElsewhere)
+    if (!elsewhere && !repo) return
+    repoCache.set(remoteCacheKey(activeScope, repoId), {
+      provider: untrack(provider),
+      ...(repo ? { repository: repo } : {}),
+      remoteElsewhere: elsewhere,
+      openPullRequests: untrack(openPullRequests),
+      loadedAt: Date.now(),
+    })
+  }
+
+  function upsertPullRequest(pr: RemotePullRequest): void {
+    setOpenPullRequests((current) => {
+      const index = current.findIndex((item) => item.id === pr.id || item.headRef === pr.headRef)
+      if (index === -1) return [pr, ...current]
+      return current.map((item, i) => (i === index ? pr : item))
+    })
+    const activeScope = untrack(() => props.scope)
+    const repoId = untrack(() => props.worktree?.repoId)
+    if (activeScope && repoId) rememberRemote(activeScope, repoId)
+  }
+
+  // Keyed on the repository (not the worktree): switching between sessions'
+  // worktrees or toggling back to a recently viewed project reuses cached forge
+  // metadata and open pull/merge requests instead of firing a fresh burst,
+  // while `pullRequest` reactively follows the active worktree's `headRef`.
+  // A remote on any other host keeps local source control and a plain `git push`,
+  // with no error.
   const [provider, setProvider] = createSignal<RemoteProvider>('github')
   const [remoteElsewhere, setRemoteElsewhere] = createSignal(false)
   const [remoteKnown, setRemoteKnown] = createSignal(false)
   const remoteAvailable = () => props.worktree?.repoId !== undefined && !remoteElsewhere()
   const words = () => remoteWords[provider()]
-  const remoteKey = createMemo(() => {
-    const context = props.worktree
-    return context?.repoId !== undefined
-      ? `${context.worktreeId}\u0000${context.repoId}`
-      : undefined
-  })
-  // One remote read per worktree and repository; a switch retires the last.
+  const repoKey = createMemo(() => props.worktree?.repoId)
+  const worktreeKey = createMemo(() => props.worktree?.worktreeId)
+  // One remote read per repository; a repository switch retires the last.
   const remoteRead = createLatest()
-  createEffect(remoteKey, (key) => {
+  createEffect(repoKey, (repoId) => {
     const isLatest = remoteRead.begin()
     setRemoteNotice(undefined)
+    setChecks([])
+    setPushArmed(false)
+    setUpdateArmed(false)
+    // repoKey decides a reread (main's `on`); the scope is read as it is now.
+    const activeScope = untrack(() => props.scope)
+    if (repoId === undefined || !activeScope) {
+      setRemoteElsewhere(false)
+      setRemoteKnown(false)
+      setProvider('github')
+      setRepository(undefined)
+      setOpenPullRequests([])
+      return
+    }
+    const cached = repoCache.get(remoteCacheKey(activeScope, repoId))
+    if (cached && Date.now() - cached.loadedAt < REMOTE_CACHE_TTL_MS) {
+      setProvider(cached.provider)
+      setRepository(cached.repository)
+      setRemoteElsewhere(cached.remoteElsewhere)
+      setRemoteKnown(true)
+      setOpenPullRequests(cached.openPullRequests)
+      return
+    }
     setRemoteElsewhere(false)
     setRemoteKnown(false)
     setProvider('github')
     setRepository(undefined)
-    setPullRequest(undefined)
+    setOpenPullRequests([])
+    void (async () => {
+      await loadRepository()
+      if (!isLatest()) return
+      if (untrack(remoteElsewhere)) {
+        rememberRemote(activeScope, repoId)
+        return
+      }
+      if (!untrack(repository)) return
+      const loaded = await loadPullRequest()
+      if (!isLatest() || !loaded) return
+      rememberRemote(activeScope, repoId)
+    })()
+  })
+  // Switching worktrees within the same repository clears only per-worktree state.
+  createEffect(worktreeKey, () => {
     setChecks([])
     setPushArmed(false)
     setUpdateArmed(false)
-    // remoteKey decides a reread (main's `on`); the scope is read as it is now.
-    const activeScope = untrack(() => props.scope)
-    if (key === undefined || !activeScope) return
-    void (async () => {
-      await loadRepository()
-      if (!isLatest() || remoteElsewhere() || !untrack(repository)) return
-      await loadPullRequest()
-    })()
+    setRemoteNotice(undefined)
   })
+  createEffect(
+    () => pullRequest()?.id,
+    () => {
+      setChecks([])
+      setUpdateArmed(false)
+    }
+  )
 
   // GitHub first (its remote parse refuses other hosts before `gh` is needed), then GitLab;
   // a remote neither forge claims is "elsewhere".
-  async function loadRepository(): Promise<void> {
+  async function loadRepository(refresh = false): Promise<void> {
     const isLatest = remoteRead.join()
     const activeScope = props.scope
     const repoId = props.worktree?.repoId
@@ -1968,7 +2057,7 @@ function createRemote(input: {
           props.runtime,
           activeScope,
           `dev.${forge}.repository`,
-          { repoId },
+          refresh ? { repoId, refresh: true } : { repoId },
           target
         )
         if (!isLatest()) return
@@ -1997,11 +2086,11 @@ function createRemote(input: {
     setRemoteNotice(undefined)
   }
 
-  async function loadPullRequest(): Promise<void> {
+  async function loadPullRequest(): Promise<boolean> {
     const isLatest = remoteRead.join()
     const activeScope = props.scope
     const repoId = props.worktree?.repoId
-    if (!activeScope || !repoId) return
+    if (!activeScope || !repoId) return false
     try {
       const page = await executeOperation<{ items: readonly RemotePullRequest[] }>(
         props.runtime,
@@ -2010,13 +2099,14 @@ function createRemote(input: {
         { repoId, state: 'open', limit: 50 },
         { kind: 'repository', id: repoId, generation: 0 }
       )
-      if (!isLatest()) return
-      const headRef = props.status?.headRef
-      setPullRequest(page.items.find((pr) => headRef !== undefined && pr.headRef === headRef))
+      if (!isLatest()) return false
+      setOpenPullRequests(page.items)
+      return true
     } catch (reply) {
-      if (!isLatest()) return
-      setPullRequest(undefined)
+      if (!isLatest()) return false
+      setOpenPullRequests([])
       setRemoteNotice(describeError(reply, provider()))
+      return false
     }
   }
 
@@ -2101,7 +2191,7 @@ function createRemote(input: {
         },
         { kind: 'repository', id: repoId, generation: 0 }
       )
-      setPullRequest(pr)
+      upsertPullRequest(pr)
       setRemoteNotice(
         pr.reconciled === true
           ? `An open ${words().noun} already existed.`
@@ -2230,7 +2320,7 @@ function createRemote(input: {
         { planId: plan.id, planDigest: plan.digest },
         target
       )
-      setPullRequest(summary)
+      upsertPullRequest(summary)
       setRemoteNotice('GitLab rebased the branch. Fetch to update your local copy.')
     } catch (reply) {
       setRemoteNotice(describeError(reply, 'gitlab'))
@@ -2265,8 +2355,16 @@ function createRemote(input: {
             : 'Push to origin',
     push,
     reload: async () => {
-      await loadRepository()
-      await loadPullRequest()
+      const activeScope = props.scope
+      const repoId = props.worktree?.repoId
+      if (activeScope && repoId) repoCache.delete(remoteCacheKey(activeScope, repoId))
+      await loadRepository(true)
+      if (remoteElsewhere() || !untrack(repository)) {
+        if (activeScope && repoId && remoteElsewhere()) rememberRemote(activeScope, repoId)
+        return
+      }
+      const loaded = await loadPullRequest()
+      if (activeScope && repoId && loaded) rememberRemote(activeScope, repoId)
     },
     createDraftPullRequest,
     loadChecks,

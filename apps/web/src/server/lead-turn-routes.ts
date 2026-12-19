@@ -1,5 +1,9 @@
 import 'server-only'
-import { listAwaitingLeadTurnsForUser, MAX_RECENT_LEAD_TURNS } from '@adea-ai/db'
+import {
+  listActiveLeadTurnsForUser,
+  listAwaitingLeadTurnsForUser,
+  MAX_RECENT_LEAD_TURNS,
+} from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { provideRequestDatabase } from './database'
@@ -54,7 +58,8 @@ export const handleLeadTurnRequestProgram = (
             : ''
     if (
       [...url.searchParams.keys()].some((key) => key !== allowed) ||
-      (operation === 'awaiting' && url.searchParams.get('state') !== 'awaiting_input') ||
+      (operation === 'awaiting' &&
+        !['awaiting_input', 'active'].includes(url.searchParams.get('state') ?? '')) ||
       (targetSessionId !== undefined &&
         (!targetSessionId.trim() || targetSessionId.trim().length > 256)) ||
       (limitParam !== null && !/^[1-9][0-9]?$/.test(limitParam)) ||
@@ -72,7 +77,13 @@ export const handleLeadTurnRequestProgram = (
           return workspaceJsonResponse(
             {
               leadTurns: yield* settledStep(() =>
-                listAwaitingLeadTurnsForUser(database, params.workspaceId, resolution.principal)
+                (url.searchParams.get('state') === 'active'
+                  ? listActiveLeadTurnsForUser
+                  : listAwaitingLeadTurnsForUser)(
+                  database,
+                  params.workspaceId,
+                  resolution.principal
+                )
               ),
             },
             resolution,

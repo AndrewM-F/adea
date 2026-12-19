@@ -1,0 +1,868 @@
+import type { JSX } from '@solidjs/web'
+import { MachineNotConnectedError, type ApiLeadTurnStatus } from '@adea-ai/api-client'
+import type { LeadQuestionAnswerErrorCode } from '@adea-ai/api-client/relay-lead'
+import type { VoiceClient } from '@adea-ai/app-framework/voice'
+import type { TaskFollowUp, TaskFollowUpCommand } from '@adea-ai/types'
+import type { RuntimeQuestionAnswer, RuntimeQuestionRequest } from '@adea-ai/types/dev-runtime'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupTextarea,
+} from '@adea-ai/ui/components/ui/input-group'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
+import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { cn } from '@adea-ai/ui/lib/utils'
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Ellipsis,
+} from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+
+import { AgentSubtask } from './agent-subtask'
+import { childHandoff, subagentProgress } from './agent-subtask-handoff'
+import type { AgentTasksPort } from './agent-tasks-port'
+import {
+  LeadApprovalDecision,
+  pendingLeadApprovals,
+  type PendingLeadApproval,
+} from './lead-approval-decision'
+import type { OctyRuleProposal } from './octy-rules-model'
+import { leadChildJobRows } from './lead-child-jobs-state'
+import { useLeadChildren } from './lead-children'
+import { useLeadTurnEvents } from './lead-turn-events'
+import { leadTurnCanCancel } from './lead-turn-state'
+import { LeadTurnTranscript } from './lead-turn-transcript'
+import {
+  TASK_OVERVIEW_STATUS_LABELS,
+  taskTurnSignal,
+  updatedLabel,
+  type TaskOverviewItem,
+} from './task-overview-model'
+import { TaskDictationButton } from './task-dictation'
+import { FOLLOW_UP_PRESETS, followUpPresetCommand, TaskFollowUps } from './task-follow-ups'
+import { TASK_STATUS_TEXT, TaskStatusRing } from './task-status-ring'
+import {
+  earlierStepsLabel,
+  foldTaskSteps,
+  questionWaiting,
+  taskSteps,
+  type TaskStep,
+} from './task-steps-model'
+import { useViewActive } from './view-active'
+import { visibleInterval } from './visible-interval'
+
+const QUESTION_ANSWER_ERRORS: Partial<Record<LeadQuestionAnswerErrorCode, string>> = {
+  PI_QUESTION_NOT_PENDING: 'This question was already answered or closed.',
+  PI_LEAD_DEADLINE_EXPIRED: 'This turn ran out of time before it could take your answer.',
+  PI_LEAD_COMMAND_CONFLICT: 'This question already has a different answer.',
+  PI_QUESTION_ANSWER_INVALID: 'Check your answer and try again.',
+}
+
+/**
+ * A failed answer in plain words. The relay client's refusal is matched by name, not class, so
+ * Agent view's static graph stays clear of it (the relay lead client loads with the machine).
+ */
+function questionAnswerErrorMessage(error: unknown): string {
+  if (error instanceof MachineNotConnectedError) return 'Connect one of your machines to answer.'
+  if (error instanceof Error && error.name === 'LeadQuestionAnswerError') {
+    const message = QUESTION_ANSWER_ERRORS[(error as { code?: unknown }).code as never]
+    if (message) return message
+  }
+  return 'Your answer could not be sent. Try again.'
+}
+
+const DISPATCH_ID = /^dispatch_[a-f0-9]{32}$/
+const PROJECT_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/**
+ * The session Dev opens for a lead turn. A turn this machine's Pi host runs reports its engine
+ * session (`ses_…`) as its `runtimeSessionId`, but the host lists the turn as `pi-lead:<dispatchId>`
+ * and never lists that engine session on its own, so Dev could not read it. A lead turn that runs
+ * in a project's own session (a UUID) opens that session.
+ */
+export function leadDevSessionId(
+  turn: Readonly<{ dispatchId?: string | null; runtimeSessionId?: string | null }>
+): string | undefined {
+  const session = turn.runtimeSessionId ?? undefined
+  if (session && PROJECT_SESSION_ID.test(session)) return session
+  if (turn.dispatchId && DISPATCH_ID.test(turn.dispatchId)) return `pi-lead:${turn.dispatchId}`
+  return session
+}
+
+/** How many of the conversation's turns the detail reads: the newest is the one it follows. */
+const RECENT_TURNS = 5
+/** How often an open task with no running turn re-reads its conversation's turns. */
+const IDLE_POLL_MS = 30_000
+
+type TurnsRead =
+  | Readonly<{ state: 'loading' }>
+  | Readonly<{ state: 'ready'; turns: readonly ApiLeadTurnStatus[] }>
+  | Readonly<{ state: 'unavailable' }>
+
+export type TaskDetailPosition = Readonly<{
+  label: string
+  index: number
+  total: number
+  onPrevious?: () => void
+  onNext?: () => void
+}>
+
+/**
+ * One task, opened from the list: what it is and where it stands at the top, its steps as a
+ * checklist (the finished ones folded behind "N earlier steps"), what the agent needs from the
+ * person under the step that waits on them, its subtasks (the lead's child jobs), and a reply box.
+ * A task the agent finished offers Mark as done. The lead's latest turn in the task's conversation
+ * is read here: its live progress, its child jobs, its questions and approvals.
+ */
+export function TaskOverviewDetail(props: {
+  client: AgentTasksPort
+  workspaceId: string
+  item: TaskOverviewItem
+  projectName?: string
+  now: number
+  position: TaskDetailPosition
+  isOwner?: boolean
+  /**
+   * Always allow on an approval (#448): makes the standing rule it proposes for the lead agent.
+   * Left out where the rules cannot be reached; approvals then offer Allow once and Deny.
+   */
+  alwaysAllow?: (proposal: OctyRuleProposal, approvalId: string) => Promise<unknown>
+  onBack: () => void
+  onComplete: (item: TaskOverviewItem) => Promise<unknown>
+  /** Schedules or cancels one of the task's follow-ups; without it the task shows them read-only. */
+  onFollowUp?: (item: TaskOverviewItem, command: TaskFollowUpCommand) => Promise<unknown>
+  onReply: (item: TaskOverviewItem, text: string) => Promise<unknown>
+  onOpenConversation?: (channelId: string) => void
+  onOpenSession?: (runtimeSessionId: string) => void
+  renderAgentPane?: (runtimeSessionId: string) => JSX.Element
+  /** Dictation for the reply box; without it there is no microphone. */
+  voice?: VoiceClient
+}) {
+  const [read, setRead] = createSignal<TurnsRead>({ state: 'loading' })
+  let epoch = 0
+  const channelId = () => props.item.channelId
+  /** A job the lead spun off: its detail is the job itself, read through the turn that started it. */
+  const job = () => props.item.task.job
+  const refresh = async () => {
+    const current = ++epoch
+    const channel = channelId()
+    const parent = job()
+    if (parent) {
+      try {
+        const response = await props.client.getLeadTurnStatus(props.workspaceId, parent.intentId)
+        if (current !== epoch) return
+        setRead({ state: 'ready', turns: response.leadTurn ? [response.leadTurn] : [] })
+      } catch {
+        if (current === epoch && read().state !== 'ready') setRead({ state: 'unavailable' })
+      }
+      return
+    }
+    if (!channel) {
+      setRead({ state: 'ready', turns: [] })
+      return
+    }
+    try {
+      const response = await props.client.getChannelLeadTurns(props.workspaceId, channel, {
+        limit: RECENT_TURNS,
+      })
+      if (current !== epoch) return
+      if (Array.isArray(response.leadTurns)) setRead({ state: 'ready', turns: response.leadTurns })
+      else setRead({ state: 'unavailable' })
+    } catch {
+      // A failed read keeps what this task already showed.
+      if (current === epoch && read().state !== 'ready') setRead({ state: 'unavailable' })
+    }
+  }
+  // A memo, so a re-read list (a new row object for the same task) is not a new task to read.
+  const readKey = createMemo(
+    () => `${props.workspaceId}\u0000${props.item.id}\u0000${channelId() ?? ''}`
+  )
+  createEffect(readKey, () => {
+    setRead({ state: 'loading' })
+    void refresh()
+  })
+  const turn = () => {
+    const value = read()
+    return value.state === 'ready' ? (value.turns[0] ?? null) : null
+  }
+  const live = () => leadTurnCanCancel({ turn: turn(), busy: false })
+  const active = useViewActive()
+  const pollMs = createMemo(() => (active() ? (live() ? 5_000 : IDLE_POLL_MS) : undefined))
+  createEffect(pollMs, (ms) => {
+    if (ms === undefined) return
+    return visibleInterval(() => void refresh(), ms)
+  })
+
+  // The lead turn's live progress, read from the main machine once the turn is dispatched.
+  const progressSource = () => {
+    const current = turn()
+    if (!current?.dispatchId || !current.messageId) return undefined
+    return props.client.leadTurnEvents(props.workspaceId, {
+      dispatchId: current.dispatchId,
+      messageId: current.messageId,
+    })
+  }
+  const progressDispatch = createMemo(() =>
+    progressSource() ? (turn()?.dispatchId ?? undefined) : undefined
+  )
+  const progress = useLeadTurnEvents({ dispatchId: progressDispatch, source: progressSource })
+  const childIntent = createMemo(() => (turn()?.dispatchId ? turn()!.intentId : undefined))
+  const children = useLeadChildren({
+    client: props.client,
+    workspaceId: () => props.workspaceId,
+    intentId: childIntent,
+    live,
+    observed: () => subagentProgress(progress.events()),
+  })
+  const childRows = () => {
+    const value = children.read()
+    return value?.availability === 'available'
+      ? leadChildJobRows(value.children, children.pending()).map((row, index) => ({
+          row,
+          child: value.children[index]!,
+        }))
+      : []
+  }
+  const approvals = () => pendingLeadApprovals(progress.events())
+  const waitingOnYou = () =>
+    props.item.status === 'needs_input' ||
+    taskTurnSignal(turn()?.state) === 'awaiting_input' ||
+    approvals().length > 0 ||
+    questionWaiting(progress.events())
+  const steps = createMemo(() =>
+    taskSteps({
+      events: progress.events(),
+      children: childRows().map(({ row }) => ({
+        delegationId: row.delegationId,
+        role: row.role,
+        state: row.state,
+        ...(() => {
+          const handoff = childHandoff(progress.events(), row.delegationId)
+          return handoff ? { handoff } : {}
+        })(),
+      })),
+      waitingOnYou: waitingOnYou(),
+    })
+  )
+  const [showEarlier, setShowEarlier] = createSignal(false)
+  const fold = createMemo(() => foldTaskSteps(steps()))
+  const shownSteps = () => (showEarlier() ? [...fold().earlier, ...fold().shown] : fold().shown)
+  // The step the turn's work is drawn under: the one waiting on the person, else the one under way.
+  const focusStepId = () =>
+    (
+      steps().find((step) => step.status === 'waiting') ??
+      steps().find((s) => s.status === 'current')
+    )?.id
+
+  const answerQuestion = async (
+    requestId: string,
+    answers: readonly RuntimeQuestionAnswer[],
+    question: RuntimeQuestionRequest
+  ) => {
+    const current = turn()
+    try {
+      if (!current?.dispatchId || !current.messageId)
+        throw new Error('The lead turn is not dispatched.')
+      await props.client.answerLeadQuestion(props.workspaceId, {
+        dispatchId: current.dispatchId,
+        messageId: current.messageId,
+        requestId,
+        answers,
+        question,
+      })
+    } catch (error) {
+      throw new Error(questionAnswerErrorMessage(error), { cause: error })
+    }
+  }
+
+  const [subtask, setSubtask] = createSignal<string | undefined>(undefined)
+  type SubtaskEntry = ReturnType<typeof childRows>[number]
+  // The open subtask keeps its last read while a poll re-reads the jobs, so its chat (and the
+  // reply being typed there) stays put; it closes only when it is closed.
+  const openSubtask = createMemo<SubtaskEntry | undefined>((previous) => {
+    const id = subtask() ?? job()?.delegationId
+    if (!id) return undefined
+    return childRows().find(({ row }) => row.delegationId === id) ?? previous
+  })
+
+  const [draft, setDraft] = createSignal('')
+  const [sending, setSending] = createSignal(false)
+  const [completing, setCompleting] = createSignal(false)
+  const [failure, setFailure] = createSignal<string | null>(null)
+  createNoticeToast(failure, { key: 'task-detail-action' })
+  const send = async () => {
+    const text = draft().trim()
+    if (!text || sending()) return
+    setSending(true)
+    setFailure(null)
+    try {
+      await props.onReply(props.item, text)
+      setDraft('')
+      void refresh()
+    } catch {
+      setFailure('Your reply could not be sent. Try again.')
+    } finally {
+      setSending(false)
+    }
+  }
+  const complete = async () => {
+    if (completing()) return
+    setCompleting(true)
+    setFailure(null)
+    try {
+      await props.onComplete(props.item)
+    } catch {
+      setFailure('This task could not be marked done. Try again.')
+    } finally {
+      setCompleting(false)
+    }
+  }
+
+  const followUp = async (command: TaskFollowUpCommand) => {
+    if (!props.onFollowUp) return
+    setFailure(null)
+    try {
+      await props.onFollowUp(props.item, command)
+    } catch {
+      setFailure(
+        command.op === 'schedule'
+          ? 'The follow-up could not be scheduled. Try again.'
+          : 'The follow-up could not be cancelled. Try again.'
+      )
+    }
+  }
+  const followUps = () => (
+    <TaskFollowUps
+      followUps={props.item.task.followUps}
+      now={props.now}
+      {...(props.onFollowUp
+        ? {
+            onCancel: (entry: TaskFollowUp) =>
+              void followUp({ op: 'cancel', followUpId: entry.id }),
+          }
+        : {})}
+    />
+  )
+
+  let heading: HTMLHeadingElement | undefined
+  onSettled(() => heading?.focus())
+
+  // Far from the newest step, a button brings the person back down to it.
+  let body: HTMLDivElement | undefined
+  const [away, setAway] = createSignal(false)
+  const measureAway = (element: HTMLElement) =>
+    setAway(element.scrollHeight - element.scrollTop - element.clientHeight > 160)
+
+  const meta = () =>
+    [
+      updatedLabel(props.item.updatedAt, props.now),
+      props.projectName ? `#${props.projectName}` : undefined,
+    ].filter(Boolean)
+
+  return (
+    <div class="flex min-h-0 flex-1 flex-col" data-task-detail={props.item.id}>
+      <header class="flex items-center gap-1 px-2 py-2">
+        <ActionButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tooltip="All tasks"
+          aria-label="All tasks"
+          onClick={() => props.onBack()}
+        >
+          <ChevronLeft aria-hidden="true" />
+        </ActionButton>
+        <span class="min-w-0 flex-1 truncate text-center text-sm text-muted-foreground">
+          {props.position.label} · {props.position.index + 1} of {props.position.total}
+        </span>
+        <ActionButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tooltip="Previous task"
+          aria-label="Previous task"
+          disabled={!props.position.onPrevious}
+          onClick={() => props.position.onPrevious?.()}
+        >
+          <ChevronUp aria-hidden="true" />
+        </ActionButton>
+        <ActionButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tooltip="Next task"
+          aria-label="Next task"
+          disabled={!props.position.onNext}
+          onClick={() => props.position.onNext?.()}
+        >
+          <ChevronDown aria-hidden="true" />
+        </ActionButton>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            as={ActionButton}
+            variant="ghost"
+            size="icon-sm"
+            tooltip="Task options"
+            aria-label="Task options"
+          >
+            <Ellipsis aria-hidden="true" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent hideArrow class="w-52">
+            <Show when={props.onOpenConversation && channelId()}>
+              {(channel) => (
+                <DropdownMenuItem onSelect={() => props.onOpenConversation?.(channel())}>
+                  Open conversation
+                </DropdownMenuItem>
+              )}
+            </Show>
+            <Show when={props.onOpenSession && turn() && leadDevSessionId(turn()!)}>
+              {(sessionId) => (
+                <DropdownMenuItem onSelect={() => props.onOpenSession?.(sessionId())}>
+                  Open in Dev
+                </DropdownMenuItem>
+              )}
+            </Show>
+            <Show when={props.onFollowUp && props.item.status !== 'resolved'}>
+              <For each={FOLLOW_UP_PRESETS}>
+                {(preset) => (
+                  <DropdownMenuItem
+                    onSelect={() => void followUp(followUpPresetCommand(preset, new Date()))}
+                  >
+                    {preset.label}
+                  </DropdownMenuItem>
+                )}
+              </For>
+            </Show>
+            <Show when={props.item.status !== 'resolved'}>
+              <DropdownMenuItem onSelect={() => void complete()}>Mark as done</DropdownMenuItem>
+            </Show>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </header>
+
+      <Show
+        when={openSubtask()}
+        fallback={
+          job() ? (
+            <div class="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4" data-task-body="">
+              <h3 class="m-0 truncate text-lg font-semibold" title={props.item.title}>
+                {props.item.title}
+              </h3>
+              <Show
+                when={
+                  read().state === 'unavailable' || children.read()?.availability === 'unavailable'
+                }
+                fallback={
+                  <div
+                    class="flex flex-col gap-2"
+                    role="status"
+                    aria-busy="true"
+                    aria-label="Loading task"
+                  >
+                    <For each={[0, 1, 2]}>
+                      {() => <Skeleton class="h-6 w-full" aria-hidden="true" />}
+                    </For>
+                  </div>
+                }
+              >
+                <EmptyDescription role="status">
+                  This job could not be read right now.{' '}
+                  <Button size="sm" variant="ghost" onClick={() => void refresh()}>
+                    Retry
+                  </Button>
+                </EmptyDescription>
+              </Show>
+            </div>
+          ) : (
+            <div
+              ref={(element) => (body = element)}
+              class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4"
+              data-task-body=""
+              onScroll={(event) => measureAway(event.currentTarget)}
+            >
+              <div class="flex flex-col gap-2">
+                <h3
+                  ref={(element) => (heading = element)}
+                  tabindex={-1}
+                  class="m-0 truncate text-lg font-semibold outline-none"
+                  title={props.item.title}
+                >
+                  {props.item.title}
+                </h3>
+                <Show when={props.item.task.objective}>
+                  {(objective) => (
+                    <p class="m-0 line-clamp-4 text-sm whitespace-pre-wrap text-muted-foreground">
+                      {objective()}
+                    </p>
+                  )}
+                </Show>
+                <p class="m-0 truncate text-xs text-muted-foreground">
+                  <span class={TASK_STATUS_TEXT[props.item.status]}>
+                    {TASK_OVERVIEW_STATUS_LABELS[props.item.status]}
+                  </span>
+                  <For each={meta()}>{(part) => <> · {part}</>}</For>
+                </p>
+              </div>
+
+              <section
+                aria-label="Steps"
+                class="flex flex-col gap-1 rounded-xl border border-border bg-card p-3"
+                data-task-steps=""
+              >
+                <Show when={read().state === 'loading'}>
+                  <div
+                    class="flex flex-col gap-2"
+                    role="status"
+                    aria-busy="true"
+                    aria-label="Loading steps"
+                  >
+                    <For each={[0, 1, 2]}>
+                      {() => <Skeleton class="h-6 w-full" aria-hidden="true" />}
+                    </For>
+                  </div>
+                </Show>
+                <Show when={read().state === 'unavailable'}>
+                  <EmptyDescription role="status">
+                    Steps could not be read right now.{' '}
+                    <Button size="sm" variant="ghost" onClick={() => void refresh()}>
+                      Retry
+                    </Button>
+                  </EmptyDescription>
+                </Show>
+                <Show when={read().state === 'ready'}>
+                  <Show when={fold().earlier.length > 0}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      class="self-start"
+                      aria-expanded={showEarlier() ? 'true' : 'false'}
+                      onClick={() => setShowEarlier((value) => !value)}
+                    >
+                      <Show when={showEarlier()} fallback={<ChevronRight aria-hidden="true" />}>
+                        <ChevronDown aria-hidden="true" />
+                      </Show>
+                      <span class="text-muted-foreground">
+                        {showEarlier() ? 'Hide steps' : earlierStepsLabel(fold().earlier.length)}
+                      </span>
+                    </Button>
+                  </Show>
+                  <Show
+                    when={steps().length > 0}
+                    fallback={
+                      <EmptyDescription>
+                        <Show
+                          when={turn()}
+                          fallback={'No steps yet. They appear once the agent starts.'}
+                        >
+                          The agent has not shared its steps yet.
+                        </Show>
+                      </EmptyDescription>
+                    }
+                  >
+                    <ol class="m-0 flex list-none flex-col p-0" data-task-step-list="">
+                      <For each={shownSteps()} keyed={(step) => step.id}>
+                        {(step) => (
+                          <TaskStepRow step={step()}>
+                            <Show when={step().id === focusStepId() && turn()?.dispatchId}>
+                              <div class="flex flex-col gap-2 pt-2">
+                                <LeadApprovalDecision
+                                  approvals={approvals()}
+                                  canDecide={props.isOwner === true}
+                                  {...(props.alwaysAllow
+                                    ? {
+                                        onAlwaysAllow: (
+                                          approval: PendingLeadApproval,
+                                          proposal: OctyRuleProposal
+                                        ) => props.alwaysAllow!(proposal, approval.approvalId),
+                                      }
+                                    : {})}
+                                  onDecide={(approval, decision) => {
+                                    const dispatchId = turn()?.dispatchId
+                                    if (!dispatchId)
+                                      return Promise.reject(
+                                        new Error('The lead turn is not dispatched.')
+                                      )
+                                    return props.client.answerLeadApproval(props.workspaceId, {
+                                      dispatchId,
+                                      approvalId: approval.approvalId,
+                                      effectDigest: approval.effectDigest,
+                                      decision,
+                                    })
+                                  }}
+                                />
+                                <LeadTurnTranscript
+                                  events={progress.events()}
+                                  state={progress.state()}
+                                  onAnswerQuestion={answerQuestion}
+                                  clampProse
+                                />
+                              </div>
+                            </Show>
+                          </TaskStepRow>
+                        )}
+                      </For>
+                    </ol>
+                  </Show>
+                  {/* No step to hang the work under: the turn's work follows the checklist. */}
+                  <Show when={!focusStepId() && turn()?.dispatchId}>
+                    <LeadTurnTranscript
+                      events={progress.events()}
+                      state={progress.state()}
+                      onAnswerQuestion={answerQuestion}
+                      clampProse
+                    />
+                  </Show>
+                </Show>
+              </section>
+
+              {followUps()}
+
+              <Show when={childRows().length > 0}>
+                <section aria-label="Subtasks" class="flex flex-col gap-1" data-task-subtasks="">
+                  <h4 class="m-0 px-1 text-sm text-muted-foreground">
+                    Subtasks · {childRows().length}
+                  </h4>
+                  <ul class="m-0 flex list-none flex-col p-0">
+                    <For each={childRows()} keyed={(entry) => entry.row.delegationId}>
+                      {(entry) => (
+                        <li>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            class="h-auto w-full min-w-0 justify-start"
+                            onClick={() => setSubtask(entry().row.delegationId)}
+                          >
+                            <TaskStatusRing
+                              kind={
+                                entry().row.state === 'completed'
+                                  ? 'done'
+                                  : entry().row.state === 'failed' ||
+                                      entry().row.state === 'cancelled'
+                                    ? 'failed'
+                                    : 'current'
+                              }
+                              size="sm"
+                            />
+                            <span class="min-w-0 flex-1 truncate text-sm">
+                              {childHandoff(progress.events(), entry().row.delegationId) ??
+                                entry().row.role}
+                            </span>
+                            <span class="shrink-0 text-xs text-muted-foreground">
+                              {entry().row.role}
+                            </span>
+                          </Button>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </section>
+              </Show>
+            </div>
+          )
+        }
+      >
+        {(entry) => (
+          <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 pb-4">
+            <Show
+              when={job()}
+              fallback={
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  class="self-start"
+                  onClick={() => setSubtask(undefined)}
+                >
+                  <ChevronLeft aria-hidden="true" />
+                  Back to the task
+                </Button>
+              }
+            >
+              <div class="flex flex-col gap-1" data-task-job="">
+                <h3
+                  ref={(element) => (heading = element)}
+                  tabindex={-1}
+                  class="m-0 truncate text-lg font-semibold outline-none"
+                  title={props.item.title}
+                >
+                  {props.item.title}
+                </h3>
+                <p class="m-0 truncate text-xs text-muted-foreground">
+                  <span class={TASK_STATUS_TEXT[props.item.status]}>
+                    {TASK_OVERVIEW_STATUS_LABELS[props.item.status]}
+                  </span>
+                  <For each={meta()}>{(part) => <> · {part}</>}</For>
+                </p>
+              </div>
+              {followUps()}
+            </Show>
+            <AgentSubtask
+              client={props.client}
+              workspaceId={props.workspaceId}
+              dispatchId={turn()?.dispatchId ?? ''}
+              messageId={turn()?.messageId ?? ''}
+              child={entry().child}
+              handoff={childHandoff(progress.events(), entry().row.delegationId)}
+              onOpenSession={props.onOpenSession}
+              renderAgentPane={props.renderAgentPane}
+              cancel={entry().row.cancel}
+              onCancel={() => void children.cancel(entry().row.delegationId, entry().row.role)}
+            />
+          </div>
+        )}
+      </Show>
+
+      <footer class="relative flex flex-col gap-2 px-3 pb-3" data-task-footer="">
+        <Show when={away()}>
+          <ActionButton
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            class="absolute -top-11 left-1/2 -translate-x-1/2"
+            tooltip="Scroll to latest"
+            aria-label="Scroll to latest"
+            onClick={() => body?.scrollTo({ top: body.scrollHeight, behavior: 'smooth' })}
+          >
+            <ArrowDown aria-hidden="true" />
+          </ActionButton>
+        </Show>
+        <Show when={props.item.status === 'ready_for_review'}>
+          <Button
+            variant="secondary"
+            class="self-start"
+            disabled={completing()}
+            onClick={() => void complete()}
+          >
+            <Check aria-hidden="true" />
+            Mark as done
+          </Button>
+        </Show>
+        <Show when={!job()}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              void send()
+            }}
+          >
+            <InputGroup>
+              <InputGroupTextarea
+                class="max-h-32 min-h-6"
+                rows={1}
+                placeholder="Reply to task"
+                aria-label="Reply to task"
+                value={draft()}
+                disabled={!channelId() || sending()}
+                onInput={(event) => setDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+                    event.preventDefault()
+                    void send()
+                  }
+                }}
+              />
+              <InputGroupAddon align="block-end">
+                <Show when={props.voice}>
+                  {(voice) => (
+                    <TaskDictationButton
+                      voice={voice()}
+                      draft={draft()}
+                      onDraft={setDraft}
+                      disabled={!channelId() || sending()}
+                    />
+                  )}
+                </Show>
+                <ActionButton
+                  type="submit"
+                  variant="default"
+                  size="icon-xs"
+                  class="ms-auto"
+                  tooltip="Send reply"
+                  aria-label="Send reply"
+                  disabled={!draft().trim() || sending() || !channelId()}
+                >
+                  <ArrowUp aria-hidden="true" />
+                </ActionButton>
+              </InputGroupAddon>
+            </InputGroup>
+          </form>
+        </Show>
+      </footer>
+    </div>
+  )
+}
+
+/** One step: its ring on the rail, its title, its detail, and anything that hangs under it. */
+function TaskStepRow(props: { step: TaskStep; children?: JSX.Element }) {
+  const strong = () => props.step.status === 'current' || props.step.status === 'waiting'
+  return (
+    <li class="relative flex gap-3 pb-3 last:pb-0" data-task-step={props.step.status}>
+      <span
+        aria-hidden="true"
+        class="absolute start-2.25 top-6 bottom-0 w-px bg-border [li:last-child>&]:hidden"
+      />
+      <span class="relative mt-0.5 flex rounded-full bg-card">
+        <TaskStatusRing kind={props.step.status} />
+      </span>
+      <div class="flex min-w-0 flex-1 flex-col">
+        <span
+          class={cn(
+            'text-sm',
+            strong() ? 'font-medium text-foreground' : 'text-muted-foreground',
+            props.step.status === 'failed' && 'text-destructive'
+          )}
+        >
+          {props.step.title}
+        </span>
+        <Show when={props.step.status === 'waiting'}>
+          <span class="text-sm text-warning">waiting on you</span>
+        </Show>
+        <Show when={props.step.detail}>{(detail) => <StepDetail text={detail()} />}</Show>
+        {props.children}
+      </div>
+    </li>
+  )
+}
+
+/** A step's detail: long ones fold to two lines behind "Show more". */
+function StepDetail(props: { text: string }) {
+  const [open, setOpen] = createSignal(false)
+  const long = () => props.text.length > 160 || props.text.includes('\n')
+  return (
+    <span class="flex flex-col items-start">
+      <span
+        class={cn(
+          'text-xs whitespace-pre-wrap text-muted-foreground',
+          long() && !open() && 'line-clamp-2'
+        )}
+      >
+        {props.text}
+      </span>
+      <Show when={long()}>
+        <Button
+          type="button"
+          variant="link"
+          size="2xs"
+          aria-expanded={open() ? 'true' : 'false'}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {open() ? 'Show less' : 'Show more'}
+        </Button>
+      </Show>
+    </span>
+  )
+}

@@ -129,7 +129,32 @@ export type StoredAgentMemory = Readonly<{
   sourceMessageId: string | null
   createdAt: string
   idempotencyKey: string | null
+  /**
+   * `active` is memory the agent is given; `pending` is a fact the agent proposed that the person
+   * has not reviewed yet, given to no turn. A row from before proposals is `active`.
+   */
+  status: StoredAgentMemoryStatus
+  /** Bumped by every reviewed or manual change, so a stale review or edit refuses. */
+  revision: number
+  /** Where the fact came from, recorded by the path that wrote it (never by caller input). */
+  sourceKind: StoredAgentMemorySourceKind
+  /** The conversation a proposal came from, if any. */
+  sourceChannelId: string | null
+  /** The task a proposal came from, if any. */
+  sourceTaskId: string | null
+  updatedAt: string
 }>
+
+/** One saved revision of an agent's profile settings, sealed (its instructions are the person's). */
+export type StoredAgentProfile = Readonly<{
+  agentId: string
+  revision: number
+  bodySealed: SealedMessageBody
+  createdAt: string
+}>
+export type StoredAgentMemoryStatus = 'active' | 'pending'
+/** `user`: written by the person; `message`: saved from a message; `conversation`/`task`: proposed by the agent. */
+export type StoredAgentMemorySourceKind = 'user' | 'message' | 'conversation' | 'task'
 
 export type StoredReadState = Readonly<{
   channelId: string
@@ -287,6 +312,15 @@ CREATE TABLE IF NOT EXISTS agent_memory (
   UNIQUE (agent_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS agent_memory_by_agent ON agent_memory (agent_id, created_at);
+-- Each agent's profile settings, one row per saved revision (the lead's rows use the lead's id). A
+-- revision is never changed: a turn keeps the one it was admitted with.
+CREATE TABLE IF NOT EXISTS agent_profiles (
+  agent_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  body_sealed TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, revision)
+);
 -- Channel authority is device-local. Bot credentials are kept separately in the OS vault.
 CREATE TABLE IF NOT EXISTS messaging_bindings (
   id TEXT PRIMARY KEY,
@@ -430,13 +464,42 @@ const agentOf = (row: Row): StoredAgent => ({
   idempotencyKey: (row.idempotency_key as string | null) ?? null,
 })
 
-const agentMemoryOf = (row: Row): StoredAgentMemory => ({
-  id: row.id as string,
+const AGENT_MEMORY_SOURCE_KINDS: readonly StoredAgentMemorySourceKind[] = [
+  'user',
+  'message',
+  'conversation',
+  'task',
+]
+const agentMemoryOf = (row: Row): StoredAgentMemory => {
+  const sourceMessageId = (row.source_message_id as string | null) ?? null
+  const kind = row.source_kind as StoredAgentMemorySourceKind | null
+  return {
+    id: row.id as string,
+    agentId: row.agent_id as string,
+    textSealed: JSON.parse(row.text_sealed as string) as SealedMessageBody,
+    sourceMessageId,
+    createdAt: row.created_at as string,
+    idempotencyKey: (row.idempotency_key as string | null) ?? null,
+    status: row.status === 'pending' ? 'pending' : 'active',
+    revision: typeof row.revision === 'number' ? row.revision : 1,
+    // A fact from before sources were recorded: saved from a message, or written by the person.
+    sourceKind:
+      kind && AGENT_MEMORY_SOURCE_KINDS.includes(kind)
+        ? kind
+        : sourceMessageId
+          ? 'message'
+          : 'user',
+    sourceChannelId: (row.source_channel_id as string | null) ?? null,
+    sourceTaskId: (row.source_task_id as string | null) ?? null,
+    updatedAt: (row.updated_at as string | null) ?? (row.created_at as string),
+  }
+}
+
+const agentProfileOf = (row: Row): StoredAgentProfile => ({
   agentId: row.agent_id as string,
-  textSealed: JSON.parse(row.text_sealed as string) as SealedMessageBody,
-  sourceMessageId: (row.source_message_id as string | null) ?? null,
+  revision: row.revision as number,
+  bodySealed: JSON.parse(row.body_sealed as string) as SealedMessageBody,
   createdAt: row.created_at as string,
-  idempotencyKey: (row.idempotency_key as string | null) ?? null,
 })
 
 const externalLinkOf = (row: Row): StoredExternalLink => ({
@@ -655,6 +718,18 @@ export function openLocalAgentStore(path: string) {
   // Stores from before group turns: every turn was its channel's agent's.
   if (!columns.some((column) => column.name === 'agent_id'))
     db.exec('ALTER TABLE lead_turns ADD COLUMN agent_id TEXT')
+  // Stores from before memory was reviewed: every fact was active and the person's own.
+  const memoryColumns = db.query('PRAGMA table_info(agent_memory)').all() as Row[]
+  const memoryColumn = (name: string, definition: string) => {
+    if (!memoryColumns.some((column) => column.name === name))
+      db.exec(`ALTER TABLE agent_memory ADD COLUMN ${name} ${definition}`)
+  }
+  memoryColumn('status', "TEXT NOT NULL DEFAULT 'active'")
+  memoryColumn('revision', 'INTEGER NOT NULL DEFAULT 1')
+  memoryColumn('source_kind', 'TEXT')
+  memoryColumn('source_channel_id', 'TEXT')
+  memoryColumn('source_task_id', 'TEXT')
+  memoryColumn('updated_at', 'TEXT')
 
   const one = (sql: string, ...params: (string | number | null)[]) =>
     db.query(sql).get(...params) as Row | null
@@ -751,6 +826,17 @@ export function openLocalAgentStore(path: string) {
       return all('SELECT summary FROM tasks WHERE workspace_id = ?', workspaceId)
         .map((row) => JSON.parse(row.summary as string) as TaskSummary)
         .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    },
+    /** A task on this machine by id alone: this machine keeps one workspace's board. */
+    taskById(id: string): TaskSummary | undefined {
+      const row = one('SELECT summary FROM tasks WHERE id = ? LIMIT 1', id)
+      return row ? (JSON.parse(row.summary as string) as TaskSummary) : undefined
+    },
+    /** The task whose conversation a channel is, if any. */
+    taskOfChannel(channelId: string): TaskSummary | undefined {
+      return all('SELECT summary FROM tasks')
+        .map((row) => JSON.parse(row.summary as string) as TaskSummary)
+        .find((task) => task.conversation.channelId === channelId)
     },
     task(workspaceId: string, id: string): TaskSummary | undefined {
       const row = one(
@@ -1328,12 +1414,56 @@ export function openLocalAgentStore(path: string) {
       return this.agent(id)!
     },
 
-    // ---- agent memory ---------------------------------------------------------------------
-    /** The agent's facts, oldest first. */
-    agentMemory(agentId: string): StoredAgentMemory[] {
-      return all(
-        'SELECT * FROM agent_memory WHERE agent_id = ? ORDER BY created_at, id',
+    // ---- agent profiles -------------------------------------------------------------------
+    /** The agent's latest saved profile; undefined until the first save. */
+    agentProfile(agentId: string): StoredAgentProfile | undefined {
+      const row = one(
+        'SELECT * FROM agent_profiles WHERE agent_id = ? ORDER BY revision DESC LIMIT 1',
         agentId
+      )
+      return row ? agentProfileOf(row) : undefined
+    },
+    /** One revision of the agent's profile, the one a turn was admitted with. */
+    agentProfileAt(agentId: string, revision: number): StoredAgentProfile | undefined {
+      const row = one(
+        'SELECT * FROM agent_profiles WHERE agent_id = ? AND revision = ?',
+        agentId,
+        revision
+      )
+      return row ? agentProfileOf(row) : undefined
+    },
+    /**
+     * Saves revision `expectedRevision + 1`, only over the one the editor opened (0 before the
+     * first save); the body was sealed for that revision.
+     */
+    insertAgentProfile(
+      agentId: string,
+      expectedRevision: number,
+      bodySealed: SealedMessageBody,
+      now: string
+    ): StoredAgentProfile {
+      return this.transaction(() => {
+        const current = this.agentProfile(agentId)?.revision ?? 0
+        if (current !== expectedRevision) throw new LocalStoreConflict('VERSION_CONFLICT')
+        const revision = current + 1
+        db.query(
+          'INSERT INTO agent_profiles (agent_id, revision, body_sealed, created_at) VALUES (?, ?, ?, ?)'
+        ).run(agentId, revision, JSON.stringify(bodySealed), now)
+        return this.agentProfileAt(agentId, revision)!
+      })
+    },
+
+    // ---- agent memory ---------------------------------------------------------------------
+    /** The agent's facts and proposals, oldest first. Only `active` rows are memory. */
+    agentMemory(agentId: string, status?: StoredAgentMemoryStatus): StoredAgentMemory[] {
+      return (
+        status
+          ? all(
+              'SELECT * FROM agent_memory WHERE agent_id = ? AND status = ? ORDER BY created_at, id',
+              agentId,
+              status
+            )
+          : all('SELECT * FROM agent_memory WHERE agent_id = ? ORDER BY created_at, id', agentId)
       ).map(agentMemoryOf)
     },
     agentMemoryEntry(id: string): StoredAgentMemory | undefined {
@@ -1348,26 +1478,71 @@ export function openLocalAgentStore(path: string) {
       )
       return row ? agentMemoryOf(row) : undefined
     },
-    agentMemoryCount(agentId: string): number {
-      return (one('SELECT COUNT(*) AS n FROM agent_memory WHERE agent_id = ?', agentId)?.n ??
-        0) as number
+    agentMemoryCount(agentId: string, status?: StoredAgentMemoryStatus): number {
+      const row = status
+        ? one(
+            'SELECT COUNT(*) AS n FROM agent_memory WHERE agent_id = ? AND status = ?',
+            agentId,
+            status
+          )
+        : one('SELECT COUNT(*) AS n FROM agent_memory WHERE agent_id = ?', agentId)
+      return (row?.n ?? 0) as number
     },
     insertAgentMemory(entry: StoredAgentMemory): StoredAgentMemory {
       db.query(
         `INSERT INTO agent_memory (id, agent_id, text_sealed, source_message_id, created_at,
-           idempotency_key) VALUES (?, ?, ?, ?, ?, ?)`
+           idempotency_key, status, revision, source_kind, source_channel_id, source_task_id,
+           updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         entry.id,
         entry.agentId,
         JSON.stringify(entry.textSealed),
         entry.sourceMessageId,
         entry.createdAt,
-        entry.idempotencyKey
+        entry.idempotencyKey,
+        entry.status,
+        entry.revision,
+        entry.sourceKind,
+        entry.sourceChannelId,
+        entry.sourceTaskId,
+        entry.updatedAt
       )
       return entry
     },
+    /**
+     * Applies one reviewed or manual change to exactly the revision the person saw: new text (when
+     * given) and the status it ends in. Answers undefined, changing nothing, when the row is gone,
+     * belongs to another agent, or moved on since.
+     */
+    reviseAgentMemory(
+      id: string,
+      agentId: string,
+      expectedRevision: number,
+      next: Readonly<{ textSealed?: SealedMessageBody; status: StoredAgentMemoryStatus }>,
+      now: string
+    ): StoredAgentMemory | undefined {
+      const changed = db
+        .query(
+          `UPDATE agent_memory SET text_sealed = COALESCE(?, text_sealed), status = ?,
+             revision = revision + 1, updated_at = ?
+           WHERE id = ? AND agent_id = ? AND revision = ?`
+        )
+        .run(
+          next.textSealed ? JSON.stringify(next.textSealed) : null,
+          next.status,
+          now,
+          id,
+          agentId,
+          expectedRevision
+        ).changes
+      return changed > 0 ? this.agentMemoryEntry(id) : undefined
+    },
     deleteAgentMemory(id: string): boolean {
       return db.query('DELETE FROM agent_memory WHERE id = ?').run(id).changes > 0
+    },
+    /** Forgets every fact and proposal of one agent, and no other agent's. Answers how many. */
+    resetAgentMemory(agentId: string): number {
+      return db.query('DELETE FROM agent_memory WHERE agent_id = ?').run(agentId).changes
     },
 
     // ---- external agents (#387) -------------------------------------------------------------

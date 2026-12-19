@@ -6,7 +6,10 @@ import { createHash } from 'node:crypto'
 
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import type { PiDeviceLocalHost } from '../shell/src/pi-device/local-credentials'
-import { createAutomationsHost } from '../shell/src/pi-device/local-automations'
+import {
+  controlPlaneAgentId,
+  createAutomationsHost,
+} from '../shell/src/pi-device/local-automations'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 
 const WORKSPACE = '0b5c1f7e-2d3a-4b6c-8d9e-0f1a2b3c4d5e'
@@ -102,6 +105,24 @@ describe('automations on this machine’s Pi host', () => {
       `{"expectedVersion":3,"spec":{"name":"Nightly","steps":[{"id":"a","kind":"approval",` +
       `"maxAttempts":1,"title":"A"}]},"workflowId":"${WORKFLOW}"}`
     expect(save.body.payloadHash).toBe(createHash('sha256').update(canonical).digest('hex'))
+  })
+
+  test('a built-in (adea#446) is named only on create, and only by a known name', async () => {
+    const { host, calls } = harness()
+    const spec = { name: 'Morning brief', steps: [{ id: 'a', title: 'A', kind: 'approval' }] }
+    await host.call(WORKSPACE, 'save', { spec, builtIn: 'morning-brief' })
+    expect(calls.at(-1)!.body.payload).toEqual({ spec, builtIn: 'morning-brief' })
+    expect(await refusal(host.call(WORKSPACE, 'save', { spec, builtIn: 'anything' }))).toBe(
+      'invalid_request'
+    )
+    // A later version never carries it.
+    await host.call(WORKSPACE, 'save', {
+      spec,
+      workflowId: WORKFLOW,
+      expectedVersion: 1,
+      builtIn: 'check-ins',
+    })
+    expect(calls.at(-1)!.body.payload).toEqual({ workflowId: WORKFLOW, expectedVersion: 1, spec })
   })
 
   test('each operation carries only its own scope', async () => {
@@ -341,5 +362,64 @@ describe('automations on this machine’s Pi host', () => {
       ['checkouts', WORKSPACE],
     ])
     expect(calls).toEqual([])
+  })
+})
+
+describe('background work on this machine’s Pi host (adea#442)', () => {
+  const LEAD = '3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c'
+  const OTHER = '4a3b2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d'
+
+  test('agents map to stable, distinct host ids; the Adea id never reaches the host', async () => {
+    const lead = controlPlaneAgentId(CP_WORKSPACE, LEAD)
+    expect(lead).toMatch(/^agt_[0-9A-HJKMNP-TV-Z]{26}$/)
+    expect(controlPlaneAgentId(CP_WORKSPACE, LEAD)).toBe(lead)
+    expect(controlPlaneAgentId(CP_WORKSPACE, OTHER)).not.toBe(lead)
+    expect(controlPlaneAgentId('wsp_01JABCDEF0123456789ABCDEFH', LEAD)).not.toBe(lead)
+
+    const { host, calls } = harness()
+    await host.call(WORKSPACE, 'background', { agentId: LEAD, lead: true })
+    await host.call(WORKSPACE, 'backgroundSet', {
+      agentId: LEAD,
+      lead: true,
+      state: 'paused',
+      expectedRevision: 0,
+    })
+    const [, read, set] = calls
+    expect(read!.path).toBe('/v1/automations/background/get')
+    expect(read!.scopes).toEqual(['user-workflow:read'])
+    expect(read!.body.parameters).toEqual({ agentId: lead })
+    expect(set!.path).toBe('/v1/automations/background/set')
+    expect(set!.scopes).toEqual(['user-workflow:approve'])
+    expect(set!.body.operation).toBe('automation.background.set')
+    expect(set!.body.payload).toEqual({
+      agentId: lead,
+      lead: true,
+      state: 'paused',
+      expectedRevision: 0,
+    })
+    expect(JSON.stringify(calls)).not.toContain(LEAD)
+  })
+
+  test('malformed asks never leave, and an older host reads as outdated', async () => {
+    const { host, calls } = harness({
+      answer: (call) =>
+        call.path.startsWith('/v1/automations/background')
+          ? { status: 404 }
+          : {
+              status: 200,
+              body: { requestId: call.body.requestId, data: { workflows: [] } },
+            },
+    })
+    for (const input of [
+      { agentId: LEAD },
+      { agentId: 'not an id!', lead: true },
+      { agentId: LEAD, lead: true, state: 'stopped', expectedRevision: 0 },
+      { agentId: LEAD, lead: true, state: 'paused', expectedRevision: -1 },
+    ])
+      expect(await refusal(host.call(WORKSPACE, 'backgroundSet', input))).toBe('invalid_request')
+    expect(calls).toHaveLength(0)
+    expect(await refusal(host.call(WORKSPACE, 'background', { agentId: LEAD, lead: true }))).toBe(
+      'automations_outdated'
+    )
   })
 })

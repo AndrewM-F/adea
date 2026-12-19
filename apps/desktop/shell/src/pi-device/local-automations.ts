@@ -143,7 +143,13 @@ const ROUTES: Readonly<Record<string, Route>> = {
     kind: 'command',
     shape: (input) => {
       if (!isRecord(input.spec)) return undefined
-      if (input.workflowId === undefined) return { spec: input.spec }
+      // One of the host's built-in automations (adea#446): only on create, and only by its name.
+      if (input.workflowId === undefined)
+        return input.builtIn === undefined
+          ? { spec: input.spec }
+          : input.builtIn === 'morning-brief' || input.builtIn === 'check-ins'
+            ? { spec: input.spec, builtIn: input.builtIn }
+            : undefined
       const expectedVersion = version(input.expectedVersion)
       return typeof input.workflowId === 'string' &&
         AUTOMATION_ID.test(input.workflowId) &&
@@ -255,6 +261,71 @@ const ROUTES: Readonly<Record<string, Route>> = {
   },
 }
 
+/** An Adea agent id as the window sends it (a UUID or another opaque id). */
+const AGENT_REF = /^[A-Za-z0-9_-]{1,128}$/
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+
+/**
+ * The Control Plane's `agt_` id for one of the workspace's Adea agents: stable for the agent on
+ * this host, so every client of the machine names the same hold, and never the Adea id itself.
+ */
+export function controlPlaneAgentId(controlPlaneWorkspaceId: string, agentId: string): string {
+  let value = BigInt(
+    `0x${createHash('sha256')
+      .update(`adea-agent\u0000${controlPlaneWorkspaceId}\u0000${agentId}`)
+      .digest('hex')
+      .slice(0, 32)}`
+  )
+  let suffix = ''
+  for (let index = 0; index < 26; index += 1) {
+    suffix = CROCKFORD[Number(value & 31n)] + suffix
+    value >>= 5n
+  }
+  return `agt_${suffix}`
+}
+
+/** A background-work request's agent: the Adea id (mapped by the shell) and its lead flag. */
+const backgroundAgent = (input: Record<string, unknown>) =>
+  typeof input.agentId === 'string' &&
+  AGENT_REF.test(input.agentId) &&
+  typeof input.lead === 'boolean'
+    ? { agentId: input.agentId, lead: input.lead }
+    : undefined
+
+/**
+ * Background work (adea#442): one agent's hold on unattended starts. Served only under the
+ * `automations` prefix, by hosts that have it; older hosts answer 404 (`automations_outdated`).
+ * Resuming reopens unattended admission, so the change takes the approver scope.
+ */
+const BACKGROUND_ROUTES: Readonly<Record<string, Route>> = {
+  background: {
+    path: '/v1/automations/background/get',
+    operation: 'automation.background.get',
+    scope: 'user-workflow:read',
+    kind: 'read',
+    shape: (input) => {
+      const agent = backgroundAgent(input)
+      return agent && { agentId: agent.agentId }
+    },
+  },
+  backgroundSet: {
+    path: '/v1/automations/background/set',
+    operation: 'automation.background.set',
+    scope: 'user-workflow:approve',
+    kind: 'command',
+    shape: (input) => {
+      const agent = backgroundAgent(input)
+      return agent &&
+        (input.state === 'running' || input.state === 'paused') &&
+        typeof input.expectedRevision === 'number' &&
+        Number.isInteger(input.expectedRevision) &&
+        input.expectedRevision >= 0
+        ? { ...agent, state: input.state, expectedRevision: input.expectedRevision }
+        : undefined
+    },
+  },
+}
+
 /** The step worker's routes: the shell's own, never a window operation. */
 const CLAIM: Route = {
   path: '/v1/user-workflows/steps/claim',
@@ -281,7 +352,7 @@ function webhookEndpoint(host: PiDeviceLocalHost) {
 }
 
 /** Canonical JSON as the Control Plane hashes a payload: keys in code-point order. */
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
   const object = value as Record<string, unknown>
@@ -428,6 +499,19 @@ export function createAutomationsHost(options: {
         return WORKER_OPERATIONS[operation]!(control, workspaceId, input)
       }
       if (operation === 'endpoint') return webhookEndpoint(host)
+      const backgroundRoute = Object.hasOwn(BACKGROUND_ROUTES, operation)
+        ? BACKGROUND_ROUTES[operation]
+        : undefined
+      if (backgroundRoute) {
+        const shaped = isRecord(input) ? backgroundRoute.shape(input) : undefined
+        if (!shaped) throw new AutomationRefusal('invalid_request')
+        // The host names agents by its own ids; the Adea id never leaves this machine's shell.
+        const agentId = controlPlaneAgentId(
+          host.pairing.controlPlaneWorkspaceId,
+          String(shaped.agentId)
+        )
+        return send(host, backgroundRoute, { ...shaped, agentId })
+      }
       const route = Object.hasOwn(ROUTES, operation) ? ROUTES[operation] : undefined
       const fields = route && isRecord(input) ? route.shape(input) : undefined
       if (!route || !fields) throw new AutomationRefusal('invalid_request')

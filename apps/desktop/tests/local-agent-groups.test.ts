@@ -574,6 +574,33 @@ describe('a group on this machine', () => {
     expect(since).not.toContain('On it.')
   })
 
+  test("a turn is given the agent's saved facts with their source, never a proposal", async () => {
+    const context = setup({ sessions: false })
+    const { researcher, group } = await groupOfThree(context)
+    await context.call(
+      'POST',
+      `/agents/${researcher.id}/memory`,
+      { text: 'Cites primary sources' },
+      { 'Idempotency-Key': 'fact-1' }
+    )
+    await post(context, group.id, 'msg-1', 'Kick off', [researcher.id])
+    const [first] = context.store.messageLeadTurns('msg-1')
+    const proposed = await context.local.proposeAgentMemory({
+      intentId: first!.intentId,
+      text: 'Unreviewed guess',
+    })
+    expect(proposed.status).toBe(201)
+    await answerTurn(context, first!.intentId, 'Ready.')
+    await post(context, group.id, 'msg-2', 'Your view?', [researcher.id])
+    const [turn] = context.store.messageLeadTurns('msg-2')
+    await context.local.invoke('turns', 'prepare', [turn!.intentId]).catch(() => null)
+    const prompt = await context.local.content.open(
+      context.store.leadTurn(turn!.intentId)!.promptSealed!
+    )
+    expect(prompt).toContain('- Cites primary sources (the person told you, ')
+    expect(prompt).not.toContain('Unreviewed guess')
+  })
+
   test('an older host is given the group transcript in the prompt, labelled by author', async () => {
     const context = setup({ sessions: false })
     const { researcher, grok, group } = await groupOfThree(context)
