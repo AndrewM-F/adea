@@ -92,7 +92,7 @@ test('the owner approves or denies; the decision names the approval and its effe
     },
   })
   expect(document.body.textContent).toContain(prompt)
-  button(`Approve: ${prompt}`)!.click()
+  button(`Allow once: ${prompt}`)!.click()
   await settle()
   button(`Deny: ${prompt}`)!.click()
   await settle()
@@ -120,12 +120,12 @@ test('a refusal keeps the request and a toast says nothing was approved', async 
       throw Object.assign(new Error('refused'), { code: 'RELAY_APPROVAL_FORBIDDEN' })
     },
   })
-  button(`Approve: ${prompt}`)!.click()
+  button(`Allow once: ${prompt}`)!.click()
   await settle()
   const refusal = recordedToasts.find((entry) => entry.tone === 'error')
   expect(refusal?.title).toContain("The machine didn't accept this browser's decision.")
   expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(button(`Approve: ${prompt}`)!.disabled).toBe(false)
+  expect(button(`Allow once: ${prompt}`)!.disabled).toBe(false)
 })
 
 test('every refusal says what happened, and none says it was approved', () => {
@@ -142,4 +142,92 @@ test('every refusal says what happened, and none says it was approved', () => {
     expect(message.length).toBeGreaterThan(0)
     expect(message.replace(/nothing was approved/i, '')).not.toContain('approved')
   }
+})
+
+const proposal = {
+  tool: 'gitlab',
+  action: 'merge-request.create-draft',
+  scope: 'project:adea',
+  label: 'Open draft merge requests in adea',
+  short: 'draft MRs in adea',
+}
+
+test('a request carries Octy’s recommendation and the rule Always allow would make', () => {
+  const events = [
+    event('approval.requested', {
+      schemaVersion: 1,
+      requestId: 'int_9',
+      prompt,
+      eligibility: { eligible: true, command: 'pi-durable.lead.approval-answer' },
+      effectDigest,
+      recommendation: { decision: 'allow', reason: 'It only writes a new branch; nothing merges.' },
+      standingRule: proposal,
+    }),
+  ]
+  expect(pendingLeadApprovals(events)).toEqual([
+    {
+      approvalId: 'int_9',
+      prompt,
+      effectDigest,
+      recommendation: 'Recommended: allow. It only writes a new branch; nothing merges.',
+      proposal,
+    },
+  ])
+})
+
+test('Always allow saves the rule first, then allows this one action', async () => {
+  const calls: string[] = []
+  mount({
+    approvals: [{ approvalId: 'int_1', prompt, effectDigest, proposal }],
+    canDecide: true,
+    onDecide: async (approval, decision) => {
+      calls.push(`${decision}:${approval.approvalId}`)
+    },
+    onAlwaysAllow: async (approval, rule) => {
+      calls.push(`rule:${approval.approvalId}:${rule.scope}`)
+    },
+  })
+  expect(document.body.textContent).toContain('Always allow draft MRs in adea')
+  button(`Always allow draft MRs in adea: ${prompt}`)!.click()
+  await settle()
+  expect(calls).toEqual(['rule:int_1:project:adea', 'approve:int_1'])
+})
+
+test('a rule that cannot be saved approves nothing', async () => {
+  const calls: string[] = []
+  mount({
+    approvals: [{ approvalId: 'int_1', prompt, effectDigest, proposal }],
+    canDecide: true,
+    onDecide: async (_approval, decision) => {
+      calls.push(decision)
+    },
+    onAlwaysAllow: async () => {
+      throw new Error('STANDING_RULE_ALWAYS_ASK')
+    },
+  })
+  button(`Always allow draft MRs in adea: ${prompt}`)!.click()
+  await settle()
+  expect(calls).toEqual([])
+  expect(recordedToasts.find((entry) => entry.tone === 'error')?.title).toContain(
+    'Nothing was approved'
+  )
+})
+
+test('an action that always asks offers Allow once and Deny only', () => {
+  mount({
+    approvals: [
+      {
+        approvalId: 'int_1',
+        prompt,
+        effectDigest,
+        proposal: { ...proposal, action: 'invoice.pay', alwaysAsk: 'payments' },
+      },
+    ],
+    canDecide: true,
+    onDecide: async () => undefined,
+    onAlwaysAllow: async () => undefined,
+  })
+  expect(button(`Allow once: ${prompt}`)).not.toBeNull()
+  expect(button(`Deny: ${prompt}`)).not.toBeNull()
+  expect(document.body.textContent).not.toContain('Always allow')
 })

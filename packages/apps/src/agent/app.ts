@@ -1,7 +1,7 @@
 import { defineApp, view } from '@adea-ai/app-sdk/define'
 import { Bot } from '@lucide/solid'
 
-import { threadsUtilities } from '../threads/region'
+import { tasksUtilities } from '../tasks/region'
 
 /**
  * Chat with agents: the conventional workspace, kept mounted once it has shown so a switch back
@@ -20,6 +20,6 @@ export const agentApp = defineApp({
   panels: ['search'],
   // The file keeps the name of the chunk the bundle budgets and the boot warm-up know.
   main: view(() => import('./conventional-workspace-entry'), 'AgentView'),
-  utilities: threadsUtilities,
+  utilities: tasksUtilities,
   keywords: ['chat', 'octy', 'conversations'],
 })

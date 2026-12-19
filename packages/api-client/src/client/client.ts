@@ -45,6 +45,7 @@ import type {
   ProjectMemberRole,
   ProjectSummary,
   ProjectVisibility,
+  TaskFollowUpCommand,
   TaskSummary,
   WorkspaceSummary,
   WorkspaceUpdate,
@@ -64,6 +65,11 @@ import type {
   ApiAgentCreateInput,
   ApiAgentMemoryInput,
   ApiAgentMemoryResponse,
+  ApiAgentProfileDraft,
+  ApiAgentProfilePreview,
+  ApiAgentProfileSaveInput,
+  ApiAgentProfileView,
+  ApiAgentMemoryReview,
   ApiExternalAgentConnected,
   ApiExternalAgentDeliveryStatus,
   ApiExternalAgentHistoryEntry,
@@ -1206,12 +1212,40 @@ export class AgentHqApiClient {
     )
   }
 
-  async createAgent(workspaceId: string, input: ApiAgentCreateInput): Promise<ApiAgentResponse> {
+  async createAgent(
+    workspaceId: string,
+    input: ApiAgentCreateInput,
+    idempotencyKey?: string
+  ): Promise<ApiAgentResponse> {
     return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/agents`, {
       body: JSON.stringify(input),
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
       method: 'POST',
     })
+  }
+
+  /** Whether this workspace keeps draft agents, which an imported setup becomes (#443). */
+  canImportAgentSetup(workspaceId: string): boolean {
+    return this.hasLocalAgent(workspaceId)
+  }
+
+  /** Turns a draft agent on, against the revision the person reviewed. */
+  async enableAgent(
+    workspaceId: string,
+    agentId: string,
+    expectedRevision: number
+  ): Promise<ApiAgentResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/enable`,
+      {
+        body: JSON.stringify({ expectedRevision }),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      }
+    )
   }
 
   async assignAgentToProject(
@@ -1262,6 +1296,48 @@ export class AgentHqApiClient {
     )
   }
 
+  /** An Agent's profile settings, what they run with now, and what can be chosen (`profileSettings`). */
+  async getAgentProfileSettings(
+    workspaceId: string,
+    agentId: string
+  ): Promise<ApiAgentProfileView> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/profile`
+    )
+  }
+
+  /** What a draft would be saved as and run with; nothing is saved. */
+  async previewAgentProfileSettings(
+    workspaceId: string,
+    agentId: string,
+    draft: ApiAgentProfileDraft
+  ): Promise<ApiAgentProfilePreview> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/profile/preview`,
+      {
+        body: JSON.stringify(draft),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      }
+    )
+  }
+
+  /** Saves the previewed draft against the revision the editor opened; a stale one answers 409. */
+  async saveAgentProfileSettings(
+    workspaceId: string,
+    agentId: string,
+    input: ApiAgentProfileSaveInput
+  ): Promise<ApiAgentProfileView> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/profile`,
+      {
+        body: JSON.stringify(input),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'PUT',
+      }
+    )
+  }
+
   /** The facts an Agent keeps across its conversations (an Agent with `keepsMemory`). */
   async listAgentMemory(workspaceId: string, agentId: string): Promise<ApiAgentMemoryResponse> {
     return this.request(
@@ -1294,6 +1370,52 @@ export class AgentHqApiClient {
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(entryId)}`,
       { method: 'DELETE' }
+    )
+  }
+
+  /** Edits one fact an Agent keeps, at the revision the person saw. */
+  async editAgentMemory(
+    workspaceId: string,
+    agentId: string,
+    entryId: string,
+    input: Readonly<{ text: string; expectedRevision: number }>
+  ): Promise<ApiAgentMemoryResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(entryId)}`,
+      {
+        body: JSON.stringify(input),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'PATCH',
+      }
+    )
+  }
+
+  /** Accepts (as reviewed or edited) or rejects one fact an Agent proposed. */
+  async reviewAgentMemory(
+    workspaceId: string,
+    agentId: string,
+    entryId: string,
+    input: ApiAgentMemoryReview
+  ): Promise<ApiAgentMemoryResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(entryId)}/review`,
+      {
+        body: JSON.stringify(input),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      }
+    )
+  }
+
+  /** Forgets every fact and proposal of one Agent, and no other Agent's. */
+  async resetAgentMemory(workspaceId: string, agentId: string): Promise<ApiAgentMemoryResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/reset`,
+      {
+        body: JSON.stringify({ scope: 'agent' }),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      }
     )
   }
 
@@ -1624,6 +1746,16 @@ export class AgentHqApiClient {
 
   async archiveTask(workspaceId: string, taskId: string, command: ApiTaskCommand) {
     return this.taskCommand(workspaceId, taskId, 'archive', {}, command)
+  }
+
+  /** Schedules, cancels or fires one of a task's one-off follow-ups. */
+  async setTaskFollowUp(
+    workspaceId: string,
+    taskId: string,
+    followUp: TaskFollowUpCommand,
+    command: ApiTaskCommand
+  ): Promise<ApiTaskResponse> {
+    return this.taskCommand(workspaceId, taskId, 'follow-up', followUp, command)
   }
 
   async listArtifacts(workspaceId: string): Promise<readonly ArtifactSummary[]> {
@@ -2120,6 +2252,14 @@ export class AgentHqApiClient {
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns?state=awaiting_input`
     )
+  }
+
+  /**
+   * The lead turns across the workspace whose jobs are live (one workspace-scoped read): each
+   * conversation's latest turn when it is dispatched and running or `awaiting_input`.
+   */
+  async getActiveLeadTurns(workspaceId: string): Promise<ApiAwaitingLeadTurnsResponse> {
+    return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns?state=active`)
   }
 
   /**

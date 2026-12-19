@@ -1,6 +1,6 @@
 {
   "name": "@adea-ai/types",
-  "version": "0.165.0",
+  "version": "0.166.0",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -185,6 +185,11 @@
       "types": "./dist/portable-export.d.ts",
       "development": "./src/portable-export.ts",
       "import": "./dist/portable-export.js"
+    },
+    "./agent-setup": {
+      "types": "./dist/agent-setup.d.ts",
+      "development": "./src/agent-setup.ts",
+      "import": "./dist/agent-setup.js"
     },
     "./notification-preferences": {
       "types": "./dist/notification-preferences.d.ts",

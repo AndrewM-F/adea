@@ -110,7 +110,7 @@ import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 type Notice = Readonly<{ tone: 'alert' | 'status'; text: string; leadModel?: string }>
 type ReadyResult = Extract<ModelSetupResult, { kind: 'ready' }>
 
-const ROLE_NAMES = { lead: 'the lead', child: 'threads', direct: 'direct sessions' } as const
+const ROLE_NAMES = { lead: 'the lead', child: 'tasks', direct: 'direct sessions' } as const
 
 function joinNames(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? ''

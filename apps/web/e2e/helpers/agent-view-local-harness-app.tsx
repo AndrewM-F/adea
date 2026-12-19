@@ -17,7 +17,7 @@ import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 import { createDesktopLocalAgentPort } from '../../src/lib/desktop-local-agent'
 
 // The Agent view of an unsigned desktop, as the app mounts it: the production host
-// (WorkspaceNavigation, with its top bar, Settings and Threads) over a real API client in local
+// (WorkspaceNavigation, with its top bar, Settings and Tasks) over a real API client in local
 // mode. The only stand-ins are the shell (the bridge below forwards `local_agent_*` to the Bun
 // sidecar that runs the shell's own local agent on a real Pi host) and the signed-out Adea
 // workspace list the spec answers on the network. Nothing is scripted in the page; the spec starts

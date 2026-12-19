@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  AGENT_NOTIFICATION_LIMIT,
+  agentNotificationChoices,
+  defaultAgentNotificationChoices,
   defaultNotificationPreferences,
+  defaultQuietHours,
   normalizeNotificationPreferences,
 } from '../src/notification-preferences'
 
@@ -31,6 +35,50 @@ describe('notification preference projection', () => {
       notifyErrors: true,
       notificationSound: true,
       completionSound: 'chime',
+      quietHours: defaultQuietHours,
+      agentNotifications: {},
     })
+  })
+
+  test('keeps valid quiet hours and drops a malformed clock or an unknown zone', () => {
+    expect(
+      normalizeNotificationPreferences({
+        quietHours: { enabled: true, from: '21:30', to: '06:00', timeZone: 'America/Puerto_Rico' },
+      }).quietHours
+    ).toEqual({ enabled: true, from: '21:30', to: '06:00', timeZone: 'America/Puerto_Rico' })
+    expect(
+      normalizeNotificationPreferences({
+        quietHours: { enabled: 'yes', from: '25:00', to: '7am', timeZone: 'Mars/Olympus' },
+      }).quietHours
+    ).toEqual(defaultQuietHours)
+  })
+
+  test('keeps per-agent choices, defaults missing switches, and refuses malformed agent ids', () => {
+    const preferences = normalizeNotificationPreferences({
+      agentNotifications: {
+        'agent-1': { finished: true, automationFinding: 'no' },
+        '../etc': { finished: true },
+      },
+    })
+    expect(preferences.agentNotifications).toEqual({
+      'agent-1': { ...defaultAgentNotificationChoices, finished: true },
+    })
+    expect(agentNotificationChoices(preferences, 'agent-1').finished).toBe(true)
+    expect(agentNotificationChoices(preferences, 'agent-2')).toEqual(
+      defaultAgentNotificationChoices
+    )
+    expect(defaultAgentNotificationChoices.finished).toBe(false)
+  })
+
+  test('bounds how many agents keep their own choices', () => {
+    const many = Object.fromEntries(
+      Array.from({ length: AGENT_NOTIFICATION_LIMIT + 5 }, (_, index) => [
+        `agent-${index}`,
+        { finished: true },
+      ])
+    )
+    const kept = normalizeNotificationPreferences({ agentNotifications: many }).agentNotifications
+    expect(Object.keys(kept)).toHaveLength(AGENT_NOTIFICATION_LIMIT)
+    expect(kept['agent-0']).toBeUndefined()
   })
 })

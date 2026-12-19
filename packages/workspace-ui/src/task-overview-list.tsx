@@ -1,0 +1,154 @@
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { ChevronDown, ChevronRight } from '@lucide/solid'
+import { cn } from '@adea-ai/ui/lib/utils'
+import type { JSX } from '@solidjs/web'
+import { For, Show } from 'solid-js'
+
+import {
+  compactAge,
+  TASK_OVERVIEW_STATUS_LABELS,
+  type TaskOverviewGroups,
+  type TaskOverviewItem,
+} from './task-overview-model'
+import { TASK_STATUS_TEXT, TaskStatusRing } from './task-status-ring'
+
+/**
+ * The Tasks list: one row per task, grouped into Important (everything not resolved, in the chosen
+ * order) and Resolved (newest first, folded until opened). A row is the task's ring, its title on
+ * one line with its age at the right edge, and its status word in colour with the latest word on
+ * where it stands. Titles never wrap: they truncate, and the full title is the row's tooltip.
+ */
+export function TaskOverviewList(props: {
+  groups: TaskOverviewGroups
+  now: number
+  selectedId?: string
+  importantOpen: boolean
+  resolvedOpen: boolean
+  onToggleImportant: () => void
+  onToggleResolved: () => void
+  onOpen: (item: TaskOverviewItem) => void
+  /** Shown in place of the groups when both are empty. */
+  empty?: JSX.Element
+}) {
+  const nothing = () => props.groups.important.length === 0 && props.groups.resolved.length === 0
+  return (
+    <Show when={!nothing()} fallback={props.empty}>
+      <div class="flex flex-col gap-3" data-task-overview-list="">
+        <Show when={props.groups.important.length > 0}>
+          <TaskOverviewGroup
+            label="Important"
+            items={props.groups.important}
+            open={props.importantOpen}
+            onToggle={props.onToggleImportant}
+            now={props.now}
+            selectedId={props.selectedId}
+            onOpen={props.onOpen}
+          />
+        </Show>
+        <Show when={props.groups.resolved.length > 0}>
+          <TaskOverviewGroup
+            label="Resolved"
+            items={props.groups.resolved}
+            open={props.resolvedOpen}
+            onToggle={props.onToggleResolved}
+            now={props.now}
+            selectedId={props.selectedId}
+            onOpen={props.onOpen}
+          />
+        </Show>
+      </div>
+    </Show>
+  )
+}
+
+function TaskOverviewGroup(props: {
+  label: string
+  items: readonly TaskOverviewItem[]
+  open: boolean
+  onToggle: () => void
+  now: number
+  selectedId?: string
+  onOpen: (item: TaskOverviewItem) => void
+}) {
+  const id = () => `task-group-${props.label.toLowerCase()}`
+  return (
+    <section aria-labelledby={`${id()}-label`} data-task-group={props.label.toLowerCase()}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        id={`${id()}-label`}
+        aria-expanded={props.open ? 'true' : 'false'}
+        aria-controls={id()}
+        onClick={() => props.onToggle()}
+      >
+        <span class="text-muted-foreground">
+          {props.label} · {props.items.length}
+        </span>
+        <Show when={props.open} fallback={<ChevronRight aria-hidden="true" />}>
+          <ChevronDown aria-hidden="true" />
+        </Show>
+      </Button>
+      <Show when={props.open}>
+        <ul id={id()} class="m-0 flex list-none flex-col p-0">
+          <For each={props.items} keyed={(item) => item.id}>
+            {(item) => (
+              <li>
+                <TaskOverviewRow
+                  item={item()}
+                  now={props.now}
+                  selected={item().id === props.selectedId}
+                  onOpen={() => props.onOpen(item())}
+                />
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </section>
+  )
+}
+
+export function TaskOverviewRow(props: {
+  item: TaskOverviewItem
+  now: number
+  selected?: boolean
+  onOpen: () => void
+}) {
+  const label = () => TASK_OVERVIEW_STATUS_LABELS[props.item.status]
+  return (
+    <Button
+      type="button"
+      variant={props.selected ? 'secondary' : 'ghost'}
+      class="h-auto w-full min-w-0 items-start justify-start"
+      title={props.item.title}
+      aria-current={props.selected ? 'true' : undefined}
+      data-task-row={props.item.id}
+      data-task-status={props.item.status}
+      onClick={() => props.onOpen()}
+    >
+      <span class="flex w-full min-w-0 items-start gap-3 py-1.5">
+        <TaskStatusRing kind={props.item.status} class="mt-0.5" />
+        <span class="flex min-w-0 flex-1 flex-col gap-0.5 text-start font-normal">
+          <span class="flex min-w-0 items-baseline gap-2">
+            <span
+              class={cn(
+                'min-w-0 flex-1 truncate text-sm font-medium',
+                props.item.status === 'resolved' && 'text-muted-foreground'
+              )}
+            >
+              {props.item.title}
+            </span>
+            <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
+              {compactAge(props.item.updatedAt, props.now)}
+            </span>
+          </span>
+          <span class="min-w-0 truncate text-xs text-muted-foreground">
+            <span class={TASK_STATUS_TEXT[props.item.status]}>{label()}</span>
+            <Show when={props.item.update}>{(update) => <> · {update()}</>}</Show>
+          </span>
+        </span>
+      </span>
+    </Button>
+  )
+}

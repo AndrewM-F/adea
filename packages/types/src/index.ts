@@ -1,4 +1,6 @@
 import type { TaskExecutionLocation } from './task-execution'
+import type { TaskFollowUp } from './task-follow-up'
+import type { TaskLeadJob } from './task-lead-job'
 import {
   isRetainedChildRole,
   isRetainedChildTerminalState,
@@ -20,6 +22,7 @@ export * from './identifiers'
 export * from './management'
 export * from './migration-snapshot'
 export * from './native-session-inventory'
+export * from './octy-proactive'
 export type * from './portable-export'
 export * from './retained-child-observation'
 
@@ -55,7 +58,12 @@ export const workspacePermissions = [
 
 export type WorkspacePermission = (typeof workspacePermissions)[number]
 
-export type AgentLifecycleState = 'active' | 'archived' | 'configuration_error'
+/**
+ * `draft` is an agent imported from a setup bundle (#443) and not enabled yet: it is listed and can
+ * be customized, but takes no turns and joins no conversation until the person enables it. Only a
+ * machine's own agents can be drafts today; the signed-in roster has no draft state.
+ */
+export type AgentLifecycleState = 'active' | 'archived' | 'configuration_error' | 'draft'
 /** Read-time availability; only the exact saved pin is checked, never a newer version. */
 export type AgentProfileState =
   | 'available'
@@ -126,6 +134,11 @@ export type AgentSummary = {
    * and in no other agent's (`/agents/<id>/memory`). Absent where nothing serves that route.
    */
   keepsMemory?: boolean
+  /**
+   * Holds its own profile settings: instructions, the skills turned on for it, an optional model and
+   * effort, and where it runs (`/agents/<id>/profile`). Absent where nothing serves that route.
+   */
+  profileSettings?: boolean
   /**
    * An agent that lives with a provider (a Grok Bot, an OpenAI dot), linked from this machine
    * (#387). It answers in the provider, with the provider's one memory for every chat it is in
@@ -374,6 +387,28 @@ export {
   type TaskExecutionLocation,
 } from './task-execution'
 
+export {
+  LEAD_JOB_MOVES,
+  TASK_LEAD_JOB_DELEGATION,
+  TASK_LEAD_JOB_STATES,
+  leadJobLifecycle,
+  leadJobTitle,
+  type TaskLeadJob,
+  type TaskLeadJobState,
+} from './task-lead-job'
+export {
+  TASK_FOLLOW_UP_LIMIT,
+  TASK_FOLLOW_UP_SCHEDULED_LIMIT,
+  TASK_FOLLOW_UP_TITLE_LIMIT,
+  applyTaskFollowUp,
+  readTaskFollowUpCommand,
+  scheduledTaskFollowUps,
+  settleTaskFollowUps,
+  type TaskFollowUp,
+  type TaskFollowUpCommand,
+  type TaskFollowUpOutcome,
+  type TaskFollowUpState,
+} from './task-follow-up'
 export type TaskSummary = Readonly<{
   agentId?: string
   artifactRefs: readonly string[]
@@ -391,7 +426,15 @@ export type TaskSummary = Readonly<{
   createdAt: string
   creator: UserPrincipalRef
   dependencyIds: readonly string[]
+  /** One-off checks the task scheduled for itself, waiting, fired or cancelled. Absent when none. */
+  followUps?: readonly TaskFollowUp[]
   id: string
+  /**
+   * Present when the task is a job the workspace lead spun off from a conversation: the lead
+   * turn's intent, the job's delegation and role, and the job's last observed state. The
+   * conversation is the one that asked for it; the job reports its outcome back there.
+   */
+  job?: TaskLeadJob
   kind: TaskKind
   lifecycleState: TaskLifecycleState
   objective?: string
