@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 
-import { threadsConversationId } from '../../src/agent-threads-layout'
+import { tasksConversationId } from '../../src/agent-tasks-layout'
 
 test('Threads follows the selected conversation while it is shown', () => {
   expect(
-    threadsConversationId({
+    tasksConversationId({
       surface: 'conversation',
       newConversation: false,
       selectedChannelId: 'channel-open',
@@ -14,7 +14,7 @@ test('Threads follows the selected conversation while it is shown', () => {
 
 test('a new conversation has no threads, whatever stays selected underneath', () => {
   expect(
-    threadsConversationId({
+    tasksConversationId({
       surface: 'conversation',
       newConversation: true,
       selectedChannelId: 'channel-previous',
@@ -24,7 +24,7 @@ test('a new conversation has no threads, whatever stays selected underneath', ()
 
 test('a new conversation flag left over on another surface does not hide the selection', () => {
   expect(
-    threadsConversationId({
+    tasksConversationId({
       surface: 'agents',
       newConversation: true,
       selectedChannelId: 'channel-previous',

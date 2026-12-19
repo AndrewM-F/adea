@@ -897,13 +897,15 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 716 (+463 / +152, no new files). Startup and every view stay inside their caps. The total is set
 // to the measured build, gzip rounded up to 256 bytes.
 //
-// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main d31c4ac with and
-// without the Workflows to Automations rename (adea#445: the pane's copy, its chunk's new name,
-// and the shell command fallback): main alone 8,898,158 raw / 3,023,533 gzip / 716 files, with
-// this change 8,898,620 / 3,023,751 / 716 (+462 / +218, no new files). The total is set to the
-// measured build, gzip rounded up to 256 bytes.
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main 91942618 with and
+// without the Tasks sidebar (Threads renamed to Tasks; the task list, detail and steps, its task
+// source, every lead job kept as a Task, task follow-ups, and dictation on the Tasks composers):
+// 8,898,158 raw / 3,023,533 gzip / 716 files, then 8,936,349 / 3,034,517 / 719 (+38,191 /
+// +10,984, three new chunks). The Dev terminal route grows by the shared workspace styles and the
+// shared task modules (+262 raw / +263 gzip) and its cap follows. Startup and every other view stay inside their caps. The total is set
+// to the measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_898_620, gzipBytes: 3_023_872, fileCount: 716 },
+  total: { rawBytes: 8_936_349, gzipBytes: 3_034_624, fileCount: 719 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
@@ -912,7 +914,7 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_133_530, gzipBytes: 359_222 },
+    devTerminal: { rawBytes: 1_133_742, gzipBytes: 359_359 },
     devEditor: { rawBytes: 898_461, gzipBytes: 315_604 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },

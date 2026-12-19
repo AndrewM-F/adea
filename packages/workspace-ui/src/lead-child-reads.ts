@@ -8,7 +8,7 @@ import {
 
 /**
  * The latest child-jobs read per lead turn, shared by everything that shows that turn's children:
- * the conversation's inline block and the Agent view's Threads panel show the same read.
+ * the conversation's inline block and the Agent view's Tasks panel show the same read.
  *
  * Reads are ordered by when they were asked, and each child by its own revision. A read asked
  * later sets the list, but a child it carries at an older revision than one already held keeps the
@@ -92,7 +92,7 @@ const sentInRun = new WeakMap<LeadChildJobsPort, Map<string, Promise<void>>>()
  * none shown).
  *
  * Single-flight per turn: the asks one synchronous run makes for a turn (the inline block and the
- * Threads panel reacting to the same change, for example) share the read that run sent. Such an
+ * Tasks panel reacting to the same change, for example) share the read that run sent. Such an
  * ask is answered by a read sent after the change that caused it, so nothing is served stale. A
  * read asked later, or from another run, is not joined to one already in flight: that read may
  * predate the change the ask is for (a cancel, a child the lead just started), so it gets a read of

@@ -1,4 +1,4 @@
-import type { TaskSummary } from '@adea-ai/types'
+import type { TaskFollowUp, TaskSummary } from '@adea-ai/types'
 import { sql } from 'drizzle-orm'
 import { check, index, integer, jsonb, text, unique, uuid } from 'drizzle-orm/pg-core'
 
@@ -22,6 +22,17 @@ export const taskLifecycleState = appSchema.enum('task_lifecycle_state', [
 ])
 export const taskPriority = appSchema.enum('task_priority', ['low', 'normal', 'high', 'urgent'])
 const taskKind = appSchema.enum('task_kind', ['bug', 'feature', 'chore'])
+/** A job's own state, as the lead turn's child observation last reported it. */
+export const taskLeadJobState = appSchema.enum('task_lead_job_state', [
+  'requested',
+  'dispatched',
+  'running',
+  'awaiting_input',
+  'completed',
+  'failed',
+  'cancelled',
+  'manual_intervention',
+])
 
 export const tasks = appSchema.table(
   'tasks',
@@ -54,14 +65,40 @@ export const tasks = appSchema.table(
     threadRootMessageId: uuid('thread_root_message_id'),
     controlPlaneExecutionRef: text('control_plane_execution_ref'),
     controlPlaneWorkflowRef: text('control_plane_workflow_ref'),
+    /**
+     * A job the workspace lead spun off is a Task: its lead turn's intent, the job's delegation and
+     * role, and the job's last observed state. All four are set together or not at all.
+     */
+    leadIntentId: uuid('lead_intent_id'),
+    leadDelegationId: text('lead_delegation_id'),
+    leadRole: text('lead_role'),
+    leadJobState: taskLeadJobState('lead_job_state'),
+    /** One-off checks the task scheduled for itself (packages/types/src/task-follow-up.ts). */
+    followUps: jsonb('follow_ups')
+      .$type<readonly TaskFollowUp[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
     ...timestampColumns(),
   },
   (table) => [
     unique('tasks_control_plane_id_unique').on(table.controlPlaneTaskId),
     unique('tasks_workspace_id_unique').on(table.workspaceId, table.id),
+    unique('tasks_lead_delegation_unique').on(table.workspaceId, table.leadDelegationId),
+    check(
+      'tasks_lead_job_complete',
+      sql`(${table.leadIntentId} is null and ${table.leadDelegationId} is null and ${table.leadRole} is null and ${table.leadJobState} is null) or (${table.leadIntentId} is not null and ${table.leadDelegationId} is not null and ${table.leadRole} is not null and ${table.leadJobState} is not null)`
+    ),
+    check(
+      'tasks_lead_delegation_valid',
+      sql`${table.leadDelegationId} is null or ${table.leadDelegationId} ~ '^dlg_[0-9A-HJKMNP-TV-Z]{26}$'`
+    ),
     check(
       'tasks_control_plane_id_valid',
       sql`${table.controlPlaneTaskId} ~ '^tsk_[0-9A-HJKMNP-TV-Z]{26}$'`
+    ),
+    check(
+      'tasks_follow_ups_bounded',
+      sql`jsonb_typeof(${table.followUps}) = 'array' and jsonb_array_length(${table.followUps}) <= 20`
     ),
     check('tasks_title_nonempty', sql`length(btrim(${table.title})) > 0`),
     check(

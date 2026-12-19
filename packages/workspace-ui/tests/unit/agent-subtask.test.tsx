@@ -5,8 +5,8 @@ GlobalRegistrator.register()
 
 const { recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
-const { AgentThreads } = await import('../../src/agent-threads')
-const { childHandoff } = await import('../../src/agent-thread-handoff')
+const { AgentTasks } = await import('../../src/agent-tasks')
+const { childHandoff } = await import('../../src/agent-subtask-handoff')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -88,9 +88,23 @@ const child = (state: string) => ({
 
 let childReads = 0
 
+/** The task whose conversation the lead's turn runs in. */
+const task = {
+  id: 'task-1',
+  title: 'Review the settings page',
+  objective: '',
+  lifecycleState: 'in_progress',
+  priority: 'normal',
+  conversation: { channelId: 'c' },
+  createdAt: '2026-11-11T10:00:00.000Z',
+  updatedAt: '2026-11-11T10:00:00.000Z',
+  version: 1,
+} as never
+
 function harness(state: string, reply?: (request: unknown) => Promise<unknown>) {
   const calls: unknown[] = []
   const client = {
+    getAwaitingLeadTurns: async () => ({ leadTurns: [] }),
     getChannelLeadTurns: async () => ({
       leadTurns: [{ intentId: 'i1', state: 'running', dispatchId, messageId: 'm1' }],
     }),
@@ -121,28 +135,40 @@ function harness(state: string, reply?: (request: unknown) => Promise<unknown>) 
   document.body.append(root)
   dispose = render(
     () => (
-      <AgentThreads client={client as never} workspaceId="w" channelId="c" onClose={() => {}} />
+      <AgentTasks
+        client={client as never}
+        workspaceId="w"
+        channelId="c"
+        tasks={{
+          state: () => 'ready',
+          list: () => [task],
+          refresh: () => undefined,
+          complete: async () => undefined,
+          reply: async () => undefined,
+        }}
+        onClose={() => {}}
+      />
     ),
     root
   )
   return calls
 }
 
-const tabNamed = (name: string) =>
-  [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((item) =>
+const subtaskNamed = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('[data-task-subtasks] button')].find((item) =>
     item.textContent?.includes(name)
   )
 
-/** Opens a child's tab once the panel lists it, and waits for its thread. */
+/** Opens the task, then the child job's subtask once the task lists it, and waits for its chat. */
 const openTab = async (name: string) => {
-  await until(() => tabNamed(name) !== undefined, `the ${name} tab`)
-  const tab = tabNamed(name)!
-  tab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
-  tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
-  tab.click()
+  await until(() => document.querySelector('[data-task-row="task-1"]') !== null, 'the task')
+  if (!document.querySelector('[data-task-detail]'))
+    document.querySelector<HTMLButtonElement>('[data-task-row="task-1"]')!.click()
+  await until(() => subtaskNamed(name) !== undefined, `the ${name} subtask`)
+  subtaskNamed(name)!.click()
   await until(
-    () => document.querySelector(`[aria-label="Thread: ${name}"]`) !== null,
-    `the ${name} thread`
+    () => document.querySelector(`[aria-label="Subtask: ${name}"]`) !== null,
+    `the ${name} subtask chat`
   )
 }
 
@@ -198,7 +224,7 @@ test("the lead's handoff is read from the delegate call its subagent link names"
 test("a child job's tab is its own chat: the handoff, its own run, and a reply box", async () => {
   const calls = harness('running')
   await openTab('reviewer')
-  const thread = document.querySelector('[aria-label="Thread: reviewer"]')!
+  const thread = document.querySelector('[aria-label="Subtask: reviewer"]')!
   expect(thread.querySelector('[aria-label="Handoff from Octy"]')!.textContent).toBe(
     'Octy asked reviewerReview the settings page for layout bugs.'
   )
@@ -249,7 +275,7 @@ test('a refused reply says why, keeps the draft, and a retry repeats the same re
 test('a finished child keeps its thread but takes no reply and offers no cancel', async () => {
   harness('completed')
   await openTab('reviewer')
-  const thread = document.querySelector('[aria-label="Thread: reviewer"]')!
+  const thread = document.querySelector('[aria-label="Subtask: reviewer"]')!
   expect(thread.querySelector('textarea')).toBeNull()
   // The state badge says it finished; no line explains replies, and no dead Cancel job shows.
   expect(thread.textContent).not.toContain('Replies reach')
@@ -259,7 +285,7 @@ test('a finished child keeps its thread but takes no reply and offers no cancel'
 test('a running child offers Cancel job in its thread', async () => {
   harness('running')
   await openTab('reviewer')
-  const thread = document.querySelector('[aria-label="Thread: reviewer"]')!
+  const thread = document.querySelector('[aria-label="Subtask: reviewer"]')!
   expect(thread.querySelector('[aria-label="Cancel job: reviewer"]')).not.toBeNull()
 })
 
@@ -311,7 +337,7 @@ test('a poll that re-reads the same child keeps its tab, its draft and its retry
     await pollNow(polls)
     await pollNow(polls)
     // The same thread is still open, with the same reply box and draft.
-    expect(document.querySelector('[aria-label="Thread: reviewer"]')).not.toBeNull()
+    expect(document.querySelector('[aria-label="Subtask: reviewer"]')).not.toBeNull()
     expect(document.querySelector('textarea')).toBe(textarea)
     expect((textarea as HTMLTextAreaElement).value).toBe('Ship it')
     refuse = false
