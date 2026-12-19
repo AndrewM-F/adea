@@ -8,6 +8,40 @@ import { dirname, join, resolve } from 'node:path'
 const root = resolve(import.meta.dir, '../..')
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8')
 
+test('the hosted workflow hands protected intake exactly one encrypted artifact per target', () => {
+  type Job = {
+    env?: { DESKTOP_PLATFORM?: string }
+    strategy?: { matrix?: { include?: { platform: string }[] } }
+    steps?: { uses?: string; with?: { name?: string; path?: string } }[]
+  }
+  const workflow = Bun.YAML.parse(read('.github/workflows/desktop-release.yml')) as {
+    jobs: Record<string, Job>
+  }
+  const artifacts = Object.values(workflow.jobs).flatMap((job) =>
+    (job.steps ?? [])
+      .filter((step) => step.uses?.startsWith('actions/upload-artifact@'))
+      .flatMap((step) => {
+        const platforms = job.strategy?.matrix?.include?.map(({ platform }) => platform) ?? [
+          job.env?.DESKTOP_PLATFORM,
+        ]
+        return platforms.map((platform) => ({
+          name: step.with?.name?.replace('${{ env.DESKTOP_PLATFORM }}', platform ?? ''),
+          path: step.with?.path,
+        }))
+      })
+  )
+  expect(artifacts.map(({ name }) => name).toSorted()).toEqual([
+    'desktop-linux-arm64',
+    'desktop-linux-x64',
+    'desktop-macos-arm64',
+    'desktop-macos-x64',
+    'desktop-windows-x64',
+  ])
+  expect(new Set(artifacts.map(({ path }) => path))).toEqual(
+    new Set(['desktop-hosted-ciphertext/*.age'])
+  )
+})
+
 type GitLabJob = {
   extends?: string | string[]
   needs?: ({ job: string; artifacts?: boolean; optional?: boolean } | string)[]

@@ -180,16 +180,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-      # The receipt (framework/windows-signing/v1) holds file names, sizes, SHA-256 digests and
-      # the signer subject and thumbprint, nothing secret. It stays outside the sealed set.
-      - name: Hand off the Windows signing receipt
-        if: matrix.platform == 'windows-x64'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: signing-windows-x64
-          path: ${{ runner.temp }}/signing-windows-x64.json
-          if-no-files-found: error
-          retention-days: 1
 
   build_intel:
     name: Build Adea macos-x64
