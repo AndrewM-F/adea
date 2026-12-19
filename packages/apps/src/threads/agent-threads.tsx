@@ -18,6 +18,7 @@ export function AgentThreadsView() {
           approvals={threads().approvals}
           memoryProposals={threads().memoryProposals}
           isOwner={threads().isOwner}
+          alwaysAllow={threads().alwaysAllow}
           access={threads().access}
           onOpenSession={threads().onOpenSession}
           renderAgentPane={threads().renderAgentPane}

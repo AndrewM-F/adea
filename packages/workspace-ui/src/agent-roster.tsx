@@ -1,5 +1,5 @@
 import type { ApiExternalAgentLink } from '@adea-ai/api-client'
-import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
+import { isDeviceLeadProfilePin, type AgentSummary, type ProjectSummary } from '@adea-ai/types'
 import { Bot, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
 import {
   createMemo,
@@ -717,7 +717,15 @@ function AgentCustomizationForm(props: {
         <Show when={props.agent.keepsMemory && props.memory}>
           {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
         </Show>
-        <Show when={props.rules}>
+        {/* Rules apply to the turns this machine's Pi host runs: the Octy lead profile's. */}
+        <Show
+          when={
+            isDeviceLeadProfilePin({
+              profileId: props.agent.profile.id,
+              profileVersion: props.agent.profile.version,
+            }) && props.rules
+          }
+        >
           {(rules) => <AgentRulesSection agent={props.agent} service={rules()} />}
         </Show>
         <div class="flex flex-wrap items-center gap-3">

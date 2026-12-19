@@ -56,7 +56,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { CornerBadge, cornerBadgeLabel } from '@adea-ai/ui/components/ui/badge'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from '@lucide/solid'
-import type { WorkspaceSummary } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, type WorkspaceSummary } from '@adea-ai/types'
 import {
   AGENT_THREADS_OVERLAY_QUERY,
   threadsConversationId,
@@ -69,6 +69,7 @@ import type {
   UsageLimitAccount,
   WorkspacePlatformServices,
   WorkspacePluginsProvider,
+  OctyRuleDraft,
 } from '@adea-ai/workspace-ui/platform'
 import type { RegistryPluginsProviderOptions } from '@adea-ai/workspace-ui/plugins'
 import { installComposerSendKey } from '@adea-ai/workspace-ui/composer-send-key'
@@ -2260,6 +2261,24 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     },
     get isOwner() {
       return viewerOwnsWorkspace()
+    },
+    // Always allow on the lead's approvals (#448): a rule for the Octy lead, kept by this
+    // machine's Pi host. Absent where no host keeps rules; approvals then offer Allow once.
+    get alwaysAllow() {
+      const rules = props.services.standingRules
+      const workspaceId = props.activeWorkspace?.id
+      if (!rules || !workspaceId) return undefined
+      return (proposal: OctyRuleDraft, approvalId: string) =>
+        rules.grant(
+          { workspaceId, profileId: DEVICE_LEAD_PROFILE_PIN.profileId },
+          {
+            tool: proposal.tool,
+            action: proposal.action,
+            scope: proposal.scope,
+            label: proposal.label,
+          },
+          approvalId
+        )
     },
     get access() {
       return { state: relayAccess(), onReview: () => openSettings('machines') }
