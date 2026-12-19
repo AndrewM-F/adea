@@ -81,6 +81,8 @@ import {
   childPublicationsOf,
   childrenOf,
   childTargetOf,
+  memoryProposalsOf,
+  memoryProposalsSealOf,
   progressOf,
   recordLeadStep,
   RUNTIME_CHANGED,
@@ -1453,6 +1455,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
       }
     }
     store.saveLeadTurnStatus(intentId, status)
+    // The memory the lead proposed waits for the person's review once its turn has finished; it is
+    // filed on the read that first sees the turn completed, so a proposal the person rejected is
+    // never filed again. No turn is given a proposal: only accepted facts reach a prompt.
+    if (
+      step === 'status' &&
+      (turn.status as Json).state !== 'completed' &&
+      (status as Json).state === 'completed'
+    )
+      await fileMemoryProposals(turn, answers, source)
     switch (step) {
       case 'progress':
         return {
@@ -1489,6 +1500,29 @@ export function createLocalAgent(options: LocalAgentOptions) {
         }
       default:
         return { leadTurn: status }
+    }
+  }
+
+  /** Files a finished turn's proposals as pending memory for its agent; a bad list files nothing. */
+  async function fileMemoryProposals(
+    turn: StoredLeadTurn,
+    answers: readonly RelayLeadAnswer[],
+    source: Pick<LocalHostSession, 'workspaceId' | 'content'> | undefined
+  ) {
+    const seal = memoryProposalsSealOf(answers)
+    if (!seal || !source) return
+    const plaintext = await contentOf(source)
+      .openField(turn.messageId, 'memory-proposals', seal)
+      .catch(() => undefined)
+    if (plaintext === undefined) return
+    for (const proposal of memoryProposalsOf(plaintext)) {
+      const filed = await proposeAgentMemory({
+        intentId: turn.intentId,
+        text: proposal.text,
+        key: proposal.key,
+      })
+      // A full review list or a chat without memory takes no more.
+      if (filed.status === 409 || filed.status === 404) return
     }
   }
 

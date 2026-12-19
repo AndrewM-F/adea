@@ -220,6 +220,118 @@ describe("an agent's memory review", () => {
   })
 })
 
+describe("the lead's proposals from its host", () => {
+  /** The host's status answer for a finished turn, with its proposals sealed beside it. */
+  const completed = async (
+    context: Context,
+    intentId: string,
+    proposals: readonly { key: string; text: string; callId: string }[]
+  ) => {
+    const turn = context.store.leadTurn(intentId)!
+    const memoryProposals = await context.local.content.sealField(
+      turn.messageId,
+      'memory-proposals',
+      JSON.stringify(proposals)
+    )
+    const body = {
+      data: {
+        intentId,
+        dispatchId: 'dsp-1',
+        state: 'completed',
+        status: { state: 'completed', result: { outcome: 'completed' } },
+        memoryProposals,
+      },
+    }
+    return context.call('POST', `/lead-turns/${intentId}/relay/status`, {
+      answers: [
+        {
+          operation: 'pi-durable.lead.status',
+          plaintext: Buffer.from(JSON.stringify({ status: 200, body })).toString('base64url'),
+          result: { targetDeviceId: 'dev' },
+        },
+      ],
+    })
+  }
+
+  test("a finished turn's proposals wait for review once, and a rejected one never returns", async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { intentId } = await chatTurn(context, octy.id)
+    const proposals = [
+      { key: 'pi-memory-1', text: 'Ships on Thursdays', callId: 'call-1' },
+      { key: 'pi-memory-2', text: 'Prefers short answers', callId: 'call-2' },
+    ]
+    expect((await completed(context, intentId, proposals)).status).toBe(200)
+    const view = await memoryOf(context, octy.id)
+    expect(view.memory).toEqual([])
+    // Filed in the same instant, so their order is not asserted.
+    expect(view.proposals.map((entry) => entry.text).toSorted()).toEqual([
+      'Prefers short answers',
+      'Ships on Thursdays',
+    ])
+    expect(view.proposals[0]).toMatchObject({
+      status: 'pending',
+      source: { kind: 'conversation', available: true },
+    })
+    // Pending proposals are never given to a turn.
+    expect(context.store.agentMemory(octy.id, 'active')).toEqual([])
+
+    const shorter = view.proposals.find((entry) => entry.text === 'Prefers short answers')!
+    await context.call('POST', `/agents/${octy.id}/memory/${shorter.id}/review`, {
+      decision: 'reject',
+      expectedRevision: 1,
+    })
+    // A later read of the finished turn files nothing again.
+    await completed(context, intentId, proposals)
+    expect((await memoryOf(context, octy.id)).proposals.map((entry) => entry.text)).toEqual([
+      'Ships on Thursdays',
+    ])
+  })
+
+  test("a turn's proposals are its own agent's, and a list that does not open files nothing", async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const ada = (
+      await context.call(
+        'POST',
+        '/agents',
+        { name: 'Ada', roleSummary: 'Research' },
+        { 'Idempotency-Key': crypto.randomUUID() }
+      )
+    ).body.agent
+    const { intentId } = await chatTurn(context, ada.id)
+    await completed(context, intentId, [{ key: 'k', text: 'Reads papers on Mondays', callId: 'c' }])
+    expect((await memoryOf(context, ada.id)).proposals.map((entry) => entry.text)).toEqual([
+      'Reads papers on Mondays',
+    ])
+    expect((await memoryOf(context, octy.id)).proposals).toEqual([])
+
+    const other = await chatTurn(context, octy.id)
+    const misbound = await context.local.content.sealField(
+      intentId,
+      'memory-proposals',
+      JSON.stringify([{ key: 'x', text: 'Never filed', callId: 'c' }])
+    )
+    const body = {
+      data: {
+        state: 'completed',
+        status: { state: 'completed', result: { outcome: 'completed' } },
+        memoryProposals: misbound,
+      },
+    }
+    await context.call('POST', `/lead-turns/${other.intentId}/relay/status`, {
+      answers: [
+        {
+          operation: 'pi-durable.lead.status',
+          plaintext: Buffer.from(JSON.stringify({ status: 200, body })).toString('base64url'),
+          result: { targetDeviceId: 'dev' },
+        },
+      ],
+    })
+    expect((await memoryOf(context, octy.id)).proposals).toEqual([])
+  })
+})
+
 describe("an agent's memory stays its own", () => {
   test("no agent sees, reviews or forgets another's memory, and Reset clears one agent only", async () => {
     const context = setup()

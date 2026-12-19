@@ -344,6 +344,40 @@ export function recordLeadStep(
   }
 }
 
+/**
+ * The memory the lead proposed in the turn, sealed beside its status read (field
+ * `memory-proposals` under the turn prompt's message), when the host sent any.
+ */
+export function memoryProposalsSealOf(
+  answers: readonly RelayLeadAnswer[]
+): Readonly<{ ckv: number; nonce: string; ciphertext: string }> | undefined {
+  const answer = answerFor(answers, 'pi-durable.lead.status')
+  const data = answer ? dataOf(answer) : undefined
+  const seal = isRecord(data?.memoryProposals) ? data.memoryProposals : undefined
+  return seal &&
+    typeof seal.ckv === 'number' &&
+    typeof seal.nonce === 'string' &&
+    typeof seal.ciphertext === 'string'
+    ? { ckv: seal.ckv, nonce: seal.nonce, ciphertext: seal.ciphertext }
+    : undefined
+}
+
+/** The proposals a host's sealed list holds: each one's key and text; anything else is dropped. */
+export function memoryProposalsOf(plaintext: string): readonly { key: string; text: string }[] {
+  let list: unknown
+  try {
+    list = JSON.parse(plaintext)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(list)) return []
+  return list.flatMap((entry: unknown) =>
+    isRecord(entry) && typeof entry.key === 'string' && typeof entry.text === 'string'
+      ? [{ key: entry.key, text: entry.text }]
+      : []
+  )
+}
+
 /** Progress events as the host reports them, projected to the product's few public fields. */
 export function progressOf(answers: readonly RelayLeadAnswer[], afterSequence: number) {
   const answer = answerFor(answers, 'pi-durable.lead.progress')
