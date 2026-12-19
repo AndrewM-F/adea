@@ -1,7 +1,7 @@
 import type { UserPrincipalRef } from '@adea-ai/types'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm'
 
-import type { AgentHqDatabase } from './connection'
+import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
   externalAgentConnections,
   externalAgentDeliveries,
@@ -78,7 +78,7 @@ export class ExternalAgentConnectionLimitError extends Error {
 
 export class ExternalAgentDeliveryConflictError extends Error {
   constructor() {
-    super('External agent delivery key reused with another claim')
+    super('External agent delivery key reused with different admission details')
     this.name = 'ExternalAgentDeliveryConflictError'
   }
 }
@@ -154,11 +154,12 @@ export async function listExternalAgentConnections(
 }
 
 async function ownedConnection(
-  database: AgentHqDatabase,
+  database: AgentHqDatabase | AgentHqTransaction,
   principal: UserPrincipalRef,
-  connectionId: string
+  connectionId: string,
+  lock = false
 ) {
-  const [row] = await database
+  const query = database
     .select(connectionColumns)
     .from(externalAgentConnections)
     .where(
@@ -168,6 +169,7 @@ async function ownedConnection(
       )
     )
     .limit(1)
+  const [row] = await (lock ? query.for('update') : query)
   return row
 }
 
@@ -217,8 +219,8 @@ export async function revokeExternalAgentConnection(
 
 /**
  * Records what the device is about to send, before it sends it. The device keeps the claim it
- * minted; a retry with the same key and claim is the same delivery, and the same key with another
- * claim is refused. Undefined when the person has no such live link.
+ * minted; a retry with the same claim, purpose and conversation is the same delivery. Reusing
+ * the key with different admission details is refused. Undefined when the person has no live link.
  */
 export async function recordExternalAgentDelivery(
   database: AgentHqDatabase,
@@ -233,27 +235,37 @@ export async function recordExternalAgentDelivery(
     claimExpiresAt: Date
   }>
 ): Promise<ExternalAgentDeliveryRecord | undefined> {
-  const connection = await ownedConnection(database, principal, connectionId)
-  if (!connection || connection.state === 'revoked') return undefined
-  await database
-    .insert(externalAgentDeliveries)
-    .values({ connectionId, ...input })
-    .onConflictDoNothing({
-      target: [externalAgentDeliveries.connectionId, externalAgentDeliveries.deliveryKey],
-    })
-  const [row] = await database
-    .select({ ...deliveryColumns, claimDigest: externalAgentDeliveries.claimDigest })
-    .from(externalAgentDeliveries)
-    .where(
-      and(
-        eq(externalAgentDeliveries.connectionId, connectionId),
-        eq(externalAgentDeliveries.deliveryKey, input.deliveryKey)
+  // Admission and revocation serialize on the connection row. If revoked first, the
+  // device cannot mint a claim that escapes the cancellation transaction.
+  return database.transaction(async (transaction) => {
+    const connection = await ownedConnection(transaction, principal, connectionId, true)
+    if (!connection || connection.state === 'revoked') return undefined
+    await transaction
+      .insert(externalAgentDeliveries)
+      .values({ connectionId, ...input })
+      .onConflictDoNothing({
+        target: [externalAgentDeliveries.connectionId, externalAgentDeliveries.deliveryKey],
+      })
+    const [row] = await transaction
+      .select({ ...deliveryColumns, claimDigest: externalAgentDeliveries.claimDigest })
+      .from(externalAgentDeliveries)
+      .where(
+        and(
+          eq(externalAgentDeliveries.connectionId, connectionId),
+          eq(externalAgentDeliveries.deliveryKey, input.deliveryKey)
+        )
       )
+      .limit(1)
+    if (
+      !row ||
+      row.claimDigest !== input.claimDigest ||
+      row.conversationRef !== input.conversationRef ||
+      row.purpose !== input.purpose
     )
-    .limit(1)
-  if (!row || row.claimDigest !== input.claimDigest) throw new ExternalAgentDeliveryConflictError()
-  const { claimDigest: _claimDigest, ...delivery } = row
-  return delivery
+      throw new ExternalAgentDeliveryConflictError()
+    const { claimDigest: _claimDigest, ...delivery } = row
+    return delivery
+  })
 }
 
 /**
@@ -379,8 +391,30 @@ export async function storeExternalAgentReply(
   database: AgentHqDatabase,
   target: ExternalAgentReplyTarget,
   input: Readonly<{ replyId: string; sealed: ExternalAgentSeal }>
-): Promise<'stored' | 'duplicate'> {
+): Promise<'stored' | 'duplicate' | { refused: ExternalAgentReplyRefusal }> {
   return database.transaction(async (transaction) => {
+    // The claim was checked before the reply was sealed. Recheck under the same locks as
+    // revocation/cancellation before persisting anything, including an already-issued target.
+    const [connection] = await transaction
+      .select({ state: externalAgentConnections.state })
+      .from(externalAgentConnections)
+      .where(eq(externalAgentConnections.id, target.connectionId))
+      .for('update')
+    if (!connection) return { refused: 'connection_unknown' }
+    if (connection.state === 'revoked') return { refused: 'connection_revoked' }
+    const [delivery] = await transaction
+      .select(deliveryColumns)
+      .from(externalAgentDeliveries)
+      .where(
+        and(
+          eq(externalAgentDeliveries.id, target.deliveryId),
+          eq(externalAgentDeliveries.connectionId, target.connectionId)
+        )
+      )
+      .for('update')
+    if (!delivery) return { refused: 'claim_unknown' }
+    if (delivery.state === 'cancelled') return { refused: 'delivery_cancelled' }
+    if (delivery.claimExpiresAt.getTime() <= Date.now()) return { refused: 'claim_expired' }
     const inserted = await transaction
       .insert(externalAgentReplies)
       .values({

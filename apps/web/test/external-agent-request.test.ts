@@ -501,6 +501,22 @@ test('a claim from another link never matches, and a revoked link refuses its re
   )
   expect(((await sent.json()) as { delivery: { state: string } }).delivery.state).toBe('sent')
 
+  // The link was live during target lookup but revoked while the reply was being sealed.
+  const raced = await externalAgentMcpResponse(
+    mcp(first.token, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'reply', arguments: { claim, text: 'late', reply_id: 'race' } },
+    }),
+    { ...memory.store, store: async () => ({ refused: 'connection_revoked' }) }
+  )
+  expect(((await raced.json()) as { result: unknown }).result).toMatchObject({
+    isError: true,
+    structuredContent: { refused: 'connection_revoked' },
+  })
+  expect(memory.replies).toHaveLength(0)
+
   await externalAgentRevokeResponse(
     new Request('https://adea.test/x', { method: 'DELETE' }),
     memory.store,

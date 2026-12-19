@@ -19,7 +19,13 @@ import {
 } from '../../src/external-agent-bindings'
 import {
   createExternalAgentConnection,
+  ExternalAgentDeliveryConflictError,
+  externalAgentReplyTarget,
+  listExternalAgentReplies,
+  recordExternalAgentDelivery,
   revokeExternalAgentConnection,
+  settleExternalAgentDelivery,
+  storeExternalAgentReply,
 } from '../../src/external-agents'
 import { createUserWithAuthIdentity } from '../../src/identity'
 import { createProject } from '../../src/projects'
@@ -155,6 +161,66 @@ describe.skipIf(!connectionUrl)('external agent bindings (#387)', () => {
         })
       )
     ).toBe('not_found')
+  })
+
+  test('revocation and cancellation reject already-resolved reply claims, and retries preserve conversation custody', async () => {
+    const owner = await person('owner')
+    const linked = await link(owner)
+    const now = new Date()
+    const input = {
+      deliveryKey: 'delivery-1',
+      purpose: 'message' as const,
+      conversationRef: `conv_${'a'.repeat(64)}`,
+      claimDigest: randomBytes(32).toString('hex'),
+      answerDueAt: new Date(now.getTime() + 60_000),
+      claimExpiresAt: new Date(now.getTime() + 120_000),
+    }
+    const first = await recordExternalAgentDelivery(connection.db, owner, linked.id, input)
+    expect(first).toBeDefined()
+    expect(await recordExternalAgentDelivery(connection.db, owner, linked.id, input)).toEqual(first)
+    await expect(
+      recordExternalAgentDelivery(connection.db, owner, linked.id, {
+        ...input,
+        conversationRef: `conv_${'b'.repeat(64)}`,
+      })
+    ).rejects.toBeInstanceOf(ExternalAgentDeliveryConflictError)
+    const target = await externalAgentReplyTarget(connection.db, {
+      connectionId: linked.id,
+      claimDigest: input.claimDigest,
+      now,
+    })
+    if ('refused' in target) throw new Error(target.refused)
+    await settleExternalAgentDelivery(connection.db, owner, linked.id, input.deliveryKey, {
+      state: 'cancelled',
+    })
+    const sealed = { enc: 'sealed-key', ciphertext: 'sealed-body' }
+    expect(
+      await storeExternalAgentReply(connection.db, target, { replyId: 'reply-1', sealed })
+    ).toEqual({ refused: 'delivery_cancelled' })
+
+    const next = {
+      ...input,
+      deliveryKey: 'delivery-2',
+      claimDigest: randomBytes(32).toString('hex'),
+    }
+    await recordExternalAgentDelivery(connection.db, owner, linked.id, next)
+    const active = await externalAgentReplyTarget(connection.db, {
+      connectionId: linked.id,
+      claimDigest: next.claimDigest,
+      now,
+    })
+    if ('refused' in active) throw new Error(active.refused)
+    await revokeExternalAgentConnection(connection.db, owner, linked.id)
+    expect(
+      await storeExternalAgentReply(connection.db, active, { replyId: 'reply-2', sealed })
+    ).toEqual({ refused: 'connection_revoked' })
+    expect(await listExternalAgentReplies(connection.db, owner, linked.id)).toEqual([])
+    expect(
+      await recordExternalAgentDelivery(connection.db, owner, linked.id, {
+        ...next,
+        deliveryKey: 'delivery-3',
+      })
+    ).toBeUndefined()
   })
 
   test('only the link owner marks it set up or posts its replies, in its own direct chat', async () => {
