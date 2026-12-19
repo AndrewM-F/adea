@@ -22,6 +22,7 @@ import type {
   AutomationStepWorker,
   AutomationWebhookEndpoint,
   AutomationsService,
+  BackgroundWorkHold,
 } from '@adea-ai/workspace-ui/platform'
 
 import { invoke } from './desktop-bridge'
@@ -42,6 +43,7 @@ const SKIP_REASONS: readonly AutomationSkipReason[] = [
   'concurrency_limit',
   'expired',
   'precheck',
+  'background_paused',
 ]
 
 function record(value: unknown): Fields {
@@ -306,6 +308,21 @@ function decodeStepWorker(value: Fields): AutomationStepWorker {
   }
 }
 
+/** The host's `{ background, finishing }` answer (adea#442). */
+function decodeBackgroundWork(value: unknown): BackgroundWorkHold {
+  const answer = record(value)
+  const item = record(answer.background)
+  if (item.state !== 'running' && item.state !== 'paused') throw new Error('corrupt_state')
+  if (typeof item.lead !== 'boolean') throw new Error('corrupt_state')
+  return {
+    state: item.state,
+    revision: count(item.revision),
+    lead: item.lead,
+    finishing: count(answer.finishing),
+    ...texts(item, ['pausedAt', 'resumedAt'] as const),
+  }
+}
+
 function decodeCheckout(value: unknown): AutomationCheckout {
   const item = record(value)
   return { worktreeId: text(item.worktreeId), label: text(item.label) }
@@ -407,6 +424,19 @@ export const desktopAutomationsService: AutomationsService = Object.freeze({
   stepWorker: async (workspaceId) => decodeStepWorker(await call(workspaceId, 'worker')),
   setStepWorker: async (workspaceId, worktreeId) =>
     decodeStepWorker(await call(workspaceId, 'workerSet', { worktreeId })),
+  background: async (workspaceId, agent) =>
+    decodeBackgroundWork(
+      await call(workspaceId, 'background', { agentId: agent.id, lead: agent.lead })
+    ),
+  setBackground: async (workspaceId, agent, state, expectedRevision) =>
+    decodeBackgroundWork(
+      await call(workspaceId, 'backgroundSet', {
+        agentId: agent.id,
+        lead: agent.lead,
+        state,
+        expectedRevision,
+      })
+    ),
   checkouts: async (workspaceId) => {
     const checkouts = (await call(workspaceId, 'checkouts')).checkouts
     if (!Array.isArray(checkouts)) throw new Error('corrupt_state')

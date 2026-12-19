@@ -387,6 +387,7 @@ const SKIP_REASON_TEXT: Readonly<Record<AutomationSkipReason, string>> = {
   concurrency_limit: 'it was already running as often as it may',
   expired: 'it was due while this computer was off',
   precheck: 'its precheck said no',
+  background_paused: 'background work was paused',
 }
 
 /**

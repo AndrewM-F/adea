@@ -66,6 +66,8 @@ import {
   automationTrust,
   type AutomationDraft,
 } from './automations-model'
+import { BackgroundWorkCard } from './background-work-card'
+import type { BackgroundWorkAgent } from './background-work-model'
 
 const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const when = (iso: string) => new Date(iso).toLocaleString()
@@ -84,7 +86,12 @@ const stepBadge = (state: AutomationStepRun['state']) =>
         ? 'info'
         : 'outline'
 
-export function AutomationsPane(props: { service: AutomationsService; workspaceId: string }) {
+export function AutomationsPane(props: {
+  service: AutomationsService
+  workspaceId: string
+  /** The workspace lead: shows its Background work card (adea#442) above the list. */
+  agent?: BackgroundWorkAgent
+}) {
   const [available, setAvailable] = createSignal(false)
   const [automations, setAutomations] = createSignal<readonly Automation[]>()
   const [busy, setBusy] = createSignal<string>()
@@ -321,6 +328,21 @@ export function AutomationsPane(props: { service: AutomationsService; workspaceI
             >
               {(list) => (
                 <>
+                  <Show when={props.agent}>
+                    {(agent) => (
+                      <div class="p-4 pb-0">
+                        <BackgroundWorkCard
+                          service={props.service}
+                          workspaceId={props.workspaceId}
+                          agent={agent()}
+                          sources={{
+                            automationsOn: list().filter((item) => item.nextRunAt).length,
+                            eventStarts: list().filter((item) => item.webhook).length,
+                          }}
+                        />
+                      </div>
+                    )}
+                  </Show>
                   <StepWorkerRow
                     worker={worker()}
                     checkouts={checkouts()}

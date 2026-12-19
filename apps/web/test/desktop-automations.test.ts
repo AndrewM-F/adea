@@ -390,3 +390,43 @@ test('an older shell is asked by the old command after refusing the new one', as
     `user_workflows:approve:{"workflowId":"${stored.workflowId}","version":2,"grant":"unattended"}`,
   ])
 })
+
+test('background work (adea#442): the agent and revision go to the shell; the hold is decoded strictly', async () => {
+  const asked: unknown[] = []
+  let answer: unknown = {
+    background: {
+      workspaceId: stored.workspaceId,
+      agentId: 'agt_01JABCDEF0123456789ABCDEFA',
+      state: 'paused',
+      lead: true,
+      revision: 3,
+      changedBy: 'svc_agent-hq',
+      pausedAt: '2026-12-19T13:40:00Z',
+    },
+    finishing: 1,
+  }
+  ;(globalThis as { window?: unknown }).window = {
+    __adeaDesktop: {
+      invoke: async (_cmd: string, args?: Record<string, unknown>) => {
+        asked.push([args?.operation, args?.input])
+        return answer
+      },
+      listen: async () => () => undefined,
+    },
+  }
+  const agent = { id: 'agent-octy', lead: true }
+  expect(await desktopAutomationsService.background!('w', agent)).toEqual({
+    state: 'paused',
+    revision: 3,
+    lead: true,
+    finishing: 1,
+    pausedAt: '2026-12-19T13:40:00Z',
+  })
+  await desktopAutomationsService.setBackground!('w', agent, 'running', 3)
+  expect(asked).toEqual([
+    ['background', { agentId: 'agent-octy', lead: true }],
+    ['backgroundSet', { agentId: 'agent-octy', lead: true, state: 'running', expectedRevision: 3 }],
+  ])
+  answer = { background: { state: 'stopped', lead: true, revision: 1 }, finishing: 0 }
+  await expect(desktopAutomationsService.background!('w', agent)).rejects.toThrow('corrupt_state')
+})
