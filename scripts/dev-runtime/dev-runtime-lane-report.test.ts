@@ -15,10 +15,11 @@
  * git-ignored artifacts tree, and each test removes its own directory.
  */
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { Effect } from 'effect'
 import { existsSync, readFileSync, rmdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { writeLaneSummary } from './dev-runtime-lane-report.ts'
+import { runLaneMain, writeLaneSummary } from './dev-runtime-lane-report.ts'
 
 const root = resolve(new URL('../..', import.meta.url).pathname)
 const written: string[] = []
@@ -209,4 +210,29 @@ describe('the dev-runtime lane report writer', () => {
     expect(existsSync(join(root, dir))).toBe(true)
     expect(existsSync(summaryPath)).toBe(true)
   })
+})
+
+test('the CLI passes the lane result to process exit after running its finalizer', async () => {
+  const events: string[] = []
+  const stopped = new Error('exit invoked')
+  const program = Effect.succeed(7).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        events.push('finalized')
+      })
+    )
+  )
+  const previous = process.exitCode
+  try {
+    process.exitCode = undefined
+    await expect(
+      runLaneMain(program, (code) => {
+        events.push(`exit:${code}`)
+        throw stopped
+      })
+    ).rejects.toBe(stopped)
+    expect(events).toEqual(['finalized', 'exit:7'])
+  } finally {
+    process.exitCode = previous
+  }
 })
