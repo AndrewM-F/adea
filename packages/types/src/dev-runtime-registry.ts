@@ -2067,7 +2067,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.session.create': {
-    body: "{ projectId: string; repoId: string; worktreeId: string; taskId?: string; agentProfileId?: string; agentProfileVersion?: integer; harnessInstallationId?: string; executionMode?: 'local'|'worktree'|'sandbox' }",
+    body: "{ projectId: string; repoId: string; worktreeId: string; taskId?: string; agentProfileId?: string; agentProfileVersion?: integer; harnessInstallationId?: string; executionMode?: 'local'|'worktree'|'sandbox'; access?: 'write'|'locked_read_only' }",
     capabilities: ['dev.session.manage'],
     reply: 'RuntimeSession',
     resource: null,

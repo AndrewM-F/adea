@@ -1812,7 +1812,7 @@
     "dev.session.create": {
       "capabilities": ["dev.session.manage"],
       "resource": null,
-      "body": "{ projectId: string; repoId: string; worktreeId: string; taskId?: string; agentProfileId?: string; agentProfileVersion?: integer; harnessInstallationId?: string; executionMode?: 'local'|'worktree'|'sandbox' }",
+      "body": "{ projectId: string; repoId: string; worktreeId: string; taskId?: string; agentProfileId?: string; agentProfileVersion?: integer; harnessInstallationId?: string; executionMode?: 'local'|'worktree'|'sandbox'; access?: 'write'|'locked_read_only' }",
       "reply": "RuntimeSession"
     },
     "dev.session.attachRemote": {

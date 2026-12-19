@@ -312,6 +312,26 @@ Remote is a location, not a mode. The shared contract is
   provider's `reconcile`, run when the host starts and before each create,
   removes it once `sbx ls --json` answers and only then drops the record, and
   the same session's next create refuses until it is gone.
+- A locked review (adea#452) is `dev.session.create` with `executionMode:
+  'sandbox'` and `access: 'locked_read_only'`. The host refuses it
+  (`unsupported_capability`, nothing recorded) unless `lockedReviewCapability`
+  is ready: this computer, Sandbox, Docker Sandboxes ready, and an entry in
+  `LOCKED_REVIEW_QUALIFICATIONS` for its platform, architecture and `sbx`
+  version that proves every guarantee. The table ships empty, so every host is
+  unsupported until a device run qualifies it. A locked session is always a
+  fresh `--clone` (the source is sbx's read-only mount), never a warm sandbox,
+  never the shared Claude Code folder. Before it is used, `sbx ls --json` must
+  list every mount read-only with `/run/sandbox/source` among them, and the
+  guest's read-only lock check must find the source unwritable and no
+  credential variable or git credential; otherwise the sandbox is removed and
+  the start fails with `lock_unproven`. The access is recorded on the session
+  and the sandbox record and bound with the host and mode: a context or
+  reconnect with other access is refused, a second prepare with other access
+  is refused, and a child launch inherits it (`childLaunchAccess`). Routing
+  offers only `LOCKED_REVIEW_TOOLS` (reads, Source control, the agent itself);
+  every other tool reads "Locked review", distinct from a view grant's "View
+  only". Saves, index changes, ports and previews are refused with their own
+  reasons, and delete fetches nothing into the project.
 - `dev.sandbox.status` reports the session's sandbox (`preparing`, `ready`
   with its id and guest folder, `stopped` with `stoppedBy` and the `restart`
   action, `failed` with the provider's code and line). A sandbox still
