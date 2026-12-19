@@ -1069,11 +1069,14 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // +1,902 raw / +786 gzip.
   // 2026-12-19 (adea#450): Gemini CLI provider accounts; the client only learns one more harness
   // name. Measured on main dc457f5d: total 9,091,422 raw / 3,088,061 gzip / 737 files (+9 raw).
-  total: { rawBytes: 9_091_422, gzipBytes: 3_088_640, fileCount: 737 },
+  // 2026-12-19 (adea#454): a prepare that does not run, or runs and leaves the turn unprepared,
+  // names why on the console, in Review's toast and in a read-only diagnostics reader. Measured on
+  // the same build of main: chat +1,525 raw / +523 gzip, total +3,547 raw / +1,221 gzip.
+  total: { rawBytes: 9_094_969, gzipBytes: 3_089_920, fileCount: 737 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 341_320, gzipBytes: 130_196 },
+    chat: { rawBytes: 342_845, gzipBytes: 130_964 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

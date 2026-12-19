@@ -142,9 +142,20 @@ export function leadTurnSetupCopy(
       return 'Nothing ran. The prepare finished, but Adea didn’t record the turn as prepared.'
     case 'RELAY_INTENT_EXPIRED':
       return 'Nothing ran. This turn expired before it reached the machine. Send again.'
-    default:
-      return `Nothing ran. Octy couldn’t prepare this turn: ${setupFailure}.`
+    default: {
+      // A reason the prepare itself answered with reads as that reason, with its code: the refresh
+      // after it reads only Adea's plain record (adea#454).
+      const known = reasonCopy(setupFailure)
+      return known
+        ? `${known} (${setupFailure})`
+        : `Nothing ran. Octy couldn’t prepare this turn: ${setupFailure}.`
+    }
   }
+  return reasonCopy(reasonCode) ?? 'Nothing ran. Octy hasn’t prepared this turn yet.'
+}
+
+/** What a recorded reason an unprepared turn carries says; undefined for one with no copy. */
+function reasonCopy(reasonCode: string | undefined): string | undefined {
   switch (reasonCode) {
     // Adea records this on every turn no window has prepared yet: its own reads carry no runtime,
     // so it never meant the service was down. In a signed-in workspace it reads this way when the
@@ -160,7 +171,7 @@ export function leadTurnSetupCopy(
     case 'RUNTIME_UNAVAILABLE':
       return 'Nothing ran. The workspace’s machine didn’t answer.'
     default:
-      return 'Nothing ran. Octy hasn’t prepared this turn yet.'
+      return undefined
   }
 }
 const LEAD_TURN_ANSWER_INVALID_COPY = 'Nothing ran. The machine’s answer couldn’t be checked.'
