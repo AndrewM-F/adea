@@ -173,12 +173,28 @@ function within<T>(code: string, ms: number, work: () => Promise<T>): Promise<T>
 
 /**
  * Why a prepare that threw left the turn unprepared, as a bounded code: the error's own code when
- * it has one (a relay refusal, `MACHINE_NOT_CONNECTED`), else `PREPARE_FAILED`. Never the error's
- * text, which may carry a provider's or a server's words.
+ * it has one (a relay refusal, `MACHINE_NOT_CONNECTED`). Otherwise `PREPARE_FAILED`, followed by
+ * what is known of the failure: its lower-case code, its HTTP status or its error class, such as
+ * `PREPARE_FAILED_LEAD_TURN_CONFLICT_HTTP_409` (adea#454: a bare `PREPARE_FAILED` said nothing).
+ * Never the error's text, which may carry a provider's or a server's words.
  */
-export function leadTurnSetupFailure(error: unknown): string {
+export function leadTurnSetupFailure(error: unknown, prefix = 'PREPARE_FAILED'): string {
   const code = isRecord(error) && typeof error.code === 'string' ? error.code : undefined
-  return code && SETUP_CODE.test(code) ? code : 'PREPARE_FAILED'
+  if (code && SETUP_CODE.test(code)) return code
+  const word =
+    code && /^[A-Za-z][A-Za-z0-9_.-]{1,39}$/.test(code)
+      ? code.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()
+      : undefined
+  const status =
+    isRecord(error) && Number.isInteger(error.status) && (error.status as number) > 0
+      ? `HTTP_${error.status as number}`
+      : undefined
+  const name =
+    error instanceof Error && error.name !== 'Error' && /^[A-Za-z]{2,32}$/.test(error.name)
+      ? error.name.toUpperCase()
+      : undefined
+  const detail = [word, status].filter(Boolean).join('_') || name
+  return detail ? `${prefix}_${detail}`.slice(0, 64).replace(/_+$/, '') : prefix
 }
 
 /**
@@ -392,6 +408,8 @@ export function createLeadTurnViewController(options: {
   let generation = 0
   let view = empty()
   let lastPrepare: LeadTurnPrepareRecord | null = null
+  /** The last read of the turn that failed: which step, and its bounded code. */
+  let lastReadFailure: Readonly<{ at: string; step: string; code: string }> | null = null
   /** Keeps the prepare's record and says it on the console, once per outcome. */
   const note = (record: Omit<LeadTurnPrepareRecord, 'at'>) => {
     lastPrepare = { at: new Date(now()).toISOString(), ...record }
@@ -496,6 +514,14 @@ export function createLeadTurnViewController(options: {
     if (view.loading || view.busy || disposed) return
     const scope = capture()
     update({ loading: true, funding: null, notice: null })
+    // Which read failed, and how, for the console and the diagnostics (adea#454: a refresh after a
+    // prepare read "Status unavailable" with no trace of why).
+    let step = 'latest'
+    const rejected = () => {
+      lastReadFailure = { at: new Date(now()).toISOString(), step, code: `READ_REJECTED_${step}` }
+      console.info(`ADEA lead turn: ${step} read answered another turn`, { ...lastReadFailure })
+      fail()
+    }
     try {
       if (!view.turn) {
         const result = await read(() => options.port.latest(scope))
@@ -508,10 +534,11 @@ export function createLeadTurnViewController(options: {
       }
       const turn = view.turn
       if (!turn) return
+      step = 'status'
       const result = await read(() => options.port.status(scope, turn.intentId))
       if (!current(scope)) return
       if (!accepts(result.leadTurn, turn.intentId)) {
-        fail()
+        rejected()
         return
       }
       update({
@@ -525,6 +552,7 @@ export function createLeadTurnViewController(options: {
       })
       queue(result.machineQueue)
       if (result.leadTurn.dispatchId) {
+        step = 'progress'
         const progress = await read(() => options.port.progress(scope, turn.intentId, view.cursor))
         if (!current(scope)) return
         if (
@@ -532,7 +560,7 @@ export function createLeadTurnViewController(options: {
           !Number.isSafeInteger(progress.nextSequence) ||
           progress.nextSequence < view.cursor
         ) {
-          fail()
+          rejected()
           return
         }
         update({
@@ -559,6 +587,7 @@ export function createLeadTurnViewController(options: {
         !providerStopped &&
         (view.turn?.state !== 'prepared' || leadPreparationCurrent(view.turn, now()))
       ) {
+        step = 'funding'
         const fundingResponse = await read(() => options.port.funding(scope, binding))
         if (!current(scope)) return
         const funding = projectModelFunding(
@@ -569,7 +598,19 @@ export function createLeadTurnViewController(options: {
         update({ funding })
       }
     } catch (error) {
-      if (current(scope)) fail(error)
+      if (current(scope)) {
+        lastReadFailure = {
+          at: new Date(now()).toISOString(),
+          step,
+          code: leadTurnSetupFailure(error, 'READ_FAILED'),
+        }
+        console.info(`ADEA lead turn: ${step} read failed ${lastReadFailure.code}`, {
+          workspaceId: scope.workspaceId,
+          intentId: view.turn?.intentId ?? null,
+          ...lastReadFailure,
+        })
+        fail(error)
+      }
     } finally {
       if (current(scope)) update({ loading: false })
     }
@@ -768,6 +809,10 @@ export function createLeadTurnViewController(options: {
     /** The last prepare asked for, or why none ran; null before the first. */
     get lastPrepare() {
       return lastPrepare
+    },
+    /** The last read of the turn that failed, by step and bounded code; null when none has. */
+    get lastReadFailure() {
+      return lastReadFailure
     },
     /** Why a prepare would not run now, as a `PREPARE_SKIPPED_*` code; null when it would. */
     prepareSkip: () => leadTurnPrepareSkip(view, Boolean(options.port.prepare), now()),

@@ -27,6 +27,7 @@ import {
   type RelayQueuedPrepare,
 } from './relay-lead.js'
 import { isRecord } from './record.js'
+import { relayPreparationIssue, relayPreparationShape } from './relay-lead-preparation.js'
 
 type LeadClient = ReturnType<typeof createRelayLeadClient>
 
@@ -287,11 +288,35 @@ export function createRelayLeadTurn(options: {
       }
       return settle(intentId, queued)
     }
-    return within('RELAY_PREPARE_TIMEOUT', limit.machine + limit.adea, () =>
+    // The machine's answer is checked here on Adea's terms too, so a refusal of it as invalid names
+    // which part (adea#454): Adea's record says only RUNTIME_RESPONSE_INVALID.
+    let issue: string | null = null
+    const startedAt = now().getTime()
+    const recorded = await within('RELAY_PREPARE_TIMEOUT', limit.machine + limit.adea, () =>
       recordProfileRefusal(intentId, 'prepare', [
-        () => options.lead.prepare(intentId, handover.admittedAt),
+        async () => {
+          const result = await options.lead.prepare(intentId, handover.admittedAt)
+          issue = relayPreparationIssue(result.data, handover.intent, now().getTime())
+          console.info(`ADEA lead turn: machine answered prepare ${issue ?? 'OK'}`, {
+            intentId,
+            controlPlaneWorkspaceId: handover.intent.workspaceId,
+            ms: now().getTime() - startedAt,
+            ...relayPreparationShape(result.data),
+          })
+          return result
+        },
       ])
     )
+    const turnState = recorded.leadTurn
+    console.info('ADEA lead turn: Adea recorded the prepare', {
+      intentId,
+      state: turnState.state,
+      reasonCode: turnState.reasonCode ?? null,
+      machineRefusal: recorded.machineRefusal ?? null,
+    })
+    return issue && !recorded.machineRefusal && turnState.reasonCode === 'RUNTIME_RESPONSE_INVALID'
+      ? withMachineRefusal(recorded, `PREPARE_ANSWER_${issue}`)
+      : recorded
   }
 
   /**

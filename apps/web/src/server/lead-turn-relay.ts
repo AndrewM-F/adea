@@ -308,6 +308,20 @@ export function attestedLeadAnswers(...args: Parameters<typeof attestedLeadAnswe
   return runEffectPromise(attestedLeadAnswersEffect(...args))
 }
 
+/** A schema error's issues as `path:code` pairs, at most eight, without their values. */
+function schemaIssues(error: unknown): string[] {
+  const issues = isRecord(error) && Array.isArray(error.issues) ? error.issues : []
+  return issues
+    .slice(0, 8)
+    .map((issue: unknown) =>
+      isRecord(issue)
+        ? `${Array.isArray(issue.path) ? issue.path.map(String).join('.').slice(0, 80) : ''}:${
+            typeof issue.code === 'string' ? issue.code.slice(0, 40) : 'invalid'
+          }`
+        : 'invalid'
+    )
+}
+
 /**
  * The lead runtime's calls, answered from attested device answers instead of a network hop. A
  * call with no answer is unavailable; a refusal keeps only the agreed readiness vocabulary.
@@ -341,8 +355,14 @@ export function relayedLeadCall(
     }
     try {
       return parseLeadSdkResponse(method, answer.body)
-    } catch {
-      throw new Error('RUNTIME_RESPONSE_INVALID')
+    } catch (error) {
+      // Which parts of a device's answer missed the SDK's schema, by path and issue code only, never
+      // a value (adea#454: a relayed prepare read RUNTIME_RESPONSE_INVALID with no trace of why).
+      console.warn('lead relay: a device answer did not match the SDK schema', {
+        operation,
+        issues: schemaIssues(error),
+      })
+      throw new Error('RUNTIME_RESPONSE_INVALID', { cause: error })
     }
   }
 }

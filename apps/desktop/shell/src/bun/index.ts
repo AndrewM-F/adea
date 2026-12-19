@@ -2080,15 +2080,17 @@ const piDevice = createPiDeviceManager({
         ? 'desktop shell: nobody is signed in; this machine serves its own workspace'
         : `desktop shell: signed in, but the shell's identity is the ${identity.identityKind()} one with no signed-in workspace selected; this machine serves locally until the window opens the signed-in workspace`
     ),
-  onApprovalRound: (outcome) => {
-    if (outcome === lastApprovalRound) return
-    lastApprovalRound = outcome
+  onApprovalRound: (outcome, step) => {
+    // A refusal names its step (relay-keyring.ts), and a new step is logged again (adea#454).
+    const said = step ? `${outcome} (${step})` : outcome
+    if (said === lastApprovalRound) return
+    lastApprovalRound = said
     if (outcome === 'not_manager')
       shellLog(
         "desktop shell: this machine does not manage the workspace's keyring, so it cannot approve sessions, this window's included"
       )
     else if (outcome === 'refused' || outcome === 'failed')
-      shellLog(`desktop shell: the workspace's approval round was ${outcome}`)
+      shellLog(`desktop shell: the workspace's approval round was ${said}`)
     else shellLog("desktop shell: this machine answers the workspace's session approvals")
   },
   currentWorkspaceId: () =>
