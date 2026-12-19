@@ -1,4 +1,4 @@
-import type { ApiExternalAgentLink } from '@adea-ai/api-client'
+import type { ApiExternalAgentLink, MessagingConnectionsService } from '@adea-ai/api-client'
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 import { Bot, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
 import {
@@ -13,6 +13,7 @@ import {
   type Accessor,
 } from 'solid-js'
 
+import { AgentChannelsSection } from './agent-channels-section'
 import { AgentMemorySection, type AgentMemoryService } from './agent-memory-section'
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
@@ -102,6 +103,8 @@ type Props = Readonly<{
   projects: readonly ProjectSummary[]
   /** The saved facts of an Agent that keeps memory; left out where none is kept. */
   memory?: AgentMemoryService
+  /** Each agent's Channels (Telegram, Slack, Discord); left out where ADEA Desktop is not here. */
+  messaging?: MessagingConnectionsService
   /** Agents that live with a provider, linked from this machine (#387); left out elsewhere. */
   externalAgents?: ExternalAgentService
   /** A linked agent was made or changed: the roster reads the agents again. */
@@ -535,6 +538,7 @@ export function AgentRoster(props: Props) {
             }}
             projects={props.projects}
             memory={props.memory}
+            {...(props.messaging ? { messaging: props.messaging } : {})}
           />
         )}
       </Show>
@@ -572,6 +576,7 @@ function AgentCustomizationForm(props: {
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
   memory?: AgentMemoryService
+  messaging?: MessagingConnectionsService
   readImage?: (file: Blob) => Promise<string>
 }) {
   // The chosen Project lives in a signal so a refreshed project list, which rebuilds
@@ -707,6 +712,9 @@ function AgentCustomizationForm(props: {
         </div>
         <Show when={props.agent.keepsMemory && props.memory}>
           {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
+        </Show>
+        <Show when={!props.agent.external && props.messaging}>
+          {(messaging) => <AgentChannelsSection agent={props.agent} service={messaging()} />}
         </Show>
         <div class="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={props.busy}>

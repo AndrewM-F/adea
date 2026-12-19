@@ -668,6 +668,7 @@ export class AgentHqApiClient {
     return {
       list: (agentId) => request(agentId, 'GET'),
       connect: (agentId, token) => request(agentId, 'POST', { provider: 'telegram', token }),
+      pair: (agentId, credentials) => request(agentId, 'POST', credentials),
       configure: (agentId, id, read, post) => request(agentId, 'PATCH', { read, post }, id),
       revoke: (agentId, id) => request(agentId, 'DELETE', undefined, id),
     }

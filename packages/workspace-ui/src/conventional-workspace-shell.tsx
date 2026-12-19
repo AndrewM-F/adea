@@ -818,6 +818,15 @@ export function ConventionalWorkspaceShell(props: {
                           : undefined
                       }
                       onExternalAgentsChanged={() => void controller.refreshAgents()}
+                      // Each agent's Channels: Telegram, Slack and Discord through ADEA Desktop.
+                      {...(controller.workspaceId &&
+                      controller.client.messagingConnections(controller.workspaceId)
+                        ? {
+                            messaging: controller.client.messagingConnections(
+                              controller.workspaceId
+                            )!,
+                          }
+                        : {})}
                       memory={{
                         list: async (agentId) =>
                           (

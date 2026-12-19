@@ -12,11 +12,21 @@ export type MessagingActivity =
   | 'polling_conflict'
   | 'rate_limited'
   | 'provider_refused'
+  /** Slack or Discord: the bot lacks a scope or intent the gateway needs. */
+  | 'missing_scopes'
+  /** Discord: Public Bot is on, so anyone could add the bot. */
+  | 'public_bot'
+
+/** The chat apps one shared gateway carries; each pairs, pauses and revokes on its own. */
+export type MessagingProvider = 'telegram' | 'slack' | 'discord'
 
 export type MessagingConnection = Readonly<{
   id: string
-  provider: 'telegram'
+  provider: MessagingProvider
+  /** The bot's name at the provider. */
   username: string
+  /** Slack: the workspace the bot belongs to. */
+  team?: string
   read: boolean
   post: boolean
   paired: boolean
@@ -28,11 +38,27 @@ export type MessagingConnections = Readonly<{
   bindings: readonly MessagingConnection[]
   unsupported: readonly ('slack' | 'discord')[]
   telegramAvailable: boolean
+  /** Whether each provider can be connected for this agent now; older hosts leave it out. */
+  available?: Readonly<Record<MessagingProvider, boolean>>
 }>
+
+/** Slack needs its app-level token too, for Socket Mode; Discord and Telegram need the bot token. */
+export type MessagingCredentials =
+  | Readonly<{ provider: 'telegram'; token: string }>
+  | Readonly<{ provider: 'slack'; token: string; appToken: string }>
+  | Readonly<{ provider: 'discord'; token: string }>
+
+/**
+ * A pairing in progress. Telegram gives a start link; Slack and Discord give a code the person
+ * sends to the bot in a direct message (Discord also links the bot's profile).
+ */
+export type MessagingPairing = Readonly<{ id: string; link: string | null; code?: string }>
 
 export type MessagingConnectionsService = Readonly<{
   list: (agentId: string) => Promise<MessagingConnections>
   connect: (agentId: string, token: string) => Promise<Readonly<{ id: string; link: string }>>
+  /** Any provider; `connect` stays the Telegram shorthand. */
+  pair?: (agentId: string, credentials: MessagingCredentials) => Promise<MessagingPairing>
   configure: (agentId: string, id: string, read: boolean, post: boolean) => Promise<void>
   revoke: (agentId: string, id: string) => Promise<void>
 }>

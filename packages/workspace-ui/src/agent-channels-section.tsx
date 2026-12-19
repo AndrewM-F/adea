@@ -1,0 +1,199 @@
+// An Agent's Channels, in its Customize dialog: the chat apps the person can talk to this Agent
+// from, outside ADEA. Each provider pairs, pauses and disconnects on its own through the shared
+// messaging gateway; "Ready" shows only after a reply went out and the provider confirmed it.
+import type {
+  MessagingConnection,
+  MessagingConnections,
+  MessagingConnectionsService,
+  MessagingProvider,
+} from '@adea-ai/api-client'
+import type { AgentSummary } from '@adea-ai/types'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  ItemDescription,
+  ItemGroup,
+  ItemGroupEntry,
+  ItemTitle,
+} from '@adea-ai/ui/components/ui/item'
+import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+
+import { messagingProviderAvailable } from './messaging-settings'
+import { ServiceMark } from './service-mark'
+import {
+  MESSAGING_PROVIDER_NAMES,
+  MessagingConnectDialog,
+  messagingActivityLabel,
+} from './telegram-connect-dialog'
+
+const PROVIDERS: readonly MessagingProvider[] = ['telegram', 'slack', 'discord']
+
+/** Verified by a round trip, and still reading and replying. */
+export function messagingConnectionReady(row: MessagingConnection) {
+  return (
+    row.paired &&
+    row.provedAt !== null &&
+    row.read &&
+    row.post &&
+    (row.activity === 'ready' || row.activity === 'waiting_for_reply')
+  )
+}
+
+const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+
+function tested(at: number, now: number) {
+  const minutes = Math.round((at - now) / 60_000)
+  if (Math.abs(minutes) < 60) return relative.format(minutes, 'minute')
+  const hours = Math.round(minutes / 60)
+  if (Math.abs(hours) < 24) return relative.format(hours, 'hour')
+  return relative.format(Math.round(hours / 24), 'day')
+}
+
+/** The row's second line: who it is, and when it last proved itself or what it waits on. */
+export function channelLine(
+  provider: MessagingProvider,
+  row: MessagingConnection | undefined,
+  available: boolean,
+  now = Date.now()
+) {
+  if (!row) return available ? 'Not connected' : 'Needs Octy’s Pi host on this computer'
+  const who = row.team ? `@${row.username} · ${row.team}` : `@${row.username}`
+  if (messagingConnectionReady(row) && row.provedAt !== null)
+    return `${who} · tested ${tested(row.provedAt, now)}`
+  return `${who} · ${row.activity ? messagingActivityLabel(provider, row.activity) : 'Checking…'}`
+}
+
+export function AgentChannelsSection(props: {
+  agent: AgentSummary
+  service: MessagingConnectionsService
+}) {
+  const [state, setState] = createSignal<MessagingConnections>()
+  const [busy, setBusy] = createSignal(false)
+  const [failed, setFailed] = createSignal<string | false>(false)
+  const [open, setOpen] = createSignal<MessagingProvider>()
+  createNoticeToast(failed, { key: 'agent-channels-error' })
+  let alive = true
+  let revision = 0
+  onCleanup(() => (alive = false))
+  const load = async () => {
+    const mine = ++revision
+    try {
+      const next = await props.service.list(props.agent.id)
+      if (alive && mine === revision) setState(next)
+    } catch {
+      if (alive && mine === revision) setFailed('Couldn’t load channels. Try again.')
+    }
+  }
+  onSettled(() => void load())
+  const binding = (provider: MessagingProvider) =>
+    state()?.bindings.find((row) => row.provider === provider)
+  const available = (provider: MessagingProvider) => {
+    const current = state()
+    return current
+      ? messagingProviderAvailable(current, provider, props.service.pair !== undefined)
+      : false
+  }
+  const disconnect = async (row: MessagingConnection) => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      await props.service.revoke(props.agent.id, row.id)
+    } catch {
+      if (alive) setFailed('Couldn’t disconnect. Try again.')
+    } finally {
+      if (alive) setBusy(false)
+      await load()
+    }
+  }
+  return (
+    <section
+      class="flex min-w-0 flex-col gap-2"
+      aria-label={`${props.agent.name}'s channels`}
+      data-agent-channels
+    >
+      <h3 class="truncate text-sm font-medium">{`Channels · talk to ${props.agent.name} outside ADEA`}</h3>
+      <ItemGroup>
+        <For each={PROVIDERS}>
+          {(provider) => (
+            <ItemGroupEntry
+              data-channel={provider}
+              media={<ServiceMark serviceId={provider} name={MESSAGING_PROVIDER_NAMES[provider]} />}
+              trailing={
+                <div class="flex shrink-0 items-center gap-2">
+                  <Show
+                    when={binding(provider)}
+                    fallback={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!state() || !available(provider)}
+                        onClick={() => setOpen(provider)}
+                      >
+                        Connect
+                      </Button>
+                    }
+                  >
+                    {(row) => (
+                      <>
+                        <Show
+                          when={messagingConnectionReady(row())}
+                          fallback={
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setOpen(provider)}
+                            >
+                              Manage
+                            </Button>
+                          }
+                        >
+                          <Badge variant="success">Ready</Badge>
+                        </Show>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy()}
+                          onClick={() => void disconnect(row())}
+                        >
+                          Disconnect
+                        </Button>
+                      </>
+                    )}
+                  </Show>
+                </div>
+              }
+            >
+              <ItemTitle>
+                <span class="block truncate">{MESSAGING_PROVIDER_NAMES[provider]}</span>
+              </ItemTitle>
+              <ItemDescription clamp={false}>
+                <span class="block truncate">
+                  {state()
+                    ? channelLine(provider, binding(provider), available(provider))
+                    : 'Checking…'}
+                </span>
+              </ItemDescription>
+            </ItemGroupEntry>
+          )}
+        </For>
+      </ItemGroup>
+      <Show when={open()} keyed>
+        {(provider) => (
+          <MessagingConnectDialog
+            provider={provider}
+            agents={[props.agent]}
+            service={props.service}
+            onClose={() => {
+              setOpen(undefined)
+              void load()
+            }}
+          />
+        )}
+      </Show>
+    </section>
+  )
+}
