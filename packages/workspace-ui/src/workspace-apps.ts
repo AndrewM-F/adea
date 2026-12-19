@@ -19,7 +19,7 @@ export type WorkspaceAppId = WorkspaceView | 'kanban' | 'source-control' | 'usag
 export type WorkspaceViewLayout = Readonly<{
   /** A contextual sidebar beside the rail, behind the top bar's leading toggle. */
   sidebar: boolean
-  /** A right utility sidebar (Threads or Dev's utilities), behind the bar's trailing toggle. */
+  /** A right utility sidebar (Tasks or Dev's utilities), behind the bar's trailing toggle. */
   utilities: boolean
 }>
 

@@ -67,7 +67,7 @@ export type HomeOpen =
   /** Opens in Source control; `url` is the forge page, for when Source control is off the rail. */
   | Readonly<{ kind: 'pull-request'; pullRequestId: string; url?: string }>
   | Readonly<{ kind: 'task'; taskId: string }>
-  | Readonly<{ kind: 'threads' }>
+  | Readonly<{ kind: 'tasks' }>
   | Readonly<{ kind: 'machines' }>
   | Readonly<{ kind: 'channel'; channelId: string }>
 
@@ -394,8 +394,8 @@ export function homeApprovalOpen(
     }
   }
   if (approvalId.startsWith(MACHINE)) return { kind: 'machines' }
-  // Relay and memory requests are answered in the Agent view's Threads panel.
-  if (approvalId.startsWith(RELAY) || approvalId.startsWith(MEMORY)) return { kind: 'threads' }
+  // Relay and memory requests are answered in the Agent view's Tasks sidebar.
+  if (approvalId.startsWith(RELAY) || approvalId.startsWith(MEMORY)) return { kind: 'tasks' }
   return undefined
 }
 

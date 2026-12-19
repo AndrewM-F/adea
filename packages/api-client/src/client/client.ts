@@ -45,6 +45,7 @@ import type {
   ProjectMemberRole,
   ProjectSummary,
   ProjectVisibility,
+  TaskFollowUpCommand,
   TaskSummary,
   WorkspaceSummary,
   WorkspaceUpdate,
@@ -1625,6 +1626,16 @@ export class AgentHqApiClient {
     return this.taskCommand(workspaceId, taskId, 'archive', {}, command)
   }
 
+  /** Schedules, cancels or fires one of a task's one-off follow-ups. */
+  async setTaskFollowUp(
+    workspaceId: string,
+    taskId: string,
+    followUp: TaskFollowUpCommand,
+    command: ApiTaskCommand
+  ): Promise<ApiTaskResponse> {
+    return this.taskCommand(workspaceId, taskId, 'follow-up', followUp, command)
+  }
+
   async listArtifacts(workspaceId: string): Promise<readonly ArtifactSummary[]> {
     return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`)
   }
@@ -2119,6 +2130,14 @@ export class AgentHqApiClient {
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns?state=awaiting_input`
     )
+  }
+
+  /**
+   * The lead turns across the workspace whose jobs are live (one workspace-scoped read): each
+   * conversation's latest turn when it is dispatched and running or `awaiting_input`.
+   */
+  async getActiveLeadTurns(workspaceId: string): Promise<ApiAwaitingLeadTurnsResponse> {
+    return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns?state=active`)
   }
 
   /**

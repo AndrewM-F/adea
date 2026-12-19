@@ -17,7 +17,7 @@ import {
  * the bootstrap, the agents and the left sidebar's conversations from the same queries, the same
  * navigation selector and the same order and names the sidebar shows (`agentViewConversations`,
  * `conversationDisplayLabel`), the machine that runs Octy from the machine selection, and each focused
- * conversation's lead turns and child jobs from the same reads Threads makes. Nothing here reads the
+ * conversation's lead turns and child jobs from the same reads Tasks makes. Nothing here reads the
  * backend or keeps state of its own.
  */
 export type VirtualSceneSources = Readonly<{
