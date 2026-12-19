@@ -42,6 +42,7 @@ import type {
   ChannelSummary,
   MessageSummary,
   SealedMessageBody,
+  TaskLeadJobState,
   WorkspaceSearchResult,
 } from '../../../../../packages/types/src/index'
 import type { DirectChoice } from '../pi-device/direct-machines'
@@ -62,7 +63,7 @@ import {
   type ProjectConversationAuthorization,
   type ProjectConversationAccess,
 } from './project-conversations'
-import { localTaskRequest } from './tasks'
+import { localTaskRequest, recordLocalLeadJobTasks } from './tasks'
 import {
   createExternalAgentRelay,
   ExternalAgentRefusal,
@@ -1376,6 +1377,50 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
   }
 
+  /**
+   * Every job the lead spun off is a Task on this machine's board, recorded the first time the
+   * Agent view observes it and moved as it runs. A turn restored from a backup records nothing.
+   */
+  function recordJobs(
+    turn: NonNullable<ReturnType<LocalAgentStore['leadTurn']>>,
+    observations: ReturnType<typeof childrenOf>
+  ): void {
+    if (turn.restored || observations.availability !== 'available') return
+    const jobs = observations.children.flatMap((child) =>
+      isRecord(child) &&
+      typeof child.delegationId === 'string' &&
+      typeof child.childExecutionId === 'string' &&
+      typeof child.role === 'string' &&
+      typeof child.state === 'string'
+        ? [
+            {
+              delegationId: child.delegationId,
+              childExecutionId: child.childExecutionId,
+              role: child.role,
+              state: child.state as TaskLeadJobState,
+              ...(typeof child.title === 'string' ? { title: child.title } : {}),
+            },
+          ]
+        : []
+    )
+    if (jobs.length === 0) return
+    const channel = store.channel(turn.channelId)
+    const agentId = agentOfTurn(turn, channel)?.id
+    const projectId = store.projectChannelBinding(turn.channelId)?.projectId
+    recordLocalLeadJobTasks(
+      store,
+      { workspaceId: localWorkspace(), userId: userId(), now: iso },
+      {
+        intentId: turn.intentId,
+        channelId: turn.channelId,
+        messageId: turn.messageId,
+        ...(agentId ? { agentId } : {}),
+        ...(projectId ? { projectId } : {}),
+      },
+      jobs
+    )
+  }
+
   /** Applies one step's answers to the turn, the way the hosted record does for a signed-in session. */
   async function recordStep(intentId: string, step: string, body: unknown) {
     const turn = store.leadTurn(intentId)
@@ -1427,6 +1472,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         }
       case 'children': {
         const childObservations = childrenOf(answers)
+        recordJobs(turn, childObservations)
         await deliverFinishedChildren(turn, status, childObservations)
         return { leadTurn: status, childObservations }
       }
@@ -2270,15 +2316,18 @@ export function createLocalAgent(options: LocalAgentOptions) {
       // lead turns
       // The turns across the workspace that wait on the reader: each active conversation's latest.
       if (head === 'lead-turns' && segments.length === 1 && method === 'GET') {
-        if (url.searchParams.get('state') !== 'awaiting_input')
+        const wanted = url.searchParams.get('state')
+        if (wanted !== 'awaiting_input' && wanted !== 'active')
           return ok(400, { code: 'invalid_request' })
+        const live = (state: unknown) =>
+          state === 'awaiting_input' || (wanted === 'active' && state === 'running')
         const leadTurns = channels()
           .filter((channel) => channel.lifecycleState === 'active')
           .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
           .flatMap((channel) => {
             const [latest] = store.channelLeadTurns(channel.id, 1)
             const dispatchId = latest?.status.dispatchId
-            return latest?.status.state === 'awaiting_input' && typeof dispatchId === 'string'
+            return live(latest?.status.state) && typeof dispatchId === 'string'
               ? [
                   {
                     channelId: channel.id,

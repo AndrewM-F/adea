@@ -49,6 +49,12 @@ test('an automation keeps only what the section shows', () => {
   ).toThrow('corrupt_state')
 })
 
+test('an automation the host ships with reads as built in; any other origin does not', () => {
+  expect(decodeAutomation({ ...stored, origin: 'built-in' }).builtIn).toBe(true)
+  expect(decodeAutomation(stored).builtIn).toBeUndefined()
+  expect(decodeAutomation({ ...stored, origin: 'user' }).builtIn).toBeUndefined()
+})
+
 test('a run decodes its state and trigger, nothing unknown', () => {
   const run = {
     runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',

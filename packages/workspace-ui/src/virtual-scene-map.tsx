@@ -76,12 +76,12 @@ export type VirtualWireScene = Readonly<{
 
 /**
  * How often the focused conversations' lead turns are read again while the map is open: the
- * cadence Threads uses, so the two never show the same turn in different states for long.
+ * cadence Tasks uses, so the two never show the same turn in different states for long.
  */
 export const VIRTUAL_SCENE_REFRESH_MS = 15_000
-/** While a focused turn is live, the map reads as often as Threads does for a live turn. */
+/** While a focused turn is live, the map reads as often as Tasks does for a live turn. */
 export const VIRTUAL_SCENE_LIVE_REFRESH_MS = 5_000
-/** The same window Threads reads, cut to what the map shows per area. */
+/** The same window Tasks reads, cut to what the map shows per area. */
 const MAP_TURNS = 6
 /** How long a burst of conversation list refetches settles before the map reads lead turns. */
 const LEAD_TURN_COALESCE_MS = 200
@@ -254,7 +254,7 @@ export function VirtualSceneMap(props: {
       : navigation().directAgentChannels.find((channel) => channel.agentId === leadId)
   })
   const leadChannelId = () => leadChannel()?.id
-  // The lead's newest live turn in its own conversation streams its events, like Threads does, so a
+  // The lead's newest live turn in its own conversation streams its events, like Tasks does, so a
   // governed effect waiting on the owner shows on the map.
   const leadTurn = () => {
     const channelId = leadChannelId()

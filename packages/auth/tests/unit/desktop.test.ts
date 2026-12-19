@@ -355,7 +355,7 @@ describe('desktop session lifecycle', () => {
     expect(cleared).toBe(true)
   })
 
-  test('falls through to guest startup when the protected session vault does not answer', async () => {
+  test('keeps the saved sign-in, offline, when the protected session vault does not answer', async () => {
     let cleared = false
     const vault: DesktopSessionVault = {
       clear: async () => {
@@ -374,7 +374,10 @@ describe('desktop session lifecycle', () => {
     }
 
     const manager = createDesktopSessionManager({ broker, vault, vaultLoadTimeoutMs: 5 })
-    await expect(manager.restore()).resolves.toEqual({ status: 'unauthenticated' })
+    await expect(manager.restore()).resolves.toEqual({
+      reason: 'vault_unavailable',
+      status: 'offline',
+    })
     expect(cleared).toBe(false)
   })
 

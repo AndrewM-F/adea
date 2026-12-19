@@ -54,6 +54,7 @@ export {
   taskExecutionAttemptChange,
   taskExecutionAttempts,
   taskExecutionLocationKind,
+  taskLeadJobState,
   taskLifecycleState,
   taskMutations,
   taskPriority,

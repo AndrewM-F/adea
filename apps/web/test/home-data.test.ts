@@ -111,7 +111,7 @@ describe('Needs you', () => {
       runtimeSessionId: 's2',
       projectId: 'p1',
     })
-    expect(homeApprovalOpen('relay:r1', dev)).toEqual({ kind: 'threads' })
+    expect(homeApprovalOpen('relay:r1', dev)).toEqual({ kind: 'tasks' })
   })
 
   test('a harness permission request is answered in place with Approve or Deny', () => {

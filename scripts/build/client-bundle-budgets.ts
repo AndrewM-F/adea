@@ -897,10 +897,36 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 716 (+463 / +152, no new files). Startup and every view stay inside their caps. The total is set
 // to the measured build, gzip rounded up to 256 bytes.
 //
-// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main d31c4ac with and
-// without the Workflows to Automations rename (adea#445: the pane's copy, its chunk's new name,
-// and the shell command fallback): main alone 8,898,158 raw / 3,023,533 gzip / 716 files, with
-// this change 8,898,620 / 3,023,751 / 716 (+462 / +218, no new files). The total is set to the
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main 91942618 with and
+// without the Tasks sidebar (Threads renamed to Tasks; the task list, detail and steps, its task
+// source, every lead job kept as a Task, task follow-ups, and dictation on the Tasks composers):
+// 8,898,158 raw / 3,023,533 gzip / 716 files, then 8,936,349 / 3,034,517 / 719 (+38,191 /
+// +10,984, three new chunks). The Dev terminal route grows by the shared workspace styles and the
+// shared task modules (+262 raw / +263 gzip) and its cap follows. Startup and every other view stay inside their caps. The total is set
+// to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main d4aa883e with and
+// without the #409 sign-in fixes (the window's session refresh done by the shell, startup restores
+// checked again while offline, and the desktop window asking again for its own relay approval):
+// 8,935,742 raw / 3,034,725 gzip / 719 files, then 8,936,563 / 3,034,911 / 719 (+821 / +186, no
+// new files). Startup and every view stay inside their caps. The total is set to the measured
+// build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
+// f67d151 with and without Agent view's Automations tab (adea#441: the panel and its model in their
+// own lazy `agent-automations` chunk, the Threads header's tab strip, and the small module the shell
+// names the shown agent with): without it 8,898,620 raw / 3,023,556 gzip / 716 files, with it
+// 8,928,868 / 3,034,550 / 719 (+30,248 / +10,994, three new files: the lazy panel, the editor it
+// shares with Settings split out of the Automations pane's chunk, and a visible-interval chunk).
+// Startup grows by 871 raw / 437 gzip and every view stays inside its cap. The total is set to
+// the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/agent-view-automations
+// a1d2aff with and without Agent view's Results tab (adea#447: the shelf and its model in their own
+// lazy `agent-results` chunk, the Results trigger in the Threads header, and its wiring): without
+// it 8,928,868 raw / 3,034,550 gzip / 719 files, with it 8,947,563 / 3,041,561 / 722 (+18,695 /
+// +7,011, three new files: the lazy shelf and two small icon chunks it shares with other views).
+// Startup grows by 238 raw / 94 gzip and every view stays inside its cap. The total is set to the
 // measured build, gzip rounded up to 256 bytes.
 //
 // Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
@@ -919,17 +945,40 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // over its cap, which moves to the measured route rounded up to 100 bytes); Dev terminal
 // 1,133,615 raw (+85 over its cap through a shared chunk). The total is set to the measured
 // build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging main e90a2217
+// (Tasks sidebar, sign-in fixes) into Agent view's Automations tab, now a tab beside Tasks in the
+// Tasks sidebar: 8,966,996 raw / 3,045,815 gzip / 722 files. The total and any cap the merge passed
+// are set to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging Agent view's
+// Results tab with main e90a2217 and the Automations tab: Results is the third tab of the Tasks
+// sidebar (Tasks, Automations, Results), and a result's task opens on the Tasks tab when the list
+// has it. 8,985,727 raw / 3,052,747 gzip / 725 files. The total and any cap the merge passed are
+// set to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging the Background
+// work hold (adea#442) with main e90a2217 and Agent view's Automations and Results tabs: the
+// Background work card also heads the lead's Automations tab in the Tasks sidebar, loaded with that
+// tab. 8,996,921 raw / 3,057,255 gzip / 728 files. The total and any cap the merge passed are set
+// to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging Octy's morning
+// brief, check-ins and suggested tasks (adea#446) with main e90a2217 and the earlier milestone 6
+// work: Suggested now sits above the task groups of the Tasks sidebar. 9,011,359 raw / 3,062,136
+// gzip / 730 files. The total and any cap the merge passed are set to the measured build, gzip
+// rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_917_939, gzipBytes: 3_030_272, fileCount: 718 },
+  total: { rawBytes: 9_011_359, gzipBytes: 3_062_272, fileCount: 730 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 336_300, gzipBytes: 128_500 },
+    chat: { rawBytes: 338_228, gzipBytes: 129_125 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_133_700, gzipBytes: 359_222 },
+    devTerminal: { rawBytes: 1_133_877, gzipBytes: 359_406 },
     devEditor: { rawBytes: 898_461, gzipBytes: 315_604 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
