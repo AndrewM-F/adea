@@ -465,6 +465,12 @@ export function createCommandSurface(
      * built over `authKeychain`.
      */
     authStore?: DesktopAuthStore
+    /**
+     * Refreshes the signed-in session for a window (`desktop_user_session_refresh`,
+     * desktop-session-refresh.ts), so the rotated credential is saved by the shell and shared by
+     * every window. Absent, the command is refused and the window refreshes on its own.
+     */
+    sessionRefresher?: Readonly<{ refresh(presented: unknown): Promise<unknown> }>
     /** The running app version (`adea_app_version`); defaults to the package version. */
     appVersion?: string
     /**
@@ -1009,6 +1015,11 @@ export function createCommandSurface(
     desktop_user_session_clear: () => {
       authStore.clearUserSession()
       return finishAuth(null)
+    },
+    desktop_user_session_refresh: (args) => {
+      const refresher = options?.sessionRefresher
+      if (!refresher) throw new Error('desktop_session_refresh_unavailable')
+      return Promise.resolve(finishAuth(null)).then(() => refresher.refresh(args?.session))
     },
     desktop_auth_attempt_load: () => readAuth(() => authStore.loadAuthorizationAttempt()),
     desktop_auth_attempt_save: (args) => {
