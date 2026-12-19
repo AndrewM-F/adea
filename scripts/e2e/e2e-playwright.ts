@@ -1,7 +1,9 @@
 // The root tsconfig targets ES2022; these scripts sort arrays and need the ES2023 array lib for `toSorted`.
 /// <reference lib="es2023.array" />
 import { spawnSync } from 'node:child_process'
+import { Effect } from 'effect'
 
+import { hostSync, runHostSync } from '../tooling/host-effect.ts'
 import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.ts'
 import { e2eLaneSpecs } from './e2e-inventory.ts'
 
@@ -13,18 +15,7 @@ import { e2eLaneSpecs } from './e2e-inventory.ts'
 // unchanged.
 // Every spec under apps/web/e2e except the few scripts/e2e/e2e-inventory.ts names with a reason, found
 // at run time, so a spec joins the lane by existing (including those the test-suite overlay adds).
-const specs = e2eLaneSpecs()
 
-const total = process.env.E2E_TOTAL_SHARDS === undefined ? 1 : Number(process.env.E2E_TOTAL_SHARDS)
-const index = process.env.E2E_SHARD_INDEX === undefined ? 1 : Number(process.env.E2E_SHARD_INDEX)
-if (!Number.isInteger(total) || total < 1) {
-  console.error(`Unsupported E2E_TOTAL_SHARDS: ${process.env.E2E_TOTAL_SHARDS}`)
-  process.exit(1)
-}
-if (!Number.isInteger(index) || index < 1 || (total > 1 && index > total)) {
-  console.error(`Unsupported E2E_SHARD_INDEX ${process.env.E2E_SHARD_INDEX} for ${total} shard(s)`)
-  process.exit(1)
-}
 // Whole-file wall seconds on the GitLab tests runners (Docker linux-arm64 on the Mac), from the
 // four-shard run in pipeline 3049661125. Each value is the gap between consecutive test
 // completions in the list reporter's timestamped log, so it includes retries, hooks and the
@@ -100,83 +91,112 @@ const measuredSeconds: Record<string, number> = {
   'workspace-updates.spec.ts': 49,
 }
 
-let selectedSpecs = specs
-// Any sharded run is split by measured duration (longest-processing-time first)
-// instead of Playwright's --shard, which slices this serial, file-grouped suite
-// by test count and leaves one shard carrying the slow files.
-if (total > 1) {
-  if (new Set(specs).size !== specs.length) throw new Error('Duplicate E2E spec in inventory')
-  const bins = Array.from({ length: total }, () => ({ seconds: 0, specs: [] as string[] }))
-  const weight = (spec: string): number => measuredSeconds[spec.slice('apps/web/e2e/'.length)] ?? 30
-  // Against the e2e build (E2E_SERVER=build), the specs that need the dev server are placed as one
-  // unit, so one shard boots a dev server for them and the others never do. The unit also carries
-  // the dev server's start, about 100 s on a loaded runner.
-  const devServerGroup =
-    process.env.E2E_SERVER === 'build'
-      ? specs.filter((spec) => E2E_DEV_SERVER_SPECS.includes(spec))
-      : []
-  const units: { specs: string[]; seconds: number }[] = [
-    ...(devServerGroup.length
-      ? [
-          {
-            specs: devServerGroup,
-            seconds: 100 + devServerGroup.reduce((sum, s) => sum + weight(s), 0),
-          },
-        ]
-      : []),
-    ...specs
-      .filter((spec) => !devServerGroup.includes(spec))
-      .map((spec) => ({ specs: [spec], seconds: weight(spec) })),
-  ]
-  const ordered = [...units].toSorted(
-    (a, b) =>
-      b.seconds - a.seconds || (a.specs[0] < b.specs[0] ? -1 : a.specs[0] > b.specs[0] ? 1 : 0)
-  )
-  for (const unit of ordered) {
-    const bin = bins.reduce((best, candidate) =>
-      candidate.seconds < best.seconds ? candidate : best
-    )
-    bin.specs.push(...unit.specs)
-    bin.seconds += unit.seconds
-  }
-  selectedSpecs = specs.filter((spec) => bins[index - 1].specs.includes(spec))
-  if (!selectedSpecs.length) throw new Error(`E2E shard ${index} has no specs`)
-}
-// Keep GitHub annotations and record each test's duration in the job log so
-// future shard assignments can be based on measured work, including retries.
-// ADEA_JUNIT_DIR (set by the CI job) adds a JUnit report per shard, so a fleet qualification run can
-// count the tests that really ran instead of trusting the job's exit status.
-const junitDir = process.env.ADEA_JUNIT_DIR
-const junitEnv = junitDir
-  ? { PLAYWRIGHT_JUNIT_OUTPUT_FILE: `${junitDir}/e2e-${index ?? 1}-of-${total ?? 1}.xml` }
-  : {}
-const reporterArgs = process.env.CI ? [`--reporter=github,list${junitDir ? ',junit' : ''}`] : []
-// Nothing here used to make Playwright stop. A suite that is broadly broken fails every
-// test at its 90 s timeout twice (CI allows one retry), single-worker and sequential, so on
-// 2026-11-26 shard 1/4 walked past test 209 and was still going when the job's own 60-minute
-// limit killed it -- an hour of a runner slot to learn what the first few failures already
-// said, and it made a 30-minute suite take 84 minutes. --max-failures keeps the signal and
-// drops the grind. Only an already-failed shard stops early; its JUnit marks unrun tests
-// skipped, and other shards keep running. Set ADEA_E2E_MAX_FAILURES=0 for a full failure list.
-const maxFailures = process.env.CI ? (process.env.ADEA_E2E_MAX_FAILURES ?? '5') : undefined
-const maxFailureArgs = maxFailures ? [`--max-failures=${maxFailures}`] : []
-
 function run(command: string, args: readonly string[], env: NodeJS.ProcessEnv) {
-  const result = spawnSync(command, args, { stdio: 'inherit', env })
-  if (result.error) throw result.error
-  if (result.status !== 0) {
-    throw new Error(`${command} ${args.join(' ')} failed with exit code ${result.status}`)
-  }
+  return hostSync(() => {
+    const result = spawnSync(command, args, { stdio: 'inherit', env })
+    if (result.error) throw result.error
+    if (result.status !== 0) {
+      throw new Error(`${command} ${args.join(' ')} failed with exit code ${result.status}`)
+    }
+  })
 }
 
-// ADEA_E2E_SPECS names this run's specs, so a Playwright worker can build every app harness they
-// use in one compile (apps/web/e2e/helpers/app-harness-test.ts).
-run(
-  'playwright',
-  ['test', '--config=playwright.config.ts', ...reporterArgs, ...maxFailureArgs, ...selectedSpecs],
-  {
-    ...process.env,
-    ...junitEnv,
-    ADEA_E2E_SPECS: selectedSpecs.join('\n'),
+const mainEffect = Effect.gen(function* () {
+  const specs = e2eLaneSpecs()
+
+  const total =
+    process.env.E2E_TOTAL_SHARDS === undefined ? 1 : Number(process.env.E2E_TOTAL_SHARDS)
+  const index = process.env.E2E_SHARD_INDEX === undefined ? 1 : Number(process.env.E2E_SHARD_INDEX)
+  if (!Number.isInteger(total) || total < 1) {
+    console.error(`Unsupported E2E_TOTAL_SHARDS: ${process.env.E2E_TOTAL_SHARDS}`)
+    yield* hostSync(() => process.exit(1))
+    return
   }
-)
+  if (!Number.isInteger(index) || index < 1 || (total > 1 && index > total)) {
+    console.error(
+      `Unsupported E2E_SHARD_INDEX ${process.env.E2E_SHARD_INDEX} for ${total} shard(s)`
+    )
+    yield* hostSync(() => process.exit(1))
+    return
+  }
+
+  let selectedSpecs = specs
+  // Any sharded run is split by measured duration (longest-processing-time first)
+  // instead of Playwright's --shard, which slices this serial, file-grouped suite
+  // by test count and leaves one shard carrying the slow files.
+  if (total > 1) {
+    if (new Set(specs).size !== specs.length) {
+      return yield* Effect.fail(new Error('Duplicate E2E spec in inventory'))
+    }
+    const bins = Array.from({ length: total }, () => ({ seconds: 0, specs: [] as string[] }))
+    const weight = (spec: string): number =>
+      measuredSeconds[spec.slice('apps/web/e2e/'.length)] ?? 30
+    // Against the e2e build (E2E_SERVER=build), the specs that need the dev server are placed as one
+    // unit, so one shard boots a dev server for them and the others never do. The unit also carries
+    // the dev server's start, about 100 s on a loaded runner.
+    const devServerGroup =
+      process.env.E2E_SERVER === 'build'
+        ? specs.filter((spec) => E2E_DEV_SERVER_SPECS.includes(spec))
+        : []
+    const units: { specs: string[]; seconds: number }[] = [
+      ...(devServerGroup.length
+        ? [
+            {
+              specs: devServerGroup,
+              seconds: 100 + devServerGroup.reduce((sum, s) => sum + weight(s), 0),
+            },
+          ]
+        : []),
+      ...specs
+        .filter((spec) => !devServerGroup.includes(spec))
+        .map((spec) => ({ specs: [spec], seconds: weight(spec) })),
+    ]
+    const ordered = [...units].toSorted(
+      (a, b) =>
+        b.seconds - a.seconds || (a.specs[0] < b.specs[0] ? -1 : a.specs[0] > b.specs[0] ? 1 : 0)
+    )
+    for (const unit of ordered) {
+      const bin = bins.reduce((best, candidate) =>
+        candidate.seconds < best.seconds ? candidate : best
+      )
+      bin.specs.push(...unit.specs)
+      bin.seconds += unit.seconds
+    }
+    selectedSpecs = specs.filter((spec) => bins[index - 1].specs.includes(spec))
+    if (!selectedSpecs.length) {
+      return yield* Effect.fail(new Error(`E2E shard ${index} has no specs`))
+    }
+  }
+  // Keep GitHub annotations and record each test's duration in the job log so
+  // future shard assignments can be based on measured work, including retries.
+  // ADEA_JUNIT_DIR (set by the CI job) adds a JUnit report per shard, so a fleet qualification run can
+  // count the tests that really ran instead of trusting the job's exit status.
+  const junitDir = process.env.ADEA_JUNIT_DIR
+  const junitEnv = junitDir
+    ? { PLAYWRIGHT_JUNIT_OUTPUT_FILE: `${junitDir}/e2e-${index ?? 1}-of-${total ?? 1}.xml` }
+    : {}
+  const reporterArgs = process.env.CI ? [`--reporter=github,list${junitDir ? ',junit' : ''}`] : []
+  // Nothing here used to make Playwright stop. A suite that is broadly broken fails every
+  // test at its 90 s timeout twice (CI allows one retry), single-worker and sequential, so on
+  // 2026-11-26 shard 1/4 walked past test 209 and was still going when the job's own 60-minute
+  // limit killed it -- an hour of a runner slot to learn what the first few failures already
+  // said, and it made a 30-minute suite take 84 minutes. --max-failures keeps the signal and
+  // drops the grind. Only an already-failed shard stops early; its JUnit marks unrun tests
+  // skipped, and other shards keep running. Set ADEA_E2E_MAX_FAILURES=0 for a full failure list.
+  const maxFailures = process.env.CI ? (process.env.ADEA_E2E_MAX_FAILURES ?? '5') : undefined
+  const maxFailureArgs = maxFailures ? [`--max-failures=${maxFailures}`] : []
+
+  // ADEA_E2E_SPECS names this run's specs, so a Playwright worker can build every app harness they
+  // use in one compile (apps/web/e2e/helpers/app-harness-test.ts).
+  yield* run(
+    'playwright',
+    ['test', '--config=playwright.config.ts', ...reporterArgs, ...maxFailureArgs, ...selectedSpecs],
+    {
+      ...process.env,
+      ...junitEnv,
+      ADEA_E2E_SPECS: selectedSpecs.join('\n'),
+    }
+  )
+})
+
+runHostSync(mainEffect)

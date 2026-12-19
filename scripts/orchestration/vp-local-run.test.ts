@@ -1377,7 +1377,14 @@ describe('main, runVp and exit codes', () => {
       // The wrapper takes its root from the directory it lives in, so it runs from the
       // fixture at the depth the grouped scripts directory puts it.
       mkdirSync(join(root, 'scripts', 'orchestration'), { recursive: true })
+      mkdirSync(join(root, 'scripts', 'tooling'), { recursive: true })
       copyFileSync(MODULE, join(root, 'scripts', 'orchestration', 'vp-local-run.ts'))
+      copyFileSync(
+        join(dirname(MODULE), '..', 'tooling', 'host-effect.ts'),
+        join(root, 'scripts', 'tooling', 'host-effect.ts')
+      )
+      const effectDir = dirname(Bun.resolveSync('effect/package.json', dirname(dirname(MODULE))))
+      symlinkSync(effectDir, join(root, 'node_modules', 'effect'), 'dir')
       writeFileSync(join(root, '.gitignore'), 'node_modules/\nscripts/\n')
       commitAll(root, 'ignore the copied wrapper')
       const log = join(scratch, 'wrapper-contention.log')

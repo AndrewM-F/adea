@@ -14,13 +14,23 @@
 // release. With --feed it fetches both tags' exact assets, checks their size and SHA-256 against the
 // release manifest and proves those. Every run writes <out>/proof.json (adea-package-channel-proof/v1).
 // --ca adds a CA the containers trust (for a TLS-inspecting proxy). Needs a Docker daemon; images come from public mirrors so a Docker Hub rate limit does not block it.
-import { spawnSync } from 'node:child_process'
+import { spawn, type SpawnOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { root } from './package-channels'
+import { Effect } from 'effect'
+import { hostCommandEffect } from '../tooling/host-command.ts'
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+} from '../tooling/host-effect.ts'
+import { scopedHostResponse } from '../tooling/host-http.ts'
+import { root } from './package-channels.ts'
 
 const policyDir = join(root, 'apps/desktop/release-policy')
 const defaultReleaseCli = join(root, 'apps/desktop/node_modules/.bin/adea-release')
@@ -44,165 +54,251 @@ export type ProofResult = { channel: ProofChannel; image: string; ok: boolean; s
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const version = (tag: string) => tag.slice(1)
 
-function sh(program: string, args: string[], options: { cwd?: string; input?: string } = {}) {
-  const result = spawnSync(program, args, {
+const spawnWithInput = (input: string): typeof spawn =>
+  ((command: string, commandArgs: readonly string[], spawnOptions: SpawnOptions) => {
+    const child = spawn(command, commandArgs, {
+      ...spawnOptions,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    child.stdin?.on('error', () => undefined)
+    child.stdin?.end(input)
+    return child
+  }) as typeof spawn
+
+function shEffect(
+  program: string,
+  args: readonly string[],
+  options: { cwd?: string; input?: string } = {}
+): Effect.Effect<{ ok: boolean; out: string }> {
+  return hostCommandEffect(program, args, {
     cwd: options.cwd,
-    input: options.input,
-    encoding: 'utf8',
     env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '/tmp' },
+    capture: true,
     maxBuffer: 64 * 1024 * 1024,
-    timeout: 1_800_000,
-  })
-  return {
-    ok: !result.error && result.status === 0,
-    out: `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? String(result.error) : ''}`,
-  }
+    timeoutMs: 1_800_000,
+    ...(options.input !== undefined ? { spawnProcess: spawnWithInput(options.input) } : {}),
+  }).pipe(
+    Effect.map((result) => ({
+      ok: result.status === 0,
+      out: `${result.stdout}${result.stderr}`,
+    })),
+    Effect.catch((failure) => {
+      const error = failure instanceof HostOperationFailure ? failure.original : failure
+      return Effect.succeed({ ok: false, out: String(error) })
+    })
+  )
 }
-function must(program: string, args: string[], options: { cwd?: string; input?: string } = {}) {
-  const result = sh(program, args, options)
-  if (!result.ok) throw new Error(`${program} ${args[0]} failed: ${result.out.trim().slice(-800)}`)
-  return result.out
+
+function mustEffect(
+  program: string,
+  args: readonly string[],
+  options: { cwd?: string; input?: string } = {}
+): Effect.Effect<string, Error> {
+  return shEffect(program, args, options).pipe(
+    Effect.flatMap((result) =>
+      result.ok
+        ? Effect.succeed(result.out)
+        : Effect.fail(new Error(`${program} ${args[0]} failed: ${result.out.trim().slice(-800)}`))
+    )
+  )
 }
 
 /** The tiny portable payload (Adea/bin/launcher) the fixture releases repackage. */
-async function fixturePayload(work: string, tag: string) {
-  const tree = join(work, `payload-${tag}`)
-  await mkdir(join(tree, 'Adea/bin'), { recursive: true })
-  await mkdir(join(tree, 'Adea/Resources/app'), { recursive: true })
-  await writeFile(
-    join(tree, 'Adea/bin/launcher'),
-    `#!/bin/sh\necho "adea fixture ${version(tag)} \${ADEA_LINUX_PACKAGE_FORMAT:-portable}"\n`
-  )
-  await chmod(join(tree, 'Adea/bin/launcher'), 0o755)
-  await writeFile(join(tree, 'Adea/Resources/app/version'), `${version(tag)}\n`)
-  const tarball = join(work, `Adea-${tag}-linux-x64.tar.zst`)
-  // Bun compresses, so the host needs no zstd binary.
-  must('tar', ['--owner=0', '--group=0', '-cf', `${tarball}.tar`, '-C', tree, 'Adea'])
-  await writeFile(tarball, Bun.zstdCompressSync(await readFile(`${tarball}.tar`)))
-  await rm(`${tarball}.tar`)
-  // The fixture .deb installs the same payload under /opt with /usr/bin/adea, like the release one.
-  const deb = join(work, `deb-${tag}`)
-  await mkdir(join(deb, 'DEBIAN'), { recursive: true })
-  await mkdir(join(deb, 'opt'), { recursive: true })
-  await mkdir(join(deb, 'usr/bin'), { recursive: true })
-  await cp(join(tree, 'Adea'), join(deb, 'opt/Adea'), { recursive: true })
-  await writeFile(
-    join(deb, 'usr/bin/adea'),
-    '#!/bin/sh\nexport ADEA_LINUX_PACKAGE_FORMAT=deb\nexec /opt/Adea/bin/launcher "$@"\n'
-  )
-  await chmod(join(deb, 'usr/bin/adea'), 0o755)
-  await writeFile(
-    join(deb, 'DEBIAN/control'),
-    [
-      'Package: adea-desktop',
-      `Version: ${version(tag)}`,
-      'Architecture: amd64',
-      'Maintainer: Adea <team@adea.dev>',
-      'Description: Adea package-channel proof fixture',
-      '',
-    ].join('\n')
-  )
-  const debFile = join(work, `Adea-${tag}-linux-x64.deb`)
-  must('dpkg-deb', ['--root-owner-group', '--build', deb, debFile])
-  return { tarball, deb: debFile }
+function fixturePayloadEffect(
+  work: string,
+  tag: string
+): Effect.Effect<{ tarball: string; deb: string }, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const tree = join(work, `payload-${tag}`)
+    yield* hostNative(() => mkdir(join(tree, 'Adea/bin'), { recursive: true }))
+    yield* hostNative(() => mkdir(join(tree, 'Adea/Resources/app'), { recursive: true }))
+    yield* hostNative(() =>
+      writeFile(
+        join(tree, 'Adea/bin/launcher'),
+        `#!/bin/sh\necho "adea fixture ${version(tag)} \${ADEA_LINUX_PACKAGE_FORMAT:-portable}"\n`
+      )
+    )
+    yield* hostNative(() => chmod(join(tree, 'Adea/bin/launcher'), 0o755))
+    yield* hostNative(() =>
+      writeFile(join(tree, 'Adea/Resources/app/version'), `${version(tag)}\n`)
+    )
+    const tarball = join(work, `Adea-${tag}-linux-x64.tar.zst`)
+    // Bun compresses, so the host needs no zstd binary.
+    yield* mustEffect('tar', [
+      '--owner=0',
+      '--group=0',
+      '-cf',
+      `${tarball}.tar`,
+      '-C',
+      tree,
+      'Adea',
+    ])
+    const tarBytes = yield* hostNative(() => readFile(`${tarball}.tar`))
+    const compressed = yield* hostSync(() => Bun.zstdCompressSync(tarBytes))
+    yield* hostNative(() => writeFile(tarball, compressed))
+    yield* hostNative(() => rm(`${tarball}.tar`))
+    // The fixture .deb installs the same payload under /opt with /usr/bin/adea, like the release one.
+    const deb = join(work, `deb-${tag}`)
+    yield* hostNative(() => mkdir(join(deb, 'DEBIAN'), { recursive: true }))
+    yield* hostNative(() => mkdir(join(deb, 'opt'), { recursive: true }))
+    yield* hostNative(() => mkdir(join(deb, 'usr/bin'), { recursive: true }))
+    yield* hostNative(() => cp(join(tree, 'Adea'), join(deb, 'opt/Adea'), { recursive: true }))
+    yield* hostNative(() =>
+      writeFile(
+        join(deb, 'usr/bin/adea'),
+        '#!/bin/sh\nexport ADEA_LINUX_PACKAGE_FORMAT=deb\nexec /opt/Adea/bin/launcher "$@"\n'
+      )
+    )
+    yield* hostNative(() => chmod(join(deb, 'usr/bin/adea'), 0o755))
+    yield* hostNative(() =>
+      writeFile(
+        join(deb, 'DEBIAN/control'),
+        [
+          'Package: adea-desktop',
+          `Version: ${version(tag)}`,
+          'Architecture: amd64',
+          'Maintainer: Adea <team@adea.dev>',
+          'Description: Adea package-channel proof fixture',
+          '',
+        ].join('\n')
+      )
+    )
+    const debFile = join(work, `Adea-${tag}-linux-x64.deb`)
+    yield* mustEffect('dpkg-deb', ['--root-owner-group', '--build', deb, debFile])
+    return { tarball, deb: debFile }
+  })
 }
 
 /** Two synthetic releases with every direct download the planner requires. */
-async function fixtureReleases(work: string): Promise<Release[]> {
-  const releases: Release[] = []
-  for (const tag of ['v9.0.0', 'v9.0.1']) {
-    const { tarball, deb } = await fixturePayload(work, tag)
-    const files: Record<string, string> = {
-      [`Adea-${tag}-linux-x64.tar.zst`]: tarball,
-      [`Adea-${tag}-linux-x64.deb`]: deb,
+function fixtureReleasesEffect(
+  work: string
+): Effect.Effect<Release[], HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const releases: Release[] = []
+    for (const tag of ['v9.0.0', 'v9.0.1']) {
+      const { tarball, deb } = yield* fixturePayloadEffect(work, tag)
+      const files: Record<string, string> = {
+        [`Adea-${tag}-linux-x64.tar.zst`]: tarball,
+        [`Adea-${tag}-linux-x64.deb`]: deb,
+      }
+      const assets: Asset[] = []
+      for (const [name, path] of Object.entries(files)) {
+        const bytes = yield* hostNative(() => readFile(path))
+        assets.push({ name, size: bytes.length, sha256: sha256(bytes) })
+      }
+      // Downloads no Linux channel builds from: listed so the plan is complete, never fetched.
+      for (const format of ['macos-arm64.dmg', 'windows-x64-Setup.zip', 'linux-x64.AppImage']) {
+        const name = `Adea-${tag}-${format}`
+        assets.push({ name, size: 42, sha256: sha256(Buffer.from(`fixture:${name}`)) })
+      }
+      const manifest = join(work, `release-${tag}.json`)
+      yield* hostNative(() =>
+        writeFile(manifest, JSON.stringify({ tag, channel: 'daily', assets }))
+      )
+      releases.push({ tag, manifest, files })
     }
-    const assets: Asset[] = []
-    for (const [name, path] of Object.entries(files)) {
-      const bytes = await readFile(path)
-      assets.push({ name, size: bytes.length, sha256: sha256(bytes) })
-    }
-    // Downloads no Linux channel builds from: listed so the plan is complete, never fetched.
-    for (const format of ['macos-arm64.dmg', 'windows-x64-Setup.zip', 'linux-x64.AppImage']) {
-      const name = `Adea-${tag}-${format}`
-      assets.push({ name, size: 42, sha256: sha256(Buffer.from(`fixture:${name}`)) })
-    }
-    const manifest = join(work, `release-${tag}.json`)
-    await writeFile(manifest, JSON.stringify({ tag, channel: 'daily', assets }))
-    releases.push({ tag, manifest, files })
-  }
-  return releases
+    return releases
+  })
 }
 
 /** Both tags' exact Linux assets from a feed, checked against each release manifest. */
-async function feedReleases(work: string, feed: string, tags: string[]): Promise<Release[]> {
-  const read = async (key: string) => {
-    if (!feed.startsWith('https://')) return readFile(join(feed, key))
-    const response = await fetch(new URL(key, feed))
-    if (!response.ok) throw new Error(`feed ${key}: HTTP ${response.status}`)
-    return Buffer.from(await response.arrayBuffer())
+function feedReleasesEffect(
+  work: string,
+  feed: string,
+  tags: string[]
+): Effect.Effect<Release[], HostOperationFailure | Error> {
+  const read = (key: string): Effect.Effect<Buffer, HostOperationFailure | Error> => {
+    if (!feed.startsWith('https://')) return hostNative(() => readFile(join(feed, key)))
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { response } = yield* scopedHostResponse((signal) =>
+          fetch(new URL(key, feed), { signal })
+        )
+        if (!response.ok)
+          return yield* Effect.fail(new Error(`feed ${key}: HTTP ${response.status}`))
+        return Buffer.from(yield* hostNative(() => response.arrayBuffer()))
+      })
+    )
   }
-  const releases: Release[] = []
-  for (const tag of tags) {
-    const raw = await read(`${tag}/release.json`)
-    const manifest = JSON.parse(raw.toString('utf8')) as Manifest
-    if (manifest.tag !== tag) throw new Error(`release.json does not describe ${tag}`)
-    const path = join(work, `release-${tag}.json`)
-    await writeFile(path, raw)
-    const files: Record<string, string> = {}
-    for (const name of [`Adea-${tag}-linux-x64.tar.zst`, `Adea-${tag}-linux-x64.deb`]) {
-      const asset = manifest.assets.find((row) => row.name === name)
-      if (!asset) throw new Error(`${name} is not in the ${tag} release`)
-      const bytes = await read(`${tag}/${name}`)
-      if (bytes.length !== asset.size || sha256(bytes) !== asset.sha256)
-        throw new Error(`${name} differs from the release manifest`)
-      files[name] = join(work, name)
-      await writeFile(files[name]!, bytes)
+  return Effect.gen(function* () {
+    const releases: Release[] = []
+    for (const tag of tags) {
+      const raw = yield* read(`${tag}/release.json`)
+      const manifest = yield* hostSync(() => JSON.parse(raw.toString('utf8')) as Manifest)
+      if (manifest.tag !== tag)
+        return yield* Effect.fail(new Error(`release.json does not describe ${tag}`))
+      const path = join(work, `release-${tag}.json`)
+      yield* hostNative(() => writeFile(path, raw))
+      const files: Record<string, string> = {}
+      for (const name of [`Adea-${tag}-linux-x64.tar.zst`, `Adea-${tag}-linux-x64.deb`]) {
+        const asset = manifest.assets.find((row) => row.name === name)
+        if (!asset) return yield* Effect.fail(new Error(`${name} is not in the ${tag} release`))
+        const bytes = yield* read(`${tag}/${name}`)
+        if (bytes.length !== asset.size || sha256(bytes) !== asset.sha256)
+          return yield* Effect.fail(new Error(`${name} differs from the release manifest`))
+        files[name] = join(work, name)
+        yield* hostNative(() => writeFile(files[name]!, bytes))
+      }
+      releases.push({ tag, manifest: path, files })
     }
-    releases.push({ tag, manifest: path, files })
-  }
-  return releases
+    return releases
+  })
 }
 
-const plans = new Map<string, Promise<{ out: string; track: string }>>()
-/** Plans one release once per run with the installed planner; the APT suite follows its track. */
-const plan = (work: string, release: Release, releaseCli: string) => {
-  const key = join(work, release.tag)
-  if (!plans.has(key)) plans.set(key, planOnce(work, release, releaseCli))
-  return plans.get(key)!
-}
-async function planOnce(work: string, release: Release, releaseCli: string) {
-  const manifest = JSON.parse(await readFile(release.manifest, 'utf8')) as Manifest
-  const policy = JSON.parse(await readFile(join(policyDir, 'package-channels.json'), 'utf8'))
-  const track = manifest.channel === 'stable' ? 'stable' : 'daily'
-  policy.channels.apt = { ...policy.channels.apt, suite: track }
-  // The proof key stands in for the pinned packaging key; no real fingerprint is involved.
-  if (policy.channels.pacman && !policy.channels.pacman.keyFingerprint)
-    policy.channels.pacman.keyFingerprint = '0'.repeat(40)
-  const policyPath = join(work, `policy-${release.tag}.json`)
-  await writeFile(policyPath, JSON.stringify(policy))
-  const out = join(work, `plan-${release.tag}`)
-  must(releaseCli, ['package-channels', policyPath, release.manifest, out])
-  return { out, track }
+type PlanEntry = { out: string; track: string }
+
+function planOnceEffect(
+  work: string,
+  release: Release,
+  releaseCli: string
+): Effect.Effect<PlanEntry, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const manifestText = yield* hostNative(() => readFile(release.manifest, 'utf8'))
+    const manifest = yield* hostSync(() => JSON.parse(manifestText) as Manifest)
+    const policyText = yield* hostNative(() =>
+      readFile(join(policyDir, 'package-channels.json'), 'utf8')
+    )
+    const policy = yield* hostSync(() => JSON.parse(policyText))
+    const track = manifest.channel === 'stable' ? 'stable' : 'daily'
+    policy.channels.apt = { ...policy.channels.apt, suite: track }
+    // The proof key stands in for the pinned packaging key; no real fingerprint is involved.
+    if (policy.channels.pacman && !policy.channels.pacman.keyFingerprint)
+      policy.channels.pacman.keyFingerprint = '0'.repeat(40)
+    const policyPath = join(work, `policy-${release.tag}.json`)
+    yield* hostNative(() => writeFile(policyPath, JSON.stringify(policy)))
+    const out = join(work, `plan-${release.tag}`)
+    yield* mustEffect(releaseCli, ['package-channels', policyPath, release.manifest, out])
+    return { out, track }
+  })
 }
 
-/** A key made for this run only, in its own GnuPG home. Returns the home and its fingerprint. */
-function proofKey(home: string) {
-  must('gpg', [
-    '--batch',
-    '--homedir',
-    home,
-    '--passphrase',
-    '',
-    '--quick-generate-key',
-    'Adea package-channel proof (throwaway) <proof@invalid>',
-    'rsa3072',
-    'sign',
-    '1d',
-  ])
-  const listing = must('gpg', ['--batch', '--homedir', home, '--with-colons', '--list-keys'])
-  const fingerprint = /^fpr:+([A-F0-9]{40}):/m.exec(listing)?.[1]
-  if (!fingerprint) throw new Error('could not read the proof key fingerprint')
-  return fingerprint
+/** A key made for this run only, in its own GnuPG home. Returns its fingerprint. */
+function proofKeyEffect(home: string): Effect.Effect<string, Error> {
+  return Effect.gen(function* () {
+    yield* mustEffect('gpg', [
+      '--batch',
+      '--homedir',
+      home,
+      '--passphrase',
+      '',
+      '--quick-generate-key',
+      'Adea package-channel proof (throwaway) <proof@invalid>',
+      'rsa3072',
+      'sign',
+      '1d',
+    ])
+    const listing = yield* mustEffect('gpg', [
+      '--batch',
+      '--homedir',
+      home,
+      '--with-colons',
+      '--list-keys',
+    ])
+    const fingerprint = /^fpr:+([A-F0-9]{40}):/m.exec(listing)?.[1]
+    if (!fingerprint)
+      return yield* Effect.fail(new Error('could not read the proof key fingerprint'))
+    return fingerprint
+  })
 }
 
 /** Runs one shell script in a fresh container with the given host directories mounted. */
@@ -217,16 +313,16 @@ if [ -f /proof-ca.crt ]; then
   fi
 fi
 `
-function inContainer(
+function inContainerEffect(
   image: string,
   mounts: Record<string, string>,
   script: string,
   ca: string | undefined
-) {
+): Effect.Effect<{ ok: boolean; out: string }> {
   const args = ['run', '--rm', '-i', '--network', 'host']
   for (const [host, target] of Object.entries(mounts)) args.push('-v', `${host}:${target}:ro`)
   if (ca) args.push('-v', `${ca}:/proof-ca.crt:ro`)
-  return sh('docker', [...args, image, 'bash', '-euo', 'pipefail', '-s'], {
+  return shEffect('docker', [...args, image, 'bash', '-euo', 'pipefail', '-s'], {
     input: `${trustCa}${script}`,
   })
 }
@@ -238,53 +334,69 @@ const assertRun = (step: string, expected: string, fixture: boolean) =>
     ? `out=$(adea) && echo "$out" && case "$out" in *'${expected}'*) ;; *) echo "${step}: unexpected output" >&2; exit 1;; esac`
     : `test -x "$(command -v adea)"`
 
-async function proveApt(
+function proveAptEffect(
   work: string,
   releases: Release[],
   key: { home: string; fpr: string },
   fixture: boolean,
   ca: string | undefined,
-  releaseCli: string
-) {
-  const results: ProofResult[] = []
-  const repos: string[] = []
-  let sources = ''
-  for (const release of releases) {
-    const { out, track } = await plan(work, release, releaseCli)
-    sources = await readFile(join(out, 'apt/adea-desktop.sources'), 'utf8')
-    const aptPolicy = JSON.parse(await readFile(join(policyDir, 'apt-repository.json'), 'utf8'))
-    const debName = `Adea-${release.tag}-linux-x64.deb`
-    const policyPath = join(work, `apt-policy-${release.tag}.json`)
-    await writeFile(policyPath, JSON.stringify({ ...aptPolicy, assetName: debName, suite: track }))
-    const repo = join(work, `apt-repo-${release.tag}`)
-    must(releaseCli, [
-      'stage-apt-repository',
-      release.tag,
-      policyPath,
-      release.manifest,
-      release.files[debName]!,
-      repo,
+  releaseCli: string,
+  planFor: (release: Release) => Effect.Effect<PlanEntry, HostOperationFailure | Error>
+): Effect.Effect<ProofResult[], HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const results: ProofResult[] = []
+    const repos: string[] = []
+    let sources = ''
+    for (const release of releases) {
+      const { out, track } = yield* planFor(release)
+      sources = yield* hostNative(() => readFile(join(out, 'apt/adea-desktop.sources'), 'utf8'))
+      const aptPolicyText = yield* hostNative(() =>
+        readFile(join(policyDir, 'apt-repository.json'), 'utf8')
+      )
+      const aptPolicy = yield* hostSync(() => JSON.parse(aptPolicyText))
+      const debName = `Adea-${release.tag}-linux-x64.deb`
+      const policyPath = join(work, `apt-policy-${release.tag}.json`)
+      yield* hostNative(() =>
+        writeFile(policyPath, JSON.stringify({ ...aptPolicy, assetName: debName, suite: track }))
+      )
+      const repo = join(work, `apt-repo-${release.tag}`)
+      yield* mustEffect(releaseCli, [
+        'stage-apt-repository',
+        release.tag,
+        policyPath,
+        release.manifest,
+        release.files[debName]!,
+        repo,
+        key.home,
+        key.fpr,
+      ])
+      yield* hostNative(() => chmod(repo, 0o755))
+      repos.push(repo)
+    }
+    const keyring = join(work, 'apt-keyring.gpg')
+    yield* mustEffect('gpg', [
+      '--batch',
+      '--homedir',
       key.home,
+      '--output',
+      keyring,
+      '--export',
       key.fpr,
     ])
-    await chmod(repo, 0o755)
-    repos.push(repo)
-  }
-  const keyring = join(work, 'apt-keyring.gpg')
-  must('gpg', ['--batch', '--homedir', key.home, '--output', keyring, '--export', key.fpr])
-  // The rendered .sources file as users get it, with only the repository URI pointed at the mount.
-  const uri = /^URIs:\s*(\S+)/m.exec(sources)?.[1]
-  const signedBy = /^Signed-By:\s*(\S+)/m.exec(sources)?.[1]
-  if (!uri || !signedBy) throw new Error('the planned APT sources file has no URIs or Signed-By')
-  const local = sources.replace(uri, 'file:/repo/')
-  await writeFile(join(work, 'adea-desktop.sources'), local)
-  const [from, to] = releases.map((release) => version(release.tag))
-  for (const image of PROOF_IMAGES.apt) {
-    const steps: Step[] = []
-    const run = inContainer(
-      image,
-      { [repos[0]!]: '/repo-from', [repos[1]!]: '/repo-to', [work]: '/work' },
-      `
+    // The rendered .sources file as users get it, with only the repository URI pointed at the mount.
+    const uri = /^URIs:\s*(\S+)/m.exec(sources)?.[1]
+    const signedBy = /^Signed-By:\s*(\S+)/m.exec(sources)?.[1]
+    if (!uri || !signedBy)
+      return yield* Effect.fail(new Error('the planned APT sources file has no URIs or Signed-By'))
+    const local = sources.replace(uri, 'file:/repo/')
+    yield* hostNative(() => writeFile(join(work, 'adea-desktop.sources'), local))
+    const [from, to] = releases.map((release) => version(release.tag))
+    for (const image of PROOF_IMAGES.apt) {
+      const steps: Step[] = []
+      const run = yield* inContainerEffect(
+        image,
+        { [repos[0]!]: '/repo-from', [repos[1]!]: '/repo-to', [work]: '/work' },
+        `
 export DEBIAN_FRONTEND=noninteractive
 step() { echo "::step $1"; }
 mkdir -p "$(dirname '${signedBy}')"
@@ -300,92 +412,102 @@ ln -s /repo-from /repo
 step update; apt-get update -o APT::Update::Error-Mode=any
 step install; apt-get install -y adea-desktop
 test "$(dpkg-query -W -f='\${Version}' adea-desktop)" = '${from}'
-step launch-from; ${assertRun('launch-from', from, fixture)}
+step launch-from; ${assertRun('launch-from', from!, fixture)}
 rm /repo && ln -s /repo-to /repo
 step upgrade; apt-get update -o APT::Update::Error-Mode=any && apt-get upgrade -y
 test "$(dpkg-query -W -f='\${Version}' adea-desktop)" = '${to}'
-step launch-to; ${assertRun('launch-to', to, fixture)}
+step launch-to; ${assertRun('launch-to', to!, fixture)}
 step remove; apt-get remove -y adea-desktop
 ! dpkg-query -W -f='\${Status}' adea-desktop 2>/dev/null | grep -q 'install ok installed'
 ! command -v adea
 step done
 `,
-      ca
-    )
-    collectSteps(run.out, steps, run.ok)
-    results.push({ channel: 'apt', image, ok: run.ok, steps })
-    await writeFile(join(work, `apt-${image.replace(/[^A-Za-z0-9.-]+/g, '_')}.log`), run.out)
-  }
-  return results
+        ca
+      )
+      collectSteps(run.out, steps, run.ok)
+      results.push({ channel: 'apt', image, ok: run.ok, steps })
+      yield* hostNative(() =>
+        writeFile(join(work, `apt-${image.replace(/[^A-Za-z0-9.-]+/g, '_')}.log`), run.out)
+      )
+    }
+    return results
+  })
 }
 
-async function proveRpm(
+function proveRpmEffect(
   work: string,
   releases: Release[],
   key: { home: string; fpr: string },
   fixture: boolean,
   ca: string | undefined,
-  releaseCli: string
-) {
-  const build = join(work, 'rpm-build')
-  await mkdir(join(build, 'SOURCES'), { recursive: true })
-  await mkdir(join(build, 'SPECS'), { recursive: true })
-  let repoFile = ''
-  for (const release of releases) {
-    const { out } = await plan(work, release, releaseCli)
-    const tarball = `Adea-${release.tag}-linux-x64.tar.zst`
-    await cp(release.files[tarball]!, join(build, 'SOURCES', tarball))
-    await cp(join(out, 'rpm/adea.spec'), join(build, 'SPECS', `adea-${release.tag}.spec`))
-    repoFile = await readFile(join(out, 'rpm/adea.repo'), 'utf8')
-  }
-  const armored = join(work, 'rpm-key.asc')
-  must('gpg', [
-    '--batch',
-    '--homedir',
-    key.home,
-    '--armor',
-    '--output',
-    armored,
-    '--export',
-    key.fpr,
-  ])
-  const secret = join(work, 'rpm-key.secret.asc')
-  must('gpg', [
-    '--batch',
-    '--homedir',
-    key.home,
-    '--pinentry-mode',
-    'loopback',
-    '--passphrase',
-    '',
-    '--armor',
-    '--output',
-    secret,
-    '--export-secret-keys',
-    key.fpr,
-  ])
-  const baseurl = /^baseurl=(\S+)/m.exec(repoFile)?.[1]
-  const gpgkey = /^gpgkey=(\S+)/m.exec(repoFile)?.[1]
-  if (
-    !baseurl ||
-    !gpgkey ||
-    !/^gpgcheck=1$/m.test(repoFile) ||
-    !/^repo_gpgcheck=1$/m.test(repoFile)
-  )
-    throw new Error('the planned .repo file must check package and repository signatures')
-  // The rendered .repo file as users get it, with only its URLs pointed at the mounted repository.
-  await writeFile(
-    join(work, 'adea.repo'),
-    repoFile.replace(baseurl, 'file:///repo/').replace(gpgkey, 'file:///work/rpm-key.asc')
-  )
-  const [from, to] = releases.map((release) => version(release.tag))
-  const results: ProofResult[] = []
-  for (const image of PROOF_IMAGES.rpm) {
-    const steps: Step[] = []
-    const run = inContainer(
-      image,
-      { [work]: '/work' },
-      `
+  planFor: (release: Release) => Effect.Effect<PlanEntry, HostOperationFailure | Error>
+): Effect.Effect<ProofResult[], HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const build = join(work, 'rpm-build')
+    yield* hostNative(() => mkdir(join(build, 'SOURCES'), { recursive: true }))
+    yield* hostNative(() => mkdir(join(build, 'SPECS'), { recursive: true }))
+    let repoFile = ''
+    for (const release of releases) {
+      const { out } = yield* planFor(release)
+      const tarball = `Adea-${release.tag}-linux-x64.tar.zst`
+      yield* hostNative(() => cp(release.files[tarball]!, join(build, 'SOURCES', tarball)))
+      yield* hostNative(() =>
+        cp(join(out, 'rpm/adea.spec'), join(build, 'SPECS', `adea-${release.tag}.spec`))
+      )
+      repoFile = yield* hostNative(() => readFile(join(out, 'rpm/adea.repo'), 'utf8'))
+    }
+    const armored = join(work, 'rpm-key.asc')
+    yield* mustEffect('gpg', [
+      '--batch',
+      '--homedir',
+      key.home,
+      '--armor',
+      '--output',
+      armored,
+      '--export',
+      key.fpr,
+    ])
+    const secret = join(work, 'rpm-key.secret.asc')
+    yield* mustEffect('gpg', [
+      '--batch',
+      '--homedir',
+      key.home,
+      '--pinentry-mode',
+      'loopback',
+      '--passphrase',
+      '',
+      '--armor',
+      '--output',
+      secret,
+      '--export-secret-keys',
+      key.fpr,
+    ])
+    const baseurl = /^baseurl=(\S+)/m.exec(repoFile)?.[1]
+    const gpgkey = /^gpgkey=(\S+)/m.exec(repoFile)?.[1]
+    if (
+      !baseurl ||
+      !gpgkey ||
+      !/^gpgcheck=1$/m.test(repoFile) ||
+      !/^repo_gpgcheck=1$/m.test(repoFile)
+    )
+      return yield* Effect.fail(
+        new Error('the planned .repo file must check package and repository signatures')
+      )
+    // The rendered .repo file as users get it, with only its URLs pointed at the mounted repository.
+    yield* hostNative(() =>
+      writeFile(
+        join(work, 'adea.repo'),
+        repoFile.replace(baseurl, 'file:///repo/').replace(gpgkey, 'file:///work/rpm-key.asc')
+      )
+    )
+    const [from, to] = releases.map((release) => version(release.tag))
+    const results: ProofResult[] = []
+    for (const image of PROOF_IMAGES.rpm) {
+      const steps: Step[] = []
+      const run = yield* inContainerEffect(
+        image,
+        { [work]: '/work' },
+        `
 step() { echo "::step $1"; }
 step tools; dnf -y -q install rpm-build rpm-sign createrepo_c gnupg2 zstd tar >/dev/null
 export GNUPGHOME=$(mktemp -d) && gpg --batch --import /work/rpm-key.secret.asc
@@ -423,19 +545,31 @@ step remove; dnf -y remove adea
 ! command -v adea
 step done
 `,
-      ca
-    )
-    collectSteps(run.out, steps, run.ok)
-    results.push({ channel: 'rpm', image, ok: run.ok, steps })
-    await writeFile(join(work, `rpm-${image.replace(/[^A-Za-z0-9.-]+/g, '_')}.log`), run.out)
-  }
-  return results
+        ca
+      )
+      collectSteps(run.out, steps, run.ok)
+      results.push({ channel: 'rpm', image, ok: run.ok, steps })
+      yield* hostNative(() =>
+        writeFile(join(work, `rpm-${image.replace(/[^A-Za-z0-9.-]+/g, '_')}.log`), run.out)
+      )
+    }
+    return results
+  })
 }
 
-async function releaseToolsVersion(): Promise<string | undefined> {
-  const manifest = JSON.parse(await readFile(join(root, 'apps/desktop/package.json'), 'utf8'))
-  const name = '@adea-ai/app-framework-release-tools'
-  return manifest.dependencies?.[name] ?? manifest.devDependencies?.[name]
+function releaseToolsVersionEffect(): Effect.Effect<string | undefined, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const text = yield* hostNative(() => readFile(join(root, 'apps/desktop/package.json'), 'utf8'))
+    const manifest = yield* hostSync(
+      () =>
+        JSON.parse(text) as {
+          dependencies?: Record<string, string>
+          devDependencies?: Record<string, string>
+        }
+    )
+    const name = '@adea-ai/app-framework-release-tools'
+    return manifest.dependencies?.[name] ?? manifest.devDependencies?.[name]
+  })
 }
 
 /** Turns the script's `::step` markers into steps; the last one fails when the run failed. */
@@ -450,7 +584,7 @@ export function collectSteps(output: string, steps: Step[], ok: boolean) {
   return steps
 }
 
-export async function prove(
+function proveEffect(
   options: Readonly<{
     channels: ProofChannel[]
     out: string
@@ -461,54 +595,94 @@ export async function prove(
     releaseCli?: string
   }>
 ) {
-  const { channels, out, feed, tags, ca, releaseCli = defaultReleaseCli } = options
-  if (!isAbsolute(out)) throw new Error('Expected an absolute output directory')
-  if (feed && (tags?.length !== 2 || !tags.every((tag) => TAG.test(tag))))
-    throw new Error('--feed needs --from <tag> and --to <tag>')
-  if (!existsSync(releaseCli))
-    throw new Error(`release-tools planner not installed at ${releaseCli}`)
-  if (!sh('docker', ['info']).ok) throw new Error('a running Docker daemon is required')
-  await mkdir(out) // refuses an existing directory
-  const work = join(out, 'work')
-  await mkdir(work)
-  // GnuPG's agent socket must fit a short path, so the throwaway key lives under the system tmpdir.
-  const home = await mkdtemp(join(tmpdir(), 'adea-proof-gpg-'))
-  const results: ProofResult[] = []
-  let releases: Release[]
-  try {
-    const key = { home, fpr: proofKey(home) }
-    releases = feed ? await feedReleases(work, feed, tags!) : await fixtureReleases(work)
-    if (channels.includes('apt'))
-      results.push(...(await proveApt(work, releases, key, !feed, ca, releaseCli)))
-    if (channels.includes('rpm'))
-      results.push(...(await proveRpm(work, releases, key, !feed, ca, releaseCli)))
-  } finally {
-    sh('gpgconf', ['--homedir', home, '--kill', 'all'])
-    await rm(home, { recursive: true, force: true })
-  }
-  const proof = {
-    schema: 'adea-package-channel-proof/v1',
-    mode: feed ? 'release' : 'fixture',
-    ...(feed ? { feed } : {}),
-    from: releases[0]!.tag,
-    to: releases[1]!.tag,
-    releaseTools: await releaseToolsVersion(),
-    // A throwaway key signed these repositories; a release signs with the pinned packaging key.
-    signingKey: 'throwaway',
-    ok: results.every((result) => result.ok),
-    results,
-  }
-  await writeFile(join(out, 'proof.json'), `${JSON.stringify(proof, null, 2)}\n`)
-  // Keep the logs and drop the key material and build trees.
-  for (const entry of await readdir(work))
-    if (!entry.endsWith('.log')) await rm(join(work, entry), { recursive: true, force: true })
-  return proof
+  return Effect.gen(function* () {
+    const { channels, out, feed, tags, ca, releaseCli = defaultReleaseCli } = options
+    if (!isAbsolute(out))
+      return yield* Effect.fail(new Error('Expected an absolute output directory'))
+    if (feed && (tags?.length !== 2 || !tags.every((tag) => TAG.test(tag))))
+      return yield* Effect.fail(new Error('--feed needs --from <tag> and --to <tag>'))
+    if (!(yield* hostSync(() => existsSync(releaseCli))))
+      return yield* Effect.fail(new Error(`release-tools planner not installed at ${releaseCli}`))
+    if (!(yield* shEffect('docker', ['info'])).ok)
+      return yield* Effect.fail(new Error('a running Docker daemon is required'))
+    yield* hostNative(() => mkdir(out)) // refuses an existing directory
+    const work = join(out, 'work')
+    yield* hostNative(() => mkdir(work))
+    const plans = new Map<string, PlanEntry>()
+    const planFor = (release: Release): Effect.Effect<PlanEntry, HostOperationFailure | Error> => {
+      const cached = plans.get(release.tag)
+      if (cached) return Effect.succeed(cached)
+      return planOnceEffect(work, release, releaseCli).pipe(
+        Effect.tap((entry) => Effect.sync(() => void plans.set(release.tag, entry)))
+      )
+    }
+    const { results, releases } = yield* Effect.scoped(
+      Effect.gen(function* () {
+        // GnuPG's agent socket must fit a short path, so the throwaway key lives under the system tmpdir.
+        const home = yield* Effect.acquireRelease(
+          hostNative(() => mkdtemp(join(tmpdir(), 'adea-proof-gpg-'))),
+          (dir) =>
+            shEffect('gpgconf', ['--homedir', dir, '--kill', 'all']).pipe(
+              Effect.andThen(
+                hostNative(() => rm(dir, { recursive: true, force: true })).pipe(Effect.ignore)
+              )
+            )
+        )
+        const proofResults: ProofResult[] = []
+        const key = { home, fpr: yield* proofKeyEffect(home) }
+        const loaded = feed
+          ? yield* feedReleasesEffect(work, feed, tags!)
+          : yield* fixtureReleasesEffect(work)
+        if (channels.includes('apt'))
+          proofResults.push(
+            ...(yield* proveAptEffect(work, loaded, key, !feed, ca, releaseCli, planFor))
+          )
+        if (channels.includes('rpm'))
+          proofResults.push(...(yield* proveRpmEffect(work, loaded, key, !feed, ca, planFor)))
+        return { results: proofResults, releases: loaded }
+      })
+    )
+    const proof = {
+      schema: 'adea-package-channel-proof/v1',
+      mode: feed ? 'release' : 'fixture',
+      ...(feed ? { feed } : {}),
+      from: releases[0]!.tag,
+      to: releases[1]!.tag,
+      releaseTools: yield* releaseToolsVersionEffect(),
+      // A throwaway key signed these repositories; a release signs with the pinned packaging key.
+      signingKey: 'throwaway',
+      ok: results.every((result) => result.ok),
+      results,
+    }
+    yield* hostNative(() =>
+      writeFile(join(out, 'proof.json'), `${JSON.stringify(proof, null, 2)}\n`)
+    )
+    // Keep the logs and drop the key material and build trees.
+    for (const entry of yield* hostNative(() => readdir(work)))
+      if (!entry.endsWith('.log'))
+        yield* hostNative(() => rm(join(work, entry), { recursive: true, force: true }))
+    return proof
+  })
 }
 
-export async function main(
+export function prove(
+  options: Readonly<{
+    channels: ProofChannel[]
+    out: string
+    feed?: string
+    tags?: string[]
+    ca?: string
+    /** The release-tools CLI; tests point it at a stand-in. */
+    releaseCli?: string
+  }>
+) {
+  return runHostEffect(proveEffect(options))
+}
+
+function mainEffect(
   argv: readonly string[],
   testing: Readonly<{ releaseCli?: string }> = {}
-): Promise<number> {
+): Effect.Effect<number> {
   const [which, out, ...rest] = argv
   const option = (name: string) => {
     const at = rest.indexOf(name)
@@ -520,32 +694,55 @@ export async function main(
     console.error(
       'Usage: package-channel-proof.ts <apt|rpm|all> <new-output-dir> [--feed <url|dir> --from <tag> --to <tag>] [--ca <pem>]'
     )
-    return 2
+    return Effect.succeed(2)
   }
-  try {
-    const feed = option('--feed')
-    const from = option('--from')
-    const to = option('--to')
-    const proof = await prove({
-      channels,
-      out: resolve(out),
-      feed,
-      tags: feed ? [from ?? '', to ?? ''] : undefined,
-      ca: option('--ca') && resolve(option('--ca')!),
-      ...testing,
-    })
-    for (const result of proof.results) {
-      const failed = result.steps.find((step) => !step.ok)
-      console.log(
-        `${result.channel} ${result.image}: ${result.ok ? 'PASS' : `FAIL at ${failed?.name}`}`
-      )
-      if (failed?.detail) console.log(failed.detail)
-    }
-    return proof.ok ? 0 : 1
-  } catch (error) {
-    console.error(String((error as Error).message ?? error))
-    return 1
-  }
+  const feed = option('--feed')
+  const from = option('--from')
+  const to = option('--to')
+  const caOption = option('--ca')
+  return proveEffect({
+    channels,
+    out: resolve(out),
+    feed,
+    tags: feed ? [from ?? '', to ?? ''] : undefined,
+    ca: caOption && resolve(caOption),
+    ...testing,
+  }).pipe(
+    Effect.map((proof) => {
+      for (const result of proof.results) {
+        const failed = result.steps.find((step) => !step.ok)
+        console.log(
+          `${result.channel} ${result.image}: ${result.ok ? 'PASS' : `FAIL at ${failed?.name}`}`
+        )
+        if (failed?.detail) console.log(failed.detail)
+      }
+      return proof.ok ? 0 : 1
+    }),
+    Effect.catch((failure) =>
+      Effect.sync(() => {
+        const error = failure instanceof HostOperationFailure ? failure.original : failure
+        console.error(String((error as Error).message ?? error))
+        return 1
+      })
+    )
+  )
 }
 
-if (import.meta.main) process.exit(await main(process.argv.slice(2)))
+export function main(
+  argv: readonly string[],
+  testing: Readonly<{ releaseCli?: string }> = {}
+): Promise<number> {
+  return runHostEffect(mainEffect(argv, testing))
+}
+
+if (import.meta.main) {
+  let code = 1
+  await runHostMain(
+    mainEffect(process.argv.slice(2)).pipe(
+      Effect.map((exit) => {
+        code = exit
+      })
+    )
+  )
+  process.exit(process.exitCode ?? code)
+}

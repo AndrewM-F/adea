@@ -1,9 +1,11 @@
+import { Effect } from 'effect'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 import { parseJunit } from './junit.ts'
 
 export { parseJunit }
@@ -332,6 +334,74 @@ export interface RunCommandOptions {
  * output over the limit or missing output throws a CommandError. Nothing returns null or a
  * partial result.
  */
+const failWith = (error: unknown) => Effect.fail(new HostOperationFailure(error))
+
+function runCommandEffect(
+  command: string,
+  args: readonly string[],
+  options?: RunCommandOptions & { readonly encoding?: 'utf8' }
+): Effect.Effect<string, HostOperationFailure>
+function runCommandEffect(
+  command: string,
+  args: readonly string[],
+  options: RunCommandOptions & { readonly encoding: 'buffer' }
+): Effect.Effect<Buffer, HostOperationFailure>
+function runCommandEffect(
+  command: string,
+  args: readonly string[],
+  {
+    cwd,
+    env = process.env,
+    timeoutMs = GIT_READ_TIMEOUT_MS,
+    encoding = 'utf8',
+    maxBuffer = MAX_EVIDENCE_BYTES * 4,
+  }: RunCommandOptions = {}
+): Effect.Effect<string | Buffer, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const label = [command, args[0]].filter(Boolean).join(' ')
+    const result = yield* hostSync(() =>
+      spawnSync(command, [...args], {
+        cwd,
+        env,
+        encoding,
+        maxBuffer,
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
+      })
+    )
+    const stderr = String(result.stderr ?? '')
+    const spawnCode = errorCode(result.error)
+    const fail = (code: string, message: string) =>
+      failWith(
+        new CommandError(code, message, {
+          command,
+          args,
+          status: result.status ?? null,
+          signal: result.signal ?? null,
+          stderr,
+        })
+      )
+    if (spawnCode === 'ETIMEDOUT')
+      return yield* fail('timeout', `${label} timed out after ${timeoutMs} ms`)
+    if (spawnCode === 'ENOBUFS')
+      return yield* fail('output', `${label} wrote more than ${maxBuffer} bytes`)
+    if (result.error)
+      return yield* fail('spawn', `${label} could not run: ${spawnCode ?? result.error.message}`)
+    if (result.signal) return yield* fail('signal', `${label} was stopped by ${result.signal}`)
+    if (result.status !== 0) {
+      return yield* fail(
+        'nonzero',
+        `${label} exited with status ${result.status}: ${stderr.trim().split('\n')[0] ?? ''}`
+      )
+    }
+    if (result.stdout === null || result.stdout === undefined)
+      return yield* fail('output', `${label} produced no output`)
+    if (Buffer.byteLength(result.stdout) > maxBuffer)
+      return yield* fail('output', `${label} wrote more than ${maxBuffer} bytes`)
+    return result.stdout
+  })
+}
+
 export function runCommand(
   command: string,
   args: readonly string[],
@@ -345,49 +415,11 @@ export function runCommand(
 export function runCommand(
   command: string,
   args: readonly string[],
-  {
-    cwd,
-    env = process.env,
-    timeoutMs = GIT_READ_TIMEOUT_MS,
-    encoding = 'utf8',
-    maxBuffer = MAX_EVIDENCE_BYTES * 4,
-  }: RunCommandOptions = {}
+  options: RunCommandOptions = {}
 ): string | Buffer {
-  const label = [command, args[0]].filter(Boolean).join(' ')
-  const result = spawnSync(command, [...args], {
-    cwd,
-    env,
-    encoding,
-    maxBuffer,
-    timeout: timeoutMs,
-    killSignal: 'SIGKILL',
-  })
-  const stderr = String(result.stderr ?? '')
-  const spawnCode = errorCode(result.error)
-  const fail = (code: string, message: string): never => {
-    throw new CommandError(code, message, {
-      command,
-      args,
-      status: result.status ?? null,
-      signal: result.signal ?? null,
-      stderr,
-    })
-  }
-  if (spawnCode === 'ETIMEDOUT') fail('timeout', `${label} timed out after ${timeoutMs} ms`)
-  if (spawnCode === 'ENOBUFS') fail('output', `${label} wrote more than ${maxBuffer} bytes`)
-  if (result.error) fail('spawn', `${label} could not run: ${spawnCode ?? result.error.message}`)
-  if (result.signal) fail('signal', `${label} was stopped by ${result.signal}`)
-  if (result.status !== 0) {
-    fail(
-      'nonzero',
-      `${label} exited with status ${result.status}: ${stderr.trim().split('\n')[0] ?? ''}`
-    )
-  }
-  if (result.stdout === null || result.stdout === undefined)
-    fail('output', `${label} produced no output`)
-  if (Buffer.byteLength(result.stdout) > maxBuffer)
-    fail('output', `${label} wrote more than ${maxBuffer} bytes`)
-  return result.stdout
+  return options.encoding === 'buffer'
+    ? runHostSync(runCommandEffect(command, args, { ...options, encoding: 'buffer' }))
+    : runHostSync(runCommandEffect(command, args, { ...options, encoding: 'utf8' }))
 }
 
 /** One local checkout, read through git. Blobs come from committed trees, not the disk. */
@@ -395,10 +427,10 @@ export function gitCheckout(
   root: string,
   { git = 'git', timeoutMs = GIT_READ_TIMEOUT_MS }: { git?: string; timeoutMs?: number } = {}
 ): GitCheckout {
-  const run = (args: readonly string[]): string =>
-    runCommand(git, args, { cwd: root, timeoutMs, env: { ...process.env, ...GIT_ENV } })
-  const runBytes = (args: readonly string[]): Buffer =>
-    runCommand(git, args, {
+  const runEffect = (args: readonly string[]): Effect.Effect<string, HostOperationFailure> =>
+    runCommandEffect(git, args, { cwd: root, timeoutMs, env: { ...process.env, ...GIT_ENV } })
+  const runBytesEffect = (args: readonly string[]): Effect.Effect<Buffer, HostOperationFailure> =>
+    runCommandEffect(git, args, {
       cwd: root,
       timeoutMs,
       encoding: 'buffer',
@@ -406,60 +438,73 @@ export function gitCheckout(
     })
   return {
     commitExists(sha: string): boolean {
-      try {
-        run(['cat-file', '-e', `${sha}^{commit}`])
-        return true
-      } catch (error) {
-        if (
-          error instanceof CommandError &&
-          error.code === 'nonzero' &&
-          ABSENT_OBJECT.test(error.stderr)
-        ) {
-          return false
-        }
-        throw error
-      }
+      return runHostSync(
+        runEffect(['cat-file', '-e', `${sha}^{commit}`]).pipe(
+          Effect.as(true),
+          Effect.catch((failure) => {
+            const error = failure.original
+            if (
+              error instanceof CommandError &&
+              error.code === 'nonzero' &&
+              ABSENT_OBJECT.test(error.stderr)
+            ) {
+              return Effect.succeed(false)
+            }
+            return Effect.fail(failure)
+          })
+        )
+      )
     },
     rootCommits(sha: string): string[] {
-      return run(['rev-list', '--max-parents=0', sha]).split('\n').filter(Boolean)
+      return runHostSync(
+        runEffect(['rev-list', '--max-parents=0', sha]).pipe(
+          Effect.map((output) => output.split('\n').filter(Boolean))
+        )
+      )
     },
     blobAtSha(sha: string, path: string): BlobAtSha | null {
-      const listing = run(['ls-tree', '-l', '-z', sha, '--', path])
-      const match = listing
-        .split('\0')
-        .map((line) => LS_TREE.exec(line))
-        .filter((found): found is RegExpExecArray => Boolean(found))
-        .find(([, , , , , name]) => name === path)
-      if (!match) return null
-      const [, mode, type, , size] = match
-      return {
-        regular: type === 'blob' && REGULAR_BLOB_MODES.has(mode),
-        mode,
-        size: size === '-' ? 0 : Number(size),
-        bytes: () => runBytes(['cat-file', 'blob', `${sha}:${path}`]),
-      }
+      return runHostSync(
+        runEffect(['ls-tree', '-l', '-z', sha, '--', path]).pipe(
+          Effect.map((listing) => {
+            const match = listing
+              .split('\0')
+              .map((line) => LS_TREE.exec(line))
+              .filter((found): found is RegExpExecArray => Boolean(found))
+              .find(([, , , , , name]) => name === path)
+            if (!match) return null
+            const [, mode, type, , size] = match
+            return {
+              regular: type === 'blob' && REGULAR_BLOB_MODES.has(mode),
+              mode,
+              size: size === '-' ? 0 : Number(size),
+              bytes: () => runHostSync(runBytesEffect(['cat-file', 'blob', `${sha}:${path}`])),
+            }
+          })
+        )
+      )
     },
   }
 }
 
 /** Working-tree files under the home root. Symlinks resolving outside it are reported. */
 function workingFiles(root: string): (path: string) => WorkingFile | null {
-  const realRoot = realpathSync(root)
-  return (path: string) => {
-    let real: string
-    try {
-      real = realpathSync(resolve(realRoot, path))
-    } catch {
-      return null
-    }
-    if (!real.startsWith(realRoot + sep)) return { outside: true }
-    const stat = statSync(real)
-    return {
-      regular: stat.isFile(),
-      size: stat.size,
-      bytes: () => readFileSync(real),
-    }
-  }
+  const realRoot = runHostSync(hostSync(() => realpathSync(root)))
+  return (path: string) =>
+    runHostSync(
+      Effect.gen(function* () {
+        const real = yield* hostSync(() => realpathSync(resolve(realRoot, path))).pipe(
+          Effect.orElseSucceed(() => null)
+        )
+        if (real === null) return null
+        if (!real.startsWith(realRoot + sep)) return { outside: true } as WorkingFile
+        const stat = yield* hostSync(() => statSync(real))
+        return {
+          regular: stat.isFile(),
+          size: stat.size,
+          bytes: () => runHostSync(hostSync(() => readFileSync(real))),
+        } as WorkingFile
+      })
+    )
 }
 
 /**
@@ -477,11 +522,11 @@ const AUTHORIZED_SETUP_TIMEOUT_MS = 30_000
 const AUTHORIZED_FETCH_TIMEOUT_MS = 120_000
 
 // Commits listed in a bare repository's `shallow` file: the boundary of a truncated history.
-function shallowBoundary(dir: string): Set<string> {
+function shallowBoundaryEffect(dir: string): Effect.Effect<Set<string>, HostOperationFailure> {
   const path = join(dir, 'shallow')
-  return existsSync(path)
-    ? new Set(readFileSync(path, 'utf8').split('\n').filter(Boolean))
-    : new Set()
+  return hostSync(() =>
+    existsSync(path) ? new Set(readFileSync(path, 'utf8').split('\n').filter(Boolean)) : new Set()
+  )
 }
 
 // An explicit `remoteBase` option (tests, mirrors) wins; then the declared `remote`; then GitHub.
@@ -518,101 +563,132 @@ export interface AuthorizedCheckout {
  * commit, and any other revision throws. A failed step throws a CommandError that names the
  * repository and the pin, after the temporary clone is removed. Call `close()` when done.
  */
+function openAuthorizedCheckoutEffect(
+  declaration: RepositoryDeclaration,
+  options: AuthorizedOptions = {}
+): Effect.Effect<AuthorizedCheckout, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const { name, rootCommit, sourceSha: pin, remote } = declaration
+    const {
+      remoteBase,
+      scratch = tmpdir(),
+      git = 'git',
+      depthSteps = AUTHORIZED_DEPTH_STEPS,
+      timeoutMs = AUTHORIZED_FETCH_TIMEOUT_MS,
+    } = options
+    if (depthSteps.length === 0)
+      return yield* failWith(new Error('openAuthorizedCheckout needs at least one depth step'))
+    const dir = yield* hostSync(() => mkdtempSync(join(scratch, 'adea-evidence-authorized-')))
+    const close = () => runHostSync(hostSync(() => rmSync(dir, { recursive: true, force: true })))
+    const run = (
+      args: readonly string[],
+      budget?: number
+    ): Effect.Effect<string, HostOperationFailure> =>
+      runCommandEffect(git, args, {
+        cwd: dir,
+        timeoutMs: budget,
+        env: { ...process.env, ...GIT_ENV },
+      })
+    return yield* Effect.gen(function* () {
+      const setup: readonly (readonly string[])[] = [
+        ['init', '-q', '--bare'],
+        ['config', 'remote.origin.url', remoteUrl(name, remote, remoteBase)],
+        ['config', 'remote.origin.promisor', 'true'],
+        ['config', 'remote.origin.partialclonefilter', 'tree:0'],
+        ['config', 'extensions.partialClone', 'origin'],
+      ]
+      for (const args of setup) yield* run(args, Math.min(timeoutMs, AUTHORIZED_SETUP_TIMEOUT_MS))
+      let roots: string[] = []
+      let depth = 0
+      let found = false
+      let complete = false
+      // git marks the commit at the depth limit as a boundary even when it has no parents. A
+      // boundary is unresolved only while it still has parents. A commit without parents is a root.
+      const hasParentsEffect = (sha: string) =>
+        run(['cat-file', '-p', sha], GIT_READ_TIMEOUT_MS).pipe(
+          Effect.map((content) => /^parent /m.test(content))
+        )
+      for (const step of depthSteps) {
+        yield* run(
+          ['fetch', '--quiet', '--no-tags', '--filter=tree:0', `--depth=${step}`, 'origin', pin],
+          timeoutMs
+        )
+        depth = step
+        const boundary = yield* shallowBoundaryEffect(dir)
+        roots = (yield* run(['rev-list', '--max-parents=0', pin], GIT_READ_TIMEOUT_MS))
+          .split('\n')
+          .filter(Boolean)
+        complete = true
+        for (const sha of roots) {
+          if (boundary.has(sha) && (yield* hasParentsEffect(sha))) {
+            complete = false
+            break
+          }
+        }
+        found = roots.includes(rootCommit) && !(yield* hasParentsEffect(rootCommit))
+        if (found || complete) break
+      }
+      if (!found && !complete) {
+        return yield* failWith(
+          new CommandError(
+            'depth-limit',
+            `pinned history is not complete within depth ${depth} and the root was not found`
+          )
+        )
+      }
+      const local = gitCheckout(dir, { timeoutMs: GIT_READ_TIMEOUT_MS })
+      const reportedRoots = found ? [rootCommit] : roots
+      const requirePin = (sha: string) => {
+        if (sha !== pin) {
+          throw new CommandError(
+            'unpinned',
+            `authorized read of ${name} answers only for ${pin}, not ${sha}`
+          )
+        }
+      }
+      return {
+        checkout: {
+          commitExists: (sha: string) => sha === pin && local.commitExists(sha),
+          rootCommits: (sha: string) => {
+            requirePin(sha)
+            return [...reportedRoots]
+          },
+          blobAtSha: (sha: string, path: string) => {
+            requirePin(sha)
+            return local.blobAtSha(sha, path)
+          },
+        },
+        depth,
+        found,
+        complete,
+        close,
+      }
+    }).pipe(
+      Effect.catch((failure) => {
+        close()
+        const error = failure.original
+        if (error instanceof CommandError) {
+          return failWith(
+            new CommandError(error.code, `cannot read ${pin} from ${name}: ${error.message}`, {
+              command: error.command,
+              args: error.args,
+              status: error.status,
+              signal: error.signal,
+              stderr: error.stderr,
+            })
+          )
+        }
+        return Effect.fail(failure)
+      })
+    )
+  })
+}
+
 export function openAuthorizedCheckout(
   declaration: RepositoryDeclaration,
   options: AuthorizedOptions = {}
 ): AuthorizedCheckout {
-  const { name, rootCommit, sourceSha: pin, remote } = declaration
-  const {
-    remoteBase,
-    scratch = tmpdir(),
-    git = 'git',
-    depthSteps = AUTHORIZED_DEPTH_STEPS,
-    timeoutMs = AUTHORIZED_FETCH_TIMEOUT_MS,
-  } = options
-  if (depthSteps.length === 0)
-    throw new Error('openAuthorizedCheckout needs at least one depth step')
-  const dir = mkdtempSync(join(scratch, 'adea-evidence-authorized-'))
-  const close = () => rmSync(dir, { recursive: true, force: true })
-  const run = (args: readonly string[], budget?: number): string =>
-    runCommand(git, args, { cwd: dir, timeoutMs: budget, env: { ...process.env, ...GIT_ENV } })
-  try {
-    const setup: readonly (readonly string[])[] = [
-      ['init', '-q', '--bare'],
-      ['config', 'remote.origin.url', remoteUrl(name, remote, remoteBase)],
-      ['config', 'remote.origin.promisor', 'true'],
-      ['config', 'remote.origin.partialclonefilter', 'tree:0'],
-      ['config', 'extensions.partialClone', 'origin'],
-    ]
-    for (const args of setup) run(args, Math.min(timeoutMs, AUTHORIZED_SETUP_TIMEOUT_MS))
-    let roots: string[] = []
-    let depth = 0
-    let found = false
-    let complete = false
-    // git marks the commit at the depth limit as a boundary even when it has no parents. A
-    // boundary is unresolved only while it still has parents. A commit without parents is a root.
-    const hasParents = (sha: string) =>
-      /^parent /m.test(run(['cat-file', '-p', sha], GIT_READ_TIMEOUT_MS))
-    for (const step of depthSteps) {
-      run(
-        ['fetch', '--quiet', '--no-tags', '--filter=tree:0', `--depth=${step}`, 'origin', pin],
-        timeoutMs
-      )
-      depth = step
-      const boundary = shallowBoundary(dir)
-      roots = run(['rev-list', '--max-parents=0', pin], GIT_READ_TIMEOUT_MS)
-        .split('\n')
-        .filter(Boolean)
-      complete = roots.every((sha) => !boundary.has(sha) || !hasParents(sha))
-      found = roots.includes(rootCommit) && !hasParents(rootCommit)
-      if (found || complete) break
-    }
-    if (!found && !complete) {
-      throw new CommandError(
-        'depth-limit',
-        `pinned history is not complete within depth ${depth} and the root was not found`
-      )
-    }
-    const local = gitCheckout(dir, { timeoutMs: GIT_READ_TIMEOUT_MS })
-    const reportedRoots = found ? [rootCommit] : roots
-    const requirePin = (sha: string) => {
-      if (sha !== pin) {
-        throw new CommandError(
-          'unpinned',
-          `authorized read of ${name} answers only for ${pin}, not ${sha}`
-        )
-      }
-    }
-    return {
-      checkout: {
-        commitExists: (sha: string) => sha === pin && local.commitExists(sha),
-        rootCommits: (sha: string) => {
-          requirePin(sha)
-          return [...reportedRoots]
-        },
-        blobAtSha: (sha: string, path: string) => {
-          requirePin(sha)
-          return local.blobAtSha(sha, path)
-        },
-      },
-      depth,
-      found,
-      complete,
-      close,
-    }
-  } catch (error) {
-    close()
-    if (error instanceof CommandError) {
-      throw new CommandError(error.code, `cannot read ${pin} from ${name}: ${error.message}`, {
-        command: error.command,
-        args: error.args,
-        status: error.status,
-        signal: error.signal,
-        stderr: error.stderr,
-      })
-    }
-    throw error
-  }
+  return runHostSync(openAuthorizedCheckoutEffect(declaration, options))
 }
 
 /**
@@ -1334,20 +1410,34 @@ function manifestErrors(manifest: unknown, io: RepositoryIo): string[] {
  * Returns `{ ok, schemaErrors, results, counts }`. `ok` is false on any schema error
  * or invalid mapping. `strict` also requires every id to be candidate-compatible.
  */
+function validateEvidenceManifestEffect(
+  manifest: unknown,
+  io: RepositoryIo,
+  options: { strict?: boolean } = {}
+): Effect.Effect<ValidationReport, HostOperationFailure> {
+  return hostSync(() => validateChecked(manifest, io, options)).pipe(
+    Effect.catch((failure) => {
+      const error = failure.original
+      // A git read that failed or timed out leaves the evidence unverified. Report it as a
+      // schema error so the report fails closed: no partial pass, no skip, no "missing" file.
+      if (!(error instanceof CommandError)) return Effect.fail(failure)
+      const message = `git read failed (${error.code}): ${error.message}`
+      return Effect.succeed({
+        ok: false,
+        schemaErrors: [message],
+        results: [],
+        counts: countStatuses([]),
+      })
+    })
+  )
+}
+
 export function validateEvidenceManifest(
   manifest: unknown,
   io: RepositoryIo,
   options: { strict?: boolean } = {}
 ): ValidationReport {
-  try {
-    return validateChecked(manifest, io, options)
-  } catch (error) {
-    // A git read that failed or timed out leaves the evidence unverified. Report it as a
-    // schema error so the report fails closed: no partial pass, no skip, no "missing" file.
-    if (!(error instanceof CommandError)) throw error
-    const message = `git read failed (${error.code}): ${error.message}`
-    return { ok: false, schemaErrors: [message], results: [], counts: countStatuses([]) }
-  }
+  return runHostSync(validateEvidenceManifestEffect(manifest, io, options))
 }
 
 /** One id's validated result. */
@@ -1452,43 +1542,57 @@ function summarize(
   return lines.join('\n')
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const args = process.argv.slice(2)
-  const strict = args.includes('--strict')
-  const json = args.includes('--json')
-  const localOnly = args.includes('--local-only')
-  const mapping: Record<string, string> = { [HOME_REPOSITORY]: repoRoot }
-  const positional: string[] = []
-  let io: RepositoryIo | null = null
-  try {
-    for (let index = 0; index < args.length; index += 1) {
-      const arg = args[index]
-      if (arg === '--repo') {
-        const value = args[(index += 1)] ?? ''
-        const equals = value.indexOf('=')
-        if (equals <= 0) throw new Error('--repo expects key=path')
-        mapping[value.slice(0, equals)] = resolve(value.slice(equals + 1))
-      } else if (!arg.startsWith('--')) {
-        positional.push(arg)
+function runCliEffect(args: readonly string[]): Effect.Effect<void> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const strict = args.includes('--strict')
+      const json = args.includes('--json')
+      const localOnly = args.includes('--local-only')
+      const mapping: Record<string, string> = { [HOME_REPOSITORY]: repoRoot }
+      const positional: string[] = []
+      for (let index = 0; index < args.length; index += 1) {
+        const arg = args[index]
+        if (arg === '--repo') {
+          const value = args[(index += 1)] ?? ''
+          const equals = value.indexOf('=')
+          if (equals <= 0) return yield* failWith(new Error('--repo expects key=path'))
+          mapping[value.slice(0, equals)] = resolve(value.slice(equals + 1))
+        } else if (!arg.startsWith('--')) {
+          positional.push(arg)
+        }
       }
-    }
-    const manifestPath = resolve(repoRoot, positional[0] ?? defaultManifest)
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as unknown as ManifestDocument
-    io = repositoryIo(mapping, { manifest, authorized: localOnly ? null : {} })
-    const report = validateEvidenceManifest(manifest, io, { strict })
-    process.stdout.write(
-      json
-        ? `${JSON.stringify(report, null, 2)}\n`
-        : `${summarize(manifest, report, io.sources())}\n`
+      const manifestPath = resolve(repoRoot, positional[0] ?? defaultManifest)
+      const manifest = yield* hostSync(
+        () => JSON.parse(readFileSync(manifestPath, 'utf8')) as unknown as ManifestDocument
+      )
+      const io = yield* Effect.acquireRelease(
+        hostSync(() => repositoryIo(mapping, { manifest, authorized: localOnly ? null : {} })),
+        (owned) => Effect.sync(() => owned.close())
+      )
+      const report = yield* validateEvidenceManifestEffect(manifest, io, { strict })
+      yield* Effect.sync(() => {
+        process.stdout.write(
+          json
+            ? `${JSON.stringify(report, null, 2)}\n`
+            : `${summarize(manifest, report, io.sources())}\n`
+        )
+        if (strict && report.schemaErrors.length === 0 && !report.ok) {
+          process.stdout.write('strict: not every id is candidate-compatible\n')
+        }
+        process.exitCode = report.ok ? 0 : 1
+      })
+    })
+  ).pipe(
+    Effect.catch((failure) =>
+      Effect.sync(() => {
+        const error = failure instanceof HostOperationFailure ? failure.original : failure
+        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+        process.exitCode = 1
+      })
     )
-    if (strict && report.schemaErrors.length === 0 && !report.ok) {
-      process.stdout.write('strict: not every id is candidate-compatible\n')
-    }
-    process.exitCode = report.ok ? 0 : 1
-  } catch (error) {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
-    process.exitCode = 1
-  } finally {
-    io?.close()
-  }
+  )
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+  runHostSync(runCliEffect(process.argv.slice(2)))
 }

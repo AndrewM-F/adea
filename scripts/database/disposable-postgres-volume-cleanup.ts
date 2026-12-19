@@ -9,6 +9,10 @@
 // The teardown is scoped to the resources the proof created. It never prunes,
 // never removes every container, and never names a resource it did not track.
 
+import { Effect } from 'effect'
+
+import { HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
+
 /** The outcome of reading one resource's state. */
 export const RESOURCE_STATE = Object.freeze({
   present: 'present',
@@ -62,7 +66,7 @@ const ABSENT_VOLUME = /no such volume/iu
  * A child that outlives its bound is killed, and the result says so, so a
  * hung Docker call can never be mistaken for a completed one.
  */
-export function runBounded(
+function runBoundedEffect(
   command: string,
   args: readonly string[],
   {
@@ -74,23 +78,41 @@ export function runBounded(
     timeoutMs?: number
     killSignal?: NodeJS.Signals
   } = {}
-): BoundedResult {
-  if (typeof spawnSync !== 'function') {
-    throw new Error('the bounded runner needs a spawn implementation')
-  }
-  const result = spawnSync(command, [...args], {
-    encoding: 'utf8',
-    killSignal,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: timeoutMs,
+): Effect.Effect<BoundedResult, HostOperationFailure> {
+  return Effect.gen(function* () {
+    if (typeof spawnSync !== 'function') {
+      return yield* Effect.fail(
+        new HostOperationFailure(new Error('the bounded runner needs a spawn implementation'))
+      )
+    }
+    const result = yield* hostSync(() =>
+      spawnSync(command, [...args], {
+        encoding: 'utf8',
+        killSignal,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: timeoutMs,
+      })
+    )
+    const error = result?.error
+    return {
+      status: result?.status ?? 1,
+      stdout: result?.stdout ?? '',
+      stderr: result?.stderr ?? (error ? (error.message ?? '') : ''),
+      timedOut: error?.code === 'ETIMEDOUT' || result?.signal === killSignal,
+    }
   })
-  const error = result?.error
-  return {
-    status: result?.status ?? 1,
-    stdout: result?.stdout ?? '',
-    stderr: result?.stderr ?? (error ? (error.message ?? '') : ''),
-    timedOut: error?.code === 'ETIMEDOUT' || result?.signal === killSignal,
-  }
+}
+
+export function runBounded(
+  command: string,
+  args: readonly string[],
+  options: {
+    spawnSync?: SpawnSyncLike
+    timeoutMs?: number
+    killSignal?: NodeJS.Signals
+  } = {}
+): BoundedResult {
+  return runHostSync(runBoundedEffect(command, args, options))
 }
 
 /**
@@ -112,14 +134,32 @@ export type DockerRunner = (args: readonly string[]) => BoundedResult
 /** The argv that removes one owned container. */
 export type ContainerRemovalCommand = (name: string) => readonly string[]
 
+function classifyContainerEffect(
+  run: DockerRunner,
+  name: string
+): Effect.Effect<ResourceState, HostOperationFailure> {
+  return hostSync(() => run(['inspect', name])).pipe(
+    Effect.map((result) => classifyResource(result, ABSENT_CONTAINER))
+  )
+}
+
+function classifyVolumeEffect(
+  run: DockerRunner,
+  name: string
+): Effect.Effect<ResourceState, HostOperationFailure> {
+  return hostSync(() => run(['volume', 'inspect', name])).pipe(
+    Effect.map((result) => classifyResource(result, ABSENT_VOLUME))
+  )
+}
+
 /** The state of one owned container. */
 export function classifyContainer(run: DockerRunner, name: string): ResourceState {
-  return classifyResource(run(['inspect', name]), ABSENT_CONTAINER)
+  return runHostSync(classifyContainerEffect(run, name))
 }
 
 /** The state of one owned volume. */
 export function classifyVolume(run: DockerRunner, name: string): ResourceState {
-  return classifyResource(run(['volume', 'inspect', name]), ABSENT_VOLUME)
+  return runHostSync(classifyVolumeEffect(run, name))
 }
 
 /** What one teardown did, and what it could not prove. */
@@ -142,7 +182,7 @@ export interface CleanupOutcome {
  * decide how to report them; an empty `errors` list means every owned
  * resource was confirmed absent afterwards.
  */
-export function cleanupOwnedResources({
+function cleanupOwnedResourcesEffect({
   containers = [],
   volumes = [],
   removeContainer,
@@ -152,68 +192,81 @@ export function cleanupOwnedResources({
   volumes?: readonly string[]
   removeContainer: ContainerRemovalCommand
   run: DockerRunner
+}): Effect.Effect<CleanupOutcome, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const errors: string[] = []
+    const removed: string[] = []
+    const absent: string[] = []
+
+    for (const name of containers) {
+      const state = yield* classifyContainerEffect(run, name)
+      if (state === RESOURCE_STATE.absent) {
+        absent.push(name)
+        continue
+      }
+      if (state === RESOURCE_STATE.unknown) {
+        // The state could not be read. The container may still be there, and
+        // removing it is the only way to take its anonymous volume with it, so
+        // the attempt still runs.
+        errors.push(`the state of the owned container ${name} could not be read`)
+      }
+      const result = yield* hostSync(() => run(removeContainer(name)))
+      if (result.timedOut) {
+        errors.push(`removing the owned container ${name} timed out`)
+        continue
+      }
+      if (result.status !== 0) {
+        errors.push(`removing the owned container ${name} failed with exit code ${result.status}`)
+        continue
+      }
+      removed.push(name)
+    }
+
+    for (const volume of volumes) {
+      const state = yield* classifyVolumeEffect(run, volume)
+      if (state === RESOURCE_STATE.absent) {
+        absent.push(volume)
+        continue
+      }
+      if (state === RESOURCE_STATE.unknown) {
+        // The state could not be read, and the volume may still be there.
+        errors.push(`the state of the owned volume ${volume} could not be read`)
+      }
+      const result = yield* hostSync(() => run(['volume', 'rm', volume]))
+      if (result.timedOut) {
+        errors.push(`removing the owned volume ${volume} timed out`)
+        continue
+      }
+      if (result.status !== 0) {
+        errors.push(`removing the owned volume ${volume} failed with exit code ${result.status}`)
+        continue
+      }
+      removed.push(volume)
+    }
+
+    // The teardown is only complete when every owned resource is confirmed gone.
+    const remaining: string[] = []
+    for (const name of containers) {
+      if ((yield* classifyContainerEffect(run, name)) !== RESOURCE_STATE.absent)
+        remaining.push(name)
+    }
+    for (const volume of volumes) {
+      if ((yield* classifyVolumeEffect(run, volume)) !== RESOURCE_STATE.absent)
+        remaining.push(volume)
+    }
+    if (remaining.length > 0) {
+      errors.push(`owned resources are still present: ${remaining.join(', ')}`)
+    }
+
+    return { absent, errors, remaining, removed }
+  })
+}
+
+export function cleanupOwnedResources(options: {
+  containers?: readonly string[]
+  volumes?: readonly string[]
+  removeContainer: ContainerRemovalCommand
+  run: DockerRunner
 }): CleanupOutcome {
-  const errors: string[] = []
-  const removed: string[] = []
-  const absent: string[] = []
-
-  for (const name of containers) {
-    const state = classifyContainer(run, name)
-    if (state === RESOURCE_STATE.absent) {
-      absent.push(name)
-      continue
-    }
-    if (state === RESOURCE_STATE.unknown) {
-      // The state could not be read. The container may still be there, and
-      // removing it is the only way to take its anonymous volume with it, so
-      // the attempt still runs.
-      errors.push(`the state of the owned container ${name} could not be read`)
-    }
-    const result = run(removeContainer(name))
-    if (result.timedOut) {
-      errors.push(`removing the owned container ${name} timed out`)
-      continue
-    }
-    if (result.status !== 0) {
-      errors.push(`removing the owned container ${name} failed with exit code ${result.status}`)
-      continue
-    }
-    removed.push(name)
-  }
-
-  for (const volume of volumes) {
-    const state = classifyVolume(run, volume)
-    if (state === RESOURCE_STATE.absent) {
-      absent.push(volume)
-      continue
-    }
-    if (state === RESOURCE_STATE.unknown) {
-      // The state could not be read, and the volume may still be there.
-      errors.push(`the state of the owned volume ${volume} could not be read`)
-    }
-    const result = run(['volume', 'rm', volume])
-    if (result.timedOut) {
-      errors.push(`removing the owned volume ${volume} timed out`)
-      continue
-    }
-    if (result.status !== 0) {
-      errors.push(`removing the owned volume ${volume} failed with exit code ${result.status}`)
-      continue
-    }
-    removed.push(volume)
-  }
-
-  // The teardown is only complete when every owned resource is confirmed gone.
-  const remaining: string[] = []
-  for (const name of containers) {
-    if (classifyContainer(run, name) !== RESOURCE_STATE.absent) remaining.push(name)
-  }
-  for (const volume of volumes) {
-    if (classifyVolume(run, volume) !== RESOURCE_STATE.absent) remaining.push(volume)
-  }
-  if (remaining.length > 0) {
-    errors.push(`owned resources are still present: ${remaining.join(', ')}`)
-  }
-
-  return { absent, errors, remaining, removed }
+  return runHostSync(cleanupOwnedResourcesEffect(options))
 }

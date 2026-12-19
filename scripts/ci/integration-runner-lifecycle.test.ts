@@ -73,6 +73,9 @@ function exercise(options: {
     import { stripTypeScriptTypes } from 'node:module'
     import { readFileSync } from 'node:fs'
     import { isAbsolute, resolve } from 'node:path'
+    import { pathToFileURL } from 'node:url'
+    import * as effectModule from 'effect'
+    const hostEffectModule = await import(pathToFileURL(${JSON.stringify(join(repositoryRoot, 'scripts/tooling/host-effect.ts'))}).href)
     const options = ${JSON.stringify(options)}
     const calls = []
     const databaseEnvironments = []
@@ -125,6 +128,8 @@ function exercise(options: {
       database: 'adea',
     })
     const dependencies = {
+      'effect': stub(effectModule),
+      '../tooling/host-effect.ts': stub(hostEffectModule),
       'node:path': stub({ isAbsolute, resolve }),
       'node:os': stub({ homedir: () => '/synthetic', tmpdir: () => '/synthetic' }),
       'node:fs': stub({

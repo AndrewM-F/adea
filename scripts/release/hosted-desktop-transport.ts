@@ -1,11 +1,19 @@
 // The runner never uploads plaintext staging files. Only the exact admitted public recipient
 // can be used, and both transport tools are digest-pinned before they execute.
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, open, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
+import { hostCommandEffect } from '../tooling/host-command.ts'
+import {
+  type HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+} from '../tooling/host-effect.ts'
 import {
   expectedAssets,
   readDispatch,
@@ -30,65 +38,107 @@ function requireCondition(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message)
 }
 
-export async function verifyVendored(): Promise<void> {
-  for (const [name, sha256] of Object.entries(sourcePins)) {
-    const bytes = await readFile(join(vendor, name))
-    requireCondition(
-      createHash('sha256').update(bytes).digest('hex') === sha256,
-      'Reviewed hosted transport bytes differ from the exact Suite source'
-    )
-  }
+function verifyVendoredEffect(): Effect.Effect<void, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    for (const [name, sha256] of Object.entries(sourcePins)) {
+      const bytes = yield* hostNative(() => readFile(join(vendor, name)))
+      yield* hostSync(() =>
+        requireCondition(
+          createHash('sha256').update(bytes).digest('hex') === sha256,
+          'Reviewed hosted transport bytes differ from the exact Suite source'
+        )
+      )
+    }
+  })
 }
 
-export async function assertCiphertextOutput(
+export function verifyVendored(): Promise<void> {
+  return runHostEffect(verifyVendoredEffect())
+}
+
+function assertCiphertextOutputEffect(
+  directory: string,
+  assets: readonly string[]
+): Effect.Effect<void, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    const names = [...assets, 'desktop-build.json'].map((name) => name + '.age').sort()
+    // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
+    const listed = [...(yield* hostNative(() => readdir(directory)))].sort()
+    yield* hostSync(() =>
+      requireCondition(
+        listed.join('\n') === names.join('\n'),
+        'Ciphertext directory contains an unexpected file set'
+      )
+    )
+    for (const name of names) {
+      const stat = yield* hostNative(() => lstat(join(directory, name)))
+      yield* hostSync(() =>
+        requireCondition(
+          stat.isFile() && stat.nlink === 1 && stat.size > 0,
+          'Invalid ciphertext file'
+        )
+      )
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const file = yield* Effect.acquireRelease(
+            hostNative(() => open(join(directory, name), 'r')),
+            (owned) => hostNative(() => owned.close()).pipe(Effect.ignore)
+          )
+          const header = Buffer.from('age-encryption.org/v1\n')
+          const bytes = Buffer.alloc(header.length)
+          const { bytesRead } = yield* hostNative(() => file.read(bytes))
+          yield* hostSync(() =>
+            requireCondition(
+              bytesRead === header.length && bytes.equals(header),
+              'Candidate file is not an age envelope'
+            )
+          )
+        })
+      )
+    }
+  })
+}
+
+export function assertCiphertextOutput(
   directory: string,
   assets: readonly string[]
 ): Promise<void> {
-  const names = [...assets, 'desktop-build.json'].map((name) => name + '.age').toSorted()
-  requireCondition(
-    (await readdir(directory)).toSorted().join('\n') === names.join('\n'),
-    'Ciphertext directory contains an unexpected file set'
-  )
-  for (const name of names) {
-    const stat = await lstat(join(directory, name))
-    requireCondition(stat.isFile() && stat.nlink === 1 && stat.size > 0, 'Invalid ciphertext file')
-    const file = await open(join(directory, name), 'r')
-    try {
-      const header = Buffer.from('age-encryption.org/v1\n')
-      const bytes = Buffer.alloc(header.length)
-      const { bytesRead } = await file.read(bytes)
-      requireCondition(
-        bytesRead === header.length && bytes.equals(header),
-        'Candidate file is not an age envelope'
-      )
-    } finally {
-      await file.close()
-    }
-  }
+  return runHostEffect(assertCiphertextOutputEffect(directory, assets))
 }
 
-async function main(env: NodeJS.ProcessEnv): Promise<void> {
-  await verifyVendored()
-  const identity = readDispatch(env)
-  await verifyGitlabTag(identity)
-  const { artifactRecipient: recipient } = await verifyGitlabAdmission(identity)
-  const work = await mkdtemp(join(tmpdir(), 'adea-pinned-desktop-transport-'))
-  try {
-    const python = process.platform === 'win32' ? 'python' : 'python3'
-    const tool = join(vendor, envelope)
-    const ageDir = join(work, 'age')
-    const install = spawnSync(
-      python,
-      ['-B', tool, 'install-age', '--pins', join(vendor, pins), '--destination', ageDir],
-      { stdio: ['ignore', 'inherit', 'inherit'] }
-    )
-    requireCondition(install.status === 0, 'Cannot install the reviewed native age binary')
-    const age = join(ageDir, process.platform === 'win32' ? 'age.exe' : 'age')
-    const source = resolve('desktop-hosted-output')
-    const destination = resolve('desktop-hosted-ciphertext')
-    const result = spawnSync(
-      python,
-      [
+function mainEffect(env: NodeJS.ProcessEnv): Effect.Effect<void, HostOperationFailure | Error> {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      yield* verifyVendoredEffect()
+      const identity = yield* hostSync(() => readDispatch(env))
+      yield* hostNative(() => verifyGitlabTag(identity))
+      const { artifactRecipient: recipient } = yield* hostNative(() =>
+        verifyGitlabAdmission(identity)
+      )
+      const work = yield* Effect.acquireRelease(
+        hostNative(() => mkdtemp(join(tmpdir(), 'adea-pinned-desktop-transport-'))),
+        (dir) => hostNative(() => rm(dir, { recursive: true, force: true })).pipe(Effect.ignore)
+      )
+      const python = process.platform === 'win32' ? 'python' : 'python3'
+      const tool = join(vendor, envelope)
+      const ageDir = join(work, 'age')
+      const install = yield* hostCommandEffect(python, [
+        '-B',
+        tool,
+        'install-age',
+        '--pins',
+        join(vendor, pins),
+        '--destination',
+        ageDir,
+      ])
+      yield* hostSync(() =>
+        requireCondition(install.status === 0, 'Cannot install the reviewed native age binary')
+      )
+      const age = join(ageDir, process.platform === 'win32' ? 'age.exe' : 'age')
+      const source = resolve('desktop-hosted-output')
+      const destination = resolve('desktop-hosted-ciphertext')
+      const result = yield* hostCommandEffect(python, [
         '-B',
         tool,
         'seal',
@@ -100,14 +150,17 @@ async function main(env: NodeJS.ProcessEnv): Promise<void> {
         source,
         '--destination',
         destination,
-      ],
-      { stdio: ['ignore', 'inherit', 'inherit'] }
-    )
-    requireCondition(result.status === 0, 'Admitted encryption of the candidate did not complete')
-    await assertCiphertextOutput(destination, expectedAssets(identity.tag, env.DESKTOP_PLATFORM))
-  } finally {
-    await rm(work, { recursive: true, force: true })
-  }
+      ])
+      yield* hostSync(() =>
+        requireCondition(
+          result.status === 0,
+          'Admitted encryption of the candidate did not complete'
+        )
+      )
+      const expected = yield* hostSync(() => expectedAssets(identity.tag, env.DESKTOP_PLATFORM))
+      yield* assertCiphertextOutputEffect(destination, expected)
+    })
+  )
 }
 
-if (import.meta.main) await main(process.env)
+if (import.meta.main) await runHostMain(mainEffect(process.env))

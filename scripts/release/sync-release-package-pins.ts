@@ -14,6 +14,16 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
+import {
+  HostOperationFailure,
+  hostNative,
+  hostSync,
+  runHostEffect,
+  runHostMain,
+  runHostSync,
+} from '../tooling/host-effect.ts'
+import { scopedHostResponse } from '../tooling/host-http.ts'
 
 export const REGISTRY = 'https://registry.npmjs.org'
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -61,13 +71,24 @@ export function declaredVersion(name: string, manifests: Record<string, unknown>
   return spec!
 }
 
+function readWorkspaceManifestsEffect(): Effect.Effect<
+  Record<string, unknown>,
+  HostOperationFailure
+> {
+  return Effect.gen(function* () {
+    const entries: [string, unknown][] = []
+    for (const directory of MANIFESTS) {
+      const parsed = yield* hostSync(
+        () => JSON.parse(readFileSync(`${root}${directory}/package.json`, 'utf8')) as unknown
+      )
+      entries.push([directory, parsed])
+    }
+    return Object.fromEntries(entries)
+  })
+}
+
 export function readWorkspaceManifests(): Record<string, unknown> {
-  return Object.fromEntries(
-    MANIFESTS.map((directory) => [
-      directory,
-      JSON.parse(readFileSync(`${root}${directory}/package.json`, 'utf8')) as unknown,
-    ])
-  )
+  return runHostSync(readWorkspaceManifestsEffect())
 }
 
 /** The canonical registry tarball URL for an exact version of a (scoped) package. */
@@ -100,56 +121,85 @@ export function readTarEntry(tar: Uint8Array, wanted: string): string | undefine
   return undefined
 }
 
-/** Downloads and verifies one exact published version; returns its receipt row. */
-export async function verifyPublished(
+type SignalFetch = (url: string, signal?: AbortSignal) => Promise<Response>
+
+function verifyPublishedEffect(
   name: string,
   version: string,
-  fetchImpl: Fetch
-): Promise<Pin> {
-  const encoded = name.replace('/', '%2f')
-  const packumentResponse = await fetchImpl(`${REGISTRY}/${encoded}`)
-  if (!packumentResponse.ok)
-    throw new Error(`${name}: registry metadata returned HTTP ${packumentResponse.status}`)
-  const packument = (await packumentResponse.json()) as {
-    name?: unknown
-    versions?: Record<string, { dist?: { tarball?: unknown; integrity?: unknown } }>
-  }
-  if (packument.name !== name) throw new Error(`The registry does not list ${name}`)
-  const dist = packument.versions?.[version]?.dist
-  if (!dist) throw new Error(`${name}@${version} is not published on ${REGISTRY}`)
-  const expectedUrl = tarballUrl(name, version)
-  if (dist.tarball !== expectedUrl)
-    throw new Error(`${name}@${version} is not served from ${expectedUrl}`)
-  const integrity = dist.integrity
-  if (typeof integrity !== 'string' || !SHA512_INTEGRITY.test(integrity))
-    throw new Error(`${name}@${version} has no sha512 integrity`)
-
-  const tarballResponse = await fetchImpl(expectedUrl)
-  if (!tarballResponse.ok) throw new Error(`${expectedUrl}: HTTP ${tarballResponse.status}`)
-  const bytes = new Uint8Array(await tarballResponse.arrayBuffer())
-  if (bytes.length === 0 || bytes.length > MAX_TARBALL_BYTES)
-    throw new Error(`${name}@${version}: unexpected tarball size ${bytes.length}`)
-  const actual = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
-  if (actual !== integrity)
-    throw new Error(
-      `${name}@${version}: downloaded bytes ${actual} do not match the registry ${integrity}`
+  fetchImpl: SignalFetch
+): Effect.Effect<Pin, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const encoded = name.replace('/', '%2f')
+    const packument = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const { response } = yield* scopedHostResponse((signal) =>
+          fetchImpl(`${REGISTRY}/${encoded}`, signal)
+        )
+        if (!response.ok)
+          return yield* Effect.fail(
+            new Error(`${name}: registry metadata returned HTTP ${response.status}`)
+          )
+        return (yield* hostNative(() => response.json())) as {
+          name?: unknown
+          versions?: Record<string, { dist?: { tarball?: unknown; integrity?: unknown } }>
+        }
+      })
     )
+    if (packument.name !== name)
+      return yield* Effect.fail(new Error(`The registry does not list ${name}`))
+    const dist = packument.versions?.[version]?.dist
+    if (!dist)
+      return yield* Effect.fail(new Error(`${name}@${version} is not published on ${REGISTRY}`))
+    const expectedUrl = tarballUrl(name, version)
+    if (dist.tarball !== expectedUrl)
+      return yield* Effect.fail(new Error(`${name}@${version} is not served from ${expectedUrl}`))
+    const integrity = dist.integrity
+    if (typeof integrity !== 'string' || !SHA512_INTEGRITY.test(integrity))
+      return yield* Effect.fail(new Error(`${name}@${version} has no sha512 integrity`))
 
-  let inner: unknown
-  try {
-    const text = readTarEntry(Bun.gunzipSync(bytes), 'package/package.json')
-    inner = text === undefined ? undefined : JSON.parse(text)
-  } catch (error) {
-    throw new Error(`${name}@${version}: unreadable tarball (${(error as Error).message})`, {
-      cause: error,
-    })
-  }
-  const identity = inner as { name?: unknown; version?: unknown } | undefined
-  if (identity?.name !== name || identity.version !== version)
-    throw new Error(
-      `${name}@${version}: the archive's package.json names another package or version`
+    const bytes = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const { response } = yield* scopedHostResponse((signal) => fetchImpl(expectedUrl, signal))
+        if (!response.ok)
+          return yield* Effect.fail(new Error(`${expectedUrl}: HTTP ${response.status}`))
+        return new Uint8Array(yield* hostNative(() => response.arrayBuffer()))
+      })
     )
-  return { version, integrity }
+    if (bytes.length === 0 || bytes.length > MAX_TARBALL_BYTES)
+      return yield* Effect.fail(
+        new Error(`${name}@${version}: unexpected tarball size ${bytes.length}`)
+      )
+    const actual = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
+    if (actual !== integrity)
+      return yield* Effect.fail(
+        new Error(
+          `${name}@${version}: downloaded bytes ${actual} do not match the registry ${integrity}`
+        )
+      )
+
+    const inner = yield* hostSync(() => {
+      const text = readTarEntry(Bun.gunzipSync(bytes), 'package/package.json')
+      return text === undefined ? undefined : (JSON.parse(text) as unknown)
+    }).pipe(
+      Effect.mapError((failure) => {
+        const error = failure instanceof HostOperationFailure ? failure.original : failure
+        return new Error(`${name}@${version}: unreadable tarball (${(error as Error).message})`, {
+          cause: error,
+        })
+      })
+    )
+    const identity = inner as { name?: unknown; version?: unknown } | undefined
+    if (identity?.name !== name || identity.version !== version)
+      return yield* Effect.fail(
+        new Error(`${name}@${version}: the archive's package.json names another package or version`)
+      )
+    return { version, integrity }
+  })
+}
+
+/** Downloads and verifies one exact published version; returns its receipt row. */
+export function verifyPublished(name: string, version: string, fetchImpl: Fetch): Promise<Pin> {
+  return runHostEffect(verifyPublishedEffect(name, version, (url) => fetchImpl(url)))
 }
 
 export function parseReceipt(text: string): Receipt {
@@ -163,59 +213,84 @@ export function formatReceipt(receipt: Receipt): string {
   return `${JSON.stringify(receipt, null, 2)}\n`
 }
 
+function syncReceiptEffect(
+  current: Receipt,
+  manifests: Record<string, unknown>,
+  fetchImpl: SignalFetch
+): Effect.Effect<Receipt, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const next: Receipt = {}
+    for (const name of Object.keys(current)) {
+      const version = yield* hostSync(() => declaredVersion(name, manifests))
+      const prior = current[name]
+      if (prior?.version === version && typeof prior.integrity === 'string') {
+        // Re-verify even an unchanged row, so a hand-edited digest cannot survive a sync.
+        const verified = yield* verifyPublishedEffect(name, version, fetchImpl)
+        if (verified.integrity !== prior.integrity)
+          return yield* Effect.fail(
+            new Error(`${name}@${version}: the receipt's integrity does not match the registry`)
+          )
+        next[name] = verified
+        continue
+      }
+      next[name] = yield* verifyPublishedEffect(name, version, fetchImpl)
+    }
+    return next
+  })
+}
+
 /** The receipt for the declared versions, verified against the registry; rows keep their order. */
-export async function syncReceipt(
+export function syncReceipt(
   current: Receipt,
   manifests: Record<string, unknown>,
   fetchImpl: Fetch
 ): Promise<Receipt> {
-  const next: Receipt = {}
-  for (const name of Object.keys(current)) {
-    const version = declaredVersion(name, manifests)
-    const prior = current[name]
-    if (prior?.version === version && typeof prior.integrity === 'string') {
-      // Re-verify even an unchanged row, so a hand-edited digest cannot survive a sync.
-      const verified = await verifyPublished(name, version, fetchImpl)
-      if (verified.integrity !== prior.integrity)
-        throw new Error(`${name}@${version}: the receipt's integrity does not match the registry`)
-      next[name] = verified
-      continue
-    }
-    next[name] = await verifyPublished(name, version, fetchImpl)
-  }
-  return next
+  return runHostEffect(syncReceiptEffect(current, manifests, (url) => fetchImpl(url)))
 }
 
-async function main(argv: string[]): Promise<number> {
-  const check = argv.includes('--check')
-  const unknown = argv.filter((arg) => arg !== '--check')
-  if (unknown.length > 0) {
-    console.error('usage: bun scripts/release/sync-release-package-pins.ts [--check]')
-    return 2
-  }
-  const before = readFileSync(RECEIPT_PATH, 'utf8')
-  const next = formatReceipt(
-    await syncReceipt(parseReceipt(before), readWorkspaceManifests(), (url) => fetch(url))
-  )
-  if (next === before) {
-    console.log('release-package-pins.json matches the declared, published versions.')
-    return 0
-  }
-  if (check) {
-    console.error(
-      'release-package-pins.json is stale. Run: bun scripts/release/sync-release-package-pins.ts'
+function mainEffect(argv: string[]): Effect.Effect<number, HostOperationFailure | Error> {
+  return Effect.gen(function* () {
+    const check = argv.includes('--check')
+    const unknown = argv.filter((arg) => arg !== '--check')
+    if (unknown.length > 0) {
+      console.error('usage: bun scripts/release/sync-release-package-pins.ts [--check]')
+      return 2
+    }
+    const before = yield* hostSync(() => readFileSync(RECEIPT_PATH, 'utf8'))
+    const parsed = yield* hostSync(() => parseReceipt(before))
+    const manifests = yield* readWorkspaceManifestsEffect()
+    const synced = yield* syncReceiptEffect(parsed, manifests, (url, signal) =>
+      fetch(url, { signal })
     )
-    console.error(next)
-    return 1
-  }
-  writeFileSync(RECEIPT_PATH, next)
-  console.log('Updated release-package-pins.json from verified registry bytes.')
-  return 0
+    const next = formatReceipt(synced)
+    if (next === before) {
+      console.log('release-package-pins.json matches the declared, published versions.')
+      return 0
+    }
+    if (check) {
+      console.error(
+        'release-package-pins.json is stale. Run: bun scripts/release/sync-release-package-pins.ts'
+      )
+      console.error(next)
+      return 1
+    }
+    yield* hostSync(() => writeFileSync(RECEIPT_PATH, next))
+    console.log('Updated release-package-pins.json from verified registry bytes.')
+    return 0
+  })
 }
 
 if (import.meta.main) {
+  let code = 1
   try {
-    process.exitCode = await main(process.argv.slice(2))
+    await runHostMain(
+      mainEffect(process.argv.slice(2)).pipe(
+        Effect.map((exit) => {
+          code = exit
+        })
+      )
+    )
+    process.exitCode ??= code
   } catch (error) {
     console.error((error as Error).message)
     process.exitCode = 1
