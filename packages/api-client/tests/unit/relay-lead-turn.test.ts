@@ -788,3 +788,49 @@ test('a group turn’s context is composed by this session and handed beside the
   expect(asked).toHaveLength(1)
   expect(besides.at(-1)).toEqual({})
 })
+
+const never = () => new Promise<never>(() => {})
+
+test('each prepare step that never answers is refused with its own code (adea#454)', async () => {
+  const handover = {
+    intent: { intentId, workspaceId: 'wsp', projectId: null, ...DEVICE_LEAD_PROFILE_PIN },
+    admittedAt,
+  }
+  const request = async <T>(path: string) =>
+    (path.endsWith('/relay-intent') ? handover : { leadTurn: base }) as T
+  const stepTimeoutMs = { adea: 15, store: 15, machine: 15 }
+  const refusal = (lead: unknown, read = request) =>
+    createRelayLeadTurn({ request: read, workspaceId, lead: lead as never, stepTimeoutMs })
+      .prepare(intentId)
+      .then(
+        () => 'answered',
+        (error: unknown) => (error as { code?: string }).code
+      )
+  // Adea's handover read.
+  expect(await refusal({}, never)).toBe('RELAY_INTENT_READ_TIMEOUT')
+  // This browser's queue of commands for an offline machine: a stuck store keeps nothing to
+  // collect, so the prepare goes on live and reaches the machine.
+  expect(
+    await refusal({ collectPrepare: never, deliverIntent: async () => {}, prepare: never })
+  ).toBe('RELAY_PREPARE_TIMEOUT')
+  // Handing the machine the intent.
+  expect(await refusal({ collectPrepare: async () => null, deliverIntent: never })).toBe(
+    'RELAY_INTENT_DELIVERY_TIMEOUT'
+  )
+  // The machine's prepare.
+  expect(
+    await refusal({
+      collectPrepare: async () => null,
+      deliverIntent: async () => {},
+      prepare: never,
+    })
+  ).toBe('RELAY_PREPARE_TIMEOUT')
+  // A status read never waits on the queue store: nothing kept is the answer.
+  const turn = createRelayLeadTurn({
+    request,
+    workspaceId,
+    lead: { preparing: never } as never,
+    stepTimeoutMs,
+  })
+  expect(await turn.queued(intentId)).toBe(false)
+})

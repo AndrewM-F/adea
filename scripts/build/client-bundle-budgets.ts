@@ -1064,11 +1064,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 2026-12-19 (adea#454): a sent Octy turn is prepared on the next settled read when its first
   // read failed. Measured on the same build of main: chat +215 raw / +53 gzip, total +435 raw.
-  total: { rawBytes: 9_089_511, gzipBytes: 3_087_616, fileCount: 737 },
+  // 2026-12-19 (adea#454): every step of an Octy prepare has a deadline and a named failure, and
+  // Review always answers. Measured on the same build of main: chat +533 raw / +235 gzip, total
+  // +1,902 raw / +786 gzip.
+  total: { rawBytes: 9_091_413, gzipBytes: 3_088_640, fileCount: 737 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 340_787, gzipBytes: 129_940 },
+    chat: { rawBytes: 341_320, gzipBytes: 130_196 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

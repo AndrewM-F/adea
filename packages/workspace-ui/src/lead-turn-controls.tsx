@@ -3,6 +3,7 @@ import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { createNoticeToast, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
@@ -375,6 +376,32 @@ export function LeadTurnControls(props: {
     !view().requiresNewAdmission &&
     (view().turn?.state !== 'prepared' || preparationCurrent()) &&
     (view().turn?.state === 'blocked' || view().turn?.state === 'prepared')
+  // Review always answers: a prepare that runs ends in the turn's state or a named failure (toasted
+  // below), and one that cannot run now says why. It used to be disabled, or do nothing, while a
+  // read that never answered held the view (adea#454).
+  const review = async () => {
+    const before = view()
+    if (await controller.prepare()) return
+    notifyInfo(
+      before.busy
+        ? 'Octy is already preparing this turn.'
+        : before.loading
+          ? 'Octy is still reading this turn. Try Review again in a moment.'
+          : 'This turn can’t be prepared again. Send your message again.',
+      { key: `lead-turn-review:${props.workspaceId}` }
+    )
+  }
+  // A failure to prepare, or to read the turn, is also a toast, so it is seen wherever the person
+  // is looking, not only in the status row.
+  createNoticeToast(
+    () => {
+      const current = view()
+      if (current.setupFailure && current.turn?.state === 'blocked' && !current.turn.dispatchId)
+        return presentation().notice?.text ?? null
+      return current.notice && !current.machineQueuedUntil ? current.notice : null
+    },
+    { key: `lead-turn-failure:${props.workspaceId}`, tone: 'error' }
+  )
   const label = () => (view().requiresNewAdmission ? 'Blocked' : presentation().label)
   const tone = (): LeadTurnTone => (view().requiresNewAdmission ? 'bad' : presentation().tone)
   // One line of copy per state: the controller's own notice first, then the turn's.
@@ -467,8 +494,7 @@ export function LeadTurnControls(props: {
               aria-label="Review model and payer"
               tooltip="Review model and payer"
               tooltipSide="top"
-              disabled={view().loading || view().busy}
-              onClick={() => void controller.prepare()}
+              onClick={() => void review()}
             >
               <SlidersHorizontal aria-hidden="true" />
             </ActionButton>

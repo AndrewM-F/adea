@@ -157,6 +157,30 @@ function withMachineRefusal(
 
 const offline = (error: unknown) => isRecord(error) && error.code === 'RELAY_DEVICE_OFFLINE'
 
+/**
+ * How long each step of a prepare may take before it is refused with its own code, so a step that
+ * never answers (a read, the browser's queue store, the machine) names itself instead of leaving
+ * the turn unprepared with no reason (adea#454: the Dec 19 Mac run's prepare never finished and
+ * showed nothing).
+ */
+export const RELAY_LEAD_STEP_TIMEOUT_MS = Object.freeze({
+  /** Adea's reads and records. */
+  adea: 20_000,
+  /** This browser's queue of commands kept for an offline machine. */
+  store: 10_000,
+  /** A sealed call the machine answers through the relay (the relay itself waits 10 s per send). */
+  machine: 45_000,
+})
+
+/** Refuses `work` as `code` once `ms` pass without an answer; its own outcome is kept otherwise. */
+function within<T>(code: string, ms: number, work: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new RelayLeadError(code, 0)), ms)
+  })
+  return Promise.race([work(), deadline]).finally(() => clearTimeout(timer))
+}
+
 function dispatched(current: ApiLeadTurnStatus) {
   if (!current.dispatchId) throw new RelayLeadError('RELAY_LEAD_NOT_DISPATCHED', 0)
   return current.dispatchId
@@ -177,8 +201,11 @@ export function createRelayLeadTurn(options: {
   now?: () => Date
   /** This session's context for a turn, sealed for the machine with the conversation's session. */
   leadContext?: RelayLeadContextSource
+  /** Overrides {@link RELAY_LEAD_STEP_TIMEOUT_MS}, for tests. */
+  stepTimeoutMs?: Partial<Record<keyof typeof RELAY_LEAD_STEP_TIMEOUT_MS, number>>
 }) {
   const now = options.now ?? (() => new Date())
+  const limit = { ...RELAY_LEAD_STEP_TIMEOUT_MS, ...options.stepTimeoutMs }
   const turn = (intentId: string) =>
     `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`
 
@@ -218,7 +245,9 @@ export function createRelayLeadTurn(options: {
   }
 
   const relayIntent = (intentId: string) =>
-    options.request<RelayLeadHandover>(`${turn(intentId)}/relay-intent`, { method: 'GET' })
+    within('RELAY_INTENT_READ_TIMEOUT', limit.adea, () =>
+      options.request<RelayLeadHandover>(`${turn(intentId)}/relay-intent`, { method: 'GET' })
+    )
 
   /** Adea's record of the turn, with where its prepare waits on the machine. */
   async function waiting(intentId: string, machineQueue: ApiLeadTurnMachineQueue) {
@@ -238,7 +267,9 @@ export function createRelayLeadTurn(options: {
   ): Promise<ApiLeadTurnResponse> {
     onDevice(handover.intent)
     try {
-      await options.lead.deliverIntent(handover.intent, besideOf(handover, options.leadContext))
+      await within('RELAY_INTENT_DELIVERY_TIMEOUT', limit.machine, () =>
+        options.lead.deliverIntent(handover.intent, besideOf(handover, options.leadContext))
+      )
     } catch (error) {
       // Too old to send, by this session's clock or the machine's: the turn can no longer prepare.
       if (isRelayIntentExpired(error)) return waiting(intentId, { state: 'expired' })
@@ -256,9 +287,11 @@ export function createRelayLeadTurn(options: {
       }
       return settle(intentId, queued)
     }
-    return recordProfileRefusal(intentId, 'prepare', [
-      () => options.lead.prepare(intentId, handover.admittedAt),
-    ])
+    return within('RELAY_PREPARE_TIMEOUT', limit.machine + limit.adea, () =>
+      recordProfileRefusal(intentId, 'prepare', [
+        () => options.lead.prepare(intentId, handover.admittedAt),
+      ])
+    )
   }
 
   /**
@@ -287,8 +320,16 @@ export function createRelayLeadTurn(options: {
   async function collect(intentId: string): Promise<ApiLeadTurnResponse | null> {
     let queued: RelayQueuedPrepare | null
     try {
-      queued = await options.lead.collectPrepare(intentId)
+      queued = await within('RELAY_QUEUE_STORE_TIMEOUT', limit.store, () =>
+        options.lead.collectPrepare(intentId)
+      )
     } catch (error) {
+      // A queue store that never answers keeps nothing this prepare can collect: the turn prepares
+      // live instead of waiting on it, and the console says the store is stuck (adea#454).
+      if (error instanceof RelayLeadError && error.code === 'RELAY_QUEUE_STORE_TIMEOUT') {
+        console.warn('ADEA: the relay queue store did not answer; preparing live', { intentId })
+        return null
+      }
       if (
         (error instanceof RelayLeadError && error.code === 'RELAY_COMMAND_EXPIRED') ||
         isRelayIntentExpired(error)
@@ -311,7 +352,18 @@ export function createRelayLeadTurn(options: {
     },
 
     /** Whether this browser keeps a queued prepare for the turn, so its status reads the machine. */
-    queued: (intentId: string): Promise<boolean> => options.lead.preparing(intentId),
+    // A store that never answers reads as nothing kept, so the turn's status still reads; a prepare
+    // asks the same store and names it (`RELAY_QUEUE_STORE_TIMEOUT`).
+    queued: (intentId: string): Promise<boolean> =>
+      within('RELAY_QUEUE_STORE_TIMEOUT', limit.store, () =>
+        options.lead.preparing(intentId)
+      ).catch((error: unknown) => {
+        if (error instanceof RelayLeadError && error.code === 'RELAY_QUEUE_STORE_TIMEOUT') {
+          console.warn('ADEA: the relay queue store did not answer', { intentId })
+          return false
+        }
+        throw error
+      }),
 
     /** Confirms the prepared funding on the machine and starts the turn. */
     async start(intentId: string, prepared: ApiLeadTurnStatus): Promise<ApiLeadTurnResponse> {
