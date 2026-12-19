@@ -127,6 +127,11 @@ export type AgentSummary = {
    */
   keepsMemory?: boolean
   /**
+   * Holds its own profile settings: instructions, the skills turned on for it, an optional model and
+   * effort, and where it runs (`/agents/<id>/profile`). Absent where nothing serves that route.
+   */
+  profileSettings?: boolean
+  /**
    * An agent that lives with a provider (a Grok Bot, an OpenAI dot), linked from this machine
    * (#387). It answers in the provider, with the provider's one memory for every chat it is in
    * (`sharedContext`); `state` is pending until it answered a check through Adea's relay.
