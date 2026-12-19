@@ -1,7 +1,11 @@
-// The Workflows section's replies are decoded strictly to the fields the window shows.
-import { expect, test } from 'bun:test'
+// The Automations section's replies are decoded strictly to the fields the window shows.
+import { afterEach, expect, test } from 'bun:test'
 
-import { decodeUserWorkflow, decodeUserWorkflowRun } from '../src/lib/desktop-user-workflows'
+import {
+  decodeAutomation,
+  decodeAutomationRun,
+  desktopAutomationsService,
+} from '../src/lib/desktop-automations'
 
 const DIGEST = `sha256:${'a'.repeat(64)}`
 const stored = {
@@ -28,20 +32,20 @@ const stored = {
   nextRunAt: '2026-12-16T02:00:00Z',
 }
 
-test('a workflow keeps only what the section shows', () => {
-  const workflow = decodeUserWorkflow(stored)
-  expect(workflow).toEqual({
-    workflowId: stored.workflowId,
+test('an automation keeps only what the section shows', () => {
+  const automation = decodeAutomation(stored)
+  expect(automation).toEqual({
+    automationId: stored.workflowId,
     version: 2,
     specDigest: DIGEST,
     updatedAt: stored.updatedAt,
     spec: stored.spec,
     approval: { version: 2, specDigest: DIGEST, approvedAt: '2026-12-15T10:01:00Z' },
     nextRunAt: stored.nextRunAt,
-  } as typeof workflow)
-  expect(() => decodeUserWorkflow({ ...stored, version: '2' })).toThrow('corrupt_state')
+  } as typeof automation)
+  expect(() => decodeAutomation({ ...stored, version: '2' })).toThrow('corrupt_state')
   expect(() =>
-    decodeUserWorkflow({ ...stored, spec: { ...stored.spec, steps: [{ kind: 'shell' }] } })
+    decodeAutomation({ ...stored, spec: { ...stored.spec, steps: [{ kind: 'shell' }] } })
   ).toThrow('corrupt_state')
 })
 
@@ -60,9 +64,9 @@ test('a run decodes its state and trigger, nothing unknown', () => {
     updatedAt: '2026-12-16T02:00:01Z',
     scheduledFor: '2026-12-16T02:00:00Z',
   }
-  expect(decodeUserWorkflowRun(run)).toEqual({
+  expect(decodeAutomationRun(run)).toEqual({
     runId: run.runId,
-    workflowId: run.workflowId,
+    automationId: run.workflowId,
     version: 2,
     trigger: 'schedule',
     state: 'queued',
@@ -70,8 +74,8 @@ test('a run decodes its state and trigger, nothing unknown', () => {
     updatedAt: run.updatedAt,
     scheduledFor: run.scheduledFor,
   })
-  expect(() => decodeUserWorkflowRun({ ...run, state: 'paused' })).toThrow('corrupt_state')
-  expect(() => decodeUserWorkflowRun({ ...run, trigger: 'email' })).toThrow('corrupt_state')
+  expect(() => decodeAutomationRun({ ...run, state: 'paused' })).toThrow('corrupt_state')
+  expect(() => decodeAutomationRun({ ...run, trigger: 'email' })).toThrow('corrupt_state')
 })
 
 test('a run keeps its step evidence, pause and failure, and a webhook run is read', () => {
@@ -111,9 +115,9 @@ test('a run keeps its step evidence, pause and failure, and a webhook run is rea
       },
     ],
   }
-  expect(decodeUserWorkflowRun(run)).toEqual({
+  expect(decodeAutomationRun(run)).toEqual({
     runId: run.runId,
-    workflowId: run.workflowId,
+    automationId: run.workflowId,
     version: 2,
     trigger: 'webhook',
     state: 'running',
@@ -141,23 +145,23 @@ test('a run keeps its step evidence, pause and failure, and a webhook run is rea
     ],
   })
   expect(
-    decodeUserWorkflowRun({
+    decodeAutomationRun({
       ...run,
       state: 'failed',
       failure: { stepId: 'ship', code: 'STEP_REJECTED' },
     }).failure
   ).toEqual({ stepId: 'ship', code: 'STEP_REJECTED' })
   expect(() =>
-    decodeUserWorkflowRun({ ...run, steps: [{ ...run.steps[0], state: 'paused' }] })
+    decodeAutomationRun({ ...run, steps: [{ ...run.steps[0], state: 'paused' }] })
   ).toThrow('corrupt_state')
 })
 
-test('a workflow with a webhook says when it was set, never its secret', () => {
-  const workflow = decodeUserWorkflow({
+test('an automation with a webhook says when it was set, never its secret', () => {
+  const automation = decodeAutomation({
     ...stored,
     webhook: { configuredBy: 'svc_agent-hq', configuredAt: '2026-12-16T01:00:00Z' },
   })
-  expect(workflow.webhook).toEqual({ configuredAt: '2026-12-16T01:00:00Z' })
+  expect(automation.webhook).toEqual({ configuredAt: '2026-12-16T01:00:00Z' })
 })
 
 test('typed outputs, approval deadlines and reasons are read (control-plane#216)', () => {
@@ -184,11 +188,9 @@ test('typed outputs, approval deadlines and reasons are read (control-plane#216)
       reasonRequiredOn: ['reject'],
     },
   ]
-  expect(decodeUserWorkflow({ ...stored, spec: { ...stored.spec, steps } }).spec.steps).toEqual(
-    steps
-  )
+  expect(decodeAutomation({ ...stored, spec: { ...stored.spec, steps } }).spec.steps).toEqual(steps)
   expect(() =>
-    decodeUserWorkflow({
+    decodeAutomation({
       ...stored,
       spec: {
         ...stored.spec,
@@ -214,18 +216,18 @@ test('typed outputs, approval deadlines and reasons are read (control-plane#216)
       },
     ],
   }
-  expect(decodeUserWorkflowRun(run).steps![0]!.output).toEqual({
+  expect(decodeAutomationRun(run).steps![0]!.output).toEqual({
     title: 'Login bug',
     count: 3,
     urgent: false,
   })
   expect(() =>
-    decodeUserWorkflowRun({ ...run, steps: [{ ...run.steps[0], output: { title: { x: 1 } } }] })
+    decodeAutomationRun({ ...run, steps: [{ ...run.steps[0], output: { title: { x: 1 } } }] })
   ).toThrow('corrupt_state')
 })
 
 test('a skipped run, its reason, folded due times and released attempts are read (adea#400)', () => {
-  const skipped = decodeUserWorkflowRun({
+  const skipped = decodeAutomationRun({
     runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
     workflowId: stored.workflowId,
     workspaceId: stored.workspaceId,
@@ -249,9 +251,9 @@ test('a skipped run, its reason, folded due times and released attempts are read
     steps: [{ state: 'skipped', attempts: 2, releases: 1 }],
   })
   expect(() =>
-    decodeUserWorkflowRun({ ...skipped, workspaceId: stored.workspaceId, skipReason: 'bored' })
+    decodeAutomationRun({ ...skipped, workspaceId: stored.workspaceId, skipReason: 'bored' })
   ).toThrow('corrupt_state')
-  const gated = decodeUserWorkflow({
+  const gated = decodeAutomation({
     ...stored,
     spec: {
       ...stored.spec,
@@ -278,16 +280,16 @@ test('a budget pause and a budget refusal are read (adea#400)', () => {
     updatedAt: '2026-12-16T02:05:00Z',
   }
   expect(
-    decodeUserWorkflowRun({
+    decodeAutomationRun({
       ...run,
       paused: { by: 'workspace-budget', at: '2026-12-16T02:04:00Z' },
     }).paused
   ).toEqual({ at: '2026-12-16T02:04:00Z', budget: true })
   expect(
-    decodeUserWorkflowRun({ ...run, paused: { by: 'svc_agent-hq', at: '2026-12-16T02:04:00Z' } })
+    decodeAutomationRun({ ...run, paused: { by: 'svc_agent-hq', at: '2026-12-16T02:04:00Z' } })
       .paused
   ).toEqual({ at: '2026-12-16T02:04:00Z' })
-  const refused = decodeUserWorkflowRun({
+  const refused = decodeAutomationRun({
     ...run,
     state: 'failed',
     failure: { code: 'WORKSPACE_BUDGET_EXHAUSTED' },
@@ -298,7 +300,7 @@ test('a budget pause and a budget refusal are read (adea#400)', () => {
 
 test('nothing secret a host record might carry reaches the window (secrets canary)', () => {
   const canary = `canary-${'s'.repeat(40)}`
-  const workflow = decodeUserWorkflow({
+  const automation = decodeAutomation({
     ...stored,
     secret: canary,
     webhook: {
@@ -310,7 +312,7 @@ test('nothing secret a host record might carry reaches the window (secrets canar
     approval: { ...stored.approval, credential: canary },
     spec: { ...stored.spec, env: { TOKEN: canary } },
   })
-  const run = decodeUserWorkflowRun({
+  const run = decodeAutomationRun({
     runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD',
     workflowId: stored.workflowId,
     workspaceId: stored.workspaceId,
@@ -336,5 +338,55 @@ test('nothing secret a host record might carry reaches the window (secrets canar
       },
     ],
   })
-  expect(JSON.stringify([workflow, run])).not.toContain(canary)
+  expect(JSON.stringify([automation, run])).not.toContain(canary)
+})
+
+test('a host that already names the id `automationId` is read the same (adea#445)', () => {
+  const { workflowId, ...renamed } = stored
+  expect(decodeAutomation({ ...renamed, automationId: workflowId }).automationId).toBe(workflowId)
+})
+
+afterEach(() => {
+  delete (globalThis as { window?: unknown }).window
+})
+
+test('a current shell is asked by the new command, and its renamed answer is read', async () => {
+  const commands: string[] = []
+  const { workflowId, ...renamed } = stored
+  ;(globalThis as { window?: unknown }).window = {
+    __adeaDesktop: {
+      invoke: async (cmd: string, args?: Record<string, unknown>) => {
+        commands.push(`${cmd}:${String(args?.operation)}`)
+        return { automations: [{ ...renamed, automationId: workflowId }] }
+      },
+      listen: async () => () => undefined,
+    },
+  }
+  const [automation] = await desktopAutomationsService.list('w')
+  expect(automation!.automationId).toBe(workflowId)
+  expect(commands).toEqual(['automations:list'])
+})
+
+test('an older shell is asked by the old command after refusing the new one', async () => {
+  const commands: string[] = []
+  ;(globalThis as { window?: unknown }).window = {
+    __adeaDesktop: {
+      invoke: async (cmd: string, args?: Record<string, unknown>) => {
+        commands.push(`${cmd}:${String(args?.operation)}:${JSON.stringify(args?.input ?? {})}`)
+        // A shell from before adea#445 knows only `user_workflows`.
+        if (cmd !== 'user_workflows') throw new Error(`unknown command: ${cmd}`)
+        if (args?.operation === 'list') return { workflows: [stored] }
+        return { workflow: stored }
+      },
+      listen: async () => () => undefined,
+    },
+  }
+  const [automation] = await desktopAutomationsService.list('w')
+  expect(automation!.automationId).toBe(stored.workflowId)
+  await desktopAutomationsService.approve('w', stored.workflowId, 2, 'unattended')
+  expect(commands).toEqual([
+    'automations:list:{}',
+    'user_workflows:list:{}',
+    `user_workflows:approve:{"workflowId":"${stored.workflowId}","version":2,"grant":"unattended"}`,
+  ])
 })

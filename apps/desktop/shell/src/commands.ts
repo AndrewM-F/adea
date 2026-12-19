@@ -85,7 +85,7 @@ import {
   type UsageLimitsHost,
 } from './usage-limits'
 import type { ProviderProfilesHost } from './provider-profiles'
-import { UserWorkflowRefusal, type UserWorkflowsHost } from './pi-device/local-workflows'
+import { AutomationRefusal, type AutomationsHost } from './pi-device/local-automations'
 import type { RelayApprovalPrompt } from './pi-device/relay-approval-queue'
 import {
   isTerminalAppearance,
@@ -643,13 +643,38 @@ export function createCommandSurface(
      */
     providerProfiles?: ProviderProfilesHost
     /**
-     * User-authored workflows on this machine's Pi host (`user_workflows`, local-workflows.ts):
-     * Settings › Machines › Octy › Workflows. Absent, the host is reported without the capability.
+     * Automations on this machine's Pi host (`automations`, local-automations.ts): Settings ›
+     * Machines › Octy › Automations. Absent, the host is reported without the capability.
      */
-    userWorkflows?: UserWorkflowsHost
+    automations?: AutomationsHost
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
+
+  const automationsCommand = async (
+    args: Record<string, unknown> | undefined,
+    caller: 'current' | 'legacy'
+  ) => {
+    const operation = String(args?.operation ?? '')
+    const refuse = (code: string, cause?: unknown) =>
+      new Error(caller === 'legacy' ? code.replace(/^automations_/, 'user_workflows_') : code, {
+        cause,
+      })
+    if (!options?.automations) {
+      if (operation === 'available') return { available: false }
+      throw refuse('automations_unsupported')
+    }
+    try {
+      return await options.automations.call(
+        String(args?.workspaceId ?? ''),
+        operation,
+        args?.input ?? {}
+      )
+    } catch (error) {
+      if (operation === 'available') return { available: false }
+      throw refuse(error instanceof AutomationRefusal ? error.code : 'pi_device_unavailable', error)
+    }
+  }
   const providerProfilesOrThrow = () => {
     if (!options?.providerProfiles) throw new Error('Provider accounts are unavailable here.')
     return options.providerProfiles
@@ -1117,30 +1142,12 @@ export function createCommandSurface(
       await profileCall(() => profiles.remove(String(args?.id ?? '')))
       return { profiles: await profiles.list() }
     },
-    // Settings › Machines › Octy › Workflows (adea#400): one `user-workflow.*` operation on this
+    // Settings › Machines › Octy › Automations (adea#400, adea#445): one operation on this
     // machine's Pi host. A refusal reaches the window as its diagnostic code only.
-    user_workflows: async (args) => {
-      const operation = String(args?.operation ?? '')
-      if (!options?.userWorkflows) {
-        if (operation === 'available') return { available: false }
-        throw new Error('user_workflows_unsupported')
-      }
-      try {
-        return await options.userWorkflows.call(
-          String(args?.workspaceId ?? ''),
-          operation,
-          args?.input ?? {}
-        )
-      } catch (error) {
-        if (operation === 'available') return { available: false }
-        throw new Error(
-          error instanceof UserWorkflowRefusal ? error.code : 'pi_device_unavailable',
-          {
-            cause: error,
-          }
-        )
-      }
-    },
+    automations: (args) => automationsCommand(args, 'current'),
+    // TODO(#445): the pre-rename name, for windows from before it; remove after one release. It
+    // answers with the pre-rename codes those windows know.
+    user_workflows: (args) => automationsCommand(args, 'legacy'),
     // Settings › Providers › Usage limits: the tool's own sign-in, renewed or redone on a click.
     usage_limits_renew: async (args) => {
       const provider = args?.provider

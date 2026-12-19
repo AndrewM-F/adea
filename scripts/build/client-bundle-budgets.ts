@@ -896,8 +896,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // without the other (+4,420 raw is the guest link chunk). With this change 8,898,158 / 3,023,533 /
 // 716 (+463 / +152, no new files). Startup and every view stay inside their caps. The total is set
 // to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main d31c4ac with and
+// without the Workflows to Automations rename (adea#445: the pane's copy, its chunk's new name,
+// and the shell command fallback): main alone 8,898,158 raw / 3,023,533 gzip / 716 files, with
+// this change 8,898,620 / 3,023,751 / 716 (+462 / +218, no new files). The total is set to the
+// measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_898_158, gzipBytes: 3_023_616, fileCount: 716 },
+  total: { rawBytes: 8_898_620, gzipBytes: 3_023_872, fileCount: 716 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

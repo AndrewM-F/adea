@@ -14,7 +14,7 @@ import {
 } from '../shell/src/dev-runtime/terminal/terminal-appearance'
 import { FileChooserMissingError } from '../shell/src/folder-picker'
 import { SETTINGS_PANES, createMacPermissionService } from '../shell/src/desktop-permissions'
-import { UserWorkflowRefusal } from '../shell/src/pi-device/local-workflows'
+import { AutomationRefusal } from '../shell/src/pi-device/local-automations'
 import { createRelayApprovalQueue } from '../shell/src/pi-device/relay-approval-queue'
 
 function preferenceTemporaryFiles(dataDir: string): string[] {
@@ -159,39 +159,56 @@ describe('desktop shell command surface', () => {
     }
   })
 
-  test('user workflows: unsupported without a host, and a refusal is its code only', async () => {
+  test('automations: unsupported without a host, and a refusal is its code only', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {
       const bare = createCommandSurface(dataDir)
-      expect(await bare('user_workflows', { workspaceId: 'w', operation: 'available' })).toEqual({
-        ok: true,
-        value: { available: false },
-      })
-      expect(await bare('user_workflows', { workspaceId: 'w', operation: 'list' })).toEqual({
-        ok: false,
-        error: 'user_workflows_unsupported',
-      })
+      for (const [command, unsupported] of [
+        ['automations', 'automations_unsupported'],
+        // The pre-rename command (adea#445) answers with the code older windows know.
+        ['user_workflows', 'user_workflows_unsupported'],
+      ] as const) {
+        expect(await bare(command, { workspaceId: 'w', operation: 'available' })).toEqual({
+          ok: true,
+          value: { available: false },
+        })
+        expect(await bare(command, { workspaceId: 'w', operation: 'list' })).toEqual({
+          ok: false,
+          error: unsupported,
+        })
+      }
       const asked: unknown[] = []
       const wired = createCommandSurface(dataDir, {
-        userWorkflows: {
+        automations: {
           call: async (workspaceId, operation, input) => {
             asked.push([workspaceId, operation, input])
-            if (operation === 'cancel') throw new UserWorkflowRefusal('USER_WORKFLOW_RUN_SETTLED')
+            if (operation === 'cancel') throw new AutomationRefusal('USER_WORKFLOW_RUN_SETTLED')
+            if (operation === 'runs') throw new AutomationRefusal('automations_outdated')
             if (operation === 'available') throw new Error('host detail')
             return { workflows: [] }
           },
         },
       })
-      expect(
-        await wired('user_workflows', { workspaceId: 'w', operation: 'list', input: { a: 1 } })
-      ).toEqual({ ok: true, value: { workflows: [] } })
-      expect(await wired('user_workflows', { workspaceId: 'w', operation: 'cancel' })).toEqual({
+      for (const command of ['automations', 'user_workflows']) {
+        expect(
+          await wired(command, { workspaceId: 'w', operation: 'list', input: { a: 1 } })
+        ).toEqual({ ok: true, value: { workflows: [] } })
+        expect(await wired(command, { workspaceId: 'w', operation: 'cancel' })).toEqual({
+          ok: false,
+          error: 'USER_WORKFLOW_RUN_SETTLED',
+        })
+        expect(await wired(command, { workspaceId: 'w', operation: 'available' })).toEqual({
+          ok: true,
+          value: { available: false },
+        })
+      }
+      expect(await wired('automations', { workspaceId: 'w', operation: 'runs' })).toEqual({
         ok: false,
-        error: 'USER_WORKFLOW_RUN_SETTLED',
+        error: 'automations_outdated',
       })
-      expect(await wired('user_workflows', { workspaceId: 'w', operation: 'available' })).toEqual({
-        ok: true,
-        value: { available: false },
+      expect(await wired('user_workflows', { workspaceId: 'w', operation: 'runs' })).toEqual({
+        ok: false,
+        error: 'user_workflows_outdated',
       })
       expect(asked[0]).toEqual(['w', 'list', { a: 1 }])
     } finally {

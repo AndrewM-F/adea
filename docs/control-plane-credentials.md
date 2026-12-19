@@ -109,11 +109,14 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   machine's local service key, and asks the cloud only whether the caller may
   manage the workspace. A provider the host cannot use is refused, never
   forwarded.
-- **User workflows stay on the machine (adea#400).** Settings › Machines ›
-  Octy › Workflows lists, saves, approves, runs and cancels the workspace's
-  own workflows on the Pi host of the machine it is opened on
-  (`apps/desktop/shell/src/pi-device/local-workflows.ts`, bridge command
-  `user_workflows`). The shell builds every `user-workflow.*` envelope itself:
+- **Automations stay on the machine (adea#400; Workflows until adea#445).**
+  Settings › Machines › Octy › Automations lists, saves, approves, runs and
+  cancels the workspace's own automations on the Pi host of the machine it is
+  opened on (`apps/desktop/shell/src/pi-device/local-automations.ts`, bridge
+  command `automations`; the pre-rename `user_workflows` is still answered
+  for one release). Until the Control Plane's own rename ships, the host is
+  still asked by its `user-workflow.*` operations and `/v1/user-workflows/*`
+  routes (TODO(#445) at each call). The shell builds every envelope itself:
   caller, the paired `wsp_` workspace, request, command and idempotency ids,
   and the canonical payload hash. It signs each call with the machine's local
   service key for the one scope that operation needs (`user-workflow:read`,

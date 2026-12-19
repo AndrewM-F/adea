@@ -682,8 +682,8 @@ export type WorkspacePlatformServices = Readonly<{
   usageLimits?: UsageLimitsService
   /** Desktop-only: separate provider sign-ins a harness can run under (adea#403). */
   providerProfiles?: ProviderProfilesService
-  /** Desktop-only: user-authored workflows on this machine's Pi host (adea#400). */
-  userWorkflows?: UserWorkflowsService
+  /** Desktop-only: automations on this machine's Pi host (adea#400). */
+  automations?: AutomationsService
   client?: AgentHqApiClient
   capabilities?: CapabilityProvider
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
@@ -987,8 +987,8 @@ export type ProviderProfilesService = Readonly<{
   remove(id: string): Promise<readonly ProviderProfile[]>
 }>
 
-/** One declared run input of a user-authored workflow (Control Plane `UserWorkflowInputSchema`). */
-export type UserWorkflowInput = Readonly<{
+/** One declared run input of an automation (Control Plane `UserWorkflowInputSchema`, adea#445). */
+export type AutomationInput = Readonly<{
   name: string
   type: 'string' | 'number' | 'boolean'
   required: boolean
@@ -996,7 +996,7 @@ export type UserWorkflowInput = Readonly<{
 }>
 
 /** One field of an agent step's declared output (Control Plane `UserWorkflowOutputFieldSchema`). */
-export type UserWorkflowOutputField = Readonly<{
+export type AutomationOutputField = Readonly<{
   name: string
   type: 'string' | 'number' | 'boolean'
   required: boolean
@@ -1004,9 +1004,9 @@ export type UserWorkflowOutputField = Readonly<{
 }>
 
 /** A reported output value: text (at most 4,000 characters), a number, or true or false. */
-export type UserWorkflowOutputValues = Readonly<Record<string, string | number | boolean>>
+export type AutomationOutputValues = Readonly<Record<string, string | number | boolean>>
 
-export type UserWorkflowStep = Readonly<{
+export type AutomationStep = Readonly<{
   id: string
   title: string
   /** `agent` asks an agent to do `prompt`; `approval` waits for a person. */
@@ -1014,7 +1014,7 @@ export type UserWorkflowStep = Readonly<{
   prompt?: string
   maxAttempts: number
   /** An agent step's typed result; later prompts read it as `{{steps.<id>.<field>}}`. */
-  output?: Readonly<{ fields: readonly UserWorkflowOutputField[] }>
+  output?: Readonly<{ fields: readonly AutomationOutputField[] }>
   /** An approval step's deadline, and what happens to the run when no one decides by then. */
   timeout?: Readonly<{ afterMinutes: number; onTimeout: 'fail' | 'reject' }>
   /** An approval step that needs a reason to reject. */
@@ -1026,7 +1026,7 @@ export type UserWorkflowStep = Readonly<{
   continueIf?: string
 }>
 
-export type UserWorkflowSchedule = Readonly<{
+export type AutomationSchedule = Readonly<{
   cron: string
   timeZone: string
   overlap: 'skip' | 'queue'
@@ -1035,19 +1035,23 @@ export type UserWorkflowSchedule = Readonly<{
 }>
 
 /** What a person authors; the Control Plane validates it again and versions every save. */
-export type UserWorkflowSpec = Readonly<{
+export type AutomationSpec = Readonly<{
   name: string
   description?: string
-  inputs: readonly UserWorkflowInput[]
-  steps: readonly UserWorkflowStep[]
-  schedule?: UserWorkflowSchedule
+  inputs: readonly AutomationInput[]
+  steps: readonly AutomationStep[]
+  schedule?: AutomationSchedule
   maxConcurrentRuns: number
 }>
 
-export type UserWorkflow = Readonly<{
-  workflowId: string
+/**
+ * A recurring automation (adea#445; the Control Plane's user workflow until its rename ships). The
+ * agent host still names the id `workflowId`; the desktop decoder maps it to `automationId`.
+ */
+export type Automation = Readonly<{
+  automationId: string
   version: number
-  spec: UserWorkflowSpec
+  spec: AutomationSpec
   specDigest: string
   updatedAt: string
   /** The trust grant: this exact version may run unattended, on its schedule. */
@@ -1058,7 +1062,7 @@ export type UserWorkflow = Readonly<{
   webhook?: Readonly<{ configuredAt: string }>
 }>
 
-export type UserWorkflowRunState =
+export type AutomationRunState =
   | 'queued'
   | 'running'
   | 'succeeded'
@@ -1070,13 +1074,13 @@ export type UserWorkflowRunState =
  * Why a run was skipped: a due time while a run was active (`overlap`), at the concurrency bound
  * (`concurrency_limit`), reached too late (`expired`), or a precheck that said no (`precheck`).
  */
-export type UserWorkflowSkipReason = 'overlap' | 'concurrency_limit' | 'expired' | 'precheck'
+export type AutomationSkipReason = 'overlap' | 'concurrency_limit' | 'expired' | 'precheck'
 
 /**
  * One step's evidence in a run. `waiting` is an agent step queued for a step worker, or an approval
  * step waiting for a person; `running` is an agent step a worker holds.
  */
-export type UserWorkflowStepRunState =
+export type AutomationStepRunState =
   | 'pending'
   | 'waiting'
   | 'running'
@@ -1085,10 +1089,10 @@ export type UserWorkflowStepRunState =
   | 'cancelled'
   | 'skipped'
 
-export type UserWorkflowStepRun = Readonly<{
+export type AutomationStepRun = Readonly<{
   stepId: string
   kind: 'agent' | 'approval'
-  state: UserWorkflowStepRunState
+  state: AutomationStepRunState
   attempts: number
   /** Attempts a step worker handed back because the app quit mid-step; they are not counted. */
   releases?: number
@@ -1101,15 +1105,15 @@ export type UserWorkflowStepRun = Readonly<{
   outputReference?: string
   failureCode?: string
   /** The values a succeeded agent step reported for its declared output. */
-  output?: UserWorkflowOutputValues
+  output?: AutomationOutputValues
 }>
 
-export type UserWorkflowRun = Readonly<{
+export type AutomationRun = Readonly<{
   runId: string
-  workflowId: string
+  automationId: string
   version: number
   trigger: 'manual' | 'schedule' | 'webhook'
-  state: UserWorkflowRunState
+  state: AutomationRunState
   createdAt: string
   updatedAt: string
   scheduledFor?: string
@@ -1120,17 +1124,17 @@ export type UserWorkflowRun = Readonly<{
    */
   paused?: Readonly<{ at: string; budget?: true }>
   /** Step evidence in definition order, once the run has started. */
-  steps?: readonly UserWorkflowStepRun[]
+  steps?: readonly AutomationStepRun[]
   failure?: Readonly<{ stepId?: string; code: string }>
   /** Why a `skipped` run did not run to the end. */
-  skipReason?: UserWorkflowSkipReason
+  skipReason?: AutomationSkipReason
   /** Further due times this schedule run stands for (caught up on, or skipped alike). */
   coalesced?: number
   finishedAt?: string
 }>
 
-/** Where and how a sender delivers to a workflow's webhook on this computer's agent host. */
-export type UserWorkflowWebhookEndpoint = Readonly<{
+/** Where and how a sender delivers to an automation's webhook on this computer's agent host. */
+export type AutomationWebhookEndpoint = Readonly<{
   url: string
   /** The Control Plane workspace id a delivery names. */
   workspaceId: string
@@ -1138,17 +1142,17 @@ export type UserWorkflowWebhookEndpoint = Readonly<{
 }>
 
 /** The answer to turning a webhook on or rotating it: the only time the secret is shown. */
-export type UserWorkflowWebhookSetup = Readonly<{
-  workflow: UserWorkflow
+export type AutomationWebhookSetup = Readonly<{
+  automation: Automation
   secret: string
-  endpoint: UserWorkflowWebhookEndpoint
+  endpoint: AutomationWebhookEndpoint
 }>
 
 /** A checkout on this computer the step worker can run agent steps in. */
-export type UserWorkflowCheckout = Readonly<{ worktreeId: string; label: string }>
+export type AutomationCheckout = Readonly<{ worktreeId: string; label: string }>
 
 /** This computer's step worker: whether it runs agent steps, where, and what it did last. */
-export type UserWorkflowStepWorker = Readonly<{
+export type AutomationStepWorker = Readonly<{
   enabled: boolean
   worktreeId?: string
   current?: Readonly<{ runId: string; stepId: string; title: string; startedAt: string }>
@@ -1162,40 +1166,40 @@ export type UserWorkflowStepWorker = Readonly<{
   }>
 }>
 
-export type UserWorkflowInputValues = Readonly<Record<string, string | number | boolean>>
+export type AutomationInputValues = Readonly<Record<string, string | number | boolean>>
 
 /**
- * User-authored workflows on this machine's Pi host (adea#400). Every call fails with an Error
- * whose message is a diagnostic code (`USER_WORKFLOW_VERSION_CONFLICT`, `pi_device_unavailable`…).
+ * Automations on this machine's Pi host (adea#400, adea#445). Every call fails with an Error whose
+ * message is a diagnostic code (`USER_WORKFLOW_VERSION_CONFLICT`, `pi_device_unavailable`…).
  */
-export type UserWorkflowsService = Readonly<{
-  /** Whether this machine's host serves workflows; false hides the Workflows section. */
+export type AutomationsService = Readonly<{
+  /** Whether this machine's host serves automations; false hides the Automations section. */
   available(workspaceId: string): Promise<boolean>
-  list(workspaceId: string): Promise<readonly UserWorkflow[]>
-  /** Creates a workflow, or saves the next version of the one at `expectedVersion`. */
+  list(workspaceId: string): Promise<readonly Automation[]>
+  /** Creates an automation, or saves the next version of the one at `expectedVersion`. */
   save(
     workspaceId: string,
-    spec: UserWorkflowSpec,
-    existing?: Readonly<{ workflowId: string; expectedVersion: number }>
-  ): Promise<UserWorkflow>
+    spec: AutomationSpec,
+    existing?: Readonly<{ automationId: string; expectedVersion: number }>
+  ): Promise<Automation>
   /** `unattended` lets that version run on its schedule; `revoked` withdraws the grant. */
   approve(
     workspaceId: string,
-    workflowId: string,
+    automationId: string,
     version: number,
     grant: 'unattended' | 'revoked'
-  ): Promise<UserWorkflow>
+  ): Promise<Automation>
   run(
     workspaceId: string,
-    workflowId: string,
+    automationId: string,
     version: number,
-    inputs: UserWorkflowInputValues
-  ): Promise<UserWorkflowRun>
-  /** Newest first; one workflow's runs, or every workflow's. */
-  runs(workspaceId: string, workflowId?: string): Promise<readonly UserWorkflowRun[]>
-  cancel(workspaceId: string, runId: string): Promise<UserWorkflowRun>
-  pause(workspaceId: string, runId: string): Promise<UserWorkflowRun>
-  resume(workspaceId: string, runId: string): Promise<UserWorkflowRun>
+    inputs: AutomationInputValues
+  ): Promise<AutomationRun>
+  /** Newest first; one automation's runs, or every automation's. */
+  runs(workspaceId: string, automationId?: string): Promise<readonly AutomationRun[]>
+  cancel(workspaceId: string, runId: string): Promise<AutomationRun>
+  pause(workspaceId: string, runId: string): Promise<AutomationRun>
+  resume(workspaceId: string, runId: string): Promise<AutomationRun>
   /** Answers an approval step that waits for a person. */
   decide(
     workspaceId: string,
@@ -1203,15 +1207,15 @@ export type UserWorkflowsService = Readonly<{
     stepId: string,
     decision: 'approve' | 'reject',
     note?: string
-  ): Promise<UserWorkflowRun>
+  ): Promise<AutomationRun>
   /** Turns the webhook on with a new secret (also how it is rotated); shown once in the answer. */
-  enableWebhook(workspaceId: string, workflowId: string): Promise<UserWorkflowWebhookSetup>
-  disableWebhook(workspaceId: string, workflowId: string): Promise<UserWorkflow>
-  webhookEndpoint(workspaceId: string): Promise<UserWorkflowWebhookEndpoint>
-  stepWorker(workspaceId: string): Promise<UserWorkflowStepWorker>
+  enableWebhook(workspaceId: string, automationId: string): Promise<AutomationWebhookSetup>
+  disableWebhook(workspaceId: string, automationId: string): Promise<Automation>
+  webhookEndpoint(workspaceId: string): Promise<AutomationWebhookEndpoint>
+  stepWorker(workspaceId: string): Promise<AutomationStepWorker>
   /** Runs agent steps in this checkout, or stops running them with null. */
-  setStepWorker(workspaceId: string, worktreeId: string | null): Promise<UserWorkflowStepWorker>
-  checkouts(workspaceId: string): Promise<readonly UserWorkflowCheckout[]>
+  setStepWorker(workspaceId: string, worktreeId: string | null): Promise<AutomationStepWorker>
+  checkouts(workspaceId: string): Promise<readonly AutomationCheckout[]>
 }>
 
 export type UsageLimitsService = Readonly<{
