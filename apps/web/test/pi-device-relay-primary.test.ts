@@ -11,10 +11,12 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import {
+  forgetVerifiedRelayKeyrings,
   relayApprovers,
   relayKeyringAnchor,
   relayPrimaryDevice,
   verifiedRelayKeyring,
+  verifiedStoredRelayKeyring,
 } from '../src/server/pi-device-relay-primary'
 
 function node(overrides: Partial<RuntimeNodeView> & { signing?: string | null }): RuntimeNodeView {
@@ -88,6 +90,9 @@ const manager = (key: RelaySigningKeyPair, deviceId: string) => ({
   signingKeyId: key.keyId,
   signingPublicKey: key.publicKey,
 })
+
+/** Each poll reads the keyring afresh, so each call gets its own copy of the same bytes. */
+const read = (keyring: unknown) => JSON.parse(JSON.stringify(keyring)) as unknown
 
 describe('relay keyring anchor and approvers', () => {
   const GENESIS = 'rnr_01JABCDEF0123456789ABCDEFH'
@@ -254,5 +259,71 @@ describe('relay keyring anchor and approvers', () => {
       { deviceId: GENESIS, name: 'Mac', online: false },
       { deviceId: LAPTOP, name: 'MacBook Pro', online: false },
     ])
+  })
+
+  test('a stored keyring is verified once per revision, anchor and workspace', async () => {
+    forgetVerifiedRelayKeyrings()
+    const { genesis, laptop, r4, r5, nodes } = await world()
+    const anchor = relayKeyringAnchor(nodes, r5)
+    const first = await verifiedStoredRelayKeyring(read(r5), anchor, WORKSPACE)
+    expect(first?.revision).toBe(5)
+    const again = await verifiedStoredRelayKeyring(read(r5), anchor, WORKSPACE)
+    expect(again).toBe(first)
+    // The kept answer is frozen, so no caller can change what the next poll gets.
+    expect(Object.isFrozen(first)).toBe(true)
+    expect(Object.isFrozen(first?.entries[0])).toBe(true)
+    // A new revision is new bytes, so it is verified on its own.
+    expect((await verifiedStoredRelayKeyring(read(r4), anchor, WORKSPACE))?.revision).toBe(4)
+    // The same bytes in another workspace, or pinned to another key, are never served from it.
+    expect(
+      await verifiedStoredRelayKeyring(read(r5), anchor, 'wsp_01JABCDEF0123456789ABCDEFZ')
+    ).toBeNull()
+    expect(
+      await verifiedStoredRelayKeyring(
+        read(r5),
+        {
+          primaryDeviceId: GENESIS,
+          primarySigningPublicKey: laptop.publicKey,
+        },
+        WORKSPACE
+      )
+    ).toBeNull()
+    // A copy with one changed byte is a different keyring and does not verify.
+    const tampered = read(r5) as { entries: { approvedAt: string }[] }
+    tampered.entries[1]!.approvedAt = '2026-10-30T10:00:01.000Z'
+    expect(await verifiedStoredRelayKeyring(tampered, anchor, WORKSPACE)).toBeNull()
+    expect(await verifiedStoredRelayKeyring(read(r5), anchor, WORKSPACE)).toBe(first)
+    // Without an anchor or a keyring there is nothing to verify.
+    expect(await verifiedStoredRelayKeyring(read(r5), null, WORKSPACE)).toBeNull()
+    expect(await verifiedStoredRelayKeyring(null, anchor, WORKSPACE)).toBeNull()
+    expect(genesis.keyId).toStartWith('dpk_')
+  })
+
+  test('the isolate keeps only the newest few keyring answers', async () => {
+    forgetVerifiedRelayKeyrings()
+    const { r5, nodes } = await world()
+    const anchor = relayKeyringAnchor(nodes, r5)
+    const first = await verifiedStoredRelayKeyring(structuredClone(r5), anchor, WORKSPACE)
+    for (let index = 0; index < 40; index++) {
+      const other = `wsp_01JABCDEF0123456789ABC${String(index).padStart(4, '0')}`
+      expect(await verifiedStoredRelayKeyring(structuredClone(r5), anchor, other)).toBeNull()
+    }
+    const later = await verifiedStoredRelayKeyring(structuredClone(r5), anchor, WORKSPACE)
+    expect(later).not.toBe(first)
+    expect(later).toEqual(first)
+  })
+
+  test('the anchor reads a stored keyring the same way when its parse is kept', async () => {
+    forgetVerifiedRelayKeyrings()
+    const { genesis, r5, nodes } = await world()
+    const pinned = { primaryDeviceId: GENESIS, primarySigningPublicKey: genesis.publicKey }
+    const copy = structuredClone(r5)
+    expect(relayKeyringAnchor(nodes, copy)).toEqual(pinned)
+    expect(relayKeyringAnchor(nodes, structuredClone(r5))).toEqual(pinned)
+    // Kept parses never stand in for a keyring that does not parse.
+    expect(relayKeyringAnchor(nodes, { ...structuredClone(r5), keyringVersion: 7 })).toEqual(pinned)
+    expect(relayKeyringAnchor([], structuredClone(r5))).toBeNull()
+    // The caller's own object is left as it was.
+    expect(Object.isFrozen(copy)).toBe(false)
   })
 })
