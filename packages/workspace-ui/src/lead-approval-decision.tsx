@@ -1,8 +1,11 @@
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Item } from '@adea-ai/ui/components/ui/item'
+import { Item, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+import { ShieldCheck } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
+
+import { recommendationOf, ruleProposalOf, type OctyRuleProposal } from './octy-rules-model'
 
 /**
  * One governed effect a lead turn waits on that its machine marked answerable: the approval's
@@ -12,6 +15,10 @@ export type PendingLeadApproval = Readonly<{
   approvalId: string
   prompt: string
   effectDigest: string
+  /** Octy's recommendation, when the request carries one. */
+  recommendation?: string
+  /** The standing rule Always allow would make (#448); absent, only Allow once and Deny. */
+  proposal?: OctyRuleProposal
 }>
 
 const EFFECT_DIGEST = /^sha256:[0-9a-f]{64}$/
@@ -49,7 +56,15 @@ export function pendingLeadApprovals(events: readonly RuntimeEvent[]): PendingLe
     )
       continue
     if (pending.some((approval) => approval.approvalId === requestId)) continue
-    pending.push({ approvalId: requestId, prompt, effectDigest })
+    const recommendation = recommendationOf(event.payload)
+    const proposal = ruleProposalOf(event.payload)
+    pending.push({
+      approvalId: requestId,
+      prompt,
+      effectDigest,
+      ...(recommendation ? { recommendation } : {}),
+      ...(proposal ? { proposal } : {}),
+    })
   }
   return pending
 }
@@ -92,25 +107,48 @@ export type LeadApprovalDecisionProps = Readonly<{
    * The machine checks again on its own, so this only decides what is shown.
    */
   canDecide: boolean
+  /** Allow once is `approve`: it admits this one action and no other. */
   onDecide?: (approval: PendingLeadApproval, decision: 'approve' | 'deny') => Promise<unknown>
+  /**
+   * Always allow: makes the proposed standing rule, then allows this action. Absent, or for an
+   * action that always asks, the card offers Allow once and Deny only.
+   */
+  onAlwaysAllow?: (approval: PendingLeadApproval, proposal: OctyRuleProposal) => Promise<unknown>
 }>
 
+/** Whether an approval may offer Always allow: a proposed rule for an action that may have one. */
+const offersAlwaysAllow = (approval: PendingLeadApproval): OctyRuleProposal | undefined =>
+  approval.proposal && !approval.proposal.alwaysAsk ? approval.proposal : undefined
+
 /**
- * The governed effects a lead turn waits on. The workspace owner approves or denies each one from
- * here; the machine verifies the decision end to end before the turn continues. Other members see
- * that the turn is waiting, without controls. A refused decision keeps the request and a toast says
- * why.
+ * The governed effects a lead turn waits on, as Approval needed cards: Octy's recommendation, then
+ * Allow once (this action only), Always allow <scope> (a standing rule the person can see and
+ * revoke under Customize, used from the next action on) and Deny. The machine verifies every
+ * decision end to end before the turn continues. Other members see that the turn is waiting,
+ * without controls. A refused decision keeps the request and a toast says why.
  */
 export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
   const [busy, setBusy] = createSignal<string>()
   const [failure, setFailure] = createSignal<Readonly<{ approvalId: string; message: string }>>()
   createNoticeToast(() => failure()?.message, { key: 'lead-approval-decision-failed' })
-  const decide = async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
+  const decide = async (approval: PendingLeadApproval, decision: 'approve' | 'deny' | 'always') => {
     if (busy() || !props.onDecide) return
     setBusy(approval.approvalId)
     setFailure(undefined)
     try {
-      await props.onDecide(approval, decision)
+      const proposal = decision === 'always' ? offersAlwaysAllow(approval) : undefined
+      if (proposal && props.onAlwaysAllow) {
+        try {
+          await props.onAlwaysAllow(approval, proposal)
+        } catch {
+          setFailure({
+            approvalId: approval.approvalId,
+            message: 'Couldn’t save the rule. Nothing was approved. Try again.',
+          })
+          return
+        }
+      }
+      await props.onDecide(approval, decision === 'deny' ? 'deny' : 'approve')
     } catch (error) {
       setFailure({ approvalId: approval.approvalId, message: leadApprovalErrorMessage(error) })
     } finally {
@@ -119,18 +157,26 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
   }
   return (
     <Show when={props.approvals.length > 0}>
-      <section
-        aria-label="Waiting for approval"
-        class="flex flex-col gap-2 border-b border-border pb-3"
-      >
-        <h3 class="text-sm font-medium">Waiting for approval</h3>
+      <section aria-label="Waiting for approval" class="flex flex-col gap-2 pb-3">
         <ul class="flex flex-col gap-2">
           <For each={props.approvals}>
             {(approval) => (
               <li>
-                <Item variant="outline" size="sm" class="items-start">
+                <Item
+                  variant="outline"
+                  size="sm"
+                  class="items-start"
+                  aria-label="Approval needed"
+                  media={<ShieldCheck aria-hidden="true" />}
+                >
                   <div class="flex min-w-0 flex-col gap-1.5">
+                    <ItemTitle>Approval needed</ItemTitle>
                     <p class="text-sm">{approval.prompt}</p>
+                    <Show when={approval.recommendation}>
+                      {(recommendation) => (
+                        <p class="text-muted-foreground text-sm">{recommendation()}</p>
+                      )}
+                    </Show>
                     <Show
                       when={props.canDecide && props.onDecide}
                       fallback={
@@ -139,15 +185,29 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                         </p>
                       }
                     >
-                      <div class="flex gap-2">
+                      <div class="flex flex-wrap gap-2">
                         <Button
                           size="sm"
                           disabled={busy() !== undefined}
-                          aria-label={`Approve: ${approval.prompt}`}
+                          aria-label={`Allow once: ${approval.prompt}`}
                           onClick={() => void decide(approval, 'approve')}
                         >
-                          Approve
+                          Allow once
                         </Button>
+                        <Show when={props.onAlwaysAllow && offersAlwaysAllow(approval)}>
+                          {(proposal) => (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              class="max-w-full min-w-0"
+                              disabled={busy() !== undefined}
+                              aria-label={`Always allow ${proposal().short}: ${approval.prompt}`}
+                              onClick={() => void decide(approval, 'always')}
+                            >
+                              <span class="truncate">Always allow {proposal().short}</span>
+                            </Button>
+                          )}
+                        </Show>
                         <Button
                           size="sm"
                           variant="ghost"

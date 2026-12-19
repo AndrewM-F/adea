@@ -32,7 +32,12 @@ import {
 import type { CortanaProposalView } from './cortana-add-on'
 import type { SpendAlertNotice } from './platform'
 import { CortanaMemoryProposals } from './cortana-memory-proposals'
-import { LeadApprovalDecision, pendingLeadApprovals } from './lead-approval-decision'
+import {
+  LeadApprovalDecision,
+  pendingLeadApprovals,
+  type PendingLeadApproval,
+} from './lead-approval-decision'
+import type { OctyRuleProposal } from './octy-rules-model'
 import { AgentChildThread } from './agent-child-thread'
 import { childHandoff, subagentProgress } from './agent-thread-handoff'
 import { leadChildJobRows, type LeadChildJobsRead } from './lead-child-jobs-state'
@@ -149,6 +154,11 @@ export function AgentThreads(props: {
   }>
   /** Whether the viewer owns the workspace, so decides a lead's governed effects; others read them. */
   isOwner?: boolean
+  /**
+   * Always allow on an approval (#448): makes the standing rule it proposes for the lead agent.
+   * Left out where the rules cannot be reached; approvals then offer Allow once and Deny.
+   */
+  alwaysAllow?: (proposal: OctyRuleProposal, approvalId: string) => Promise<unknown>
   /** Memories agents proposed for Cortana; given only while the Cortana add-on is active. */
   memoryProposals?: Readonly<{
     proposals: readonly CortanaProposalView[]
@@ -521,6 +531,14 @@ export function AgentThreads(props: {
                         <LeadApprovalDecision
                           approvals={pendingLeadApprovals(progress.events())}
                           canDecide={props.isOwner === true}
+                          {...(props.alwaysAllow
+                            ? {
+                                onAlwaysAllow: (
+                                  approval: PendingLeadApproval,
+                                  proposal: OctyRuleProposal
+                                ) => props.alwaysAllow!(proposal, approval.approvalId),
+                              }
+                            : {})}
                           onDecide={(approval, decision) => {
                             const dispatchId = current().dispatchId
                             if (!props.workspaceId || !dispatchId)

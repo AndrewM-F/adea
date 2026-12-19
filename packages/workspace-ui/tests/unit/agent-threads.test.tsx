@@ -491,7 +491,7 @@ test.each([
   )
   const waiting = document.querySelector('[aria-label="Waiting for approval"]')!
   expect(waiting.textContent).toContain('Push the release tag')
-  const approve = waiting.querySelector<HTMLButtonElement>('button[aria-label^="Approve"]')
+  const approve = waiting.querySelector<HTMLButtonElement>('button[aria-label^="Allow once"]')
   if (!isOwner) {
     expect(approve).toBeNull()
     expect(waiting.textContent).toContain('Waiting for the workspace owner to approve or deny.')
