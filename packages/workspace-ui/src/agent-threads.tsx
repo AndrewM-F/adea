@@ -43,6 +43,8 @@ import {
 import type { CortanaProposalView } from './cortana-add-on'
 import type { AutomationsService, SpendAlertNotice } from './platform'
 import type { AutomationsAgent } from './agent-automations-agent'
+import type { AgentResultsPort } from './agent-results'
+import type { ResultsAgent } from './agent-results-model'
 import { CortanaMemoryProposals } from './cortana-memory-proposals'
 import { LeadApprovalDecision, pendingLeadApprovals } from './lead-approval-decision'
 import { AgentChildThread } from './agent-child-thread'
@@ -72,6 +74,22 @@ export type AgentThreadsAutomations = Readonly<{
   agent: AutomationsAgent | undefined
   /** Above the list: the Background work card (adea#442). */
   header?: JSX.Element
+}>
+
+// Results loads on first open too.
+const AgentResults = lazy(() =>
+  import('./agent-results').then((module) => ({ default: module.AgentResults }))
+)
+
+/**
+ * Agent view's Results tab (adea#447): what the shown agent's Tasks and conversation produced,
+ * read through the viewer's own client.
+ */
+export type AgentThreadsResults = Readonly<{
+  port: AgentResultsPort
+  agent: ResultsAgent | undefined
+  onOpenTask?: (taskId: string) => void
+  onOpenConversation?: (channelId: string) => void
 }>
 
 export type AgentThreadsPort = Pick<

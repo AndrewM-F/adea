@@ -847,3 +847,50 @@ test('with automations the header is Threads and Automations; Automations shows 
   expect(document.querySelector('[data-pause-card]')).not.toBeNull()
   expect(document.querySelector<HTMLElement>('[data-threads-body]')!.hidden).toBe(true)
 })
+
+test('Results is the next tab; it reads only when opened and hides the threads (adea#447)', async () => {
+  const asked: string[] = []
+  const port = {
+    listArtifactsPage: async (workspaceId: string) => {
+      asked.push(`artifacts:${workspaceId}`)
+      return { artifacts: [] }
+    },
+    listTasks: async (workspaceId: string) => {
+      asked.push(`tasks:${workspaceId}`)
+      return []
+    },
+    listProjects: async () => [],
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
+        workspaceId="w"
+        channelId="c"
+        automations={{
+          service: {
+            available: async () => true,
+            list: async () => [],
+            runs: async () => [],
+            stepWorker: async () => ({ enabled: false }),
+            checkouts: async () => [],
+          } as never,
+          agent: { id: 'octy', name: 'Octy', ownsHostAutomations: true },
+        }}
+        results={{ port: port as never, agent: { id: 'octy', name: 'Octy' } }}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await until(() => workTabs().length === 3, 'the tabs')
+  expect(workTabs().map((tab) => tab.textContent)).toEqual(['Threads', 'Automations', 'Results'])
+  expect(asked).toEqual([])
+  ;(workTabs()[2] as HTMLElement).click()
+  await until(() => document.querySelector('[data-agent-results]') !== null, 'the panel')
+  await shows('Octy has no results yet.')
+  expect(asked.toSorted()).toEqual(['artifacts:w', 'tasks:w'])
+  expect(document.querySelector<HTMLElement>('[data-threads-body]')!.hidden).toBe(true)
+})

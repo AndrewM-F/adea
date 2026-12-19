@@ -911,8 +911,16 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // shares with Settings split out of the Automations pane's chunk, and a visible-interval chunk).
 // Startup grows by 871 raw / 437 gzip and every view stays inside its cap. The total is set to
 // the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/agent-view-automations
+// a1d2aff with and without Agent view's Results tab (adea#447: the shelf and its model in their own
+// lazy `agent-results` chunk, the Results trigger in the Threads header, and its wiring): without
+// it 8,928,868 raw / 3,034,550 gzip / 719 files, with it 8,947,563 / 3,041,561 / 722 (+18,695 /
+// +7,011, three new files: the lazy shelf and two small icon chunks it shares with other views).
+// Startup grows by 238 raw / 94 gzip and every view stays inside its cap. The total is set to the
+// measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_928_868, gzipBytes: 3_034_624, fileCount: 719 },
+  total: { rawBytes: 8_947_563, gzipBytes: 3_041_792, fileCount: 722 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
