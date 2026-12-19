@@ -112,7 +112,7 @@ export type ExternalAgentStore = Readonly<{
   store(
     target: ExternalAgentReplyTarget,
     input: Readonly<{ replyId: string; sealed: ExternalAgentSeal }>
-  ): Promise<'stored' | 'duplicate'>
+  ): Promise<'stored' | 'duplicate' | { refused: ExternalAgentReplyRefusal }>
   callbackVerified(
     input: Readonly<{ connectionId: string; callbackDigest: string; since: Date }>
   ): Promise<boolean>
@@ -811,6 +811,10 @@ export async function externalAgentMcpResponse(
         },
       })
       const stored = await store.store(target, { replyId, sealed })
+      if (typeof stored !== 'string') {
+        if (stored.refused === 'connection_unknown') return unauthorized(request)
+        return rpc(id, toolText(REFUSAL_TEXT[stored.refused], true, { refused: stored.refused }))
+      }
       return rpc(
         id,
         toolText(
