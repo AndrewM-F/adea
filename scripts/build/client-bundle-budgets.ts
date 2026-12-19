@@ -910,17 +910,26 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 8,898,620 raw / 3,023,751 gzip / 716 files, with this change 8,908,727 / 3,027,081 / 717
 // (+10,107 / +3,330, one new file; chat +1,217 raw, inside its cap). The total is set to the
 // measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/pause-background-work
+// bcb2d74 with and without the Octy brief and check-ins (adea#446: the brief and check-in cards
+// in the chat transcript, the transcript filter for suggestions, and the proactive runner that
+// posts them): base 8,908,727 raw / 3,027,081 gzip / 717 files, with this change 8,917,939 /
+// 3,030,116 / 718 (+9,212 / +3,035, one new file). Chat 336,254 raw / 128,388 gzip (+~6 KB raw,
+// over its cap, which moves to the measured route rounded up to 100 bytes); Dev terminal
+// 1,133,615 raw (+85 over its cap through a shared chunk). The total is set to the measured
+// build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_908_727, gzipBytes: 3_027_200, fileCount: 717 },
+  total: { rawBytes: 8_917_939, gzipBytes: 3_030_272, fileCount: 718 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 330_100, gzipBytes: 127_600 },
+    chat: { rawBytes: 336_300, gzipBytes: 128_500 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_133_530, gzipBytes: 359_222 },
+    devTerminal: { rawBytes: 1_133_700, gzipBytes: 359_222 },
     devEditor: { rawBytes: 898_461, gzipBytes: 315_604 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
