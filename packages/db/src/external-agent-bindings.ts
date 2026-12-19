@@ -1,5 +1,6 @@
 import {
   DEVICE_LEAD_PROFILE_PIN,
+  externalAgentConversationRef,
   type AgentSummary,
   type MessageSummary,
   type SealedMessageBody,
@@ -16,6 +17,8 @@ import {
   channels,
   externalAgentBindings,
   externalAgentConnections,
+  externalAgentDeliveries,
+  externalAgentReplies,
   messages,
   workspaceMemberships,
 } from './schema'
@@ -224,6 +227,24 @@ export async function postExternalAgentReply(
   const repeat = () => repeatedReply(database, workspaceId, channelId, principal, idempotencyKey)
   const earlier = await repeat()
   if (earlier) return earlier
+  const conversationRef = await externalAgentConversationRef(workspaceId, channelId)
+  const [receipt] = await database
+    .select({ id: externalAgentReplies.id })
+    .from(externalAgentReplies)
+    .innerJoin(
+      externalAgentDeliveries,
+      eq(externalAgentDeliveries.id, externalAgentReplies.deliveryId)
+    )
+    .where(
+      and(
+        eq(externalAgentReplies.connectionId, binding.connectionId),
+        eq(externalAgentReplies.replyId, input.replyId),
+        eq(externalAgentDeliveries.purpose, 'message'),
+        eq(externalAgentDeliveries.conversationRef, conversationRef)
+      )
+    )
+    .limit(1)
+  if (!receipt) throw new ExternalAgentBindingError('not_found')
   try {
     const message = await createMessage(database, workspaceId, channelId, principal, {
       id: input.id,

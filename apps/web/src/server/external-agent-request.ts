@@ -397,7 +397,7 @@ export async function externalAgentRepliesResponse(
   return answer(resolution, request, 200, { replies: rows.map(replyView) })
 }
 
-/** POST /api/v1/account/external-agents/:connectionId/replies/ack: the device has them; they go. */
+/** POST /api/v1/account/external-agents/:connectionId/replies/ack: the device has them; erase the ciphertext. */
 export async function externalAgentAcknowledgeResponse(
   request: Request,
   store: ExternalAgentStore,
@@ -494,6 +494,7 @@ const REFUSAL_TEXT: Record<ExternalAgentReplyRefusal, string> = {
     'That claim does not belong to a message sent to you. Pass it exactly as received.',
   claim_expired: 'That message is too old to answer; the person can send it again.',
   delivery_cancelled: 'The person withdrew that message.',
+  reply_id_conflict: 'That reply id already belongs to a different message.',
 }
 
 /** Where an MCP client finds how to sign in to this endpoint (RFC 9728). */

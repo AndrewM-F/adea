@@ -130,8 +130,8 @@ export const externalAgentReplies = appSchema.table(
       .references(() => externalAgentDeliveries.id, { onDelete: 'cascade' }),
     /** The agent's own id for its reply; a repeat of the same id is the same reply. */
     replyId: text('reply_id').notNull(),
-    /** HPKE-sealed to the connection's recipient key: `{enc, ciphertext}`, base64url. */
-    sealed: jsonb('sealed').$type<{ enc: string; ciphertext: string }>().notNull(),
+    /** HPKE-sealed to the recipient key (base64url). Cleared when acknowledged, retaining the reply id. */
+    sealed: jsonb('sealed').$type<{ enc: string; ciphertext: string }>(),
     late: boolean('late').default(false).notNull(),
     createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
   },

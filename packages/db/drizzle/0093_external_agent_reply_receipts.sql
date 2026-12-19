@@ -1,0 +1,1 @@
+ALTER TABLE "app"."external_agent_replies" ALTER COLUMN "sealed" DROP NOT NULL;
