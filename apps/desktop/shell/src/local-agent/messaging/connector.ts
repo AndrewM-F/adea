@@ -2,7 +2,17 @@ import { createHash, randomBytes } from 'node:crypto'
 import { setTimeout } from 'node:timers/promises'
 
 import type { LocalAgentStore } from '../store'
-import type { MessagingActivity, MessagingBinding } from './contract'
+import { ChannelError, type ChannelTransport, type OpenChannelSocket } from './channel-transport'
+import type {
+  ChannelBinding,
+  ChannelProvider,
+  MessagingActivity,
+  MessagingBinding,
+  TelegramBinding,
+} from './contract'
+import { createDiscordTransport } from './discord'
+import { type GatewayMessage, runChannelBinding } from './gateway'
+import { createSlackTransport } from './slack'
 import { createTelegramTransport, type PrivateMessage, TelegramError } from './telegram'
 
 const MESSAGE_MAX_AGE_MS = 60 * 60 * 1000
@@ -18,6 +28,9 @@ export class MessagingRefusal extends Error {
   }
 }
 
+/** What a Slack or Discord connection needs: the bot token, and Slack's app-level token. */
+export type ChannelCredentials = Readonly<{ token: string; appToken?: string }>
+
 export type WorkerResult =
   | Readonly<{ state: 'answer'; text: string }>
   | Readonly<{ state: 'offline' }>
@@ -28,9 +41,10 @@ type ConnectorOptions = Readonly<{
   store: LocalAgentStore
   workspaceId: () => string
   eligible: (agentId: string) => boolean
+  /** Admits one text as a canonical Pi turn of the bound agent (keyed by binding and message). */
   run: (
     binding: MessagingBinding,
-    message: PrivateMessage,
+    message: PrivateMessage | GatewayMessage,
     signal: AbortSignal
   ) => Promise<WorkerResult>
   secrets: {
@@ -39,6 +53,8 @@ type ConnectorOptions = Readonly<{
     delete: (id: string) => void
   }
   fetchImpl?: typeof fetch
+  /** Slack Socket Mode and the Discord Gateway; a test stands in for the network here. */
+  openSocket?: OpenChannelSocket
   now?: () => number
 }>
 
@@ -53,15 +69,45 @@ export function createMessagingConnector(options: ConnectorOptions) {
     return current?.workspaceId === options.workspaceId() ? current : undefined
   }
 
+  function channelBinding(id: string) {
+    const current = store.messagingChannelBinding(id)
+    return current?.workspaceId === options.workspaceId() ? current : undefined
+  }
+
   function list() {
     return store.messagingBindings().filter((row) => row.workspaceId === options.workspaceId())
   }
 
-  function activity(id: string, state: MessagingActivity) {
-    if (binding(id)) store.saveMessagingActivity(id, state)
+  function channelList() {
+    return store
+      .messagingChannelBindings()
+      .filter((row) => row.workspaceId === options.workspaceId())
   }
 
-  function advance(row: MessagingBinding, messageId: number, state?: MessagingActivity) {
+  function activity(id: string, state: MessagingActivity) {
+    if (binding(id) || channelBinding(id)) store.saveMessagingActivity(id, state)
+  }
+
+  function channelCredentials(id: string): ChannelCredentials | undefined {
+    try {
+      const parsed = JSON.parse(secrets.get(id) ?? 'null') as ChannelCredentials | null
+      return typeof parsed?.token === 'string' ? parsed : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  function transport(provider: ChannelProvider, credentials: ChannelCredentials): ChannelTransport {
+    return provider === 'slack'
+      ? createSlackTransport(
+          { token: credentials.token, appToken: credentials.appToken ?? '' },
+          options.fetchImpl,
+          options.openSocket
+        )
+      : createDiscordTransport(credentials.token, options.fetchImpl, options.openSocket)
+  }
+
+  function advance(row: TelegramBinding, messageId: number, state?: MessagingActivity) {
     const current = binding(row.id)
     if (!current || current.lastMessageId >= messageId) return
     store.transaction(() => {
@@ -188,7 +234,8 @@ export function createMessagingConnector(options: ConnectorOptions) {
     if (!open || !row.read || workers.has(row.id)) return
     const job = new AbortController()
     workers.set(row.id, job)
-    void poll(row.id, job.signal)
+    const work = row.provider === 'telegram' ? poll(row.id, job.signal) : listen(row, job.signal)
+    void work
       .catch(() => {
         if (!job.signal.aborted) activity(row.id, 'offline')
       })
@@ -268,6 +315,58 @@ export function createMessagingConnector(options: ConnectorOptions) {
     }
   }
 
+  async function listen(row: ChannelBinding, signal: AbortSignal) {
+    const credentials = channelCredentials(row.id)
+    if (!credentials) {
+      activity(row.id, 'token_rejected')
+      return
+    }
+    let api: ChannelTransport
+    try {
+      api = transport(row.provider, credentials)
+    } catch {
+      activity(row.id, 'token_rejected')
+      return
+    }
+    for (;;) {
+      try {
+        await runChannelBinding(
+          row.id,
+          api,
+          {
+            store,
+            binding: channelBinding,
+            eligible: options.eligible,
+            activity,
+            digest,
+            run: (current, message, work) => options.run(current, message, work),
+            now,
+          },
+          signal
+        )
+        return
+      } catch (error) {
+        if (signal.aborted) return
+        if (error instanceof ChannelError && error.code !== 'unavailable') {
+          activity(
+            row.id,
+            error.code === 'refused'
+              ? 'provider_refused'
+              : error.code === 'rate_limited'
+                ? 'rate_limited'
+                : error.code
+          )
+          if (error.code !== 'rate_limited') return
+          await setTimeout(Math.max(1, error.retryAfterSeconds) * 1000, undefined, { signal })
+          continue
+        }
+        // The provider could not be reached to verify the bot: try again shortly.
+        activity(row.id, 'offline')
+        await setTimeout(5000, undefined, { signal })
+      }
+    }
+  }
+
   function stop(id: string) {
     const worker = workers.get(id)
     workers.delete(id)
@@ -275,26 +374,42 @@ export function createMessagingConnector(options: ConnectorOptions) {
   }
 
   return {
-    start() {
-      for (const row of list()) launch(row)
-    },
     close() {
       open = false
       for (const id of workers.keys()) stop(id)
     },
+    start() {
+      for (const row of list()) launch(row)
+      for (const row of channelList()) launch(row)
+    },
     list(agentId: string) {
-      return list()
-        .filter((row) => row.agentId === agentId)
-        .map((row) => ({
-          id: row.id,
-          provider: row.provider,
-          username: row.username,
-          read: row.read,
-          post: row.post,
-          paired: row.chatId !== null,
-          provedAt: row.provedAt,
-          activity: store.messagingActivity(row.id),
-        }))
+      return [
+        ...list()
+          .filter((row) => row.agentId === agentId)
+          .map((row) => ({
+            id: row.id,
+            provider: row.provider,
+            username: row.username,
+            read: row.read,
+            post: row.post,
+            paired: row.chatId !== null,
+            provedAt: row.provedAt,
+            activity: store.messagingActivity(row.id),
+          })),
+        ...channelList()
+          .filter((row) => row.agentId === agentId)
+          .map((row) => ({
+            id: row.id,
+            provider: row.provider,
+            username: row.account.name,
+            ...(row.teamName ? { team: row.teamName } : {}),
+            read: row.read,
+            post: row.post,
+            paired: row.conversationId !== null,
+            provedAt: row.provedAt,
+            activity: store.messagingActivity(row.id),
+          })),
+      ]
     },
     async connect(agentId: string, token: string, authorized: () => boolean) {
       if (!authorized() || !options.eligible(agentId) || !open)
@@ -305,12 +420,12 @@ export function createMessagingConnector(options: ConnectorOptions) {
         throw new MessagingRefusal('agent_unavailable')
       const rows = list()
       if (
-        rows.length >= MAX_BINDINGS ||
+        rows.length + channelList().length >= MAX_BINDINGS ||
         rows.some((row) => row.agentId === agentId || row.botId === bot.id)
       )
         throw new MessagingRefusal('binding_conflict')
       const code = randomBytes(24).toString('base64url')
-      const row: MessagingBinding = {
+      const row: TelegramBinding = {
         id: crypto.randomUUID(),
         provider: 'telegram',
         workspaceId: options.workspaceId(),
@@ -336,28 +451,104 @@ export function createMessagingConnector(options: ConnectorOptions) {
       launch(row)
       return { id: row.id, link: `https://t.me/${row.username}?start=${code}` }
     },
+    /**
+     * Links a Slack or Discord bot to an agent. The bot is checked first (scopes, privacy); the
+     * returned code, sent by the person in a direct message to the bot, authorizes exactly that
+     * conversation and that person. Nothing else reaches the agent.
+     */
+    async connectChannel(
+      agentId: string,
+      provider: ChannelProvider,
+      credentials: ChannelCredentials,
+      authorized: () => boolean
+    ) {
+      if (!authorized() || !options.eligible(agentId) || !open)
+        throw new MessagingRefusal('agent_unavailable')
+      const account = await transport(provider, credentials).verify(AbortSignal.timeout(15_000))
+      if (!authorized() || !options.eligible(agentId) || !open)
+        throw new MessagingRefusal('agent_unavailable')
+      const rows = channelList()
+      if (
+        rows.length + list().length >= MAX_BINDINGS ||
+        rows.some(
+          (row) =>
+            row.provider === provider && (row.agentId === agentId || row.account.id === account.id)
+        )
+      )
+        throw new MessagingRefusal('binding_conflict')
+      const code = randomBytes(12).toString('base64url')
+      const row: ChannelBinding = {
+        id: crypto.randomUUID(),
+        provider,
+        workspaceId: options.workspaceId(),
+        agentId,
+        account: { id: account.id, name: account.name },
+        teamId: account.teamId,
+        teamName: account.teamName,
+        conversationId: null,
+        senderId: null,
+        read: true,
+        post: true,
+        pairingDigest: digest(code),
+        createdAt: now(),
+        revision: 0,
+        cursor: null,
+        provedAt: null,
+      }
+      secrets.set(
+        row.id,
+        JSON.stringify(
+          provider === 'slack'
+            ? { token: credentials.token, appToken: credentials.appToken }
+            : { token: credentials.token }
+        )
+      )
+      try {
+        store.insertMessagingChannelBinding(row)
+      } catch (error) {
+        secrets.delete(row.id)
+        throw error
+      }
+      launch(row)
+      return {
+        id: row.id,
+        code,
+        link: provider === 'discord' ? `https://discord.com/users/${account.id}` : null,
+      }
+    },
     configure(agentId: string, id: string, read: boolean, post: boolean) {
-      const row = binding(id)
+      const row = binding(id) ?? channelBinding(id)
       if (!row || row.agentId !== agentId) throw new MessagingRefusal('binding_not_found')
       stop(id)
       const resuming = (read && !row.read) || (post && !row.post)
-      const next = { ...row, read, post, ...(resuming ? { acceptAfter: now() } : {}) }
-      store.updateMessagingBinding(next)
-      activity(
-        id,
-        read && post ? (row.chatId ? 'waiting_for_reply' : 'waiting_for_pairing') : 'paused'
-      )
-      launch(next)
+      const paired = row.provider === 'telegram' ? row.chatId !== null : row.conversationId !== null
+      if (row.provider === 'telegram')
+        store.updateMessagingBinding({
+          ...row,
+          read,
+          post,
+          ...(resuming ? { acceptAfter: now() } : {}),
+        })
+      else
+        store.updateMessagingChannelBinding({
+          ...row,
+          read,
+          post,
+          ...(resuming ? { acceptAfter: now() } : {}),
+        })
+      activity(id, read && post ? (paired ? 'waiting_for_reply' : 'waiting_for_pairing') : 'paused')
+      const next = binding(id) ?? channelBinding(id)
+      if (next) launch(next)
     },
     revokeAgent(agentId: string) {
-      for (const row of list().filter((item) => item.agentId === agentId)) {
+      for (const row of [...list(), ...channelList()].filter((item) => item.agentId === agentId)) {
         store.removeMessagingBinding(row.id)
         stop(row.id)
         secrets.delete(row.id)
       }
     },
     revoke(agentId: string, id: string) {
-      const row = binding(id)
+      const row = binding(id) ?? channelBinding(id)
       if (!row || row.agentId !== agentId) throw new MessagingRefusal('binding_not_found')
       store.removeMessagingBinding(id)
       stop(id)
