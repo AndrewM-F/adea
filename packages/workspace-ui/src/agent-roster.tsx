@@ -1,6 +1,6 @@
 import type { ApiExternalAgentLink } from '@adea-ai/api-client'
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
-import { Bot, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
+import { Bot, Download, FileUp, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
 import {
   createMemo,
   createSignal,
@@ -14,6 +14,11 @@ import {
 } from 'solid-js'
 
 import { AgentMemorySection, type AgentMemoryService } from './agent-memory-section'
+import {
+  createAgentSetupService,
+  type AgentSetupDeps,
+  type AgentSetupService,
+} from './agent-setup-model'
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
@@ -55,7 +60,7 @@ import {
   CardTitle,
 } from '@adea-ai/ui/components/ui/card'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -71,7 +76,10 @@ import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 /** `requestId` stays the same across retries of one deliberate action, so a lost response cannot fork the topic. */
-export type NewConversationRequest = Readonly<{ requestId: string; title: string }>
+export type NewConversationRequest = Readonly<{
+  requestId: string
+  title: string
+}>
 
 export type AgentCustomizationInput = Readonly<{
   avatarRef: string | null
@@ -106,7 +114,22 @@ type Props = Readonly<{
   externalAgents?: ExternalAgentService
   /** A linked agent was made or changed: the roster reads the agents again. */
   onExternalAgentsChanged?: () => void
+  /** Export setup in Customize, and Import setup where drafts are kept (#443). */
+  setup?: AgentSetupDeps
+  /** A draft was imported or enabled: the roster reads the agents again. */
+  onSetupChanged?: () => void
 }>
+
+const AgentSetupExportDialog = lazy(() =>
+  import('./agent-setup-dialogs').then((module) => ({
+    default: module.AgentSetupExportDialog,
+  }))
+)
+const AgentSetupImportDialog = lazy(() =>
+  import('./agent-setup-dialogs').then((module) => ({
+    default: module.AgentSetupImportDialog,
+  }))
+)
 
 const ExternalAgentConnectDialog = lazy(() =>
   import('./external-agent-connect').then((module) => ({
@@ -257,6 +280,7 @@ function AgentRosterCard(props: {
   createNoticeToast(startError, { key: 'agent-start-conversation-error' })
   let pendingRequestId: string | undefined
   const role = () => agent().roleSummary ?? 'No role summary yet.'
+  const draft = () => agent().lifecycleState === 'draft'
   return (
     <Card
       role="article"
@@ -322,25 +346,40 @@ function AgentRosterCard(props: {
           when={naming()}
           fallback={
             <div class="flex min-w-0 flex-1 items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                class="min-w-0 flex-1 basis-0"
-                onClick={() => props.onMessage(agent())}
+              <Show
+                when={!draft()}
+                fallback={
+                  // A draft takes no turns: it is reviewed and enabled in Customize first.
+                  <Button
+                    type="button"
+                    variant="outline"
+                    class="min-w-0 flex-1 basis-0"
+                    onClick={() => props.onCustomize(agent())}
+                  >
+                    <span class="truncate">Review draft</span>
+                  </Button>
+                }
               >
-                <MessageCircle aria-hidden="true" />
-                <span class="truncate">Open chat</span>
-              </Button>
-              <ActionButton
-                type="button"
-                variant="outline"
-                size="icon-md"
-                aria-label={`New conversation with ${agent().name}`}
-                tooltip="New conversation"
-                onClick={() => setNaming(true)}
-              >
-                <Plus aria-hidden="true" />
-              </ActionButton>
+                <Button
+                  type="button"
+                  variant="outline"
+                  class="min-w-0 flex-1 basis-0"
+                  onClick={() => props.onMessage(agent())}
+                >
+                  <MessageCircle aria-hidden="true" />
+                  <span class="truncate">Open chat</span>
+                </Button>
+                <ActionButton
+                  type="button"
+                  variant="outline"
+                  size="icon-md"
+                  aria-label={`New conversation with ${agent().name}`}
+                  tooltip="New conversation"
+                  onClick={() => setNaming(true)}
+                >
+                  <Plus aria-hidden="true" />
+                </ActionButton>
+              </Show>
               <ActionButton
                 type="button"
                 variant="outline"
