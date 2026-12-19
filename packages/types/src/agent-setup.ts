@@ -258,3 +258,263 @@ function readField(reader: Reader, value: unknown, path: string): AgentSetupFiel
   })
   const type = reader.oneOf(row.type, `${path}.type`, ['string', 'number', 'boolean'] as const)
   const required = reader.bool(row.required, `${path}.required`)
+  const description = reader.text(row.description, `${path}.description`, DESCRIPTION_MAX, {
+    optional: true,
+  })
+  if (name === undefined || type === undefined || required === undefined) return undefined
+  return { name, type, required, ...(description ? { description } : {}) }
+}
+
+function readStep(reader: Reader, value: unknown, path: string): AgentSetupStep | undefined {
+  const row = reader.object(value, path, [
+    'id',
+    'title',
+    'kind',
+    'prompt',
+    'maxAttempts',
+    'output',
+    'timeout',
+    'reasonRequiredOn',
+    'continueIf',
+  ])
+  if (!row) return undefined
+  const id = reader.text(row.id, `${path}.id`, 64, { pattern: STEP_ID })
+  const title = reader.text(row.title, `${path}.title`, NAME_MAX)
+  const kind = reader.oneOf(row.kind, `${path}.kind`, ['agent', 'approval'] as const)
+  const prompt = reader.text(row.prompt, `${path}.prompt`, PROMPT_MAX, {
+    optional: true,
+  })
+  const maxAttempts = reader.integer(row.maxAttempts, `${path}.maxAttempts`, 1, 10)
+  let output: AgentSetupStep['output']
+  if (row.output !== undefined) {
+    const shape = reader.object(row.output, `${path}.output`, ['fields'])
+    const fields = shape
+      ? reader.list(shape.fields, `${path}.output.fields`, FIELDS_MAX, (item, at) =>
+          readField(reader, item, at)
+        )
+      : undefined
+    if (fields) output = { fields }
+  }
+  let timeout: AgentSetupStep['timeout']
+  if (row.timeout !== undefined) {
+    const shape = reader.object(row.timeout, `${path}.timeout`, ['afterMinutes', 'onTimeout'])
+    const afterMinutes = shape
+      ? reader.integer(shape.afterMinutes, `${path}.timeout.afterMinutes`, 1, 43_200)
+      : undefined
+    const onTimeout = shape
+      ? reader.oneOf(shape.onTimeout, `${path}.timeout.onTimeout`, ['fail', 'reject'] as const)
+      : undefined
+    if (afterMinutes !== undefined && onTimeout !== undefined) timeout = { afterMinutes, onTimeout }
+  }
+  let reasonRequiredOn: AgentSetupStep['reasonRequiredOn']
+  if (row.reasonRequiredOn !== undefined)
+    reasonRequiredOn = reader.list(
+      row.reasonRequiredOn,
+      `${path}.reasonRequiredOn`,
+      1,
+      (item, at) => reader.oneOf(item, at, ['reject'] as const)
+    )
+  const continueIf = reader.text(row.continueIf, `${path}.continueIf`, 64, {
+    optional: true,
+    pattern: FIELD_NAME,
+  })
+  if (!id || !title || !kind || maxAttempts === undefined) return undefined
+  return {
+    id,
+    title,
+    kind,
+    ...(prompt ? { prompt } : {}),
+    maxAttempts,
+    ...(output ? { output } : {}),
+    ...(timeout ? { timeout } : {}),
+    ...(reasonRequiredOn ? { reasonRequiredOn } : {}),
+    ...(continueIf ? { continueIf } : {}),
+  }
+}
+
+function readAutomation(
+  reader: Reader,
+  value: unknown,
+  path: string
+): AgentSetupAutomation | undefined {
+  const row = reader.object(value, path, [
+    'name',
+    'description',
+    'inputs',
+    'steps',
+    'schedule',
+    'maxConcurrentRuns',
+  ])
+  if (!row) return undefined
+  const name = reader.text(row.name, `${path}.name`, NAME_MAX)
+  const description = reader.text(row.description, `${path}.description`, DESCRIPTION_MAX, {
+    optional: true,
+  })
+  const inputs = reader.list(row.inputs, `${path}.inputs`, FIELDS_MAX, (item, at) =>
+    readField(reader, item, at)
+  )
+  const steps = reader.list(row.steps, `${path}.steps`, STEPS_MAX, (item, at) =>
+    readStep(reader, item, at)
+  )
+  if (steps && !steps.length) reader.fail('invalid', `${path}.steps`)
+  let schedule: AgentSetupAutomation['schedule']
+  if (row.schedule !== undefined) {
+    const at = `${path}.schedule`
+    const shape = reader.object(row.schedule, at, [
+      'cron',
+      'timeZone',
+      'overlap',
+      'expireAfterMinutes',
+    ])
+    if (shape) {
+      const cron = reader.text(shape.cron, `${at}.cron`, 128, {
+        pattern: CRON,
+      })
+      const timeZone =
+        typeof shape.timeZone === 'string' && knownTimeZone(shape.timeZone)
+          ? shape.timeZone
+          : reader.fail('invalid', `${at}.timeZone`)
+      const overlap = reader.oneOf(shape.overlap, `${at}.overlap`, ['skip', 'queue'] as const)
+      const expireAfterMinutes =
+        shape.expireAfterMinutes === undefined
+          ? undefined
+          : reader.integer(shape.expireAfterMinutes, `${at}.expireAfterMinutes`, 1, 10_080)
+      if (cron && timeZone && overlap)
+        schedule = {
+          cron,
+          timeZone,
+          overlap,
+          ...(expireAfterMinutes !== undefined ? { expireAfterMinutes } : {}),
+        }
+    }
+  }
+  const maxConcurrentRuns = reader.integer(
+    row.maxConcurrentRuns,
+    `${path}.maxConcurrentRuns`,
+    1,
+    10
+  )
+  if (!name || !inputs || !steps?.length || maxConcurrentRuns === undefined) return undefined
+  return {
+    name,
+    ...(description ? { description } : {}),
+    inputs,
+    steps,
+    ...(schedule ? { schedule } : {}),
+    maxConcurrentRuns,
+  }
+}
+
+function readProfile(reader: Reader, value: unknown): AgentSetupProfile | undefined {
+  const row = reader.object(value, 'profile', ['id', 'version', 'model', 'effort', 'skills'])
+  if (!row) return undefined
+  const id = reader.text(row.id, 'profile.id', 160, { pattern: REFERENCE })
+  const version = reader.text(row.version, 'profile.version', 160, {
+    pattern: REFERENCE,
+  })
+  const model = reader.text(row.model, 'profile.model', 160, {
+    optional: true,
+    pattern: REFERENCE,
+  })
+  const effort = reader.text(row.effort, 'profile.effort', 32, {
+    optional: true,
+    pattern: EFFORT,
+  })
+  const skills =
+    row.skills === undefined
+      ? undefined
+      : reader.list(row.skills, 'profile.skills', AGENT_SETUP_MAX_SKILLS, (item, at) =>
+          reader.text(item, at, 160, { pattern: REFERENCE })
+        )
+  if (!id || !version) return undefined
+  return {
+    id,
+    version,
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(skills ? { skills: [...new Set(skills)] } : {}),
+  }
+}
+
+function readNotifications(reader: Reader, value: unknown): AgentSetupNotifications | undefined {
+  const row = reader.object(value, 'notifications', agentSetupNotificationEvents)
+  if (!row) return undefined
+  const out: Partial<Record<(typeof agentSetupNotificationEvents)[number], boolean>> = {}
+  for (const key of agentSetupNotificationEvents) {
+    if (row[key] === undefined) continue
+    const next = reader.bool(row[key], `notifications.${key}`)
+    if (next !== undefined) out[key] = next
+  }
+  return out
+}
+
+/** Validates an already-parsed value as a version 1 bundle. */
+export function readAgentSetup(value: unknown): AgentSetupParse {
+  const reader = new Reader()
+  const row = reader.object(value, '', [
+    'format',
+    'formatVersion',
+    'exportedAt',
+    'agent',
+    'profile',
+    'automations',
+    'notifications',
+  ])
+  if (!row) return { ok: false, issues: [{ code: 'not_a_setup', path: '' }] }
+  if (row.format !== AGENT_SETUP_FORMAT)
+    return { ok: false, issues: [{ code: 'not_a_setup', path: 'format' }] }
+  if (row.formatVersion !== AGENT_SETUP_FORMAT_VERSION)
+    return {
+      ok: false,
+      issues: [{ code: 'unsupported_version', path: 'formatVersion' }],
+    }
+  const exportedAt =
+    typeof row.exportedAt === 'string' &&
+    row.exportedAt.length <= 40 &&
+    !Number.isNaN(Date.parse(row.exportedAt))
+      ? row.exportedAt
+      : reader.fail('invalid', 'exportedAt')
+  const agentRow = reader.object(row.agent, 'agent', ['name', 'instructions'])
+  const name = agentRow ? reader.text(agentRow.name, 'agent.name', NAME_MAX) : undefined
+  const instructions = agentRow
+    ? reader.text(agentRow.instructions, 'agent.instructions', INSTRUCTIONS_MAX, {
+        optional: true,
+      })
+    : undefined
+  const profile = row.profile === undefined ? undefined : readProfile(reader, row.profile)
+  const automations =
+    row.automations === undefined
+      ? undefined
+      : reader.list(row.automations, 'automations', AGENT_SETUP_MAX_AUTOMATIONS, (item, at) =>
+          readAutomation(reader, item, at)
+        )
+  const notifications =
+    row.notifications === undefined ? undefined : readNotifications(reader, row.notifications)
+  if (reader.issues.length || !exportedAt || !name) return { ok: false, issues: reader.issues }
+  return {
+    ok: true,
+    bundle: Object.freeze({
+      format: AGENT_SETUP_FORMAT,
+      formatVersion: AGENT_SETUP_FORMAT_VERSION,
+      exportedAt,
+      agent: { name, ...(instructions ? { instructions } : {}) },
+      ...(profile ? { profile } : {}),
+      ...(automations ? { automations } : {}),
+      ...(notifications ? { notifications } : {}),
+    }),
+  }
+}
+
+/** Reads one selected file's text: the byte budget first, then JSON, then the closed schema. */
+export function parseAgentSetup(text: string): AgentSetupParse {
+  // A string longer than the budget in UTF-16 units is over it in UTF-8 bytes too.
+  if (text.length > AGENT_SETUP_MAX_BYTES || agentSetupByteLength(text) > AGENT_SETUP_MAX_BYTES)
+    return { ok: false, issues: [{ code: 'too_large', path: '' }] }
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return { ok: false, issues: [{ code: 'not_json', path: '' }] }
+  }
+  return readAgentSetup(value)
+}
