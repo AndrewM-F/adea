@@ -325,6 +325,59 @@ export function leadTurnFunding(input: {
   )
 }
 
+/**
+ * The last prepare this view asked for, or why it asked for none, for the console and the
+ * diagnostics `adea-dev ui eval` reads (adea#454). `code` is bounded: a `PREPARE_SKIPPED_*` reason,
+ * the setup failure the turn now reads as, `MACHINE_QUEUE_*`, `UNPREPARED_<reason>` or `PREPARED`.
+ */
+export type LeadTurnPrepareRecord = Readonly<{
+  at: string
+  intentId: string | null
+  outcome: 'skipped' | 'resolved' | 'threw' | 'superseded'
+  code: string
+  turnState?: string
+  reasonCode?: string | null
+  machineQueue?: string | null
+  machineRefusal?: string | null
+  ms?: number
+}>
+
+/** Why a prepare of the shown turn would not run now, as a bounded code; null when it would. */
+export function leadTurnPrepareSkip(
+  view: LeadTurnView,
+  hasPort: boolean,
+  now: number
+): string | null {
+  const turn = view.turn
+  if (!turn) return 'PREPARE_SKIPPED_NO_TURN'
+  if (view.busy) return 'PREPARE_SKIPPED_BUSY'
+  if (view.loading) return 'PREPARE_SKIPPED_LOADING'
+  if (!hasPort) return 'PREPARE_SKIPPED_NO_PORT'
+  if (view.requiresNewAdmission) return 'PREPARE_SKIPPED_NEW_ADMISSION'
+  if (turn.dispatchId) return 'PREPARE_SKIPPED_DISPATCHED'
+  if (turn.state === 'prepared' && !leadPreparationCurrent(turn, now))
+    return 'PREPARE_SKIPPED_PREPARATION_EXPIRED'
+  if (turn.state !== 'blocked' && turn.state !== 'prepared')
+    return `PREPARE_SKIPPED_STATE_${turn.state.toUpperCase()}`
+  return null
+}
+
+/**
+ * Adea's recorded reasons a prepare can answer with that say why the machine left the turn
+ * unprepared. The refresh after the prepare reads Adea's plain record, which says only
+ * `ADMISSION_SERVICE_UNAVAILABLE`, so the prepare's own reason is kept as the setup failure.
+ */
+const PREPARE_REASONS: ReadonlySet<string> = new Set([
+  'AUTHORITY_CHANGED',
+  'RUNTIME_UNAVAILABLE',
+  'RUNTIME_RESPONSE_INVALID',
+  'FUNDING_CONFIRMATION_REQUIRED',
+])
+
+/** A bounded code for a machine queue, such as `MACHINE_QUEUE_QUEUED_CONVERSATION`. */
+const queueCode = (machineQueue: ApiLeadTurnMachineQueue) =>
+  `MACHINE_QUEUE_${machineQueue.state}${'reason' in machineQueue && machineQueue.reason ? `_${machineQueue.reason}` : ''}`.toUpperCase()
+
 /** Owns view state only. Canonical intent/execution/session authority stays on the server. */
 export function createLeadTurnViewController(options: {
   scope: () => LeadTurnScope
@@ -333,9 +386,21 @@ export function createLeadTurnViewController(options: {
   now?: () => number
   /** Overrides {@link LEAD_TURN_READ_TIMEOUT_MS} and {@link LEAD_TURN_PREPARE_TIMEOUT_MS}, for tests. */
   deadlines?: Readonly<{ readMs?: number; prepareMs?: number }>
+  /** Where this window would send a prepare (route, machine), logged beside each prepare. */
+  describe?: () => Readonly<Record<string, unknown>>
 }) {
   let generation = 0
   let view = empty()
+  let lastPrepare: LeadTurnPrepareRecord | null = null
+  /** Keeps the prepare's record and says it on the console, once per outcome. */
+  const note = (record: Omit<LeadTurnPrepareRecord, 'at'>) => {
+    lastPrepare = { at: new Date(now()).toISOString(), ...record }
+    console.info(`ADEA lead turn: prepare ${record.outcome} ${record.code}`, {
+      workspaceId: options.scope().workspaceId,
+      ...lastPrepare,
+      ...options.describe?.(),
+    })
+  }
   let disposed = false
   const now = options.now ?? Date.now
   const read = <T>(work: () => Promise<T>) =>
@@ -514,17 +579,18 @@ export function createLeadTurnViewController(options: {
   async function prepare(): Promise<boolean> {
     const turn = view.turn
     const port = options.port.prepare
-    if (
-      !turn ||
-      view.busy ||
-      view.loading ||
-      !port ||
-      view.requiresNewAdmission ||
-      turn.dispatchId ||
-      (turn.state === 'prepared' && !leadPreparationCurrent(turn, now())) ||
-      (turn.state !== 'blocked' && turn.state !== 'prepared')
-    )
+    const skip = leadTurnPrepareSkip(view, Boolean(port), now())
+    if (skip || !turn || !port) {
+      note({
+        outcome: 'skipped',
+        code: skip ?? 'PREPARE_SKIPPED_NO_TURN',
+        intentId: turn?.intentId ?? null,
+        turnState: turn?.state,
+        reasonCode: turn?.reasonCode ?? null,
+      })
       return false
+    }
+    const startedAt = now()
     const scope = capture()
     update({ busy: true, funding: null, notice: null, hostUnreachable: false, setupFailure: null })
     // An explicit refusal changes nothing on the machine; a refresh would only hide why.
@@ -535,8 +601,20 @@ export function createLeadTurnViewController(options: {
         options.deadlines?.prepareMs ?? LEAD_TURN_PREPARE_TIMEOUT_MS,
         () => port(scope, turn.intentId)
       )
-      if (!current(scope)) return true
+      const outcome = {
+        intentId: turn.intentId,
+        turnState: result.leadTurn.state,
+        reasonCode: result.leadTurn.reasonCode ?? null,
+        machineQueue: result.machineQueue ? queueCode(result.machineQueue) : null,
+        machineRefusal: result.machineRefusal ?? null,
+        ms: now() - startedAt,
+      }
+      if (!current(scope)) {
+        note({ ...outcome, outcome: 'superseded', code: 'PREPARE_SUPERSEDED' })
+        return true
+      }
       if (!accepts(result.leadTurn, turn.intentId)) {
+        note({ ...outcome, outcome: 'resolved', code: 'PREPARE_ANSWER_REJECTED' })
         fail()
         return true
       }
@@ -548,17 +626,37 @@ export function createLeadTurnViewController(options: {
         !result.machineQueue &&
         unprepared(result.leadTurn) &&
         result.leadTurn.reasonCode === 'ADMISSION_SERVICE_UNAVAILABLE'
-      accept(
-        result.leadTurn,
+      // Any other reason the prepare answered with is kept too: the refresh below reads Adea's
+      // plain record, which would hide it behind "didn't hand the turn to the machine" (adea#454).
+      const reason = result.leadTurn.reasonCode
+      const failure =
         result.machineRefusal ??
-          (result.machineQueue?.state === 'expired'
-            ? 'RELAY_INTENT_EXPIRED'
-            : unrecorded
-              ? 'PREPARE_NOT_RECORDED'
+        (result.machineQueue?.state === 'expired'
+          ? 'RELAY_INTENT_EXPIRED'
+          : unrecorded
+            ? 'PREPARE_NOT_RECORDED'
+            : !result.machineQueue && reason && PREPARE_REASONS.has(reason)
+              ? reason
               : null)
-      )
+      note({
+        ...outcome,
+        outcome: 'resolved',
+        code: !unprepared(result.leadTurn)
+          ? 'PREPARED'
+          : (failure ??
+            (result.machineQueue
+              ? queueCode(result.machineQueue)
+              : `UNPREPARED_${reason ?? 'NO_REASON'}`)),
+      })
+      accept(result.leadTurn, failure)
       queue(result.machineQueue)
     } catch (error) {
+      note({
+        outcome: 'threw',
+        code: leadTurnRefusalState(error) ?? leadTurnSetupFailure(error),
+        intentId: turn.intentId,
+        ms: now() - startedAt,
+      })
       // This computer's agent host did not answer: nothing ran and nothing went anywhere else. It
       // says so now, not after the settle wait, and a refresh would only hide why.
       if (leadTurnHostUnanswered(error) && onThisComputer(scope.workspaceId)) {
@@ -667,6 +765,12 @@ export function createLeadTurnViewController(options: {
     get view() {
       return view
     },
+    /** The last prepare asked for, or why none ran; null before the first. */
+    get lastPrepare() {
+      return lastPrepare
+    },
+    /** Why a prepare would not run now, as a `PREPARE_SKIPPED_*` code; null when it would. */
+    prepareSkip: () => leadTurnPrepareSkip(view, Boolean(options.port.prepare), now()),
     refresh,
     prepare,
     start,

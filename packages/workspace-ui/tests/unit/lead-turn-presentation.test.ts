@@ -387,3 +387,15 @@ test('an unprepared turn names what is missing, never a bare "model connection u
   expect(leadTurnPresentation(unpreparedTurn(), true, null, true).label).toBe('Preparing')
   expect(leadTurnSetupCopy(undefined)).toBe('Nothing ran. Octy hasn’t prepared this turn yet.')
 })
+
+test('a reason the prepare answered with reads as that reason, with its code (adea#454)', () => {
+  expect(leadTurnSetupCopy('ADMISSION_SERVICE_UNAVAILABLE', 'RUNTIME_UNAVAILABLE')).toBe(
+    'Nothing ran. The workspace’s machine didn’t answer. (RUNTIME_UNAVAILABLE)'
+  )
+  expect(leadTurnSetupCopy('ADMISSION_SERVICE_UNAVAILABLE', null)).toContain(
+    'didn’t hand the turn to the machine'
+  )
+  expect(leadTurnSetupCopy(undefined, null)).toBe(
+    'Nothing ran. Octy hasn’t prepared this turn yet.'
+  )
+})
