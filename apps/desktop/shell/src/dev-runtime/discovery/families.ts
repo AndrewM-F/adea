@@ -110,6 +110,18 @@ export type HarnessFamilySpec = Readonly<{
    * asks for the sign-in it needs.
    */
   selfManagedAuth?: boolean
+  /**
+   * For a harness with several ways to sign in, any one of which is enough (Gemini CLI: its Google
+   * sign-in file, an API key in the environment, a `.env` beside its settings). Existence only:
+   * files are looked for under `homeEnv` (else HOME) and never opened, and an environment variable
+   * counts when it is set, its value never read. None present classifies `auth: 'required'`; the
+   * Keychain items in `authKeychainServices` are checked after these.
+   */
+  authAnyOf?: Readonly<{
+    homeEnv?: string
+    files: readonly string[]
+    env: readonly string[]
+  }>
   /** Declared capabilities implied by protocol and driver support. */
   capabilities: readonly string[]
   /**
@@ -400,13 +412,7 @@ const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
     acpArgv: ['acp'],
     npmPackage: '@kilocode/cli',
   }),
-  acpHarness({
-    family: 'gemini',
-    displayName: 'Gemini CLI',
-    executableNames: ['gemini'],
-    acpArgv: ['--experimental-acp'],
-    npmPackage: '@google/gemini-cli',
-  }),
+  geminiHarness(),
   acpHarness({
     family: 'qwen',
     displayName: 'Qwen Code',
@@ -440,6 +446,49 @@ const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
     npmPackage: '@augmentcode/auggie',
   }),
 ]
+
+/**
+ * Gemini CLI (adea#450), driven over its own ACP server. Checked against @google/gemini-cli 0.74.1:
+ * - `--acp` starts the server (`--experimental-acp` is its deprecated spelling); 0.36.0 is the first
+ *   release with `--acp`, so older ones are reported as unsupported rather than started.
+ * - `initialize` answers `loadSession: true`, so an earlier conversation reopens with `session/load`.
+ * - A turn streams `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update` and
+ *   `usage_update`, asks `session/request_permission` before a tool in its default approval mode,
+ *   and the prompt's answer carries the stop reason. Its usage figures are mapped (`usage`), and the
+ *   ACP driver waits for it to exit when a run is stopped (`cancel_confirmed`).
+ * - It signs in by its own Google flow (`<GEMINI_CLI_HOME or HOME>/.gemini/oauth_creds.json`, or
+ *   the `gemini-cli-oauth` Keychain item when the person forced encrypted storage), a stored API
+ *   key (`gemini-cli-api-key`), or a key or Vertex AI setting in the environment or in
+ *   `.gemini/.env`. With none of them it is signed out and is not offered: a launch would only stop
+ *   at its sign-in.
+ * Not claimed on any route: steering a running turn (a second `session/prompt` aborts the running
+ * one), a timed wake, or a locked read-only mode (its `plan` approval mode is a rule, not an
+ * enforced boundary). Its headless `--output-format stream-json` mode was evaluated and is not used:
+ * it has no permission request, so a tool would run only if approved up front.
+ */
+function geminiHarness(): HarnessFamilySpec {
+  const base = acpHarness({
+    family: 'gemini',
+    displayName: 'Gemini CLI',
+    executableNames: ['gemini'],
+    acpArgv: ['--acp'],
+    npmPackage: '@google/gemini-cli',
+  })
+  const { selfManagedAuth: _selfManaged, ...rest } = base
+  return {
+    ...rest,
+    capabilities: [...base.capabilities, 'resume'],
+    laneCapabilities: ['usage', 'cancel_confirmed'],
+    sessionOperations: ['session.new', 'session.resume'],
+    minimumVersion: '0.36.0',
+    authAnyOf: {
+      homeEnv: 'GEMINI_CLI_HOME',
+      files: ['.gemini/oauth_creds.json', '.gemini/.env'],
+      env: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI'],
+    },
+    authKeychainServices: ['gemini-cli-oauth', 'gemini-cli-api-key'],
+  }
+}
 
 export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
   ...nativeHarnessSpecs,

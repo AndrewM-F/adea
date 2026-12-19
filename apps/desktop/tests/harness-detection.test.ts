@@ -99,7 +99,7 @@ describe('ACP harness families', () => {
     expect(argv('devin')).toEqual(['acp'])
     expect(argv('hermes')).toEqual(['acp'])
     expect(argv('kilo')).toEqual(['acp'])
-    expect(argv('gemini')).toEqual(['--experimental-acp'])
+    expect(argv('gemini')).toEqual(['--acp'])
     expect(argv('opencode')).toEqual(['acp'])
     expect(harnessFamilySpec('cursor')?.executableNames).toEqual(['cursor-agent'])
     expect(harnessFamilySpec('kiro')?.envOverride).toBe('ADEA_HARNESS_KIRO_EXECUTABLE')

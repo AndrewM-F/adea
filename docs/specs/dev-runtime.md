@@ -6871,20 +6871,31 @@ an unreadable store fails closed `corrupt_state`), at most 16. Families are
 capability-gated: `claude-code` (`CLAUDE_CONFIG_DIR`; sign-in in
 `.credentials.json`, or on macOS the Keychain item
 `Claude Code-credentials-<first 8 hex of sha256(home)>`; account in
-`.claude.json` `oauthAccount`) and `codex` (`CODEX_HOME`, created with
-`cli_auth_credentials_store = "file"` so the sign-in stays in `auth.json`).
-Any other family refuses `capability_unavailable`.
+`.claude.json` `oauthAccount`), `codex` (`CODEX_HOME`, created with
+`cli_auth_credentials_store = "file"` so the sign-in stays in `auth.json`) and
+`gemini` (`GEMINI_CLI_HOME`, adea#450: created with `.gemini/settings.json`
+`privacy.usageStatisticsEnabled: false`; sign-in in `.gemini/oauth_creds.json`;
+every run under it also gets `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=false`, so
+the sign-in never moves to the one `gemini-cli-oauth` Keychain item all homes
+share). Any other family refuses `capability_unavailable`.
 
 - **Sign in / remove.** Sign in runs the tool's own flow with only that home
   in its environment (`claude auth login`, `codex login`; API-key variables
-  removed). Remove refuses `invalid_state` while an active run launched under
+  removed). Gemini CLI has no login command: `gemini --acp` is started in the
+  home and asked to ACP `authenticate` with `oauth-personal` (its own "Log in
+  with Google" browser flow, which in ACP mode opens the browser without a
+  terminal prompt); Gemini, Google and Vertex AI key variables are left out;
+  the process stops once `authenticate` answers, with no session or prompt.
+  Remove refuses `invalid_state` while an active run launched under
   the profile, then runs the tool's own sign-out in that home (`claude auth
-  logout`, `codex logout`) and deletes the home. The machine's own sign-in
+  logout`, `codex logout`; Gemini has none, its sign-in is a file in the home)
+  and deletes the home. The machine's own sign-in
   (system default) is never read for a profile, copied, refreshed or rewritten;
   a profile never leaves the machine.
 - **Identity.** Two sign-ins are the same account only when the provider's ids
   match: Claude `oauthAccount.accountUuid` + `organizationUuid`, Codex id-token
-  `chatgpt_user_id` (else `sub`) + `chatgpt_account_id`. The account key is
+  `chatgpt_user_id` (else `sub`) + `chatgpt_account_id`, Gemini the Google
+  `sub` of the id token in `oauth_creds.json`. The account key is
   `sha256("adea.provider-account.v1\n<family>\n<org>\n<user>")[0..32]`, equal
   on every machine; a display name or email is never used. Unreadable ids are
   `unverified` and match nothing.
@@ -6898,7 +6909,8 @@ Any other family refuses `capability_unavailable`.
   id, never the path. `dev.session.resumeHarness` keeps the prior run's
   profile. A workspace-bound API key and a profile together refuse
   `invalid_state` (one payer per launch).
-- **Usage limits.** Each signed-in profile is read like the system sign-in
+- **Usage limits.** Gemini CLI reports no usage windows ADEA reads, so a
+  Gemini profile has no usage row. Each other signed-in profile is read like the system sign-in
   (its own token, its own session logs; never refreshed by ADEA) and listed as
   its own row with `profileId`, `profileLabel`, `identity`, `accountKey`,
   `basis` (`provider` | `session_log`) and `fetchedAt`. A row whose verified
@@ -8228,6 +8240,56 @@ binding unchanged.
 Changing AgentProfile does not silently select credentials. Changing harness
 does not rename the profile. A linked donor persona's inherited provider/model
 behavior is not the Adea identity model.
+
+### Gemini CLI (adea#450)
+
+Gemini CLI is driven over its own ACP server, `gemini --acp`
+(`--experimental-acp` is its deprecated spelling). Checked against
+@google/gemini-cli 0.74.1; hermetic qualification in
+`apps/desktop/tests/gemini-dev-view-qualification.test.ts` against a stand-in
+that sends the same messages (`tests/fixtures/gemini-cli.ts`).
+
+- **Eligibility.** 0.36.0 is the first release with `--acp`; an older one is
+  `incompatible_version` and is never started for models. Signed in means any
+  one of: `<GEMINI_CLI_HOME or HOME>/.gemini/oauth_creds.json` or `.gemini/.env`
+  exists, `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `GOOGLE_GENAI_USE_VERTEXAI` is
+  set, or (macOS) the `gemini-cli-oauth` or `gemini-cli-api-key` Keychain item
+  exists. Existence only; nothing is opened. None of them is `auth: 'required'`,
+  so the picker does not offer it. Models come from its `session/new` answer.
+- **Stream.** `agent_message_chunk` is the reply (first text as the first
+  delta), `agent_thought_chunk` produces nothing, `tool_call` /
+  `tool_call_update` are tool events, `usage_update` is usage (`usage`), the
+  prompt's answer is the result. A `session/request_permission` is held for the
+  person and answered only with Gemini's one-time option (`proceed_once` or
+  `cancel`), never a lasting "Allow for this session" or "all future sessions"
+  one. `-32000` on a prompt is `auth_required`; on `session/new` the start is
+  refused `auth_required` ("the harness is signed out; sign in to it again").
+- **Stop and reopen.** Stopping closes the connection and waits for the process
+  to exit (`cancel_confirmed`). `initialize` answers `loadSession: true`, so an
+  earlier conversation reopens with `session/load` in the session's worktree
+  (`resume`); its replay is not delivered again.
+- **Accounts.** A Gemini provider profile (Provider accounts above) runs in a
+  terminal only, like every family; its home never reaches the structured lane.
+- **Headless mode.** `gemini -p … --output-format stream-json` (JSONL `init`,
+  `message`, `tool_use`, `tool_result`, `error`, `result`) was evaluated and is
+  not used: it has no permission request, so a tool would run only if approved
+  up front.
+
+Capabilities by route (only what is listed as supported is declared):
+
+| Capability                              | Structured (ACP)                                    | Terminal                                   |
+| --------------------------------------- | --------------------------------------------------- | ------------------------------------------ |
+| Stream first text, tools, result, error | supported                                           | screen only                                |
+| Tool permission per call                | supported                                           | Gemini's own prompt                        |
+| Stop confirmed by process exit          | supported                                           | terminal close                             |
+| Reopen a conversation                   | `session/load`                                      | `--resume <id>` (`--session-id` from 0.73) |
+| Usage figures                           | supported                                           | no                                         |
+| Steer a running turn                    | unsupported: a second prompt aborts the running one | unsupported                                |
+| Timed wake                              | unsupported                                         | unsupported                                |
+| Locked read-only                        | unsupported: `plan` mode is a rule, not enforcement | unsupported                                |
+
+Live support is claimed only after one consented, capped smoke on an eligible
+host (the device run script in the #450 notes).
 
 ### Harness-in-PTY spawn (attachTerminal)
 
