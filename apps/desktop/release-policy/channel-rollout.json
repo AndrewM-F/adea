@@ -58,7 +58,6 @@
       "uninstall": "winget uninstall --exact --id Adea.Adea",
       "updates": "manager",
       "waitingOn": [
-        "release-tools with optional Authenticode for WinGet manifests (app-framework!856); Windows ships unsigned",
         "native Windows 10 and 11 silent install, upgrade and uninstall receipt (receipts/winget.json)",
         "winget-pkgs fork (wingetFork) and WINGET_GITHUB_TOKEN in the release context",
         "winget-pkgs publisher review"
