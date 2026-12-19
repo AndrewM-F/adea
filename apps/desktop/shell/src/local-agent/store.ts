@@ -662,7 +662,6 @@ function externalAgentTables(
 /** One kind of external agent link's rows: this machine's own, or a signed-in workspace's. */
 export type ExternalAgentTables = ReturnType<typeof externalAgentTables>
 
-/** Opens (and creates) the store at `path`; `:memory:` keeps it in memory for tests. */
 function channelDeliveryFromRow(row: Row): ChannelDelivery {
   return {
     bindingId: row.binding_id as string,
@@ -677,6 +676,7 @@ function channelDeliveryFromRow(row: Row): ChannelDelivery {
   }
 }
 
+/** Opens (and creates) the store at `path`; `:memory:` keeps it in memory for tests. */
 export function openLocalAgentStore(path: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const db = new Database(path)
