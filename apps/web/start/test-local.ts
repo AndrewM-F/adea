@@ -274,6 +274,8 @@ const host: LocalWorkerConfig = {
     AUTH_SECRET: authSecret,
     AUTH_SECURE_COOKIES: 'true',
     AUTH_TRUSTED_ORIGINS: baseURL,
+    // Guest links (#409) are on in production (wrangler.jsonc); browser/guest-links.e2e.ts runs them.
+    ADEA_GUEST_SHARES: 'enabled',
   },
 }
 const hostConfig = resolve(evidence, 'host.json')
@@ -326,6 +328,9 @@ try {
       ...environment,
       ADEA_START_PREVIEW_URL: baseURL,
       ADEA_START_ISOLATED_TEST_TARGET: '1',
+      // The guest link spec ends a link in its row and scans rows and this log for canaries.
+      ADEA_GUEST_E2E_DATABASE_URL: databaseUrl('adea_local_app'),
+      ADEA_GUEST_E2E_WORKER_LOG: resolve(evidence, `worker-${hostPort}.log`),
     })
   }
   // Exercise the actual entry policy after enabling the account allowlist.
