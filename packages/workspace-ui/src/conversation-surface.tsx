@@ -789,7 +789,7 @@ export function ConversationSurface(props: {
   // cannot show, and nothing — no second column — when no thread is open.
   // A refreshed root object updates metadata without disposing its pending
   // composer. Changing the root identity still disposes the previous thread.
-  // The Threads sidebar's slot for the open thread, while this conversation is the one shown.
+  // The Tasks sidebar's slot for the open thread, while this conversation is the one shown.
   const threadHost = () => (active() ? messageThreadHost() : undefined)
   // A builder, not one element: the column and the sidebar slot each draw their own copy, so
   // moving between them never has one place remove the other's nodes.
@@ -835,7 +835,7 @@ export function ConversationSurface(props: {
       )}
     </Show>
   )
-  // The thread as a column beside the transcript, while Threads has no slot for it. A memo, so
+  // The thread as a column beside the transcript, while Tasks has no slot for it. A memo, so
   // the pane reading its prop again does not build a second copy.
   const threadColumn = createMemo(() =>
     props.threadRootMessageId && !threadHost() ? threadPanel() : undefined
@@ -1393,7 +1393,7 @@ export function ConversationSurface(props: {
           }
           thread={threadColumn()}
         >
-          {/* With Threads open, the thread opens there at the sidebar's width, not as a column. */}
+          {/* With Tasks open, the thread opens there at the sidebar's width, not as a column. */}
           <Show when={props.threadRootMessageId ? threadHost() : undefined}>
             {(host) => <Portal mount={host()}>{threadPanel()}</Portal>}
           </Show>

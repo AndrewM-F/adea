@@ -5,6 +5,8 @@ import { createRoot, createSignal, flush } from 'solid-js'
 
 import {
   createTaskAgentRunner,
+  followUpPrompt,
+  nextDueFollowUp,
   nextRunnableTask,
   taskPrompt,
   taskRunBlockedCopy,
@@ -734,5 +736,194 @@ describe('the task runner under paused background work (adea#442)', () => {
     expect(taskRunHeldCopy({ admitted: false, reason: 'background_unknown' })).toBe(
       'Waiting to confirm background work is on.'
     )
+  })
+})
+
+const followUp = (id: string, dueAt: string, state: 'scheduled' | 'fired' = 'scheduled') => ({
+  id,
+  title: `Check ${id}`,
+  dueAt,
+  state,
+  author: 'agent' as const,
+  createdAt: '2026-11-25T00:00:00.000Z',
+})
+
+describe("a task's follow-ups", () => {
+  const at = Date.parse('2026-11-26T09:00:00.000Z')
+
+  test('the soonest due check on a task waiting for review, the lead’s or nobody’s', () => {
+    const tasks = [
+      task({
+        id: 'later',
+        lifecycleState: 'in_review',
+        followUps: [followUp('f-later', '2026-11-26T08:30:00.000Z')],
+      }),
+      task({
+        id: 'sooner',
+        lifecycleState: 'in_review',
+        followUps: [followUp('f-sooner', '2026-11-26T08:00:00.000Z')],
+      }),
+      task({
+        id: 'working',
+        lifecycleState: 'in_progress',
+        followUps: [followUp('f-working', '2026-11-26T07:00:00.000Z')],
+      }),
+      task({
+        id: 'theirs',
+        lifecycleState: 'in_review',
+        agentId: 'someone-else',
+        followUps: [followUp('f-theirs', '2026-11-26T07:00:00.000Z')],
+      }),
+      task({
+        id: 'not-yet',
+        lifecycleState: 'in_review',
+        followUps: [followUp('f-not-yet', '2026-11-26T10:00:00.000Z')],
+      }),
+      task({
+        id: 'fired',
+        lifecycleState: 'in_review',
+        followUps: [followUp('f-fired', '2026-11-26T06:00:00.000Z', 'fired')],
+      }),
+    ]
+    expect(nextDueFollowUp(tasks, LEAD, at)?.followUp.id).toBe('f-sooner')
+    expect(nextDueFollowUp(tasks, LEAD, at, new Set(['sooner']))?.followUp.id).toBe('f-later')
+    expect(nextDueFollowUp(tasks, LEAD, Date.parse('2026-11-26T07:30:00.000Z'))).toBeUndefined()
+  })
+
+  test('the prompt names the task and the check', () => {
+    const prompt = followUpPrompt(
+      task({ id: 'Back up the bot' }),
+      followUp('f', '2026-11-26T08:00:00.000Z')
+    )
+    expect(prompt).toContain('Follow-up on the task "Back up the bot": Check f')
+    expect(prompt).toContain('say what you found')
+  })
+
+  test('a due check is asked for, fired, dispatched, and followed back to review', async () => {
+    let current = task({
+      id: 't9',
+      lifecycleState: 'in_review',
+      agentId: LEAD,
+      conversation: { channelId: 'c9' },
+      followUps: [followUp('f9', '2026-11-26T08:00:00.000Z')],
+    })
+    const calls: string[] = []
+    const reviewed = Promise.withResolvers<void>()
+    let turnState = 'prepared'
+    const client = {
+      getTask: async () => ({ task: current }),
+      createMessage: async (_w: string, channelId: string, input: { idempotencyKey: string }) => {
+        calls.push(`message:${channelId}:${input.idempotencyKey}`)
+        return { message: { id: 'm9' }, leadTurn: { intentId: 'i9' } }
+      },
+      getLeadTurnStatus: async () => ({
+        leadTurn: {
+          intentId: 'i9',
+          state: turnState,
+          executionId: 'e',
+          attemptId: 'a',
+          selectionRef: 's',
+          selectionRevision: 1,
+          ...(turnState === 'prepared' ? {} : { dispatchId: 'd9' }),
+        },
+      }),
+      getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
+      setTaskFollowUp: async (
+        _w: string,
+        _t: string,
+        command: { op: string; followUpId: string },
+        write: { expectedVersion: number }
+      ) => {
+        calls.push(`${command.op}:${command.followUpId}@${write.expectedVersion}`)
+        current = {
+          ...current,
+          lifecycleState: 'in_progress',
+          version: current.version + 1,
+          followUps: current.followUps!.map((entry) => ({ ...entry, state: 'fired' as const })),
+        }
+        return { task: current }
+      },
+      dispatchLeadTurn: async () => {
+        calls.push('dispatch')
+        turnState = 'completed'
+        return { leadTurn: { state: 'running', dispatchId: 'd9' } }
+      },
+      reviewTask: async (_w: string, _t: string, write: { expectedVersion: number }) => {
+        calls.push(`review@${write.expectedVersion}`)
+        current = { ...current, lifecycleState: 'in_review', version: current.version + 1 }
+        queueMicrotask(() => reviewed.resolve())
+        return { task: current }
+      },
+    }
+    const dispose = createRoot((stop) => {
+      createTaskAgentRunner({
+        client: client as never,
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: () => [current],
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => {},
+        sleep: async () => {},
+        now: () => at,
+      })
+      return stop
+    })
+    flush()
+    await reviewed.promise
+    expect(calls).toEqual(['message:c9:task-follow-up:f9', 'fire:f9@1', 'dispatch', 'review@2'])
+    dispose()
+  })
+
+  test('a check another machine fired first is left to it', async () => {
+    const current = task({
+      id: 't10',
+      lifecycleState: 'in_review',
+      conversation: { channelId: 'c10' },
+      followUps: [followUp('f10', '2026-11-26T08:00:00.000Z')],
+    })
+    const refused = Promise.withResolvers<void>()
+    let dispatched = false
+    const client = {
+      getTask: async () => ({ task: current }),
+      createMessage: async () => ({ message: { id: 'm10' }, leadTurn: { intentId: 'i10' } }),
+      getLeadTurnStatus: async () => ({
+        leadTurn: {
+          intentId: 'i10',
+          state: 'prepared',
+          executionId: 'e',
+          attemptId: 'a',
+          selectionRef: 's',
+          selectionRevision: 1,
+        },
+      }),
+      getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
+      setTaskFollowUp: async () => {
+        queueMicrotask(() => refused.resolve())
+        throw new ApiClientError('conflict', 409, 'task_conflict')
+      },
+      dispatchLeadTurn: async () => {
+        dispatched = true
+        return { leadTurn: { state: 'running' } }
+      },
+    }
+    let runner!: ReturnType<typeof createTaskAgentRunner>
+    const dispose = createRoot((stop) => {
+      runner = createTaskAgentRunner({
+        client: client as never,
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: () => [current],
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => {},
+        now: () => at,
+      })
+      return stop
+    })
+    flush()
+    await refused.promise
+    await Promise.resolve()
+    expect(dispatched).toBe(false)
+    expect(runner.note('t10')).toBeUndefined()
+    dispose()
   })
 })

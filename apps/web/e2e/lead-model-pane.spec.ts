@@ -109,7 +109,7 @@ const defaultTrigger = (page: Page, label: string) =>
   // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   page.getByRole('combobox', { name: new RegExp(`^${label}\\b`) })
 
-const ROLE_LABELS = ['Lead', 'Threads', 'Direct sessions'] as const
+const ROLE_LABELS = ['Lead', 'Tasks', 'Direct sessions'] as const
 
 const noConnectionsCopy = 'No model connections yet'
 
@@ -191,14 +191,14 @@ test('an eligible model can be chosen for a role, and the saved default names it
   await page.getByRole('option', { name: /^fixture-model/ }).click()
 
   await expect(
-    page.getByText('Saved. Lead now uses fixture-model. Threads follow the lead.', { exact: true })
+    page.getByText('Saved. Lead now uses fixture-model. Subtasks follow the lead.', { exact: true })
   ).toBeVisible()
   await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-model')
   await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-provider')
-  // The lead's first model also becomes the child default, so the lead can delegate; Threads
-  // follow the lead until a different Threads model is picked.
-  await expect(defaultTrigger(page, 'Threads')).toContainText('Same as lead')
-  await expect(defaultTrigger(page, 'Threads')).toContainText('fixture-model')
+  // The lead's first model also becomes the child default, so the lead can delegate; Subtasks
+  // follow the lead until a different Subtasks model is picked.
+  await expect(defaultTrigger(page, 'Tasks')).toContainText('Same as lead')
+  await expect(defaultTrigger(page, 'Tasks')).toContainText('fixture-model')
   await expect(page.getByText('Choose a model')).toHaveCount(1)
   const calls = await callsOf(page, 'setWorkspaceModelDefaults')
   expect(calls).toHaveLength(1)
@@ -231,7 +231,7 @@ test('choosing a lead model keeps a saved child default', async ({ page }) => {
   await page.getByRole('option', { name: /^fixture-model/ }).click()
 
   await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-model')
-  await expect(defaultTrigger(page, 'Threads')).toContainText('fixture-child')
+  await expect(defaultTrigger(page, 'Tasks')).toContainText('fixture-child')
   const calls = await callsOf(page, 'setWorkspaceModelDefaults')
   expect(calls).toHaveLength(1)
   expect(calls[0]?.input).toMatchObject({
@@ -284,9 +284,9 @@ test('a saved default that names a connection no longer listed reads as unavaila
 
   await expect(page.getByText('Saved model unavailable', { exact: true })).toBeVisible()
   await expect(defaultTrigger(page, 'Lead')).toContainText('Saved model unavailable')
-  // Threads has no saved model of its own, so it follows the lead's (unavailable) model; only
+  // Subtasks has no saved model of its own, so it follows the lead's (unavailable) model; only
   // Direct is still unset.
-  await expect(defaultTrigger(page, 'Threads')).toContainText('Same as lead')
+  await expect(defaultTrigger(page, 'Tasks')).toContainText('Same as lead')
   await expect(page.getByText('Choose a model')).toHaveCount(1)
 })
 

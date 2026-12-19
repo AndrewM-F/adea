@@ -1545,6 +1545,36 @@ describe('Pi device manager', () => {
     }
   })
 
+  test('a signed-in machine whose hosted pairing failed pairs again on its own', async () => {
+    // Right after sign-in Adea may not answer yet: the machine serves locally meanwhile, and the
+    // workspace gets it as soon as a later pairing goes through, with no relaunch.
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    let online = false
+    const failures: string[] = []
+    const { instance, relayInputs } = manager({
+      credentialStore: store,
+      hostedPairingRetryMs: 5,
+      onHostedPairingFailed: (code) => failures.push(code),
+      fetchImpl: (async (url: string) => {
+        if (!online) throw new TypeError('offline')
+        return pairingFetch(url)
+      }) as unknown as typeof fetch,
+    })
+    try {
+      expect(await instance.reconcile()).toBe('running')
+      expect(relayInputs).toHaveLength(0)
+      expect(failures).toEqual(['unreachable'])
+      online = true
+      for (let wait = 0; wait < 100 && relayInputs.length === 0; wait += 1)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(relayInputs).toHaveLength(1)
+      expect(instance.relayAdmission()).toBe('paired')
+    } finally {
+      await instance.stop()
+    }
+  })
+
   for (const result of ['offline', 'refused', 'success'] as const) {
     for (const change of ['workspace', 'signout', 'stop'] as const) {
       test(`ignores a delayed ${result} pairing after ${change}`, async () => {

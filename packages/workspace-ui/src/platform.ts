@@ -1060,6 +1060,8 @@ export type Automation = Readonly<{
   nextRunAt?: string
   /** Present while signed webhook deliveries may start runs. The secret is never read back. */
   webhook?: Readonly<{ configuredAt: string }>
+  /** One the agent host ships with (`origin: built-in`), not one a person wrote. */
+  builtIn?: true
 }>
 
 export type AutomationRunState =

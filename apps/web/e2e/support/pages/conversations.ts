@@ -3,11 +3,11 @@ import type { Locator, Page } from '@playwright/test'
 /** The Agent view: the conversation sidebar, the main pane and the Threads sidebar. */
 export class Conversations {
   readonly sidebar: Locator
-  readonly threads: Locator
+  readonly tasks: Locator
 
   constructor(private readonly page: Page) {
     this.sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
-    this.threads = page.getByRole('complementary', { name: 'Threads' })
+    this.tasks = page.getByRole('complementary', { name: 'Tasks' })
   }
 
   get nav() {

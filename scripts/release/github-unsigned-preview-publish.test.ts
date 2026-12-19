@@ -154,12 +154,13 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
       assert.equal(doc.descriptor.channel, 'daily')
     }
     type Row = Record<string, unknown> & { body?: string }
-    type Payload = { draft?: unknown; prerelease?: unknown; make_latest?: unknown }
+    type Payload = { name?: unknown; draft?: unknown; prerelease?: unknown; make_latest?: unknown }
     const remote = new Map<string, PreviewAsset & { id: number; state: string; digest: string }>()
     const writes: [string, string, Payload][] = []
     // Assigned inside the fake GitHub port, so it is not narrowed to null here.
     let release = null as Row | null
     let replaceId = false
+    let publishedAt: string | undefined = '2026-12-12T08:52:30Z'
     const opts: PublishPorts = {
       context,
       prepared,
@@ -190,11 +191,17 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
       async publicRead() {
         const assets = [...remote.values()]
         if (replaceId) assets[0] = { ...assets[0], id: 500 }
-        return { ...release, assets }
+        return { ...release, assets, published_at: publishedAt }
       },
     }
     const result = await publishPreview(opts)
     assert.equal(result.releaseId, 55)
+    assert.deepEqual(
+      writes.map(([, , payload]) => payload.name),
+      [tag, tag]
+    )
+    assert.equal(release?.name, tag)
+    assert.equal(result.publishedAt, publishedAt)
     assert.equal(result.assets.length, 18)
     assert(release?.body?.split('\n').includes(`<!-- adea-gitlab-installer-mirror:${source} -->`))
     assert.deepEqual(
@@ -209,6 +216,14 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
         ['PATCH', false, true, 'false'],
       ]
     )
+    const retry = await publishPreview(opts)
+    assert.equal(retry.publishedAt, publishedAt)
+    assert.equal(writes.length, 2)
+    for (const invalid of [undefined, 'invalid', '2026-02-30T08:52:30Z']) {
+      publishedAt = invalid
+      await assert.rejects(publishPreview(opts), /Invalid GitHub publication timestamp/)
+    }
+    publishedAt = '2026-12-12T08:52:30Z'
     replaceId = true
     await assert.rejects(publishPreview(opts), /visible without/)
     assert.equal(writes.length, 2)

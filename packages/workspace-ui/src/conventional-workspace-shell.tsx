@@ -191,7 +191,7 @@ export function ConventionalWorkspaceShell(props: {
     return () => clearTimeout(handle)
   })
   // New conversation shows an empty chat in place of the selected one until its first message is
-  // sent. The flag lives in the workspace store so the Threads panel beside the chat follows it.
+  // sent. The flag lives in the workspace store so the Tasks panel beside the chat follows it.
   const newConversation = useWorkspaceState((state) => state.newConversationOpen)
   // The Agent a new conversation starts addressed to (an Agent card's Open chat); none means the
   // composer's own default.

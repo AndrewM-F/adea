@@ -1,9 +1,9 @@
 // #536: the WCAG 2.2 AA audit of the Agent view, filed as an artifact.
 //
 // Two kinds of surface, both served by the web build:
-//   - the Agent view shell over an empty signed-out workspace (conversation list, Threads
+//   - the Agent view shell over an empty signed-out workspace (conversation list, Tasks
 //     sidebar, rail), at desktop and phone widths and in light and dark;
-//   - the conversation transcript the Agent view's Threads and Dev's chat draw (ChatView over
+//   - the conversation transcript the Agent view's Tasks and Dev's chat draw (ChatView over
 //     canonical RuntimeEvent windows, through the DEV-only `chatE2e=visual` fixture), in each
 //     conversation state, and while a reply streams.
 //

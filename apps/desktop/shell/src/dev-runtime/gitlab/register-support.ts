@@ -49,6 +49,14 @@ import { withTelemetryOptOut } from '../../telemetry-opt-out'
 export const DEFAULT_HOST = 'gitlab.com'
 export const PLAN_TTL_MS = 10 * 60_000
 export const CACHE_TTL_MS = 30_000
+/** Slow-changing account/project metadata stays warm across project switches. */
+export const METADATA_CACHE_TTL_MS = 5 * 60_000
+/** Repo listings, open MR lists, branches, labels, members, and default-branch heads. */
+export const LIST_CACHE_TTL_MS = 2 * 60_000
+/** Bounding concurrent glab processes per host avoids tripping GitLab's burst limiter. */
+export const MAX_CONCURRENT_PER_HOST = 2
+const RATE_LIMIT_DEFAULT_RETRY_SEC = 30
+const RATE_LIMIT_MAX_RETRY_SEC = 120
 export const READ_BUDGET = 4 * 1024 * 1024
 export const LOG_READ_BUDGET = 32 * 1024 * 1024
 export const LOG_TAIL_MAX = 524_288
@@ -86,6 +94,15 @@ export function redact(text: string): string {
   return text
     .replace(/([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/gi, '$1<redacted>@')
     .replace(/glpat-[A-Za-z0-9_-]+/g, '<redacted>')
+}
+
+/** Extract a retry-after window in seconds from glab's 429 stderr, bounded to [1, 120]s. */
+export function parseRetryAfterSeconds(stderr: string): number {
+  const match = /(?:retry\s+after|retry-after:?)\s*(\d+)\s*s?/i.exec(stderr)
+  if (!match) return RATE_LIMIT_DEFAULT_RETRY_SEC
+  const seconds = Number(match[1])
+  if (!Number.isFinite(seconds) || seconds < 1) return 1
+  return Math.min(seconds, RATE_LIMIT_MAX_RETRY_SEC)
 }
 
 // ─── glab transport ─────────────────────────────────────────────────────────
