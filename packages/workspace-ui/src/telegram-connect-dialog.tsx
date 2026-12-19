@@ -2,9 +2,12 @@ import type {
   MessagingActivity,
   MessagingConnections,
   MessagingConnectionsService,
+  MessagingPairing,
+  MessagingProvider,
 } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
 import { createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -15,59 +18,156 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 
 import { ServiceMark } from './service-mark'
 
-const activityLabels: Record<MessagingActivity, string> = {
-  waiting_for_pairing: 'Waiting for you to open the pairing link in Telegram.',
-  waiting_for_reply: 'Send a private text to verify the agent can reply.',
-  ready: 'Verified reply sent.',
-  paused: 'Messaging paused.',
-  offline: 'Waiting for the host or Telegram to reconnect.',
-  expired: 'The latest message or pairing link expired.',
-  policy_blocked: 'The host withheld the reply.',
-  attachment_unsupported: 'Only plain text is accepted. The attachment was ignored.',
-  delivery_uncertain: 'Telegram did not confirm delivery. Adea will not resend this reply.',
-  token_rejected: 'Telegram rejected this bot token. Disconnect and pair again.',
-  polling_conflict: 'Telegram reports a webhook or another process reading this bot.',
-  rate_limited: 'Telegram asked Adea to slow down.',
-  provider_refused: 'Telegram refused the last operation.',
+export const MESSAGING_PROVIDER_NAMES: Readonly<Record<MessagingProvider, string>> = {
+  telegram: 'Telegram',
+  slack: 'Slack',
+  discord: 'Discord',
 }
 
-function problem(cause: unknown) {
+/** What each gateway state means, in the provider's own words. */
+export function messagingActivityLabel(provider: MessagingProvider, activity: MessagingActivity) {
+  const name = MESSAGING_PROVIDER_NAMES[provider]
+  switch (activity) {
+    case 'waiting_for_pairing':
+      return provider === 'telegram'
+        ? 'Waiting for you to open the pairing link in Telegram.'
+        : `Waiting for the pairing code in a direct message on ${name}.`
+    case 'waiting_for_reply':
+      return provider === 'telegram'
+        ? 'Send a private text to verify the agent can reply.'
+        : 'Send a direct message to verify the agent can reply.'
+    case 'ready':
+      return 'Verified reply sent.'
+    case 'paused':
+      return 'Messaging paused.'
+    case 'offline':
+      return `Waiting for the host or ${name} to reconnect.`
+    case 'expired':
+      return 'The latest message or pairing code expired.'
+    case 'policy_blocked':
+      return 'The host withheld the reply.'
+    case 'attachment_unsupported':
+      return 'Only plain text is accepted. The attachment was ignored.'
+    case 'delivery_uncertain':
+      return `${name} did not confirm delivery. ADEA will not resend this reply.`
+    case 'token_rejected':
+      return `${name} rejected this bot token. Disconnect and pair again.`
+    case 'polling_conflict':
+      return 'Telegram reports a webhook or another process reading this bot.'
+    case 'rate_limited':
+      return `${name} asked ADEA to slow down.`
+    case 'provider_refused':
+      return `${name} refused the last operation.`
+    case 'missing_scopes':
+      return provider === 'slack'
+        ? 'The Slack app needs the chat:write and im:history bot scopes.'
+        : 'The Discord bot asked for intents ADEA does not use.'
+    case 'public_bot':
+      return 'Turn off Public Bot in the Discord Developer Portal.'
+  }
+}
+
+function problem(provider: MessagingProvider, cause: unknown) {
+  const name = MESSAGING_PROVIDER_NAMES[provider]
   switch (cause instanceof Error ? cause.message : '') {
     case 'token_rejected':
-      return 'Telegram rejected this bot token.'
+      return `${name} rejected this token.`
     case 'polling_conflict':
       return 'Remove the bot’s webhook or stop its other poller, then try again.'
     case 'refused':
-      return 'Use a bot with group joining disabled in BotFather.'
+      return provider === 'telegram'
+        ? 'Use a bot with group joining disabled in BotFather.'
+        : `${name} refused this bot.`
+    case 'missing_scopes':
+      return provider === 'slack'
+        ? 'Add the chat:write and im:history bot scopes, reinstall the app, then try again.'
+        : `${name} refused the bot’s settings.`
+    case 'public_bot':
+      return 'Turn off Public Bot for this application, then try again.'
     case 'binding_conflict':
       return 'This agent or bot is already paired, or all connection slots are in use.'
     case 'messaging_host_unsupported':
-      return 'Octy’s Pi host on this computer does not support Telegram yet.'
+      return `Octy’s Pi host on this computer does not support ${name} yet.`
     default:
       return 'The messaging connection could not be updated.'
   }
 }
 
+/** How to make a bot of one's own, and which tokens to paste. */
+function Steps(props: { provider: MessagingProvider }): JSX.Element {
+  return (
+    <Show
+      when={props.provider === 'telegram'}
+      fallback={
+        <Show
+          when={props.provider === 'slack'}
+          fallback={
+            <ol data-discord-steps class="flex list-decimal flex-col gap-2 ps-5 text-sm">
+              <li>
+                In the Discord Developer Portal, create an application and open its{' '}
+                <strong>Bot</strong> page.
+              </li>
+              <li>
+                Turn off <strong>Public Bot</strong> so only you can add it.
+              </li>
+              <li>Add the bot to a server you are in, so you can message it directly.</li>
+              <li>Reset the token and paste it here.</li>
+            </ol>
+          }
+        >
+          <ol data-slack-steps class="flex list-decimal flex-col gap-2 ps-5 text-sm">
+            <li>
+              At api.slack.com/apps, create an app from scratch in your workspace and turn on{' '}
+              <strong>Socket Mode</strong>. Make an app-level token with{' '}
+              <code>connections:write</code>.
+            </li>
+            <li>
+              Add the bot scopes <code>chat:write</code> and <code>im:history</code>, subscribe to
+              the <code>message.im</code> bot event, and allow messages in App Home.
+            </li>
+            <li>Install the app, then paste its bot token and the app-level token here.</li>
+          </ol>
+        </Show>
+      }
+    >
+      <ol data-telegram-steps class="flex list-decimal flex-col gap-2 ps-5 text-sm">
+        <li>
+          In Telegram, open <strong>@BotFather</strong> and send <code>/newbot</code>. Pick a name
+          and a username for the bot.
+        </li>
+        <li>
+          Send <code>/setjoingroups</code>, choose the bot, then choose <strong>Disable</strong> so
+          it stays private.
+        </li>
+        <li>Paste the token BotFather sent you here.</li>
+      </ol>
+    </Show>
+  )
+}
+
 /**
- * Settings › Connections › Messaging › Telegram: links one of the workspace's own Agents to a
- * Telegram bot the person makes in BotFather, so they can message that Agent from a private chat.
- * The Agent choice shows only when there is more than one; the lead comes first and is the default.
+ * The shared pairing dialog: links one of the workspace's own Agents to a bot the person makes
+ * at Telegram, Slack or Discord, so they can message that Agent from one private conversation.
+ * The Agent choice shows only when there is more than one; the lead comes first and is the
+ * default. A connection reads as verified only after a reply went out and was confirmed.
  */
-export function TelegramConnectDialog(
+export function MessagingConnectDialog(
   props: Readonly<{
+    provider: MessagingProvider
     agents: readonly AgentSummary[]
     service: MessagingConnectionsService
     onClose: () => void
   }>
 ) {
+  const name = () => MESSAGING_PROVIDER_NAMES[props.provider]
   // The first Agent (the lead) is only the starting choice; the picker owns it after that.
   const [agentId, setAgentId] = createSignal(untrack(() => props.agents[0]?.id ?? ''))
-  const [pairingLink, setPairingLink] = createSignal<string>()
+  const [pairing, setPairing] = createSignal<MessagingPairing>()
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [state, setState] = createSignal<MessagingConnections>()
   const [loadFailed, setLoadFailed] = createSignal(false)
-  createNoticeToast(() => loadFailed() && 'Telegram connections could not be loaded.', {
+  createNoticeToast(() => loadFailed() && `${name()} connections could not be loaded.`, {
     key: 'messaging-connections-load',
   })
   createNoticeToast(error, { key: 'messaging-connections-error' })
@@ -101,20 +201,51 @@ export function TelegramConnectDialog(
       await work()
       await refetch()
     } catch (cause) {
-      setError(problem(cause))
+      setError(problem(props.provider, cause))
     } finally {
       setBusy(false)
     }
   }
 
+  const available = (latest: MessagingConnections) =>
+    props.provider === 'telegram'
+      ? latest.telegramAvailable
+      : latest.available?.[props.provider] === true && props.service.pair !== undefined
+
+  async function pair(id: string, form: FormData) {
+    const token = String(form.get('token') ?? '').trim()
+    const appToken = String(form.get('appToken') ?? '').trim()
+    if (!token || (props.provider === 'slack' && !appToken)) return
+    if (props.provider === 'telegram') {
+      setPairing(await props.service.connect(id, token))
+      return
+    }
+    const pairWith = props.service.pair
+    if (!pairWith) return
+    setPairing(
+      await pairWith(
+        id,
+        props.provider === 'slack'
+          ? { provider: 'slack', token, appToken }
+          : { provider: 'discord', token }
+      )
+    )
+  }
+
   const agentName = () => props.agents.find((agent) => agent.id === agentId())?.name ?? 'your Agent'
+  const rows = (latest: MessagingConnections) =>
+    latest.bindings.filter((row) => row.provider === props.provider)
 
   return (
     <ModalDialog
       open
       onClose={props.onClose}
-      title="Connect Telegram"
-      description={`Message ${agentName()} from a private Telegram chat.`}
+      title={`Connect ${name()}`}
+      description={
+        props.provider === 'telegram'
+          ? `Message ${agentName()} from a private Telegram chat.`
+          : `Message ${agentName()} from a direct message on ${name()}.`
+      }
       class="max-w-lg"
       size="fit"
     >
@@ -125,7 +256,7 @@ export function TelegramConnectDialog(
               value={agentId()}
               disabled={busy()}
               onChange={(event) => {
-                setPairingLink(undefined)
+                setPairing(undefined)
                 setError(undefined)
                 setState(undefined)
                 setAgentId(event.currentTarget.value)
@@ -138,13 +269,13 @@ export function TelegramConnectDialog(
         <Show when={!loadFailed() && state()} keyed>
           {(latest) => (
             <Show
-              when={latest.bindings.length}
+              when={rows(latest).length}
               fallback={
                 <Show
-                  when={latest.telegramAvailable}
+                  when={available(latest)}
                   fallback={
                     <p role="status" class="text-sm text-muted-foreground">
-                      Telegram needs Octy’s Pi host running on this computer. Turn it on in Machines
+                      {name()} needs Octy’s Pi host running on this computer. Turn it on in Machines
                       › Octy, then come back here.
                     </p>
                   }
@@ -154,70 +285,129 @@ export function TelegramConnectDialog(
                     onSubmit={(event) => {
                       event.preventDefault()
                       const form = event.currentTarget
-                      const token = String(new FormData(form).get('token') ?? '').trim()
+                      const data = new FormData(form)
                       form.reset()
                       const id = agentId()
-                      if (token)
-                        void change(async () =>
-                          setPairingLink((await props.service.connect(id, token)).link)
-                        )
+                      void change(() => pair(id, data))
                     }}
                   >
-                    <ol data-telegram-steps class="flex list-decimal flex-col gap-2 ps-5 text-sm">
-                      <li>
-                        In Telegram, open <strong>@BotFather</strong> and send <code>/newbot</code>.
-                        Pick a name and a username for the bot.
-                      </li>
-                      <li>
-                        Send <code>/setjoingroups</code>, choose the bot, then choose{' '}
-                        <strong>Disable</strong> so it stays private.
-                      </li>
-                      <li>Paste the token BotFather sent you here.</li>
-                    </ol>
-                    <FormField label="BotFather API token">
+                    <Steps provider={props.provider} />
+                    <FormField
+                      label={props.provider === 'telegram' ? 'BotFather API token' : 'Bot token'}
+                    >
                       <Input
                         type="password"
                         name="token"
                         autocomplete="off"
-                        placeholder="123456789:AA…"
+                        placeholder={
+                          props.provider === 'telegram'
+                            ? '123456789:AA…'
+                            : props.provider === 'slack'
+                              ? 'xoxb-…'
+                              : 'Bot token'
+                        }
                         required
-                        maxlength={100}
+                        maxlength={300}
                       />
                     </FormField>
+                    <Show when={props.provider === 'slack'}>
+                      <FormField label="App-level token">
+                        <Input
+                          type="password"
+                          name="appToken"
+                          autocomplete="off"
+                          placeholder="xapp-…"
+                          required
+                          maxlength={300}
+                        />
+                      </FormField>
+                    </Show>
                     <p class="text-sm text-muted-foreground">
-                      Telegram sees your messages and the Agent’s plain-text replies, nothing else
-                      from Adea. Keep Adea running on this computer for replies.
+                      {props.provider === 'telegram'
+                        ? 'Telegram sees your messages and the Agent’s plain-text replies, nothing else from ADEA.'
+                        : `Only your direct messages with the bot are read, and replies stay there. ${name()} sees nothing else from ADEA.`}{' '}
+                      Keep ADEA running on this computer for replies.
                     </p>
                     <div class="flex justify-end">
                       <Button type="submit" disabled={busy()}>
-                        Connect Telegram
+                        {`Connect ${name()}`}
                       </Button>
                     </div>
                   </form>
                 </Show>
               }
             >
-              <For each={latest.bindings}>
+              <For each={rows(latest)}>
                 {(row) => (
                   <section class="flex flex-col gap-3">
-                    <div class="flex items-center gap-3">
-                      <ServiceMark serviceId="telegram" name="Telegram" />
-                      <span class="text-sm font-medium">@{row.username}</span>
+                    <div class="flex min-w-0 items-center gap-3">
+                      <ServiceMark serviceId={props.provider} name={name()} />
+                      <span class="truncate text-sm font-medium">
+                        {row.team ? `@${row.username} in ${row.team}` : `@${row.username}`}
+                      </span>
                     </div>
                     <p aria-live="polite" class="text-sm text-muted-foreground">
-                      {row.activity ? activityLabels[row.activity] : 'Checking the connection…'}
+                      {row.activity
+                        ? messagingActivityLabel(props.provider, row.activity)
+                        : 'Checking the connection…'}
                     </p>
-                    <Show when={!row.paired && pairingLink()}>
-                      {(link) => (
-                        <div class="flex flex-col gap-2">
-                          <p class="text-sm">
-                            Open the link with the Telegram account you want to use, then tap Start.
-                            The link expires in 10 minutes.
-                          </p>
-                          <Button as="a" href={link()} target="_blank" rel="noopener noreferrer">
-                            Pair in Telegram
-                          </Button>
-                        </div>
+                    <Show when={!row.paired ? pairing() : undefined}>
+                      {(current) => (
+                        <Show
+                          when={current().code}
+                          fallback={
+                            <Show when={current().link}>
+                              {(link) => (
+                                <div class="flex flex-col gap-2">
+                                  <p class="text-sm">
+                                    Open the link with the Telegram account you want to use, then
+                                    tap Start. The link expires in 10 minutes.
+                                  </p>
+                                  <Button
+                                    as="a"
+                                    href={link()}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                  >
+                                    Pair in Telegram
+                                  </Button>
+                                </div>
+                              )}
+                            </Show>
+                          }
+                        >
+                          {(code) => (
+                            <div class="flex flex-col gap-2" data-pairing-code>
+                              <p class="text-sm">
+                                {`Send this code to @${row.username} in a direct message from your own account. It expires in 10 minutes.`}
+                              </p>
+                              <code class="truncate rounded-md border border-border bg-muted px-3 py-2 text-sm">
+                                {code()}
+                              </code>
+                              <div class="flex flex-wrap justify-end gap-2">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  onClick={() => void navigator.clipboard?.writeText(code())}
+                                >
+                                  Copy code
+                                </Button>
+                                <Show when={current().link}>
+                                  {(link) => (
+                                    <Button
+                                      as="a"
+                                      href={link()}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                    >
+                                      {`Open ${name()}`}
+                                    </Button>
+                                  )}
+                                </Show>
+                              </div>
+                            </div>
+                          )}
+                        </Show>
                       )}
                     </Show>
                     <div class="flex flex-wrap justify-end gap-2">
@@ -252,11 +442,11 @@ export function TelegramConnectDialog(
                         onClick={() =>
                           void change(async () => {
                             await props.service.revoke(agentId(), row.id)
-                            setPairingLink(undefined)
+                            setPairing(undefined)
                           })
                         }
                       >
-                        Disconnect Telegram
+                        {`Disconnect ${name()}`}
                       </Button>
                     </div>
                   </section>
@@ -268,4 +458,18 @@ export function TelegramConnectDialog(
       </div>
     </ModalDialog>
   )
+}
+
+/**
+ * Settings › Connections › Messaging › Telegram: the shared dialog for Telegram, kept under its
+ * original name for existing callers.
+ */
+export function TelegramConnectDialog(
+  props: Readonly<{
+    agents: readonly AgentSummary[]
+    service: MessagingConnectionsService
+    onClose: () => void
+  }>
+) {
+  return <MessagingConnectDialog provider="telegram" {...props} />
 }

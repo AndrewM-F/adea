@@ -1,6 +1,6 @@
-// Settings › Connections › Messaging: Telegram connects a BotFather bot to the workspace's own Agents
-// (the lead first, with no Agent choice when there is only one), and Slack and Discord say plainly
-// that they are not available yet.
+// Settings › Connections › Messaging: Telegram, Slack and Discord each connect a bot the person
+// made to the workspace's own Agents (the lead first, with no Agent choice when there is only one),
+// through one shared gateway; one provider being unavailable never holds back another.
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { AgentHqApiClient, MessagingConnections } from '@adea-ai/api-client'
@@ -46,7 +46,7 @@ const notUsed = async () => {
   throw new Error('unused')
 }
 
-function fakeClient(state: MessagingConnections | undefined) {
+function fakeClient(state: MessagingConnections | undefined, canPair = false) {
   const listed: string[] = []
   const client = {
     listAgents: async () => [linked, octy],
@@ -57,6 +57,7 @@ function fakeClient(state: MessagingConnections | undefined) {
           return state
         },
         connect: notUsed,
+        ...(canPair ? { pair: notUsed } : {}),
         configure: notUsed,
         revoke: notUsed,
       },
@@ -88,7 +89,8 @@ describe('Messaging in Settings › Connections', () => {
     expect(root.textContent).toContain('Telegram')
     expect(root.textContent).toContain('Slack')
     expect(root.textContent).toContain('Discord')
-    expect(root.textContent?.match(/Not available yet/gu)?.length).toBe(2)
+    // An older host reports no Slack or Discord availability: those rows stay disabled.
+    expect(root.textContent?.match(/Needs Octy’s Pi host/gu)?.length).toBe(2)
     // Only the workspace's own Agents can take a chat app.
     expect(listed).toEqual(['agent-octy'])
     button(root, 'Connect')!.click()
@@ -100,6 +102,31 @@ describe('Messaging in Settings › Connections', () => {
     expect(document.querySelector('select')).toBeNull()
   })
 
+  test('Slack and Discord connect on their own, with their own steps', async () => {
+    const { client } = fakeClient(
+      {
+        bindings: [],
+        unsupported: [],
+        telegramAvailable: false,
+        available: { telegram: false, slack: true, discord: true },
+      },
+      true
+    )
+    const root = mount(client)
+    const connects = () =>
+      [...root.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Connect')
+    await until(
+      () => connects().filter((b) => !b.disabled).length === 2,
+      'Slack and Discord to be connectable'
+    )
+    expect(connects().map((b) => b.disabled)).toEqual([true, false, false])
+    connects()[1]!.click()
+    await until(() => document.querySelector('[data-slack-steps]') !== null)
+    expect(document.body.textContent).toContain('Message Octy from a direct message on Slack.')
+    expect(document.body.textContent).toContain('im:history')
+    expect(document.querySelector('input[name="appToken"]')).not.toBeNull()
+  })
+
   test('says what Telegram needs when the Pi host here cannot take it', async () => {
     const { client } = fakeClient({ bindings: [], unsupported: [], telegramAvailable: false })
     const root = mount(client)
@@ -107,10 +134,23 @@ describe('Messaging in Settings › Connections', () => {
     expect(button(root, 'Connect')?.disabled).toBe(true)
   })
 
+  test('says when this computer cannot run any chat app, not that the Pi host is missing', async () => {
+    const { client } = fakeClient({
+      bindings: [],
+      unsupported: ['telegram', 'slack', 'discord'],
+      telegramAvailable: false,
+      available: { telegram: false, slack: false, discord: false },
+    })
+    const root = mount(client)
+    await until(() => root.textContent?.includes('Not supported on this computer yet') ?? false)
+    expect(root.textContent?.match(/Not supported on this computer yet/gu)?.length).toBe(3)
+    expect(root.textContent).not.toContain('Needs Octy’s Pi host')
+  })
+
   test('a browser without Adea Desktop shows the rows but nothing to connect', async () => {
     const { client } = fakeClient(undefined)
     const root = mount(client)
-    await until(() => root.textContent?.includes('Needs Adea Desktop') ?? false)
+    await until(() => root.textContent?.includes('Needs ADEA Desktop') ?? false)
     expect(button(root, 'Connect')?.disabled).toBe(true)
   })
 

@@ -36,7 +36,12 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import { AgentSubtask } from './agent-subtask'
 import { childHandoff, subagentProgress } from './agent-subtask-handoff'
 import type { AgentTasksPort } from './agent-tasks-port'
-import { LeadApprovalDecision, pendingLeadApprovals } from './lead-approval-decision'
+import {
+  LeadApprovalDecision,
+  pendingLeadApprovals,
+  type PendingLeadApproval,
+} from './lead-approval-decision'
+import type { OctyRuleProposal } from './octy-rules-model'
 import { leadChildJobRows } from './lead-child-jobs-state'
 import { useLeadChildren } from './lead-children'
 import { useLeadTurnEvents } from './lead-turn-events'
@@ -132,6 +137,11 @@ export function TaskOverviewDetail(props: {
   now: number
   position: TaskDetailPosition
   isOwner?: boolean
+  /**
+   * Always allow on an approval (#448): makes the standing rule it proposes for the lead agent.
+   * Left out where the rules cannot be reached; approvals then offer Allow once and Deny.
+   */
+  alwaysAllow?: (proposal: OctyRuleProposal, approvalId: string) => Promise<unknown>
   onBack: () => void
   onComplete: (item: TaskOverviewItem) => Promise<unknown>
   /** Schedules or cancels one of the task's follow-ups; without it the task shows them read-only. */
@@ -574,6 +584,14 @@ export function TaskOverviewDetail(props: {
                                 <LeadApprovalDecision
                                   approvals={approvals()}
                                   canDecide={props.isOwner === true}
+                                  {...(props.alwaysAllow
+                                    ? {
+                                        onAlwaysAllow: (
+                                          approval: PendingLeadApproval,
+                                          proposal: OctyRuleProposal
+                                        ) => props.alwaysAllow!(proposal, approval.approvalId),
+                                      }
+                                    : {})}
                                   onDecide={(approval, decision) => {
                                     const dispatchId = turn()?.dispatchId
                                     if (!dispatchId)

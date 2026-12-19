@@ -144,6 +144,20 @@
       "import": "./dist/workspace-breadcrumbs.js",
       "default": "./dist/workspace-breadcrumbs.js"
     },
+    "./agent-automations-model": {
+      "types": "./dist/agent-automations-model.d.ts",
+      "solid": "./src/agent-automations-model.ts",
+      "development": "./src/agent-automations-model.ts",
+      "import": "./dist/agent-automations-model.js",
+      "default": "./dist/agent-automations-model.js"
+    },
+    "./agent-automations-agent": {
+      "types": "./dist/agent-automations-agent.d.ts",
+      "solid": "./src/agent-automations-agent.ts",
+      "development": "./src/agent-automations-agent.ts",
+      "import": "./dist/agent-automations-agent.js",
+      "default": "./dist/agent-automations-agent.js"
+    },
     "./agent-tasks": {
       "types": "./dist/agent-tasks.d.ts",
       "solid": "./src/agent-tasks.tsx",

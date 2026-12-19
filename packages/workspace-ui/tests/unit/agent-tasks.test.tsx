@@ -9,6 +9,7 @@ const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { AgentTasks } = await import('../../src/agent-tasks')
 const { promisesSettled, until } = await import('./until')
+const { encodeOctySuggestion } = await import('@adea-ai/types')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -482,7 +483,7 @@ test.each([
   )
   const waiting = document.querySelector('[aria-label="Waiting for approval"]')!
   expect(waiting.textContent).toContain('Push the release tag')
-  const approve = waiting.querySelector<HTMLButtonElement>('button[aria-label^="Approve"]')
+  const approve = waiting.querySelector<HTMLButtonElement>('button[aria-label^="Allow once"]')
   if (!isOwner) {
     expect(approve).toBeNull()
     expect(waiting.textContent).toContain('Waiting for the workspace owner to approve or deny.')
@@ -842,4 +843,166 @@ test('a job opens as the job itself, read through the turn that started it', asy
   expect(document.querySelector('[data-task-steps]')).toBeNull()
   expect(buttonNamed('Back to the task')).toBeUndefined()
   expect(document.querySelector('[aria-label="Reply to task"]')).toBeNull()
+})
+
+const workTabs = () => [...document.querySelectorAll('[aria-label="Agent work"] [role="tab"]')]
+
+test('with automations the header is Tasks and Automations; Automations shows the agent’s own (adea#441)', async () => {
+  const asked: string[] = []
+  const service = {
+    available: async (workspaceId: string) => {
+      asked.push(`available:${workspaceId}`)
+      return true
+    },
+    list: async () => [],
+    runs: async () => [],
+    stepWorker: async () => ({ enabled: false }),
+    checkouts: async () => [],
+  }
+  mount({
+    tasks: source([task({ id: 't1' })]).tasks,
+    automations: {
+      service: service as never,
+      agent: { id: 'octy', name: 'Octy', ownsHostAutomations: true },
+      header: <div data-pause-card="">Background work on</div>,
+    },
+  })
+  await until(() => workTabs().length === 2, 'the tabs')
+  expect(workTabs().map((tab) => tab.textContent)).toEqual(['Tasks', 'Automations'])
+  expect(asked).toEqual([])
+  ;(workTabs()[1] as HTMLElement).click()
+  await until(() => document.querySelector('[data-agent-automations]') !== null, 'the panel')
+  await shows('No automations yet.')
+  expect(asked).toEqual(['available:w'])
+  expect(document.querySelector('[data-pause-card]')).not.toBeNull()
+  expect(document.querySelector<HTMLElement>('[data-tasks-body]')!.hidden).toBe(true)
+  expect(document.querySelector('[data-task-add]')).toBeNull()
+  expect(buttonNamed('Search tasks')).toBeUndefined()
+  ;(workTabs()[0] as HTMLElement).click()
+  await until(
+    () => !document.querySelector<HTMLElement>('[data-tasks-body]')!.hidden,
+    'Tasks again'
+  )
+  expect(row('t1')).not.toBeNull()
+})
+
+test('without automations the header is Tasks alone', async () => {
+  mount({ tasks: source([]).tasks })
+  await shows('No tasks yet.')
+  expect(workTabs()).toEqual([])
+  expect(document.querySelector('h2')?.textContent).toBe('Tasks')
+})
+
+function resultsPort(asked: string[], tasks: unknown[] = []) {
+  return {
+    listArtifactsPage: async (workspaceId: string) => {
+      asked.push(`artifacts:${workspaceId}`)
+      return { artifacts: [] }
+    },
+    listTasks: async (workspaceId: string) => {
+      asked.push(`tasks:${workspaceId}`)
+      return tasks
+    },
+    listProjects: async () => [],
+  }
+}
+
+const quietAutomations = {
+  service: {
+    available: async () => true,
+    list: async () => [],
+    runs: async () => [],
+    stepWorker: async () => ({ enabled: false }),
+    checkouts: async () => [],
+  } as never,
+  agent: { id: 'octy', name: 'Octy', ownsHostAutomations: true },
+}
+
+test('Results is the third tab; it reads only when opened and hides the tasks (adea#447)', async () => {
+  const asked: string[] = []
+  mount({
+    tasks: source([task({ id: 't1' })]).tasks,
+    automations: quietAutomations,
+    results: { port: resultsPort(asked) as never, agent: { id: 'octy', name: 'Octy' } },
+  })
+  await until(() => workTabs().length === 3, 'the tabs')
+  expect(workTabs().map((tab) => tab.textContent)).toEqual(['Tasks', 'Automations', 'Results'])
+  expect(asked).toEqual([])
+  ;(workTabs()[2] as HTMLElement).click()
+  await until(() => document.querySelector('[data-agent-results]') !== null, 'the panel')
+  await shows('Octy has no results yet.')
+  expect(asked.toSorted()).toEqual(['artifacts:w', 'tasks:w'])
+  expect(document.querySelector<HTMLElement>('[data-tasks-body]')!.hidden).toBe(true)
+})
+
+test('Automations shows the lead’s Background work card above its list (adea#442)', async () => {
+  const service = {
+    available: async () => true,
+    list: async () => [],
+    runs: async () => [],
+    stepWorker: async () => ({ enabled: false }),
+    checkouts: async () => [],
+    background: async () => ({ state: 'running', revision: 0, lead: true, finishing: 0 }),
+  }
+  mount({
+    tasks: source([]).tasks,
+    automations: {
+      service: service as never,
+      agent: { id: 'octy', name: 'Octy', ownsHostAutomations: true },
+    },
+  })
+  await until(() => workTabs().length === 2, 'the tabs')
+  ;(workTabs()[1] as HTMLElement).click()
+  await until(() => document.querySelector('[data-agent-automations]') !== null, 'the panel')
+  await until(
+    () => document.querySelector('[aria-label="Background work"]') !== null,
+    'the Background work card'
+  )
+})
+
+test('the lead’s suggested tasks sit above the task groups; Accept refreshes the list (adea#446)', async () => {
+  const listed = source([task({ id: 't1' })])
+  const suggestionMessage = {
+    id: 'm1',
+    channelId: 'octy-channel',
+    sequence: 1,
+    sender: { kind: 'system', systemId: 'octy.suggestion' },
+    bodyText: encodeOctySuggestion({ title: 'Renew the certificate', why: 'It expires Friday' }),
+    createdAt: '2026-12-19T10:00:00.000Z',
+    updatedAt: '2026-12-19T10:00:00.000Z',
+    deleted: false,
+    version: 1,
+    artifactIds: [],
+    mentions: [],
+  }
+  const asked: string[] = []
+  const client = {
+    listMessages: async (_workspace: string, channelId: string) => {
+      asked.push(channelId)
+      return { messages: asked.length > 1 ? [] : [suggestionMessage] }
+    },
+    createTask: async () => ({ task: { id: 'task-2', version: 1, lifecycleState: 'created' } }),
+    queueTask: async () => ({ task: { id: 'task-2', version: 2, lifecycleState: 'queued' } }),
+    deleteMessage: async () => ({ message: {} }),
+  }
+  mount({
+    tasks: listed.tasks,
+    suggestions: {
+      client: client as never,
+      agent: { id: 'octy', name: 'Octy' },
+      channelId: 'octy-channel',
+    },
+  })
+  await shows('Renew the certificate')
+  expect(asked).toEqual(['octy-channel'])
+  const suggested = document.querySelector('section[aria-label="Suggested"]')!
+  expect(
+    suggested.compareDocumentPosition(row('t1')!) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  const refreshed = listed.calls.refreshed
+  ;[...suggested.querySelectorAll('button')]
+    .find((b) => b.textContent?.trim() === 'Accept')!
+    .click()
+  await until(() => listed.calls.refreshed > refreshed, 'the refresh')
+  await until(() => !text().includes('Renew the certificate'), 'the suggestion gone')
 })

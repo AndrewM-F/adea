@@ -138,7 +138,18 @@ import {
   deliverRunNotification,
   observedKinds,
 } from '../notifications/completion-sound'
-import { readNotificationPreferences } from '../notifications/notification-preferences'
+import {
+  readNotificationPreferences,
+  readNotificationPreferenceValues,
+} from '../notifications/notification-preferences'
+import { openActivityLedger, type ActivityLedger } from '../notifications/activity-ledger'
+import {
+  createActivityDelivery,
+  harnessRunActivityEvent,
+  runtimeScopeKey,
+} from '../notifications/activity-delivery'
+import { createNativeActivityDestination } from '../notifications/native-activity-destination'
+import { createNotificationPermission } from '../notifications/notification-permission'
 import { createFileStreamRelay, FILE_STREAM_RELAY_EVENT } from '../dev-runtime/stream-relay'
 import { createOwnerApprovalVerifier } from '../dev-runtime/authority'
 import {
@@ -212,6 +223,11 @@ import {
   requestDeveloperStart,
 } from '../developer-handoff'
 import { createDeviceLocalAgent } from '../local-agent'
+import {
+  createMessagingTokenStore,
+  MESSAGING_TOKENS_ACCOUNT,
+} from '../local-agent/messaging/token-store'
+import { localActivityScopeKey } from '../local-agent/service'
 import { requestLocalServeInvite } from '../cli/direct'
 import { cliDataDir } from '../cli/state'
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
@@ -230,6 +246,7 @@ import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-cr
 import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createAutomationsHost } from '../pi-device/local-automations'
+import { createStandingRulesHost } from '../pi-device/local-standing-rules'
 import {
   createAutomationStepWorker,
   automationStepWorkerFile,
@@ -935,6 +952,61 @@ const completionSoundPlayer = createCompletionSoundPlayer({
   dataDir: DATA_DIR,
   pickFile: () => pickFiles({}),
 })
+// Background updates (adea#439): one persistent record per event and destination, so a replay
+// after a reconnect or restart notifies nothing new. Opened on first use; a record that cannot open
+// falls back to one kept in memory for this run, so notifications never stop the app.
+let activityLedgerOpened: ActivityLedger | undefined
+const activityLedger = new Proxy({} as ActivityLedger, {
+  get(_target, key) {
+    if (!activityLedgerOpened) {
+      try {
+        activityLedgerOpened = openActivityLedger(
+          join(DATA_DIR, 'desktop-state', 'activity-deliveries.sqlite')
+        )
+      } catch {
+        activityLedgerOpened = openActivityLedger(':memory:')
+      }
+    }
+    return Reflect.get(activityLedgerOpened, key, activityLedgerOpened)
+  },
+})
+const nativeActivity = createNativeActivityDestination({
+  api: () => Utils,
+  settings: () => readNotificationPreferences(DATA_DIR),
+  playCompletion: (sound) => completionSoundPlayer.play(sound),
+  permission: async () => (await createNotificationPermission({ macPermissions }).status()).state,
+})
+const activityDelivery = createActivityDelivery({
+  ledger: activityLedger,
+  destinations: () => [nativeActivity],
+  preferences: () => readNotificationPreferenceValues(DATA_DIR),
+  scopes: () => {
+    const scopes = [runtimeScopeKey(identity.currentScope())]
+    try {
+      scopes.push(localActivityScopeKey(localAgent.localWorkspaceId()))
+    } catch {
+      // The device identity is not readable yet: only the runtime scope is served.
+    }
+    return scopes
+  },
+  // A conversation run was already checked against what is on screen; an agent's task or turn is
+  // in front whenever ADEA is, where its message in the conversation already tells the person.
+  foreground: (event) => event.source !== 'run' && desktopWindowFocused,
+})
+// Quiet hours end and the coalescing window passes on the clock: look once a minute, and read the
+// OS permission every few minutes. Settled records older than 30 days are forgotten daily.
+const ACTIVITY_RETENTION_MS = 30 * 24 * 60 * 60_000
+let activityTicks = 0
+setInterval(() => {
+  try {
+    if (activityTicks % 5 === 0) void nativeActivity.refresh()
+    if (activityTicks % 1440 === 0) activityLedger.prune(Date.now() - ACTIVITY_RETENTION_MS)
+    activityTicks++
+    activityDelivery.flush()
+  } catch {
+    // Presentation never affects the shell.
+  }
+}, 60_000).unref?.()
 // Settings › Device sync: the persisted choice (off by default) that the Pi device manager reads
 // on every reconcile; `piDevice` is declared below and only reached once a command or reconcile
 // runs.
@@ -1017,19 +1089,35 @@ const directMachines = createDeviceDirectMachines(
 const machineProviderKeys = createDeviceMachineProviderKeys(DATA_DIR, credentialStore, () =>
   opaqueId('crd', Date.now())
 )
+// Chat-app bot tokens: one Keychain item per binding on macOS; on Linux one Secret Service item
+// holding them all (token-store.ts), since Bun.secrets reads only accounts declared at boot. Windows
+// stays off: Credential Manager caps an item at 2.5 KB, which eight Slack bindings can pass. Without
+// a store the gateway is off and the Channels rows say this computer is not supported.
+const messagingService = isolatedCredentialServiceName(
+  'com.adea.desktop.messaging',
+  ACTIVE_DESKTOP_PROFILE
+)
+const messagingSecrets =
+  process.platform === 'darwin'
+    ? createSystemKeychainPort({ service: messagingService })
+    : process.platform === 'linux'
+      ? await createPlatformKeychainPort({
+          service: messagingService,
+          accounts: [MESSAGING_TOKENS_ACCOUNT],
+          onWriteFailure: (problem) =>
+            shellLog(`desktop shell: the OS keyring refused a messaging token write (${problem})`),
+        }).then((port) => {
+          if (port.problem === null) return createMessagingTokenStore(port)
+          shellLog(
+            `desktop shell: messaging is off, the OS keyring is unavailable (${port.problem})`
+          )
+          return undefined
+        })
+      : undefined
 const localAgent = createDeviceLocalAgent({
   dataDir: DATA_DIR,
   credentialStore,
-  ...(process.platform === 'darwin'
-    ? {
-        messagingSecrets: createSystemKeychainPort({
-          service: isolatedCredentialServiceName(
-            'com.adea.desktop.messaging',
-            ACTIVE_DESKTOP_PROFILE
-          ),
-        }),
-      }
-    : {}),
+  ...(messagingSecrets ? { messagingSecrets } : {}),
   authorizeMessaging: (workspaceId) =>
     identity.currentScope().workspaceId === workspaceId &&
     !workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }),
@@ -1083,6 +1171,7 @@ const localAgent = createDeviceLocalAgent({
     ACTIVE_DESKTOP_PROFILE
   ),
   log: shellLog,
+  activity: (event) => void activityDelivery.deliver(event),
 })
 // Restart the connector from durable opt-ins. A locked vault cannot block desktop startup.
 try {
@@ -1262,6 +1351,8 @@ const automationStepWorker = createAutomationStepWorker({
   },
 })
 automationStepWorker.start()
+// An agent's standing rules (#448), kept by this machine's Pi host under its tool policy.
+const standingRules = createStandingRulesHost({ host: () => piDevice.localHost() })
 const baseInvoke = createCommandSurface(DATA_DIR, {
   promptLinks: { take: () => promptLinkInbox.take() },
   macPermissions,
@@ -1270,6 +1361,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   usageLimits,
   providerProfiles,
   automations,
+  standingRules,
   authStore,
   sessionRefresher,
   appVersion: APP_VERSION,
@@ -1602,11 +1694,18 @@ function composeHost(scope = identity.currentScope()): {
     windowFocused: () => desktopWindowFocused,
     enabledKinds: () => observedKinds(readNotificationPreferences(DATA_DIR)),
     request: (intent) => {
-      deliverRunNotification(intent, readNotificationPreferences(DATA_DIR), {
-        notify: (notification, options) =>
-          void requestNativeChatNotification(Utils, notification, options),
-        playCompletion: (sound) => completionSoundPlayer.play(sound),
-      })
+      const settings = readNotificationPreferences(DATA_DIR)
+      const outcomes = activityDelivery.deliver(
+        harnessRunActivityEvent(intent, runtimeScopeKey(scope))
+      )
+      // With Turn finished off the completion chime still plays, as before; quiet hours and
+      // replays keep it silent too.
+      if (intent.kind === 'completed' && outcomes.some((outcome) => outcome.reason === 'opted_out'))
+        deliverRunNotification(intent, settings, {
+          notify: (notification, options) =>
+            void requestNativeChatNotification(Utils, notification, options),
+          playCompletion: (sound) => completionSoundPlayer.play(sound),
+        })
     },
   })
   let nextHost: Partial<DevRuntimeHost>

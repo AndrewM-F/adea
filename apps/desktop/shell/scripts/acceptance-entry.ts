@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = '8e24a04a1f48ccc15fdc737cfe2ee7649842d1fe9bb43b36cda5ed690f3a1f14'
+export const SOURCE_SHA256 = '4375c22398768dc40afd354029e6821804220f6056fbf42091e560e1e8a92475'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
@@ -40,22 +40,29 @@ export function acceptanceEntryFrom(source: string): string {
     'const usageLimitKeys = await createPlatformKeychainPort({',
     'const usageLimitKeys = Object.assign(createAcceptanceMemoryKeychainPort(), { problem: null }, {'
   )
-  // Acceptance has no Telegram bot or OS credential store.
+  // Acceptance has no chat-app bot or OS credential store: the messaging gateway stays off.
   result = replaceExactlyOnce(result, '  createSystemKeychainPort,\n', '')
   result = replaceExactlyOnce(
     result,
-    `  ...(process.platform === 'darwin'
-    ? {
-        messagingSecrets: createSystemKeychainPort({
-          service: isolatedCredentialServiceName(
-            'com.adea.desktop.messaging',
-            ACTIVE_DESKTOP_PROFILE
-          ),
-        }),
-      }
-    : {}),
+    `const messagingSecrets =
+  process.platform === 'darwin'
+    ? createSystemKeychainPort({ service: messagingService })
+    : process.platform === 'linux'
+      ? await createPlatformKeychainPort({
+          service: messagingService,
+          accounts: [MESSAGING_TOKENS_ACCOUNT],
+          onWriteFailure: (problem) =>
+            shellLog(\`desktop shell: the OS keyring refused a messaging token write (\${problem})\`),
+        }).then((port) => {
+          if (port.problem === null) return createMessagingTokenStore(port)
+          shellLog(
+            \`desktop shell: messaging is off, the OS keyring is unavailable (\${port.problem})\`
+          )
+          return undefined
+        })
+      : undefined
 `,
-    ''
+    'const messagingSecrets = undefined\n'
   )
   result = replaceExactlyOnce(
     result,

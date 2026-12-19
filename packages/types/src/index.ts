@@ -22,6 +22,7 @@ export * from './identifiers'
 export * from './management'
 export * from './migration-snapshot'
 export * from './native-session-inventory'
+export * from './octy-proactive'
 export type * from './portable-export'
 export * from './retained-child-observation'
 
@@ -57,7 +58,12 @@ export const workspacePermissions = [
 
 export type WorkspacePermission = (typeof workspacePermissions)[number]
 
-export type AgentLifecycleState = 'active' | 'archived' | 'configuration_error'
+/**
+ * `draft` is an agent imported from a setup bundle (#443) and not enabled yet: it is listed and can
+ * be customized, but takes no turns and joins no conversation until the person enables it. Only a
+ * machine's own agents can be drafts today; the signed-in roster has no draft state.
+ */
+export type AgentLifecycleState = 'active' | 'archived' | 'configuration_error' | 'draft'
 /** Read-time availability; only the exact saved pin is checked, never a newer version. */
 export type AgentProfileState =
   | 'available'
@@ -128,6 +134,11 @@ export type AgentSummary = {
    * and in no other agent's (`/agents/<id>/memory`). Absent where nothing serves that route.
    */
   keepsMemory?: boolean
+  /**
+   * Holds its own profile settings: instructions, the skills turned on for it, an optional model and
+   * effort, and where it runs (`/agents/<id>/profile`). Absent where nothing serves that route.
+   */
+  profileSettings?: boolean
   /**
    * An agent that lives with a provider (a Grok Bot, an OpenAI dot), linked from this machine
    * (#387). It answers in the provider, with the provider's one memory for every chat it is in

@@ -89,6 +89,27 @@ export const BASELINED_ORIGINS: readonly (AllowedOrigin & { files?: readonly str
     files: ['apps/desktop/shell/src/local-agent/messaging/connector.ts'],
   },
   {
+    origin: 'https://slack.com',
+    reason:
+      "Slack's Web API and Socket Mode handshake, which the shell's messaging gateway calls only for the direct message a person paired with their own Slack app's tokens (shell process, never the webview)",
+    files: ['apps/desktop/shell/src/local-agent/messaging/slack.ts'],
+  },
+  {
+    origin: 'https://discord.com',
+    reason:
+      "Discord's REST API and Gateway lookup, which the shell's messaging gateway calls only for the direct message a person paired with their own private bot, plus the bot profile link the connector returns for the person to open (shell process, never the webview)",
+    files: [
+      'apps/desktop/shell/src/local-agent/messaging/discord.ts',
+      'apps/desktop/shell/src/local-agent/messaging/connector.ts',
+    ],
+  },
+  {
+    origin: 'https://gitlab.com',
+    reason:
+      'the project address Discord requires inside its DiscordBot User-Agent header; the shell never fetches it',
+    files: ['apps/desktop/shell/src/local-agent/messaging/discord.ts'],
+  },
+  {
     origin: 'https://registry.npmjs.org',
     reason: 'the shell reads public package metadata for user-installed harness version checks',
     files: ['apps/desktop/shell/src/dev-runtime/harness/update.ts'],

@@ -1,6 +1,6 @@
-import type { ApiExternalAgentLink } from '@adea-ai/api-client'
-import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
-import { Bot, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
+import type { ApiExternalAgentLink, MessagingConnectionsService } from '@adea-ai/api-client'
+import { isDeviceLeadProfilePin, type AgentSummary, type ProjectSummary } from '@adea-ai/types'
+import { Bot, Download, FileUp, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
 import {
   createMemo,
   createSignal,
@@ -13,7 +13,17 @@ import {
   type Accessor,
 } from 'solid-js'
 
+import { AgentChannelsSection } from './agent-channels-section'
 import { AgentMemorySection, type AgentMemoryService } from './agent-memory-section'
+import {
+  createAgentSetupService,
+  type AgentSetupDeps,
+  type AgentSetupService,
+} from './agent-setup-model'
+import { AgentNotificationsSection } from './agent-notifications-section'
+import { AgentProfileSection, type AgentProfileService } from './agent-profile-section'
+import { AgentRulesSection } from './agent-rules-section'
+import type { OctyRulesService } from './octy-rules-model'
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
@@ -26,6 +36,7 @@ import {
 } from './agent-profile-options'
 import { agentProfileStateNotice } from './agent-profile-state'
 import type { ExternalAgentService } from './external-agent-connect'
+import type { WorkspaceSettingsProvider } from './platform'
 import { EXTERNAL_PROVIDER_LABELS, EXTERNAL_PROVIDERS } from './external-agent-labels'
 import { keyedRows } from './keyed-rows'
 import { profilePhotoFromFile } from './local-profile'
@@ -55,7 +66,7 @@ import {
   CardTitle,
 } from '@adea-ai/ui/components/ui/card'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -71,7 +82,10 @@ import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 /** `requestId` stays the same across retries of one deliberate action, so a lost response cannot fork the topic. */
-export type NewConversationRequest = Readonly<{ requestId: string; title: string }>
+export type NewConversationRequest = Readonly<{
+  requestId: string
+  title: string
+}>
 
 export type AgentCustomizationInput = Readonly<{
   avatarRef: string | null
@@ -102,11 +116,37 @@ type Props = Readonly<{
   projects: readonly ProjectSummary[]
   /** The saved facts of an Agent that keeps memory; left out where none is kept. */
   memory?: AgentMemoryService
+  /** This computer's preferences, for each agent's Notifications; left out where none is kept. */
+  notifications?: WorkspaceSettingsProvider
+  /** An Agent's profile settings and skills (`profileSettings`); left out where none are kept. */
+  profile?: AgentProfileService
+  /**
+   * An Agent's standing rules (#448), kept by the Control Plane on the machine that runs it; left
+   * out where the client cannot reach them, and the Customize dialog then shows no Rules.
+   */
+  rules?: OctyRulesService
+  /** Each agent's Channels (Telegram, Slack, Discord); left out where ADEA Desktop is not here. */
+  messaging?: MessagingConnectionsService
   /** Agents that live with a provider, linked from this machine (#387); left out elsewhere. */
   externalAgents?: ExternalAgentService
   /** A linked agent was made or changed: the roster reads the agents again. */
   onExternalAgentsChanged?: () => void
+  /** Export setup in Customize, and Import setup where drafts are kept (#443). */
+  setup?: AgentSetupDeps
+  /** A draft was imported or enabled: the roster reads the agents again. */
+  onSetupChanged?: () => void
 }>
+
+const AgentSetupExportDialog = lazy(() =>
+  import('./agent-setup-dialogs').then((module) => ({
+    default: module.AgentSetupExportDialog,
+  }))
+)
+const AgentSetupImportDialog = lazy(() =>
+  import('./agent-setup-dialogs').then((module) => ({
+    default: module.AgentSetupImportDialog,
+  }))
+)
 
 const ExternalAgentConnectDialog = lazy(() =>
   import('./external-agent-connect').then((module) => ({
@@ -257,6 +297,7 @@ function AgentRosterCard(props: {
   createNoticeToast(startError, { key: 'agent-start-conversation-error' })
   let pendingRequestId: string | undefined
   const role = () => agent().roleSummary ?? 'No role summary yet.'
+  const draft = () => agent().lifecycleState === 'draft'
   return (
     <Card
       role="article"
@@ -322,25 +363,40 @@ function AgentRosterCard(props: {
           when={naming()}
           fallback={
             <div class="flex min-w-0 flex-1 items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                class="min-w-0 flex-1 basis-0"
-                onClick={() => props.onMessage(agent())}
+              <Show
+                when={!draft()}
+                fallback={
+                  // A draft takes no turns: it is reviewed and enabled in Customize first.
+                  <Button
+                    type="button"
+                    variant="outline"
+                    class="min-w-0 flex-1 basis-0"
+                    onClick={() => props.onCustomize(agent())}
+                  >
+                    <span class="truncate">Review draft</span>
+                  </Button>
+                }
               >
-                <MessageCircle aria-hidden="true" />
-                <span class="truncate">Open chat</span>
-              </Button>
-              <ActionButton
-                type="button"
-                variant="outline"
-                size="icon-md"
-                aria-label={`New conversation with ${agent().name}`}
-                tooltip="New conversation"
-                onClick={() => setNaming(true)}
-              >
-                <Plus aria-hidden="true" />
-              </ActionButton>
+                <Button
+                  type="button"
+                  variant="outline"
+                  class="min-w-0 flex-1 basis-0"
+                  onClick={() => props.onMessage(agent())}
+                >
+                  <MessageCircle aria-hidden="true" />
+                  <span class="truncate">Open chat</span>
+                </Button>
+                <ActionButton
+                  type="button"
+                  variant="outline"
+                  size="icon-md"
+                  aria-label={`New conversation with ${agent().name}`}
+                  tooltip="New conversation"
+                  onClick={() => setNaming(true)}
+                >
+                  <Plus aria-hidden="true" />
+                </ActionButton>
+              </Show>
               <ActionButton
                 type="button"
                 variant="outline"
@@ -412,6 +468,8 @@ function AgentRosterCard(props: {
 export function AgentRoster(props: Props) {
   const [creating, setCreating] = createSignal(false)
   const [connectProvider, setConnectProvider] = createSignal<ExternalProvider | undefined>()
+  const [importing, setImporting] = createSignal(false)
+  const setup = createMemo(() => (props.setup ? createAgentSetupService(props.setup) : undefined))
   // Keep the opening revision through refetches; a concurrent edit must conflict.
   const [editingAgent, setEditingAgent] = createSignal<AgentSummary | null>(null)
   const [error, setError] = createSignal<string | null>(null)
@@ -463,17 +521,36 @@ export function AgentRoster(props: Props) {
         <Heading as="h1" size="title" id="agent-roster-title">
           Agents
         </Heading>
-        <Button
-          type="button"
-          onClick={() => {
-            setError(null)
-            setCreating(true)
-          }}
-        >
-          <Plus aria-hidden="true" />
-          New Agent
-        </Button>
+        <div class="flex items-center gap-2">
+          <Show when={setup()?.importing}>
+            <Button type="button" variant="outline" onClick={() => setImporting(true)}>
+              <FileUp aria-hidden="true" />
+              Import setup
+            </Button>
+          </Show>
+          <Button
+            type="button"
+            onClick={() => {
+              setError(null)
+              setCreating(true)
+            }}
+          >
+            <Plus aria-hidden="true" />
+            New Agent
+          </Button>
+        </div>
       </header>
+      <Show when={importing() && setup()?.importing}>
+        {(service) => (
+          <Loading fallback={null}>
+            <AgentSetupImportDialog
+              service={service()}
+              onClose={() => setImporting(false)}
+              onImported={() => props.onSetupChanged?.()}
+            />
+          </Loading>
+        )}
+      </Show>
       <Show when={connectProvider() && props.externalAgents}>
         {(service) => (
           <Loading fallback={null}>
@@ -535,6 +612,15 @@ export function AgentRoster(props: Props) {
             }}
             projects={props.projects}
             memory={props.memory}
+            setup={setup()}
+            onEnabled={() => {
+              setEditingAgent(null)
+              props.onSetupChanged?.()
+            }}
+            {...(props.notifications ? { notifications: props.notifications } : {})}
+            profile={props.profile}
+            {...(props.rules ? { rules: props.rules } : {})}
+            {...(props.messaging ? { messaging: props.messaging } : {})}
           />
         )}
       </Show>
@@ -572,8 +658,37 @@ function AgentCustomizationForm(props: {
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
   memory?: AgentMemoryService
+  setup?: AgentSetupService
+  onEnabled?: () => void
+  notifications?: WorkspaceSettingsProvider
+  profile?: AgentProfileService
+  rules?: OctyRulesService
+  messaging?: MessagingConnectionsService
   readImage?: (file: Blob) => Promise<string>
 }) {
+  const draft = () => props.agent.lifecycleState === 'draft'
+  const [exporting, setExporting] = createSignal(false)
+  const [enabling, setEnabling] = createSignal(false)
+  // A plain flag, not the signal: a second press in the same turn must see the first one.
+  let enablingNow = false
+  const enable = async () => {
+    const service = props.setup?.importing
+    if (!service || enablingNow) return
+    enablingNow = true
+    setEnabling(true)
+    try {
+      await service.enable(props.agent)
+      notifySuccess(`${props.agent.name} is on`, { key: 'agent-setup-enable' })
+      props.onEnabled?.()
+    } catch {
+      notifyError('Couldn’t enable this agent. Try again.', {
+        key: 'agent-setup-enable',
+      })
+    } finally {
+      enablingNow = false
+      setEnabling(false)
+    }
+  }
   // The chosen Project lives in a signal so a refreshed project list, which rebuilds
   // the native options, keeps the user's choice instead of resetting the select.
   const [projectId, setProjectId] = createSignal(untrack(() => props.agent.projectId ?? ''))
@@ -705,26 +820,65 @@ function AgentCustomizationForm(props: {
             selected={selectedAgentProfileOption(props.profiles, props.agent.profile)}
           />
         </div>
+        {/* Sections in the canvas order: Profile, Skills, Rules, Memory, Notifications, Channels;
+            Export setup is the footer's. */}
+        <Show when={props.agent.profileSettings && props.profile}>
+          {(profile) => <AgentProfileSection agent={props.agent} service={profile()} />}
+        </Show>
+        {/* Rules apply to the turns this machine's Pi host runs: the Octy lead profile's. */}
+        <Show
+          when={
+            isDeviceLeadProfilePin({
+              profileId: props.agent.profile.id,
+              profileVersion: props.agent.profile.version,
+            }) && props.rules
+          }
+        >
+          {(rules) => <AgentRulesSection agent={props.agent} service={rules()} />}
+        </Show>
         <Show when={props.agent.keepsMemory && props.memory}>
           {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
         </Show>
+        <Show when={!props.agent.external && props.notifications}>
+          {(settings) => <AgentNotificationsSection agent={props.agent} settings={settings()} />}
+        </Show>
+        <Show when={!props.agent.external && props.messaging}>
+          {(messaging) => <AgentChannelsSection agent={props.agent} service={messaging()} />}
+        </Show>
         <div class="flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={props.busy}>
+          <Show when={draft() && props.setup?.importing}>
+            <Button type="button" disabled={props.busy || enabling()} onClick={() => void enable()}>
+              <Show when={enabling()}>
+                <Spinner size="inline" label={false} />
+              </Show>
+              Enable
+            </Button>
+          </Show>
+          <Button type="submit" variant={draft() ? 'outline' : 'default'} disabled={props.busy}>
             <Show when={props.busy}>
               <Spinner size="inline" label={false} />
             </Show>
             Save changes
           </Button>
+          <Show when={props.setup && !props.agent.external}>
+            <Button type="button" variant="outline" onClick={() => setExporting(true)}>
+              <Download aria-hidden="true" />
+              Export setup
+            </Button>
+          </Show>
           <AlertDialog>
             <AlertDialogTrigger as={Button} type="button" variant="outline" disabled={props.busy}>
-              Archive Agent
+              {draft() ? 'Discard draft' : 'Archive Agent'}
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>{`Archive ${props.agent.name}`}</AlertDialogTitle>
+                <AlertDialogTitle>
+                  {draft() ? `Discard ${props.agent.name}` : `Archive ${props.agent.name}`}
+                </AlertDialogTitle>
                 <AlertDialogDescription>
-                  Archive this Agent? Durable conversations and history remain linked to its stable
-                  identity.
+                  {draft()
+                    ? 'Discard this draft? Nothing else changes, including the agent it came from.'
+                    : 'Archive this Agent? Durable conversations and history remain linked to its stable identity.'}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -738,13 +892,24 @@ function AgentCustomizationForm(props: {
                   disabled={props.busy}
                   onClick={() => void props.onArchive(props.agent)}
                 >
-                  Confirm archive
+                  {draft() ? 'Discard draft' : 'Confirm archive'}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
         </div>
       </form>
+      <Show when={exporting() && props.setup}>
+        {(service) => (
+          <Loading fallback={null}>
+            <AgentSetupExportDialog
+              agent={props.agent}
+              service={service()}
+              onClose={() => setExporting(false)}
+            />
+          </Loading>
+        )}
+      </Show>
     </ModalDialog>
   )
 }

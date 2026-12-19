@@ -12,6 +12,12 @@ import {
 } from '@adea-ai/types'
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 
+import {
+  backgroundAdmission,
+  readBackgroundHold,
+  type BackgroundAdmission,
+} from './background-admission'
+import type { BackgroundWorkHold } from './platform'
 import { leadFundingBinding, leadTurnRefusalState } from './lead-turn-state'
 import { createClientRequestId } from './request-id'
 
@@ -44,6 +50,8 @@ const PRIORITY_ORDER: Readonly<Record<TaskSummary['priority'], number>> = {
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 const POLL_MS = 3_000
 const RETRY_MS = 30_000
+/** A card held by paused background work is looked at again this often, to start soon on resume. */
+const HELD_RETRY_MS = 10_000
 /** The runs this machine started, so a reload resumes them and never adopts a person's task. */
 const RUNS_KEY = 'adea.task-runs.v1'
 
@@ -159,6 +167,15 @@ export function taskPrompt(task: TaskSummary): string {
   ].join('\n')
 }
 
+/** Why paused or unconfirmed background work holds a queued card, in words for the card. */
+export function taskRunHeldCopy(
+  admission: Extract<BackgroundAdmission, { admitted: false }>
+): string {
+  return admission.reason === 'background_paused'
+    ? 'Background work is paused. Resume to let Octy start it.'
+    : 'Waiting to confirm background work is on.'
+}
+
 /** Why the lead could not take a task, in words for its card. */
 export function taskRunBlockedCopy(error: unknown): string {
   if (error instanceof MachineNotConnectedError) return 'Waiting for your machine to connect.'
@@ -194,6 +211,13 @@ export function createTaskAgentRunner(options: {
   review?: () => boolean
   /** Re-reads the board after the runner moved a task. */
   refresh: () => void
+  /**
+   * Reads the lead's background-work hold now (adea#442). A card queued for Octy is unattended
+   * work: it starts only while the hold says on. Absent where the host keeps no holds.
+   */
+  backgroundHold?: () =>
+    | ((workspaceId: string, lead: AgentSummary) => Promise<BackgroundWorkHold>)
+    | undefined
   sleep?: (ms: number) => Promise<void>
   now?: () => number
 }) {
@@ -218,6 +242,23 @@ export function createTaskAgentRunner(options: {
   })
 
   const live = (run: number) => !disposed && run === generation && options.enabled()
+
+  /**
+   * Whether the lead may start a queued card now, from a hold read for this decision. Checked
+   * before any write and again just before the claim: a pause that lands first holds the card; a
+   * claim that lands first started it, and the task keeps its own Stop.
+   */
+  async function admission(workspaceId: string, lead: AgentSummary) {
+    const read = options.backgroundHold?.()
+    const current = await readBackgroundHold(read && (() => read(workspaceId, lead)))
+    return backgroundAdmission(current, { kind: 'kanban_card' })
+  }
+
+  /** Leaves a held card queued, with why, and looks again shortly. */
+  function holdCard(taskId: string, held: Extract<BackgroundAdmission, { admitted: false }>) {
+    note(taskId, { tone: 'blocked', text: taskRunHeldCopy(held) })
+    retryAt.set(taskId, now() + HELD_RETRY_MS)
+  }
 
   /** Replays the runner's recorded start: answered only if that very start was applied. */
   async function startLanded(workspaceId: string, run: Run): Promise<boolean> {
@@ -412,6 +453,9 @@ export function createTaskAgentRunner(options: {
 
   /** Picks up one queued task: its conversation, the lead's turn, then In progress. */
   async function take(workspaceId: string, task: TaskSummary, lead: AgentSummary, epoch: number) {
+    const first = await admission(workspaceId, lead)
+    if (!first.admitted) return holdCard(task.id, first)
+    if (!live(epoch)) return
     note(task.id, { tone: 'progress', text: 'Octy is picking this up.' })
     const channelId = await conversationOf(workspaceId, task, lead, epoch)
     if (!channelId) return
@@ -437,6 +481,15 @@ export function createTaskAgentRunner(options: {
       note(task.id, undefined)
       return
     }
+    // The admission boundary: the hold is read once more right before the claim. The turn stays
+    // undispatched and the task queued, so a resume picks it up on the same conversation.
+    const claim = await admission(workspaceId, lead)
+    if (!claim.admitted) {
+      holdCard(task.id, claim)
+      options.refresh()
+      return
+    }
+    if (!live(epoch)) return
     if (!current.agentId)
       current = (
         await options.client.assignTask(

@@ -20,7 +20,11 @@ export function AgentTasksView() {
           approvals={tasks().approvals}
           memoryProposals={tasks().memoryProposals}
           isOwner={tasks().isOwner}
+          alwaysAllow={tasks().alwaysAllow}
           access={tasks().access}
+          automations={tasks().automations}
+          results={tasks().results}
+          suggestions={tasks().suggestions}
           onOpenSession={tasks().onOpenSession}
           renderAgentPane={tasks().renderAgentPane}
           onClose={tasks().onClose}

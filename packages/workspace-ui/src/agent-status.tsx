@@ -20,21 +20,34 @@ export function agentStatusModel(agent: AgentSummary) {
   const { lifecycleState, profile } = agent
   const archived = lifecycleState === 'archived'
   const configurationError = lifecycleState === 'configuration_error'
+  const draft = lifecycleState === 'draft'
   const configuration = archived
     ? { label: 'Archived', short: 'Archived', tone: 'muted' as const }
-    : profile.state === 'unavailable'
-      ? { label: 'Profile unavailable', short: 'Profile unavailable', tone: 'unknown' as const }
-      : configurationError || profile.state !== 'available'
-        ? { label: 'Needs configuration', short: 'Needs setup', tone: 'warning' as const }
-        : { label: 'Configured', short: 'Ready', tone: 'ready' as const }
+    : draft
+      ? { label: 'Draft', short: 'Draft', tone: 'muted' as const }
+      : profile.state === 'unavailable'
+        ? {
+            label: 'Profile unavailable',
+            short: 'Profile unavailable',
+            tone: 'unknown' as const,
+          }
+        : configurationError || profile.state !== 'available'
+          ? {
+              label: 'Needs configuration',
+              short: 'Needs setup',
+              tone: 'warning' as const,
+            }
+          : { label: 'Configured', short: 'Ready', tone: 'ready' as const }
   return Object.freeze({
     configuration: Object.freeze({
       ...configuration,
       detail: archived
         ? 'Archived Agent.'
-        : configurationError
-          ? 'Review configuration.'
-          : agentProfileStateNotice(profile),
+        : draft
+          ? 'Imported setup. Off until you enable it in Customize.'
+          : configurationError
+            ? 'Review configuration.'
+            : agentProfileStateNotice(profile),
     }),
   })
 }

@@ -57,7 +57,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { CornerBadge, cornerBadgeLabel } from '@adea-ai/ui/components/ui/badge'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from '@lucide/solid'
-import type { WorkspaceSummary } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, type WorkspaceSummary } from '@adea-ai/types'
 import {
   AGENT_TASKS_OVERLAY_QUERY,
   tasksConversationId,
@@ -70,8 +70,10 @@ import type {
   UsageLimitAccount,
   WorkspacePlatformServices,
   WorkspacePluginsProvider,
+  OctyRuleDraft,
 } from '@adea-ai/workspace-ui/platform'
 import type { RegistryPluginsProviderOptions } from '@adea-ai/workspace-ui/plugins'
+import { automationsAgentFor } from '@adea-ai/workspace-ui/agent-automations-agent'
 import { installComposerSendKey } from '@adea-ai/workspace-ui/composer-send-key'
 import {
   captureDialogBackgroundState,
@@ -2229,6 +2231,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       workspaceHost: breadcrumbHostFor('agent'),
     },
   }
+  // The agent of the conversation Tasks follows; its Automations and Results show only its own.
+  const tasksAgents = useAgentListQuery(props.client, () => props.activeWorkspace?.id)
+  const tasksAgent = () =>
+    automationsAgentFor({
+      workspaceId: props.activeWorkspace?.id,
+      channelId: tasksChannelId(),
+      channels: settledData(homeChannels) ?? [],
+      agents: settledData(tasksAgents) ?? [],
+    })
   // Tasks, the right utilities of Agent and Virtual: the workspace's tasks, each one's steps, and
   // its lead and child jobs. Task records are read only while the sidebar is open.
   const tasksSource = useAgentTasksSource(
@@ -2280,8 +2291,59 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get isOwner() {
       return viewerOwnsWorkspace()
     },
+    // Always allow on the lead's approvals (#448): a rule for the Octy lead, kept by this
+    // machine's Pi host. Absent where no host keeps rules; approvals then offer Allow once.
+    get alwaysAllow() {
+      const rules = props.services.standingRules
+      const workspaceId = props.activeWorkspace?.id
+      if (!rules || !workspaceId) return undefined
+      return (proposal: OctyRuleDraft, approvalId: string) =>
+        rules.grant(
+          { workspaceId, profileId: DEVICE_LEAD_PROFILE_PIN.profileId },
+          {
+            tool: proposal.tool,
+            action: proposal.action,
+            scope: proposal.scope,
+            label: proposal.label,
+          },
+          approvalId
+        )
+    },
     get access() {
       return { state: relayAccess(), onReview: () => openSettings('machines') }
+    },
+    // Agent view's Automations tab: the shown agent's automations on this computer (desktop only).
+    get automations() {
+      const service = props.services.automations
+      return service ? { service, agent: tasksAgent() } : undefined
+    },
+    // The tasks Octy suggested (adea#446), in its own conversation, above the task groups.
+    get suggestions() {
+      const workspaceId = props.activeWorkspace?.id
+      const lead = (settledData(tasksAgents) ?? []).find(
+        (agent) => agent.isWorkspaceLead && agent.workspaceId === workspaceId
+      )
+      const channel =
+        lead &&
+        (settledData(homeChannels) ?? []).find(
+          (entry) =>
+            entry.kind === 'direct_agent' &&
+            entry.agentId === lead.id &&
+            entry.workspaceId === workspaceId
+        )
+      return lead && channel
+        ? { client: props.client, agent: { id: lead.id, name: lead.name }, channelId: channel.id }
+        : undefined
+    },
+    // Agent view's Results tab: what the shown agent's Tasks and conversation produced.
+    get results() {
+      const agent = tasksAgent()
+      return {
+        port: props.client,
+        agent: agent && { id: agent.id, name: agent.name },
+        onOpenTask: (task: string) => void applySearch({ task }),
+        onOpenConversation: (channel: string) => void applySearch({ channel }),
+      }
     },
     renderAgentPane: (runtimeSessionId) => (
       <Show when={agentPaneApps().length > 0 && props.services.devRuntime} keyed>

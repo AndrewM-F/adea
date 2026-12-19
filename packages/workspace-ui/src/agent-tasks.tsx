@@ -1,5 +1,5 @@
 import { readLeadChildren } from './lead-child-reads'
-import type { JSX } from '@solidjs/web'
+import type { ComponentProps, JSX } from '@solidjs/web'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { TaskFollowUpCommand, TaskSummary } from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -19,6 +19,8 @@ import {
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import {
   ArrowUp,
@@ -30,7 +32,16 @@ import {
   Search,
   X,
 } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  Loading,
+  onSettled,
+  Show,
+} from 'solid-js'
 
 import { AGENT_TASKS_OVERLAY_QUERY } from './agent-tasks-layout'
 import type { AgentTasksPort } from './agent-tasks-port'
@@ -50,7 +61,10 @@ import {
 import type { CortanaProposalView } from './cortana-add-on'
 import { CortanaMemoryProposals } from './cortana-memory-proposals'
 import { registerMessageThreadHost } from './message-thread-host'
-import type { SpendAlertNotice } from './platform'
+import type { AutomationsService, SpendAlertNotice } from './platform'
+import type { AutomationsAgent } from './agent-automations-agent'
+import type { AgentResultsPort } from './agent-results'
+import type { ResultsAgent } from './agent-results-model'
 import type { RelayAccessState } from './relay-access'
 import { TaskDictationButton } from './task-dictation'
 import { TaskOverviewDetail } from './task-overview-detail'
@@ -69,11 +83,62 @@ import {
   type TaskTurnSignal,
 } from './task-overview-model'
 import { TaskStatusRing } from './task-status-ring'
+import { TaskSuggestions } from './task-suggestions'
 import { useViewActive } from './view-active'
 import { visibleInterval } from './visible-interval'
 
 export type { AgentTasksPort } from './agent-tasks-port'
 export { leadDevSessionId } from './task-overview-detail'
+
+// The Automations tab loads on first open, so Agent view pays nothing for it until then.
+const AgentAutomations = lazy(() =>
+  import('./agent-automations').then((module) => ({ default: module.AgentAutomations }))
+)
+
+// The lead's Background work card (adea#442), above its automations; loaded with the tab.
+const BackgroundWorkCard = lazy(() =>
+  import('./background-work-card').then((module) => ({ default: module.BackgroundWorkCard }))
+)
+
+/**
+ * Agent view's Automations tab (adea#441): the shown agent's automations on this computer's agent
+ * host. Desktop only; without it the sidebar is Tasks alone.
+ */
+export type AgentTasksAutomations = Readonly<{
+  service: AutomationsService
+  agent: AutomationsAgent | undefined
+  /** Above the list; without it, the lead's Background work card (adea#442). */
+  header?: JSX.Element
+}>
+
+// Results loads on first open too.
+const AgentResults = lazy(() =>
+  import('./agent-results').then((module) => ({ default: module.AgentResults }))
+)
+
+/**
+ * Agent view's Results tab (adea#447): what the shown agent's Tasks and conversation produced,
+ * read through the viewer's own client.
+ */
+export type AgentTasksResults = Readonly<{
+  port: AgentResultsPort
+  agent: ResultsAgent | undefined
+  onOpenTask?: (taskId: string) => void
+  onOpenConversation?: (channelId: string) => void
+}>
+
+/**
+ * The tasks the lead proposed (adea#446), above the task groups: they wait in its own
+ * conversation for Accept or Dismiss.
+ */
+export type AgentTasksSuggestions = Readonly<{
+  client: ComponentProps<typeof TaskSuggestions>['client']
+  agent: Readonly<{ id: string; name: string }>
+  channelId: string
+}>
+
+/** The Tasks sidebar's tabs: the tasks themselves, and the shown agent's other work. */
+type AgentTasksTab = 'tasks' | 'automations' | 'results'
 
 /** The workspace's Tasks as the host reads them (the board's shared Task list). */
 export type AgentTasksSource = Readonly<{
@@ -148,6 +213,8 @@ export function AgentTasks(props: {
   }>
   /** Whether the viewer owns the workspace, so decides a lead's governed effects; others read them. */
   isOwner?: boolean
+  /** Always allow on a lead's approval (#448); without it approvals offer Allow once and Deny. */
+  alwaysAllow?: ComponentProps<typeof TaskOverviewDetail>['alwaysAllow']
   /** Memories agents proposed for Cortana; given only while the Cortana add-on is active. */
   memoryProposals?: Readonly<{
     proposals: readonly CortanaProposalView[]
@@ -158,10 +225,23 @@ export function AgentTasks(props: {
   spendAlert?: Readonly<{ notice: SpendAlertNotice | undefined; onDismiss: () => void }>
   /** This browser's access to the workspace's history, while the main machine has not approved it. */
   access?: Readonly<{ state: RelayAccessState | undefined; onReview?: () => void }>
+  /** The shown agent's automations, a tab beside Tasks; desktop only. */
+  automations?: AgentTasksAutomations
+  /** What the shown agent produced, a tab after Automations. */
+  results?: AgentTasksResults
+  /** The lead's suggested tasks, above the task groups. */
+  suggestions?: AgentTasksSuggestions
   onClose: () => void
   /** Dictation for the composers; without it they have no microphone. */
   voice?: VoiceClient
 }) {
+  // ---- The sidebar's tabs: Tasks, then the shown agent's Automations and Results -------------
+  const [panelTab, setPanelTab] = createSignal<AgentTasksTab>('tasks')
+  const showsAutomations = () => panelTab() === 'automations' && props.automations !== undefined
+  const showsResults = () => panelTab() === 'results' && props.results !== undefined
+  const showsTasks = () => !showsAutomations() && !showsResults()
+  const hasTabs = () => props.automations !== undefined || props.results !== undefined
+
   // ---- What each task's lead turn says ------------------------------------------------------
   // One workspace read names the conversations whose latest turn waits on the person, so a task
   // that asked something reads Needs input before its record moves.
@@ -425,9 +505,69 @@ export function AgentTasks(props: {
 
   const filterChanged = () => query().statuses.size > 0 || query().sort !== 'priority'
 
+  // The lead's Background work card: its automations here are the ones this computer runs.
+  const backgroundWorkCard = (automations: AgentTasksAutomations) => (
+    <Show
+      when={
+        props.workspaceId && automations.agent?.ownsHostAutomations ? automations.agent : undefined
+      }
+    >
+      {(agent) => (
+        <BackgroundWorkCard
+          service={automations.service}
+          workspaceId={props.workspaceId!}
+          agent={{ id: agent().id, name: agent().name, isWorkspaceLead: true }}
+        />
+      )}
+    </Show>
+  )
+
+  // Another tab leaves the task list as it was, but closes its open task and full size.
+  const choosePanelTab = (value: string) => {
+    const next: AgentTasksTab = value === 'automations' || value === 'results' ? value : 'tasks'
+    if (next === panelTab()) return
+    setPanelTab(next)
+    if (next === 'tasks') return
+    setOpenId(undefined)
+    if (expanded()) toggleExpanded()
+  }
+
+  // A result's task opens here, on the Tasks tab, when the list has it; otherwise where the host
+  // opens tasks.
+  const openResultTask = (taskId: string, elsewhere: ((taskId: string) => void) | undefined) => {
+    if (!items().some((item) => item.id === taskId)) return elsewhere?.(taskId)
+    choosePanelTab('tasks')
+    setOpenId(taskId)
+  }
+
   const header = () => (
     <header class="flex items-center gap-1 py-2 ps-3 pe-2">
-      <h2 class="m-0 flex-1 truncate text-sm font-medium">Tasks</h2>
+      <Show
+        when={hasTabs()}
+        fallback={<h2 class="m-0 flex-1 truncate text-sm font-medium">Tasks</h2>}
+      >
+        <Tabs class="min-w-0 flex-1" value={panelTab()} onChange={choosePanelTab}>
+          <TabsList aria-label="Agent work">
+            <TabsTrigger value="tasks">Tasks</TabsTrigger>
+            <Show when={props.automations}>
+              <TabsTrigger value="automations" data-tasks-automations-tab="">
+                Automations
+              </TabsTrigger>
+            </Show>
+            <Show when={props.results}>
+              <TabsTrigger value="results" data-tasks-results-tab="">
+                Results
+              </TabsTrigger>
+            </Show>
+          </TabsList>
+        </Tabs>
+      </Show>
+      <Show when={showsTasks()}>{taskTools()}</Show>
+    </header>
+  )
+
+  const taskTools = () => (
+    <>
       <ActionButton
         type="button"
         variant="ghost"
@@ -510,7 +650,7 @@ export function AgentTasks(props: {
           <Minimize2 aria-hidden="true" />
         </Show>
       </ActionButton>
-    </header>
+    </>
   )
 
   const search = () => (
@@ -600,7 +740,38 @@ export function AgentTasks(props: {
       <Show when={searching()} fallback={header()}>
         {search()}
       </Show>
-      <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-3" data-tasks-body="">
+      <Show when={showsAutomations() ? props.automations : undefined}>
+        {(automations) => (
+          <Loading fallback={<LoadingSkeleton label="Loading automations" count={3} />}>
+            <AgentAutomations
+              service={automations().service}
+              workspaceId={props.workspaceId}
+              agent={automations().agent}
+              header={automations().header ?? backgroundWorkCard(automations())}
+              onOpenSession={props.onOpenSession}
+            />
+          </Loading>
+        )}
+      </Show>
+      <Show when={showsResults() ? props.results : undefined}>
+        {(results) => (
+          <Loading fallback={<LoadingSkeleton label="Loading results" count={3} />}>
+            <AgentResults
+              port={results().port}
+              workspaceId={props.workspaceId}
+              agent={results().agent}
+              channelId={props.channelId}
+              onOpenTask={(taskId) => openResultTask(taskId, results().onOpenTask)}
+              onOpenConversation={results().onOpenConversation}
+            />
+          </Loading>
+        )}
+      </Show>
+      <div
+        class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-3"
+        data-tasks-body=""
+        hidden={!showsTasks()}
+      >
         <Show
           when={(() => {
             const state = props.access?.state
@@ -668,6 +839,17 @@ export function AgentTasks(props: {
             </div>
           </Show>
           <Show when={props.tasks?.state() === 'ready'}>
+            <Show when={props.workspaceId ? props.suggestions : undefined}>
+              {(suggestions) => (
+                <TaskSuggestions
+                  client={suggestions().client}
+                  workspaceId={props.workspaceId!}
+                  agent={suggestions().agent}
+                  channelId={suggestions().channelId}
+                  onAccepted={() => props.tasks?.refresh()}
+                />
+              )}
+            </Show>
             <TaskOverviewList
               groups={groups()}
               now={now()}
@@ -688,7 +870,7 @@ export function AgentTasks(props: {
           </Show>
         </Show>
       </div>
-      <Show when={props.tasks?.create}>
+      <Show when={showsTasks() && props.tasks?.create}>
         <form
           class="mx-3 mb-3"
           data-task-add=""
@@ -742,6 +924,7 @@ export function AgentTasks(props: {
       now={now()}
       position={position()}
       isOwner={props.isOwner}
+      alwaysAllow={props.alwaysAllow}
       onBack={() => setOpenId(undefined)}
       onComplete={(open) => props.tasks!.complete(open.task)}
       {...(props.tasks?.followUp

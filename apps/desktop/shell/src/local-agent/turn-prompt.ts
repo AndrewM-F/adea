@@ -11,13 +11,27 @@ export const TURN_HISTORY_MAX_CHARS = 24_000
 export const TURN_HISTORY_MESSAGE_MAX_CHARS = 4_000
 /** How much of an agent's memory a turn carries, in characters. */
 const TURN_MEMORY_MAX_CHARS = 8_000
+/** How much of the skills turned on for an agent a turn carries, in characters. */
+const TURN_SKILLS_MAX_CHARS = 3_000
+/**
+ * How long the agent's own sections may be together: under the 12,000 characters a Pi host takes as
+ * a conversation's instructions, with room for a group's context. Memory gives way first.
+ */
+const TURN_AGENT_SECTIONS_MAX_CHARS = 10_500
 
 export type TurnPromptAgent = Readonly<{
   name: string
   roleSummary: string | null
   /** The workspace's lead (Octy): its host profile already says who it is. */
   isLead: boolean
+  /** The person's own instructions for this agent, from its profile settings. */
+  instructions?: string | null
+  /** The skills turned on for this agent whose content is still the content turned on. */
+  skills?: readonly TurnPromptSkill[]
 }>
+
+/** A skill turned on for the agent: what it is for, and its instructions. */
+type TurnPromptSkill = Readonly<{ name: string; description?: string; body: string }>
 
 export type TurnPromptMessage = Readonly<{
   /** `person`, or the agent's own earlier answers and its children's conclusions. */
@@ -152,7 +166,10 @@ export function composeGroupContext(
   return [groupSection(input.agent, input.group), ...(transcript ? [transcript] : [])].join('\n\n')
 }
 
-/** The agent's own sections: who it is (a named agent) and what it keeps, oldest first. */
+/**
+ * The agent's own sections: who it is (a named agent), the person's instructions for it, the skills
+ * turned on for it, and what it keeps, oldest first.
+ */
 function agentSections(agent: TurnPromptAgent, facts: readonly string[]): string[] {
   const sections: string[] = []
   const name = oneLine(agent.name) || 'Agent'
@@ -165,13 +182,25 @@ function agentSections(agent: TurnPromptAgent, facts: readonly string[]): string
       ].join('\n')
     )
   }
+  const instructions = agent.instructions?.trim()
+  if (instructions)
+    sections.push(
+      [`The person's standing instructions for ${name}:`, clip(instructions, 2_000)].join('\n')
+    )
+  const skills = skillsSection(name, agent.skills ?? [])
+  if (skills) sections.push(skills)
 
+  const used = sections.reduce((total, section) => total + section.length + 2, 0)
+  const budget = Math.max(
+    1_000,
+    Math.min(TURN_MEMORY_MAX_CHARS, TURN_AGENT_SECTIONS_MAX_CHARS - used)
+  )
   const memory: string[] = []
   let memoryChars = 0
   let memoryLeft = 0
   for (const fact of facts) {
     const line = `- ${clip(fact.trim(), 2_000).split('\n').join('\n  ')}`
-    if (memoryChars + line.length > TURN_MEMORY_MAX_CHARS) {
+    if (memoryChars + line.length > budget) {
       memoryLeft++
       continue
     }
@@ -181,7 +210,7 @@ function agentSections(agent: TurnPromptAgent, facts: readonly string[]): string
   if (memory.length)
     sections.push(
       [
-        `What ${name} keeps across all of its conversations (saved by the person, oldest first${
+        `What ${name} keeps across all of its conversations (saved or approved by the person, oldest first, each with where it came from${
           memoryLeft ? `; ${memoryLeft} more not shown` : ''
         }):`,
         ...memory,
@@ -189,6 +218,19 @@ function agentSections(agent: TurnPromptAgent, facts: readonly string[]): string
     )
 
   return sections
+}
+
+/** The skills turned on for the agent, each cut to an even share of the skills budget. */
+function skillsSection(name: string, skills: readonly TurnPromptSkill[]): string | undefined {
+  if (!skills.length) return undefined
+  const heading = `Skills turned on for ${name}. Follow one when the request matches what it is for:`
+  const share = Math.floor((TURN_SKILLS_MAX_CHARS - heading.length) / skills.length) - 2
+  if (share < 80) return undefined
+  const entries = skills.map((skill) => {
+    const title = `## ${oneLine(skill.name)}${skill.description ? ` (${oneLine(skill.description)})` : ''}`
+    return clip([title, skill.body.trim()].filter(Boolean).join('\n'), share)
+  })
+  return [heading, ...entries].join('\n\n')
 }
 
 /**
