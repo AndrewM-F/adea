@@ -1897,6 +1897,12 @@
       "body": "{ runtimeSessionId: string; expectedGeneration: integer; harnessRunId: string }",
       "reply": "HarnessRun"
     },
+    "dev.session.steer": {
+      "capabilities": ["dev.session.manage"],
+      "resource": "runtime_session:required",
+      "body": "SteerRequest",
+      "reply": "SteerSnapshot"
+    },
     "dev.session.transferInput": {
       "capabilities": ["dev.session.manage"],
       "resource": "runtime_session:required",

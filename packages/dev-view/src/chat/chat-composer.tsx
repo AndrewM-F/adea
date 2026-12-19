@@ -20,6 +20,7 @@ import { chatComposerDisabledReason } from './composer-availability'
 import { listenInsertFiles, listenInsertText } from '../insert-text'
 import { createCurrentSignal } from '../current-signal'
 import { ChatFollowUps, followUpsReady, type FollowUpsBinding } from './chat-follow-ups'
+import { ChatSteers, type SteerBinding } from './chat-steer'
 import {
   attachmentsVisible,
   ChatAttachButton,
@@ -87,6 +88,14 @@ export type ChatComposerProps = Readonly<{
   busy?: boolean
   onSend?: (text: string) => void | Promise<void>
   onSteer?: (text: string) => void | Promise<void>
+  /**
+   * The host's steer for the running turn (adea#451). With it, Steer says what will happen before
+   * anything is sent (now, after this turn, or why not) and sends through it; the person's
+   * corrections are drawn with the host's state for each.
+   */
+  steer?: SteerBinding
+  /** The person's own Send, offered for a correction whose turn ended first. */
+  onSendNextTurn?: (text: string) => void | Promise<void>
   onStop?: () => void | Promise<void>
   /**
    * The host's queued-message controller for this session generation. Absent, or until its
@@ -355,7 +364,14 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
       restartsOnSend: props.restartsOnSend ?? false,
     })
   const disabled = () => disabledReason() !== undefined || sending()
-  const steerUnavailable = () => typeof props.onSteer !== 'function'
+  const steerUnavailable = () =>
+    props.steer ? !props.steer.available() : typeof props.onSteer !== 'function'
+  const steerTooltip = () =>
+    props.steer
+      ? props.steer.offer()
+      : steerUnavailable()
+        ? 'Steer is unavailable on this host.'
+        : 'Steer: act on this now'
   const stopUnavailable = () => typeof props.onStop !== 'function'
   const selectMode = (next: ComposerMode) => {
     setMode(next)
@@ -479,7 +495,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
       submitMode === 'queue'
         ? queueMessage()
         : submitMode === 'steer'
-          ? props.onSteer
+          ? (props.steer?.send ?? props.onSteer)
           : props.onSend
     if (disabled() || submittedDraft.text.trim().length === 0 || !deliver) return
     const submittedSendContextEpoch = sendContextEpoch()
@@ -627,7 +643,17 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         send: typeof props.onSend === 'function' && draft().text.trim().length > 0,
       }}
       followUps={
-        <Show when={props.followUps}>{(binding) => <ChatFollowUps binding={binding()} />}</Show>
+        <>
+          <Show when={props.steer}>
+            {(binding) => (
+              <ChatSteers
+                binding={binding()}
+                {...(props.onSendNextTurn ? { sendNextTurn: props.onSendNextTurn } : {})}
+              />
+            )}
+          </Show>
+          <Show when={props.followUps}>{(binding) => <ChatFollowUps binding={binding()} />}</Show>
+        </>
       }
       attachments={
         <Show when={attachmentsVisible(props.attachments) ? props.attachments : undefined}>
@@ -779,9 +805,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             </PromptInputButton>
             <PromptInputButton
               aria-label="Steer"
-              tooltip={
-                steerUnavailable() ? 'Steer is unavailable on this host.' : 'Steer: act on this now'
-              }
+              tooltip={steerTooltip()}
               disabled={disabled() || steerUnavailable() || draft().text.trim().length === 0}
               onClick={() =>
                 void submit({ text: draft().text, blocks: draft().blocks, action: 'steer' })

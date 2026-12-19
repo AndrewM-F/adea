@@ -37,6 +37,7 @@ import type {
 import { normalizeChatDraft } from '../draft'
 import { eventIdentity, openRuntimeEventStream, type RuntimeEventStream } from './event-stream'
 import { createFollowUpQueuePort, type FollowUpQueuePort } from './follow-ups'
+import { createSteerPort, type SteerPort } from './steer'
 import { createCheckpointRestorePort, type CheckpointRestorePort } from './checkpoint-restore'
 import { createAttachmentPort, type AttachmentPort } from './attachments'
 import { conversationTitle } from './thread-title'
@@ -54,6 +55,8 @@ export * from './transcript'
 export * from './types'
 export * from './history'
 export * from './follow-ups'
+export * from './steer'
+export * from './steer-latency'
 export * from './checkpoint-restore'
 export * from './attachments'
 export type { TerminalHandoff } from './conversation-handoff'
@@ -344,6 +347,8 @@ export type ChatConversationModel = Readonly<{
   runs(runtimeSessionId: string): Promise<readonly HarnessRun[]>
   /** The authorized host follow-up queue (#1393). Reads and changes only what the host answers. */
   followUps: FollowUpQueuePort
+  /** The authorized host steer for a running turn (`dev.session.steer`, adea#451). */
+  steer: SteerPort
   /** The host's checkpoint restore (`dev.session.restoreCheckpoint`); the host decides and answers. */
   checkpointRestore: CheckpointRestorePort
   /** The host's local attachment store (`dev.session.attachmentUpload` / `attachmentRemove`). */
@@ -782,6 +787,7 @@ export function createChatConversationModel(
     return refresh(runtimeSessionId)
   }
   const followUps = createFollowUpQueuePort(service, scope, { now, randomId })
+  const steer = createSteerPort(service, scope, { now, randomId })
   const send = async (
     runtimeSessionId: string,
     text: string,
@@ -998,6 +1004,7 @@ export function createChatConversationModel(
     unarchive,
     send,
     followUps,
+    steer,
     checkpointRestore: createCheckpointRestorePort(service, scope, { now, randomId }),
     attachments: createAttachmentPort(service, scope, { now, randomId }),
     openTranscript,

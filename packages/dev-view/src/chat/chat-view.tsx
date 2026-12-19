@@ -36,6 +36,7 @@ import {
   type CheckpointRestorePort,
   type CheckpointRestored,
   type FollowUpQueuePort,
+  type SteerPort,
 } from './model'
 import {
   ChatComposer,
@@ -50,6 +51,7 @@ import {
 } from './chat-transcript'
 import { useOutputDetail } from './output-detail'
 import { createFollowUpsBinding } from './chat-follow-ups'
+import { createSteerBinding } from './chat-steer'
 import { createAttachmentsBinding, type AttachmentsBinding } from './chat-attachments'
 import { DirectSessionHandoffControls } from './handoff-controls'
 import { createAgentActions, type AgentActionsHost } from './agent-actions'
@@ -168,6 +170,7 @@ export type ChatViewProps = Readonly<{
         | 'setDraftIfCurrent'
         | 'createPasteBlockId'
         | 'followUps'
+        | 'steer'
         | 'runState'
         | 'runs'
         | 'checkpointRestore'
@@ -186,6 +189,11 @@ export type ChatViewProps = Readonly<{
    * offered: queueing is a host capability, not something the surface can assume.
    */
   followUps?: FollowUpQueuePort
+  /**
+   * The host's steer for a running turn (`dev.session.steer`), when it is not the model's. Without
+   * either, Steer stays disabled with its reason: a terminal is never typed into to steer it.
+   */
+  steer?: SteerPort
   /**
    * The host's checkpoint restore, when it is not the model's. Without either, no checkpoint
    * offers a restore even if the host marked it restorable.
@@ -1255,6 +1263,19 @@ export function ChatView(props: ChatViewProps): JSX.Element {
             createEffect(queueVersion, (version) => {
               if (version !== undefined) followUps?.observeVersion(version)
             })
+            // adea#451: what a steer would do is the host's answer, read again as the turn moves.
+            const steerPort = untrack(() => props.steer ?? props.model?.steer)
+            const steer = steerPort
+              ? createSteerBinding({
+                  port: steerPort,
+                  identity,
+                  sendNextTurn: (text) => send(text),
+                })
+              : undefined
+            createEffect(
+              () => (followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : busy()),
+              () => steer?.refresh()
+            )
             const attachmentPort = untrack(() => props.attachments ?? props.model?.attachments)
             const attachments = attachmentPort
               ? createAttachmentsBinding({ port: attachmentPort, identity })
@@ -1301,8 +1322,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   restartsOnSend={restartLaunch() !== undefined}
                   busy={followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : busy()}
                   onSend={wrapsTerminal() || props.onSend || props.model ? send : undefined}
-                  // A CLI takes a message while it works: it queues or acts on it itself.
-                  onSteer={wrapsTerminal() ? send : props.onSteer}
+                  // Steer goes through the host's steer authority, never typed into a terminal.
+                  steer={steer}
+                  onSendNextTurn={wrapsTerminal() || props.onSend || props.model ? send : undefined}
+                  onSteer={wrapsTerminal() ? undefined : props.onSteer}
                   onStop={wrapsTerminal() || props.onStop || props.model ? stop : undefined}
                   onDraftChange={changeDraft}
                   decisionRequest={props.decisionRequest}
