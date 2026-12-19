@@ -1,5 +1,62 @@
 # Changelog
 
+## [0.167.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.166.0...v0.167.0) (2026-12-19)
+
+
+### Features
+
+* **agent-view:** close milestone 6 design gaps in Automations ([9efb17f](https://gitlab.com/adea-ai/ade/adea/commit/9efb17feb5ef48be8ca3ecdf47af6fc3ce7c22ed))
+* **automations:** rename user Workflows to Automations ([ed2905d](https://gitlab.com/adea-ai/ade/adea/commit/ed2905d7d288e7941d1389ad7cae8dbf02ba8124))
+* **dev-runtime:** qualify Gemini CLI sessions in the Dev View ([#450](https://gitlab.com/adea-ai/ade/adea/issues/450)) ([1f62d97](https://gitlab.com/adea-ai/ade/adea/commit/1f62d97d6bf96f8a2c567c1839ebc2dfd81e29f4))
+* **dev-runtime:** steer a running coding agent without restarting its task ([06b02c7](https://gitlab.com/adea-ai/ade/adea/commit/06b02c7c10d35fdc8fb35c3b1d057b66895dd2bf)), refs [#451](https://gitlab.com/adea-ai/ade/adea/issues/451)
+* **messaging:** one shared gateway for Telegram, Slack and Discord ([d7f837e](https://gitlab.com/adea-ai/ade/adea/commit/d7f837e9e9983ce509fa75a1044721082b7b7529))
+* **release:** adopt Scoop/WinGet fork channels and gated Windows signing ([97aab62](https://gitlab.com/adea-ai/ade/adea/commit/97aab62cf275150d89b9b47acc5ea90780e8fcbf))
+* **tasks:** Threads → Tasks, Duet-style Tasks sidebar, every lead job a Task, task follow-ups ([9471736](https://gitlab.com/adea-ai/ade/adea/commit/94717363225e341813af422313f334e7698c4fc7))
+
+
+### Bug Fixes
+
+* **agent-view:** Pi host without lsof, start failure toast and milestone 6 polish ([a33ae6b](https://gitlab.com/adea-ai/ade/adea/commit/a33ae6be7e47c6dfd23d8e0dc83fc93c08c63ee7))
+* **agents:** fence external claims against revocation ([1474e5f](https://gitlab.com/adea-ai/ade/adea/commit/1474e5fac1b95688818f2e22dcb13e6eab2f8aa3))
+* **agents:** preserve external reply custody after acknowledgement ([34a29b3](https://gitlab.com/adea-ai/ade/adea/commit/34a29b35732d35dc12a2f79a7d50a79e3171436e))
+* **agents:** recover external reply acknowledgements ([95c3880](https://gitlab.com/adea-ai/ade/adea/commit/95c3880cbbae20fd2ef21c9eccb1157379e3e36f))
+* **automations:** start agent steps on a machine with no launch default ([e1aafba](https://gitlab.com/adea-ai/ade/adea/commit/e1aafbaa39e95a3c3bb75f5603be856ce96827ac))
+* **build:** reduce desktop Dev View gzip size ([b3bbc18](https://gitlab.com/adea-ai/ade/adea/commit/b3bbc188e5f868d81eb30884f6668a04e1a5d814))
+* **deps:** update adea-ai design system ([dc457f5](https://gitlab.com/adea-ai/ade/adea/commit/dc457f5d8ad6993abcd6841f0473eba0e35fb399))
+* **deps:** update adea-ai design system ([304bf8f](https://gitlab.com/adea-ai/ade/adea/commit/304bf8fd035d193a164b5ec97ca8e2cdf47d4359))
+* **desktop:** keep the machine's relay on the current sign-in so Octy lists this Mac ([#409](https://gitlab.com/adea-ai/ade/adea/issues/409)) ([720d2a9](https://gitlab.com/adea-ai/ade/adea/commit/720d2a9fc8b55b870c7f43912a98e710a10251dc))
+* **desktop:** keep the sign-in across relaunch and give signed-in Home this machine ([e90a221](https://gitlab.com/adea-ai/ade/adea/commit/e90a2217f3f5132d989d4c88d3adc2dc049a67af))
+* **dev-runtime:** prevent GitLab burst rate limits in Dev View source control ([d4aa883](https://gitlab.com/adea-ai/ade/adea/commit/d4aa883e311ed798b9841fc3038c78699222868d))
+* **release:** keep hosted desktop artifact handoff exact ([cdc58cf](https://gitlab.com/adea-ai/ade/adea/commit/cdc58cf471b25517e0bb0730c080e92333048b09))
+* **release:** make unsigned Windows the supported state for Scoop and WinGet ([51094c8](https://gitlab.com/adea-ai/ade/adea/commit/51094c8fc663125c4afbb2f0142b76c87900aeb7))
+* **release:** use GitHub publication time for Adea Daily ([7e24acb](https://gitlab.com/adea-ai/ade/adea/commit/7e24acbed235768ed03d111421725e6085217843))
+* **release:** use version-only Adea titles ([aa7407c](https://gitlab.com/adea-ai/ade/adea/commit/aa7407ca8501faf7ef1fb488b8d58cdb5c756501))
+* **workspace-ui:** give every Octy prepare step a deadline and a named failure ([7432ba9](https://gitlab.com/adea-ai/ade/adea/commit/7432ba9b4632ad959be783d5be122bf86641ba97))
+* **workspace-ui:** name why a relayed Octy prepare was invalid or failed ([#454](https://gitlab.com/adea-ai/ade/adea/issues/454)) ([576cf34](https://gitlab.com/adea-ai/ade/adea/commit/576cf345d77fd6e244bb739f2db13b941b654879))
+* **workspace-ui:** name why an Octy prepare did not run ([#454](https://gitlab.com/adea-ai/ade/adea/issues/454)) ([1affa0c](https://gitlab.com/adea-ai/ade/adea/commit/1affa0c3beb4b27c74ec888055f290c60ae9b61f))
+* **workspace-ui:** prepare a sent Octy turn on the next read when the first read failed ([4c2af61](https://gitlab.com/adea-ai/ade/adea/commit/4c2af61c1d86dd41ae19133e9c1e438ab3f8d78e))
+* **workspace:** refresh guest link opens and name why an Octy turn is setup blocked ([#454](https://gitlab.com/adea-ai/ade/adea/issues/454)) ([d8b8e0a](https://gitlab.com/adea-ai/ade/adea/commit/d8b8e0a88f24ed0e39cfeda9ff07daba48045bf1))
+
+
+### Performance
+
+* **dev-runtime:** show the first reply text at once and time each turn's phases ([986e3d2](https://gitlab.com/adea-ai/ade/adea/commit/986e3d23b67c8854826e4bc6354ef79d75a65ee4))
+* **web:** verify a stored relay keyring once per revision per isolate ([8dabbbc](https://gitlab.com/adea-ai/ade/adea/commit/8dabbbcdda88fd40d6ce6700ee7f11c81b184ceb))
+
+
+### Tests
+
+* **desktop:** make scope retry checks deterministic ([32ace09](https://gitlab.com/adea-ai/ade/adea/commit/32ace09b541d1513eb0777beea05166909c9283b))
+
+
+### Maintenance
+
+* **deps:** update @adea-ai/sdk to 4.10.0 for lead child titles ([7f7f02d](https://gitlab.com/adea-ai/ade/adea/commit/7f7f02d55c53a162363a48a2c151b37e175e67a8))
+* **deps:** update app-framework-release-tools to 0.17.15 ([62863c2](https://gitlab.com/adea-ai/ade/adea/commit/62863c2454b1012a8468b8d1f6528b39adc5910a))
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.17.16 ([8fd0149](https://gitlab.com/adea-ai/ade/adea/commit/8fd0149e6e9f7c539118b2c2390e6cc0e2e8080a))
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.18.0 ([f8553ad](https://gitlab.com/adea-ai/ade/adea/commit/f8553ad03bf3e2983f5f0b9ab46bf405b5bb001a))
+* **scripts:** complete Effect migration for remaining Adea host and desktop scripts ([faabbd3](https://gitlab.com/adea-ai/ade/adea/commit/faabbd38fdda120180a71ad9c2f9a26593418e1e))
+
 ## [0.166.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.165.0...v0.166.0) (2026-12-19)
 
 
