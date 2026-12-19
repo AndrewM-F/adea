@@ -1060,7 +1060,13 @@ export type Automation = Readonly<{
   nextRunAt?: string
   /** Present while signed webhook deliveries may start runs. The secret is never read back. */
   webhook?: Readonly<{ configuredAt: string }>
+  /** One of the agent host's built-in automations (`origin: 'built-in'`), and which (adea#446). */
+  builtIn?: true
+  builtInKind?: AutomationBuiltInKind
 }>
+
+/** The built-in automations: Octy's morning brief and its check-ins (adea#446). */
+export type AutomationBuiltInKind = 'morning-brief' | 'check-ins'
 
 export type AutomationRunState =
   | 'queued'
@@ -1097,7 +1103,9 @@ export type AutomationStepRunState =
 
 export type AutomationStepRun = Readonly<{
   stepId: string
-  kind: 'agent' | 'approval'
+  kind: 'agent' | 'approval' | 'check'
+  /** A check step's answer: `quiet` ends the run with history only; `actionable` goes on. */
+  verdict?: 'quiet' | 'actionable' | 'failure'
   state: AutomationStepRunState
   attempts: number
   /** Attempts a step worker handed back because the app quit mid-step; they are not counted. */
@@ -1195,11 +1203,16 @@ export type AutomationsService = Readonly<{
   /** Whether this machine's host serves automations; false hides the Automations section. */
   available(workspaceId: string): Promise<boolean>
   list(workspaceId: string): Promise<readonly Automation[]>
-  /** Creates an automation, or saves the next version of the one at `expectedVersion`. */
+  /**
+   * Creates an automation, or saves the next version of the one at `expectedVersion`. `builtIn`
+   * creates one of the host's built-in automations: the host keeps one of each, so asking again
+   * answers the one it has.
+   */
   save(
     workspaceId: string,
     spec: AutomationSpec,
-    existing?: Readonly<{ automationId: string; expectedVersion: number }>
+    existing?: Readonly<{ automationId: string; expectedVersion: number }>,
+    options?: Readonly<{ builtIn?: AutomationBuiltInKind }>
   ): Promise<Automation>
   /** `unattended` lets that version run on its schedule; `revoked` withdraws the grant. */
   approve(
