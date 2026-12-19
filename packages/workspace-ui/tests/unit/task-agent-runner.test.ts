@@ -8,7 +8,9 @@ import {
   nextRunnableTask,
   taskPrompt,
   taskRunBlockedCopy,
+  taskRunHeldCopy,
 } from '../../src/task-agent-runner'
+import type { BackgroundWorkHold } from '../../src/platform'
 import { taskWriteFailureCopy } from '../../src/task-presentation'
 
 const LEAD = 'lead-1'
@@ -620,5 +622,117 @@ describe('the task runner', () => {
       text: 'Set up a model for Octy in Settings › Providers.',
     })
     dispose()
+  })
+})
+
+/** A runner whose client records every call; `holds` answers each hold read in turn. */
+function harness(holds: readonly (BackgroundWorkHold | Error)[]) {
+  const calls: string[] = []
+  let reads = 0
+  const settled = Promise.withResolvers<void>()
+  const current = task({ id: 't3', conversation: { channelId: 'c3' } })
+  const client = {
+    getTask: async () => ({ task: current }),
+    createMessage: async () => {
+      calls.push('message')
+      return { message: { id: 'm3' }, leadTurn: { intentId: 'i3' } }
+    },
+    getLeadTurnStatus: async () => ({
+      leadTurn: {
+        state: 'prepared',
+        executionId: 'e',
+        attemptId: 'a',
+        selectionRef: 's',
+        selectionRevision: 1,
+      },
+    }),
+    getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
+    assignTask: async () => {
+      calls.push('assign')
+      return { task: { ...current, agentId: LEAD } }
+    },
+    startTask: async () => {
+      calls.push('start')
+      settled.resolve()
+      throw new Error('stop here')
+    },
+  }
+  let runner!: ReturnType<typeof createTaskAgentRunner>
+  const dispose = createRoot((stop) => {
+    runner = createTaskAgentRunner({
+      client: client as never,
+      enabled: () => true,
+      workspaceId: () => 'w',
+      tasks: () => [current],
+      lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+      refresh: () => {
+        if (reads >= holds.length) settled.resolve()
+      },
+      backgroundHold: () => async () => {
+        const answer = holds[Math.min(reads, holds.length - 1)]!
+        reads += 1
+        if (reads >= holds.length) queueMicrotask(() => settled.resolve())
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+    })
+    return stop
+  })
+  flush()
+  return { calls, runner, settled: settled.promise, dispose, reads: () => reads }
+}
+const settle = async (promise: Promise<void>) => {
+  await promise
+  for (let index = 0; index < 5; index += 1) await Promise.resolve()
+}
+
+describe('the task runner under paused background work (adea#442)', () => {
+  const on: BackgroundWorkHold = { state: 'running', revision: 0, lead: true, finishing: 0 }
+  const paused: BackgroundWorkHold = { state: 'paused', revision: 1, lead: true, finishing: 0 }
+
+  test('a card queued for Octy waits while paused, before any write', async () => {
+    const { calls, runner, settled, dispose } = harness([paused])
+    await settle(settled)
+    expect(calls).toEqual([])
+    expect(runner.note('t3')).toEqual({
+      tone: 'blocked',
+      text: 'Background work is paused. Resume to let Octy start it.',
+    })
+    dispose()
+  })
+
+  test('a pause that lands before the claim holds the card: admitted or held, never both', async () => {
+    const { calls, runner, settled, dispose } = harness([on, paused])
+    await settle(settled)
+    expect(calls).not.toContain('start')
+    expect(calls).not.toContain('assign')
+    expect(runner.note('t3')?.text).toBe('Background work is paused. Resume to let Octy start it.')
+    dispose()
+  })
+
+  test('while on, the card is claimed', async () => {
+    const { calls, settled, dispose } = harness([on, on])
+    await settle(settled)
+    expect(calls).toContain('start')
+    dispose()
+  })
+
+  test('an unreadable hold holds the card; a host without holds lets it start', async () => {
+    const unknown = harness([new Error('USER_WORKFLOW_SOMETHING')])
+    await settle(unknown.settled)
+    expect(unknown.calls).toEqual([])
+    expect(unknown.runner.note('t3')?.text).toBe('Waiting to confirm background work is on.')
+    unknown.dispose()
+
+    const older = harness([new Error('automations_outdated'), new Error('automations_outdated')])
+    await settle(older.settled)
+    expect(older.calls).toContain('start')
+    older.dispose()
+  })
+
+  test('the held copy names its reason', () => {
+    expect(taskRunHeldCopy({ admitted: false, reason: 'background_unknown' })).toBe(
+      'Waiting to confirm background work is on.'
+    )
   })
 })

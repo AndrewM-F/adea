@@ -902,8 +902,16 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // and the shell command fallback): main alone 8,898,158 raw / 3,023,533 gzip / 716 files, with
 // this change 8,898,620 / 3,023,751 / 716 (+462 / +218, no new files). The total is set to the
 // measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
+// f67d151 with and without Pause background work (adea#442: the Background work card and its
+// model in the Automations section, the admission check the Kanban runner makes before it claims
+// a card queued for Octy, in a small `background-admission` chunk on the chat route): base alone
+// 8,898,620 raw / 3,023,751 gzip / 716 files, with this change 8,908,727 / 3,027,081 / 717
+// (+10,107 / +3,330, one new file; chat +1,217 raw, inside its cap). The total is set to the
+// measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_898_620, gzipBytes: 3_023_872, fileCount: 716 },
+  total: { rawBytes: 8_908_727, gzipBytes: 3_027_200, fileCount: 717 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

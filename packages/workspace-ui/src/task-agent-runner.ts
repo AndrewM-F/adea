@@ -7,6 +7,12 @@ import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { AgentSummary, TaskSummary } from '@adea-ai/types'
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 
+import {
+  backgroundAdmission,
+  readBackgroundHold,
+  type BackgroundAdmission,
+} from './background-admission'
+import type { BackgroundWorkHold } from './platform'
 import { leadFundingBinding, leadTurnRefusalState } from './lead-turn-state'
 import { createClientRequestId } from './request-id'
 
@@ -34,6 +40,8 @@ const PRIORITY_ORDER: Readonly<Record<TaskSummary['priority'], number>> = {
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 const POLL_MS = 3_000
 const RETRY_MS = 30_000
+/** A card held by paused background work is looked at again this often, to start soon on resume. */
+const HELD_RETRY_MS = 10_000
 /** The runs this machine started, so a reload resumes them and never adopts a person's task. */
 const RUNS_KEY = 'adea.task-runs.v1'
 
@@ -112,6 +120,15 @@ export function taskPrompt(task: TaskSummary): string {
     '',
     'Work on this task. When you are done, say what you changed and how to check it.',
   ].join('\n')
+}
+
+/** Why paused or unconfirmed background work holds a queued card, in words for the card. */
+export function taskRunHeldCopy(
+  admission: Extract<BackgroundAdmission, { admitted: false }>
+): string {
+  return admission.reason === 'background_paused'
+    ? 'Background work is paused. Resume to let Octy start it.'
+    : 'Waiting to confirm background work is on.'
 }
 
 /** Why the lead could not take a task, in words for its card. */
