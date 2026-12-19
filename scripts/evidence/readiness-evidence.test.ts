@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { CLIENT_BUNDLE_BUDGETS } from '../build/client-bundle-budgets.ts'
+import { runHostEffect } from '../tooling/host-effect.ts'
 import {
   AXE_TAGS,
   INVENTORY_PATH,
@@ -17,6 +18,7 @@ import {
   headRevision,
   inventoryErrors,
   probeFiles,
+  runCliEffect,
   runUnit,
   summarizeAxe,
   unitVerdict,
@@ -856,4 +858,12 @@ describe('committed evidence records', () => {
       if (entry.observed) expect(entry.atMain).toBe(false)
     }
   })
+})
+
+test('the readiness CLI checks the committed inventory and rejects missing measurement inputs', async () => {
+  await expect(runHostEffect(runCliEffect(['check']))).resolves.toBeUndefined()
+  await expect(runHostEffect(runCliEffect(['measure']))).rejects.toThrow('measure needs --main')
+  await expect(
+    runHostEffect(runCliEffect(['measure', '--main', 'HEAD', '--candidate', 'invalid']))
+  ).rejects.toThrow('--candidate needs')
 })

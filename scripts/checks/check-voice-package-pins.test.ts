@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { checkVoicePins } from './check-voice-package-pins'
+import { checkInstalledVoicePins, checkVoicePins } from './check-voice-package-pins'
 
 const framework = '@adea-ai/app-framework'
 const voice = '@adea-ai/voice'
@@ -39,4 +39,8 @@ test('rejects independent app and lock changes or a nested duplicate', () => {
   expect(() => check('0.61.3', '0.6.1', 'workspace')).toThrow('apps/web')
   expect(() => check('0.61.3', '0.6.1', 'nested')).toThrow('one compatible Voice')
   expect(() => check('0.62.0', '^0.7.0')).toThrow('one exact Voice')
+})
+
+test('reads and validates the actual installed Framework and the frozen checkout pins', async () => {
+  await expect(checkInstalledVoicePins()).resolves.toBeUndefined()
 })

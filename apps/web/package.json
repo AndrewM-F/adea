@@ -23,7 +23,7 @@
     "start:check-routes": "node start/check-routes.ts",
     "start:compare": "node start/compare-hosts.ts",
     "start:e2e": "playwright test --config start/playwright.config.ts",
-    "start:test": "bun test --preload @adea-ai/ui/testing/solid-transform test/start-host.test.ts",
+    "start:test": "bun test --preload @adea-ai/ui/testing/solid-transform test/start-host.test.ts test/start-http-policy.test.ts",
     "start:test:auth-worker": "node start/test-local.ts --skip-browser",
     "start:build:auth-fixture": "node start/build-auth-fixture.ts",
     "start:test:auth-fixture-worker": "node start/test-auth-fixture-worker.ts",

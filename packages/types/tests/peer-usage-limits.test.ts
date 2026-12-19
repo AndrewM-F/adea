@@ -5,6 +5,7 @@ import {
   PEER_USAGE_MAX_ACCOUNTS,
   PEER_USAGE_MAX_WINDOWS,
   parsePeerUsageSnapshot,
+  peerUsageSnapshot,
 } from '../src/peer-usage-limits'
 
 const KEY = '0123456789abcdef0123456789abcdef'
@@ -87,4 +88,66 @@ test('an answer is bounded in accounts, windows and values', () => {
   expect(
     parsePeerUsageSnapshot(snapshot([account({ plan: 'x'.repeat(200) })]))?.accounts[0]?.plan
   ).toBeUndefined()
+})
+
+test('a machine reports only connected, distinct, valid rows and never includes sign-in data', () => {
+  const observedAt = new Date(snapshot([]).observedAt)
+  const row = account({
+    connected: true,
+    credentialPath: '/private/provider-session',
+    profileId: 'private-profile',
+    providerMessage: 'private-provider-detail',
+    kind: 'api_credits',
+    profileLabel: 'Work',
+    plan: 'Pro',
+    stale: true,
+    basis: 'provider',
+    fetchedAt: observedAt.toISOString(),
+    balance: { remaining: 9, currency: 'USD', limit: 12, spent: 3, token: 'never forward' },
+    windows: [
+      null,
+      { id: 'invalid id', label: 'Dropped', usedPercent: 1 },
+      {
+        id: 'weekly',
+        label: 'Weekly',
+        usedPercent: -5,
+        kind: 'weekly',
+        resetsAt: '2026-12-20T00:00:00Z',
+        windowSeconds: 604800,
+      },
+    ],
+  })
+  expect(
+    peerUsageSnapshot(
+      [
+        row,
+        { ...row, connected: false },
+        { ...row, sameAccountAs: 'another' },
+        { connected: true },
+      ],
+      observedAt
+    )
+  ).toEqual(
+    snapshot([
+      account({
+        kind: 'api_credits',
+        profileLabel: 'Work',
+        plan: 'Pro',
+        stale: true,
+        basis: 'provider',
+        fetchedAt: observedAt.toISOString(),
+        balance: { remaining: 9, currency: 'USD', limit: 12, spent: 3 },
+        windows: [
+          {
+            id: 'weekly',
+            label: 'Weekly',
+            usedPercent: 0,
+            kind: 'weekly',
+            resetsAt: '2026-12-20T00:00:00.000Z',
+            windowSeconds: 604800,
+          },
+        ],
+      }),
+    ])
+  )
 })

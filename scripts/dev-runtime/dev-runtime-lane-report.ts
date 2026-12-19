@@ -80,7 +80,10 @@ export function writeLaneSummary(lane: string, input: LaneSummaryInput): Promise
  * Runs a lane whose value is its exit code. SIGINT and SIGTERM interrupt it and wait for its
  * finalizers (130 and 143); otherwise the process exits with the lane's own code.
  */
-export async function runLaneMain<E>(program: Effect.Effect<number, E>): Promise<never> {
+export async function runLaneMain<E>(
+  program: Effect.Effect<number, E>,
+  exit: (code: NonNullable<typeof process.exitCode>) => never = process.exit
+): Promise<never> {
   let exitCode = 1
   await runHostMain(
     program.pipe(
@@ -89,5 +92,5 @@ export async function runLaneMain<E>(program: Effect.Effect<number, E>): Promise
       })
     )
   )
-  return process.exit(process.exitCode ?? exitCode)
+  return exit(process.exitCode ?? exitCode)
 }
