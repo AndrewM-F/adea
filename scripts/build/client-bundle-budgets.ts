@@ -1061,23 +1061,31 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // Background work card's inputs, Automations at full size, and an automation's model-free checks.
 // 9,089,511 raw / 3,087,467 gzip / 737 files (+4,920 raw, two new files). The total is set to the
 // measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` for locked review (adea#452):
+// session access bound with host and mode, and the routing rule that withholds every writing tool
+// from a locked session. Against main dc457f5 on the same machine (9,091,413 raw / 3,088,253 gzip
+// / 737 files): 9,092,703 / 3,088,501 / 737 (+1,290 / +248, no new files). Dev View shell 515,520 /
+// 189,564 (+1,109 / +391), Dev terminal 1,135,023 / 359,824 (+1,146 / +408), Dev editor 898,968 /
+// 315,735 (+1,109 / +390); startup +79 / +47, inside its cap. Each cap it passed is set to the
+// measured build; the total's gzip stays inside its rounded cap.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 2026-12-19 (adea#454): a sent Octy turn is prepared on the next settled read when its first
   // read failed. Measured on the same build of main: chat +215 raw / +53 gzip, total +435 raw.
   // 2026-12-19 (adea#454): every step of an Octy prepare has a deadline and a named failure, and
   // Review always answers. Measured on the same build of main: chat +533 raw / +235 gzip, total
   // +1,902 raw / +786 gzip.
-  total: { rawBytes: 9_091_413, gzipBytes: 3_088_640, fileCount: 737 },
+  total: { rawBytes: 9_092_703, gzipBytes: 3_088_640, fileCount: 737 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 341_320, gzipBytes: 130_196 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
-    devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
+    devShell: { rawBytes: 515_520, gzipBytes: 189_564 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_133_877, gzipBytes: 359_424 },
-    devEditor: { rawBytes: 898_461, gzipBytes: 315_604 },
+    devTerminal: { rawBytes: 1_135_023, gzipBytes: 359_826 },
+    devEditor: { rawBytes: 898_968, gzipBytes: 315_735 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }

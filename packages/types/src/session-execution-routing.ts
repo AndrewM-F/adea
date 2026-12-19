@@ -12,11 +12,13 @@
 import {
   ExecutionError,
   assertExecutionUnchanged,
+  sessionAccessOf,
   type ExecutionErrorCode,
   type ExecutionMode,
   type SessionExecutionContext,
   type SessionExecutionResource,
 } from './execution-mode'
+import { LOCKED_REVIEW_LABEL, lockedReviewActionOf } from './locked-review'
 import { parseFolderHostId, type FolderHostId } from './machine-host'
 import { PEER_DEV_OPERATIONS, peerAccessAllows, type PeerAccess } from './peer-dev'
 
@@ -162,6 +164,20 @@ const GUEST_OPERATIONS: Readonly<Record<SessionTool, readonly string[]>> = {
   preview: ['guest.port.forward'],
 }
 
+/**
+ * The tools a locked review (adea#452) offers: reading files, search, Source control and its
+ * watcher, and the review agent itself, which runs inside the locked guest. Everything that
+ * edits, runs a person's command, changes git or opens a port is withheld.
+ */
+export const LOCKED_REVIEW_TOOLS: ReadonlySet<SessionTool> = new Set<SessionTool>([
+  'files_read',
+  'search',
+  'source_control',
+  'watcher',
+  'harness_tui',
+  'harness_chat',
+])
+
 /** Which tool a runtime operation belongs to; undefined for one that is not session-scoped. */
 export function sessionToolOfOperation(operation: string): SessionTool | undefined {
   for (const tool of SESSION_TOOLS) if (RUNTIME_OPERATIONS[tool].includes(operation)) return tool
@@ -251,6 +267,8 @@ export type SessionToolUnavailableReason =
   | 'revoked'
   /** The grant lets this device look but not change anything. */
   | 'read_only'
+  /** The session was launched as a locked review: nothing in it may change the project. */
+  | 'locked'
   /** The client is bound to a different machine than the session's. */
   | 'wrong_host'
   /** The command names a resource that is not the session's own (the base checkout, say). */
@@ -270,6 +288,7 @@ export const SESSION_TOOL_UNAVAILABLE_LABELS: Readonly<
   stale: 'Session changed',
   revoked: 'Access revoked',
   read_only: 'View only',
+  locked: LOCKED_REVIEW_LABEL,
   wrong_host: 'Session is on another machine',
   other_resource: 'Outside this session',
 }
@@ -390,6 +409,10 @@ export function sessionToolAvailability(
     return unavailable(tool, reason, reason === 'offline' || reason === 'starting')
   }
   if (authority.granted === false) return unavailable(tool, 'revoked')
+  // Bound at launch with the context, never by the client: a locked session withholds every
+  // tool that could change something, whatever the grant or the route.
+  if (sessionAccessOf(context) === 'locked_read_only' && !LOCKED_REVIEW_TOOLS.has(tool))
+    return unavailable(tool, 'locked')
   const via = viaFor(context.hostId, context.resource)
   if (!via) return unavailable(tool, 'unknown')
   if (via === 'guest') {
