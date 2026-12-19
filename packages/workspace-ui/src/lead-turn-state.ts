@@ -155,6 +155,23 @@ const unprepared = (turn: ApiLeadTurnStatus) => turn.state === 'blocked' && !tur
 const SETUP_CODE = /^[A-Z][A-Z0-9_]{2,63}$/
 
 /**
+ * How long a read of the turn, and a whole prepare, may take before the controller gives up on it
+ * with a code. A step that never answered used to leave the view loading or busy for good: no
+ * prepare ran, Review did nothing and no reason showed (adea#454, Dec 19 Mac run).
+ */
+export const LEAD_TURN_READ_TIMEOUT_MS = 30_000
+export const LEAD_TURN_PREPARE_TIMEOUT_MS = 150_000
+
+/** Refuses `work` with `{ code }` once `ms` pass; its own outcome is kept otherwise. */
+function within<T>(code: string, ms: number, work: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error(code), { code })), ms)
+  })
+  return Promise.race([work(), deadline]).finally(() => clearTimeout(timer))
+}
+
+/**
  * Why a prepare that threw left the turn unprepared, as a bounded code: the error's own code when
  * it has one (a relay refusal, `MACHINE_NOT_CONNECTED`), else `PREPARE_FAILED`. Never the error's
  * text, which may carry a provider's or a server's words.
@@ -314,11 +331,15 @@ export function createLeadTurnViewController(options: {
   port: LeadTurnPort
   changed: (view: LeadTurnView) => void
   now?: () => number
+  /** Overrides {@link LEAD_TURN_READ_TIMEOUT_MS} and {@link LEAD_TURN_PREPARE_TIMEOUT_MS}, for tests. */
+  deadlines?: Readonly<{ readMs?: number; prepareMs?: number }>
 }) {
   let generation = 0
   let view = empty()
   let disposed = false
   const now = options.now ?? Date.now
+  const read = <T>(work: () => Promise<T>) =>
+    within('LEAD_TURN_READ_TIMEOUT', options.deadlines?.readMs ?? LEAD_TURN_READ_TIMEOUT_MS, work)
   const update = (patch: Partial<LeadTurnView>) => {
     view = { ...view, ...patch }
     options.changed(view)
@@ -412,7 +433,7 @@ export function createLeadTurnViewController(options: {
     update({ loading: true, funding: null, notice: null })
     try {
       if (!view.turn) {
-        const result = await options.port.latest(scope)
+        const result = await read(() => options.port.latest(scope))
         if (!current(scope)) return
         update({
           turn: result.leadTurn,
@@ -422,7 +443,7 @@ export function createLeadTurnViewController(options: {
       }
       const turn = view.turn
       if (!turn) return
-      const result = await options.port.status(scope, turn.intentId)
+      const result = await read(() => options.port.status(scope, turn.intentId))
       if (!current(scope)) return
       if (!accepts(result.leadTurn, turn.intentId)) {
         fail()
@@ -439,7 +460,7 @@ export function createLeadTurnViewController(options: {
       })
       queue(result.machineQueue)
       if (result.leadTurn.dispatchId) {
-        const progress = await options.port.progress(scope, turn.intentId, view.cursor)
+        const progress = await read(() => options.port.progress(scope, turn.intentId, view.cursor))
         if (!current(scope)) return
         if (
           !accepts(progress.leadTurn, turn.intentId) ||
@@ -473,7 +494,7 @@ export function createLeadTurnViewController(options: {
         !providerStopped &&
         (view.turn?.state !== 'prepared' || leadPreparationCurrent(view.turn, now()))
       ) {
-        const fundingResponse = await options.port.funding(scope, binding)
+        const fundingResponse = await read(() => options.port.funding(scope, binding))
         if (!current(scope)) return
         const funding = projectModelFunding(
           fundingResponse.funding,
@@ -492,11 +513,12 @@ export function createLeadTurnViewController(options: {
   /** Prepares the shown turn. Resolves false when it was not tried (nothing to prepare, or busy). */
   async function prepare(): Promise<boolean> {
     const turn = view.turn
+    const port = options.port.prepare
     if (
       !turn ||
       view.busy ||
       view.loading ||
-      !options.port.prepare ||
+      !port ||
       view.requiresNewAdmission ||
       turn.dispatchId ||
       (turn.state === 'prepared' && !leadPreparationCurrent(turn, now())) ||
@@ -508,7 +530,11 @@ export function createLeadTurnViewController(options: {
     // An explicit refusal changes nothing on the machine; a refresh would only hide why.
     let refused = false
     try {
-      const result = await options.port.prepare(scope, turn.intentId)
+      const result = await within(
+        'PREPARE_TIMEOUT',
+        options.deadlines?.prepareMs ?? LEAD_TURN_PREPARE_TIMEOUT_MS,
+        () => port(scope, turn.intentId)
+      )
       if (!current(scope)) return true
       if (!accepts(result.leadTurn, turn.intentId)) {
         fail()
@@ -516,10 +542,20 @@ export function createLeadTurnViewController(options: {
       }
       // An intent too old to send never reached the machine. Its notice goes with the refresh
       // below, so the turn keeps saying why, not "not handed to the machine" (adea#454).
+      // A prepare that came back with the turn still unprepared and no reason (Adea's own "nothing
+      // prepared it" reason, no refusal, nothing queued) says so, instead of reading as never tried.
+      const unrecorded =
+        !result.machineQueue &&
+        unprepared(result.leadTurn) &&
+        result.leadTurn.reasonCode === 'ADMISSION_SERVICE_UNAVAILABLE'
       accept(
         result.leadTurn,
         result.machineRefusal ??
-          (result.machineQueue?.state === 'expired' ? 'RELAY_INTENT_EXPIRED' : null)
+          (result.machineQueue?.state === 'expired'
+            ? 'RELAY_INTENT_EXPIRED'
+            : unrecorded
+              ? 'PREPARE_NOT_RECORDED'
+              : null)
       )
       queue(result.machineQueue)
     } catch (error) {

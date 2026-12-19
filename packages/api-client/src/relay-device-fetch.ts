@@ -422,6 +422,9 @@ export function indexedDbRelayQueuedStore(
       opening.addEventListener('upgradeneeded', () => opening.result.createObjectStore('commands'))
       opening.addEventListener('success', () => resolve(opening.result))
       opening.addEventListener('error', () => reject(opening.error))
+      // Another tab holding an older version open blocks the open until it closes: refused now,
+      // never left waiting (adea#454).
+      opening.addEventListener('blocked', () => reject(new Error('RELAY_QUEUE_STORE_BLOCKED')))
     })
   const key = (tag: string) => `${workspaceId}\n${tag}`
   const run = async <T>(mode: IDBTransactionMode, use: (store: IDBObjectStore) => IDBRequest) => {

@@ -67,7 +67,10 @@ function deferred<T>() {
   })
   return { promise, resolve }
 }
-function fixture(initial: ApiLeadTurnStatus | null = admitted()) {
+function fixture(
+  initial: ApiLeadTurnStatus | null = admitted(),
+  deadlines?: Readonly<{ readMs?: number; prepareMs?: number }>
+) {
   let scope: LeadTurnScope = { workspaceId: 'workspace', channelId: 'channel', audienceEpoch: 0 }
   let currentTime = now
   const calls: string[] = []
@@ -115,6 +118,7 @@ function fixture(initial: ApiLeadTurnStatus | null = admitted()) {
     port,
     now: () => currentTime,
     changed: () => {},
+    ...(deadlines ? { deadlines } : {}),
   })
   controller.reset(initial)
   return {
@@ -663,7 +667,8 @@ test('late progress, start and cancel acknowledgements cannot repopulate a reset
   const pendingProgress = deferred<ApiLeadTurnProgressResponse>()
   progress.overrides.progress = () => pendingProgress.promise
   const reading = progress.controller.refresh()
-  await Promise.resolve()
+  // Each read races its deadline, so the progress read starts a few microtasks later.
+  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve()
   expect(progress.calls).toEqual(['status', 'progress'])
   progress.changeScope({ audienceEpoch: 1 })
   pendingProgress.resolve({ leadTurn: running(), events: [], nextSequence: 3 })
@@ -1193,6 +1198,48 @@ test('a prepare that was not tried says so, so the sent turn is tried again late
   const h = fixture(null)
   expect(await h.controller.prepare()).toBe(false)
   expect(h.calls).toEqual([])
+})
+
+const unpreparedAdmission = (): ApiLeadTurnStatus => ({
+  ...admitted(),
+  state: 'blocked',
+  availability: 'unavailable',
+  reasonCode: 'ADMISSION_SERVICE_UNAVAILABLE',
+  executionId: undefined,
+  attemptId: undefined,
+  selectionRef: undefined,
+  selectionRevision: undefined,
+  preparationRef: undefined,
+  preparationExpiresAt: undefined,
+})
+const never = <T>() => new Promise<T>(() => {})
+
+test('a prepare that never answers ends as a named failure, not a view stuck busy (adea#454)', async () => {
+  const h = fixture(unpreparedAdmission(), { prepareMs: 20 })
+  h.overrides.prepare = () => never()
+  expect(await h.controller.prepare()).toBe(true)
+  expect(h.controller.view.busy).toBe(false)
+  expect(h.controller.view.setupFailure).toBe('PREPARE_TIMEOUT')
+})
+
+test('a read that never answers lets go of the view, so the next prepare runs (adea#454)', async () => {
+  const h = fixture(unpreparedAdmission(), { readMs: 20 })
+  h.overrides.status = () => never()
+  await h.controller.refresh()
+  expect(h.controller.view.loading).toBe(false)
+  expect(h.controller.view.notice).toBe('Status unavailable. Draft kept.')
+  h.overrides.prepare = async () => ({ leadTurn: admitted() })
+  h.overrides.status = async () => ({ leadTurn: admitted() })
+  expect(await h.controller.prepare()).toBe(true)
+  expect(h.controller.view.turn?.state).toBe('prepared')
+})
+
+test('a prepare that comes back unprepared with no reason says Adea did not record it', async () => {
+  const h = fixture(unpreparedAdmission())
+  h.overrides.prepare = async () => ({ leadTurn: unpreparedAdmission() })
+  h.overrides.status = async () => ({ leadTurn: unpreparedAdmission() })
+  await h.controller.prepare()
+  expect(h.controller.view.setupFailure).toBe('PREPARE_NOT_RECORDED')
 })
 
 test('a failed prepare is named by a bounded code, never by its text', () => {

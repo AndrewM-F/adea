@@ -364,6 +364,12 @@ test('an unprepared turn names what is missing, never a bare "model connection u
   expect(setupText(unpreparedTurn('ADMISSION_SERVICE_UNAVAILABLE'), 'RELAY_INTENT_EXPIRED')).toBe(
     'Nothing ran. This turn expired before it reached the machine. Send again.'
   )
+  expect(setupText(unpreparedTurn('ADMISSION_SERVICE_UNAVAILABLE'), 'PREPARE_NOT_RECORDED')).toBe(
+    'Nothing ran. The prepare finished, but Adea didn’t record the turn as prepared.'
+  )
+  expect(setupText(unpreparedTurn(), 'RELAY_INTENT_DELIVERY_TIMEOUT')).toBe(
+    'Nothing ran. Octy couldn’t prepare this turn: RELAY_INTENT_DELIVERY_TIMEOUT.'
+  )
   // Adea's own reads stamp this on any turn nobody prepared: never "ADEA can't prepare turns".
   expect(setupText(unpreparedTurn('ADMISSION_SERVICE_UNAVAILABLE'))).toBe(
     'Nothing ran. This window didn’t hand the turn to the machine. Review to try again.'
