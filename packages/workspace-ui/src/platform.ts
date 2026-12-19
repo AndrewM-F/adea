@@ -1072,9 +1072,15 @@ export type AutomationRunState =
 
 /**
  * Why a run was skipped: a due time while a run was active (`overlap`), at the concurrency bound
- * (`concurrency_limit`), reached too late (`expired`), or a precheck that said no (`precheck`).
+ * (`concurrency_limit`), reached too late (`expired`), a precheck that said no (`precheck`), or an
+ * unattended start while the agent's background work was paused (`background_paused`, adea#442).
  */
-export type AutomationSkipReason = 'overlap' | 'concurrency_limit' | 'expired' | 'precheck'
+export type AutomationSkipReason =
+  | 'overlap'
+  | 'concurrency_limit'
+  | 'expired'
+  | 'precheck'
+  | 'background_paused'
 
 /**
  * One step's evidence in a run. `waiting` is an agent step queued for a step worker, or an approval
@@ -1168,6 +1174,19 @@ export type AutomationStepWorker = Readonly<{
 
 export type AutomationInputValues = Readonly<Record<string, string | number | boolean>>
 
+/** One agent's background-work hold, as the agent host answers it (adea#442). */
+export type BackgroundWorkHold = Readonly<{
+  state: 'running' | 'paused'
+  /** Counts changes; a command names the revision it was decided against. */
+  revision: number
+  /** Whether this hold covers the workspace's Automations (the agent is the workspace lead). */
+  lead: boolean
+  pausedAt?: string
+  resumedAt?: string
+  /** Admitted runs still finishing (they keep going under a pause). */
+  finishing: number
+}>
+
 /**
  * Automations on this machine's Pi host (adea#400, adea#445). Every call fails with an Error whose
  * message is a diagnostic code (`USER_WORKFLOW_VERSION_CONFLICT`, `pi_device_unavailable`…).
@@ -1216,6 +1235,21 @@ export type AutomationsService = Readonly<{
   /** Runs agent steps in this checkout, or stops running them with null. */
   setStepWorker(workspaceId: string, worktreeId: string | null): Promise<AutomationStepWorker>
   checkouts(workspaceId: string): Promise<readonly AutomationCheckout[]>
+  /**
+   * One agent's background-work hold on this host (adea#442). Absent on a shell from before it;
+   * a host from before it refuses with `automations_outdated`.
+   */
+  background?(
+    workspaceId: string,
+    agent: Readonly<{ id: string; lead: boolean }>
+  ): Promise<BackgroundWorkHold>
+  /** Pauses or resumes it, against the revision the person saw. */
+  setBackground?(
+    workspaceId: string,
+    agent: Readonly<{ id: string; lead: boolean }>,
+    state: 'running' | 'paused',
+    expectedRevision: number
+  ): Promise<BackgroundWorkHold>
 }>
 
 export type UsageLimitsService = Readonly<{

@@ -164,6 +164,15 @@ export function ConventionalWorkspaceShell(props: {
     lead: () => controller.agents.find((agent) => agent.isWorkspaceLead),
     review: taskReviewRequired,
     refresh: controller.refreshTasks,
+    // Kanban cards queued for Octy are unattended starts: they wait while its background work is
+    // paused (adea#442).
+    backgroundHold: () => {
+      const automations = services()?.automations
+      if (!automations?.background) return undefined
+      return (workspaceId, lead) =>
+        automations.background?.(workspaceId, { id: lead.id, lead: true }) ??
+        Promise.reject(new Error('automations_unsupported'))
+    },
   })
   const prefetchChannelMessages = usePrefetchChannelMessages(
     services()?.client ?? createApiClient(),
