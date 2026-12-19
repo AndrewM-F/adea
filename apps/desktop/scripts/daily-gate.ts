@@ -24,8 +24,8 @@
 //
 // gate.json also reports every platform of the full release matrix separately as raw (which of
 // its files the tag published) and trusted (whether its installer carries an OS code signature),
-// plus whether the lane qualified it. While Apple and Windows signing is deferred an unsigned
-// platform can still be published; it is never reported as trusted. NOT_BUILT names the
+// plus whether the lane qualified it. An unsigned platform (macOS until Apple signing lands,
+// Windows always) can still be published; it is never reported as trusted. NOT_BUILT names the
 // platforms of the full matrix that no lane builds yet. Neither list changes the gate decision.
 //
 // Exit 0 with out-dir/gate.json and out-dir/downloads.md when the Daily may advance. Exit 1 with
@@ -83,14 +83,15 @@ export const QUALIFIED_CHECKS: Readonly<Record<string, string>> = {
 /** Platforms whose installer signing is not required yet, with the missing credential. */
 export const SIGNING_PENDING: Readonly<Record<string, string>> = {
   'macos-arm64':
-    'a Developer ID Application certificate and App Store Connect notary key in adea-desktop-release',
-  // The Windows signing step exists (`adea-release sign-windows-stage` in
-  // .github/workflows/desktop-release.yml, gated on WINDOWS_SIGNING_PROVIDER), but no certificate
-  // is configured, so every Daily is still unsigned. Drop this entry only after a tagged Daily has
-  // published signed installers: its signing-windows-x64.json says `signed: true`, the gate's
-  // evidence directory receives that receipt, and Get-AuthenticodeSignature on windows11 reports
-  // Valid with a timestamp for the exact published Setup.exe and the Setup ZIP's Adea-Setup.exe.
-  'windows-x64': 'an Authenticode code signing certificate in the Windows signing step',
+    'waiting on a Developer ID Application certificate and App Store Connect notary key in adea-desktop-release',
+  // Windows ships unsigned for good (Andrew, Dec 19 2026: no code signing account will be bought),
+  // so this entry is the supported final state, not a temporary gap: the Daily advances, Stable
+  // promotes and Scoop and WinGet publish with unsigned Windows builds. The optional signing step
+  // (`adea-release sign-windows-stage` in .github/workflows/desktop-release.yml, skipped unless
+  // WINDOWS_SIGNING_PROVIDER is set) stays in place; drop this entry only if a certificate is
+  // ever configured and a tagged Daily has published installers whose signing-windows-x64.json
+  // says `signed: true`.
+  'windows-x64': 'Windows builds are unsigned (no code signing certificate)',
 }
 
 /**
@@ -334,7 +335,7 @@ export function downloadsMarkdown(gate: DailyGate, base: string): string {
   )
   if (unsigned.length) {
     lines.push('', 'Unsigned in this release:', '')
-    for (const p of unsigned) lines.push(`- ${p.platform}: waiting on ${p.reason}`)
+    for (const p of unsigned) lines.push(`- ${p.platform}: ${p.reason}`)
   }
   const notBuilt = (gate.platforms ?? []).filter((p) => p.raw === 'not-built')
   if (notBuilt.length) {

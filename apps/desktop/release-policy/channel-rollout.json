@@ -15,7 +15,7 @@
     "bucketToken": "SCOOP_BUCKET_TOKEN",
     "wingetToken": "WINGET_GITHUB_TOKEN"
   },
-  "wingetFork": "adea-ai/winget-pkgs",
+  "wingetFork": "andrewm-f/winget-pkgs",
   "tapCommitter": {
     "name": "A. Mahoney-Fernandes",
     "email": "noreply@andrewmf.com"
@@ -58,8 +58,8 @@
       "uninstall": "winget uninstall --exact --id Adea.Adea",
       "updates": "manager",
       "waitingOn": [
-        "Authenticode signed Windows x64 installer",
-        "native Windows 10 and 11 silent install, upgrade and uninstall receipt",
+        "release-tools with optional Authenticode for WinGet manifests (app-framework!856); Windows ships unsigned",
+        "native Windows 10 and 11 silent install, upgrade and uninstall receipt (receipts/winget.json)",
         "winget-pkgs fork (wingetFork) and WINGET_GITHUB_TOKEN in the release context",
         "winget-pkgs publisher review"
       ]
@@ -194,7 +194,6 @@
       "uninstall": "scoop uninstall adea",
       "updates": "manager",
       "waitingOn": [
-        "Authenticode signed Windows x64 launcher in the portable archive (adea#320)",
         "native Windows 10 and 11 Scoop install, upgrade and uninstall receipt (receipts/scoop.json)",
         "Adea-controlled bucket repository and SCOOP_BUCKET_TOKEN in the release context"
       ]
