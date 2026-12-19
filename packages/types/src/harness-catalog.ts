@@ -187,6 +187,30 @@ export const HARNESS_CATALOG: readonly HarnessCatalogEntry[] = [
   },
 ]
 
+/**
+ * The families a machine starts a session on when nothing chose one, in the order Adea prefers
+ * them until the person arranges their own in Settings: Pi first, then the coding harnesses. The
+ * window's harness order starts from this list (workspace-ui `harnessFamilyOrder`), and the desktop
+ * shell, which cannot read that order, uses it as it is.
+ */
+export const HARNESS_FAMILY_ORDER = [
+  'pi',
+  'claude-code',
+  'codex',
+  'antigravity',
+  'opencode',
+  'cursor',
+  'kiro',
+  'devin',
+  'hermes',
+  'kilo',
+  'gemini',
+  'qwen',
+  'goose',
+  'copilot',
+  'auggie',
+] as const
+
 export function harnessCatalogEntry(id: string): HarnessCatalogEntry | undefined {
   return HARNESS_CATALOG.find((entry) => entry.id === id)
 }
