@@ -217,6 +217,14 @@ export const PAIRING_RECHECK_MS = 60 * 60_000
  * most this often, so a revoke is seen at once and a network outage does not hammer Adea.
  */
 export const PAIRING_REFUSED_RECHECK_MS = 60_000
+/**
+ * A signed-in machine whose hosted pairing failed (Adea unreachable, or refused for now) serves
+ * on its device-local pairing and pairs again on its own: first after this long, then twice as
+ * long each time up to `HOSTED_PAIRING_RETRY_MAX_MS`. Without it the workspace showed "No machines
+ * are available" until something else (a relaunch, a workspace switch) asked again.
+ */
+export const HOSTED_PAIRING_RETRY_MS = 15_000
+export const HOSTED_PAIRING_RETRY_MAX_MS = 10 * 60_000
 /** How long the workspace's Octy host choice is trusted before Adea is asked again. */
 export const OCTY_HOST_TTL_MS = 30_000
 /** How long one of Octy's Dev requests waits for its machine's answer through Adea. */
@@ -259,6 +267,13 @@ export function createPiDeviceManager(
     /** What this machine is; the desktop unless a headless `adea serve` machine says `vps`. */
     machine?: PiHostMachine
     now?: () => number
+    /** The first wait before a failed hosted pairing is tried again; tests shorten it. */
+    hostedPairingRetryMs?: number
+    /**
+     * A hosted pairing failed and the machine serves on its device-local pairing until the retry
+     * pairs it: `code` says why (unreachable, refused, malformed), never a credential.
+     */
+    onHostedPairingFailed?: (code: string) => void
     /**
      * The Cortana add-on's lane for a workspace while the add-on runs. The host is pointed at it
      * and given its agent token; a change of either restarts the host on the next reconcile.
@@ -519,6 +534,23 @@ export function createPiDeviceManager(
   let reaped = false
   let generation = 0
   let managerStopped = false
+  let hostedRetry: ReturnType<typeof setTimeout> | undefined
+  let hostedFailures = 0
+  const clearHostedRetry = () => {
+    if (hostedRetry) clearTimeout(hostedRetry)
+    hostedRetry = undefined
+  }
+  const scheduleHostedRetry = () => {
+    if (managerStopped || hostedRetry) return
+    const first = options.hostedPairingRetryMs ?? HOSTED_PAIRING_RETRY_MS
+    const wait = Math.min(first * 2 ** hostedFailures, HOSTED_PAIRING_RETRY_MAX_MS)
+    hostedFailures += 1
+    hostedRetry = setTimeout(() => {
+      hostedRetry = undefined
+      void reconcile().catch(() => undefined)
+    }, wait)
+    ;(hostedRetry as { unref?: () => void }).unref?.()
+  }
   let managerStopPromise: Promise<boolean> | undefined
   const readTarget = () => {
     const credential = options.readSession()
@@ -600,8 +632,11 @@ export function createPiDeviceManager(
     }
     // No account is needed to run the agent: without a signed-in session on a hosted workspace the
     // machine serves its own Pi host on its device-local pairing.
-    if (!session || !workspaceId || !UUID.test(workspaceId))
+    if (!session || !workspaceId || !UUID.test(workspaceId)) {
+      hostedFailures = 0
+      clearHostedRetry()
       return startDeviceLocal(target, capturedGeneration)
+    }
     if (running?.key === key) {
       // A refreshed credential of the same session: the running rounds present it from now on.
       if (running.liveSession) Object.assign(running.liveSession, session)
@@ -672,17 +707,23 @@ export function createPiDeviceManager(
       })
     } catch (error) {
       if (!(await isCurrent())) return 'idle'
-      if (error instanceof PiDevicePairingError) {
-        if (error.code === 'update_required') relayUpdateRequiredFor = key
-        else if (error.code === 'revoked') {
-          relayUpdateRequiredFor = undefined
-          relayRevokedFor = key
-        }
+      const code = error instanceof PiDevicePairingError ? error.code : 'unreachable'
+      if (code === 'update_required') relayUpdateRequiredFor = key
+      else if (code === 'revoked') {
+        relayUpdateRequiredFor = undefined
+        relayRevokedFor = key
+      } else {
+        // Offline or refused for now: pair again on its own, so a signed-in workspace gets this
+        // machine as soon as Adea takes it, not at the next relaunch.
+        scheduleHostedRetry()
       }
+      options.onHostedPairingFailed?.(code)
       // Not reachable, refused or revoked: the agent does not wait on Adea.
       return startDeviceLocal(target, capturedGeneration)
     }
     if (!(await isCurrent())) return 'idle'
+    hostedFailures = 0
+    clearHostedRetry()
     relayUpdateRequiredFor = undefined
     relayRevokedFor = undefined
     try {
@@ -1300,6 +1341,7 @@ export function createPiDeviceManager(
     },
     stop() {
       managerStopped = true
+      clearHostedRetry()
       foldersKeeper?.stop()
       generation += 1
       if (managerStopPromise) return managerStopPromise

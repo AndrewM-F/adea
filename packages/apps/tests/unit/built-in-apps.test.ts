@@ -50,7 +50,7 @@ describe('built-in apps', () => {
     ).toEqual(['agent'])
   })
 
-  test('Agent and Virtual share one Threads region on the right', () => {
+  test('Agent and Virtual share one Tasks region on the right', () => {
     const agent = builtInApps.find((app) => app.id === 'agent')
     const virtual = builtInApps.find((app) => app.id === 'virtual')
     expect(typeof agent?.utilities).toBe('function')

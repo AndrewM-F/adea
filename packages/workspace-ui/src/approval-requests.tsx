@@ -68,7 +68,7 @@ const requestLine = (request: ApprovalRequest) =>
           : `${request.name} wants to read this conversation.`
 
 /**
- * The Requests section at the top of Agent view's Threads sidebar. Only the
+ * The Requests section at the top of Agent view's Tasks sidebar. Only the
  * main machine shows it; approving shares a key end to end, so each row shows
  * the code to compare first. A decision that fails keeps the row and says so in a toast.
  */

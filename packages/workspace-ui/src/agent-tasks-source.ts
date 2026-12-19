@@ -1,0 +1,86 @@
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import {
+  settledData,
+  useCompleteTaskMutation,
+  useCreateTaskMutation,
+  useProjectListQuery,
+  useQueueTaskMutation,
+  useSetTaskFollowUpMutation,
+  useTaskListQuery,
+} from '@adea-ai/data'
+import type { TaskSummary } from '@adea-ai/types'
+import { createMemo } from 'solid-js'
+
+import type { AgentTasksSource } from './agent-tasks'
+import { createClientRequestId } from './request-id'
+
+function command(prefix: string, expectedVersion?: number) {
+  const id = createClientRequestId()
+  return {
+    correlationId: `ui:tasks:${prefix}:${id}`,
+    expectedVersion,
+    idempotencyKey: `tasks:${prefix}:${id}`,
+    requestId: id,
+  }
+}
+
+/**
+ * The Tasks sidebar's data: the workspace's task records from the shared task cache (the board
+ * and Home read the same one, so a change in one shows in all three), its projects, and the
+ * writes the sidebar makes. Reads run only while `open` says the sidebar is showing.
+ */
+export function useAgentTasksSource(
+  client: AgentHqApiClient,
+  workspaceId: () => string | undefined,
+  open: () => boolean = () => true
+): AgentTasksSource {
+  const readWorkspace = () => (open() ? workspaceId() : undefined)
+  const tasks = useTaskListQuery(client, readWorkspace)
+  const projects = useProjectListQuery(client, readWorkspace)
+  const writeWorkspace = () => workspaceId() ?? ''
+  const createTask = useCreateTaskMutation(client, writeWorkspace)
+  const queueTask = useQueueTaskMutation(client, writeWorkspace)
+  const completeTask = useCompleteTaskMutation(client, writeWorkspace)
+  const followUp = useSetTaskFollowUpMutation(client, writeWorkspace)
+  const list = createMemo(() => settledData(tasks))
+  const projectRows = createMemo(
+    () => settledData(projects)?.map(({ id, name }) => ({ id, name })) ?? []
+  )
+  return {
+    state: () => {
+      if (list()) return 'ready'
+      if (tasks.isError) return 'unavailable'
+      return 'loading'
+    },
+    list,
+    refresh: () => void tasks.refetch(),
+    projects: projectRows,
+    create: async ({ title, projectId }) => {
+      const created = await createTask.mutateAsync({
+        command: command('create'),
+        task: { title, objective: title, priority: 'normal', ...(projectId ? { projectId } : {}) },
+      })
+      const task: TaskSummary = created.task
+      await queueTask.mutateAsync({ command: command('queue', task.version), taskId: task.id })
+    },
+    complete: (task) =>
+      completeTask.mutateAsync({ command: command('complete', task.version), taskId: task.id }),
+    followUp: (task, input) =>
+      followUp.mutateAsync({
+        command: command('follow-up', task.version),
+        followUp: input,
+        taskId: task.id,
+      }),
+    reply: async (task, text) => {
+      const ws = workspaceId()
+      const channelId = task.conversation?.channelId
+      if (!ws || !channelId) throw new Error('This task has no conversation to reply in.')
+      await client.createMessage(ws, channelId, {
+        bodyText: text,
+        idempotencyKey: `tasks:reply:${createClientRequestId()}`,
+        leadTurn: true,
+        mentions: [],
+      })
+    },
+  }
+}

@@ -1,11 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto'
 
-import type {
-  TaskKind,
-  TaskLifecycleState,
-  TaskPriority,
-  TaskSummary,
-  UserPrincipalRef,
+import {
+  LEAD_JOB_MOVES,
+  TASK_LEAD_JOB_DELEGATION,
+  TASK_LEAD_JOB_STATES,
+  applyTaskFollowUp,
+  leadJobLifecycle,
+  leadJobTitle,
+  settleTaskFollowUps,
+  type TaskFollowUpCommand,
+  type TaskKind,
+  type TaskLeadJobState,
+  type TaskLifecycleState,
+  type TaskPriority,
+  type TaskSummary,
+  type UserPrincipalRef,
 } from '@adea-ai/types'
 import { and, asc, desc, eq, inArray, not } from 'drizzle-orm'
 
@@ -24,6 +33,7 @@ import {
   agents,
   artifacts,
   channels,
+  leadTurnIntents,
   messages,
   projects,
   taskDependencies,
@@ -246,7 +256,20 @@ function summarizeRow(row: TaskRow, reads: TaskSummaryReads): TaskSummary {
     creator: Object.freeze({ kind: 'user' as const, userId: row.creatorUserId }),
     dependencyIds: Object.freeze(dependencies.map(({ id }) => id)),
     ...(execution ? { execution } : {}),
+    ...(row.followUps.length
+      ? { followUps: Object.freeze(row.followUps.map((entry) => Object.freeze({ ...entry }))) }
+      : {}),
     id: row.id,
+    ...(row.leadIntentId && row.leadDelegationId && row.leadRole && row.leadJobState
+      ? {
+          job: Object.freeze({
+            intentId: row.leadIntentId,
+            delegationId: row.leadDelegationId,
+            role: row.leadRole,
+            state: row.leadJobState,
+          }),
+        }
+      : {}),
     kind: row.kind,
     lifecycleState: row.lifecycleState,
     ...(row.objective ? { objective: row.objective } : {}),
@@ -746,9 +769,16 @@ async function transitionTask(
       }
       if (!valid[row.lifecycleState].includes(target))
         throw new Error('Invalid Task lifecycle transition')
+      // A task that is done or dropped has nothing left to check.
+      const followUps = settleTaskFollowUps(row.followUps, target)
       const [updated] = await transaction
         .update(tasks)
-        .set({ lifecycleState: target, updatedAt: new Date(), version: row.version + 1 })
+        .set({
+          lifecycleState: target,
+          ...(followUps ? { followUps } : {}),
+          updatedAt: new Date(),
+          version: row.version + 1,
+        })
         .where(
           and(
             eq(tasks.id, taskId),
@@ -960,6 +990,60 @@ export async function setTaskArtifactReferences(
   )
 }
 
+/**
+ * Schedules, cancels or fires one of a task's follow-ups: a one-off check it set for itself. Firing
+ * one marks it fired and puts a task waiting for review back to In progress; whoever fires it (the
+ * board's runner) then asks the lead to do the check in the task's conversation. Every write names
+ * the version it read, so two runners never fire the same check twice.
+ */
+export async function setTaskFollowUp(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  taskId: string,
+  principal: UserPrincipalRef,
+  followUp: TaskFollowUpCommand,
+  command: TaskCommand
+) {
+  return mutateExisting(
+    database,
+    workspaceId,
+    taskId,
+    principal,
+    `task.follow_up.${followUp.op}`,
+    'task.updated',
+    { followUp },
+    command,
+    async (transaction, row) => {
+      const now = new Date()
+      const outcome = applyTaskFollowUp(row, followUp, {
+        id: randomUUID(),
+        now: now.toISOString(),
+      })
+      if (!outcome.ok)
+        throw new Error(
+          outcome.reason === 'conflict' ? 'Task follow-up conflict' : 'Task follow-up invalid'
+        )
+      const [updated] = await transaction
+        .update(tasks)
+        .set({
+          followUps: outcome.followUps,
+          lifecycleState: outcome.lifecycleState,
+          updatedAt: now,
+          version: row.version + 1,
+        })
+        .where(
+          and(
+            eq(tasks.id, taskId),
+            eq(tasks.workspaceId, workspaceId),
+            eq(tasks.version, row.version)
+          )
+        )
+        .returning()
+      return requireUpdated(updated)
+    }
+  )
+}
+
 export async function setTaskConversationReferences(
   database: AgentHqDatabase,
   workspaceId: string,
@@ -1028,4 +1112,135 @@ export async function setTaskConversationReferences(
       return requireUpdated(updated)
     }
   )
+}
+
+/** One job the lead turn reported, as its child observation carries it. */
+export type LeadJobObservation = Readonly<{
+  delegationId: string
+  childExecutionId: string
+  role: string
+  state: TaskLeadJobState
+  /** The job's own short title, when the runtime gives one; else the role names it. */
+  title?: string
+}>
+
+/**
+ * Every job the workspace lead spins off is a Task (one per delegation). The first observation
+ * records it on the conversation that asked for it; later ones move it along the board as the job
+ * runs. A task the person already finished, cancelled or archived keeps its place: only the job's
+ * own state is updated there. Returns how many tasks changed.
+ */
+export async function recordLeadJobTasks(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  intentId: string,
+  jobs: readonly LeadJobObservation[]
+): Promise<number> {
+  const observed = jobs.filter(
+    (job) => TASK_LEAD_JOB_DELEGATION.test(job.delegationId) && TASK_LEAD_JOB_STATES.has(job.state)
+  )
+  if (observed.length === 0) return 0
+  return database.transaction(async (transaction) => {
+    await requireMembership(transaction, workspaceId, principal)
+    const [turn] = await transaction
+      .select({
+        agentId: leadTurnIntents.agentId,
+        channelId: leadTurnIntents.channelId,
+        messageId: leadTurnIntents.messageId,
+        projectId: channels.projectId,
+      })
+      .from(leadTurnIntents)
+      .innerJoin(channels, eq(channels.id, leadTurnIntents.channelId))
+      .where(and(eq(leadTurnIntents.id, intentId), eq(leadTurnIntents.workspaceId, workspaceId)))
+      .limit(1)
+    if (!turn) throw new Error('Task unavailable')
+    const existing = new Map(
+      (
+        await transaction
+          .select()
+          .from(tasks)
+          .where(
+            and(
+              eq(tasks.workspaceId, workspaceId),
+              inArray(
+                tasks.leadDelegationId,
+                observed.map((job) => job.delegationId)
+              )
+            )
+          )
+      ).map((row) => [row.leadDelegationId!, row])
+    )
+    const events: { eventType: WorkspaceEventType; taskId: string; version: number }[] = []
+    for (const job of observed) {
+      const row = existing.get(job.delegationId)
+      const target = leadJobLifecycle(job.state)
+      if (!row) {
+        const title = leadJobTitle(job)
+        const [created] = await transaction
+          .insert(tasks)
+          .values({
+            agentId: turn.agentId,
+            channelId: turn.channelId,
+            controlPlaneExecutionRef: job.childExecutionId,
+            creatorUserId: principal.userId,
+            kind: 'chore',
+            leadDelegationId: job.delegationId,
+            leadIntentId: intentId,
+            leadJobState: job.state,
+            leadRole: job.role,
+            lifecycleState: target,
+            messageId: turn.messageId,
+            objective: title,
+            projectId: turn.projectId,
+            title,
+            workspaceId,
+          })
+          .onConflictDoNothing({ target: [tasks.workspaceId, tasks.leadDelegationId] })
+          .returning({ id: tasks.id, version: tasks.version })
+        if (created)
+          events.push({ eventType: 'task.created', taskId: created.id, version: created.version })
+        continue
+      }
+      const move =
+        row.lifecycleState !== target && LEAD_JOB_MOVES[row.lifecycleState].includes(target)
+      const retitle =
+        job.title !== undefined && row.title === leadJobTitle({ role: row.leadRole ?? job.role })
+      if (!move && row.leadJobState === job.state && !retitle) continue
+      const title = retitle ? leadJobTitle(job) : row.title
+      const followUps = move ? settleTaskFollowUps(row.followUps, target) : undefined
+      const [updated] = await transaction
+        .update(tasks)
+        .set({
+          leadJobState: job.state,
+          ...(move ? { lifecycleState: target } : {}),
+          ...(followUps ? { followUps } : {}),
+          ...(retitle ? { objective: title, title } : {}),
+          updatedAt: new Date(),
+          version: row.version + 1,
+        })
+        .where(and(eq(tasks.id, row.id), eq(tasks.version, row.version)))
+        .returning({ id: tasks.id, version: tasks.version })
+      if (updated)
+        events.push({
+          eventType: move ? (`task.${target}` as WorkspaceEventType) : 'task.updated',
+          taskId: updated.id,
+          version: updated.version,
+        })
+    }
+    for (const event of events)
+      await appendWorkspaceEvent(transaction, {
+        eventType: event.eventType,
+        payload: {
+          actorUserId: principal.userId,
+          correlationId: `lead-job:${intentId}`,
+          idempotencyKey: `lead-job:${event.taskId}:${event.version}`,
+          requestId: randomUUID(),
+          taskId: event.taskId,
+          version: event.version,
+        },
+        workspaceId,
+      })
+    return events.length
+  })
 }

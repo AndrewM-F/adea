@@ -70,12 +70,13 @@
   z-index: var(--z-docked);
 }
 
-/* Agent view's Threads sidebar: the open conversation's sessions. Its width is dragged on its
-   inner edge (agent-threads-width.ts) and kept on this device. */
-.workspace-threads {
+/* Agent view's Tasks sidebar: the workspace's tasks, and the open one's steps. Its width is
+   dragged on its inner edge (agent-tasks-width.ts) and kept on this device. Expanded, it takes
+   the whole frame (the view beside it steps aside) and shows the list and the task side by side. */
+.workspace-tasks {
   position: relative;
   display: flex;
-  flex: 0 0 var(--workspace-threads-width, 26rem);
+  flex: 0 0 var(--workspace-tasks-width, 26rem);
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -84,22 +85,61 @@
   z-index: var(--z-docked);
 }
 
-/* A message's thread, opened from its row, takes the whole panel: the agent threads step aside
+/* The list, or the open task in its place; both, side by side, at full size. */
+.workspace-tasks__body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.workspace-tasks__list,
+.workspace-tasks__detail {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.workspace-tasks__list[data-hidden] {
+  display: none;
+}
+.workspace-tasks__detail--empty {
+  align-items: center;
+  justify-content: center;
+}
+.workspace-tasks[data-expanded] {
+  flex: 1 1 auto;
+  border-inline-start: 0;
+}
+.workspace-contextual-utility-frame:has(> .workspace-tasks[data-expanded])
+  > :not(.workspace-tasks) {
+  display: none;
+}
+.workspace-tasks[data-expanded] .workspace-tasks__list {
+  flex: 0 0 min(28rem, 40%);
+  border-inline-end: 1px solid var(--border);
+}
+.workspace-tasks[data-expanded] .workspace-tasks__detail {
+  margin-inline: auto;
+  max-width: 52rem;
+}
+
+/* A message's thread, opened from its row, takes the whole panel: the tasks step aside
    until it closes, and the thread fills the panel's width with no border or inset of its own. */
-.workspace-threads__message-thread {
+.workspace-tasks__message-thread {
   display: none;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
 }
-.workspace-threads__message-thread:has(> [data-slot='thread-panel']) {
+.workspace-tasks__message-thread:has(> [data-slot='thread-panel']) {
   display: flex;
 }
-.workspace-threads:has(> .workspace-threads__message-thread > [data-slot='thread-panel'])
-  > :not(.workspace-threads__message-thread, .workspace-threads__splitter) {
+.workspace-tasks:has(> .workspace-tasks__message-thread > [data-slot='thread-panel'])
+  > :not(.workspace-tasks__message-thread, .workspace-tasks__splitter) {
   display: none;
 }
-.workspace-threads__message-thread > [data-slot='thread-panel'] {
+.workspace-tasks__message-thread > [data-slot='thread-panel'] {
   flex: 1 1 auto;
   width: 100%;
   max-width: none;
@@ -108,29 +148,29 @@
   background: transparent;
 }
 
-.workspace-threads__jobs,
-.workspace-thread {
+.workspace-tasks__jobs,
+.workspace-subtask {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   padding-top: 0.5rem;
 }
 
-.workspace-thread__sub {
+.workspace-subtask__sub {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
 
-.workspace-thread__actions {
+.workspace-subtask__actions {
   display: inline-flex;
   margin-inline-start: auto;
   gap: 0.25rem;
 }
 
 /* What Octy asked this agent, above the agent's own run: a quiet quote, not a second message. */
-.workspace-thread__handoff {
+.workspace-subtask__handoff {
   display: flex;
   flex-direction: column;
   gap: 0.125rem;
@@ -140,12 +180,12 @@
   color: var(--muted-foreground);
 }
 
-.workspace-thread__log {
+.workspace-subtask__log {
   min-height: 0;
 }
 
 /* The edge ruler lies over the panel; only its handle takes the pointer (as Dev's utility panes'). */
-.workspace-threads__splitter {
+.workspace-tasks__splitter {
   position: absolute;
   inset: 0;
   z-index: var(--z-docked);
@@ -153,20 +193,20 @@
   cursor: pointer;
 }
 
-.workspace-threads
+.workspace-tasks
   [role='separator'][aria-orientation='vertical']:not(:hover, :focus-visible, [data-dragging]) {
   background: transparent;
 }
 
 @media (max-width: 48rem) {
-  .workspace-threads {
+  .workspace-tasks {
     position: absolute;
     inset-block: 0;
     inset-inline-end: 0;
     width: min(18rem, 100%);
   }
 
-  .workspace-threads__splitter {
+  .workspace-tasks__splitter {
     display: none;
   }
 }
@@ -1678,4 +1718,21 @@
   box-shadow:
     0 0 0 2px var(--primary),
     0 0 0 5px var(--primary-subtle);
+}
+
+/* A Working task's ring turns slowly: it reads as busy without pulling the eye like a spinner.
+   Still for anyone who asked for less motion. */
+.workspace-task-ring__spin {
+  transform-origin: center;
+  animation: task-status-ring-turn 2.4s linear infinite;
+}
+@keyframes task-status-ring-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-task-ring__spin {
+    animation: none;
+  }
 }

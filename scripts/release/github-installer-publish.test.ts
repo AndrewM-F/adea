@@ -47,6 +47,12 @@ function fixture(
         if (path.startsWith('/releases?')) return [row]
         if (path === '/releases/8/assets?per_page=100') return stored
         if (method !== 'PATCH' || path !== '/releases/8') throw new Error('unexpected request')
+        expect(body).toMatchObject({
+          name: tag,
+          draft: false,
+          prerelease: true,
+          make_latest: 'false',
+        })
         row = { ...row, ...(body as Partial<typeof row>) }
         return row
       },

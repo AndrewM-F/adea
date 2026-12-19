@@ -39,6 +39,7 @@ import {
   useWorkspaceMembersQuery,
 } from '@adea-ai/data'
 import { useWorkspaceEventStream, WorkspacePrincipalQueryProvider } from '@adea-ai/data/provider'
+import { useAgentTasksSource } from '@adea-ai/workspace-ui/agent-tasks-source'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { pageAttended, visibleInterval } from '@adea-ai/state/visible-interval'
 import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge'
@@ -58,9 +59,9 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from '@lucide/solid'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import {
-  AGENT_THREADS_OVERLAY_QUERY,
-  threadsConversationId,
-} from '@adea-ai/workspace-ui/agent-threads-layout'
+  AGENT_TASKS_OVERLAY_QUERY,
+  tasksConversationId,
+} from '@adea-ai/workspace-ui/agent-tasks-layout'
 import type { DevHarnessTerminalLaunch } from '../lib/dev-harness-terminal'
 import { answerWorkspaceMembershipLocally } from '../lib/device-local-bootstrap'
 import { sessionNameFor } from '../lib/session-name'
@@ -662,7 +663,9 @@ export type WorkspaceNavigationProps = Readonly<{
 const relayApprovalLabel = (count: number) =>
   `${cornerBadgeLabel(count)} ${count === 1 ? 'request' : 'requests'} waiting`
 
-const THREADS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
+const TASKS_OPEN_STORAGE_KEY = 'adea:agent-tasks-open:v1'
+/** The open state kept while the sidebar was called Threads; read until it is toggled again. */
+const LEGACY_TASKS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
 /**
  * The toast stack's focus shortcut until the shortcut registry loads, Alt+Shift+T: plain Alt+T
  * fires Dev view's New agent terminal chord. Repeated here because this file may load the Dev
@@ -671,21 +674,24 @@ const THREADS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
 const TOAST_REGION_SHORTCUT = 'alt+shift+t'
 
 /**
- * Agent view's Threads sidebar starts open; a device remembers closing it. A
+ * Agent view's Tasks sidebar starts open; a device remembers closing it. A
  * narrow viewport overlays the sidebar on the conversation, so it starts closed.
  */
-function readThreadsOpen(): boolean {
+function readTasksOpen(): boolean {
   try {
-    if (window.matchMedia(AGENT_THREADS_OVERLAY_QUERY).matches) return false
-    return window.localStorage.getItem(THREADS_OPEN_STORAGE_KEY) !== '0'
+    if (window.matchMedia(AGENT_TASKS_OVERLAY_QUERY).matches) return false
+    return (
+      (window.localStorage.getItem(TASKS_OPEN_STORAGE_KEY) ??
+        window.localStorage.getItem(LEGACY_TASKS_OPEN_STORAGE_KEY)) !== '0'
+    )
   } catch {
     return true
   }
 }
 
-function writeThreadsOpen(open: boolean): void {
+function writeTasksOpen(open: boolean): void {
   try {
-    window.localStorage.setItem(THREADS_OPEN_STORAGE_KEY, open ? '1' : '0')
+    window.localStorage.setItem(TASKS_OPEN_STORAGE_KEY, open ? '1' : '0')
   } catch {
     // Storage refused: the choice lasts for this session only.
   }
@@ -1292,7 +1298,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     })
   const contextualUtilitiesAvailable = () => frameLayout().utilities
   // Dev's utilities (history, files, …) sit beside Dev only; Agent and Virtual
-  // view put the open conversation's Threads there instead.
+  // view put the open conversation's Tasks there instead.
   const devUtilitiesVisible = () =>
     contextualUtilitiesAvailable() &&
     view() === 'dev' &&
@@ -1302,12 +1308,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       .some((item) => item.side === 'left' && item.visible && item.fullWidth)
   const sidebarApp = () => (sidebarOpen() ? regionApp() : undefined)
   // The open app's right utilities while they are open: Dev's shared utility host (unless a left
-  // pane fills the frame), or Threads beside Agent and Virtual.
+  // pane fills the frame), or Tasks beside Agent and Virtual.
   const utilitiesApp = () =>
     (
       view() === 'dev'
         ? devUtilitiesVisible() && utilityOwner.rightUtilityOpen()
-        : contextualUtilitiesAvailable() && threadsOpen()
+        : contextualUtilitiesAvailable() && tasksOpen()
     )
       ? regionApp()
       : undefined
@@ -1326,37 +1332,36 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       if (shown) markRailApp(shown, false)
     }
   )
-  const [threadsOpen, setThreadsOpen] = createSignal(readThreadsOpen())
-  // A window narrowed past the overlay width closes Threads rather than covering
+  const [tasksOpen, setTasksOpen] = createSignal(readTasksOpen())
+  // A window narrowed past the overlay width closes Tasks rather than covering
   // the conversation; widening it again restores the device's remembered choice.
-  const overlayViewport = createMediaQuery(AGENT_THREADS_OVERLAY_QUERY)
+  const overlayViewport = createMediaQuery(AGENT_TASKS_OVERLAY_QUERY)
   createEffect(
     overlayViewport,
     () => {
-      setThreadsOpen(readThreadsOpen())
+      setTasksOpen(readTasksOpen())
     },
     { defer: true }
   )
-  const toggleThreads = () => {
-    const next = !threadsOpen()
-    setThreadsOpen(next)
-    writeThreadsOpen(next)
+  const toggleTasks = () => {
+    const next = !tasksOpen()
+    setTasksOpen(next)
+    writeTasksOpen(next)
   }
-  // A message's Thread opens in the Threads sidebar (its slot, `message-thread-host`), so opening
-  // one opens Threads when it is closed instead of adding a second column beside the chat.
+  // A message's Thread opens in the Tasks sidebar (its slot, `message-thread-host`), so opening
+  // one opens Tasks when it is closed instead of adding a second column beside the chat.
   const messageThreadRoot = useWorkspaceState((state) => state.threadRootMessageId)
   createEffect(messageThreadRoot, (rootId) => {
-    if (!rootId || threadsOpen()) return
+    if (!rootId || tasksOpen()) return
     // Over the conversation (narrow windows) the thread keeps its own column instead.
     if (view() === 'dev' || !contextualUtilitiesAvailable() || overlayViewport()) return
-    setThreadsOpen(true)
+    setTasksOpen(true)
   })
-  const rightSidebarOpen = () =>
-    view() === 'dev' ? utilityOwner.rightUtilityOpen() : threadsOpen()
+  const rightSidebarOpen = () => (view() === 'dev' ? utilityOwner.rightUtilityOpen() : tasksOpen())
   const toggleRightSidebar = () =>
-    view() === 'dev' ? utilityOwner.toggleRightUtility() : toggleThreads()
-  // The main machine's waiting session requests sit at the top of Threads; a
-  // closed Threads counts them on its toggle so none waits unseen.
+    view() === 'dev' ? utilityOwner.toggleRightUtility() : toggleTasks()
+  // The main machine's waiting session requests sit at the top of Tasks; a
+  // closed Tasks counts them on its toggle so none waits unseen.
   const relayApprovals = useRelayApprovals(props.services.relayApprovals)
   const approvalRequests = createMemo(() => relayApprovals.approvals().map(relayApprovalRequest))
   const machineRequests = createMemo(() =>
@@ -1369,51 +1374,51 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           .filter((request) => request.kind === 'device' && request.workspaceId === workspaceId)
       : []
   const machineApprovalCount = (workspaceId: string) => workspaceMachineRequests(workspaceId).length
-  const threadRequests = createMemo(() =>
+  const taskRequests = createMemo(() =>
     approvalRequests().filter((request) => request.kind !== 'machine')
   )
   const spendAlert = useSpendAlert(props.services.spendAlert)
   const memoryProposals = useCortanaMemoryProposals(() => props.services.cortanaMemoryProposals)
-  // A browser reads the workspace's history only once the main machine approves it; while Threads
+  // A browser reads the workspace's history only once the main machine approves it; while Tasks
   // is open it says so above every thread. The desktop holds its own keys and never asks.
   const relayAccessRead = createMemo(() => {
     const workspaceId = props.activeWorkspace?.id
-    return props.platform === 'web' && threadsOpen() && workspaceId
+    return props.platform === 'web' && tasksOpen() && workspaceId
       ? relaySessionAccess(props.client, workspaceId)
       : undefined
   })
   const relayAccess = useRelayAccess(relayAccessRead)
-  // The workspace owner decides a lead's governed effects from Threads; the machine checks again.
+  // The workspace owner decides a lead's governed effects from Tasks; the machine checks again.
   // A workspace this machine serves itself (no account) has one person, its owner: there is no
   // member list to ask Adea for, and the machine's own host checks every decision again.
   const servedByThisMachine = () => {
     const workspaceId = props.activeWorkspace?.id
     return !!workspaceId && props.client.hasLocalAgent(workspaceId)
   }
-  const threadsMembers = useWorkspaceMembersQuery(props.client, () =>
-    threadsOpen() && !servedByThisMachine() ? props.activeWorkspace?.id : undefined
+  const tasksMembers = useWorkspaceMembersQuery(props.client, () =>
+    tasksOpen() && !servedByThisMachine() ? props.activeWorkspace?.id : undefined
   )
   const viewerOwnsWorkspace = () => {
     if (servedByThisMachine()) return true
     const userId = props.accountPrincipalId?.()
     return (
       !!userId &&
-      threadsMembers.data?.members?.some(
+      tasksMembers.data?.members?.some(
         (member) => member.userId === userId && member.role === 'owner'
       ) === true
     )
   }
-  const waitingApprovals = () => (view() !== 'dev' && !threadsOpen() ? threadRequests().length : 0)
+  const waitingApprovals = () => (view() !== 'dev' && !tasksOpen() ? taskRequests().length : 0)
   const rightSidebarLabel = () =>
     view() === 'dev'
       ? rightSidebarOpen()
         ? 'Collapse utility sidebar'
         : 'Expand utility sidebar'
       : rightSidebarOpen()
-        ? 'Collapse threads'
+        ? 'Collapse tasks'
         : waitingApprovals() > 0
-          ? `Expand threads, ${relayApprovalLabel(waitingApprovals())}`
-          : 'Expand threads'
+          ? `Expand tasks, ${relayApprovalLabel(waitingApprovals())}`
+          : 'Expand tasks'
   const orderedViews = createMemo(() =>
     enabledWorkspaceApps(railPreferences()).map((app) => app.id)
   )
@@ -1761,9 +1766,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
   const newConversationOpen = useWorkspaceState((state) => state.newConversationOpen)
   const activeSurface = useWorkspaceState((state) => state.activeSurface)
-  // Threads follows the conversation Agent view shows: none while a new one is open.
-  const threadsChannelId = () =>
-    threadsConversationId({
+  // Tasks follows the conversation Agent view shows: none while a new one is open.
+  const tasksChannelId = () =>
+    tasksConversationId({
       surface: activeSurface(),
       newConversation: newConversationOpen(),
       selectedChannelId: selectedChannelId(),
@@ -2081,8 +2086,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get agentWorkspace() {
       return agentWorkspace
     },
-    get agentThreads() {
-      return agentThreads
+    get agentTasks() {
+      return agentTasks
     },
     get virtualWorkspace() {
       return virtualWorkspace
@@ -2188,7 +2193,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     })
     return true
   }
-  // Threads opens a lead's or child's session: the host's Octy session view when it has one,
+  // Tasks opens a lead's or child's session: the host's Octy session view when it has one,
   // otherwise (or if that read fails) the usual Dev deep link.
   const openThreadSession = (runtimeSessionId: string) => {
     void openThreadSessionWithFallback({
@@ -2225,19 +2230,25 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       workspaceHost: breadcrumbHostFor('agent'),
     },
   }
-  // The agent of the conversation Threads follows; its Automations show only that agent's.
-  const threadsAgents = useAgentListQuery(props.client, () =>
+  // The agent of the conversation Tasks follows; its Automations show only that agent's.
+  const tasksAgents = useAgentListQuery(props.client, () =>
     props.services.automations ? props.activeWorkspace?.id : undefined
   )
-  const threadsAgent = () =>
+  const tasksAgent = () =>
     automationsAgentFor({
       workspaceId: props.activeWorkspace?.id,
-      channelId: threadsChannelId(),
+      channelId: tasksChannelId(),
       channels: settledData(homeChannels) ?? [],
-      agents: settledData(threadsAgents) ?? [],
+      agents: settledData(tasksAgents) ?? [],
     })
-  // Threads, the right utilities of Agent and Virtual: the open conversation's lead and child jobs.
-  const agentThreads: AppServices['agentThreads'] = {
+  // Tasks, the right utilities of Agent and Virtual: the workspace's tasks, each one's steps, and
+  // its lead and child jobs. Task records are read only while the sidebar is open.
+  const tasksSource = useAgentTasksSource(
+    props.client,
+    () => props.activeWorkspace?.id,
+    () => tasksOpen()
+  )
+  const agentTasks: AppServices['agentTasks'] = {
     get client() {
       return props.client
     },
@@ -2245,7 +2256,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       return props.activeWorkspace?.id
     },
     get channelId() {
-      return threadsChannelId()
+      return tasksChannelId()
+    },
+    tasks: tasksSource,
+    get voice() {
+      return props.services.voice
+    },
+    onOpenConversation: (channelId: string) => {
+      workspaceStore.getState().setSelectedChannelId(channelId)
+      if (view() !== 'agent') changeView('agent')
     },
     get spendAlert() {
       return props.services.spendAlert
@@ -2255,7 +2274,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get approvals() {
       return props.services.relayApprovals
         ? {
-            requests: threadRequests(),
+            requests: taskRequests(),
             onApprove: relayApprovals.approve,
             onDeny: relayApprovals.deny,
           }
@@ -2279,7 +2298,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     // Agent view's Automations tab: the shown agent's automations on this computer (desktop only).
     get automations() {
       const service = props.services.automations
-      return service ? { service, agent: threadsAgent() } : undefined
+      return service ? { service, agent: tasksAgent() } : undefined
     },
     renderAgentPane: (runtimeSessionId) => (
       <Show when={agentPaneApps().length > 0 && props.services.devRuntime} keyed>
@@ -2298,7 +2317,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         : undefined
     },
     onClose: () => {
-      toggleThreads()
+      toggleTasks()
       utilityOpener()?.focus()
     },
   }
@@ -2552,7 +2571,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       })
     else {
       changeApp('agent')
-      setThreadsOpen(true)
+      setTasksOpen(true)
     }
   }
   const answerHome = (approvalId: string, choiceId: string) => {
@@ -3536,7 +3555,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   </Show>
                 </Loading>
               </div>
-              {/* The open app's right utilities. Keyed on the region's loader, not the app: Threads,
+              {/* The open app's right utilities. Keyed on the region's loader, not the app: Tasks,
                   which Agent and Virtual share, stays as it is when the open app changes between
                   them. */}
               <Show when={utilitiesApp()?.definition.utilities} keyed>

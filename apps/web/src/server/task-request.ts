@@ -1,6 +1,7 @@
 import { RequestAuthority } from './effect/request-authority'
 import 'server-only'
 
+import { readTaskFollowUpCommand } from '@adea-ai/types'
 import { Effect } from 'effect'
 
 import {
@@ -15,6 +16,7 @@ import {
   setTaskArtifactReferences,
   setTaskConversationReferences,
   setTaskDependencies,
+  setTaskFollowUp,
   startTask,
   type TaskCommand,
 } from '@adea-ai/db'
@@ -87,7 +89,11 @@ function taskErrorResponse(
       request,
       { status: 409 }
     )
-  if (message.startsWith('Invalid Task lifecycle') || message.startsWith('Task dependency'))
+  if (
+    message.startsWith('Invalid Task lifecycle') ||
+    message.startsWith('Task dependency') ||
+    message === 'Task follow-up conflict'
+  )
     return workspaceJsonResponse({ code: 'task_conflict', message }, resolution, request, {
       status: 409,
     })
@@ -112,6 +118,7 @@ export type TaskAction =
   | 'complete'
   | 'conversation'
   | 'dependencies'
+  | 'follow_up'
   | 'queue'
   | 'review'
   | 'project'
@@ -268,6 +275,13 @@ function taskForAction(
           return yield* invalidTaskRequest
         return yield* step(() =>
           setTaskArtifactReferences(database, workspaceId, taskId, principal, artifactRefs, command)
+        )
+      }
+      case 'follow_up': {
+        const followUp = readTaskFollowUpCommand(body)
+        if (!followUp) return yield* invalidTaskRequest
+        return yield* step(() =>
+          setTaskFollowUp(database, workspaceId, taskId, principal, followUp, command)
         )
       }
       case 'conversation': {

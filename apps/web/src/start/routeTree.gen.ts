@@ -149,6 +149,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdCancelRouteImport } from 
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdCompleteRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/complete'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdConversationRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/conversation'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdDependenciesRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/dependencies'
+import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/follow-up'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/project'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/queue'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/review'
@@ -972,6 +973,12 @@ const ApiV1WorkspacesWorkspaceIdTasksTaskIdDependenciesRoute =
     path: '/dependencies',
     getParentRoute: () => ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute,
   } as any)
+const ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRoute =
+  ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRouteImport.update({
+    id: '/follow-up',
+    path: '/follow-up',
+    getParentRoute: () => ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRoute =
   ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRouteImport.update({
     id: '/project',
@@ -1165,6 +1172,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/complete': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdCompleteRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/conversation': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdConversationRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/dependencies': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdDependenciesRoute
+  '/api/v1/workspaces/$workspaceId/tasks/$taskId/follow-up': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/project': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/review': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRoute
@@ -1314,6 +1322,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/complete': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdCompleteRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/conversation': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdConversationRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/dependencies': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdDependenciesRoute
+  '/api/v1/workspaces/$workspaceId/tasks/$taskId/follow-up': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/project': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/review': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRoute
@@ -1465,6 +1474,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/complete': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdCompleteRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/conversation': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdConversationRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/dependencies': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdDependenciesRoute
+  '/api/v1/workspaces/$workspaceId/tasks/$taskId/follow-up': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/project': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/review': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRoute
@@ -1616,6 +1626,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/complete'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/conversation'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/dependencies'
+    | '/api/v1/workspaces/$workspaceId/tasks/$taskId/follow-up'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/project'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/review'
@@ -1765,6 +1776,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/complete'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/conversation'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/dependencies'
+    | '/api/v1/workspaces/$workspaceId/tasks/$taskId/follow-up'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/project'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/review'
@@ -1915,6 +1927,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/complete'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/conversation'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/dependencies'
+    | '/api/v1/workspaces/$workspaceId/tasks/$taskId/follow-up'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/project'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/review'
@@ -2989,6 +3002,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdDependenciesRouteImport
       parentRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute
     }
+    '/api/v1/workspaces/$workspaceId/tasks/$taskId/follow-up': {
+      id: '/api/v1/workspaces/$workspaceId/tasks/$taskId/follow-up'
+      path: '/follow-up'
+      fullPath: '/api/v1/workspaces/$workspaceId/tasks/$taskId/follow-up'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute
+    }
     '/api/v1/workspaces/$workspaceId/tasks/$taskId/project': {
       id: '/api/v1/workspaces/$workspaceId/tasks/$taskId/project'
       path: '/project'
@@ -3493,6 +3513,7 @@ interface ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteChildren {
   ApiV1WorkspacesWorkspaceIdTasksTaskIdCompleteRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdCompleteRoute
   ApiV1WorkspacesWorkspaceIdTasksTaskIdConversationRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdConversationRoute
   ApiV1WorkspacesWorkspaceIdTasksTaskIdDependenciesRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdDependenciesRoute
+  ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRoute
   ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRoute
   ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRoute
   ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRoute
@@ -3515,6 +3536,8 @@ const ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteChildren: ApiV1WorkspacesWorkspa
       ApiV1WorkspacesWorkspaceIdTasksTaskIdConversationRoute,
     ApiV1WorkspacesWorkspaceIdTasksTaskIdDependenciesRoute:
       ApiV1WorkspacesWorkspaceIdTasksTaskIdDependenciesRoute,
+    ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRoute:
+      ApiV1WorkspacesWorkspaceIdTasksTaskIdFollowUpRoute,
     ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRoute:
       ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRoute,
     ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRoute:

@@ -19,6 +19,7 @@ import {
 } from '@adea-ai/auth/desktop'
 
 import { invoke } from './desktop-bridge'
+import { withShellSessionRefresh } from './desktop-session-refresh'
 import { untrack } from 'solid-js'
 
 /**
@@ -153,7 +154,10 @@ function createDesktopRuntime(cloudOrigin: string): DesktopRuntime {
     // Session requests ride the shell's same-origin `/api` proxy like every
     // other cloud call; the loopback origin satisfies the broker's origin
     // validation the same way the packaged shell origin does on the cloud.
-    broker: createDesktopHttpSessionBroker({ cloudOrigin: window.location.origin }),
+    broker: withShellSessionRefresh(
+      createDesktopHttpSessionBroker({ cloudOrigin: window.location.origin }),
+      (session) => invoke('desktop_user_session_refresh', { session })
+    ),
     vault: sessionVault,
   })
 

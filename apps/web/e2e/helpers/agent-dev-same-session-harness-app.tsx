@@ -5,13 +5,13 @@ import { render } from '@solidjs/web'
 import type { AgentHqApiClient, ApiLeadTurnChild, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { DevCommand, RuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
-import { AgentThreads, type AgentThreadsPort } from '@adea-ai/workspace-ui/agent-threads'
+import { AgentTasks, type AgentTasksPort } from '@adea-ai/workspace-ui/agent-tasks'
 import { DevSessionChat } from '../../src/components/dev-session-chat'
 import { createDesktopChatModelHost } from '../../src/lib/desktop-chat-host'
 
 /**
- * One RuntimeSession seen from Agent view and from Dev view (#1173). The real Agent view Threads
- * sidebar lists the conversation's lead turns; its "Open in Dev" hands the turn's runtimeSessionId
+ * One RuntimeSession seen from Agent view and from Dev view (#1173). The real Agent view Tasks
+ * sidebar lists the conversation's task; its "Open in Dev" hands the task's lead turn runtimeSessionId
  * to Dev exactly as the shell's openDevSession does (the `devSession` deep link). The real
  * DevSessionChat then opens that session as a chat, and Dev's terminal toggle swaps the chat for the
  * terminal surface on the same session. The Agent view port and the Dev runtime are in-page fakes
@@ -28,6 +28,18 @@ const leadSessionId = '00000000-0000-4000-8000-000000000005'
 const earlierSessionId = '00000000-0000-4000-8000-000000000006'
 const childSessionId = '00000000-0000-4000-8000-000000000009'
 const channelId = 'channel-octy'
+/** The task the conversation's lead turns run for. */
+const octyTask = {
+  id: 'task-octy',
+  title: 'Review the release notes',
+  objective: 'Read the notes and flag anything missing.',
+  lifecycleState: 'in_progress',
+  priority: 'normal',
+  conversation: { channelId },
+  createdAt: '2026-11-11T10:00:00.000Z',
+  updatedAt: '2026-11-11T10:00:00.000Z',
+  version: 1,
+} as never
 
 const SESSION_NAMES = ['Lead turn session', 'Earlier turn session', 'Child job session']
 const sessions: RuntimeSession[] = [leadSessionId, earlierSessionId, childSessionId].map(
@@ -162,10 +174,10 @@ const runtime: DevRuntimeService = {
 }
 
 /**
- * Agent view's Threads port: it may only read — the conversation's turns, the lead's events, the
+ * Agent view's Tasks port: it may only read — which turns wait, the conversation's turns, the lead's events, the
  * lead's child jobs, and a child job's own run.
  */
-const agentPort = new Proxy({} as AgentThreadsPort, {
+const agentPort = new Proxy({} as AgentTasksPort, {
   get(_target, name) {
     if (name === 'then') return undefined
     if (name === 'leadTurnEvents')
@@ -184,6 +196,8 @@ const agentPort = new Proxy({} as AgentThreadsPort, {
       }
     return async (workspaceId: string, second: string) => {
       agentCalls.push(String(name))
+      if (name === 'getAwaitingLeadTurns' && workspaceId === scope.workspaceId)
+        return { leadTurns: [] }
       if (
         name === 'getChannelLeadTurns' &&
         workspaceId === scope.workspaceId &&
@@ -239,10 +253,21 @@ render(
           <section aria-label="Agent view">
             <h1>Octy conversation</h1>
           </section>
-          <AgentThreads
+          <AgentTasks
             client={agentPort}
             workspaceId={scope.workspaceId}
             channelId={channelId}
+            tasks={{
+              state: () => 'ready',
+              list: () => [octyTask],
+              refresh: () => undefined,
+              complete: async () => {
+                refused.push('completeTask')
+              },
+              reply: async () => {
+                refused.push('reply')
+              },
+            }}
             // The shell's openDevSession: switch to Dev and deep-link the session.
             onOpenSession={(runtimeSessionId) => {
               setDevSession(runtimeSessionId)

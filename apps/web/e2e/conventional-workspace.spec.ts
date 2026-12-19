@@ -679,7 +679,7 @@ async function mockWorkspace(page: Page, empty = false) {
       })
     if (url.pathname.endsWith('/channels'))
       return route.fulfill({ contentType: 'application/json', json: empty ? [] : channels })
-    // Threads reads the conversation's recent lead turns; none exist in this fixture.
+    // A task's detail reads its conversation's recent lead turns; none exist in this fixture.
     if (url.pathname.endsWith('/lead-turns'))
       return route.fulfill({ contentType: 'application/json', json: { leadTurns: [] } })
     // Group conversations read their addressed turns on open; none exist in this fixture.
@@ -904,7 +904,7 @@ async function mockConnectedWorkspace(page: Page) {
         contentType: 'application/json',
         json: workspaceArtifactFixture(url, artifacts),
       })
-    // Threads reads the conversation's recent lead turns; none exist in this fixture.
+    // A task's detail reads its conversation's recent lead turns; none exist in this fixture.
     if (url.pathname.endsWith('/lead-turns'))
       return route.fulfill({ contentType: 'application/json', json: { leadTurns: [] } })
     if (url.pathname.endsWith('/messages'))
@@ -1468,12 +1468,12 @@ test('renders empty and populated workspace states', async ({ page }) => {
   await expect(workspaceNav(page).getByText('Start with an Agent')).toHaveCount(0)
   // The sidebar holds the selected workspace alone: no account-wide block.
   await expect(page.getByText('Across your workspaces')).toHaveCount(0)
-  // Threads holds no machine controls: the composer and Settings, Machines own them.
-  const threads = page.getByRole('complementary', { name: 'Threads' })
-  await expect(threads.getByText('Open a conversation to see its threads.')).toBeVisible({
+  // Tasks holds no machine controls: the composer and Settings, Machines own them.
+  const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
+  await expect(tasksPanel.getByText('No tasks yet.', { exact: false })).toBeVisible({
     timeout: 15_000,
   })
-  await expect(threads.getByRole('region', { name: 'Machine' })).toHaveCount(0)
+  await expect(tasksPanel.getByRole('region', { name: 'Machine' })).toHaveCount(0)
   await expect(page).toHaveScreenshot('workspace-empty-light.png', { animations: 'disabled' })
 
   await page.unrouteAll({ behavior: 'wait' })
@@ -4763,7 +4763,7 @@ test('top bar keeps the workspace selector and trailing controls inside a 390px 
   })
   const notifications = toolbar.getByRole('button', { name: /^Notifications(,|$)/ })
   const utilityToggle = toolbar.getByRole('button', {
-    name: /^(Expand|Collapse) threads$/,
+    name: /^(Expand|Collapse) tasks$/,
   })
 
   await expect(workspaceSelector).toHaveAccessibleName(workspaceSwitcherName(currentWorkspace.name))
@@ -4773,7 +4773,7 @@ test('top bar keeps the workspace selector and trailing controls inside a 390px 
     ['workspace selector', workspaceSelector, true],
     ['context toggle', contextToggle, true],
     ['Notifications', notifications, true],
-    ['Threads toggle', utilityToggle, true],
+    ['Tasks toggle', utilityToggle, true],
   ] as const) {
     await expect(control, `${name} renders at 390px`).toBeVisible()
     const hits = await control.evaluate((element) => {
@@ -4984,7 +4984,7 @@ test('top bar reflows every control at phone widths with enlarged text', async (
     toolbar.getByRole('button', { name: 'Runtime resources', exact: true }),
     toolbar.getByRole('button', { name: 'Appearance settings', exact: true }),
     toolbar.getByRole('button', { name: /^Notifications(,|$)/ }),
-    toolbar.getByRole('button', { name: /^(Expand|Collapse) threads$/ }),
+    toolbar.getByRole('button', { name: /^(Expand|Collapse) tasks$/ }),
   ]
 
   // Restore normal text and desktop width too: a measured wrapped height must
@@ -5741,8 +5741,8 @@ test('the contextual sidebar toggle hides while the chat shell renders its boots
 const directTranscript = (page: Page) =>
   page.locator('#workspace-main').getByLabel(/ message history$/)
 const directComposer = (page: Page) => page.getByRole('region', { name: 'Message composer' })
-const threadsToggle = (page: Page) =>
-  page.getByLabel('ADEA toolbar').getByRole('button', { name: /^(Expand|Collapse) threads$/ })
+const tasksToggle = (page: Page) =>
+  page.getByLabel('ADEA toolbar').getByRole('button', { name: /^(Expand|Collapse) tasks$/ })
 
 async function openDirectConversation(
   page: Page,
@@ -5808,7 +5808,7 @@ test.describe('an open direct conversation in Agent view', () => {
       page,
     }) => {
       await openDirectConversation(page, { theme })
-      await expect(page.getByRole('complementary', { name: 'Threads' })).toBeVisible()
+      await expect(page.getByRole('complementary', { name: 'Tasks' })).toBeVisible()
       await page.addScriptTag({ content: axe.source })
       const violations = await page.evaluate(async () => {
         const runner = (
@@ -5836,7 +5836,7 @@ test.describe('an open direct conversation in Agent view', () => {
     })
   }
 
-  test('keyboard: sidebar, transcript, composer and the Threads toggle in order, with no trap', async ({
+  test('keyboard: sidebar, transcript, composer and the Tasks toggle in order, with no trap', async ({
     page,
   }) => {
     await openDirectConversation(page)
@@ -5845,7 +5845,7 @@ test.describe('an open direct conversation in Agent view', () => {
       exact: true,
     })
     const message = directComposer(page).getByRole('textbox', { name: 'Message' })
-    const stops = [sidebarRow, directTranscript(page), message, threadsToggle(page)]
+    const stops = [sidebarRow, directTranscript(page), message, tasksToggle(page)]
     const handles = await Promise.all(stops.map((stop) => stop.elementHandle()))
     const focusedStop = () =>
       page.evaluate(
@@ -5872,10 +5872,9 @@ test.describe('an open direct conversation in Agent view', () => {
       const expected = reached.length % stops.length
       if (index === expected) reached.push(index)
     }
-    expect(
-      reached,
-      'sidebar → transcript → composer → Threads toggle → back to the sidebar'
-    ).toEqual([0, 1, 2, 3, 0])
+    expect(reached, 'sidebar → transcript → composer → Tasks toggle → back to the sidebar').toEqual(
+      [0, 1, 2, 3, 0]
+    )
 
     // Shift+Tab walks back out of the composer the way it came.
     await message.focus()
@@ -5886,17 +5885,17 @@ test.describe('an open direct conversation in Agent view', () => {
     }
     expect(await focusedStop()).toBe(1)
 
-    // The Threads toggle works from the keyboard and keeps focus.
-    const toggle = threadsToggle(page)
+    // The Tasks toggle works from the keyboard and keeps focus.
+    const toggle = tasksToggle(page)
     await toggle.focus()
-    await expect(toggle).toHaveAccessibleName('Collapse threads')
+    await expect(toggle).toHaveAccessibleName('Collapse tasks')
     await page.keyboard.press('Enter')
-    await expect(toggle).toHaveAccessibleName('Expand threads')
+    await expect(toggle).toHaveAccessibleName('Expand tasks')
     await expect(toggle).toBeFocused()
-    await expect(page.getByRole('complementary', { name: 'Threads' })).toBeHidden()
+    await expect(page.getByRole('complementary', { name: 'Tasks' })).toBeHidden()
     await page.keyboard.press('Enter')
-    await expect(toggle).toHaveAccessibleName('Collapse threads')
-    await expect(page.getByRole('complementary', { name: 'Threads' })).toBeVisible()
+    await expect(toggle).toHaveAccessibleName('Collapse tasks')
+    await expect(page.getByRole('complementary', { name: 'Tasks' })).toBeVisible()
   })
 
   test('a 320px viewport: the transcript and composer do not scroll sideways', async ({ page }) => {
@@ -5924,27 +5923,27 @@ test.describe('an open direct conversation in Agent view', () => {
     ).toBe(true)
   })
 
-  test('reduced motion: the conversation and Threads neither animate nor smooth-scroll', async ({
+  test('reduced motion: the conversation and Tasks neither animate nor smooth-scroll', async ({
     page,
   }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await openDirectConversation(page)
-    const threads = page.getByRole('complementary', { name: 'Threads' })
+    const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
     for (const [name, region] of [
       ['transcript', directTranscript(page)],
       ['composer', directComposer(page)],
-      ['Threads', threads],
+      ['Tasks', tasksPanel],
     ] as const) {
       const measured = await regionMotion(region)
       expect(measured.endless, `${name} has no endless animation`).toBe(0)
       expect(measured.longest, `${name} motion collapses to near zero`).toBeLessThanOrEqual(0.01)
       expect(measured.scrollBehavior, `${name} does not smooth-scroll`).not.toBe('smooth')
     }
-    // Closing and reopening Threads runs no animation a reader would see.
-    await threadsToggle(page).click()
-    await expect(threads).toBeHidden()
-    await threadsToggle(page).click()
-    await expect(threads).toBeVisible()
+    // Closing and reopening Tasks runs no animation a reader would see.
+    await tasksToggle(page).click()
+    await expect(tasksPanel).toBeHidden()
+    await tasksToggle(page).click()
+    await expect(tasksPanel).toBeVisible()
     const running = await page.evaluate(() =>
       document
         .getAnimations()
@@ -5955,75 +5954,53 @@ test.describe('an open direct conversation in Agent view', () => {
   })
 })
 
-const threadsLeadTurn = (index: number, state: string, session?: string) => ({
-  schemaVersion: 'adea-lead-turn/v1',
-  intentId: `a0000000-0000-4000-8000-00000000000${index}`,
-  messageId: `b0000000-0000-4000-8000-00000000000${index}`,
-  state,
-  availability: 'available',
-  ...(session ? { runtimeSessionId: session } : {}),
-})
-
-test.describe("Threads in Agent view lists the conversation's lead turns", () => {
-  // Newest first, as the host returns them.
-  const leadTurns = [
-    threadsLeadTurn(3, 'completed', `ses_${'3'.repeat(26)}`),
-    threadsLeadTurn(2, 'failed'),
-    threadsLeadTurn(1, 'cancelled', `ses_${'1'.repeat(26)}`),
-  ]
-
-  test('the newest turn leads, earlier ones follow newest first, and a session opens in Dev', async ({
+test.describe("Tasks in Agent view gives the workspace's tasks at a glance", () => {
+  test('tasks are grouped by what needs the person, and one opens to its steps', async ({
     page,
   }) => {
-    await openDirectConversation(page, {
-      routes: (routed) =>
-        routed.route('**/lead-turns*', (route) =>
-          route.fulfill({ contentType: 'application/json', json: { leadTurns } })
-        ),
-    })
-    const threads = page.getByRole('complementary', { name: 'Threads' })
-    await expect(threads).toBeVisible()
-    const lead = threads.getByRole('region', { name: 'Lead thread' })
-    // The lead's own thread is Octy's, whatever the workspace calls its lead Agent.
-    await expect(lead).toContainText('Octy')
-    await expect(lead).toContainText('completed')
-    const earlier = threads.getByRole('region', { name: 'Earlier threads' }).getByRole('listitem')
-    await expect(earlier).toHaveCount(2)
-    await expect(earlier.nth(0)).toContainText('Turn 2')
-    await expect(earlier.nth(0)).toContainText('failed')
-    await expect(earlier.nth(0).getByRole('button', { name: 'Open in Dev' })).toHaveCount(0)
-    await expect(earlier.nth(1)).toContainText('Turn 1')
-    await expect(earlier.nth(1)).toContainText('cancelled')
+    await openDirectConversation(page)
+    const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
+    await expect(tasksPanel).toBeVisible()
+    // Both fixture tasks wait to start: On hold, with their titles on one line.
+    const rows = tasksPanel.locator('[data-task-row]')
+    await expect(rows).toHaveCount(2)
+    await expect(tasksPanel.locator('[data-task-row="task-launch"]')).toContainText('On hold')
+    await expect(tasksPanel.getByRole('button', { name: /^Important · 2/ })).toBeVisible()
 
-    await lead.getByRole('button', { name: 'Open in Dev' }).click()
-    await expect(page).toHaveURL(/[?&]view=dev\b/)
+    await tasksPanel.locator('[data-task-row="task-launch"]').click()
+    await expect(tasksPanel.getByRole('heading', { name: 'Launch planning' })).toBeVisible()
+    await expect(tasksPanel.getByRole('region', { name: 'Steps' })).toContainText(
+      'No steps yet. They appear once the agent starts.'
+    )
+    await tasksPanel.getByRole('button', { name: 'All tasks' }).click()
+    await expect(rows).toHaveCount(2)
+  })
+
+  test('the expand button opens Tasks at full size beside nothing else', async ({ page }) => {
+    await openDirectConversation(page)
+    const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
+    await tasksPanel.getByRole('button', { name: 'Expand tasks to full size' }).click()
+    await expect(tasksPanel).toHaveAttribute('data-expanded', '')
+    await expect(tasksPanel.getByText('Pick a task to see its steps.')).toBeVisible()
+    await tasksPanel.getByRole('button', { name: 'Collapse tasks to the sidebar' }).click()
+    await expect(tasksPanel).not.toHaveAttribute('data-expanded', '')
   })
 
   test('a failed read says so and Retry recovers it', async ({ page }) => {
     let fail = true
     await openDirectConversation(page, {
       routes: (routed) =>
-        routed.route('**/lead-turns*', (route) =>
+        routed.route('**/api/v1/workspaces/*/tasks', (route) =>
           fail
             ? route.fulfill({ status: 503, contentType: 'application/json', json: {} })
-            : route.fulfill({ contentType: 'application/json', json: { leadTurns } })
+            : route.fallback()
         ),
     })
-    const threads = page.getByRole('complementary', { name: 'Threads' })
-    await expect(threads.getByRole('status')).toContainText('Threads could not be read right now.')
+    const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
+    await expect(tasksPanel.getByRole('status')).toContainText('Tasks could not be read right now.')
     fail = false
-    await threads.getByRole('button', { name: 'Retry' }).click()
-    await expect(threads.getByRole('region', { name: 'Lead thread' })).toContainText('completed')
-    await expect(threads.getByText('Threads could not be read right now.')).toHaveCount(0)
-  })
-
-  test('a conversation with no turns says threads appear once the agent starts', async ({
-    page,
-  }) => {
-    await openDirectConversation(page)
-    await expect(page.getByRole('complementary', { name: 'Threads' })).toContainText(
-      'No threads yet. They appear here when the agent starts work in this conversation.'
-    )
+    await tasksPanel.getByRole('button', { name: 'Retry' }).click()
+    await expect(tasksPanel.locator('[data-task-row]')).toHaveCount(2)
   })
 })
 

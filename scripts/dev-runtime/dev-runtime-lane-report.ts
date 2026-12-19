@@ -85,12 +85,18 @@ export async function runLaneMain<E>(
   exit: (code: NonNullable<typeof process.exitCode>) => never = process.exit
 ): Promise<never> {
   let exitCode = 1
+  const host = {
+    exitCode: undefined as typeof process.exitCode,
+    on: process.on.bind(process),
+    off: process.off.bind(process),
+  }
   await runHostMain(
     program.pipe(
       Effect.map((code) => {
         exitCode = code
       })
-    )
+    ),
+    host
   )
-  return exit(process.exitCode ?? exitCode)
+  return exit(host.exitCode ?? exitCode)
 }
