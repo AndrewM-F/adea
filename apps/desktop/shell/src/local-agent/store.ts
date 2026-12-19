@@ -427,6 +427,12 @@ CREATE TABLE IF NOT EXISTS cloud_external_deliveries (
 CREATE INDEX IF NOT EXISTS cloud_external_deliveries_by_channel
   ON cloud_external_deliveries (channel_id, created_at);
 CREATE INDEX IF NOT EXISTS cloud_external_deliveries_open ON cloud_external_deliveries (state);
+-- Replies already handled by this device, awaiting removal from the relay. No content is stored.
+CREATE TABLE IF NOT EXISTS external_reply_acknowledgements (
+  connection_id TEXT NOT NULL,
+  reply_id TEXT NOT NULL,
+  PRIMARY KEY (connection_id, reply_id)
+);
 -- A group's agents, in the order they were chosen. A direct conversation's one agent is its
 -- channel's agent_id; the person who owns this machine is in every conversation and not listed.
 CREATE TABLE IF NOT EXISTS channel_agents (
@@ -609,6 +615,32 @@ function externalAgentTables(
     const row = one(`SELECT * FROM ${deliveries} WHERE delivery_key = ?`, deliveryKey)
     return row ? externalDeliveryOf(row) : undefined
   }
+  function updateExternalDelivery(
+    deliveryKey: string,
+    patch: Partial<Pick<StoredExternalDelivery, 'state' | 'failureCode' | 'late' | 'attempts'>>,
+    now: string
+  ): StoredExternalDelivery | undefined {
+    const current = externalDelivery(deliveryKey)
+    if (!current) return undefined
+    const next = { ...current, ...patch }
+    db.query(
+      `UPDATE ${deliveries} SET state = ?, failure_code = ?, late = ?, attempts = ?,
+         updated_at = ? WHERE delivery_key = ?`
+    ).run(
+      next.state,
+      next.state === 'failed' ? next.failureCode : null,
+      next.late ? 1 : 0,
+      next.attempts,
+      now,
+      deliveryKey
+    )
+    return externalDelivery(deliveryKey)
+  }
+  function rememberReplyAcknowledgement(connectionId: string, replyId: string) {
+    db.query(
+      'INSERT OR IGNORE INTO external_reply_acknowledgements (connection_id, reply_id) VALUES (?, ?)'
+    ).run(connectionId, replyId)
+  }
   return {
     externalLinks(): StoredExternalLink[] {
       return all(`SELECT * FROM ${links} ORDER BY created_at`).map(externalLinkOf)
@@ -683,26 +715,35 @@ function externalAgentTables(
       )
       return externalDelivery(delivery.deliveryKey)!
     },
-    updateExternalDelivery(
+    updateExternalDelivery,
+    rememberReplyAcknowledgement,
+    completeExternalReply(
       deliveryKey: string,
-      patch: Partial<Pick<StoredExternalDelivery, 'state' | 'failureCode' | 'late' | 'attempts'>>,
+      replyId: string,
+      late: boolean,
       now: string
     ): StoredExternalDelivery | undefined {
-      const current = externalDelivery(deliveryKey)
-      if (!current) return undefined
-      const next = { ...current, ...patch }
-      db.query(
-        `UPDATE ${deliveries} SET state = ?, failure_code = ?, late = ?, attempts = ?,
-           updated_at = ? WHERE delivery_key = ?`
-      ).run(
-        next.state,
-        next.state === 'failed' ? next.failureCode : null,
-        next.late ? 1 : 0,
-        next.attempts,
-        now,
-        deliveryKey
-      )
-      return externalDelivery(deliveryKey)
+      return db.transaction(() => {
+        const delivery = externalDelivery(deliveryKey)
+        if (!delivery) return undefined
+        rememberReplyAcknowledgement(delivery.connectionId, replyId)
+        if (delivery.state === 'answered' || delivery.state === 'cancelled') return delivery
+        return updateExternalDelivery(deliveryKey, { state: 'answered', late }, now)
+      })()
+    },
+    pendingReplyAcknowledgements(connectionId: string): string[] {
+      return all(
+        'SELECT reply_id FROM external_reply_acknowledgements WHERE connection_id = ?',
+        connectionId
+      ).map((row) => row.reply_id as string)
+    },
+    forgetReplyAcknowledgements(connectionId: string, replyIds: readonly string[]) {
+      db.transaction(() => {
+        const remove = db.query(
+          'DELETE FROM external_reply_acknowledgements WHERE connection_id = ? AND reply_id = ?'
+        )
+        for (const replyId of replyIds) remove.run(connectionId, replyId)
+      })()
     },
     /** A chat's deliveries, newest first. */
     channelExternalDeliveries(channelId: string, limit: number): StoredExternalDelivery[] {
