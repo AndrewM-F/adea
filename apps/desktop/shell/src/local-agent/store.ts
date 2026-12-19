@@ -131,6 +131,14 @@ export type StoredAgentMemory = Readonly<{
   idempotencyKey: string | null
 }>
 
+/** One saved revision of an agent's profile settings, sealed (its instructions are the person's). */
+export type StoredAgentProfile = Readonly<{
+  agentId: string
+  revision: number
+  bodySealed: SealedMessageBody
+  createdAt: string
+}>
+
 export type StoredReadState = Readonly<{
   channelId: string
   lastReadSequence: number
@@ -287,6 +295,15 @@ CREATE TABLE IF NOT EXISTS agent_memory (
   UNIQUE (agent_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS agent_memory_by_agent ON agent_memory (agent_id, created_at);
+-- Each agent's profile settings, one row per saved revision (the lead's rows use the lead's id). A
+-- revision is never changed: a turn keeps the one it was admitted with.
+CREATE TABLE IF NOT EXISTS agent_profiles (
+  agent_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  body_sealed TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, revision)
+);
 -- Channel authority is device-local. Bot credentials are kept separately in the OS vault.
 CREATE TABLE IF NOT EXISTS messaging_bindings (
   id TEXT PRIMARY KEY,
@@ -437,6 +454,13 @@ const agentMemoryOf = (row: Row): StoredAgentMemory => ({
   sourceMessageId: (row.source_message_id as string | null) ?? null,
   createdAt: row.created_at as string,
   idempotencyKey: (row.idempotency_key as string | null) ?? null,
+})
+
+const agentProfileOf = (row: Row): StoredAgentProfile => ({
+  agentId: row.agent_id as string,
+  revision: row.revision as number,
+  bodySealed: JSON.parse(row.body_sealed as string) as SealedMessageBody,
+  createdAt: row.created_at as string,
 })
 
 const externalLinkOf = (row: Row): StoredExternalLink => ({
@@ -1326,6 +1350,45 @@ export function openLocalAgentStore(path: string) {
            updated_at = ? WHERE id = ? AND revision = ?`
       ).run(next.name, next.roleSummary, next.lifecycleState, now, id, expectedRevision)
       return this.agent(id)!
+    },
+
+    // ---- agent profiles -------------------------------------------------------------------
+    /** The agent's latest saved profile; undefined until the first save. */
+    agentProfile(agentId: string): StoredAgentProfile | undefined {
+      const row = one(
+        'SELECT * FROM agent_profiles WHERE agent_id = ? ORDER BY revision DESC LIMIT 1',
+        agentId
+      )
+      return row ? agentProfileOf(row) : undefined
+    },
+    /** One revision of the agent's profile, the one a turn was admitted with. */
+    agentProfileAt(agentId: string, revision: number): StoredAgentProfile | undefined {
+      const row = one(
+        'SELECT * FROM agent_profiles WHERE agent_id = ? AND revision = ?',
+        agentId,
+        revision
+      )
+      return row ? agentProfileOf(row) : undefined
+    },
+    /**
+     * Saves revision `expectedRevision + 1`, only over the one the editor opened (0 before the
+     * first save); the body was sealed for that revision.
+     */
+    insertAgentProfile(
+      agentId: string,
+      expectedRevision: number,
+      bodySealed: SealedMessageBody,
+      now: string
+    ): StoredAgentProfile {
+      return this.transaction(() => {
+        const current = this.agentProfile(agentId)?.revision ?? 0
+        if (current !== expectedRevision) throw new LocalStoreConflict('VERSION_CONFLICT')
+        const revision = current + 1
+        db.query(
+          'INSERT INTO agent_profiles (agent_id, revision, body_sealed, created_at) VALUES (?, ?, ?, ?)'
+        ).run(agentId, revision, JSON.stringify(bodySealed), now)
+        return this.agentProfileAt(agentId, revision)!
+      })
     },
 
     // ---- agent memory ---------------------------------------------------------------------

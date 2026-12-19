@@ -13,7 +13,12 @@ import { TelegramError, type PrivateMessage } from './messaging/telegram'
 import { createDeliveryBackoff } from './delivery-backoff'
 import { createHash } from 'node:crypto'
 
-import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
+import type {
+  ApiAgentModelOption,
+  ApiAgentProfileSettings,
+  ApiLeadTurnStatus,
+} from '@adea-ai/api-client'
+import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-connections'
 import { createRelayLeadTurn } from '@adea-ai/api-client/relay-lead-turn'
 import { createRelayModelConnections } from '@adea-ai/api-client/relay-model-connections'
 import {
@@ -67,6 +72,19 @@ import {
 import { createSignedInExternalAgents } from './signed-in-external-agents'
 import { isExternalAgentProvider } from '@adea-ai/api-client/external-agents'
 import { createHomeBackup, type DeviceHomeHistory } from './home-backup'
+import {
+  AgentProfileRefusal,
+  agentModelOverride,
+  agentProfilePreviewDigest,
+  agentSkillState,
+  effectiveAgentProfile,
+  normalizeAgentProfile,
+  parseAgentProfileDraft,
+  parseStoredAgentProfile,
+  skillBody,
+  type AgentProfileContext,
+  type AgentSkillSource,
+} from './agent-profile'
 import { openLocalHostSession, type LocalHostSession, type LocalHostTarget } from './host-session'
 import {
   childCancelOf,
@@ -147,16 +165,42 @@ export type LocalAgentOptions = Readonly<{
   messagingSecrets?: Parameters<typeof createMessagingConnector>[0]['secrets']
   fetchImpl?: typeof fetch
   /**
+   * The skills installed on this machine, for each agent's profile (#437): the global inventory,
+   * and a skill's SKILL.md by inventory id. Absent, no skill can be turned on.
+   */
+  agentSkills?: AgentSkillsPort
+  /**
+   * The model connections a host serves, for an agent's model and effort. By default the host's
+   * own, over its relay session; a test stands one in.
+   */
+  agentModels?: (direct: string | null, workspaceId: string) => Promise<AgentModelsPort>
+  /**
    * Agents that live with a provider (#387): Adea's relay as the signed-in person, and the OS
    * credential store for each link's keys. Absent, no external agent can be linked here.
    */
   externalAgents?: Pick<ExternalAgentRelayOptions, 'cloud' | 'secrets' | 'log' | 'fetchImpl'>
 }>
 
+/** What an agent's profile reads of the skills installed on this machine. */
+export type AgentSkillsPort = Readonly<{
+  /** `fresh` reads the disk again instead of a recent read (a turn checks what it carries). */
+  inventory(fresh?: boolean): Promise<readonly AgentSkillSource[]>
+  /** The SKILL.md of an installed skill, or undefined when it cannot be read. */
+  read(id: string): Promise<string | undefined>
+}>
+
+/** What an agent's profile asks of a host's model connections. */
+type AgentModelsPort = Pick<
+  AgentHqModelConnectionsClient,
+  'listModelConnections' | 'getWorkspaceModelDefaults' | 'resolveWorkspaceModelSelection'
+>
+
 /** The directly paired machine that runs turns, when one is chosen (local-agent/direct-host.ts). */
 export type DirectLeadHost = Readonly<{
   /** The person's choice for new turns. */
   chosen: () => DirectChoice
+  /** The paired machines an agent can be set to run on, by name. */
+  machines?: () => readonly Readonly<{ id: string; name: string; usable: boolean }>[]
   /** Opens that machine's session; it carries the machine's content. A revoked one is refused. */
   open: (id: string) => Promise<LocalHostSession>
 }>
