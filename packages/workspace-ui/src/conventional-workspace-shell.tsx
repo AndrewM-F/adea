@@ -818,6 +818,41 @@ export function ConventionalWorkspaceShell(props: {
                           : undefined
                       }
                       onExternalAgentsChanged={() => void controller.refreshAgents()}
+                      setup={{
+                        ...(services()?.automations
+                          ? {
+                              automations: {
+                                available: () =>
+                                  services()!.automations!.available(controller.workspaceId!),
+                                list: () => services()!.automations!.list(controller.workspaceId!),
+                                // Saved with no approval: an imported schedule cannot start a run.
+                                save: (spec) =>
+                                  services()!.automations!.save(controller.workspaceId!, spec),
+                              },
+                            }
+                          : {}),
+                        ...(controller.client.canImportAgentSetup(controller.workspaceId!)
+                          ? {
+                              drafts: {
+                                create: async (input, key) =>
+                                  (
+                                    await controller.client.createAgent(
+                                      controller.workspaceId!,
+                                      input,
+                                      key
+                                    )
+                                  ).agent,
+                                enable: (agentId, expectedRevision) =>
+                                  controller.client.enableAgent(
+                                    controller.workspaceId!,
+                                    agentId,
+                                    expectedRevision
+                                  ),
+                              },
+                            }
+                          : {}),
+                      }}
+                      onSetupChanged={() => void controller.refreshAgents()}
                       memory={{
                         list: async (agentId) =>
                           (

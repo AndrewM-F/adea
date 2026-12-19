@@ -902,8 +902,14 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // and the shell command fallback): main alone 8,898,158 raw / 3,023,533 gzip / 716 files, with
 // this change 8,898,620 / 3,023,751 / 716 (+462 / +218, no new files). The total is set to the
 // measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 for Export setup and Import setup (adea#443) on feat/automations-rename:
+// the setup bundle contract and its review dialogs ride a lazy chunk the Agents roster opens, the
+// roster gains its draft states. 8,922,827 raw / 3,032,336 gzip / 718 files (+24,207 / +8,585 / +2
+// over 8,898,620 / 3,023,751 / 716). Startup and every view stay inside their caps. The total is set
+// to the measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_898_620, gzipBytes: 3_023_872, fileCount: 716 },
+  total: { rawBytes: 8_922_827, gzipBytes: 3_032_576, fileCount: 718 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

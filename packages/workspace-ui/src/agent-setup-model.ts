@@ -1,0 +1,154 @@
+/*
+ * Export setup and Import setup (adea#443): the service the Agents roster needs, and the words it
+ * uses. Pure: the bundle contract and its checks live in `@adea-ai/types/agent-setup`.
+ */
+import type {
+  AgentSetupAutomation,
+  AgentSetupComponent,
+  AgentSetupContext,
+  AgentSetupIssue,
+  AgentSetupItemStatus,
+  AgentSetupPlan,
+  AgentSetupSource,
+} from '@adea-ai/types/agent-setup'
+import type { AgentSummary } from '@adea-ai/types'
+
+import { OCTY_PROFILE_OPTION } from './agent-profile-options'
+
+/**
+ * What the roster needs to export and import a setup. `importing` is left out where this workspace
+ * keeps no drafts (a signed-in workspace today), which hides Import setup.
+ */
+export type AgentSetupService = Readonly<{
+  /** The configuration an export of this agent may read; never memory, history or grants. */
+  source(agent: AgentSummary): Promise<AgentSetupSource>
+  importing?: Readonly<{
+    /** What this workspace offers, read under its own authority. */
+    context(): Promise<AgentSetupContext>
+    /** Makes the draft agent. The same request id answers the same draft. */
+    createDraft(plan: AgentSetupPlan, requestId: string): Promise<AgentSummary>
+    /** Saves one automation definition with no trust grant, so it cannot run. */
+    saveAutomation(spec: AgentSetupAutomation): Promise<void>
+    /** Turns a draft agent on, against the revision the person reviewed. */
+    enable(agent: AgentSummary): Promise<void>
+  }>
+}>
+
+export const AGENT_SETUP_COMPONENT_LABELS: Readonly<Record<AgentSetupComponent, string>> = {
+  instructions: 'Instructions',
+  profile: 'Profile and model',
+  automations: 'Automations',
+  notifications: 'Notifications',
+}
+
+export const AGENT_SETUP_STATUS_LABELS: Readonly<Record<AgentSetupItemStatus, string>> = {
+  comes_over: 'Comes over',
+  needs_setup: 'Needs setup',
+  cannot_run: 'Can’t run here',
+}
+
+/** The toast for a refused file. It never repeats what the file held. */
+export function agentSetupIssueMessage(issues: readonly AgentSetupIssue[]): string {
+  const code = issues[0]?.code
+  switch (code) {
+    case 'too_large':
+      return 'That setup is too large to import.'
+    case 'unsupported_version':
+      return 'That setup is from a newer ADEA. Update ADEA, then try again.'
+    case 'disallowed_content':
+      return 'That setup holds a secret, a local path or code. Nothing was imported.'
+    case 'unknown_field':
+    case 'invalid':
+      return 'That setup has parts ADEA can’t read. Nothing was imported.'
+    default:
+      return 'That file isn’t an ADEA setup.'
+  }
+}
+
+/** The toast after an export that had to leave a picked part out. */
+export function agentSetupWithheldMessage(withheld: readonly AgentSetupComponent[]): string {
+  const names = withheld.map((component) => AGENT_SETUP_COMPONENT_LABELS[component])
+  return `Left out ${names.join(' and ')}: it looked like a secret, a local path or code.`
+}
+
+/** What the service needs of the workspace; each is the existing client or host call. */
+export type AgentSetupDeps = Readonly<{
+  /** This workspace's automations, where this machine's host serves them. */
+  automations?: Readonly<{
+    available(): Promise<boolean>
+    list(): Promise<readonly Readonly<{ spec: AgentSetupAutomation }>[]>
+    save(spec: AgentSetupAutomation): Promise<unknown>
+  }>
+  /** Left out where this workspace keeps no drafts. */
+  drafts?: Readonly<{
+    create(
+      input: Readonly<{
+        name: string
+        roleSummary?: string
+        profileId: string
+        profileVersion: string
+        draft: true
+      }>,
+      idempotencyKey: string
+    ): Promise<AgentSummary>
+    enable(agentId: string, expectedRevision: number): Promise<unknown>
+  }>
+}>
+
+/**
+ * The roster's setup service over existing calls. An export reads the agent's own fields and, for
+ * the lead, this machine's automations as definitions; an import makes the agent as a draft and
+ * saves each kept automation with no approval, so nothing it brought can run until the person turns
+ * it on through the existing controls.
+ */
+export function createAgentSetupService(deps: AgentSetupDeps): AgentSetupService {
+  const automationsAvailable = () =>
+    deps.automations ? deps.automations.available().catch(() => false) : Promise.resolve(false)
+  const drafts = deps.drafts
+  return {
+    async source(agent) {
+      const automations =
+        agent.isWorkspaceLead && deps.automations && (await automationsAvailable())
+          ? (await deps.automations.list()).map((automation) => automation.spec)
+          : undefined
+      return {
+        name: agent.name,
+        instructions: agent.roleSummary ?? null,
+        profile: { id: agent.profile.id, version: agent.profile.version },
+        ...(automations?.length ? { automations } : {}),
+      }
+    },
+    ...(drafts
+      ? {
+          importing: {
+            async context() {
+              return {
+                profiles: [OCTY_PROFILE_OPTION],
+                fallbackProfile: OCTY_PROFILE_OPTION,
+                automations: await automationsAvailable(),
+                notifications: false,
+              }
+            },
+            createDraft: (plan, requestId) =>
+              drafts.create(
+                {
+                  name: plan.name,
+                  ...(plan.roleSummary ? { roleSummary: plan.roleSummary } : {}),
+                  profileId: plan.profile.profileId,
+                  profileVersion: plan.profile.profileVersion,
+                  draft: true,
+                },
+                requestId
+              ),
+            async saveAutomation(spec) {
+              if (!deps.automations) throw new Error('automations_unavailable')
+              await deps.automations.save(spec)
+            },
+            async enable(agent) {
+              await drafts.enable(agent.id, agent.revision ?? 1)
+            },
+          },
+        }
+      : {}),
+  }
+}
