@@ -481,7 +481,7 @@ export async function publishPreview({
     active()
     release = (await gh('POST', '/releases', {
       tag_name: tag,
-      name: `Adea ${tag} unsigned preview`,
+      name: tag,
       body,
       draft: true,
       prerelease: true,
@@ -518,6 +518,7 @@ export async function publishPreview({
     await exactTag()
     active()
     const result = (await gh('PATCH', `/releases/${releaseId}`, {
+      name: tag,
       draft: false,
       prerelease: true,
       make_latest: 'false',

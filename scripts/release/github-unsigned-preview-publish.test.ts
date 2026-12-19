@@ -154,7 +154,7 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
       assert.equal(doc.descriptor.channel, 'daily')
     }
     type Row = Record<string, unknown> & { body?: string }
-    type Payload = { draft?: unknown; prerelease?: unknown; make_latest?: unknown }
+    type Payload = { name?: unknown; draft?: unknown; prerelease?: unknown; make_latest?: unknown }
     const remote = new Map<string, PreviewAsset & { id: number; state: string; digest: string }>()
     const writes: [string, string, Payload][] = []
     // Assigned inside the fake GitHub port, so it is not narrowed to null here.
@@ -195,6 +195,11 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
     }
     const result = await publishPreview(opts)
     assert.equal(result.releaseId, 55)
+    assert.deepEqual(
+      writes.map(([, , payload]) => payload.name),
+      [tag, tag]
+    )
+    assert.equal(release?.name, tag)
     assert.equal(result.assets.length, 18)
     assert(release?.body?.split('\n').includes(`<!-- adea-gitlab-installer-mirror:${source} -->`))
     assert.deepEqual(

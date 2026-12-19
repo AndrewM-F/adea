@@ -136,7 +136,7 @@ export async function mirrorPublish({
     known ??
     ((await gh('POST', '/releases', {
       tag_name: tag,
-      name: `Adea ${tag} Daily`,
+      name: tag,
       body,
       draft: true,
       prerelease: true,
@@ -225,6 +225,7 @@ export async function mirrorPublish({
   const recheck = (await gh('GET', `/commits/${tag}`)) as { sha?: unknown } | null
   assert(recheck?.sha === source, 'GitHub tag changed during upload')
   const result = (await gh('PATCH', `/releases/${releaseId}`, {
+    name: tag,
     draft: false,
     prerelease: true,
     make_latest: 'false',
