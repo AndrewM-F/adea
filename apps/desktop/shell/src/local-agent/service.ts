@@ -2616,7 +2616,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           channelId: channel.id,
           messageId: appended.id,
           agentId,
-          host: choice.kind === 'direct' ? choice.id : null,
+          host: admission.choice.kind === 'direct' ? admission.choice.id : null,
           status: {
             schemaVersion: 'adea-lead-turn/v1',
             intentId,
@@ -2624,7 +2624,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
             state: 'blocked',
             availability: 'available',
           },
-          requested: null,
+          requested: Object.keys(admission.requested).length ? admission.requested : null,
           admittedAt: stamp,
         })
       }
@@ -2887,8 +2887,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
           return { state: 'waiting_for_reply' }
       }
       const prompt = await content.seal(intentId, 'prompt', incoming.text)
+      // A messaging turn runs on this machine's host, with the agent's profile revision now; a
+      // model the agent names that this host cannot run takes no turn.
+      const admission = await admitAgentProfile(localWorkspace(), binding.agentId, false, {
+        kind: 'local',
+      })
       signal.throwIfAborted()
-      if (!messagingAgent(binding.agentId)) return { state: 'policy_blocked' }
+      if (!messagingAgent(binding.agentId) || 'refused' in admission)
+        return { state: 'policy_blocked' }
+      const requested = Object.keys(admission.requested).length ? admission.requested : null
       const stamp = iso()
       turn = store.transaction(() => {
         const existing = store.leadTurn(intentId)
@@ -2930,7 +2937,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
             messageId: intentId,
             state: 'blocked',
           },
-          requested: null,
+          requested,
           admittedAt: stamp,
         })
       })
