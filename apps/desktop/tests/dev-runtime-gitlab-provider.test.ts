@@ -208,7 +208,13 @@ afterEach(() => {
 })
 
 /** How the harness checkout names its GitLab remote, and what the registry recorded for it. */
-type RemoteSetup = Readonly<{ remoteName?: string | null; registeredRemote?: string }>
+type RemoteSetup = Readonly<{
+  remoteName?: string | null
+  registeredRemote?: string
+  cacheTtlMs?: number | 'default'
+  now?: () => number
+  runGlab?: GlabRunner
+}>
 
 function harness(respond: Responder, setup: RemoteSetup = {}) {
   const root = mkdtempSync(join(tmpdir(), 'adea-glprov-'))
@@ -232,8 +238,13 @@ function harness(respond: Responder, setup: RemoteSetup = {}) {
     scope,
     resolveRepo: (repoId) => (repoId === REPO_ID ? repo : undefined),
     listRepos: () => [repo],
-    runGlab: glab.runner,
-    cacheTtlMs: 0,
+    runGlab: setup.runGlab ?? glab.runner,
+    ...(setup.cacheTtlMs === undefined
+      ? { cacheTtlMs: 0 }
+      : setup.cacheTtlMs === 'default'
+        ? {}
+        : { cacheTtlMs: setup.cacheTtlMs }),
+    ...(setup.now ? { now: setup.now } : {}),
   })
   const bootstrap = authority.issueLaunchBootstrap()
   const at = Date.now()
@@ -1093,5 +1104,258 @@ describe('merge request writes', () => {
       )
     ).toBe('not_found')
     expect(calls.some((call) => call.args[1]?.includes('fedcba9876543210/notes'))).toBe(false)
+  })
+})
+
+describe('rate-limit resilience, caching and pacing', () => {
+  test('caches repository branch/pipeline and pullRequestSummaries and invalidates on writes', async () => {
+    let clock = 1_000_000
+    const { run, calls } = harness(
+      baseResponder((path, call) => {
+        if (path === `${ENCODED}/repository/branches/main`) return json({ commit: { id: HEAD } })
+        if (path === 'graphql' && queryOf(call).includes('pipelines(ref:'))
+          return json({ data: { project: { pipelines: { nodes: [{ status: 'SUCCESS' }] } } } })
+        if (path === 'graphql' && queryOf(call).includes('mergeRequests('))
+          return json({
+            data: {
+              project: {
+                mergeRequests: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [mrNode()],
+                },
+              },
+            },
+          })
+        if (path.startsWith(`${ENCODED}/merge_requests?state=opened`)) return json([])
+        if (path === `${ENCODED}/merge_requests` && methodOf(call) === 'POST') return json(mrRest())
+        return undefined
+      }),
+      { cacheTtlMs: 30_000, now: () => clock }
+    )
+
+    // First repository + summaries read populates project, branch, pipeline, and summaries cache.
+    const firstRepo = valueOf<{ defaultBranchHead?: { sha: string; checks: string } }>(
+      await run('dev.gitlab.repository', { repoId: REPO_ID })
+    )
+    expect(firstRepo.defaultBranchHead).toEqual({ sha: HEAD, checks: 'success' })
+    valueOf(await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' }))
+    const afterFirstCount = calls.length
+    // Project + branch + pipeline + MR list (settingsOf reuses cached project) = 4 glab calls.
+    expect(afterFirstCount).toBe(4)
+
+    // Repeated reads within TTL hit cache with zero extra glab calls.
+    valueOf(await run('dev.gitlab.repository', { repoId: REPO_ID }))
+    valueOf(await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' }))
+    expect(calls.length).toBe(afterFirstCount)
+
+    // Explicit refresh clears project + branch + pipeline cache entries.
+    valueOf(await run('dev.gitlab.repository', { repoId: REPO_ID, refresh: true }))
+    expect(calls.length).toBe(afterFirstCount + 3)
+
+    // Creating a merge request invalidates cached summaries so the next listing re-reads GitLab.
+    valueOf(
+      await run('dev.gitlab.createPullRequest', {
+        repoId: REPO_ID,
+        headRef: 'agent/juno/widgets',
+        baseRef: 'main',
+        title: 'Add widget support',
+        body: 'Body',
+        draft: true,
+      })
+    )
+    const afterCreateCount = calls.length
+    valueOf(await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' }))
+    expect(calls.length).toBe(afterCreateCount + 1)
+
+    // Advancing past TTL expires cached entries.
+    clock += 31_000
+    valueOf(await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' }))
+    expect(calls.length).toBeGreaterThan(afterCreateCount + 1)
+  })
+
+  test('deduplicates concurrent in-flight reads for the same cache key', async () => {
+    let releases: Array<() => void> = []
+    let invocations = 0
+    const runGlab: GlabRunner = async (args) => {
+      invocations += 1
+      await new Promise<void>((resolve) => {
+        releases.push(resolve)
+      })
+      const path = args[1] ?? ''
+      if (path === ENCODED) return { stdout: JSON.stringify(projectRest), stderr: '', exitCode: 0 }
+      return {
+        stdout: JSON.stringify({
+          data: {
+            project: {
+              mergeRequests: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [mrNode()],
+              },
+            },
+          },
+        }),
+        stderr: '',
+        exitCode: 0,
+      }
+    }
+    const { run } = harness(() => undefined, { cacheTtlMs: 30_000, runGlab })
+    const first = run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' })
+    const second = run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' })
+    // Both callers share the same 2 in-flight requests (MR list + project settings).
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(invocations).toBe(2)
+    while (releases.length > 0) {
+      const pending = releases
+      releases = []
+      for (const release of pending) release()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    const [a, b] = await Promise.all([first, second])
+    expect(valueOf<{ items: unknown[] }>(a).items).toHaveLength(1)
+    expect(valueOf<{ items: unknown[] }>(b).items).toHaveLength(1)
+    expect(invocations).toBe(2)
+  })
+
+  test('bounds concurrent glab calls per host to avoid burst rate limits', async () => {
+    let inFlightCount = 0
+    let peakInFlight = 0
+    const runGlab: GlabRunner = async () => {
+      inFlightCount += 1
+      peakInFlight = Math.max(peakInFlight, inFlightCount)
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      inFlightCount -= 1
+      return { stdout: JSON.stringify([]), stderr: '', exitCode: 0 }
+    }
+    const { run } = harness(() => undefined, { cacheTtlMs: 0, runGlab })
+    await Promise.all([
+      run('dev.gitlab.branches', { repoId: REPO_ID, limit: 10 }),
+      run('dev.gitlab.branches', { repoId: REPO_ID, limit: 20 }),
+      run('dev.gitlab.branches', { repoId: REPO_ID, limit: 30 }),
+      run('dev.gitlab.branches', { repoId: REPO_ID, limit: 40 }),
+      run('dev.gitlab.branches', { repoId: REPO_ID, limit: 50 }),
+    ])
+    expect(peakInFlight).toBeLessThanOrEqual(2)
+  })
+
+  test('honors 429 retry-after cooldown without spawning glab and serves stale cache when present', async () => {
+    let clock = 5_000_000
+    let rateLimited = false
+    const { run, calls } = harness(
+      baseResponder((path, call) => {
+        if (rateLimited)
+          return {
+            stderr:
+              'glab: HTTP 429 glab: rate limited by burst_traffic_per_user_free_plan, retry after 27s',
+            exitCode: 1,
+          }
+        if (path === 'graphql' && queryOf(call).includes('mergeRequests('))
+          return json({
+            data: {
+              project: {
+                mergeRequests: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [mrNode()],
+                },
+              },
+            },
+          })
+        return undefined
+      }),
+      { cacheTtlMs: 30_000, now: () => clock }
+    )
+
+    // Warm summaries cache.
+    expect(
+      valueOf<{ items: unknown[] }>(
+        await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' })
+      ).items
+    ).toHaveLength(1)
+
+    // Advance past TTL and trigger a 429 on an uncached endpoint (account).
+    clock += 31_000
+    rateLimited = true
+    const failed = await run('dev.gitlab.account', {})
+    expect(errorCode(failed)).toBe('rate_limited')
+    const callsAtLimit = calls.length
+
+    // During the 27s cooldown:
+    // 1. Uncached calls fail fast with rate_limited without spawning glab.
+    clock += 5_000
+    const blocked = await run('dev.gitlab.account', {})
+    expect(errorCode(blocked)).toBe('rate_limited')
+    expect(blocked.ok ? '' : blocked.error.message).toContain('22s')
+    expect(calls.length).toBe(callsAtLimit)
+
+    // 2. Previously cached summaries serve stale data without spawning glab.
+    const staleSummaries = valueOf<{ items: unknown[] }>(
+      await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' })
+    )
+    expect(staleSummaries.items).toHaveLength(1)
+    expect(calls.length).toBe(callsAtLimit)
+
+    // Once the 27s cooldown expires, requests resume normally.
+    clock += 23_000
+    rateLimited = false
+    const recovered = valueOf<{ login: string }>(await run('dev.gitlab.account', {}))
+    expect(recovered.login).toBe('dana')
+    expect(calls.length).toBe(callsAtLimit + 1)
+  })
+
+  test('uses tiered default TTLs so account, project, repositories, and summaries stay warm across project switches', async () => {
+    let clock = 10_000_000
+    const { run, calls } = harness(
+      baseResponder((path, call) => {
+        if (path.startsWith('projects?membership=true'))
+          return json([
+            {
+              path_with_namespace: PROJECT,
+              web_url: `https://gitlab.com/${PROJECT}`,
+              visibility: 'private',
+              last_activity_at: NOW,
+            },
+          ])
+        if (path === 'graphql' && queryOf(call).includes('mergeRequests('))
+          return json({
+            data: {
+              project: {
+                mergeRequests: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [mrNode()],
+                },
+              },
+            },
+          })
+        return undefined
+      }),
+      { cacheTtlMs: 'default', now: () => clock }
+    )
+
+    valueOf(await run('dev.gitlab.account', {}))
+    valueOf(await run('dev.gitlab.repositories', { limit: 100 }))
+    valueOf(await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' }))
+    const initialCalls = calls.length
+    expect(initialCalls).toBe(4) // user + projects list + MR list + project settings
+
+    // After 90s (well past the 30s short TTL), account, repositories, project, and summaries all stay cached.
+    clock += 90_000
+    valueOf(await run('dev.gitlab.account', {}))
+    valueOf(await run('dev.gitlab.repositories', { limit: 100 }))
+    valueOf(await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' }))
+    expect(calls.length).toBe(initialCalls)
+
+    // After 2m+ (130s), list-tier reads (repositories + summaries) refresh while metadata-tier (account + project) stay cached.
+    clock += 40_000
+    valueOf(await run('dev.gitlab.account', {}))
+    expect(calls.length).toBe(initialCalls)
+    valueOf(await run('dev.gitlab.repositories', { limit: 100 }))
+    expect(calls.length).toBe(initialCalls + 1)
+    valueOf(await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' }))
+    // Only MR_LIST_QUERY re-runs; project settings is still cached in the 5-minute metadata tier.
+    expect(calls.length).toBe(initialCalls + 2)
+
+    // After 5m+ total, account finally refreshes.
+    clock += 180_000
+    valueOf(await run('dev.gitlab.account', {}))
+    expect(calls.length).toBe(initialCalls + 3)
   })
 })
