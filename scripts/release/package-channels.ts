@@ -3,7 +3,8 @@
 // Framework tooling (app-framework#12): `adea-release channel-rollout` in
 // @adea-ai/app-framework-release-tools checks apps/desktop/release-policy/channel-rollout.json
 // against the other policies, stages every channel from the exact release manifest the feed
-// serves, rehearses the planner offline and pushes a staged cask to the tap. This file keeps
+// serves, rehearses the planner offline, pushes a staged cask to the tap or a staged manifest to
+// the Scoop bucket, and plans the WinGet pull request from the fork. This file keeps
 // Adea's entry points and exports and adds no logic of its own.
 //
 //   bun scripts/release/package-channels.ts check
@@ -13,13 +14,19 @@
 //   bun scripts/release/package-channels.ts publish <stage-output-dir> [--execute]
 //       Dry run by default: writes <stage-output-dir>/publish-plan.json with what every channel
 //       would push, where, and which gates are still closed. --execute publishes only the open
-//       Homebrew channel (through publish-tap); the others keep their own publishers.
+//       Homebrew and Scoop channels (through publish-tap and publish-scoop); the others keep
+//       their own publishers.
 //   bun scripts/release/package-channels.ts publish-tap <stage-output-dir>
+//   bun scripts/release/package-channels.ts publish-scoop <stage-output-dir>
+//   bun scripts/release/package-channels.ts publish-winget <stage-output-dir> [--execute]
+//       Plans the winget-pkgs pull request from wingetFork; --execute opens it only when every
+//       gate is open (live channel, published Stable, fork, opt-in, token and committer).
 //   bun scripts/release/package-channels.ts rehearse [<new-output-dir>]
 //
 // Environment (names set in channel-rollout.json; all optional, a channel without its input is
 // reported as skipped): ADEA_PACKAGING_GPG_KEY_B64, ADEA_PACKAGING_KEY_FINGERPRINT,
-// ADEA_CHANNELS_PUBLISH=1 and HOMEBREW_TAP_TOKEN (publish-tap only).
+// ADEA_CHANNELS_PUBLISH=1, HOMEBREW_TAP_TOKEN (publish-tap only), SCOOP_BUCKET_TOKEN
+// (publish-scoop only) and WINGET_GITHUB_TOKEN (publish-winget only).
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { lstat, readFile, writeFile } from 'node:fs/promises'
@@ -37,7 +44,16 @@ export const root = resolve(import.meta.dir, '../..')
 export const rolloutPath = join(root, 'apps/desktop/release-policy/channel-rollout.json')
 const toolsDir = join(root, 'apps/desktop/node_modules/@adea-ai/app-framework-release-tools')
 
-export const CHANNEL_IDS = ['homebrew', 'winget', 'apt', 'pacman', 'aur', 'rpm', 'flatpak'] as const
+export const CHANNEL_IDS = [
+  'homebrew',
+  'winget',
+  'apt',
+  'pacman',
+  'aur',
+  'rpm',
+  'flatpak',
+  'scoop',
+] as const
 export type ChannelId = (typeof CHANNEL_IDS)[number]
 type Env = Record<string, string | undefined>
 type FetchReleaseTag = (url: URL, init: RequestInit) => Promise<Response>
@@ -78,6 +94,7 @@ export type RolloutChannel = {
 export type Rollout = {
   schema: string
   feed: string
+  wingetFork?: string
   channels: RolloutChannel[]
   [key: string]: unknown
 }
@@ -122,6 +139,17 @@ type Tools = {
     stageDir: string,
     env?: Env,
     policies?: Pick<Policies, 'rollout' | 'release'>
+  ) => Promise<Record<string, unknown>>
+  publishBucket: (
+    rolloutPath: string,
+    stageDir: string,
+    env?: Env,
+    policies?: Pick<Policies, 'rollout' | 'release'>
+  ) => Promise<Record<string, unknown>>
+  publishWinget: (
+    rolloutPath: string,
+    stageDir: string,
+    options?: { env?: Env; execute?: boolean }
   ) => Promise<Record<string, unknown>>
 }
 
@@ -183,7 +211,14 @@ const sha256File = (path: string) =>
 // Where each channel's files go once it is live, and the credential that publication needs.
 const DESTINATIONS: Record<ChannelId, { publisher: string; credential?: string }> = {
   homebrew: { publisher: 'publish-tap: commit to the Adea tap', credential: 'HOMEBREW_TAP_TOKEN' },
-  winget: { publisher: 'reviewed pull request to microsoft/winget-pkgs (never from CI)' },
+  winget: {
+    publisher: 'publish-winget: pull request to microsoft/winget-pkgs from wingetFork',
+    credential: 'WINGET_GITHUB_TOKEN',
+  },
+  scoop: {
+    publisher: 'publish-scoop: commit to the Adea Scoop bucket',
+    credential: 'SCOOP_BUCKET_TOKEN',
+  },
   apt: {
     publisher: 'release feed upload under the APT repository',
     credential: 'ADEA_PACKAGING_GPG_KEY_B64',
@@ -272,8 +307,11 @@ export function publishPlanEffect(
             ? `not staged: ${staged.reason}`
             : `not staged (${staged?.status ?? 'absent'})`
         )
-      if (channel.id === 'winget')
-        blockedBy.push('published only by a reviewed catalog pull request')
+      if (channel.id === 'winget') {
+        if (!rollout.wingetFork) blockedBy.push('no wingetFork')
+        if (summary.phase !== 'published-stable')
+          blockedBy.push('the catalog takes only a published Stable')
+      }
       if (channel.id === 'pacman' || channel.id === 'aur')
         blockedBy.push('published by the release lane, not this script')
       if (env.ADEA_CHANNELS_PUBLISH !== '1') blockedBy.push('ADEA_CHANNELS_PUBLISH is not 1')
@@ -318,6 +356,20 @@ export function publishPlan(
 export async function publishTap(stageDir: string, env: Env = process.env, rollout?: Rollout) {
   const policies = rollout ? { ...(await loadPolicies()), rollout } : undefined
   return tools().publishTap(rolloutPath, stageDir, env, policies)
+}
+
+/** Pushes a staged Scoop manifest to the Adea bucket. Live channel, opt-in and token required. */
+export async function publishScoop(stageDir: string, env: Env = process.env, rollout?: Rollout) {
+  const policies = rollout ? { ...(await loadPolicies()), rollout } : undefined
+  return tools().publishBucket(rolloutPath, stageDir, env, policies)
+}
+
+/**
+ * Plans the winget-pkgs pull request from wingetFork; with execute, opens it only when every gate
+ * is open (live channel, published Stable, fork, opt-in, token and committer).
+ */
+export function publishWinget(stageDir: string, execute = false, env: Env = process.env) {
+  return tools().publishWinget(rolloutPath, stageDir, { env, execute })
 }
 
 /** Runs one command line; its value is the process exit code. */
@@ -379,18 +431,34 @@ export function mainEffect(argv: readonly string[]): Effect.Effect<number> {
         console.log('dry run: nothing published (pass --execute to publish open channels)')
         return 0
       }
-      // Homebrew is the one channel this script publishes; the rest stay with their publishers.
-      const homebrew = plan.channels.find((row) => row.id === 'homebrew')
-      if (homebrew?.action === 'would-publish')
+      // Homebrew and Scoop are the channels this script publishes; WinGet goes through
+      // publish-winget and the rest stay with their own publishers.
+      const open = (id: ChannelId) =>
+        plan.channels.find((row) => row.id === id)?.action === 'would-publish'
+      if (open('homebrew'))
         console.log(JSON.stringify(yield* hostNative(() => publishTap(stageDir))))
+      if (open('scoop'))
+        console.log(JSON.stringify(yield* hostNative(() => publishScoop(stageDir))))
       return 0
     }
     if (command === 'publish-tap' && args[0]) {
       console.log(JSON.stringify(yield* hostNative(() => publishTap(resolve(args[0])))))
       return 0
     }
+    if (command === 'publish-scoop' && args[0]) {
+      console.log(JSON.stringify(yield* hostNative(() => publishScoop(resolve(args[0])))))
+      return 0
+    }
+    if (command === 'publish-winget' && args[0]) {
+      console.log(
+        JSON.stringify(
+          yield* hostNative(() => publishWinget(resolve(args[0]), args.includes('--execute')))
+        )
+      )
+      return 0
+    }
     console.error(
-      'Usage: package-channels.ts check | commands | stage <tag> <out> [--phase preflight|published-stable] [--feed <url|dir>] [--receipts <dir>] | publish <stage-dir> [--execute] | publish-tap <stage-dir> | rehearse [<out>]'
+      'Usage: package-channels.ts check | commands | stage <tag> <out> [--phase preflight|published-stable] [--feed <url|dir>] [--receipts <dir>] | publish <stage-dir> [--execute] | publish-tap <stage-dir> | publish-scoop <stage-dir> | publish-winget <stage-dir> [--execute] | rehearse [<out>]'
     )
     return 2
   }).pipe(

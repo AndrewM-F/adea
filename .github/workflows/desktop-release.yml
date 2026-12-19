@@ -91,9 +91,85 @@ jobs:
         shell: bash
         run: |
           for tool in cmake zstd codesign hdiutil; do command -v "$tool"; done
-      - name: Build and verify staged desktop files
+      - name: Build and stage desktop files
         shell: bash
-        run: bash scripts/release/build-hosted-desktop.sh
+        run: bash scripts/release/build-hosted-desktop.sh stage
+      # Windows Authenticode signing (adea#320, app-framework#12). Only these two steps see the
+      # signing inputs; the build steps refuse them. With no WINDOWS_SIGNING_PROVIDER the signing
+      # step writes an unsigned receipt and the release stays unsigned, as today. With a provider,
+      # it signs with --require, so a missing input, a SignTool failure or a signature that does
+      # not verify as Valid, timestamped and from WINDOWS_SIGNING_EXPECTED_SUBJECT fails the job
+      # and leaves the staged files untouched. It reads release-config.json as it is: that file is
+      # the desktop-v1 base, whose Windows names (Setup ZIP and archive) are the files the stage
+      # phase writes; the desktop-v2 profile the preflight checks is derived from it by
+      # apps/desktop/scripts/github-release-config.ts, so the two never disagree.
+      - name: Locate the Windows signing tools
+        id: windows-signing-tools
+        if: matrix.platform == 'windows-x64' && vars.WINDOWS_SIGNING_PROVIDER != ''
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_PROVIDER: ${{ vars.WINDOWS_SIGNING_PROVIDER }}
+          ARTIFACT_SIGNING_CLIENT_VERSION: ${{ vars.AZURE_ARTIFACT_SIGNING_CLIENT_VERSION }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $signtool = Get-ChildItem -Path $kits -Filter signtool.exe -Recurse |
+            Where-Object { $_.Directory.Name -eq 'x64' -and $_.Directory.Parent.Name -match '^\d+(\.\d+){3}$' } |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
+            Select-Object -First 1
+          if (-not $signtool) { throw 'Windows SDK SignTool (x64) is not installed' }
+          "signtool=$($signtool.FullName)" >> $env:GITHUB_OUTPUT
+          if ($env:WINDOWS_SIGNING_PROVIDER -eq 'artifact-signing') {
+            $version = $env:ARTIFACT_SIGNING_CLIENT_VERSION
+            if ($version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') {
+              throw 'AZURE_ARTIFACT_SIGNING_CLIENT_VERSION must pin the Microsoft.ArtifactSigning.Client version'
+            }
+            $packages = Join-Path $env:RUNNER_TEMP 'artifact-signing-client'
+            nuget install Microsoft.ArtifactSigning.Client -Version $version -OutputDirectory $packages -NonInteractive
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install Microsoft.ArtifactSigning.Client' }
+            $dlib = Get-ChildItem -Path $packages -Filter Azure.CodeSigning.Dlib.dll -Recurse |
+              Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+            if (-not $dlib) { throw 'Azure.CodeSigning.Dlib.dll (x64) is missing from the client package' }
+            "dlib=$($dlib.FullName)" >> $env:GITHUB_OUTPUT
+          }
+      - name: Sign the staged Windows release
+        if: matrix.platform == 'windows-x64'
+        shell: bash
+        env:
+          WINDOWS_SIGNING_PROVIDER: ${{ vars.WINDOWS_SIGNING_PROVIDER }}
+          WINDOWS_SIGNING_EXPECTED_SUBJECT: ${{ vars.WINDOWS_SIGNING_EXPECTED_SUBJECT }}
+          WINDOWS_SIGNTOOL: ${{ steps.windows-signing-tools.outputs.signtool }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          AZURE_ARTIFACT_SIGNING_DLIB: ${{ steps.windows-signing-tools.outputs.dlib }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          WINDOWS_SIGNING_PFX_B64: ${{ secrets.WINDOWS_SIGNING_PFX_B64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+          WINDOWS_SIGNING_TIMESTAMP_URL: ${{ vars.WINDOWS_SIGNING_TIMESTAMP_URL }}
+        run: |
+          set -euo pipefail
+          # An unset GitHub variable or secret arrives as an empty string; the signer treats
+          # unset inputs as absent, so drop the empty ones.
+          for name in WINDOWS_SIGNING_PROVIDER WINDOWS_SIGNING_EXPECTED_SUBJECT WINDOWS_SIGNTOOL \
+            AZURE_ARTIFACT_SIGNING_ENDPOINT AZURE_ARTIFACT_SIGNING_ACCOUNT \
+            AZURE_ARTIFACT_SIGNING_PROFILE AZURE_ARTIFACT_SIGNING_DLIB AZURE_TENANT_ID \
+            AZURE_CLIENT_ID AZURE_CLIENT_SECRET WINDOWS_SIGNING_PFX_B64 \
+            WINDOWS_SIGNING_PFX_PASSWORD WINDOWS_SIGNING_TIMESTAMP_URL; do
+            [ -n "${!name:-}" ] || unset "$name"
+          done
+          receipt="$RUNNER_TEMP/signing-windows-x64.json"
+          [ ! -e "$receipt" ] || { echo 'Signing receipt must be new' >&2; exit 1; }
+          require=()
+          if [ -n "${WINDOWS_SIGNING_PROVIDER:-}" ]; then require=(--require); fi
+          cd apps/desktop
+          bunx --bun adea-release sign-windows-stage release-config.json "$RELEASE_TAG" \
+            ../../desktop-hosted-output "$receipt" "${require[@]}"
+      - name: Smoke and seal the staged desktop files
+        shell: bash
+        run: bash scripts/release/build-hosted-desktop.sh finish
       - name: Encrypt complete staging output to the admitted GitLab recipient
         run: bun scripts/release/hosted-desktop-transport.ts
       - name: Hand off only ciphertext for protected qualification
@@ -103,6 +179,16 @@ jobs:
           path: desktop-hosted-ciphertext/*.age
           if-no-files-found: error
           compression-level: 0
+          retention-days: 1
+      # The receipt (framework/windows-signing/v1) holds file names, sizes, SHA-256 digests and
+      # the signer subject and thumbprint, nothing secret. It stays outside the sealed set.
+      - name: Hand off the Windows signing receipt
+        if: matrix.platform == 'windows-x64'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: signing-windows-x64
+          path: ${{ runner.temp }}/signing-windows-x64.json
+          if-no-files-found: error
           retention-days: 1
 
   build_intel:

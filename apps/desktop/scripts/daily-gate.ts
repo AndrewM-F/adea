@@ -84,7 +84,13 @@ export const QUALIFIED_CHECKS: Readonly<Record<string, string>> = {
 export const SIGNING_PENDING: Readonly<Record<string, string>> = {
   'macos-arm64':
     'a Developer ID Application certificate and App Store Connect notary key in adea-desktop-release',
-  'windows-x64': 'an Authenticode code signing certificate and a Windows signing step',
+  // The Windows signing step exists (`adea-release sign-windows-stage` in
+  // .github/workflows/desktop-release.yml, gated on WINDOWS_SIGNING_PROVIDER), but no certificate
+  // is configured, so every Daily is still unsigned. Drop this entry only after a tagged Daily has
+  // published signed installers: its signing-windows-x64.json says `signed: true`, the gate's
+  // evidence directory receives that receipt, and Get-AuthenticodeSignature on windows11 reports
+  // Valid with a timestamp for the exact published Setup.exe and the Setup ZIP's Adea-Setup.exe.
+  'windows-x64': 'an Authenticode code signing certificate in the Windows signing step',
 }
 
 /**
