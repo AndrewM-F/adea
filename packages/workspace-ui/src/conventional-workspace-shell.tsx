@@ -818,6 +818,25 @@ export function ConventionalWorkspaceShell(props: {
                           : undefined
                       }
                       onExternalAgentsChanged={() => void controller.refreshAgents()}
+                      profile={{
+                        read: (agentId) =>
+                          controller.client.getAgentProfileSettings(
+                            controller.workspaceId!,
+                            agentId
+                          ),
+                        preview: (agentId, draft) =>
+                          controller.client.previewAgentProfileSettings(
+                            controller.workspaceId!,
+                            agentId,
+                            draft
+                          ),
+                        save: (agentId, input) =>
+                          controller.client.saveAgentProfileSettings(
+                            controller.workspaceId!,
+                            agentId,
+                            input
+                          ),
+                      }}
                       memory={{
                         list: async (agentId) =>
                           (

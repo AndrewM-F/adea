@@ -14,6 +14,7 @@ import {
 } from 'solid-js'
 
 import { AgentMemorySection, type AgentMemoryService } from './agent-memory-section'
+import { AgentProfileSection, type AgentProfileService } from './agent-profile-section'
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
@@ -102,6 +103,8 @@ type Props = Readonly<{
   projects: readonly ProjectSummary[]
   /** The saved facts of an Agent that keeps memory; left out where none is kept. */
   memory?: AgentMemoryService
+  /** An Agent's profile settings and skills (`profileSettings`); left out where none are kept. */
+  profile?: AgentProfileService
   /** Agents that live with a provider, linked from this machine (#387); left out elsewhere. */
   externalAgents?: ExternalAgentService
   /** A linked agent was made or changed: the roster reads the agents again. */
@@ -535,6 +538,7 @@ export function AgentRoster(props: Props) {
             }}
             projects={props.projects}
             memory={props.memory}
+            profile={props.profile}
           />
         )}
       </Show>
@@ -572,6 +576,7 @@ function AgentCustomizationForm(props: {
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
   memory?: AgentMemoryService
+  profile?: AgentProfileService
   readImage?: (file: Blob) => Promise<string>
 }) {
   // The chosen Project lives in a signal so a refreshed project list, which rebuilds
@@ -705,6 +710,9 @@ function AgentCustomizationForm(props: {
             selected={selectedAgentProfileOption(props.profiles, props.agent.profile)}
           />
         </div>
+        <Show when={props.agent.profileSettings && props.profile}>
+          {(profile) => <AgentProfileSection agent={props.agent} service={profile()} />}
+        </Show>
         <Show when={props.agent.keepsMemory && props.memory}>
           {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
         </Show>
