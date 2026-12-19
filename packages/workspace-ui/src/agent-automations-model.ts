@@ -344,3 +344,72 @@ export function missedText(schedule: AutomationSchedule): string {
   if (schedule.expireAfterMinutes === undefined) return 'Run once when the computer is back'
   return `Skip if more than ${schedule.expireAfterMinutes} min late`
 }
+
+/** A check step's last answer: quiet ends the run with history only; actionable goes on. */
+export type CheckVerdict = 'quiet' | 'actionable' | 'failure'
+
+/** One model-free check an automation runs, what it watches, and its last answer. */
+export type AutomationCheckView = Readonly<{
+  stepId: string
+  title: string
+  watches: string
+  verdict?: CheckVerdict
+  /** When the last answer came. */
+  at?: string
+}>
+
+// The checks the agent host ships (control-plane `AUTOMATION_CHECKS`), in words.
+const CHECK_TITLES: Readonly<Record<string, string>> = {
+  'ci.status': 'CI status',
+  'automations.attention': 'Automations that need you',
+}
+
+function checkWatches(id: string, inputs: Readonly<Record<string, unknown>>): string {
+  if (id === 'automations.attention') return 'This workspace’s other automations'
+  if (id === 'ci.status') {
+    const where = [inputs.project, inputs.ref].filter(
+      (value): value is string => typeof value === 'string' && value !== ''
+    )
+    return where.length > 0 ? `Latest CI pipeline of ${where.join(' · ')}` : 'Latest CI pipeline'
+  }
+  const values = Object.entries(inputs).map(([name, value]) => `${name} ${String(value)}`)
+  return values.length > 0 ? values.join(' · ') : id
+}
+
+/** The automation's check steps, each with the newest verdict any of `runs` reported for it. */
+export function automationChecks(
+  automation: Automation,
+  runs: readonly AutomationRun[]
+): readonly AutomationCheckView[] {
+  const newestFirst = runs.toSorted((left, right) =>
+    (right.finishedAt ?? right.updatedAt).localeCompare(left.finishedAt ?? left.updatedAt)
+  )
+  return automation.spec.steps.flatMap((step) => {
+    if (step.kind !== 'check' || !step.check) return []
+    let verdict: CheckVerdict | undefined
+    let at: string | undefined
+    for (const run of newestFirst) {
+      const found = run.steps?.find((entry) => entry.stepId === step.id && entry.verdict)
+      if (!found?.verdict) continue
+      verdict = found.verdict
+      at = found.finishedAt ?? run.finishedAt ?? run.updatedAt
+      break
+    }
+    return [
+      {
+        stepId: step.id,
+        title: CHECK_TITLES[step.check.id] ?? step.title,
+        watches: checkWatches(step.check.id, step.check.inputs),
+        ...(verdict ? { verdict } : {}),
+        ...(at ? { at } : {}),
+      },
+    ]
+  })
+}
+
+/** A verdict in words. */
+export const CHECK_VERDICT_TEXT: Readonly<Record<CheckVerdict, string>> = {
+  quiet: 'Quiet',
+  actionable: 'Actionable',
+  failure: 'Failed',
+}

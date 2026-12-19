@@ -1006,3 +1006,77 @@ test('the lead’s suggested tasks sit above the task groups; Accept refreshes t
   await until(() => listed.calls.refreshed > refreshed, 'the refresh')
   await until(() => !text().includes('Renew the certificate'), 'the suggestion gone')
 })
+
+test('the Background work card gets the next start and full scope; a pause marks the tab (ChM6Pause)', async () => {
+  const soon = new Date(Date.now() + 60 * 60 * 1000)
+  const service = {
+    available: async () => true,
+    list: async () => [
+      {
+        automationId: 'uwf_checkins',
+        version: 1,
+        specDigest: 'sha256:x',
+        updatedAt: '2026-12-15T10:00:00Z',
+        spec: { name: 'Check-ins', inputs: [], steps: [], maxConcurrentRuns: 1 },
+        builtIn: true,
+        builtInKind: 'check-ins',
+        nextRunAt: soon.toISOString(),
+      },
+    ],
+    runs: async () => [],
+    stepWorker: async () => ({ enabled: false }),
+    checkouts: async () => [],
+    background: async () => ({ state: 'running', revision: 0, lead: true, finishing: 0 }),
+    setBackground: async () => ({
+      state: 'paused',
+      revision: 1,
+      lead: true,
+      finishing: 0,
+      pausedAt: new Date().toISOString(),
+    }),
+  }
+  mount({
+    tasks: source([]).tasks,
+    automations: {
+      service: service as never,
+      agent: { id: 'octy', name: 'Octy', ownsHostAutomations: true },
+    },
+  })
+  await until(() => workTabs().length === 2, 'the tabs')
+  ;(workTabs()[1] as HTMLElement).click()
+  await shows('Next: Check-ins')
+  buttonNamed('Pause')!.click()
+  await until(
+    () => document.querySelector('[aria-label="Pause background work"]') !== null,
+    'the confirm'
+  )
+  const confirm = document.querySelector('[aria-label="Pause background work"]')!
+  expect(confirm.textContent).toContain('Morning brief and check-ins')
+  expect(confirm.textContent).toContain('Cards queued for Octy on Kanban')
+  expect(confirm.textContent).toContain('Keeps going')
+  ;[...confirm.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Pause')!.click()
+  await until(
+    () => document.querySelector('[data-tasks-automations-tab][data-background-paused]') !== null,
+    'the paused mark'
+  )
+  expect(workTabs()[1]!.textContent).toContain('background work paused')
+})
+
+const aside = () => document.querySelector<HTMLElement>('aside.workspace-tasks')!
+
+test('Automations opens full size from its own control and stays so across tab switches', async () => {
+  mount({ tasks: source([task({ id: 't1' })]).tasks, automations: quietAutomations })
+  await until(() => workTabs().length === 2, 'the tabs')
+  ;(workTabs()[1] as HTMLElement).click()
+  await until(() => document.querySelector('[data-agent-automations]') !== null, 'the panel')
+  expect(aside().hasAttribute('data-expanded')).toBe(false)
+  buttonNamed('Expand automations to full size')!.click()
+  await until(() => aside().getAttribute('data-expanded-view') === 'automations', 'full size')
+  await shows('Pick an automation to see its runs.')
+  ;(workTabs()[0] as HTMLElement).click()
+  await until(() => !aside().hasAttribute('data-expanded'), 'Tasks in the sidebar')
+  ;(workTabs()[1] as HTMLElement).click()
+  await until(() => aside().getAttribute('data-expanded-view') === 'automations', 'full size again')
+  buttonNamed('Collapse automations to the sidebar')!.click()
+  await until(() => !aside().hasAttribute('data-expanded'), 'back to the sidebar')
+})

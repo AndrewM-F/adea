@@ -123,6 +123,11 @@
   margin-inline: auto;
   max-width: 52rem;
 }
+/* Automations at full size lays out its own list and open automation side by side. */
+.workspace-tasks[data-expanded-view='automations'] .workspace-tasks__list {
+  flex: 1 1 auto;
+  border-inline-end: 0;
+}
 
 /* A message's thread, opened from its row, takes the whole panel: the tasks step aside
    until it closes, and the thread fills the panel's width with no border or inset of its own. */

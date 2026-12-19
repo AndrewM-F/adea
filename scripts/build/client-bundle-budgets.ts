@@ -1055,10 +1055,16 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // (the #409 relay approval fix and adea#454) into the milestone 6 stack: 9,084,156 raw / 3,085,560
 // gzip / 735 files. The total and any cap the merge passed are set to the measured build, gzip
 // rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main 4c2af61c with the
+// milestone 6 Automations gaps closed (canvas ChM6Automations, ChM6AutomationsFull, ChM6Pause): the
+// Background work card's inputs, Automations at full size, and an automation's model-free checks.
+// 9,089,511 raw / 3,087,467 gzip / 737 files (+4,920 raw, two new files). The total is set to the
+// measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 2026-12-19 (adea#454): a sent Octy turn is prepared on the next settled read when its first
   // read failed. Measured on the same build of main: chat +215 raw / +53 gzip, total +435 raw.
-  total: { rawBytes: 9_084_591, gzipBytes: 3_085_568, fileCount: 735 },
+  total: { rawBytes: 9_089_511, gzipBytes: 3_087_616, fileCount: 737 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
