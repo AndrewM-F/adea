@@ -46,7 +46,13 @@ export async function approveOwnRelaySession(input: {
   attempts?: number
 }): Promise<boolean> {
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
-  if (await session.pinned()) return (await session.approval()).state === 'approved'
+  if (await session.pinned()) {
+    const state = (await session.approval()).state
+    if (state === 'approved') return true
+    // Pinned, but this window's key is not in the newest keyring (the machine paired again, or an
+    // earlier request lapsed): ask again below instead of staying unapproved for good.
+    if (state !== 'pending') return false
+  }
   const { fingerprint } = await session.identity()
   await input.service.register(fingerprint)
   if ((await session.approval()).state === 'pending')
@@ -54,6 +60,7 @@ export async function approveOwnRelaySession(input: {
   const wait = input.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
   for (let attempt = 0; attempt < (input.attempts ?? 30); attempt += 1) {
     const state = await session.approval()
+    if (state.state === 'approved') return true
     if (state.state === 'confirm_primary') {
       const { primaryFingerprint } = await input.service.register(fingerprint)
       // Only the workspace key the desktop this window runs on vouches for is ever pinned.

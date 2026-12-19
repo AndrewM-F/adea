@@ -1,0 +1,69 @@
+import { describe, expect, test } from 'bun:test'
+
+import type { DesktopAuthStore } from '../shell/src/desktop-auth-store'
+import { observeUserSessionWrites } from '../shell/src/desktop-session-writes'
+
+function store(options: { flushed?: () => Promise<void>; refuse?: boolean } = {}) {
+  let saved: unknown = null
+  const inner: DesktopAuthStore = {
+    ...(options.flushed ? { flushed: options.flushed } : {}),
+    clearAuthorizationAttempt: () => undefined,
+    clearTemporaryWorkspaceCredential: () => undefined,
+    clearUserSession: () => {
+      saved = null
+    },
+    loadAuthorizationAttempt: () => null,
+    loadTemporaryWorkspaceCredential: () => null,
+    loadUserSession: () => saved as never,
+    saveAuthorizationAttempt: () => undefined,
+    saveTemporaryWorkspaceCredential: () => undefined,
+    saveUserSession: (value) => {
+      if (options.refuse) throw new Error('malformed session')
+      saved = value
+    },
+  }
+  return inner
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+describe('sign-in writes reach the Pi device manager', () => {
+  test('a refreshed, new or cleared sign-in is announced once it is stored', async () => {
+    // A refresh rotates the credential and Adea refuses the old one at once: the relay rounds of
+    // this machine must take the new one, so every save and clear is announced.
+    const changes: string[] = []
+    const observed = observeUserSessionWrites(store(), (change) => changes.push(change))
+    observed.saveUserSession({ credential: 'rotated' })
+    observed.clearUserSession()
+    await tick()
+    expect(changes).toEqual(['saved', 'cleared'])
+    expect(observed.loadUserSession()).toBeNull()
+  })
+
+  test('waits for a store that writes in the background', async () => {
+    let flush!: () => void
+    const flushed = new Promise<void>((resolve) => {
+      flush = resolve
+    })
+    const changes: string[] = []
+    const observed = observeUserSessionWrites(store({ flushed: () => flushed }), (change) =>
+      changes.push(change)
+    )
+    observed.saveUserSession({ credential: 'rotated' })
+    await tick()
+    expect(changes).toEqual([])
+    flush()
+    await tick()
+    expect(changes).toEqual(['saved'])
+  })
+
+  test('a refused write throws as before and announces nothing', async () => {
+    const changes: string[] = []
+    const observed = observeUserSessionWrites(store({ refuse: true }), (change) =>
+      changes.push(change)
+    )
+    expect(() => observed.saveUserSession({})).toThrow('malformed session')
+    await tick()
+    expect(changes).toEqual([])
+  })
+})
