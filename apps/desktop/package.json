@@ -10,6 +10,7 @@
     "shell:dev": "bun scripts/shell.ts dev",
     "cli": "bun shell/src/cli/main.ts",
     "cli:build": "bun scripts/cli.ts",
+    "bench:first-reply": "bun --conditions=development scripts/first-reply-bench.ts",
     "lint": "oxlint",
     "test": "bun ../../scripts/orchestration/run-with-defaults.ts ADEA_TEST_TIMEOUT_MS=5000 -- bun test --timeout={ADEA_TEST_TIMEOUT_MS} tests scripts/macho-code-digest.test.ts shell/src/herdr-core/core.test.ts shell/src/herdr-core/binary.test.ts",
     "typecheck": "bun check -p shell/tsconfig.json",

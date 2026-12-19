@@ -143,6 +143,10 @@ import {
 } from './limit-recovery-host'
 import { SESSION_SLEEPING, sessionSleepRefusal } from './session-sleep'
 import type { FollowUpAttachmentReader } from './follow-ups'
+import { createDeltaCoalescer } from './delta-coalescer'
+import { forgetAcpModelListings } from '../discovery/models'
+import { createHostFirstReplyRecorder } from './first-reply'
+import type { FirstReplyRecorder } from '../../../../../../packages/types/src/first-reply-latency'
 
 export type HarnessRuntimeInput = {
   /** The app log: each launch's lane, model and argv flags, for a device run to read. */
@@ -173,6 +177,12 @@ export type HarnessRuntimeInput = {
   publish?: (event: string, payload: unknown) => void
   /** Full-duplex gateway; the runtime-events-v1 stream serves through it. */
   gateway?: ChannelGateway
+  /**
+   * Time-to-first-reply phases of each turn (adea#449), kept in this process. Defaults to a
+   * bounded in-memory recorder that also appends to a local file only when
+   * `ADEA_FIRST_REPLY_TRACE=1`.
+   */
+  firstReply?: FirstReplyRecorder
   /** Runs a harness's official installer (tests script it; production runs Pi's own). */
   harnessInstallRunner?: HarnessInstallRunner
   /** Overrides the attach replay bound (tests only; production replays the newest 500). */
@@ -541,8 +551,26 @@ type ProviderHandler = (
   identity?: ChannelIdentity
 ) => unknown | Promise<unknown>
 
+/** The typed code a refusal carries (`DevError.code`), or `unknown`. Never its message. */
+function errorCodeOf(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
+  return typeof code === 'string' ? code : 'unknown'
+}
+
+/** A harness update carrying reply text: what counts as the turn's first provider text. */
+function isReplyText(update: unknown): boolean {
+  if (typeof update !== 'object' || update === null) return false
+  const { sessionUpdate, content } = update as { sessionUpdate?: unknown; content?: unknown }
+  if (sessionUpdate !== 'agent_message_chunk' || typeof content !== 'object' || content === null)
+    return false
+  const { type, text } = content as { type?: unknown; text?: unknown }
+  return type === 'text' && typeof text === 'string' && text.length > 0
+}
+
 export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRuntimeRegistration {
   const now = input.now ?? Date.now
+  const firstReply = input.firstReply ?? createHostFirstReplyRecorder({ dataDir: input.dataDir })
   const log = (line: string): void => {
     try {
       input.log?.(line)
@@ -572,10 +600,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     now,
     ...(input.harnessInstallRunner ? { run: input.harnessInstallRunner } : {}),
     // Without discovery sources a pass would replace the stored observation with an empty one.
-    rescan: (harnessId) =>
-      (input.discoverySources?.length ?? 0) > 0
-        ? runRescan(probeOnly(harnessId))
-        : Promise.resolve(undefined),
+    rescan: (harnessId) => {
+      if ((input.discoverySources?.length ?? 0) === 0) return Promise.resolve(undefined)
+      // A new install lists its models afresh.
+      forgetAcpModelListings()
+      return runRescan(probeOnly(harnessId))
+    },
     installed: (harnessId) => {
       const entry = inventory
         .read(input.scope)
@@ -636,6 +666,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       ? { typedDelivery: { alive: input.terminalAlive, deliver: input.deliverTyped } }
       : {}),
     ...(input.readAttachments ? { readAttachments: input.readAttachments } : {}),
+    firstReply,
+    familyOf: (installationId) => {
+      try {
+        return resolveInstallation(installationId)?.installation.family
+      } catch {
+        return undefined
+      }
+    },
   })
   /**
    * A structured run's harness asking permission for a tool: held for the person's Approve or
@@ -966,6 +1004,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const run = input.runHarnessSignIn ?? runHarnessCliSignIn
     signingIn = run(entry.executableIdentity, HARNESS_SIGN_IN_ARGS[harnessId])
       .then(async () => {
+        // Another account can list other models: read them afresh.
+        forgetAcpModelListings(entry.executableIdentity)
         await runRescan(probeOnly(harnessId))
       })
       .finally(() => {
@@ -1461,7 +1501,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         })
         return
       }
-      producer.observe(update)
+      const observed = producer.observe(update)
+      // The host has published this turn's first reply text; the paint is the renderer's.
+      if (observed.outcome === 'appended' && observed.event.kind === 'turn.assistant_delta')
+        firstReply.publish(params.session.id)
       const kind =
         typeof update === 'object' && update !== null
           ? (update as { sessionUpdate?: unknown }).sessionUpdate
@@ -1529,18 +1572,32 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       ...(worktreeRoot ? { worktreeRoot } : {}),
       ...(launchModel ? { model: launchModel } : {}),
     })
+    // The first text of each message is recorded at once; the rest of it is batched (#449).
+    const coalescer = createDeltaCoalescer({ deliver: observeUpdate })
     const updates = lane.subscribeUpdates({
       acpConnectionId: params.connection.id,
       expectedGeneration: params.connection.generation,
       runtimeSessionId: params.session.id,
       harnessRunId: params.run.id,
-      onUpdate: (update) => (recorded ? observeUpdate(update) : held.push(update)),
+      onUpdate: (update) => {
+        if (isReplyText(update)) firstReply.mark(params.session.id, 'first_provider_text')
+        if (recorded) coalescer.push(update)
+        else held.push(update)
+      },
     })
     return {
-      updates,
+      updates: updates.ok
+        ? {
+            ok: true,
+            close() {
+              coalescer.close()
+              updates.close()
+            },
+          }
+        : updates,
       release() {
         recorded = true
-        for (const update of held.splice(0)) observeUpdate(update)
+        for (const update of held.splice(0)) coalescer.push(update)
       },
     }
   }
@@ -2651,6 +2708,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
             params.providerProfileId
           )
     const { account, injectAccount } = admitLaunch(installation, attachTerminal === true)
+    // Placement and sign-in are settled for this host; the session's checkout was resolved above
+    // (requireSessionWorkspace). A new worktree is provisioned by dev.session.create, before this.
+    firstReply.describe(params.session.id, {
+      harness: installation.family ?? 'unknown',
+      ...(params.modelId !== undefined ? { model: params.modelId } : {}),
+      start: attachTerminal !== true && lane.readyFor(params.session.id) ? 'warm' : 'cold',
+    })
+    firstReply.mark(params.session.id, 'placement_ready')
+    firstReply.mark(params.session.id, 'worktree_ready')
     // The profile's config home reaches only the terminal child; the structured lane would run on
     // the machine's own sign-in, so it never stands in for a chosen account. One payer per launch:
     // a workspace-bound API key and a profile together are refused, never merged.
@@ -2749,6 +2815,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         throw error
       }
     }
+    // A structured lane is ready to take the prompt; a terminal harness is marked once spawned.
+    if (attachTerminal !== true) firstReply.mark(params.session.id, 'harness_ready')
     // ADR 0012: the session's OWN workspace memory, compiled before the run
     // record exists so a bounded overflow is recorded with the run from birth.
     const memory = compileLaunchMemory(params.session)
@@ -2890,6 +2958,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       if (!spawn.ok) {
         throw devError('spawn_failed', `harness terminal spawn failed: ${spawn.message}`)
       }
+      firstReply.mark(params.session.id, 'harness_ready')
       spawned = { terminalId: spawn.terminalId, terminalGeneration: spawn.terminalGeneration }
       revalidateLaunch(params.session, installation, true, account)
       if (injectAccount && lane.readyFor(params.session.id)) {
@@ -3275,6 +3344,174 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     await runRescan(probeOnly(entry.family)).catch(() => undefined)
   }
 
+  async function launchHarnessCommand(
+    command: DevCommand,
+    accepted: (runtimeSessionId: string) => void
+  ): Promise<HarnessRun> {
+    requireScope(command)
+    const body = devOperationDecoders['dev.session.launchHarness'].request(command.body)
+    accepted(body.runtimeSessionId as string)
+    // Before the session is read: everything below sees the session as it is after the probe.
+    await probeBeforeLaunch(body.harnessInstallationId as string)
+    const session = resolveSessionOrThrow(body.runtimeSessionId as string)
+    requireSessionResource(command, session)
+    requireGeneration(command, session)
+    requireLaunchableSession(session)
+    return launchRun({
+      session,
+      installationId: body.harnessInstallationId as string,
+      agentProfileId: body.agentProfileId as string,
+      agentProfileVersion: body.agentProfileVersion as number,
+      ...(typeof body.modelId === 'string' ? { modelId: body.modelId } : {}),
+      ...(typeof body.effort === 'string' ? { effort: body.effort } : {}),
+      ...(typeof body.initialPrompt === 'string' ? { initialPrompt: body.initialPrompt } : {}),
+      ...(body.attachTerminal === true ? { attachTerminal: true } : {}),
+      ...(body.alongside === true ? { alongside: true } : {}),
+      ...(typeof body.resumeFromHarnessRunId === 'string'
+        ? { resumeFromHarnessRunId: body.resumeFromHarnessRunId }
+        : {}),
+      ...(typeof body.providerProfileId === 'string'
+        ? { providerProfileId: body.providerProfileId }
+        : {}),
+    })
+  }
+
+  async function launchDefaultCommand(
+    command: DevCommand,
+    accepted: (runtimeSessionId: string) => void
+  ): Promise<HarnessRun> {
+    requireScope(command)
+    const body = devOperationDecoders['dev.session.launchDefault'].request(command.body)
+    accepted(body.runtimeSessionId as string)
+    let session = resolveSessionOrThrow(body.runtimeSessionId as string)
+    requireSessionResource(command, session)
+    requireGeneration(command, session)
+    requireLaunchableSession(session)
+    // Launch orchestration: project default → global default → the person's
+    // own Pi as root default. An explicit default that names an unlaunchable
+    // installation refuses with its typed reason (never silently launches
+    // something else); with NO explicit default and no Pi installed the
+    // typed gap carries the install remediation.
+    const resolution = preferences.resolveDefault(session.projectId)
+    // Neither a project nor a workspace default: the device-wide family
+    // default decides. A family that is not installed or not eligible here
+    // refuses typed; it never launches a different harness.
+    const deviceFamily = resolution ? undefined : deviceDefault.read().family
+    if (!resolution && deviceFamily === undefined) {
+      throw {
+        code: 'capability_unavailable',
+        retryable: true,
+        message: 'no launchable harness default exists on this runtime node',
+        remediation: { action: 'dev.harness.install', parameters: { harnessId: 'pi' } },
+        observedAt: iso(),
+      } satisfies DevError
+    }
+    let installationId: string | undefined
+    if (deviceFamily !== undefined) {
+      // The workspace's own account for the family is resolved before any
+      // installation is judged ineligible: a delivered credential satisfies
+      // a missing native login, so eligibility depends on it. A broken
+      // binding refuses typed here, as it would at launch.
+      const account = input.resolveHarnessAccount?.({
+        harnessId: deviceFamily,
+        operation: 'dev.session.launchHarness',
+      })
+      installationId = await installationForFamily(deviceFamily, {
+        accountInjected: account?.connection === 'workspace' && body.attachTerminal === true,
+        projectId: session.projectId,
+      })
+      // The lookup may have waited on a discovery scan. The session can have
+      // been archived or transferred (a new generation) meanwhile, and the
+      // defaults can have moved; none of that may launch on the old read.
+      session = resolveSessionOrThrow(body.runtimeSessionId as string)
+      requireSessionResource(command, session)
+      requireGeneration(command, session)
+      requireLaunchableSession(session)
+      if (
+        deviceDefault.read().family !== deviceFamily ||
+        preferences.resolveDefault(session.projectId) !== undefined
+      ) {
+        throw {
+          code: 'invalid_state',
+          retryable: true,
+          message: 'the default harness changed while discovery ran; launch again',
+          observedAt: iso(),
+        } satisfies DevError
+      }
+    } else if (resolution?.kind === 'root_default') {
+      installationId = rootDefaultInstallationId()
+    } else if (resolution?.kind === 'preference') {
+      installationId = resolution.preference.harnessInstallationId
+    }
+    if (!installationId) {
+      if (deviceFamily !== undefined) {
+        throw {
+          code: 'capability_unavailable',
+          retryable: true,
+          message: `the device default (${harnessFamilySpec(deviceFamily)?.displayName ?? deviceFamily}) is not installed and ready on this device`,
+          remediation: { action: 'dev.harness.inventoryRefresh' },
+          observedAt: iso(),
+        } satisfies DevError
+      }
+      throw {
+        code: 'capability_unavailable',
+        retryable: true,
+        message: 'no harness is installed on this device',
+        remediation: { action: 'dev.harness.install', parameters: { harnessId: 'pi' } },
+        observedAt: iso(),
+      } satisfies DevError
+    }
+    return launchRun({
+      session,
+      installationId,
+      agentProfileId: body.agentProfileId as string,
+      agentProfileVersion: body.agentProfileVersion as number,
+      // Model precedence: explicit body → preference default → harness's
+      // own default (no modelId at all).
+      ...((typeof body.modelId === 'string'
+        ? { modelId: body.modelId as string }
+        : resolution?.kind === 'preference' && resolution.preference.modelId !== undefined
+          ? { modelId: resolution.preference.modelId }
+          : {}) as { modelId?: string }),
+      ...(typeof body.effort === 'string' ? { effort: body.effort } : {}),
+      ...(typeof body.initialPrompt === 'string' ? { initialPrompt: body.initialPrompt } : {}),
+      ...(body.attachTerminal === true ? { attachTerminal: true } : {}),
+    })
+  }
+
+  /**
+   * Times a launch's turn from the host's receipt of the command (adea#449). The trace is keyed by
+   * the session, opened once the body names it, and dropped when the launch carries no prompt. A
+   * refused launch ends it as failed with the refusal's typed code at the phase it stopped in.
+   */
+  async function tracedLaunch(
+    command: DevCommand,
+    run: (command: DevCommand, accepted: (runtimeSessionId: string) => void) => Promise<HarnessRun>
+  ): Promise<HarnessRun> {
+    let key: string | undefined
+    const begin = (runtimeSessionId: string): void => {
+      key = runtimeSessionId
+      firstReply.begin(key, {
+        start: 'cold',
+        checkout: 'existing',
+        host: 'local',
+        route: 'local',
+        harness: 'unknown',
+      })
+      firstReply.mark(key, 'accepted')
+    }
+    try {
+      const result = await run(command, begin)
+      const body = command.body as { initialPrompt?: unknown }
+      if (key !== undefined && !(typeof body.initialPrompt === 'string' && body.initialPrompt))
+        firstReply.discard(key)
+      return result
+    } catch (error) {
+      if (key !== undefined) firstReply.fail(key, errorCodeOf(error))
+      throw error
+    }
+  }
+
   const providers: Partial<Record<DevOperation, ProviderHandler>> = {
     'dev.session.restoreCheckpoint': (command) => checkpoints.restore(command),
     // ── Device-wide default harness (a family, shared by every workspace) ──
@@ -3367,6 +3604,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       }
       // An explicit rescan probes every family; a caller that only needs the stored installs
       // (no person asked for a scan) sends `probe: 'none'` and nothing is executed.
+      // A refresh the person asked for reads model listings afresh.
+      if (body.probe !== 'none') forgetAcpModelListings()
       const snapshot = await runRescan(body.probe === 'none' ? detectOnly : undefined)
       publish('inventory.refreshed', { connections: snapshot.connections.length })
       return inventorySnapshot(snapshot)
@@ -3635,131 +3874,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     },
 
     // ── Canonical-session run operations (launch surface) ─────────────────
-    'dev.session.launchHarness': async (command) => {
-      requireScope(command)
-      const body = devOperationDecoders['dev.session.launchHarness'].request(command.body)
-      // Before the session is read: everything below sees the session as it is after the probe.
-      await probeBeforeLaunch(body.harnessInstallationId as string)
-      const session = resolveSessionOrThrow(body.runtimeSessionId as string)
-      requireSessionResource(command, session)
-      requireGeneration(command, session)
-      requireLaunchableSession(session)
-      return launchRun({
-        session,
-        installationId: body.harnessInstallationId as string,
-        agentProfileId: body.agentProfileId as string,
-        agentProfileVersion: body.agentProfileVersion as number,
-        ...(typeof body.modelId === 'string' ? { modelId: body.modelId } : {}),
-        ...(typeof body.effort === 'string' ? { effort: body.effort } : {}),
-        ...(typeof body.initialPrompt === 'string' ? { initialPrompt: body.initialPrompt } : {}),
-        ...(body.attachTerminal === true ? { attachTerminal: true } : {}),
-        ...(body.alongside === true ? { alongside: true } : {}),
-        ...(typeof body.resumeFromHarnessRunId === 'string'
-          ? { resumeFromHarnessRunId: body.resumeFromHarnessRunId }
-          : {}),
-        ...(typeof body.providerProfileId === 'string'
-          ? { providerProfileId: body.providerProfileId }
-          : {}),
-      })
-    },
-    'dev.session.launchDefault': async (command) => {
-      requireScope(command)
-      const body = devOperationDecoders['dev.session.launchDefault'].request(command.body)
-      let session = resolveSessionOrThrow(body.runtimeSessionId as string)
-      requireSessionResource(command, session)
-      requireGeneration(command, session)
-      requireLaunchableSession(session)
-      // Launch orchestration: project default → global default → the person's
-      // own Pi as root default. An explicit default that names an unlaunchable
-      // installation refuses with its typed reason (never silently launches
-      // something else); with NO explicit default and no Pi installed the
-      // typed gap carries the install remediation.
-      const resolution = preferences.resolveDefault(session.projectId)
-      // Neither a project nor a workspace default: the device-wide family
-      // default decides. A family that is not installed or not eligible here
-      // refuses typed; it never launches a different harness.
-      const deviceFamily = resolution ? undefined : deviceDefault.read().family
-      if (!resolution && deviceFamily === undefined) {
-        throw {
-          code: 'capability_unavailable',
-          retryable: true,
-          message: 'no launchable harness default exists on this runtime node',
-          remediation: { action: 'dev.harness.install', parameters: { harnessId: 'pi' } },
-          observedAt: iso(),
-        } satisfies DevError
-      }
-      let installationId: string | undefined
-      if (deviceFamily !== undefined) {
-        // The workspace's own account for the family is resolved before any
-        // installation is judged ineligible: a delivered credential satisfies
-        // a missing native login, so eligibility depends on it. A broken
-        // binding refuses typed here, as it would at launch.
-        const account = input.resolveHarnessAccount?.({
-          harnessId: deviceFamily,
-          operation: 'dev.session.launchHarness',
-        })
-        installationId = await installationForFamily(deviceFamily, {
-          accountInjected: account?.connection === 'workspace' && body.attachTerminal === true,
-          projectId: session.projectId,
-        })
-        // The lookup may have waited on a discovery scan. The session can have
-        // been archived or transferred (a new generation) meanwhile, and the
-        // defaults can have moved; none of that may launch on the old read.
-        session = resolveSessionOrThrow(body.runtimeSessionId as string)
-        requireSessionResource(command, session)
-        requireGeneration(command, session)
-        requireLaunchableSession(session)
-        if (
-          deviceDefault.read().family !== deviceFamily ||
-          preferences.resolveDefault(session.projectId) !== undefined
-        ) {
-          throw {
-            code: 'invalid_state',
-            retryable: true,
-            message: 'the default harness changed while discovery ran; launch again',
-            observedAt: iso(),
-          } satisfies DevError
-        }
-      } else if (resolution?.kind === 'root_default') {
-        installationId = rootDefaultInstallationId()
-      } else if (resolution?.kind === 'preference') {
-        installationId = resolution.preference.harnessInstallationId
-      }
-      if (!installationId) {
-        if (deviceFamily !== undefined) {
-          throw {
-            code: 'capability_unavailable',
-            retryable: true,
-            message: `the device default (${harnessFamilySpec(deviceFamily)?.displayName ?? deviceFamily}) is not installed and ready on this device`,
-            remediation: { action: 'dev.harness.inventoryRefresh' },
-            observedAt: iso(),
-          } satisfies DevError
-        }
-        throw {
-          code: 'capability_unavailable',
-          retryable: true,
-          message: 'no harness is installed on this device',
-          remediation: { action: 'dev.harness.install', parameters: { harnessId: 'pi' } },
-          observedAt: iso(),
-        } satisfies DevError
-      }
-      return launchRun({
-        session,
-        installationId,
-        agentProfileId: body.agentProfileId as string,
-        agentProfileVersion: body.agentProfileVersion as number,
-        // Model precedence: explicit body → preference default → harness's
-        // own default (no modelId at all).
-        ...((typeof body.modelId === 'string'
-          ? { modelId: body.modelId as string }
-          : resolution?.kind === 'preference' && resolution.preference.modelId !== undefined
-            ? { modelId: resolution.preference.modelId }
-            : {}) as { modelId?: string }),
-        ...(typeof body.effort === 'string' ? { effort: body.effort } : {}),
-        ...(typeof body.initialPrompt === 'string' ? { initialPrompt: body.initialPrompt } : {}),
-        ...(body.attachTerminal === true ? { attachTerminal: true } : {}),
-      })
-    },
+    'dev.session.launchHarness': (command) => tracedLaunch(command, launchHarnessCommand),
+    'dev.session.launchDefault': (command) => tracedLaunch(command, launchDefaultCommand),
     'dev.session.resumeHarness': (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.session.resumeHarness'].request(command.body)

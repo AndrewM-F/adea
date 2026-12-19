@@ -168,6 +168,43 @@ describe('reading a harness catalog', () => {
     forgetAcpModelListings()
   })
 
+  test('ACP: the cached listing is per version and profile, and can be dropped', async () => {
+    forgetAcpModelListings()
+    const cursor = harnessFamilySpecs.find((spec) => spec.family === 'cursor')!
+    let calls = 0
+    const read = (options: {
+      version?: string
+      env?: Record<string, string>
+      executable?: string
+    }) =>
+      readHarnessModels({
+        source: cursor.modelSource,
+        executable: options.executable ?? '/bin/cursor-agent',
+        ...(options.version !== undefined ? { version: options.version } : {}),
+        env: options.env ?? {},
+        now: () => 0,
+        acpProbe: async () => {
+          calls++
+          return { models: { availableModels: [{ modelId: 'auto', name: 'Auto' }] } }
+        },
+      })
+    await read({ version: '1.0.0' })
+    await read({ version: '1.0.0' })
+    expect(calls).toBe(1)
+    // An update, or another profile's config home, is another listing.
+    await read({ version: '1.1.0' })
+    await read({ version: '1.1.0', env: { CURSOR_CONFIG_DIR: '/profiles/work' } })
+    expect(calls).toBe(3)
+    await read({ version: '1.0.0', executable: '/opt/other/cursor-agent' })
+    expect(calls).toBe(4)
+    // A sign-in drops that executable's listings only.
+    forgetAcpModelListings('/bin/cursor-agent')
+    await read({ version: '1.0.0' })
+    await read({ version: '1.0.0', executable: '/opt/other/cursor-agent' })
+    expect(calls).toBe(5)
+    forgetAcpModelListings()
+  })
+
   test('ACP: the probe speaks to a real stdio server and stops it', async () => {
     forgetAcpModelListings()
     const home = mkdtempSync(join(tmpdir(), 'adea-acp-'))
