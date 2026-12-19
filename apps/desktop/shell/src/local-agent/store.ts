@@ -109,7 +109,8 @@ export type StoredAgent = Readonly<{
   name: string
   /** What the person told the agent it does; its turns are introduced by it. */
   roleSummary: string | null
-  lifecycleState: 'active' | 'archived'
+  /** `draft`: imported from a setup and not enabled yet; it takes no turns (#443). */
+  lifecycleState: 'active' | 'archived' | 'draft'
   revision: number
   sortOrder: number
   createdAt: string
@@ -1279,9 +1280,10 @@ export function openLocalAgentStore(path: string) {
     },
 
     // ---- agents ---------------------------------------------------------------------------
+    /** The roster: active agents and drafts not enabled yet; archived ones only when asked. */
     listAgents(includeArchived = false): StoredAgent[] {
       return all(
-        `SELECT * FROM agents ${includeArchived ? '' : "WHERE lifecycle_state = 'active'"}
+        `SELECT * FROM agents ${includeArchived ? '' : "WHERE lifecycle_state IN ('active', 'draft')"}
          ORDER BY sort_order, created_at`
       ).map(agentOf)
     },

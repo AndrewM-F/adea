@@ -1521,9 +1521,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
         name.length > 120 ||
         role.length > 500 ||
         (key !== undefined && (!key || key.length > 128)) ||
-        (input.profileId !== undefined && input.profileId !== DEVICE_LEAD_PROFILE_PIN.profileId)
+        (input.profileId !== undefined && input.profileId !== DEVICE_LEAD_PROFILE_PIN.profileId) ||
+        (input.draft !== undefined && typeof input.draft !== 'boolean')
       )
         return ok(400, { code: 'invalid_request' })
+      // The same key answers the agent it made, so a repeated submit never makes a second one.
       const existing = key ? store.agentByKey(key) : undefined
       if (existing) return ok(201, { agent: localAgentSummary(workspaceId, existing) })
       if (store.listAgents().length >= LOCAL_AGENTS_MAX)
@@ -1533,7 +1535,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
         id: crypto.randomUUID(),
         name,
         roleSummary: role || null,
-        lifecycleState: 'active',
+        // An agent imported from a setup starts as a draft: listed, but off until enabled (#443).
+        lifecycleState: input.draft === true ? 'draft' : 'active',
         revision: 1,
         createdAt: stamp,
         updatedAt: stamp,
@@ -1561,12 +1564,25 @@ export function createLocalAgent(options: LocalAgentOptions) {
         const link = external?.link(named.id)
         if (link && link.state !== 'revoked')
           await external!.revoke(named.id).catch(() => undefined)
-        if (named.lifecycleState === 'active')
+        if (named.lifecycleState !== 'archived')
           store.updateAgent(named.id, named.revision, { lifecycleState: 'archived' }, iso())
         messaging?.revokeAgent(named.id)
         return ok(200, { archived: true })
       }
       return ok(405, { code: 'method_not_allowed' })
+    }
+    // A draft is turned on only here, by the person, against the revision they reviewed (#443).
+    if (third === 'enable' && segments.length === 3) {
+      if (!named) return ok(405, { code: 'method_not_allowed' })
+      if (method !== 'POST') return ok(405, { code: 'method_not_allowed' })
+      const expected = input.expectedRevision
+      if (typeof expected !== 'number' || !Number.isSafeInteger(expected))
+        return ok(400, { code: 'invalid_request' })
+      if (named.lifecycleState === 'active')
+        return ok(200, { agent: localAgentSummary(workspaceId, named) })
+      if (named.lifecycleState !== 'draft') return ok(409, { code: 'agent_not_draft' })
+      const enabled = store.updateAgent(named.id, expected, { lifecycleState: 'active' }, iso())
+      return ok(200, { agent: localAgentSummary(workspaceId, enabled) })
     }
     // Renamed or re-described against the revision the editor opened, as on Adea.
     if (third === 'presentation' && segments.length === 3) {

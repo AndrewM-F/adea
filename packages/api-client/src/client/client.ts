@@ -1205,12 +1205,40 @@ export class AgentHqApiClient {
     )
   }
 
-  async createAgent(workspaceId: string, input: ApiAgentCreateInput): Promise<ApiAgentResponse> {
+  async createAgent(
+    workspaceId: string,
+    input: ApiAgentCreateInput,
+    idempotencyKey?: string
+  ): Promise<ApiAgentResponse> {
     return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/agents`, {
       body: JSON.stringify(input),
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
       method: 'POST',
     })
+  }
+
+  /** Whether this workspace keeps draft agents, which an imported setup becomes (#443). */
+  canImportAgentSetup(workspaceId: string): boolean {
+    return this.hasLocalAgent(workspaceId)
+  }
+
+  /** Turns a draft agent on, against the revision the person reviewed. */
+  async enableAgent(
+    workspaceId: string,
+    agentId: string,
+    expectedRevision: number
+  ): Promise<ApiAgentResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/enable`,
+      {
+        body: JSON.stringify({ expectedRevision }),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      }
+    )
   }
 
   async assignAgentToProject(

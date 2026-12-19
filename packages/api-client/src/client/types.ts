@@ -43,6 +43,11 @@ export type ApiAgentCreateInput = Readonly<{
   profileVersion: string
   roleSummary?: string
   projectId?: string
+  /**
+   * Makes the agent as a draft that takes no turns until it is enabled (#443). Only a workspace
+   * this machine serves keeps drafts today.
+   */
+  draft?: boolean
 }>
 export type ApiAgentPresentationInput = Readonly<{
   avatarRef?: string | null

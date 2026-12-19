@@ -186,6 +186,11 @@
       "development": "./src/portable-export.ts",
       "import": "./dist/portable-export.js"
     },
+    "./agent-setup": {
+      "types": "./dist/agent-setup.d.ts",
+      "development": "./src/agent-setup.ts",
+      "import": "./dist/agent-setup.js"
+    },
     "./notification-preferences": {
       "types": "./dist/notification-preferences.d.ts",
       "development": "./src/notification-preferences.ts",
