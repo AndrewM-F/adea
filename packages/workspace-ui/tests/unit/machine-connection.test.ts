@@ -612,3 +612,50 @@ test('a desktop that opened device-local and then signed in connects the machine
   dispose()
   expect(listeners.size).toBe(0)
 })
+
+test('a desktop window that signed in before its machine paired keeps asking until it is approved', async () => {
+  // Right after sign-in the machine is still pairing: the window's own session cannot be approved
+  // yet, so the first connects come back with no machines. They must not stay that way.
+  let paired = false
+  let approvals = 0
+  let connects = 0
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-signed-in-pairing',
+      userId: () => 'user-1',
+      selfRelaySession: { register: async () => ({ primaryFingerprint: null }) },
+      deps: {
+        presenceMs: 5,
+        approveOwnRelaySession: async () => {
+          approvals += 1
+          return paired
+        },
+        readMachineSelection: async () => null,
+        connectMachine: async () => {
+          connects += 1
+          return paired
+            ? connection(deskId, 'This Mac')
+            : ({
+                historyOpens: false,
+                machines: [],
+                choice: null,
+                synced: null,
+              } as MachineConnection)
+        },
+      },
+    })
+  )
+  await settle()
+  expect(machineSelection('ws-signed-in-pairing')?.machines).toEqual([])
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(approvals).toBeGreaterThan(1)
+  paired = true
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(machineSelection('ws-signed-in-pairing')?.choice?.machine?.name).toBe('This Mac')
+  // Once approved, presence reads take over and the machine is not connected again and again.
+  const settled = connects
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(connects).toBe(settled)
+  dispose()
+})

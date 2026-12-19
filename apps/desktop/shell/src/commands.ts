@@ -86,6 +86,7 @@ import {
 } from './usage-limits'
 import type { ProviderProfilesHost } from './provider-profiles'
 import { AutomationRefusal, type AutomationsHost } from './pi-device/local-automations'
+import { StandingRuleRefusal, type StandingRulesHost } from './pi-device/local-standing-rules'
 import type { RelayApprovalPrompt } from './pi-device/relay-approval-queue'
 import {
   isTerminalAppearance,
@@ -465,6 +466,12 @@ export function createCommandSurface(
      * built over `authKeychain`.
      */
     authStore?: DesktopAuthStore
+    /**
+     * Refreshes the signed-in session for a window (`desktop_user_session_refresh`,
+     * desktop-session-refresh.ts), so the rotated credential is saved by the shell and shared by
+     * every window. Absent, the command is refused and the window refreshes on its own.
+     */
+    sessionRefresher?: Readonly<{ refresh(presented: unknown): Promise<unknown> }>
     /** The running app version (`adea_app_version`); defaults to the package version. */
     appVersion?: string
     /**
@@ -647,6 +654,11 @@ export function createCommandSurface(
      * Machines › Octy › Automations. Absent, the host is reported without the capability.
      */
     automations?: AutomationsHost
+    /**
+     * Standing rules on this machine's Pi host (`standing_rules`, local-standing-rules.ts): an
+     * agent's Rules and Always allow (#448). Absent, the host is reported without the capability.
+     */
+    standingRules?: StandingRulesHost
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
@@ -673,6 +685,25 @@ export function createCommandSurface(
     } catch (error) {
       if (operation === 'available') return { available: false }
       throw refuse(error instanceof AutomationRefusal ? error.code : 'pi_device_unavailable', error)
+    }
+  }
+  const standingRulesCommand = async (args: Record<string, unknown> | undefined) => {
+    const operation = String(args?.operation ?? '')
+    if (!options?.standingRules) {
+      if (operation === 'available') return { available: false }
+      throw new Error('standing_rules_unsupported')
+    }
+    try {
+      return await options.standingRules.call(
+        String(args?.workspaceId ?? ''),
+        operation,
+        args?.input ?? {}
+      )
+    } catch (error) {
+      if (operation === 'available') return { available: false }
+      throw new Error(error instanceof StandingRuleRefusal ? error.code : 'pi_device_unavailable', {
+        cause: error,
+      })
     }
   }
   const providerProfilesOrThrow = () => {
@@ -1010,6 +1041,11 @@ export function createCommandSurface(
       authStore.clearUserSession()
       return finishAuth(null)
     },
+    desktop_user_session_refresh: (args) => {
+      const refresher = options?.sessionRefresher
+      if (!refresher) throw new Error('desktop_session_refresh_unavailable')
+      return Promise.resolve(finishAuth(null)).then(() => refresher.refresh(args?.session))
+    },
     desktop_auth_attempt_load: () => readAuth(() => authStore.loadAuthorizationAttempt()),
     desktop_auth_attempt_save: (args) => {
       authStore.saveAuthorizationAttempt(args?.attempt)
@@ -1148,6 +1184,9 @@ export function createCommandSurface(
     // TODO(#445): the pre-rename name, for windows from before it; remove after one release. It
     // answers with the pre-rename codes those windows know.
     user_workflows: (args) => automationsCommand(args, 'legacy'),
+    // An agent's standing rules (#448): one operation on this machine's Pi host. A refusal reaches
+    // the window as its diagnostic code only.
+    standing_rules: (args) => standingRulesCommand(args),
     // Settings › Providers › Usage limits: the tool's own sign-in, renewed or redone on a click.
     usage_limits_renew: async (args) => {
       const provider = args?.provider

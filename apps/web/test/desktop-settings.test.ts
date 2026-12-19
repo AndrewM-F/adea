@@ -243,6 +243,8 @@ describe('desktop workspace preferences boundary', () => {
       notifyErrors: true,
       notificationSound: true,
       completionSound: 'chime',
+      quietHours: { enabled: false, from: '22:00', to: '07:00', timeZone: '' },
+      agentNotifications: {},
       privateNotificationPreviews: true,
       windowOpacity: 'glassy',
       windowTransparency: null,

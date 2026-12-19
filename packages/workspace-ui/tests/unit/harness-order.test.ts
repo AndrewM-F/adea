@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { HARNESS_FAMILY_ORDER } from '@adea-ai/types/harness-catalog'
 import { flush } from 'solid-js'
 import {
   createHarnessOrder,
@@ -28,6 +29,12 @@ function memoryStorage(initial?: string): Storage {
 const rest = harnessFamilyOrder.slice(5)
 
 describe('harness order', () => {
+  test('starts from the order the desktop shell launches automation steps in', () => {
+    // The step worker (apps/desktop automation-step-worker.ts) cannot read this store, so it picks a
+    // harness by the shared default: the two lists must stay the same.
+    expect([...harnessFamilyOrder]).toEqual([...HARNESS_FAMILY_ORDER])
+  })
+
   test('starts as Adea prefers: managed Pi first', () => {
     expect(createHarnessOrder(memoryStorage()).order()).toEqual([...harnessFamilyOrder])
   })

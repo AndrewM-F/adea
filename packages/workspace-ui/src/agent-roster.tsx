@@ -1,5 +1,5 @@
 import type { ApiExternalAgentLink } from '@adea-ai/api-client'
-import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
+import { isDeviceLeadProfilePin, type AgentSummary, type ProjectSummary } from '@adea-ai/types'
 import { Bot, Download, FileUp, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
 import {
   createMemo,
@@ -19,6 +19,10 @@ import {
   type AgentSetupDeps,
   type AgentSetupService,
 } from './agent-setup-model'
+import { AgentNotificationsSection } from './agent-notifications-section'
+import { AgentProfileSection, type AgentProfileService } from './agent-profile-section'
+import { AgentRulesSection } from './agent-rules-section'
+import type { OctyRulesService } from './octy-rules-model'
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
@@ -31,6 +35,7 @@ import {
 } from './agent-profile-options'
 import { agentProfileStateNotice } from './agent-profile-state'
 import type { ExternalAgentService } from './external-agent-connect'
+import type { WorkspaceSettingsProvider } from './platform'
 import { EXTERNAL_PROVIDER_LABELS, EXTERNAL_PROVIDERS } from './external-agent-labels'
 import { keyedRows } from './keyed-rows'
 import { profilePhotoFromFile } from './local-profile'
@@ -110,6 +115,15 @@ type Props = Readonly<{
   projects: readonly ProjectSummary[]
   /** The saved facts of an Agent that keeps memory; left out where none is kept. */
   memory?: AgentMemoryService
+  /** This computer's preferences, for each agent's Notifications; left out where none is kept. */
+  notifications?: WorkspaceSettingsProvider
+  /** An Agent's profile settings and skills (`profileSettings`); left out where none are kept. */
+  profile?: AgentProfileService
+  /**
+   * An Agent's standing rules (#448), kept by the Control Plane on the machine that runs it; left
+   * out where the client cannot reach them, and the Customize dialog then shows no Rules.
+   */
+  rules?: OctyRulesService
   /** Agents that live with a provider, linked from this machine (#387); left out elsewhere. */
   externalAgents?: ExternalAgentService
   /** A linked agent was made or changed: the roster reads the agents again. */
@@ -600,6 +614,9 @@ export function AgentRoster(props: Props) {
               setEditingAgent(null)
               props.onSetupChanged?.()
             }}
+            {...(props.notifications ? { notifications: props.notifications } : {})}
+            profile={props.profile}
+            {...(props.rules ? { rules: props.rules } : {})}
           />
         )}
       </Show>
@@ -639,6 +656,9 @@ function AgentCustomizationForm(props: {
   memory?: AgentMemoryService
   setup?: AgentSetupService
   onEnabled?: () => void
+  notifications?: WorkspaceSettingsProvider
+  profile?: AgentProfileService
+  rules?: OctyRulesService
   readImage?: (file: Blob) => Promise<string>
 }) {
   const draft = () => props.agent.lifecycleState === 'draft'
@@ -795,8 +815,26 @@ function AgentCustomizationForm(props: {
             selected={selectedAgentProfileOption(props.profiles, props.agent.profile)}
           />
         </div>
+        {/* Sections in the canvas order: Profile and Skills, Rules, Memory, Notifications. */}
+        <Show when={props.agent.profileSettings && props.profile}>
+          {(profile) => <AgentProfileSection agent={props.agent} service={profile()} />}
+        </Show>
+        {/* Rules apply to the turns this machine's Pi host runs: the Octy lead profile's. */}
+        <Show
+          when={
+            isDeviceLeadProfilePin({
+              profileId: props.agent.profile.id,
+              profileVersion: props.agent.profile.version,
+            }) && props.rules
+          }
+        >
+          {(rules) => <AgentRulesSection agent={props.agent} service={rules()} />}
+        </Show>
         <Show when={props.agent.keepsMemory && props.memory}>
           {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
+        </Show>
+        <Show when={!props.agent.external && props.notifications}>
+          {(settings) => <AgentNotificationsSection agent={props.agent} settings={settings()} />}
         </Show>
         <div class="flex flex-wrap items-center gap-3">
           <Show when={draft() && props.setup?.importing}>

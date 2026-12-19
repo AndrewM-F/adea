@@ -13,6 +13,7 @@ const { AgentRoster } = await import('../../src/agent-roster')
 const { parseAgentSetup, exportAgentSetup, agentSetupComponents } =
   await import('@adea-ai/types/agent-setup')
 const { DEVICE_LEAD_PROFILE_PIN } = await import('@adea-ai/types')
+const { exportableAutomation } = await import('../../src/agent-setup-model')
 
 /** Waits for `find` to return something, and returns it. */
 async function waitFor<T>(find: () => T | null | undefined | false, withinMs = 2_000): Promise<T> {
@@ -321,4 +322,13 @@ describe('Export setup', () => {
     expect(text).not.toContain('aut_1')
     expect(text).not.toContain('approvedAt')
   })
+})
+
+const step = (kind: string) => ({ id: kind, title: kind, kind, maxAttempts: 1 })
+
+test('a setup carries the automations a person wrote, never the host’s built-ins or check steps', () => {
+  const written = { spec: { steps: [step('agent'), step('approval')] } }
+  const builtIn = { builtIn: true as const, spec: { steps: [step('agent')] } }
+  const checking = { spec: { steps: [step('check'), step('agent')] } }
+  expect([written, builtIn, checking].filter(exportableAutomation)).toEqual([written])
 })

@@ -1,16 +1,29 @@
-// An Agent's memory, in its Customize dialog: the facts the person saved for it, given to it in
-// every one of its conversations and in no other Agent's. Shown only for an Agent that keeps memory
-// (`keepsMemory`); its conversations' transcripts stay separate whatever is saved here.
-import type { ApiAgentMemoryEntry } from '@adea-ai/api-client'
+// An Agent's memory, in its Customize dialog (#440): the facts it keeps with where each came from,
+// the facts it proposed that wait for the person's review, and Reset. A fact is given to the Agent
+// in every one of its conversations and in no other Agent's; a proposal is given to none until the
+// person saves it. Shown only for an Agent that keeps memory (`keepsMemory`); its conversations'
+// transcripts stay separate whatever is saved here.
+import type { ApiAgentMemoryEntry, ApiAgentMemoryReview } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@adea-ai/ui/components/ui/alert-dialog'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
-import { ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
+import { ItemDescription, ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
-import { Trash2 } from '@lucide/solid'
+import { Pencil, Plus, Sparkles, Trash2 } from '@lucide/solid'
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
 import { createClientRequestId } from './request-id'
@@ -18,16 +31,77 @@ import { createClientRequestId } from './request-id'
 /** The longest fact one Agent keeps, as the store bounds it. */
 export const AGENT_MEMORY_TEXT_MAX = 2_000
 
-/** What the section needs of the workspace's client. */
-export type AgentMemoryService = Readonly<{
-  list(agentId: string): Promise<readonly ApiAgentMemoryEntry[]>
-  save(agentId: string, text: string, requestId: string): Promise<readonly ApiAgentMemoryEntry[]>
-  forget(agentId: string, entryId: string): Promise<readonly ApiAgentMemoryEntry[]>
+/** An Agent's facts and the proposals waiting for review. */
+export type AgentMemoryView = Readonly<{
+  memory: readonly ApiAgentMemoryEntry[]
+  proposals: readonly ApiAgentMemoryEntry[]
 }>
 
+/** What the section needs of the workspace's client. */
+export type AgentMemoryService = Readonly<{
+  list(agentId: string): Promise<AgentMemoryView>
+  save(agentId: string, text: string, requestId: string): Promise<AgentMemoryView>
+  forget(agentId: string, entryId: string): Promise<AgentMemoryView>
+  edit(
+    agentId: string,
+    entryId: string,
+    text: string,
+    expectedRevision: number
+  ): Promise<AgentMemoryView>
+  review(agentId: string, entryId: string, review: ApiAgentMemoryReview): Promise<AgentMemoryView>
+  reset(agentId: string): Promise<AgentMemoryView>
+}>
+
+const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+const DAY_YEAR = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+})
+
+/** "today", "Dec 12", or "Dec 12, 2025" for another year. */
+export function memoryDate(iso: string, now = new Date()): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  if (date.toDateString() === now.toDateString()) return 'today'
+  return (date.getFullYear() === now.getFullYear() ? DAY : DAY_YEAR).format(date)
+}
+
+/**
+ * Where a fact came from, in one line: its kind and, while it still opens, its title, then the
+ * day. A source that no longer opens says so and shows nothing of what it was.
+ */
+export function memorySourceLine(
+  entry: ApiAgentMemoryEntry,
+  agentName: string,
+  now = new Date()
+): string {
+  const source = entry.source
+  const origin = !source
+    ? 'Source not recorded'
+    : !source.available
+      ? 'Source no longer available'
+      : source.kind === 'user'
+        ? `You told ${agentName}`
+        : source.kind === 'message'
+          ? 'Saved from a message'
+          : source.kind === 'task'
+            ? `From task ${source.title ?? ''}`.trim()
+            : source.title
+              ? `From chat ${source.title}`
+              : `From your chat with ${agentName}`
+  const day = memoryDate(entry.createdAt, now)
+  return day ? `${origin} · ${day}` : origin
+}
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+
 export function AgentMemorySection(props: { agent: AgentSummary; service: AgentMemoryService }) {
-  const [entries, setEntries] = createSignal<readonly ApiAgentMemoryEntry[]>()
+  const [view, setView] = createSignal<AgentMemoryView>()
   const [draft, setDraft] = createSignal('')
+  const [adding, setAdding] = createSignal(false)
+  const [editing, setEditing] = createSignal<string>()
+  const [editText, setEditText] = createSignal('')
   const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   createNoticeToast(() => failed() && 'Memory could not be updated. Try again.', {
@@ -37,12 +111,12 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
   let requestId = createClientRequestId()
   let alive = true
   onCleanup(() => (alive = false))
-  const run = async (work: () => Promise<readonly ApiAgentMemoryEntry[]>) => {
+  const run = async (work: () => Promise<AgentMemoryView>) => {
     setBusy(true)
     setFailed(false)
     try {
       const next = await work()
-      if (alive) setEntries(next)
+      if (alive) setView(next)
       return true
     } catch {
       if (alive) setFailed(true)
@@ -51,80 +125,275 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
       if (alive) setBusy(false)
     }
   }
-  onSettled(() => void run(() => props.service.list(props.agent.id)))
+  const agentId = () => props.agent.id
+  onSettled(() => void run(() => props.service.list(agentId())))
   const save = async () => {
     const text = draft().trim()
     if (!text) return
-    if (await run(() => props.service.save(props.agent.id, text, requestId))) {
+    if (await run(() => props.service.save(agentId(), text, requestId))) {
       setDraft('')
+      setAdding(false)
       requestId = createClientRequestId()
     }
   }
-  return (
-    <section class="flex min-w-0 flex-col gap-2" aria-label={`${props.agent.name}'s memory`}>
-      <h3 class="text-sm font-medium">Memory</h3>
-      <Show
-        when={entries()}
-        fallback={<LoadingSkeleton label="Loading memory" shape="lines" count={2} />}
-      >
-        {(list) => (
-          <Show when={list().length}>
-            <ItemGroup>
-              <For each={list()}>
-                {(entry) => (
-                  <ItemGroupEntry
-                    trailing={
-                      <ActionButton
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label="Forget"
-                        tooltip="Forget"
-                        disabled={busy()}
-                        onClick={() =>
-                          void run(() => props.service.forget(props.agent.id, entry.id))
-                        }
-                      >
-                        <Trash2 aria-hidden="true" />
-                      </ActionButton>
-                    }
-                  >
-                    <p class="min-w-0 text-sm break-words whitespace-pre-wrap">{entry.text}</p>
-                  </ItemGroupEntry>
-                )}
-              </For>
-            </ItemGroup>
-          </Show>
-        )}
-      </Show>
-      <FormField label={`Something ${props.agent.name} should remember in every chat`}>
-        <Textarea
-          rows={2}
-          maxlength={AGENT_MEMORY_TEXT_MAX}
-          value={draft()}
-          onInput={(event) => {
-            setDraft(event.currentTarget.value)
-            requestId = createClientRequestId()
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault()
-              void save()
-            }
-          }}
-        />
-      </FormField>
+  const startEdit = (entry: ApiAgentMemoryEntry) => {
+    setEditText(entry.text)
+    setEditing(entry.id)
+  }
+  /** Applies the edit at the revision shown: a proposal is saved as edited, a fact is replaced. */
+  const saveEdit = async (entry: ApiAgentMemoryEntry) => {
+    const text = editText().trim()
+    const revision = entry.revision
+    if (!text || revision === undefined) return
+    const done = await run(() =>
+      entry.status === 'pending'
+        ? props.service.review(agentId(), entry.id, {
+            decision: 'accept',
+            expectedRevision: revision,
+            ...(text === entry.text ? {} : { text }),
+          })
+        : props.service.edit(agentId(), entry.id, text, revision)
+    )
+    if (done) setEditing(undefined)
+  }
+  const reviewEntry = (entry: ApiAgentMemoryEntry, decision: ApiAgentMemoryReview['decision']) => {
+    const revision = entry.revision
+    if (revision === undefined) return
+    void run(() =>
+      props.service.review(agentId(), entry.id, { decision, expectedRevision: revision })
+    )
+  }
+  const reset = async () => {
+    if (await run(() => props.service.reset(agentId())))
+      notifySuccess(`${props.agent.name}'s memory was reset`, { key: 'agent-memory-reset' })
+  }
+  const resetScope = (current: AgentMemoryView) => {
+    const facts = plural(current.memory.length, 'fact', 'facts')
+    const waiting = current.proposals.length
+      ? ` and ${plural(current.proposals.length, 'proposal', 'proposals')} waiting for review`
+      : ''
+    return `${props.agent.name} forgets ${facts}${waiting}, in all of its chats. Other agents keep their memory. To remove one fact, use Forget.`
+  }
+  const editor = (entry: ApiAgentMemoryEntry) => (
+    <div class="flex min-w-0 flex-col gap-2">
+      <Textarea
+        rows={2}
+        maxlength={AGENT_MEMORY_TEXT_MAX}
+        aria-label="Fact"
+        value={editText()}
+        onInput={(event) => setEditText(event.currentTarget.value)}
+      />
       <div class="flex items-center gap-2">
         <Button
           type="button"
-          variant="outline"
-          size="sm"
-          disabled={busy() || !draft().trim()}
-          onClick={() => void save()}
+          size="xs"
+          variant="ghost"
+          disabled={busy()}
+          onClick={() => setEditing(undefined)}
         >
-          Remember
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={busy() || !editText().trim()}
+          onClick={() => void saveEdit(entry)}
+        >
+          Save
         </Button>
       </div>
+    </div>
+  )
+  const body = (entry: ApiAgentMemoryEntry) => (
+    <Show when={editing() !== entry.id} fallback={editor(entry)}>
+      <p class="min-w-0 text-sm break-words whitespace-pre-wrap">{entry.text}</p>
+      <ItemDescription>{memorySourceLine(entry, props.agent.name)}</ItemDescription>
+    </Show>
+  )
+  return (
+    <section class="flex min-w-0 flex-col gap-4" aria-label={`${props.agent.name}'s memory`}>
+      <Show
+        when={view()}
+        fallback={<LoadingSkeleton label="Loading memory" shape="lines" count={2} />}
+      >
+        {(current) => (
+          <>
+            <Show when={current().proposals.length}>
+              <div class="flex min-w-0 flex-col gap-2">
+                <h3 class="truncate text-sm font-medium">Waiting for your review</h3>
+                <ItemGroup listLabel="Waiting for your review">
+                  <For each={current().proposals}>
+                    {(entry) => (
+                      <ItemGroupEntry
+                        media={<Sparkles aria-hidden="true" />}
+                        trailing={
+                          <Show when={editing() !== entry.id && entry.revision !== undefined}>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              disabled={busy()}
+                              onClick={() => startEdit(entry)}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              disabled={busy()}
+                              onClick={() => reviewEntry(entry, 'reject')}
+                            >
+                              Reject
+                            </Button>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={busy()}
+                              onClick={() => reviewEntry(entry, 'accept')}
+                            >
+                              Save
+                            </Button>
+                          </Show>
+                        }
+                      >
+                        {body(entry)}
+                      </ItemGroupEntry>
+                    )}
+                  </For>
+                </ItemGroup>
+              </div>
+            </Show>
+            <div class="flex min-w-0 flex-col gap-2">
+              <h3 class="truncate text-sm font-medium">{`What ${props.agent.name} knows`}</h3>
+              <Show when={current().memory.length}>
+                <ItemGroup listLabel={`What ${props.agent.name} knows`}>
+                  <For each={current().memory}>
+                    {(entry) => (
+                      <ItemGroupEntry
+                        trailing={
+                          <Show when={editing() !== entry.id}>
+                            <Show when={entry.revision !== undefined}>
+                              <ActionButton
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label="Edit"
+                                tooltip="Edit"
+                                disabled={busy()}
+                                onClick={() => startEdit(entry)}
+                              >
+                                <Pencil aria-hidden="true" />
+                              </ActionButton>
+                            </Show>
+                            <ActionButton
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label="Forget"
+                              tooltip="Forget"
+                              disabled={busy()}
+                              onClick={() =>
+                                void run(() => props.service.forget(agentId(), entry.id))
+                              }
+                            >
+                              <Trash2 aria-hidden="true" />
+                            </ActionButton>
+                          </Show>
+                        }
+                      >
+                        {body(entry)}
+                      </ItemGroupEntry>
+                    )}
+                  </For>
+                </ItemGroup>
+              </Show>
+            </div>
+            <Show when={adding()}>
+              <FormField label={`Something ${props.agent.name} should remember in every chat`}>
+                <Textarea
+                  rows={2}
+                  maxlength={AGENT_MEMORY_TEXT_MAX}
+                  value={draft()}
+                  onInput={(event) => {
+                    setDraft(event.currentTarget.value)
+                    requestId = createClientRequestId()
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault()
+                      void save()
+                    }
+                  }}
+                />
+              </FormField>
+            </Show>
+            <div class="flex items-center gap-2">
+              <Show
+                when={adding()}
+                fallback={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy()}
+                    onClick={() => setAdding(true)}
+                  >
+                    <Plus aria-hidden="true" />
+                    Remember something
+                  </Button>
+                }
+              >
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy() || !draft().trim()}
+                  onClick={() => void save()}
+                >
+                  Remember
+                </Button>
+              </Show>
+              <span class="flex-1" />
+              <Show when={current().memory.length || current().proposals.length}>
+                <AlertDialog>
+                  <AlertDialogTrigger
+                    as={Button}
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy()}
+                  >
+                    Reset memory…
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>{`Reset ${props.agent.name}'s memory?`}</AlertDialogTitle>
+                      <AlertDialogDescription>{resetScope(current())}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel as={Button} type="button" variant="outline">
+                        Cancel
+                      </AlertDialogCancel>
+                      <AlertDialogAction
+                        as={Button}
+                        type="button"
+                        variant="destructive"
+                        disabled={busy()}
+                        onClick={() => void reset()}
+                      >
+                        Reset memory
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              </Show>
+            </div>
+          </>
+        )}
+      </Show>
     </section>
   )
 }

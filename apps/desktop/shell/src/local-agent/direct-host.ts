@@ -41,10 +41,17 @@ export async function openDirectHostSession(
 
 /** The direct host the local agent asks for, over the store of paired machines. */
 export function directLeadHost(
-  direct: Pick<DirectMachines, 'chosen' | 'session' | 'usable'>
+  direct: Pick<DirectMachines, 'chosen' | 'session' | 'usable' | 'list'>
 ): DirectLeadHost {
   return {
     chosen: () => direct.chosen(),
+    // The machines an agent's profile can name, by the name the person gave each one.
+    machines: () =>
+      direct.list().map((machine) => ({
+        id: machine.id,
+        name: machine.name,
+        usable: direct.usable(machine.id),
+      })),
     // A turn bound to a machine that revoked us or was removed fails; it never moves elsewhere.
     open: async (id) => {
       if (!direct.usable(id)) throw new DirectHostError('DIRECT_HOST_UNAVAILABLE')

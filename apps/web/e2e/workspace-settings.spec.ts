@@ -838,7 +838,7 @@ test('a key saved before automatic setup is set up from its row and becomes the 
   })
 })
 
-test('replacing a key moves the lead, threads and direct sessions to it with their models', async ({
+test('replacing a key moves the lead, subtasks and direct sessions to it with their models', async ({
   page,
 }) => {
   await openControlPlaneHarness(page, 'scoped', 'providers', {
@@ -849,7 +849,7 @@ test('replacing a key moves the lead, threads and direct sessions to it with the
   await replaceOpenAiKey(page)
   await expect(
     toasts(page).filter({
-      hasText: 'OpenAI key replaced. The lead, threads and direct sessions now use the new key.',
+      hasText: 'OpenAI key replaced. The lead, tasks and direct sessions now use the new key.',
     })
   ).toBeVisible()
 
@@ -893,7 +893,7 @@ test('replacing a key leaves roles on other providers as they were', async ({ pa
   await replaceOpenAiKey(page)
   await expect(
     toasts(page).filter({
-      hasText: 'OpenAI key replaced. Threads and direct sessions now use the new key.',
+      hasText: 'OpenAI key replaced. Tasks and direct sessions now use the new key.',
     })
   ).toBeVisible()
   const state = await modelState(page)

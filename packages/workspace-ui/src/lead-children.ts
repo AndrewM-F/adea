@@ -11,7 +11,7 @@ import { visibleInterval } from './visible-interval'
  * The child jobs of one dispatched lead turn, re-read every 5 seconds while the lead is live and,
  * after it ends or is stopped, while any child it lists has not ended, with each job's own cancel.
  * The read is the one the conversation's inline block shows (one shared read per turn), so the
- * Threads panel and the block never disagree. Switching turns starts again from nothing.
+ * Tasks panel and the block never disagree. Switching turns starts again from nothing.
  */
 export function useLeadChildren(input: {
   client: LeadChildJobsPort

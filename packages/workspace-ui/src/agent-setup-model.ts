@@ -15,6 +15,26 @@ import type { AgentSummary } from '@adea-ai/types'
 
 import { OCTY_PROFILE_OPTION } from './agent-profile-options'
 
+/** An automation as the host lists it, before the bundle's narrower step kinds are checked. */
+export type SetupAutomationCandidate = Readonly<{
+  builtIn?: true
+  spec: Readonly<{ steps: readonly Readonly<{ kind: string }>[] }>
+}>
+
+/**
+ * Whether an automation travels in a setup bundle: one a person wrote, whose steps are agent and
+ * approval steps. The host's built-ins (the morning brief and check-ins, whose check steps run a
+ * host's own checks, adea#446) come with every host and stay out of the bundle.
+ */
+export function exportableAutomation<T extends SetupAutomationCandidate>(
+  automation: T
+): automation is T & Readonly<{ spec: AgentSetupAutomation }> {
+  return (
+    !automation.builtIn &&
+    automation.spec.steps.every((step) => step.kind === 'agent' || step.kind === 'approval')
+  )
+}
+
 /**
  * What the roster needs to export and import a setup. `importing` is left out where this workspace
  * keeps no drafts (a signed-in workspace today), which hides Import setup.
@@ -76,7 +96,8 @@ export type AgentSetupDeps = Readonly<{
   /** This workspace's automations, where this machine's host serves them. */
   automations?: Readonly<{
     available(): Promise<boolean>
-    list(): Promise<readonly Readonly<{ spec: AgentSetupAutomation }>[]>
+    /** The host's automations; only those `exportableAutomation` keeps go in a bundle. */
+    list(): Promise<readonly SetupAutomationCandidate[]>
     save(spec: AgentSetupAutomation): Promise<unknown>
   }>
   /** Left out where this workspace keeps no drafts. */
@@ -109,7 +130,9 @@ export function createAgentSetupService(deps: AgentSetupDeps): AgentSetupService
     async source(agent) {
       const automations =
         agent.isWorkspaceLead && deps.automations && (await automationsAvailable())
-          ? (await deps.automations.list()).map((automation) => automation.spec)
+          ? (await deps.automations.list())
+              .filter(exportableAutomation)
+              .map((automation) => automation.spec)
           : undefined
       return {
         name: agent.name,

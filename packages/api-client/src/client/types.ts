@@ -7,6 +7,7 @@ import type {
   ChannelSummary,
   ConversationParticipantRef,
   ContentRefSummary,
+  OctyProactiveRef,
   OpenedMessage,
   PrincipalRef,
   ProjectMemberSummary,
@@ -68,17 +69,161 @@ export type ApiAgentProfileInput = Readonly<{
   profileVersion: string
 }>
 export type ApiAgentResponse = Readonly<{ agent: AgentSummary }>
+/**
+ * Where an Agent's fact came from, as its owner reads it (#440). `user`: the person wrote it;
+ * `message`: saved from a message; `conversation` / `task`: the Agent proposed it there and the
+ * person approved it. A pointer (and title) is present only while the source still opens for the
+ * Agent; otherwise `available` is false and nothing of the source is kept.
+ */
+export type ApiAgentMemorySource = Readonly<{
+  kind: 'user' | 'message' | 'conversation' | 'task'
+  available: boolean
+  channelId?: string
+  messageId?: string
+  taskId?: string
+  title?: string
+}>
 /** One fact an Agent keeps across its conversations, as its owner reads it. */
 export type ApiAgentMemoryEntry = Readonly<{
   id: string
   agentId: string
   text: string
-  /** The conversation message it was saved from, if any. */
+  /** The conversation message it was saved from, while that message still opens. */
   sourceMessageId?: string
   createdAt: string
+  /** Absent on an older host: every fact there is active and the person's own. */
+  status?: 'active' | 'pending'
+  revision?: number
+  source?: ApiAgentMemorySource
+  updatedAt?: string
 }>
-export type ApiAgentMemoryResponse = Readonly<{ memory: readonly ApiAgentMemoryEntry[] }>
+export type ApiAgentMemoryResponse = Readonly<{
+  memory: readonly ApiAgentMemoryEntry[]
+  /** Facts the Agent proposed, waiting for the person's review; never given to a turn. */
+  proposals?: readonly ApiAgentMemoryEntry[]
+}>
+
+// ─── Agent profile settings (#437) ─────────────────────────────────────────────
+// What one agent runs with besides its identity: its own instructions, the skills turned on for it,
+// an optional model and effort, and where its turns run. Saved against the revision the editor
+// opened, after a preview of the effective settings; a turn runs with the revision it was admitted
+// with. Never a permission: tools still ask at admission (standing rules are separate, #448).
+
+/** Where an agent's turns run: the machine chosen in Settings, this machine, or one paired machine. */
+export type ApiAgentRunsOn =
+  | Readonly<{ kind: 'default' }>
+  | Readonly<{ kind: 'this_machine' }>
+  | Readonly<{ kind: 'machine'; machineId: string }>
+/** A skill turned on for one agent, pinned to the content it had when it was turned on. */
+export type ApiAgentSkillPick = Readonly<{ id: string; name: string; digest: string }>
+/** An agent's own model; its effort is kept beside it. */
+export type ApiAgentModelPick = Readonly<{ connectionRef: string; providerModel: string }>
+export type ApiAgentProfileSettings = Readonly<{
+  instructions: string | null
+  skills: readonly ApiAgentSkillPick[]
+  model: ApiAgentModelPick | null
+  effort: import('../model-connections').ApiModelThinkingLevel | null
+  runsOn: ApiAgentRunsOn
+}>
+/** What the editor proposes. Skills are named by inventory id; a skill already on keeps its pin
+ *  unless it is listed in `renewSkillIds`, which pins the content installed now. */
+export type ApiAgentProfileDraft = Readonly<{
+  instructions: string | null
+  skillIds: readonly string[]
+  renewSkillIds?: readonly string[]
+  model: ApiAgentModelPick | null
+  effort: import('../model-connections').ApiModelThinkingLevel | null
+  runsOn: ApiAgentRunsOn
+}>
+/**
+ * A turned-on skill as a turn would get it: `on`; `missing` (no longer installed); `changed` (its
+ * files changed since it was turned on, so the new content is not authorized until it is renewed);
+ * `invalid` (unreadable or conflicting); `unknown` (the inventory could not be read). Only `on`
+ * reaches a turn.
+ */
+export type ApiAgentSkillState = 'on' | 'missing' | 'changed' | 'invalid' | 'unknown'
+/** `unknown` when the machine that would answer could not be asked. */
+export type ApiAgentRequirementState = 'ready' | 'unavailable' | 'unknown'
+export type ApiAgentProfileEffective = Readonly<{
+  instructions: string | null
+  model: Readonly<{
+    source: 'agent' | 'workspace' | 'host'
+    providerModel?: string
+    state: ApiAgentRequirementState
+  }>
+  effort: Readonly<{
+    source: 'agent' | 'workspace' | 'host'
+    level?: import('../model-connections').ApiModelThinkingLevel
+    state: ApiAgentRequirementState
+  }>
+  runsOn: Readonly<{
+    source: 'agent' | 'default'
+    kind: 'this_machine' | 'machine'
+    machineId?: string
+    name: string
+    state: ApiAgentRequirementState
+  }>
+  skills: readonly Readonly<{ id: string; name: string; state: ApiAgentSkillState }>[]
+}>
+/** The agent's conversations a save reaches (their next turns), and its turns that keep theirs. */
+export type ApiAgentProfileAffected = Readonly<{ conversations: number; running: number }>
+export type ApiAgentSkillOption = Readonly<{
+  id: string
+  name: string
+  description?: string
+  state: 'ready' | 'invalid'
+}>
+export type ApiAgentModelOption = Readonly<{
+  connectionRef: string
+  provider: string
+  providerModel: string
+  ready: boolean
+  thinkingLevels: readonly import('../model-connections').ApiModelThinkingLevel[]
+}>
+export type ApiAgentMachineOption = Readonly<{ id: string; name: string; usable: boolean }>
+export type ApiAgentProfileOptions = Readonly<{
+  skills: readonly ApiAgentSkillOption[]
+  skillsAvailable: boolean
+  models: readonly ApiAgentModelOption[]
+  modelsAvailable: boolean
+  /** The model and effort the agent inherits when it names none. */
+  workspaceModel?: Readonly<{
+    providerModel: string
+    thinkingLevel?: import('../model-connections').ApiModelThinkingLevel
+  }>
+  machines: readonly ApiAgentMachineOption[]
+  /** The machine new turns go to by default, by name. */
+  defaultMachine: string
+}>
+export type ApiAgentProfileView = Readonly<{
+  agentId: string
+  /** 0 until the first save: the agent runs with the inherited defaults. */
+  revision: number
+  settings: ApiAgentProfileSettings
+  effective: ApiAgentProfileEffective
+  affected: ApiAgentProfileAffected
+  options: ApiAgentProfileOptions
+}>
+/** The draft as it would be saved and what it would run with. Saving needs its `previewDigest`. */
+export type ApiAgentProfilePreview = Readonly<{
+  revision: number
+  settings: ApiAgentProfileSettings
+  effective: ApiAgentProfileEffective
+  affected: ApiAgentProfileAffected
+  previewDigest: string
+}>
+export type ApiAgentProfileSaveInput = Readonly<{
+  expectedRevision: number
+  draft: ApiAgentProfileDraft
+  previewDigest: string
+}>
 export type ApiAgentMemoryInput = Readonly<{ text: string; sourceMessageId?: string }>
+/** The person's review of one proposal, at the revision they saw; `text` is their edit. */
+export type ApiAgentMemoryReview = Readonly<{
+  decision: 'accept' | 'reject'
+  expectedRevision: number
+  text?: string
+}>
 /** An agent that lives with a provider, linked from this machine (#387). */
 export type ApiExternalAgentLink = Readonly<{
   agentId: string
@@ -311,6 +456,11 @@ export type ApiMessageCreateInput = Readonly<{
   externalSessionRef?: string
   idempotencyKey: string
   mentions?: readonly ConversationParticipantRef[]
+  /**
+   * Octy's own brief, check-in or suggested task (adea#446): posted from the `octy.*` product
+   * sender in the agent's own conversation, with `octyProactiveIdempotencyKey(proactive)` as key.
+   */
+  proactive?: OctyProactiveRef
   replyToMessageId?: string
   taskId?: string
   threadRootMessageId?: string

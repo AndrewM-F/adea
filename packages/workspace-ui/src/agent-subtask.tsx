@@ -14,7 +14,7 @@ import { leadChildStateLabel } from './lead-child-jobs-state'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { LeadTurnTranscript } from './lead-turn-transcript'
 
-export type AgentChildThreadPort = Pick<AgentHqApiClient, 'leadSessionEvents' | 'messageLeadChild'>
+export type AgentSubtaskPort = Pick<AgentHqApiClient, 'leadSessionEvents' | 'messageLeadChild'>
 
 /** A brief longer than this, or than four lines, starts clamped behind "Show more". */
 const HANDOFF_CHARS = 200
@@ -27,13 +27,13 @@ export function isLongHandoff(text: string): boolean {
 
 /**
  * What the lead asked the job to do, as a small quote held to four lines: the job's own run and
- * result below it are what the thread is for.
+ * result below it are what the subtask is for.
  */
 function Handoff(props: { role: string; text: string }) {
   const [open, setOpen] = createSignal(false)
   const long = () => isLongHandoff(props.text)
   return (
-    <figure class="workspace-thread__handoff" aria-label="Handoff from Octy">
+    <figure class="workspace-subtask__handoff" aria-label="Handoff from Octy">
       <figcaption class="text-xs text-muted-foreground">Octy asked {props.role}</figcaption>
       <blockquote
         class={`m-0 text-xs whitespace-pre-line ${long() && !open() ? 'line-clamp-4' : ''}`}
@@ -85,11 +85,11 @@ function replyErrorMessage(role: string, error: unknown): string {
  * transcript (its messages, tool steps and the replies people sent it), and a reply box. A reply
  * is steered into the job's run while it is in progress; a finished job takes none.
  */
-export function AgentChildThread(props: {
-  client: AgentChildThreadPort
+export function AgentSubtask(props: {
+  client: AgentSubtaskPort
   workspaceId: string
   dispatchId: string
-  /** The lead turn's prompt message: the child's thread and replies are sealed under it. */
+  /** The lead turn's prompt message: the subtask and its replies are sealed under it. */
   messageId: string
   child: ApiLeadTurnChild
   /** What the lead asked this job to do, once the lead's events carry it. */
@@ -140,11 +140,11 @@ export function AgentChildThread(props: {
     }
   }
   return (
-    <section aria-label={`Thread: ${role()}`} class="workspace-thread">
-      <div class="workspace-thread__sub">
+    <section aria-label={`Subtask: ${role()}`} class="workspace-subtask">
+      <div class="workspace-subtask__sub">
         <span class="text-sm font-medium">{role()}</span>
         <Badge variant="outline">{leadChildStateLabel(props.child.state)}</Badge>
-        <span class="workspace-thread__actions">
+        <span class="workspace-subtask__actions">
           <Show when={props.onOpenSession && runtimeSessionId()}>
             {(sessionId) => (
               <Button
@@ -172,7 +172,7 @@ export function AgentChildThread(props: {
       <Show when={props.handoff}>
         {(objective) => <Handoff role={role()} text={objective()} />}
       </Show>
-      <div class="workspace-thread__log">
+      <div class="workspace-subtask__log">
         <Show
           when={runtimeSessionId()}
           fallback={

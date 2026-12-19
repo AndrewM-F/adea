@@ -291,12 +291,16 @@ export function desktopWorkspaceFailureMessage(error: unknown): string {
  * signed in after a relaunch; only an authenticated restore upgrades the workspace, and nothing
  * replaces it once a newer request (a sign-in, a workspace switch) has started. A refused local
  * scope keeps the existing authenticated restore flow. The returned `signedIn` settles when that
- * background restore does. */
+ * background restore does. A restore that could not check the sign-in (offline, or the credential
+ * store was slow while the shell booted) is tried again after `retryDelaysMs`, so a relaunch does
+ * not leave the window signed out while the shell still holds the sign-in. */
 export async function openDesktopWorkspaceForStartup(options: {
   requestIsCurrent(): boolean
   openLocal(): Promise<boolean>
   restore(): Promise<import('@adea-ai/auth/desktop').DesktopSessionState>
   openRestored(session?: DesktopSession): Promise<void>
+  retryDelaysMs?: readonly number[]
+  wait?(ms: number): Promise<void>
 }): Promise<{ signedIn?: Promise<void> }> {
   if (!options.requestIsCurrent()) return {}
   const opened = await options.openLocal().catch(() => false)
@@ -308,13 +312,27 @@ export async function openDesktopWorkspaceForStartup(options: {
   return {}
 }
 
+/** Waits between startup restores that could not check the saved sign-in. */
+const STARTUP_RESTORE_RETRY_MS = [3_000, 10_000, 30_000, 60_000] as const
+
 async function restoreSignInBehindLocal(options: {
   requestIsCurrent(): boolean
   restore(): Promise<import('@adea-ai/auth/desktop').DesktopSessionState>
   openRestored(session?: DesktopSession): Promise<void>
+  retryDelaysMs?: readonly number[]
+  wait?(ms: number): Promise<void>
 }): Promise<void> {
-  const restored = await options.restore().catch(() => undefined)
-  // Signed out, offline or unreadable: the local workspace stays exactly as it is.
+  const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
+  const delays = options.retryDelaysMs ?? STARTUP_RESTORE_RETRY_MS
+  let restored = await options.restore().catch(() => undefined)
+  // Offline: the sign-in is kept but unchecked, so it is checked again a few times. Signed out or
+  // unreadable: the local workspace stays exactly as it is.
+  for (const delay of delays) {
+    if (restored?.status !== 'offline' || !options.requestIsCurrent()) break
+    await wait(delay)
+    if (!options.requestIsCurrent()) return
+    restored = await options.restore().catch(() => undefined)
+  }
   if (restored?.status !== 'authenticated' || !options.requestIsCurrent()) return
   await options.openRestored(restored.session).catch(() => undefined)
 }

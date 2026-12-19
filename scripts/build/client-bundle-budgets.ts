@@ -897,10 +897,36 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // 716 (+463 / +152, no new files). Startup and every view stay inside their caps. The total is set
 // to the measured build, gzip rounded up to 256 bytes.
 //
-// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main d31c4ac with and
-// without the Workflows to Automations rename (adea#445: the pane's copy, its chunk's new name,
-// and the shell command fallback): main alone 8,898,158 raw / 3,023,533 gzip / 716 files, with
-// this change 8,898,620 / 3,023,751 / 716 (+462 / +218, no new files). The total is set to the
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main 91942618 with and
+// without the Tasks sidebar (Threads renamed to Tasks; the task list, detail and steps, its task
+// source, every lead job kept as a Task, task follow-ups, and dictation on the Tasks composers):
+// 8,898,158 raw / 3,023,533 gzip / 716 files, then 8,936,349 / 3,034,517 / 719 (+38,191 /
+// +10,984, three new chunks). The Dev terminal route grows by the shared workspace styles and the
+// shared task modules (+262 raw / +263 gzip) and its cap follows. Startup and every other view stay inside their caps. The total is set
+// to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main d4aa883e with and
+// without the #409 sign-in fixes (the window's session refresh done by the shell, startup restores
+// checked again while offline, and the desktop window asking again for its own relay approval):
+// 8,935,742 raw / 3,034,725 gzip / 719 files, then 8,936,563 / 3,034,911 / 719 (+821 / +186, no
+// new files). Startup and every view stay inside their caps. The total is set to the measured
+// build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
+// f67d151 with and without Agent view's Automations tab (adea#441: the panel and its model in their
+// own lazy `agent-automations` chunk, the Threads header's tab strip, and the small module the shell
+// names the shown agent with): without it 8,898,620 raw / 3,023,556 gzip / 716 files, with it
+// 8,928,868 / 3,034,550 / 719 (+30,248 / +10,994, three new files: the lazy panel, the editor it
+// shares with Settings split out of the Automations pane's chunk, and a visible-interval chunk).
+// Startup grows by 871 raw / 437 gzip and every view stays inside its cap. The total is set to
+// the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/agent-view-automations
+// a1d2aff with and without Agent view's Results tab (adea#447: the shelf and its model in their own
+// lazy `agent-results` chunk, the Results trigger in the Threads header, and its wiring): without
+// it 8,928,868 raw / 3,034,550 gzip / 719 files, with it 8,947,563 / 3,041,561 / 722 (+18,695 /
+// +7,011, three new files: the lazy shelf and two small icon chunks it shares with other views).
+// Startup grows by 238 raw / 94 gzip and every view stays inside its cap. The total is set to the
 // measured build, gzip rounded up to 256 bytes.
 //
 // Re-measured Dec 19 2026 for Export setup and Import setup (adea#443) on feat/automations-rename:
@@ -908,17 +934,111 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // roster gains its draft states. 8,922,827 raw / 3,032,336 gzip / 718 files (+24,207 / +8,585 / +2
 // over 8,898,620 / 3,023,751 / 716). Startup and every view stay inside their caps. The total is set
 // to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
+// f67d1510 with and without each agent's Customize › Notifications (adea#439: four switches, quiet
+// hours and their zone): the base 8,898,620 raw /
+// 3,023,751 gzip / 716 files, with this change 8,905,781 / 3,025,892 / 717 (+7,161 / +2,141, one
+// new file). Startup and every view stay inside their caps. The total is set to the measured build,
+// gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on the Automations rename
+// (8,898,620 raw / 3,023,751 gzip / 716 files) with an agent's Profile and Skills settings
+// (adea#437: the Customize dialog's Profile and Skills sections and their preview, in the agent
+// roster's lazy chunk): 8,911,545 / 3,027,038 / 716 (+12,925 / +3,287, no new files). Startup and
+// every view stay inside their caps. The total is set to the measured build, gzip rounded up to
+// 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
+// f67d151 with Octy memory review (adea#440: the review list, provenance lines and Reset memory in
+// the agent memory section, and the client's edit, review and reset routes): 8,904,346 raw /
+// 3,025,003 gzip / 716 files against the #445 measure 8,898,620 / 3,023,751 (+5,726 / +1,252).
+// Startup and every view stay inside their caps. The total is set to the measured build, gzip
+// rounded up to 256 bytes.
+//
+// with Allow once, Always allow and the Rules section (adea#448): the approval card's rule and
+// recommendation model moves into its own chunk, and the desktop standing-rules client wires the
+// Rules section to the Pi host, so 8,910,038 raw / 3,027,449 gzip / 717 files (+11,418 / +3,698,
+// one new file). Startup and every view stay inside their caps. The total is set to the measured
+// build, gzip rounded up to 256 bytes.
+//
+// f67d151 with and without Pause background work (adea#442: the Background work card and its
+// model in the Automations section, the admission check the Kanban runner makes before it claims
+// a card queued for Octy, in a small `background-admission` chunk on the chat route): base alone
+// 8,898,620 raw / 3,023,751 gzip / 716 files, with this change 8,908,727 / 3,027,081 / 717
+// (+10,107 / +3,330, one new file; chat +1,217 raw, inside its cap). The total is set to the
+// measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/pause-background-work
+// bcb2d74 with and without the Octy brief and check-ins (adea#446: the brief and check-in cards
+// in the chat transcript, the transcript filter for suggestions, and the proactive runner that
+// posts them): base 8,908,727 raw / 3,027,081 gzip / 717 files, with this change 8,917,939 /
+// 3,030,116 / 718 (+9,212 / +3,035, one new file). Chat 336,254 raw / 128,388 gzip (+~6 KB raw,
+// over its cap, which moves to the measured route rounded up to 100 bytes); Dev terminal
+// 1,133,615 raw (+85 over its cap through a shared chunk). The total is set to the measured
+// build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging main e90a2217
+// (Tasks sidebar, sign-in fixes) into Agent view's Automations tab, now a tab beside Tasks in the
+// Tasks sidebar: 8,966,996 raw / 3,045,815 gzip / 722 files. The total and any cap the merge passed
+// are set to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging Agent view's
+// Results tab with main e90a2217 and the Automations tab: Results is the third tab of the Tasks
+// sidebar (Tasks, Automations, Results), and a result's task opens on the Tasks tab when the list
+// has it. 8,985,727 raw / 3,052,747 gzip / 725 files. The total and any cap the merge passed are
+// set to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging the Background
+// work hold (adea#442) with main e90a2217 and Agent view's Automations and Results tabs: the
+// Background work card also heads the lead's Automations tab in the Tasks sidebar, loaded with that
+// tab. 8,996,921 raw / 3,057,255 gzip / 728 files. The total and any cap the merge passed are set
+// to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging Octy's morning
+// brief, check-ins and suggested tasks (adea#446) with main e90a2217 and the earlier milestone 6
+// work: Suggested now sits above the task groups of the Tasks sidebar. 9,011,359 raw / 3,062,136
+// gzip / 730 files. The total and any cap the merge passed are set to the measured build, gzip
+// rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging Allow once,
+// Always allow and Rules for Octy (#448) with main e90a2217 and the earlier milestone 6 work:
+// Always allow is offered on a lead's approval in a task's steps in the Tasks sidebar. 9,022,814
+// raw / 3,065,727 gzip / 731 files. The total and any cap the merge passed are set to the measured
+// build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging the review of
+// Octy's proposed memory (#440) with main e90a2217 and the earlier milestone 6 work. 9,028,518 raw
+// / 3,067,189 gzip / 731 files. The total and any cap the merge passed are set to the measured
+// build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging per-agent profile
+// settings and explicit skill activation (#437) with main e90a2217 and the earlier milestone 6
+// work: the Customize dialog shows Profile and Skills, then Rules, then Memory. 9,041,438 raw /
+// 3,070,427 gzip / 731 files. The total and any cap the merge passed are set to the measured build,
+// gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging Octy's
+// notifications (#439) with main e90a2217 and the earlier milestone 6 work: Notifications follows
+// Memory in the Customize dialog. 9,048,636 raw / 3,072,671 gzip / 732 files. The total and any cap
+// the merge passed are set to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging agent setup
+// export and import (#443) with main e90a2217 and the earlier milestone 6 work: Export setup
+// follows the Customize dialog's sections, and a setup leaves out the host's built-in automations.
+// 9,073,000 raw / 3,081,189 gzip / 734 files. The total and any cap the merge passed are set to the
+// measured build, gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_922_827, gzipBytes: 3_032_576, fileCount: 718 },
+  total: { rawBytes: 9_073_000, gzipBytes: 3_081_216, fileCount: 734 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 330_100, gzipBytes: 127_600 },
+    chat: { rawBytes: 338_831, gzipBytes: 129_191 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_133_530, gzipBytes: 359_222 },
+    devTerminal: { rawBytes: 1_133_877, gzipBytes: 359_424 },
     devEditor: { rawBytes: 898_461, gzipBytes: 315_604 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },

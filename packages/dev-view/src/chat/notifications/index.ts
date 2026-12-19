@@ -6,3 +6,20 @@ export {
   type ChatNotificationKind,
   type DesktopNotificationSink,
 } from './notification-model'
+export {
+  ACTIVITY_NOTIFICATION_BODIES,
+  ACTIVITY_SUMMARY_BODY,
+  COALESCE_LIMIT,
+  COALESCE_WINDOW_MS,
+  decideActivityDelivery,
+  isDecisionKind,
+  quietHoursActive,
+  wallClockMinutes,
+  type ActivityEvent,
+  type ActivityKind,
+  type ActivityLink,
+  type DeliveryContext,
+  type DeliveryDecision,
+  type DeliveryReason,
+  type DeliveryStatus,
+} from './delivery-policy'
