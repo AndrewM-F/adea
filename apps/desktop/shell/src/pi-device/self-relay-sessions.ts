@@ -48,6 +48,12 @@ export function createSelfRelaySessions(
   return {
     /** How many registrations are held; expired ones are swept on each registration. */
     registrations: () => registered.size,
+    /** Whether a live registration is still waiting for the keyring loop to approve it. */
+    waiting(): boolean {
+      for (const fingerprint of registered.keys())
+        if (live(fingerprint) && !approvedBy.has(fingerprint)) return true
+      return false
+    },
     /**
      * The window's own session asks to be approved. Answers this machine's fingerprint once the
      * keyring loop has approved it, so the window can pin it; null until then.

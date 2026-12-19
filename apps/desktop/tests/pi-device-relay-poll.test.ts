@@ -148,3 +148,25 @@ test('a wake while a round runs is kept for the next tick, never overlapping it'
   expect(calls).toBe(2)
   finish({ approved: 0, declined: 0 })
 })
+
+test('while this app window waits to be approved, rounds keep the active pace', async () => {
+  let now = 0
+  let calls = 0
+  let eager = false
+  const poll = createRelayApprovalPoll({
+    now: () => now,
+    attended: () => false,
+    eager: () => eager,
+    run: async () => {
+      calls++
+      return { approved: 0, declined: 0 }
+    },
+  })
+  for (now = 5_000; now <= 60_000; now += 5_000) await poll.tick()
+  const idleCalls = calls
+  expect(idleCalls).toBeLessThan(5)
+  // The window registered its own session: the next rounds run every five seconds again.
+  eager = true
+  for (now = 65_000; now <= 90_000; now += 5_000) await poll.tick()
+  expect(calls - idleCalls).toBeGreaterThanOrEqual(5)
+})

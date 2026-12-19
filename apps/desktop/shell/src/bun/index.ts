@@ -91,6 +91,7 @@ import {
   describeSavedSignIn,
 } from '../desktop-auth-store'
 import { createDesktopSessionRefresher } from '../desktop-session-refresh'
+import { observeUserSessionWrites } from '../desktop-session-writes'
 import {
   createIdentityCommandSurface,
   type DevRuntimeStatus,
@@ -791,10 +792,15 @@ const authKeychain = await createPlatformKeychainPort({
 if (authKeychain.problem) {
   shellLog(`desktop shell: the OS keyring is unavailable for sign-in (${authKeychain.problem})`)
 }
-const authStore = createDesktopAuthStore({
-  dataDir: DATA_DIR,
-  port: authKeychain,
-})
+// Set once the Pi device manager exists: a saved, refreshed or cleared sign-in reaches its relay.
+let onUserSessionWritten: (change: 'saved' | 'cleared') => void = () => undefined
+const authStore = observeUserSessionWrites(
+  createDesktopAuthStore({
+    dataDir: DATA_DIR,
+    port: authKeychain,
+  }),
+  (change) => onUserSessionWritten(change)
+)
 // Complete legacy migration before identity and Pi startup.
 await prepareDesktopAuthStore(authStore)
 shellLog(`desktop shell: ${describeSavedSignIn(() => authStore.loadUserSession())}`)
@@ -2017,6 +2023,14 @@ function queueBootSteps(): void {
 // to it instead and also holds the relay Adea routes that workspace's Pi turns through. Provider
 // keys and turns stay on the machine.
 let lastPiHostStatus: string | undefined
+let piRoute: string | undefined
+let lastApprovalRound: string | undefined
+const logPiRoute = (route: string, line: string) => {
+  if (route === piRoute) return
+  piRoute = route
+  lastApprovalRound = undefined
+  shellLog(line)
+}
 const piDevice = createPiDeviceManager({
   dataDir: DATA_DIR,
   cloudOrigin: CLOUD_ORIGIN,
@@ -2031,10 +2045,36 @@ const piDevice = createPiDeviceManager({
     isReleaseDesktopBuild(CLIENT_ROOT)
   ),
   readSession: loadDesktopSession,
-  onHostedPairingFailed: (code) =>
+  onHostedPairingFailed: (code) => {
+    piRoute = undefined
     shellLog(
       `desktop shell: this machine could not join the signed-in workspace (${code}); it serves locally meanwhile`
+    )
+  },
+  // Which workspace this machine serves, and why it serves only locally, each written once per change.
+  onHostedPaired: (workspaceId) =>
+    logPiRoute(
+      `hosted:${workspaceId}`,
+      `desktop shell: this machine joined the signed-in workspace ${workspaceId}`
     ),
+  onServingLocally: (reason) =>
+    logPiRoute(
+      `local:${reason}`,
+      reason === 'signed_out'
+        ? 'desktop shell: nobody is signed in; this machine serves its own workspace'
+        : `desktop shell: signed in, but the shell's identity is the ${identity.identityKind()} one with no signed-in workspace selected; this machine serves locally until the window opens the signed-in workspace`
+    ),
+  onApprovalRound: (outcome) => {
+    if (outcome === lastApprovalRound) return
+    lastApprovalRound = outcome
+    if (outcome === 'not_manager')
+      shellLog(
+        "desktop shell: this machine does not manage the workspace's keyring, so it cannot approve sessions, this window's included"
+      )
+    else if (outcome === 'refused' || outcome === 'failed')
+      shellLog(`desktop shell: the workspace's approval round was ${outcome}`)
+    else shellLog("desktop shell: this machine answers the workspace's session approvals")
+  },
   currentWorkspaceId: () =>
     identity.identityKind() === 'guest' ? undefined : identity.currentScope().workspaceId,
   localWorkspaceId: () => identity.currentScope().workspaceId,
@@ -2075,6 +2115,8 @@ const piDevice = createPiDeviceManager({
   // The person answers those prompts in the app window, so idle rounds wait longer while it is in
   // the background, and run at once when it is focused again (see the window's focus handler).
   relayAttended: () => desktopWindowFocused,
+  // This window asked to be approved: rounds keep the active pace until it is.
+  relayEager: () => selfRelaySessions.waiting(),
   // The encrypted synced folder, while the person has it on in Settings › Device sync.
   deviceSync: () => deviceSyncSettings.target(),
   // Its harness sessions (Claude Code, Codex) join the synced session history too.
@@ -2089,6 +2131,31 @@ const piDevice = createPiDeviceManager({
   cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
 })
 wakeRelayApprovals = () => piDevice.wakeRelayApprovals()
+// A refresh rotates the credential and Adea refuses the old one at once, so the running relay
+// rounds take the new one now, not at the next relaunch. A new or cleared sign-in is written down.
+let loggedSessionId: string | null | undefined
+try {
+  loggedSessionId = loadDesktopSession()?.sessionId ?? null
+} catch {
+  loggedSessionId = undefined
+}
+onUserSessionWritten = (change) => {
+  let sessionId: string | null = null
+  try {
+    sessionId = change === 'saved' ? (loadDesktopSession()?.sessionId ?? null) : null
+  } catch {
+    sessionId = null
+  }
+  if (sessionId !== loggedSessionId) {
+    loggedSessionId = sessionId
+    shellLog(
+      sessionId
+        ? `desktop shell: a new sign-in was saved (the shell's identity is the ${identity.identityKind()} one)`
+        : 'desktop shell: the sign-in was cleared'
+    )
+  }
+  if (!clientOnly) void piDevice.reconcile()
+}
 // A quit by signal (logout, Activity Monitor, `kill`) stops the Pi host and the Cortana add-on in
 // the signal handler itself, then the app's launcher, then exits (shell-exit.ts).
 let devControlUiBridge: DevControlUiBridge | undefined
@@ -2243,7 +2310,8 @@ if (!clientOnly) {
   // Cortana activation can take a while; the Pi host does not wait on it for longer than this.
   setTimeout(() => void piDevice.reconcile(), PI_HOST_BOOT_FALLBACK_MS).unref?.()
 }
-identity.onBindingChanged(() => {
+identity.onBindingChanged((reason) => {
+  shellLog(`desktop shell: the identity is now the ${identity.identityKind()} one (${reason})`)
   // Every channel was revoked: each pop-out loads again and handshakes under the new scope.
   appWindows.reloadAll()
   recomposeHost()

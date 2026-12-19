@@ -910,7 +910,17 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // checked again while offline, and the desktop window asking again for its own relay approval):
 // 8,935,742 raw / 3,034,725 gzip / 719 files, then 8,936,563 / 3,034,911 / 719 (+821 / +186, no
 // new files). Startup and every view stay inside their caps. The total is set to the measured
-// build, gzip rounded up to 256 bytes.
+// build, gzip rounded up to 256 bytes. 2026-12-19, on main e90a2217: a desktop window whose pinned
+// session fell out of the keyring asks again for approval (machine-relay.ts), 8,936,563 to
+// 8,936,637 raw (+74), gzip 3,034,965 inside its cap, no new files.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on main 720d2a9f with and
+// without adea#454 (the guest link list read again while a link is live, and an unprepared Octy
+// turn naming what is missing): 8,936,637 raw / 3,034,965 gzip / 719 files, then 8,939,166 /
+// 3,035,835 / 719 (+2,529 / +870, no new files). The Dev terminal route grows by the shared lead
+// turn copy (+8 gzip) and its cap follows; startup and every other view stay inside their caps.
+// The total is set to the measured build, gzip rounded up to 256 bytes.
+//
 //
 // Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
 // f67d151 with and without Agent view's Automations tab (adea#441: the panel and its model in their
@@ -1040,12 +1050,17 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // the Customize dialog's sections are Profile, Skills, Rules, Memory, Notifications and Channels,
 // with Export setup in its footer. 9,081,553 raw / 3,084,682 gzip / 735 files. The total and any
 // cap the merge passed are set to the measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` after merging main d8b8e0a8
+// (the #409 relay approval fix and adea#454) into the milestone 6 stack: 9,084,156 raw / 3,085,560
+// gzip / 735 files. The total and any cap the merge passed are set to the measured build, gzip
+// rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 9_081_553, gzipBytes: 3_084_800, fileCount: 735 },
+  total: { rawBytes: 9_084_156, gzipBytes: 3_085_568, fileCount: 735 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 339_047, gzipBytes: 129_227 },
+    chat: { rawBytes: 340_572, gzipBytes: 129_684 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 514_450, gzipBytes: 189_185 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

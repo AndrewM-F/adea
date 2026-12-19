@@ -314,3 +314,35 @@ export function guestShareState(share: ApiGuestShare, now = Date.now()): string 
 
 export const isLiveGuestShare = (share: ApiGuestShare, now = Date.now()) =>
   !share.revokedAt && Date.parse(share.expiresAt) > now
+
+/**
+ * How often the owner's open list of links is read again while one of them is still live, so a
+ * link the guest has just opened reads as opened without closing the dialog (adea#454).
+ */
+export const GUEST_SHARE_POLL_MS = 10_000
+
+/** Whether the owner's list can still change on its own: a live link may be opened at any time. */
+export const guestSharesMayChange = (
+  shares: readonly ApiGuestShare[] | 'off' | 'failed' | undefined,
+  now = Date.now()
+) => Array.isArray(shares) && shares.some((share) => isLiveGuestShare(share, now))
+
+/**
+ * A newer read of the list, keeping each row the owner already has where nothing about it changed,
+ * so a row whose suggestions are open stays as it is when the list is read again.
+ */
+export function mergeGuestShares(
+  previous: readonly ApiGuestShare[] | 'off' | 'failed' | undefined,
+  next: readonly ApiGuestShare[]
+): readonly ApiGuestShare[] {
+  if (!Array.isArray(previous)) return next
+  const kept = new Map(previous.map((share) => [share.id, share]))
+  let changed = previous.length !== next.length
+  const merged = next.map((share, index) => {
+    const before = kept.get(share.id)
+    const same = before !== undefined && JSON.stringify(before) === JSON.stringify(share)
+    if (!same || previous[index] !== before) changed = true
+    return same ? before : share
+  })
+  return changed ? merged : previous
+}

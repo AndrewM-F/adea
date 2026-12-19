@@ -179,7 +179,10 @@ and no synced folder. Signing in and pairing successfully replaces it with the h
 adds the relay; a refused, revoked or unreachable pairing, or a relay primary key that changed,
 leaves the device-local host running, and the hosted pairing is tried again on its own (after
 15 seconds, doubling up to 10 minutes) until it succeeds, the session or workspace changes, or
-Adea answers `update_required` or `revoked`. Repeated hosted retries preserve that host while the
+Adea answers `update_required` or `revoked`. The shell log says when the machine joined the signed-in
+workspace, and why it serves locally (nobody signed in, or signed in with no signed-in workspace
+selected). While the app window waits for its own relay session to be approved, the approval
+rounds keep their active five-second pace. Repeated hosted retries preserve that host while the
 session, workspace binding and Cortana lane remain unchanged; only a successful current pairing
 replaces it. Pairing completions are discarded after sign-out, scope or lane changes, or an
 explicit stop, before pinning relay trust or starting a fallback. The local host's binding and
@@ -461,6 +464,9 @@ is retired only after its replacement has been verified in the keyring.
   so a page reload or a second window can never leave a retired credential in the vault. One
   refresh runs at a time; a window that presents a credential the vault has since replaced gets
   the replacement, and a session this shell refreshed in the last ten minutes is not rotated again.
+- Every save or clear of the signed-in session (a sign-in, a refresh, a sign-out) reconciles the
+  machine's Pi device manager once the store has it (`desktop-session-writes.ts`), so its relay
+  rounds present the rotated credential at once; Adea refuses the retired one.
 - A startup restore that cannot check the saved sign-in (offline, or the vault did not answer
   within its startup timeout) keeps it and checks again after 3, 10, 30 and 60 seconds.
 - Network failure produces an explicit offline state. Stale credentials are not

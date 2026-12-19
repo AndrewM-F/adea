@@ -399,6 +399,52 @@ test('any other machine refusal keeps its own code', async () => {
   expect(await turn.prepare(intentId)).toEqual({ leadTurn: base })
 })
 
+const refusingLead = (code: string) =>
+  ({
+    collectPrepare: async () => null,
+    deliverIntent: async () => {},
+    prepare: async () => {
+      throw new RelayLeadError(code, 409, answer('pi-durable.lead.prepare'))
+    },
+  }) as never
+
+test('a refusal Adea records as unavailable keeps the machine code for the turn to show (adea#454)', async () => {
+  const blocked: ApiLeadTurnStatus = {
+    ...base,
+    state: 'blocked',
+    availability: 'unavailable',
+    reasonCode: 'RUNTIME_UNAVAILABLE',
+  }
+  const server =
+    (recorded: ApiLeadTurnStatus) =>
+    async <T>(path: string, init: RequestInit) => {
+      if (path.endsWith('/relay-intent'))
+        return {
+          intent: { intentId, workspaceId: 'wsp', projectId: null, ...DEVICE_LEAD_PROFILE_PIN },
+          admittedAt,
+        } as T
+      void init
+      return { leadTurn: recorded } as T
+    }
+  const refused = createRelayLeadTurn({
+    request: server(blocked),
+    workspaceId,
+    lead: refusingLead('PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED'),
+  })
+  expect(await refused.prepare(intentId)).toEqual({
+    leadTurn: blocked,
+    machineRefusal: 'PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED',
+  })
+  // A readiness refusal reads as its own reason already, so nothing is added.
+  const notReady = { ...blocked, reasonCode: 'MODEL_NOT_READY' as const }
+  const readiness = createRelayLeadTurn({
+    request: server(notReady),
+    workspaceId,
+    lead: refusingLead('PI_LEAD_MODEL_NOT_READY'),
+  })
+  expect(await readiness.prepare(intentId)).toEqual({ leadTurn: notReady })
+})
+
 test('a turn for an offline machine is queued there, and its answer is relayed only while fresh', async () => {
   const server = adea()
   const calls: string[] = []

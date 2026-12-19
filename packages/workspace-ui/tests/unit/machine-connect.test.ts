@@ -460,6 +460,49 @@ test('the desktop approves its own session and pins only the workspace key it vo
   expect(elsewhere.calls).toEqual(['request:This desktop app'])
 })
 
+test('a pinned window whose key fell out of the keyring asks again instead of giving up', async () => {
+  // The machine paired again (or an earlier request lapsed): the window still trusts the workspace
+  // key, but its own key is pending. It used to stop there, unapproved until a relaunch.
+  const { approveOwnRelaySession } = await import('../../src/machine-relay')
+  const calls: string[] = []
+  let asked = false
+  let polls = 0
+  const keyring = { workspaceId: `wsp_${'0'.repeat(26)}`, entries: [] }
+  const repaired = {
+    pinned: async () => true,
+    identity: async () => ({ keyId: 'key-1', fingerprint: 'SESS-FPRT-0000-0001' }),
+    requestApproval: async (label: string) => {
+      calls.push(`request:${label}`)
+      asked = true
+      return {}
+    },
+    approval: async () => {
+      polls += 1
+      return asked && polls > 3 ? { state: 'approved', keyring } : { state: 'pending' }
+    },
+    trustPrimary: async () => {
+      calls.push('pin')
+    },
+  } as unknown as MachineRelaySession
+  const registered: string[] = []
+  expect(
+    await approveOwnRelaySession({
+      client: {} as AgentHqApiClient,
+      workspaceId: 'workspace',
+      service: {
+        register: async (fingerprint: string) => {
+          registered.push(fingerprint)
+          return { primaryFingerprint: null }
+        },
+      },
+      session: repaired,
+      wait: async () => {},
+    })
+  ).toBe(true)
+  expect(calls).toEqual(['request:This desktop app'])
+  expect(registered).toEqual(['SESS-FPRT-0000-0001'])
+})
+
 test('a superseded connection cannot publish model or lead drivers after the roster resolves', async () => {
   const host = client([paired])
   let current = true

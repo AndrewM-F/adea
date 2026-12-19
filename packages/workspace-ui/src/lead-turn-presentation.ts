@@ -114,6 +114,50 @@ export const LEAD_TURN_RUNTIME_CHANGED_REASON: LeadTurnReasonCode = 'RUNTIME_CHA
 export const LEAD_TURN_RUNTIME_CHANGED_COPY =
   'This turn was started by an older version of Octy and can’t continue. Send your message again.'
 
+/**
+ * What an unprepared turn says, by what is known of why: this window's own failure or the
+ * machine's refusal code first (lead-turn-state `setupFailure`), then Adea's recorded reason. It
+ * used to read "Model connection unavailable" for every one of them, so a signed-in workspace whose
+ * models loaded still blamed the model connection (adea#454).
+ */
+export function leadTurnSetupCopy(
+  reasonCode: LeadTurnReasonCode | undefined,
+  setupFailure?: string | null
+): string {
+  switch (setupFailure) {
+    case undefined:
+    case null:
+      break
+    case 'MACHINE_NOT_CONNECTED':
+      return 'Nothing ran. This window isn’t connected to the workspace’s machine yet.'
+    case 'RELAY_SESSION_NOT_APPROVED':
+      return 'Nothing ran. The workspace’s machine hasn’t approved this window yet.'
+    case 'RELAY_CONTENT_KEY_UNAVAILABLE':
+      return 'Nothing ran. This window can’t seal messages for the machine yet.'
+    case 'RELAY_LEAD_RESPONSE_INVALID':
+      return LEAD_TURN_ANSWER_INVALID_COPY
+    case 'PREPARE_FAILED':
+      return 'Nothing ran. Octy couldn’t prepare this turn. Try again.'
+    default:
+      return `Nothing ran. Octy couldn’t prepare this turn: ${setupFailure}.`
+  }
+  switch (reasonCode) {
+    case 'ADMISSION_SERVICE_UNAVAILABLE':
+      return 'Nothing ran. ADEA can’t prepare Octy turns right now.'
+    case 'FUNDING_CONFIRMATION_REQUIRED':
+      return 'Nothing ran. No payer was confirmed for this turn.'
+    case 'RUNTIME_RESPONSE_INVALID':
+      return LEAD_TURN_ANSWER_INVALID_COPY
+    case 'AUTHORITY_CHANGED':
+      return 'Nothing ran. Your access to this workspace changed. Send again.'
+    case 'RUNTIME_UNAVAILABLE':
+      return 'Nothing ran. The workspace’s machine didn’t answer.'
+    default:
+      return 'Nothing ran. Octy hasn’t prepared this turn yet.'
+  }
+}
+const LEAD_TURN_ANSWER_INVALID_COPY = 'Nothing ran. The machine’s answer couldn’t be checked.'
+
 /** A prepared turn whose preparation lapsed before it was started. */
 export const LEAD_TURN_EXPIRED_COPY = 'Expired before it started. Draft kept.'
 
@@ -153,7 +197,9 @@ export function leadTurnPresentation(
   /** This computer's agent host did not answer the turn's prepare (lead-turn-state). */
   hostUnreachable = false,
   /** The machine left the turn undecided because its model provider failed (lead-turn-state). */
-  providerUnreachable = false
+  providerUnreachable = false,
+  /** Why the last prepare left the turn unprepared, as a bounded code (lead-turn-state). */
+  setupFailure: string | null = null
 ): LeadTurnPresentation {
   if (!turn) return { label: 'Workspace lead', tone: 'neutral', notice: null }
   const label = labels[turn.state]
@@ -227,13 +273,17 @@ export function leadTurnPresentation(
       tone: 'bad',
       notice: { kind: 'spend', text: LEAD_TURN_SPEND_CAP_COPY },
     }
-  if (turn.state === 'blocked' && settling && !turn.dispatchId)
+  // A prepare that already failed says why at once, never "Preparing" for the settle wait.
+  if (turn.state === 'blocked' && settling && !turn.dispatchId && !setupFailure)
     return { label: 'Preparing', tone: 'live', notice: null }
   if (turn.state === 'blocked')
     return {
       label,
       tone,
-      notice: { kind: 'setup', text: 'Model connection unavailable' },
+      notice: {
+        kind: 'setup',
+        text: leadTurnSetupCopy(turn.reasonCode, turn.dispatchId ? null : setupFailure),
+      },
     }
   if (turn.availability === 'unavailable')
     return {
