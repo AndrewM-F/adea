@@ -83,6 +83,8 @@ export type {
   FollowUpQueueEventPayload,
 } from './dev-runtime-follow-ups'
 import { decodeFollowUpQueueSnapshot, type FollowUpQueueSnapshot } from './dev-runtime-follow-ups'
+export type { SteerRequest, SteerSnapshot } from './dev-runtime-steer'
+import { decodeSteerSnapshot } from './dev-runtime-steer'
 import { isMacPermissionId, type MacPermissionId } from './desktop-permissions'
 import {
   decodeScope,
@@ -3381,6 +3383,14 @@ function namedType(name: string, value: unknown, path: string): unknown {
     integerValue(item.expectedGeneration, `${path}.expectedGeneration`, 0)
     return value
   }
+  if (name === 'SteerRequest') {
+    // As for the queue: bind the body to its session here; the host applies
+    // decodeSteerRequest before authorization, locking or any effect (adea#451).
+    const item = record(value, path)
+    stringValue(item.runtimeSessionId, `${path}.runtimeSessionId`, 1, 256)
+    integerValue(item.expectedGeneration, `${path}.expectedGeneration`, 0)
+    return value
+  }
   if (name === 'ChatAttachmentUpload') return decodeChatAttachmentUpload(value, path)
   if (
     name === 'FileIdentity' ||
@@ -6630,6 +6640,7 @@ function decodeRuntimeSessionWork(value: unknown, path: string): void {
 // Success reply decoders, installed by the slice that owns each operation's
 // DTO. Every operation without an entry keeps failing closed in decodeDevReply.
 const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => unknown>> = {
+  'dev.session.steer': (value) => decodeSteerSnapshot(value),
   'dev.session.attachRemote': (value) => {
     const session = decodeRuntimeSession(value)
     if (session.kind !== 'control_plane_remote') fail('reply.value', 'expected remote session')
