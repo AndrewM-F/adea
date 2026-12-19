@@ -902,8 +902,15 @@ const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solar
 // and the shell command fallback): main alone 8,898,158 raw / 3,023,533 gzip / 716 files, with
 // this change 8,898,620 / 3,023,751 / 716 (+462 / +218, no new files). The total is set to the
 // measured build, gzip rounded up to 256 bytes.
+//
+// Re-measured Dec 19 2026 with `bun apps/desktop/scripts/client.ts` on feat/automations-rename
+// f67d1510 with and without each agent's Customize › Notifications (adea#439: four switches, quiet
+// hours and their zone): the base 8,898,620 raw /
+// 3,023,751 gzip / 716 files, with this change 8,905,781 / 3,025,892 / 717 (+7,161 / +2,141, one
+// new file). Startup and every view stay inside their caps. The total is set to the measured build,
+// gzip rounded up to 256 bytes.
 export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
-  total: { rawBytes: 8_898_620, gzipBytes: 3_023_872, fileCount: 716 },
+  total: { rawBytes: 8_905_781, gzipBytes: 3_025_920, fileCount: 717 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
