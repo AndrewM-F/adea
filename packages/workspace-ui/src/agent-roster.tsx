@@ -14,6 +14,7 @@ import {
 } from 'solid-js'
 
 import { AgentMemorySection, type AgentMemoryService } from './agent-memory-section'
+import { AgentNotificationsSection } from './agent-notifications-section'
 import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
@@ -26,6 +27,7 @@ import {
 } from './agent-profile-options'
 import { agentProfileStateNotice } from './agent-profile-state'
 import type { ExternalAgentService } from './external-agent-connect'
+import type { WorkspaceSettingsProvider } from './platform'
 import { EXTERNAL_PROVIDER_LABELS, EXTERNAL_PROVIDERS } from './external-agent-labels'
 import { keyedRows } from './keyed-rows'
 import { profilePhotoFromFile } from './local-profile'
@@ -102,6 +104,8 @@ type Props = Readonly<{
   projects: readonly ProjectSummary[]
   /** The saved facts of an Agent that keeps memory; left out where none is kept. */
   memory?: AgentMemoryService
+  /** This computer's preferences, for each agent's Notifications; left out where none is kept. */
+  notifications?: WorkspaceSettingsProvider
   /** Agents that live with a provider, linked from this machine (#387); left out elsewhere. */
   externalAgents?: ExternalAgentService
   /** A linked agent was made or changed: the roster reads the agents again. */
@@ -535,6 +539,7 @@ export function AgentRoster(props: Props) {
             }}
             projects={props.projects}
             memory={props.memory}
+            {...(props.notifications ? { notifications: props.notifications } : {})}
           />
         )}
       </Show>
@@ -572,6 +577,7 @@ function AgentCustomizationForm(props: {
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
   memory?: AgentMemoryService
+  notifications?: WorkspaceSettingsProvider
   readImage?: (file: Blob) => Promise<string>
 }) {
   // The chosen Project lives in a signal so a refreshed project list, which rebuilds
@@ -707,6 +713,9 @@ function AgentCustomizationForm(props: {
         </div>
         <Show when={props.agent.keepsMemory && props.memory}>
           {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
+        </Show>
+        <Show when={!props.agent.external && props.notifications}>
+          {(settings) => <AgentNotificationsSection agent={props.agent} settings={settings()} />}
         </Show>
         <div class="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={props.busy}>

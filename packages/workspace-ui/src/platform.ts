@@ -11,7 +11,9 @@ import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import { DEFAULT_SANDBOX_HARNESSES, type SandboxSource } from '@adea-ai/types/sandbox-preferences'
 import {
   defaultNotificationPreferences,
+  type AgentNotificationChoices,
   type CompletionSound,
+  type QuietHours,
 } from '@adea-ai/types/notification-preferences'
 import type {
   MigrationSnapshotSection,
@@ -224,6 +226,10 @@ export type WorkspacePreferences = Readonly<{
   notificationSound: boolean
   /** The chime for a finished turn while ADEA is in the background or on another session. */
   completionSound: CompletionSound
+  /** Quiet hours for ordinary updates; approvals and input requests still notify. */
+  quietHours: QuietHours
+  /** Each agent's Customize › Notifications switches, by agent id. Saved on this computer. */
+  agentNotifications: Readonly<Record<string, AgentNotificationChoices>>
   privateNotificationPreviews: boolean
   /**
    * Appearance › Window Opacity: how see-through the whole desktop window is. `system` follows the

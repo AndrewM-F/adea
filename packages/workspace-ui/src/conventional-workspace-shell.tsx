@@ -818,6 +818,10 @@ export function ConventionalWorkspaceShell(props: {
                           : undefined
                       }
                       onExternalAgentsChanged={() => void controller.refreshAgents()}
+                      // Each agent's Notifications: the desktop shell reads them at each event.
+                      {...(services()?.app?.platform === 'desktop' && services()?.settings
+                        ? { notifications: services()!.settings! }
+                        : {})}
                       memory={{
                         list: async (agentId) =>
                           (
