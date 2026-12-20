@@ -666,6 +666,13 @@
       "when": 1797745474630,
       "tag": "0094_runtime_node_host_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797748982801,
+      "tag": "0095_user_profiles",
+      "breakpoints": true
     }
   ]
 }

@@ -4,7 +4,7 @@ import { agentAvatarSrc } from './agent-avatars'
 import { createMemo, For, Show, type Accessor } from 'solid-js'
 import { ConversationAvatar } from './conversation-avatar'
 import type { KeyedRow } from './keyed-rows'
-import { localProfile } from './local-profile'
+import { accountPhoto } from './account-profile'
 
 export type ConversationPerson = Readonly<{
   active: boolean
@@ -88,9 +88,7 @@ export function ConversationPeople(props: {
 
 function PersonAvatar(props: { person: Accessor<ConversationPerson>; grouped: boolean }) {
   const avatarRef = () =>
-    props.person().id === CURRENT_USER_ID
-      ? localProfile().photo || undefined
-      : props.person().avatarRef
+    props.person().id === CURRENT_USER_ID ? accountPhoto() : props.person().avatarRef
   return (
     <li
       class="relative grid shrink-0 place-items-center"

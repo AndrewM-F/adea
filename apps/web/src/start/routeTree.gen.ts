@@ -57,6 +57,7 @@ import { Route as ApiOauthExternalAgentsTokenRouteImport } from './routes/api/oa
 import { Route as ApiV1AccountAgentsRouteImport } from './routes/api/v1/account/agents'
 import { Route as ApiV1AccountConversationsRouteImport } from './routes/api/v1/account/conversations'
 import { Route as ApiV1AccountExternalAgentsRouteImport } from './routes/api/v1/account/external-agents'
+import { Route as ApiV1AccountProfileRouteImport } from './routes/api/v1/account/profile'
 import { Route as ApiV1AccountSummaryRouteImport } from './routes/api/v1/account/summary'
 import { Route as ApiWorkspacesWorkspaceIdArchiveRouteImport } from './routes/api/workspaces/$workspaceId/archive'
 import { Route as ApiWorkspacesWorkspaceIdDeleteRouteImport } from './routes/api/workspaces/$workspaceId/delete'
@@ -64,6 +65,7 @@ import { Route as ApiWorkspacesWorkspaceIdReopenRouteImport } from './routes/api
 import { Route as ApiV1AccountAgentsAgentIdRouteImport } from './routes/api/v1/account/agents/$agentId'
 import { Route as ApiV1AccountConversationsConversationIdRouteImport } from './routes/api/v1/account/conversations/$conversationId'
 import { Route as ApiV1AccountExternalAgentsConnectionIdRouteImport } from './routes/api/v1/account/external-agents/$connectionId'
+import { Route as ApiV1AccountProfilePhotoRouteImport } from './routes/api/v1/account/profile/photo'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents'
 import { Route as ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteImport } from './routes/api/v1/workspaces/$workspaceId/artifact-grants'
 import { Route as ApiV1WorkspacesWorkspaceIdArtifactReferencesRouteImport } from './routes/api/v1/workspaces/$workspaceId/artifact-references'
@@ -411,6 +413,11 @@ const ApiV1AccountExternalAgentsRoute =
     path: '/api/v1/account/external-agents',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiV1AccountProfileRoute = ApiV1AccountProfileRouteImport.update({
+  id: '/api/v1/account/profile',
+  path: '/api/v1/account/profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiV1AccountSummaryRoute = ApiV1AccountSummaryRouteImport.update({
   id: '/api/v1/account/summary',
   path: '/api/v1/account/summary',
@@ -451,6 +458,12 @@ const ApiV1AccountExternalAgentsConnectionIdRoute =
     id: '/$connectionId',
     path: '/$connectionId',
     getParentRoute: () => ApiV1AccountExternalAgentsRoute,
+  } as any)
+const ApiV1AccountProfilePhotoRoute =
+  ApiV1AccountProfilePhotoRouteImport.update({
+    id: '/photo',
+    path: '/photo',
+    getParentRoute: () => ApiV1AccountProfileRoute,
   } as any)
 const ApiV1WorkspacesWorkspaceIdAgentsRoute =
   ApiV1WorkspacesWorkspaceIdAgentsRouteImport.update({
@@ -1089,6 +1102,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
+  '/api/v1/account/profile': typeof ApiV1AccountProfileRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
@@ -1096,6 +1110,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
   '/api/v1/account/external-agents/$connectionId': typeof ApiV1AccountExternalAgentsConnectionIdRouteWithChildren
+  '/api/v1/account/profile/photo': typeof ApiV1AccountProfilePhotoRoute
   '/api/v1/workspaces/$workspaceId/agents': typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-grants': typeof ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-references': typeof ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute
@@ -1240,6 +1255,7 @@ export interface FileRoutesByTo {
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
+  '/api/v1/account/profile': typeof ApiV1AccountProfileRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
@@ -1247,6 +1263,7 @@ export interface FileRoutesByTo {
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
   '/api/v1/account/external-agents/$connectionId': typeof ApiV1AccountExternalAgentsConnectionIdRouteWithChildren
+  '/api/v1/account/profile/photo': typeof ApiV1AccountProfilePhotoRoute
   '/api/v1/workspaces/$workspaceId/agents': typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-grants': typeof ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-references': typeof ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute
@@ -1393,6 +1410,7 @@ export interface FileRoutesById {
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
+  '/api/v1/account/profile': typeof ApiV1AccountProfileRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
@@ -1400,6 +1418,7 @@ export interface FileRoutesById {
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
   '/api/v1/account/external-agents/$connectionId': typeof ApiV1AccountExternalAgentsConnectionIdRouteWithChildren
+  '/api/v1/account/profile/photo': typeof ApiV1AccountProfilePhotoRoute
   '/api/v1/workspaces/$workspaceId/agents': typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-grants': typeof ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-references': typeof ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute
@@ -1546,6 +1565,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
+    | '/api/v1/account/profile'
     | '/api/v1/account/summary'
     | '/api/workspaces/$workspaceId/archive'
     | '/api/workspaces/$workspaceId/delete'
@@ -1553,6 +1573,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
     | '/api/v1/account/external-agents/$connectionId'
+    | '/api/v1/account/profile/photo'
     | '/api/v1/workspaces/$workspaceId/agents'
     | '/api/v1/workspaces/$workspaceId/artifact-grants'
     | '/api/v1/workspaces/$workspaceId/artifact-references'
@@ -1697,6 +1718,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
+    | '/api/v1/account/profile'
     | '/api/v1/account/summary'
     | '/api/workspaces/$workspaceId/archive'
     | '/api/workspaces/$workspaceId/delete'
@@ -1704,6 +1726,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
     | '/api/v1/account/external-agents/$connectionId'
+    | '/api/v1/account/profile/photo'
     | '/api/v1/workspaces/$workspaceId/agents'
     | '/api/v1/workspaces/$workspaceId/artifact-grants'
     | '/api/v1/workspaces/$workspaceId/artifact-references'
@@ -1849,6 +1872,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
+    | '/api/v1/account/profile'
     | '/api/v1/account/summary'
     | '/api/workspaces/$workspaceId/archive'
     | '/api/workspaces/$workspaceId/delete'
@@ -1856,6 +1880,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
     | '/api/v1/account/external-agents/$connectionId'
+    | '/api/v1/account/profile/photo'
     | '/api/v1/workspaces/$workspaceId/agents'
     | '/api/v1/workspaces/$workspaceId/artifact-grants'
     | '/api/v1/workspaces/$workspaceId/artifact-references'
@@ -1989,6 +2014,7 @@ export interface RootRouteChildren {
   ApiV1AccountAgentsRoute: typeof ApiV1AccountAgentsRouteWithChildren
   ApiV1AccountConversationsRoute: typeof ApiV1AccountConversationsRouteWithChildren
   ApiV1AccountExternalAgentsRoute: typeof ApiV1AccountExternalAgentsRouteWithChildren
+  ApiV1AccountProfileRoute: typeof ApiV1AccountProfileRouteWithChildren
   ApiV1AccountSummaryRoute: typeof ApiV1AccountSummaryRoute
   ApiV1WorkspacesWorkspaceIdAgentsRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdArtifactGrantsRoute: typeof ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteWithChildren
@@ -2372,6 +2398,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1AccountExternalAgentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/account/profile': {
+      id: '/api/v1/account/profile'
+      path: '/api/v1/account/profile'
+      fullPath: '/api/v1/account/profile'
+      preLoaderRoute: typeof ApiV1AccountProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/v1/account/summary': {
       id: '/api/v1/account/summary'
       path: '/api/v1/account/summary'
@@ -2420,6 +2453,13 @@ declare module '@tanstack/solid-router' {
       fullPath: '/api/v1/account/external-agents/$connectionId'
       preLoaderRoute: typeof ApiV1AccountExternalAgentsConnectionIdRouteImport
       parentRoute: typeof ApiV1AccountExternalAgentsRoute
+    }
+    '/api/v1/account/profile/photo': {
+      id: '/api/v1/account/profile/photo'
+      path: '/photo'
+      fullPath: '/api/v1/account/profile/photo'
+      preLoaderRoute: typeof ApiV1AccountProfilePhotoRouteImport
+      parentRoute: typeof ApiV1AccountProfileRoute
     }
     '/api/v1/workspaces/$workspaceId/agents': {
       id: '/api/v1/workspaces/$workspaceId/agents'
@@ -3244,6 +3284,17 @@ const ApiV1AccountExternalAgentsRouteWithChildren =
     ApiV1AccountExternalAgentsRouteChildren,
   )
 
+interface ApiV1AccountProfileRouteChildren {
+  ApiV1AccountProfilePhotoRoute: typeof ApiV1AccountProfilePhotoRoute
+}
+
+const ApiV1AccountProfileRouteChildren: ApiV1AccountProfileRouteChildren = {
+  ApiV1AccountProfilePhotoRoute: ApiV1AccountProfilePhotoRoute,
+}
+
+const ApiV1AccountProfileRouteWithChildren =
+  ApiV1AccountProfileRoute._addFileChildren(ApiV1AccountProfileRouteChildren)
+
 interface ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteChildren {
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
@@ -3641,6 +3692,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiV1AccountAgentsRoute: ApiV1AccountAgentsRouteWithChildren,
   ApiV1AccountConversationsRoute: ApiV1AccountConversationsRouteWithChildren,
   ApiV1AccountExternalAgentsRoute: ApiV1AccountExternalAgentsRouteWithChildren,
+  ApiV1AccountProfileRoute: ApiV1AccountProfileRouteWithChildren,
   ApiV1AccountSummaryRoute: ApiV1AccountSummaryRoute,
   ApiV1WorkspacesWorkspaceIdAgentsRoute:
     ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren,

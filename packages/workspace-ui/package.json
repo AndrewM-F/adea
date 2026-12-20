@@ -312,6 +312,13 @@
       "import": "./dist/cost-latency-preference.js",
       "default": "./dist/cost-latency-preference.js"
     },
+    "./account-profile": {
+      "types": "./dist/account-profile.d.ts",
+      "solid": "./src/account-profile.ts",
+      "development": "./src/account-profile.ts",
+      "import": "./dist/account-profile.js",
+      "default": "./dist/account-profile.js"
+    },
     "./local-profile": {
       "types": "./dist/local-profile.d.ts",
       "solid": "./src/local-profile.ts",

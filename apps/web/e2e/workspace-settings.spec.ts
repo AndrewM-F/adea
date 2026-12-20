@@ -45,7 +45,8 @@ async function openSettingsHarness(
   desktopPreferences = false,
   desktopWriteFailure = false,
   missingDesktopBridge = false,
-  themeProvider = false
+  themeProvider = false,
+  signedIn = false
 ): Promise<void> {
   const path = '/__workspace-settings'
   await page.route('**' + path, (route) =>
@@ -74,6 +75,10 @@ async function openSettingsHarness(
     await page
       .locator('#harness-root')
       .evaluate((element) => element.setAttribute('data-theme-provider', ''))
+  if (signedIn)
+    await page
+      .locator('#harness-root')
+      .evaluate((element) => element.setAttribute('data-account-profile', ''))
   await page.evaluate(
     async (url) => {
       await import(url)
@@ -108,10 +113,10 @@ test('every settings section survives missing desktop services and repeated navi
   await expect(settingsPanel(page, 'Input & notifications')).toBeVisible()
 })
 
-test('a profile photo and username are set in Account & app and kept on this device', async ({
+test('a signed-in profile photo and username are saved to the account, not this device', async ({
   page,
 }) => {
-  await openSettingsHarness(page)
+  await openSettingsHarness(page, false, false, false, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Account & app', exact: true }).click()
   const panel = settingsPanel(page, 'Account & app')
@@ -131,11 +136,24 @@ test('a profile photo and username are set in Account & app and kept on this dev
   const username = panel.getByRole('textbox', { name: 'Username', exact: true })
   await username.fill('octy')
   await username.press('Enter')
-  const stored = await page.evaluate(() => localStorage.getItem('adea:local-profile:v1'))
-  expect(JSON.parse(stored ?? '{}')).toMatchObject({ name: 'octy' })
+  const root = page.locator('#harness-root')
+  await expect(root).toHaveAttribute('data-account-profile', /"name":"octy"/)
+  await expect(root).toHaveAttribute('data-account-profile', /"photo":"data:image\//)
+  expect(await page.evaluate(() => localStorage.getItem('adea:local-profile:v1'))).toBeNull()
   await photoRow.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(preview).toHaveCount(0)
   await expect(photoRow.getByRole('button', { name: 'Upload', exact: true })).toBeVisible()
+  await expect(root).toHaveAttribute('data-account-profile', /"photo":null/)
+})
+
+test('signed out, Account & app shows no profile photo or username', async ({ page }) => {
+  await openSettingsHarness(page)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('tab', { name: 'Account & app', exact: true }).click()
+  const panel = settingsPanel(page, 'Account & app')
+  await expect(panel.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+  await expect(panel.locator('[data-slot="profile-photo-setting"]')).toHaveCount(0)
+  await expect(panel.getByRole('textbox', { name: 'Username', exact: true })).toHaveCount(0)
 })
 
 test('the app icon choice sits in Account & app and saves from there', async ({ page }) => {

@@ -31,7 +31,7 @@ export {
   runtimeNodePairingState,
   runtimeNodes,
 } from './runtime-nodes'
-export { authIdentities, temporaryUserSessions, users } from './identity'
+export { authIdentities, temporaryUserSessions, userProfiles, users } from './identity'
 export { desktopAuthorizationCodes, desktopSessions } from './desktop-auth'
 export {
   projectLifecycleState,

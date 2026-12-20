@@ -82,6 +82,9 @@ mock.module('@adea-ai/db', () => ({
     record('accountWorkspaceSummaries')
     return [{ workspaceId: 'workspace-one', unreadCount: 2 }]
   },
+  // The profile routes share the account module; their pins are account-profile-effect.test.ts.
+  readUserProfile: async () => ({ name: null, photo: null, updatedAt: null }),
+  saveUserProfile: async () => null,
 }))
 
 type Handler = (context: { request: Request; params?: unknown }) => Promise<Response>

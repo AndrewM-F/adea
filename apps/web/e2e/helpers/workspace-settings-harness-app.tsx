@@ -23,6 +23,10 @@ import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import type { HarnessAccountProfile, WorkspaceConnections } from '@adea-ai/types/dev-runtime'
 import type { WorkspaceConnectionsService } from '@adea-ai/workspace-ui/platform'
 import { createWebVoiceClient } from '@adea-ai/app-framework/voice'
+import {
+  bindAccountProfile,
+  type AccountProfileClient,
+} from '@adea-ai/workspace-ui/account-profile'
 import { createDesktopPreferencesBridgeFixture } from '../../test/desktop-preferences-bridge-fixture'
 import {
   createDesktopSettingsProvider,
@@ -340,9 +344,14 @@ function Harness() {
     // onSettled takes its cleanup as a return value; onCleanup is not allowed inside it.
     return () => window.removeEventListener('runtime-fixture-switch-scope', switchScope)
   })
+  // `data-account-profile`: a signed-in account whose profile lives in this page, echoed back on
+  // the attribute after every save so a test can read what reached the account.
+  const signedIn = document.querySelector('#harness-root')?.hasAttribute('data-account-profile')
+  if (signedIn)
+    void bindAccountProfile({ principalId: 'harness-account', client: accountProfileFixture() })
   const panelProps = (): Omit<WorkspaceSettingsPanelProps, 'section'> => ({
-    accountAuthenticated: false,
-    accountLabel: 'Guest',
+    accountAuthenticated: signedIn === true,
+    accountLabel: signedIn ? 'Octy' : 'Guest',
     agents: [],
     busy: false,
     client: client(),
@@ -556,6 +565,39 @@ function connectionsFixture(): WorkspaceConnectionsService {
       }
       profiles = [...profiles, profile]
       return profile
+    },
+  }
+}
+
+/** An account profile kept in the page, for the signed-in Settings › Account rows. */
+function accountProfileFixture(): AccountProfileClient {
+  const profile: { name: string | null; photo: string | null; updatedAt: string | null } = {
+    name: null,
+    photo: null,
+    updatedAt: null,
+  }
+  const answer = () => {
+    profile.updatedAt = new Date().toISOString()
+    document
+      .querySelector('#harness-root')
+      ?.setAttribute('data-account-profile', JSON.stringify(profile))
+    return Promise.resolve({ profile: { ...profile } })
+  }
+  return {
+    getAccountProfile: () => Promise.resolve({ profile: { ...profile } }),
+    updateAccountProfile: (input) => {
+      if ('name' in input) profile.name = input.name ?? null
+      if ('photo' in input) profile.photo = null
+      return answer()
+    },
+    uploadAccountProfilePhoto: async (photo) => {
+      profile.photo = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.addEventListener('load', () => resolve(String(reader.result)))
+        reader.addEventListener('error', () => reject(reader.error))
+        reader.readAsDataURL(photo)
+      })
+      return answer()
     },
   }
 }

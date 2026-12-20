@@ -1,15 +1,15 @@
-import { createSignal } from 'solid-js'
-
 /**
- * The person's profile photo and optional username (Settings › Account). Local first: both stay
- * on this device, signed in or not, and never reach the account server. The side rail shows the
- * photo in place of the default user icon either way.
+ * Profile photo helpers, and the copy of the photo and username that earlier versions kept on this
+ * device (Settings › Account). The profile now belongs to the account (`account-profile.ts`): this
+ * device's copy is only read once, to offer moving it to the account on sign-in, and then deleted.
+ * Signed out, nothing here is shown.
  */
 export const LOCAL_PROFILE_STORAGE_KEY = 'adea:local-profile:v1'
 export const PROFILE_NAME_MAX_LENGTH = 40
 /** Uploads are center-cropped and scaled to this square, in pixels. */
 export const PROFILE_PHOTO_SIZE = 192
-const PROFILE_PHOTO_MAX_LENGTH = 200_000
+/** A data URL of the account route's largest photo (256 KB) fits. */
+const PROFILE_PHOTO_MAX_LENGTH = 350_000
 const PROFILE_PHOTO_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/
 
 export type LocalProfile = Readonly<{ name: string; photo: string }>
@@ -59,44 +59,37 @@ export function readLocalProfile(
   }
 }
 
-/** False when the device refused to store it (quota, private mode); the change still shows. */
-export function writeLocalProfile(
-  profile: LocalProfile,
+/**
+ * Takes the copy an earlier version kept on this device: returns it and deletes it, so it is offered
+ * to the account once. Empty when there is none.
+ */
+export function takeLegacyLocalProfile(
   storage: ProfileStorage | undefined = browserStorage()
-): boolean {
+): LocalProfile {
+  const profile = readLocalProfile(storage)
+  clearLegacyLocalProfile(storage)
+  return profile
+}
+
+/** Deletes the copy an earlier version kept on this device. */
+export function clearLegacyLocalProfile(
+  storage: ProfileStorage | undefined = browserStorage()
+): void {
   try {
-    const normalized = normalizeLocalProfile(profile)
-    if (!normalized.name && !normalized.photo) storage?.removeItem(LOCAL_PROFILE_STORAGE_KEY)
-    else storage?.setItem(LOCAL_PROFILE_STORAGE_KEY, JSON.stringify(normalized))
-    return Boolean(storage)
+    storage?.removeItem(LOCAL_PROFILE_STORAGE_KEY)
   } catch {
-    return false
+    // A device that refuses storage keeps nothing to clear.
   }
 }
 
-let profileSignal: ReturnType<typeof createSignal<LocalProfile>> | undefined
-
-function signal() {
-  if (profileSignal) return profileSignal
-  profileSignal = createSignal(readLocalProfile())
-  const [, set] = profileSignal
-  // Another window of the app changed it.
-  globalThis.addEventListener?.('storage', (event: StorageEvent) => {
-    if (event.key === LOCAL_PROFILE_STORAGE_KEY || event.key === null) set(readLocalProfile())
-  })
-  return profileSignal
-}
-
-/** The profile, tracked: the rail and Settings › Account read the same value. */
-export function localProfile(): LocalProfile {
-  return signal()[0]()
-}
-
-export function updateLocalProfile(patch: Partial<LocalProfile>): boolean {
-  // The updater sees an earlier update not flushed yet; a read of the signal would not.
-  let next = readLocalProfile()
-  signal()[1]((current) => (next = normalizeLocalProfile({ ...current, ...patch })))
-  return writeLocalProfile(next)
+/** The bytes of a `data:` URL as a Blob of its own type, for an upload. */
+export function profilePhotoBlob(photo: string): Blob {
+  const comma = photo.indexOf(',')
+  const type = photo.slice(5, photo.indexOf(';'))
+  const binary = atob(photo.slice(comma + 1))
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return new Blob([bytes], { type })
 }
 
 /** The square crop drawn from an image of `width` × `height`: its centered largest square. */

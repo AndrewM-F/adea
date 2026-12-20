@@ -1160,11 +1160,18 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 3,105,964 gzip / 739 files, against main's 9,136,087 / 3,103,576 / 739 (+8,266 raw / +2,388
   // gzip, no new files). Every startup and view cap holds. The total is set to the measured build,
   // its gzip rounded up to 256 bytes.
-  total: { rawBytes: 9_144_353, gzipBytes: 3_106_048, fileCount: 739 },
+  // 2026-12-20: the profile photo and username belong to the signed-in account (read from and
+  // saved to it, forgotten on sign-out), with a one-time offer to move a photo this device kept.
+  // Re-measured on Linux with `bun apps/desktop/scripts/client.ts` on main 6a1a542 plus this
+  // change: 9,147,413 raw / 3,107,167 gzip / 740 files (+1 file: the account profile module),
+  // chat 346,350 raw / 131,644 gzip. Not measured on macOS; the gzip cap adds the 459-byte macOS
+  // gap measured above (3,107,626) and rounds up to 256 bytes. The total raw and Chat's caps are
+  // set to the measured build; startup and every other view stay inside their caps.
+  total: { rawBytes: 9_147_413, gzipBytes: 3_107_840, fileCount: 740 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 346_280, gzipBytes: 131_632 },
+    chat: { rawBytes: 346_350, gzipBytes: 131_644 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

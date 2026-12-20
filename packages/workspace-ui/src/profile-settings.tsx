@@ -7,57 +7,78 @@ import { createSignal, onCleanup, Show } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import {
-  localProfile,
-  PROFILE_NAME_MAX_LENGTH,
-  profilePhotoFromFile,
-  updateLocalProfile,
-} from './local-profile'
+  accountPhoto,
+  accountProfileAvailable,
+  accountProfileName,
+  removeAccountPhoto,
+  saveAccountPhoto,
+  saveAccountProfileName,
+} from './account-profile'
+import { PROFILE_NAME_MAX_LENGTH, profilePhotoFromFile } from './local-profile'
 
 /**
- * Settings › Account: a profile photo (shown on the side rail) and an optional
- * username. Both stay on this device.
+ * Settings › Account: the account's photo (shown on the side rail and in the account menu on every
+ * machine it signs in on) and an optional username. Saved to the account; signed out, or in a guest
+ * workspace, the rows are not shown and no photo or name is.
  */
 export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<string> }) {
   const [fileInput, setFileInput] = createSignal<HTMLInputElement>()
   const [photoFailed, setPhotoFailed] = createSignal(false)
+  const [nameFailed, setNameFailed] = createSignal(false)
+  const [busy, setBusy] = createSignal(false)
   const [nameDraft, setNameDraft] = createSignal<string>()
   createNoticeToast(() => photoFailed() && 'Couldn’t use that image', {
     key: 'profile-photo-error',
   })
+  createNoticeToast(() => nameFailed() && 'Couldn’t save your username', {
+    key: 'profile-name-error',
+  })
 
-  // Only the latest choice may land: a newer pick, Remove or closing Settings makes a decode still
-  // in flight stale, so it neither saves nor reports.
+  // Only the latest choice may land: a newer pick, Remove or closing Settings makes a decode or
+  // upload still in flight stale, so it neither saves nor reports.
   let photoRequest = 0
   onCleanup(() => photoRequest++)
-  const choosePhoto = async (file: File | undefined) => {
-    if (!file) return
-    const request = ++photoRequest
+  const settlePhoto = async (request: number, work: () => Promise<void>) => {
     setPhotoFailed(false)
+    setBusy(true)
     try {
-      const photo = await (props.readPhoto ?? profilePhotoFromFile)(file)
-      if (request === photoRequest) setPhotoFailed(!updateLocalProfile({ photo }))
+      await work()
     } catch {
       if (request === photoRequest) setPhotoFailed(true)
+    } finally {
+      if (request === photoRequest) setBusy(false)
     }
   }
-  const removePhoto = () => {
-    photoRequest++
-    setPhotoFailed(false)
-    updateLocalProfile({ photo: '' })
+  const choosePhoto = (file: File | undefined) => {
+    if (!file) return Promise.resolve()
+    const request = ++photoRequest
+    return settlePhoto(request, async () => {
+      const photo = await (props.readPhoto ?? profilePhotoFromFile)(file)
+      if (request === photoRequest) await saveAccountPhoto(photo)
+    })
   }
-  const commitName = () => {
+  const removePhoto = () => {
+    const request = ++photoRequest
+    void settlePhoto(request, removeAccountPhoto)
+  }
+  const commitName = async () => {
     const draft = nameDraft()
     if (draft === undefined) return
     setNameDraft(undefined)
-    updateLocalProfile({ name: draft })
+    setNameFailed(false)
+    try {
+      await saveAccountProfileName(draft)
+    } catch {
+      setNameFailed(true)
+    }
   }
 
   return (
-    <>
+    <Show when={accountProfileAvailable()}>
       <SettingsRow label="Photo">
         <div class="flex items-center gap-2" data-slot="profile-photo-setting">
           <Avatar size="md" aria-hidden="true">
-            <Show when={localProfile().photo} keyed>
+            <Show when={accountPhoto()} keyed>
               {(photo) => <AvatarImage src={photo} data-testid="profile-photo-preview" />}
             </Show>
             <span class="flex size-full items-center justify-center bg-muted text-muted-foreground [&_svg]:size-4">
@@ -77,11 +98,16 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
               void choosePhoto(input.files?.[0]).finally(() => (input.value = ''))
             }}
           />
-          <Button type="button" variant="outline" onClick={() => fileInput()?.click()}>
-            {localProfile().photo ? 'Change' : 'Upload'}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy()}
+            onClick={() => fileInput()?.click()}
+          >
+            {accountPhoto() ? 'Change' : 'Upload'}
           </Button>
-          <Show when={localProfile().photo}>
-            <Button type="button" variant="ghost" onClick={removePhoto}>
+          <Show when={accountPhoto()}>
+            <Button type="button" variant="ghost" disabled={busy()} onClick={removePhoto}>
               Remove
             </Button>
           </Show>
@@ -93,14 +119,14 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
           aria-label="Username"
           placeholder="Optional"
           maxlength={PROFILE_NAME_MAX_LENGTH}
-          value={nameDraft() ?? localProfile().name}
+          value={nameDraft() ?? accountProfileName()}
           onInput={(event) => setNameDraft(event.currentTarget.value)}
-          onBlur={commitName}
+          onBlur={() => void commitName()}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') commitName()
+            if (event.key === 'Enter') void commitName()
           }}
         />
       </SettingsRow>
-    </>
+    </Show>
   )
 }
