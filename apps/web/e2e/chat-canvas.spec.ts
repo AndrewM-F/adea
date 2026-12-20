@@ -70,9 +70,24 @@ async function openCanvas(
   await page.route('**/api/workspaces', (route) =>
     route.fulfill({ contentType: 'application/json', json: [workspace] })
   )
-  await page.route('**/api/v1/**', (route) =>
-    route.fulfill({ contentType: 'application/json', json: {} })
-  )
+  await page.route('**/api/v1/**', (route) => {
+    // The shell mounts its Tasks sidebar and reads collections beside the DEV-only canvas.
+    const path = new URL(route.request().url()).pathname
+    const collection = path.split('/').at(-1)
+    const emptyResponses: Record<string, unknown> = {
+      projects: [],
+      tasks: [],
+      agents: [],
+      channels: [],
+      'runtime-nodes': { nodes: [] },
+      'lead-turns': { leadTurns: [] },
+      members: { members: [] },
+    }
+    return route.fulfill({
+      contentType: 'application/json',
+      json: emptyResponses[collection ?? ''] ?? {},
+    })
+  })
   await page.goto(`/?view=agent&chatE2e=visual&chatState=${state}${options.query ?? ''}`)
   await expect(page.locator('[data-chat-visual-state]')).toHaveAttribute(
     'data-chat-visual-state',

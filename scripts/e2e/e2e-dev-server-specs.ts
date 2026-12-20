@@ -1,5 +1,5 @@
-// Specs that load modules or stylesheets from the app's Vite dev server itself (`/@fs/...` imports,
-// `/src/...` stylesheets), so they cannot run against the e2e build. With E2E_SERVER=build (CI) they
+// Specs that need the app's Vite dev server itself (`/@fs/...` imports, `/src/...` stylesheets,
+// or DEV-only fixtures), so they cannot run against the e2e build. With E2E_SERVER=build (CI) they
 // run in playwright.config.ts's `dev-server` project, against a dev server that starts only in a run
 // that includes one of them, and scripts/e2e/e2e-playwright.ts keeps them together in one shard so a
 // train car boots that dev server once.
@@ -10,6 +10,8 @@ export const E2E_DEV_SERVER_SPECS: readonly string[] = [
   'apps/web/e2e/dev-add-project.spec.ts',
   'apps/web/e2e/workspace-updates.spec.ts',
   'apps/web/e2e/chat-transcript-composition.spec.ts',
+  // The Chat Canvas harness is guarded by import.meta.env.DEV in workspace navigation.
+  'apps/web/e2e/chat-canvas.spec.ts',
   'apps/web/e2e/source-control-app.spec.ts',
   'apps/web/e2e/source-control-shell.spec.ts',
   'apps/web/e2e/workspace-navigation-presentation.spec.ts',
