@@ -20,10 +20,10 @@ export class Toolbar {
     return this.root.getByRole('button', { name: /^(Collapse|Expand) contextual sidebar$/ })
   }
 
-  /** The trailing utilities toggle: Threads in the Agent view, the utility sidebar in Dev. */
+  /** The trailing utilities toggle: Tasks outside Dev, the utility sidebar in Dev. */
   get utilitiesToggle() {
     return this.root.getByRole('button', {
-      name: /^(Collapse|Expand) (threads|utility sidebar)$/,
+      name: /^(Collapse|Expand) (tasks(?:, .+)?|utility sidebar)$/,
     })
   }
 
