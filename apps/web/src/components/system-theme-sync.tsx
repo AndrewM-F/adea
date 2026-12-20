@@ -1,21 +1,25 @@
-// Follows the desktop's theme while the user has not picked a mode or a theme: applies each report
-// the shell sends, and stops when the user picks a mode or a theme (picking System follows again).
-// Rendered once by the desktop entry, inside the ThemeProvider; it renders nothing.
+// The desktop's theme in the app. System answers with the desktop's dark or light wherever the shell
+// reports one, and while the user has not picked a mode or a theme the desktop's theme is selected
+// too; picking a mode or a theme stops that (picking System follows again). Following keeps the
+// mode on System. Rendered once by the desktop entry, inside the ThemeProvider; it renders nothing.
 import { useTheme } from '@adea-ai/app-framework/appearance-host'
 import { defaultPreferenceStorage } from '@adea-ai/ui/lib/preference-store'
 import {
   SYSTEM_THEME_IMPORT_ID,
   catalogueThemeForSystem,
   followAfterSelectionChange,
+  followPatch,
   followSystemTheme,
   loadThemeLookup,
   setFollowSystemTheme,
   systemTheme,
   systemThemeDocument,
+  systemThemeSnapshot,
   type FollowedSelection,
   type SystemThemeSnapshot,
 } from '@adea-ai/workspace-ui/system-theme'
 import { createEffect, onCleanup } from 'solid-js'
+import { setDesktopColorScheme } from '../lib/desktop-color-scheme'
 import { watchDesktopSystemTheme } from '../lib/desktop-system-theme'
 import { watchTerminalAppearance } from '../lib/desktop-terminal-appearance'
 
@@ -48,6 +52,17 @@ export function SystemThemeSync() {
     return { appearance: mode, lightThemeId, darkThemeId }
   }
   let ours = followed()
+  // System is the desktop's dark or light, chosen or not. Before the first report the window keeps
+  // the scheme it started with (the last report, from storage), so a restart does not flicker.
+  createEffect(
+    () => {
+      const report = systemThemeSnapshot()
+      return report === undefined ? undefined : (report.appearance ?? null)
+    },
+    (scheme) => {
+      if (scheme !== undefined) setDesktopColorScheme(scheme)
+    }
+  )
   createEffect(followed, (current) => {
     const follow = followAfterSelectionChange(current, ours)
     ours = current
@@ -65,18 +80,13 @@ export function SystemThemeSync() {
       }
       const key = JSON.stringify(theme)
       if (key === applied || !theme.appearance) return
-      const mode = theme.appearance
+      const scheme = theme.appearance
       void themeIdFor(theme)
         .catch(() => undefined)
         .then((id) => {
           if (mine !== generation) return
           applied = key
-          const selection = appearance.selection()
-          const slot = mode === 'light' ? 'lightThemeId' : 'darkThemeId'
-          const patch: { mode?: typeof mode; lightThemeId?: string; darkThemeId?: string } = {
-            ...(selection.appearance === mode ? {} : { mode }),
-            ...(id === undefined || selection[slot] === id ? {} : { [slot]: id }),
-          }
+          const patch = followPatch(followed(), scheme, id)
           if (Object.keys(patch).length === 0) return
           ours = {
             appearance: patch.mode ?? ours.appearance,

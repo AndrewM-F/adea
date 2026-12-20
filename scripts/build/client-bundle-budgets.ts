@@ -1130,7 +1130,13 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // previous total: the renderer first-reply timing it merged), this change 9,123,836 / 3,099,243 /
   // 739 (+1,120 raw / +288 gzip, no new files); every view stays inside its cap. The total is set to
   // the measured build, its gzip rounded up to 256 bytes.
-  total: { rawBytes: 9_123_836, gzipBytes: 3_099_392, fileCount: 739 },
+  // 2026-12-20: the appearance stays System while Adea follows the Linux desktop's theme: a head
+  // script (in the boot group) answers the colour-scheme query with the desktop's dark or light, and
+  // following keeps the mode. Re-measured with `bun apps/desktop/scripts/client.ts` against main
+  // 2691eb4c on the same machine (9,123,836 raw / 3,099,396 gzip / 739 files): 9,125,882 raw /
+  // 3,100,073 gzip / 739 files (+2,046 raw / +677 gzip, the head script in startup). Every view stays
+  // inside its cap. The total is set to the measured build, its gzip rounded up to 256 bytes.
+  total: { rawBytes: 9_125_882, gzipBytes: 3_100_160, fileCount: 739 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
