@@ -13,6 +13,7 @@ import {
   protectDevBaseClone,
   refreshDevBaseClone,
   strayStamp,
+  trustDevBaseMise,
 } from '../scripts/main-worktree.ts'
 
 // Isolated from this machine's git configuration (global hooks, signing, identity), so the stash
@@ -295,4 +296,89 @@ describe('base clone protection', () => {
     expect(protectDevBaseClone({ run, worktreePath: clone }).ok).toBe(false)
     expect(run('git', ['config', 'core.hooksPath'], clone).output.trim()).toBe('')
   }, 30_000)
+})
+
+describe('the base clone’s mise config (Dec 20 omarchy run)', () => {
+  type Call = Readonly<{ command: string; args: readonly string[]; cwd: string }>
+  const recording = (status: number | null, output = '') => {
+    const calls: Call[] = []
+    return {
+      calls,
+      run: (command: string, args: readonly string[], cwd: string) => {
+        calls.push({ command, args, cwd })
+        return { status, output }
+      },
+    }
+  }
+
+  test('trusts the clone’s own .mise.toml, and only that file, on every launch', () => {
+    const clone = mkdtempSync(join(tmpdir(), 'adea-mise-'))
+    writeFileSync(join(clone, '.mise.toml'), '[tools]\nbun = "1.4.5"\n')
+    for (let launch = 0; launch < 2; launch += 1) {
+      const { calls, run: fake } = recording(0)
+      expect(trustDevBaseMise({ run: fake, worktreePath: clone })).toEqual({
+        ok: true,
+        trusted: true,
+      })
+      expect(calls).toEqual([
+        { command: 'mise', args: ['trust', join(clone, '.mise.toml')], cwd: clone },
+      ])
+    }
+  })
+
+  test('needs nothing without the file or without mise', () => {
+    const clone = mkdtempSync(join(tmpdir(), 'adea-mise-'))
+    const none = recording(0)
+    expect(trustDevBaseMise({ run: none.run, worktreePath: clone })).toEqual({
+      ok: true,
+      trusted: false,
+    })
+    expect(none.calls).toEqual([])
+    // No mise on PATH: the spawn never started, so it has no status.
+    const missing = recording(null)
+    expect(trustDevBaseMise({ run: missing.run, worktreePath: clone, exists: () => true })).toEqual(
+      { ok: true, trusted: false }
+    )
+  })
+
+  test('a refused trust stops the launch with the command to run', () => {
+    const clone = mkdtempSync(join(tmpdir(), 'adea-mise-'))
+    const refused = recording(1, 'mise ERROR permission denied\n')
+    const result = trustDevBaseMise({ run: refused.run, worktreePath: clone, exists: () => true })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.message).toContain('permission denied')
+      expect(result.message).toContain(`mise trust ${join(clone, '.mise.toml')}`)
+    }
+  })
+
+  test('with a real mise, a fast-forwarded config is trusted so bun runs there', () => {
+    const mise = Bun.which('mise')
+    if (!mise) return
+    const home = mkdtempSync(join(tmpdir(), 'adea-mise-home-'))
+    const clone = mkdtempSync(join(tmpdir(), 'adea-mise-'))
+    writeFileSync(join(clone, '.mise.toml'), '[env]\nADEA_MISE_PROBE = "1"\n')
+    const isolated = {
+      ...process.env,
+      MISE_DATA_DIR: join(home, 'data'),
+      MISE_STATE_DIR: join(home, 'state'),
+      MISE_CONFIG_DIR: join(home, 'config'),
+      MISE_CACHE_DIR: join(home, 'cache'),
+    }
+    const real = (command: string, args: readonly string[], cwd: string) => {
+      const result = Bun.spawnSync([command, ...args], {
+        cwd,
+        env: isolated,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      return { status: result.exitCode, output: `${result.stdout}${result.stderr}` }
+    }
+    expect(real(mise, ['env'], clone).output).toContain('not trusted')
+    expect(trustDevBaseMise({ run: real, worktreePath: clone })).toEqual({
+      ok: true,
+      trusted: true,
+    })
+    expect(real(mise, ['env'], clone).output).toContain('ADEA_MISE_PROBE')
+  })
 })

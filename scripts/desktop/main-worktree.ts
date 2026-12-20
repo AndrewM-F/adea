@@ -537,6 +537,43 @@ function setAsideStrayEdits({
   return { ok: true, stray: { patch, files, stash, count: changed.length } }
 }
 
+/** What trusting the base clone's mise config did: nothing to trust, no mise, or trusted. */
+export type DevBaseMiseTrust =
+  | Readonly<{ ok: true; trusted: boolean }>
+  | Readonly<{ ok: false; message: string }>
+
+/**
+ * Trusts the base clone's own `.mise.toml` with mise, so the install and build steps it runs next
+ * can start. Every `bun` and `node` on a mise machine is a shim, and a shim refuses to run in a
+ * directory whose config file mise has not trusted: a fast-forward that changed `.mise.toml` made
+ * the launch fail with "Config files in ... .mise.toml are not trusted" (Dec 20 omarchy run). The
+ * clone only ever holds `origin/main`, so its config is the repository's own. It runs on every
+ * launch, since a launch that failed after the fast-forward leaves nothing to fast-forward the
+ * next time. Only that one file is trusted, never a parent directory. A machine without mise, or a
+ * checkout without the file, needs nothing.
+ */
+export function trustDevBaseMise({
+  run,
+  worktreePath,
+  exists = existsSync,
+}: {
+  run: Run
+  worktreePath: string
+  exists?: (path: string) => boolean
+}): DevBaseMiseTrust {
+  const config = join(worktreePath, '.mise.toml')
+  if (!exists(config)) return { ok: true, trusted: false }
+  const trusted = run('mise', ['trust', config], worktreePath)
+  // A spawn that never started (no mise on PATH) has no status: nothing here runs through mise.
+  if (trusted.status === null) return { ok: true, trusted: false }
+  if (trusted.status !== 0)
+    return {
+      ok: false,
+      message: `mise could not trust ${config}${lastLine(trusted.output) ? `: ${lastLine(trusted.output)}` : ''}. Run \`mise trust ${config}\` and launch again`,
+    }
+  return { ok: true, trusted: true }
+}
+
 /**
  * Brings the base clone at `worktreePath` to `<remote>/<branch>` whatever was left in it:
  * local changes are saved to a private directory under `strayDir` and stashed, a checked-out branch is left

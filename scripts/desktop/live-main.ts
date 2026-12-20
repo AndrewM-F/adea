@@ -30,6 +30,7 @@ import {
   prepareDevBaseClone,
   protectDevBaseClone,
   refreshDevBaseClone,
+  trustDevBaseMise,
 } from './main-worktree.ts'
 import {
   type HostOperationFailure,
@@ -122,6 +123,11 @@ export const prepareMainWorktreeEffect = (
       yield* Effect.logInfo(`desktop main: kept local commits at ${updated.backup}`)
     if (updated.commits > 0 || updated.diverged)
       yield* Effect.logInfo(`desktop main: ${BRANCH} ${updated.message}`)
+
+    // The install and build below run `bun`, a mise shim on a mise machine, in the clone: mise must
+    // trust the clone's own config first, or a fast-forward that changed it stops the launch.
+    const mise = yield* hostSync(() => trustDevBaseMise({ run, worktreePath: worktree }))
+    if (!mise.ok) return yield* stop(mise.message)
 
     // Dependencies follow the lockfile, not the clock. The marker lives in the worktree's
     // node_modules, which is ignored by git, so a fresh worktree installs once and every later
