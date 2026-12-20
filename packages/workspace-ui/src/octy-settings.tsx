@@ -16,6 +16,8 @@ import {
 } from '@adea-ai/ui/components/ui/select'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
+import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
+import { isOctySpendCap, OCTY_SPEND_CAP_PRESETS_USD } from '@adea-ai/types/octy-spend-cap'
 import { useQueryClient } from '@tanstack/solid-query'
 import { notify } from '@adea-ai/app-ui/lib/notify'
 import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
@@ -299,6 +301,69 @@ export function OctyRunsOnSection(props: {
   )
 }
 
+/** "$50", the way a cap reads in its menu. */
+const capLabel = (capUsd: string) => `$${capUsd}`
+
+/**
+ * Settings › Octy › Who pays, "Spend cap": the most this workspace's Octy turns may spend and set
+ * aside on this computer's Pi host, from a few presets. The host refuses a turn that would go past
+ * it, and alerts at 40% of it. Shown only where this computer runs the host (Adea Desktop); a
+ * change restarts the host with the new cap.
+ */
+export function OctySpendCapRow(props: { client: AgentHqApiClient; workspaceId: string }) {
+  const [capUsd, setCapUsd] = createSignal<string>()
+  const [busy, setBusy] = createSignal(false)
+  createEffect(
+    () => props.workspaceId,
+    (workspaceId) => {
+      setCapUsd(undefined)
+      void props.client
+        .piHostSwitch(workspaceId)
+        .then((state) => {
+          if (workspaceId === props.workspaceId) setCapUsd(state.spendCapUsd)
+        })
+        .catch(() => undefined)
+    }
+  )
+  const change = async (next: string) => {
+    if (!isOctySpendCap(next) || next === capUsd()) return
+    const before = capUsd()
+    setCapUsd(next)
+    setBusy(true)
+    try {
+      const state = await props.client.setPiHostSpendCap(props.workspaceId, next)
+      setCapUsd(state.spendCapUsd ?? next)
+    } catch {
+      setCapUsd(before)
+      notify('error', 'Couldn’t change the spend cap. Try again.', { key: 'octy-spend-cap' })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Show when={capUsd()}>
+      {(current) => (
+        <SettingsRow
+          label="Spend cap"
+          help="The most Octy’s turns in this workspace may spend and set aside on this computer. A turn that would go past it doesn’t start. Changing it restarts Octy here."
+        >
+          <NativeSelect
+            aria-label="Spend cap"
+            size="sm"
+            disabled={busy()}
+            value={current()}
+            options={OCTY_SPEND_CAP_PRESETS_USD.map((preset) => ({
+              value: preset,
+              label: capLabel(preset),
+            }))}
+            onChange={(event) => void change(event.currentTarget.value)}
+          />
+        </SettingsRow>
+      )}
+    </Show>
+  )
+}
+
 type PayerChoice = Readonly<{ value: string; label: string; detail: string }>
 const ANY = 'any'
 
@@ -382,6 +447,7 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
           </Select>
         </div>
       </SettingsRow>
+      <OctySpendCapRow client={props.client} workspaceId={props.workspaceId} />
     </SettingsSection>
   )
 }

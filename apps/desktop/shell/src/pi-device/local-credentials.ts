@@ -11,6 +11,10 @@
 // allow-listed metadata; the key is in one outbound request body and never in a response, a log or
 // an error.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import {
+  isOctySpendCap,
+  type OctySpendCapUsd,
+} from '../../../../../packages/types/src/octy-spend-cap'
 
 import { API_KEY_PROVIDER_IDS } from '@adea-ai/types/model-providers'
 
@@ -76,6 +80,10 @@ export type PiHostControl = Readonly<{
   enabled?: () => boolean
   /** Turns the host on or off on this machine, and answers its status after. */
   setEnabled?: (enabled: boolean) => Promise<string>
+  /** The workspace's spend cap in dollars (Settings › Octy › Who pays, spend-cap.ts). */
+  spendCapUsd?: (workspaceId: string) => string
+  /** Sets the workspace's spend cap to one of the presets; the host restarts with it. */
+  setSpendCapUsd?: (workspaceId: string, capUsd: OctySpendCapUsd) => Promise<string>
 }>
 
 /** The Pi host this machine runs for one workspace, while it runs. */
@@ -267,8 +275,9 @@ async function startHost(
 }
 
 /**
- * The host's switch: GET answers its status and whether it may run; POST `{ enabled }` turns it on
- * or off. Only the workspace's managers may ask, as for Start.
+ * The host's switch: GET answers its status, whether it may run and the workspace's spend cap; POST
+ * `{ enabled }` turns it on or off, and `{ spendCapUsd }` sets the cap to one of the presets. Only
+ * the workspace's managers may ask, as for Start.
  */
 async function switchHost(
   request: Request,
@@ -286,16 +295,32 @@ async function switchHost(
   if (!access) return failure(403, 'forbidden')
   if (request.method === 'POST') {
     const body = parseJson(text)
-    if (!isRecord(body) || typeof body.enabled !== 'boolean') return failure(400, 'invalid_request')
-    if (!control.setEnabled) return failure(501, 'not_supported')
-    try {
-      await control.setEnabled(body.enabled)
-    } catch {
-      return failure(503, 'pi_host_switch_failed')
+    if (!isRecord(body)) return failure(400, 'invalid_request')
+    if ('spendCapUsd' in body) {
+      if (!isOctySpendCap(body.spendCapUsd) || 'enabled' in body)
+        return failure(400, 'invalid_request')
+      if (!control.setSpendCapUsd) return failure(501, 'not_supported')
+      try {
+        await control.setSpendCapUsd(workspaceId, body.spendCapUsd)
+      } catch {
+        return failure(503, 'pi_host_spend_cap_failed')
+      }
+    } else {
+      if (typeof body.enabled !== 'boolean') return failure(400, 'invalid_request')
+      if (!control.setEnabled) return failure(501, 'not_supported')
+      try {
+        await control.setEnabled(body.enabled)
+      } catch {
+        return failure(503, 'pi_host_switch_failed')
+      }
     }
   }
   const status = hostUnavailableReason(control) ?? 'host_starting'
-  return answer({ status, enabled: control.enabled?.() ?? true })
+  return answer({
+    status,
+    enabled: control.enabled?.() ?? true,
+    ...(control.spendCapUsd ? { spendCapUsd: control.spendCapUsd(workspaceId) } : {}),
+  })
 }
 
 const answer = (body: unknown, status = 200) =>

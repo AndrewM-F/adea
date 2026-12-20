@@ -854,8 +854,8 @@ describe('Pi device host', () => {
       CONTROL_PLANE_BIND_HOST: '127.0.0.1',
       LOCAL_CONTROL_PLANE_PORT: '3210',
       PI_HOST_CHILD_WORKSPACE_ID: CP_WORKSPACE,
-      PI_HOST_SPEND_CAP_USD: '25',
-      PI_HOST_SPEND_ALERT_USD: '10',
+      PI_HOST_SPEND_CAP_USD: '50',
+      PI_HOST_SPEND_ALERT_USD: '20',
       // The packaged host accepts only an origin-only issuer; the node issuer's path is for Adea.
       CONTROL_PLANE_SERVICE_AUTH_ISSUER: 'https://runtime-nodes.adea.invalid/',
       PI_HOST_RELAY_WORKSPACE_ID: CP_WORKSPACE,
@@ -1750,6 +1750,28 @@ describe('Pi device manager', () => {
       localWorkspace = WORKSPACE
       await instance.reconcile()
       expect(hostInputs.at(-1)!.cortana?.agentToken).toBe('lane-b')
+    } finally {
+      instance.stop()
+    }
+  })
+
+  test('a new spend cap restarts the host once, with that cap', async () => {
+    let cap = '50'
+    const { instance, hostInputs, stopped } = manager({
+      spendCapUsd: (workspaceId) => (workspaceId === WORKSPACE ? cap : undefined),
+      fetchImpl: (async () => {
+        throw new TypeError('offline')
+      }) as typeof fetch,
+    })
+    try {
+      await instance.reconcile()
+      expect(hostInputs[0]!.spendCapUsd).toBe('50')
+      cap = '250'
+      await instance.reconcile()
+      await instance.reconcile()
+      expect(hostInputs).toHaveLength(2)
+      expect(stopped).toEqual(['host'])
+      expect(hostInputs[1]!.spendCapUsd).toBe('250')
     } finally {
       instance.stop()
     }

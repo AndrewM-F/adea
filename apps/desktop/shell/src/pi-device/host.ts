@@ -46,14 +46,19 @@ import {
   type LegacyStoreInspection,
 } from './legacy-host'
 import { recordPiStoreRuntime } from './pi-store-runtime'
+import { piHostSpendAlertUsd } from './spend-cap'
+import { OCTY_DEFAULT_SPEND_CAP_USD } from '../../../../../packages/types/src/octy-spend-cap'
 import { recordPiHostPid } from './stale-host'
 import type { PiDeviceIdentity } from './identity'
 import { PI_DEVICE_LOCAL_KEY_ID } from './local-credentials'
 import type { PiDevicePairing } from './pairing'
 
-/** The local spend limits, per workspace, enforced by the host itself. */
-export const PI_HOST_SPEND_CAP_USD = '25'
-export const PI_HOST_SPEND_ALERT_USD = '10'
+/**
+ * The local spend limits a workspace runs with until someone picks another cap in Settings › Octy
+ * (spend-cap.ts), enforced by the host itself. The alert is 40% of the cap.
+ */
+export const PI_HOST_SPEND_CAP_USD = OCTY_DEFAULT_SPEND_CAP_USD
+export const PI_HOST_SPEND_ALERT_USD = piHostSpendAlertUsd(OCTY_DEFAULT_SPEND_CAP_USD)
 /**
  * A test or certification run on its own data directory may lower the limits above so it can reach
  * them without real spend. Ignored, with a log line, anywhere else.
@@ -333,17 +338,21 @@ export function verifyPiHostBundle(bundle: PiHostBundle): boolean {
 export type PiHostSpendLimits = Readonly<{ capUsd: string; alertUsd: string }>
 
 /**
- * The spend limits the host runs with: the defaults, or a lower test override. The override is
- * honoured only when `ADEA_DATA_DIR` names a directory other than the default install's, so it can
- * only ever govern a store an isolated run created. It can only lower the limits: each value must
- * be a positive amount, the cap at most $25, the alert at most $10 and at most the cap. An alert
- * left unset follows a lower cap down. Anything else is ignored whole and logged.
+ * The spend limits the host runs with: the workspace's chosen cap (Settings › Octy, spend-cap.ts)
+ * with its alert at 40%, the defaults when none was chosen, or a lower test override. The override
+ * is honoured only when `ADEA_DATA_DIR` names a directory other than the default install's, so it
+ * can only ever govern a store an isolated run created. It can only lower the limits: each value
+ * must be a positive amount, the cap at most the chosen cap, the alert at most its alert and at most
+ * the cap. An alert left unset follows a lower cap down. Anything else is ignored whole and logged.
  */
 export function piHostSpendLimits(
   env: Readonly<Record<string, string | undefined>>,
-  log: (line: string) => void = (line) => console.warn(line)
+  log: (line: string) => void = (line) => console.warn(line),
+  /** The workspace's chosen cap, in dollars; the default when absent. */
+  chosenCapUsd?: string
 ): PiHostSpendLimits {
-  const defaults = { capUsd: PI_HOST_SPEND_CAP_USD, alertUsd: PI_HOST_SPEND_ALERT_USD }
+  const chosen = chosenCapUsd ?? PI_HOST_SPEND_CAP_USD
+  const defaults = { capUsd: chosen, alertUsd: piHostSpendAlertUsd(chosen) }
   const cap = env[TEST_SPEND_CAP_ENV]
   const alert = env[TEST_SPEND_ALERT_ENV]
   if (!cap && !alert) return defaults
@@ -413,11 +422,13 @@ export function piHostEnvironment(
     inherited?: Record<string, string | undefined>
     /** Where an ignored or applied test spend override is reported. */
     log?: (line: string) => void
+    /** The workspace's spend cap from Settings › Octy, in dollars; the default when absent. */
+    spendCapUsd?: string
   }>
 ): Record<string, string> {
   const { pairing, cortana } = input
   const inherited = input.inherited ?? (process.env as Record<string, string | undefined>)
-  const spend = piHostSpendLimits(inherited, input.log)
+  const spend = piHostSpendLimits(inherited, input.log, input.spendCapUsd)
   return buildComponentEnv(inherited, {
     PI_DURABLE_HOSTED: '1',
     PI_HOST_MACHINE: input.machine ?? 'desktop',
@@ -795,6 +806,8 @@ export function startPiHost(
     cortana?: CortanaWorkspaceAccess
     /** Octy's machines bridge; sent only to a bundle that takes it (`PiHostBundle.octyMachines`). */
     octyMachines?: PiHostOctyMachines
+    /** The workspace's spend cap from Settings › Octy, in dollars (spend-cap.ts). */
+    spendCapUsd?: string
     /** The executable that runs the bundle; the shell's own Bun by default. */
     runtime?: string
     spawn?: PiHostSpawn

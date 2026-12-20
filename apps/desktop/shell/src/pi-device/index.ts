@@ -306,6 +306,11 @@ export function createPiDeviceManager(
      * and given its agent token; a change of either restarts the host on the next reconcile.
      */
     cortanaLane?: (workspaceId: string) => CortanaWorkspaceAccess | undefined
+    /**
+     * The workspace's spend cap in dollars (Settings › Octy › Who pays, spend-cap.ts). Read on
+     * every reconcile; a change restarts the host with the new cap, as a new Cortana lane does.
+     */
+    spendCapUsd?: (workspaceId: string) => string | undefined
     /** The executable that runs the pi-host bundle; this process's own Bun when not named. */
     runtime?: string
     /**
@@ -596,16 +601,34 @@ export function createPiDeviceManager(
       localWorkspaceId && UUID.test(localWorkspaceId)
         ? options.cortanaLane?.(localWorkspaceId)
         : undefined
+    const spendCapUsd = workspaceId ? options.spendCapUsd?.(workspaceId) : undefined
+    const localSpendCapUsd = localWorkspaceId ? options.spendCapUsd?.(localWorkspaceId) : undefined
     // The session's id, not its credential: a refresh rotates the credential of the same session.
     const scope = [session?.sessionId, workspaceId, localWorkspaceId]
-    const key = JSON.stringify([...scope, cortana?.contextEndpoint, cortana?.agentToken])
+    const key = JSON.stringify([
+      ...scope,
+      cortana?.contextEndpoint,
+      cortana?.agentToken,
+      spendCapUsd,
+    ])
     const localKey = JSON.stringify([
       'device-local',
       ...scope,
       localCortana?.contextEndpoint,
       localCortana?.agentToken,
+      localSpendCapUsd,
     ])
-    return { session, workspaceId, localWorkspaceId, cortana, localCortana, key, localKey }
+    return {
+      session,
+      workspaceId,
+      localWorkspaceId,
+      cortana,
+      localCortana,
+      spendCapUsd,
+      localSpendCapUsd,
+      key,
+      localKey,
+    }
   }
 
   const targetIsCurrent = (expected: ReturnType<typeof readTarget>, capturedGeneration: number) => {
@@ -640,7 +663,7 @@ export function createPiDeviceManager(
       if (managerStopped || capturedGeneration !== generation) return 'idle'
       return stopped ? 'credential_store_unavailable' : 'host_not_ready'
     }
-    const { session, workspaceId, cortana, key } = target
+    const { session, workspaceId, cortana, spendCapUsd, key } = target
     if (relayUpdateRequiredFor !== key) relayUpdateRequiredFor = undefined
     if (relayRevokedFor !== key) relayRevokedFor = undefined
     if (running?.state === 'store_held') {
@@ -801,6 +824,7 @@ export function createPiDeviceManager(
       ...workspaceFoldersFile(),
       ...(options.machine ? { machine: options.machine } : {}),
       ...(cortana ? { cortana } : {}),
+      ...(spendCapUsd ? { spendCapUsd } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
       onSpendAlert: (alert) => {
         if (running?.host === host || running === undefined) spendAlert = alert
@@ -1176,7 +1200,12 @@ export function createPiDeviceManager(
     target: ReturnType<typeof readTarget>,
     capturedGeneration: number
   ): Promise<PiDeviceStatus> {
-    const { localWorkspaceId, localKey: key, localCortana: cortana } = target
+    const {
+      localWorkspaceId,
+      localKey: key,
+      localCortana: cortana,
+      localSpendCapUsd: spendCapUsd,
+    } = target
     if (running?.key === key && running.state !== 'store_held') return hostStatus(running)
     if (!(await stopRunning())) return 'host_not_ready'
     if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
@@ -1206,6 +1235,7 @@ export function createPiDeviceManager(
       ...workspaceFoldersFile(),
       ...(options.machine ? { machine: options.machine } : {}),
       ...(cortana ? { cortana } : {}),
+      ...(spendCapUsd ? { spendCapUsd } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
       onSpendAlert: (alert) => {
         if (running?.host === host || running === undefined) spendAlert = alert

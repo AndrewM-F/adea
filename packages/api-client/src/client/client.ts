@@ -972,8 +972,21 @@ export class AgentHqApiClient {
    * The workspace machine's Pi host as Settings › Machines › Octy shows it: its status
    * (`PiDeviceStatus`) and whether the person lets it run there.
    */
-  async piHostSwitch(workspaceId: string): Promise<Readonly<{ status: string; enabled: boolean }>> {
+  async piHostSwitch(
+    workspaceId: string
+  ): Promise<Readonly<{ status: string; enabled: boolean; spendCapUsd?: string }>> {
     return this.request(controlPlanePath(workspaceId, 'provider-keys/host'))
+  }
+
+  /**
+   * Sets the workspace's spend cap on this machine's Pi host (Settings › Octy › Who pays), one of
+   * the presets in dollars; the host restarts with it. Answers the switch after.
+   */
+  async setPiHostSpendCap(
+    workspaceId: string,
+    spendCapUsd: string
+  ): Promise<Readonly<{ status: string; enabled: boolean; spendCapUsd?: string }>> {
+    return this.postJson(controlPlanePath(workspaceId, 'provider-keys/host'), { spendCapUsd })
   }
 
   /** Turns the machine's Pi host on or off; answers its status after. */

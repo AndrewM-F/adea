@@ -622,6 +622,71 @@ describe('Settings › Machines › Octy turns the Pi host on or off', () => {
   })
 })
 
+describe('Settings › Octy › Who pays sets the workspace spend cap', () => {
+  const SWITCH = `${KEYS}/host`
+  const capped = () => {
+    const caps = new Map<string, string>()
+    const calls: Array<[string, string]> = []
+    return {
+      calls,
+      control: {
+        status: () => 'running',
+        start: async () => 'running',
+        enabled: () => true,
+        spendCapUsd: (workspaceId: string) => caps.get(workspaceId) ?? '50',
+        setSpendCapUsd: async (
+          workspaceId: string,
+          capUsd: '25' | '50' | '100' | '250' | '500'
+        ) => {
+          calls.push([workspaceId, capUsd])
+          caps.set(workspaceId, capUsd)
+          return 'host_starting'
+        },
+      },
+    }
+  }
+
+  test('reads the cap with the switch, and a manager can pick a preset', async () => {
+    const h = harness({ running: false })
+    const host = capped()
+    const read = await handlePiDeviceCredentialRequest(request(SWITCH, { method: 'GET' }), {
+      ...h.context,
+      control: host.control,
+    })
+    expect(await read!.json()).toEqual({ status: 'running', enabled: true, spendCapUsd: '50' })
+    const raised = await handlePiDeviceCredentialRequest(
+      request(SWITCH, { method: 'POST', body: JSON.stringify({ spendCapUsd: '100' }) }),
+      { ...h.context, control: host.control }
+    )
+    expect(await raised!.json()).toEqual({ status: 'running', enabled: true, spendCapUsd: '100' })
+    expect(host.calls).toEqual([[WORKSPACE, '100']])
+  })
+
+  test('refuses a cap that is not a preset, a mixed body and a non-manager', async () => {
+    const h = harness({ running: false })
+    const host = capped()
+    for (const body of [
+      { spendCapUsd: '75' },
+      { spendCapUsd: 100 },
+      { spendCapUsd: '1000' },
+      { spendCapUsd: '100', enabled: false },
+    ]) {
+      const refused = await handlePiDeviceCredentialRequest(
+        request(SWITCH, { method: 'POST', body: JSON.stringify(body) }),
+        { ...h.context, control: host.control }
+      )
+      expect(refused?.status).toBe(400)
+    }
+    const outsider = harness({ running: false, manager: false })
+    const forbidden = await handlePiDeviceCredentialRequest(
+      request(SWITCH, { method: 'POST', body: JSON.stringify({ spendCapUsd: '500' }) }),
+      { ...outsider.context, control: host.control }
+    )
+    expect(forbidden?.status).toBe(403)
+    expect(host.calls).toEqual([])
+  })
+})
+
 describe('request bodies on loopback', () => {
   test('a chunked body with no declared length is cut off at the cap, not buffered whole', async () => {
     let pulled = 0

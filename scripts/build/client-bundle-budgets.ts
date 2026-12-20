@@ -1176,11 +1176,19 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // / +1,370 gzip, Chat +5 gzip). Not measured on macOS; the total's gzip adds the 459-byte macOS
   // gap measured above and rounds up to 256 bytes. Startup raw is rounded up to 100 bytes; Chat's
   // gzip and the total raw are set to the measured build.
-  total: { rawBytes: 9_151_211, gzipBytes: 3_109_376, fileCount: 740 },
-  startup: { rawBytes: 1_423_200, gzipBytes: 514_000 },
+  // 2026-12-20: a machine refusal is the turn's first reason, with the spend cap as a toast that
+  // opens Settings › Octy (!1980), and Settings › Octy › Who pays sets the workspace spend cap.
+  // Re-measured on Linux with `bun apps/desktop/scripts/client.ts`: main b04e114 9,153,667 raw /
+  // 3,109,215 gzip / 740 files (startup 1,423,161 / 506,866, Chat 347,814 / 132,019: !1980 is
+  // already past Chat's raw cap); this change 9,154,800 / 3,109,794 / 740 (+1,133 raw / +579 gzip,
+  // no new files; startup +93 raw, Chat +26 gzip). Not measured on macOS; the total's gzip adds the
+  // 459-byte macOS gap measured above and rounds up to 256 bytes. Startup raw is rounded up to 100
+  // bytes; Chat's caps and the total raw are set to the measured build.
+  total: { rawBytes: 9_154_800, gzipBytes: 3_110_400, fileCount: 740 },
+  startup: { rawBytes: 1_423_300, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 346_350, gzipBytes: 131_649 },
+    chat: { rawBytes: 347_814, gzipBytes: 132_045 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

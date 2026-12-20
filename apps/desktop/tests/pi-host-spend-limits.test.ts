@@ -14,7 +14,7 @@ import {
 import { defaultDesktopDataDir } from '../shell/src/desktop-profile'
 
 const HOME = '/Users/a'
-const DEFAULTS = { capUsd: '25', alertUsd: '10' }
+const DEFAULTS = { capUsd: '50', alertUsd: '20' }
 const DEFAULT_DIR = defaultDesktopDataDir(HOME, process.platform, {})
 const ISOLATED = { HOME, ADEA_DATA_DIR: '/private/tmp/adea-live-cert/data' }
 
@@ -23,9 +23,9 @@ function limits(env: Record<string, string | undefined>) {
   return { limits: piHostSpendLimits(env, (line) => lines.push(line)), lines }
 }
 
-test('the default limits are unchanged', () => {
-  expect(PI_HOST_SPEND_CAP_USD).toBe('25')
-  expect(PI_HOST_SPEND_ALERT_USD).toBe('10')
+test('the default limits: a $50 cap, alerting at 40%', () => {
+  expect(PI_HOST_SPEND_CAP_USD).toBe('50')
+  expect(PI_HOST_SPEND_ALERT_USD).toBe('20')
   expect(TEST_SPEND_CAP_ENV).toBe('ADEA_TEST_SPEND_CAP_USD')
   expect(TEST_SPEND_ALERT_ENV).toBe('ADEA_TEST_SPEND_ALERT_USD')
   expect(limits({ HOME })).toEqual({ limits: DEFAULTS, lines: [] })
@@ -66,15 +66,15 @@ describe('an isolated data directory honours a lower override', () => {
       capUsd: '1',
       alertUsd: '1',
     })
-    expect(limits({ ...ISOLATED, [TEST_SPEND_CAP_ENV]: '20' }).limits).toEqual({
-      capUsd: '20',
-      alertUsd: '10',
+    expect(limits({ ...ISOLATED, [TEST_SPEND_CAP_ENV]: '40' }).limits).toEqual({
+      capUsd: '40',
+      alertUsd: '20',
     })
   })
 
   test('the alert alone may be lowered', () => {
     expect(limits({ ...ISOLATED, [TEST_SPEND_ALERT_ENV]: '0.000001' }).limits).toEqual({
-      capUsd: '25',
+      capUsd: '50',
       alertUsd: '0.000001',
     })
   })
@@ -101,10 +101,10 @@ describe('an isolated data directory honours a lower override', () => {
 
 describe('raising the limits is refused', () => {
   test.each([
-    [{ [TEST_SPEND_CAP_ENV]: '25.000001' }, 'may only be lowered'],
+    [{ [TEST_SPEND_CAP_ENV]: '50.000001' }, 'may only be lowered'],
     [{ [TEST_SPEND_CAP_ENV]: '100' }, 'may only be lowered'],
-    [{ [TEST_SPEND_ALERT_ENV]: '10.5' }, 'may only be lowered'],
-    [{ [TEST_SPEND_CAP_ENV]: '1', [TEST_SPEND_ALERT_ENV]: '10.01' }, 'may only be lowered'],
+    [{ [TEST_SPEND_ALERT_ENV]: '20.5' }, 'may only be lowered'],
+    [{ [TEST_SPEND_CAP_ENV]: '1', [TEST_SPEND_ALERT_ENV]: '20.01' }, 'may only be lowered'],
   ])('%p', (override, reason) => {
     const run = limits({ ...ISOLATED, ...override })
     expect(run.limits).toEqual(DEFAULTS)
@@ -138,5 +138,47 @@ describe('an invalid override is refused whole', () => {
     const run = limits({ ...ISOLATED, [TEST_SPEND_CAP_ENV]: '1', [TEST_SPEND_ALERT_ENV]: '2' })
     expect(run.limits).toEqual(DEFAULTS)
     expect(run.lines.join('\n')).toContain('the alert must not exceed the cap')
+  })
+})
+
+describe('the cap the workspace picked in Settings › Octy', () => {
+  test('sets the cap, with its alert at 40%', () => {
+    const lines: string[] = []
+    const log = (line: string) => lines.push(line)
+    expect(piHostSpendLimits({ HOME }, log, '25')).toEqual({ capUsd: '25', alertUsd: '10' })
+    expect(piHostSpendLimits({ HOME }, log, '100')).toEqual({ capUsd: '100', alertUsd: '40' })
+    expect(piHostSpendLimits({ HOME }, log, '500')).toEqual({ capUsd: '500', alertUsd: '200' })
+    expect(lines).toEqual([])
+  })
+
+  test('a test run may still only lower it', () => {
+    const lines: string[] = []
+    const log = (line: string) => lines.push(line)
+    expect(piHostSpendLimits({ ...ISOLATED, [TEST_SPEND_CAP_ENV]: '0.05' }, log, '100')).toEqual({
+      capUsd: '0.05',
+      alertUsd: '0.05',
+    })
+    expect(piHostSpendLimits({ ...ISOLATED, [TEST_SPEND_CAP_ENV]: '250' }, log, '100')).toEqual({
+      capUsd: '100',
+      alertUsd: '40',
+    })
+    expect(lines.at(-1)).toContain('may only be lowered (at most $100)')
+  })
+
+  test('reaches the host environment', () => {
+    const env = piHostEnvironment({
+      dataDir: '/tmp/pi-host',
+      port: 3210,
+      pairing: {
+        controlPlaneWorkspaceId: 'ws_cap',
+        assertionIssuer: 'https://runtime-nodes.adea.invalid/nodes/rn_cap',
+      } as never,
+      localServicePublicKey: 'public-key',
+      inherited: { HOME },
+      spendCapUsd: '250',
+      log: () => undefined,
+    })
+    expect(env.PI_HOST_SPEND_CAP_USD).toBe('250')
+    expect(env.PI_HOST_SPEND_ALERT_USD).toBe('100')
   })
 })

@@ -21,6 +21,11 @@
       "development": "./src/index.ts",
       "import": "./dist/index.js"
     },
+    "./octy-spend-cap": {
+      "types": "./dist/octy-spend-cap.d.ts",
+      "development": "./src/octy-spend-cap.ts",
+      "import": "./dist/octy-spend-cap.js"
+    },
     "./first-reply-latency": {
       "types": "./dist/first-reply-latency.d.ts",
       "development": "./src/first-reply-latency.ts",

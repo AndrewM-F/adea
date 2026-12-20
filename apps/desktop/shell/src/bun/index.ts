@@ -250,6 +250,8 @@ import {
   createFamilyDriver,
 } from '../dev-runtime/harness/claude-stream-driver'
 import { createPiHostSwitch, piHostSwitchPath } from '../pi-device/host-switch'
+import { createPiHostSpendCaps, piHostSpendCapPath } from '../pi-device/spend-cap'
+import type { OctySpendCapUsd } from '../../../../../packages/types/src/octy-spend-cap'
 import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-credentials'
 import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
@@ -1080,6 +1082,9 @@ if (!clientOnly && !nonessentialTrafficDisabled())
 // Settings › Machines › Octy turns the host off (and on again): off stops it and keeps it stopped,
 // across restarts too, until the person turns it on.
 const piHostSwitch = createPiHostSwitch(piHostSwitchPath(DATA_DIR))
+// Settings › Octy › Who pays: each workspace's spend cap. The next reconcile restarts the host
+// with it (pi-device/spend-cap.ts).
+const piHostSpendCaps = createPiHostSpendCaps(piHostSpendCapPath(DATA_DIR))
 const piHostControl = {
   status: () => (clientOnly ? 'disabled' : (piDevice.status() ?? 'host_starting')),
   start: () => (clientOnly ? Promise.resolve('disabled' as const) : piDevice.start()),
@@ -1088,6 +1093,12 @@ const piHostControl = {
     if (clientOnly) return 'disabled' as const
     piHostSwitch.setEnabled(enabled)
     return enabled ? piDevice.start() : piDevice.reconcile()
+  },
+  spendCapUsd: (workspaceId: string) => piHostSpendCaps.capUsd(workspaceId),
+  setSpendCapUsd: async (workspaceId: string, capUsd: OctySpendCapUsd) => {
+    if (clientOnly) return 'disabled' as const
+    piHostSpendCaps.setCapUsd(workspaceId, capUsd)
+    return piDevice.reconcile()
   },
 }
 /** How long the boot waits on the Cortana add-on before starting the Pi host without its lane. */
@@ -2105,6 +2116,7 @@ const piDevice = createPiDeviceManager({
   localWorkspaceId: () => identity.currentScope().workspaceId,
   displayName: machineName(),
   enabled: () => !clientOnly && piHostSwitch.enabled(),
+  spendCapUsd: (workspaceId: string) => piHostSpendCaps.capUsd(workspaceId),
   platform: `${process.platform}-${process.arch}`,
   softwareVersion: APP_VERSION,
   // Kept in the shell's on-disk log too (shell-log.ts): a packaged app's stderr goes nowhere, and
