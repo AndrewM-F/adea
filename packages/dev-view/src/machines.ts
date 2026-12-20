@@ -36,6 +36,7 @@ export {
   buildMachineDirectory,
   findMachineEntry,
   type DirectoryEntry,
+  type DirectoryRoute,
   type MachinePage,
 } from './machines/machine-directory'
 // Settings › Sync › Folders: folder pairs kept in step with directly paired machines (adea#317).

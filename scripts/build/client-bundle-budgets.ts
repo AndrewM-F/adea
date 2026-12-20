@@ -1154,7 +1154,13 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 130,815), this change 9,136,087 / 3,103,576 / 739 (+3,864 raw / +1,123 gzip, no new files;
   // Chat +2,460 raw / +817 gzip, startup +569 raw / +153 gzip inside its cap). The total and
   // Chat's caps are set to the measured build, the total's gzip rounded up to 256 bytes.
-  total: { rawBytes: 9_136_087, gzipBytes: 3_103_744, fileCount: 739 },
+  // 2026-12-20: Settings › Machines lists one row per machine with its paths under it, a Forget
+  // confirm dialog, and Who can control this computer grouped by machine. Re-measured with
+  // `bun apps/desktop/scripts/client.ts` on main f026579 plus this change: 9,144,353 raw /
+  // 3,105,964 gzip / 739 files, against main's 9,136,087 / 3,103,576 / 739 (+8,266 raw / +2,388
+  // gzip, no new files). Every startup and view cap holds. The total is set to the measured build,
+  // its gzip rounded up to 256 bytes.
+  total: { rawBytes: 9_144_353, gzipBytes: 3_106_048, fileCount: 739 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

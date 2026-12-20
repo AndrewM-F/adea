@@ -245,6 +245,14 @@ export type MachinesSectionParts = Readonly<{
   action: JSX.Element
   rows: JSX.Element
   clientOnly: () => boolean
+  /**
+   * Every directory row, the ones the frame draws itself included, so a frame that draws an SSH or
+   * direct machine as a way into one of its own machines can still offer that way's controls.
+   */
+  entries?: () => readonly DirectoryEntry[]
+  /** Reconnect or remove one way into a machine, as the directory's own rows do. */
+  onReconnectRoute?: (route: DirectoryRoute) => void
+  onRemoveRoute?: (route: DirectoryRoute) => void
 }>
 
 /**
@@ -598,6 +606,17 @@ export function MachinesPane(props: {
     </>
   )
 
+  const reconnectRoute = (route: DirectoryRoute) => {
+    if (route.via === 'ssh') props.onReconnect(route.machine.name)
+    else if (route.via === 'direct') props.onCheckDirect?.(route.machine.id)
+    else if (route.via === 'account') props.onRefreshPeers?.()
+  }
+  const removeRoute = (route: DirectoryRoute) => {
+    if (route.via === 'ssh') props.onRemove(route.machine.name)
+    else if (route.via === 'direct') props.onRemoveDirect?.(route.machine.id)
+    else if (route.via === 'account') showPairedMachines()
+  }
+
   /** Settings: one row per machine, this computer first, with its folders and Edit under it. */
   const directoryView = () => (
     <MachineDirectoryList
@@ -606,16 +625,8 @@ export function MachinesPane(props: {
       }
       busy={props.busy}
       onOpenMachinePage={props.onOpenMachinePage}
-      onReconnect={(route) => {
-        if (route.via === 'ssh') props.onReconnect(route.machine.name)
-        else if (route.via === 'direct') props.onCheckDirect?.(route.machine.id)
-        else if (route.via === 'account') props.onRefreshPeers?.()
-      }}
-      onRemove={(route) => {
-        if (route.via === 'ssh') props.onRemove(route.machine.name)
-        else if (route.via === 'direct') props.onRemoveDirect?.(route.machine.id)
-        else if (route.via === 'account') showPairedMachines()
-      }}
+      onReconnect={reconnectRoute}
+      onRemove={removeRoute}
       {...(props.onPairNearby ? { onPairNearby: () => openAdd('nearby') } : {})}
       actions={(entry) => {
         const ssh = sshOf(entry)
@@ -925,6 +936,9 @@ export function MachinesPane(props: {
             action: addButton(),
             rows: body(),
             clientOnly: () => props.clientOnly === true,
+            entries: directory,
+            onReconnectRoute: reconnectRoute,
+            onRemoveRoute: removeRoute,
           })
         }
       </Show>

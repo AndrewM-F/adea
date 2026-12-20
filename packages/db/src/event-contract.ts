@@ -95,6 +95,11 @@ export const WORKSPACE_EVENT_CONTRACTS = {
     aggregateType: 'project',
     aggregateIdKey: 'projectId',
   },
+  'runtime_node.forgotten': {
+    schemaVersion: 1,
+    aggregateType: 'runtime_node',
+    aggregateIdKey: 'runtimeNodeId',
+  },
   'runtime_node.key_rotated': {
     schemaVersion: 1,
     aggregateType: 'runtime_node',

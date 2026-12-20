@@ -55,6 +55,40 @@ export function grantDescription(grant: MachineControlGrant): string {
   return parts.join(' · ')
 }
 
+/** One peer's grants, listed as one row: a machine once however many ways it connects. */
+export type GrantGroup = Readonly<{
+  key: string
+  label: string
+  grants: readonly MachineControlGrant[]
+}>
+
+/**
+ * Groups the live grants by the machine they are for, so a computer that controls this one through
+ * the account and over SSH (or from two installs of Adea) is listed once. A machine is known by the
+ * name its grants carry; sessions and Octy stay one row per grant.
+ */
+export function grantsByMachine(grants: readonly MachineControlGrant[]): GrantGroup[] {
+  const groups = new Map<string, MachineControlGrant[]>()
+  for (const grant of grants) {
+    const key =
+      grant.peerKind === 'machine' ? `machine:${grant.peerLabel.trim().toLowerCase()}` : grant.id
+    groups.set(key, [...(groups.get(key) ?? []), grant])
+  }
+  return [...groups].map(([key, members]) => ({
+    key,
+    label: members[0]!.peerLabel,
+    grants: members,
+  }))
+}
+
+/** What a machine row with several grants says: how it connects, each way once. */
+export function grantGroupDescription(group: GrantGroup): string {
+  if (group.grants.length === 1) return grantDescription(group.grants[0]!)
+  const ways = [...new Set(group.grants.map((grant) => VIA_LABEL[grant.via]))]
+  const both = group.grants.some((grant) => grant.direction === 'both')
+  return ['Machine', ...ways, ...(both ? ['Both ways'] : [])].join(' · ')
+}
+
 /** The reads and the one action, apart from rendering so they test without a DOM. */
 export function createControlLinksController(readContext: DevUtilityContextReader) {
   const fences = createDevUtilityFenceSource(() => readContext())
@@ -95,13 +129,15 @@ export function createControlLinksController(readContext: DevUtilityContextReade
   ): readonly T[] =>
     value?.contextKey !== undefined && value.contextKey === key()?.key ? value.items : []
 
-  const revoke = async (id: string) => {
+  /** Revokes one grant, or every grant of one machine. */
+  const revoke = async (ids: string | readonly string[]) => {
     const fence = fences.capture('scope')
     if (!fence || busy()) return
     setBusy(true)
     setError(undefined)
     try {
-      await executeDevUtilityCommand(fence, 'dev.machine.grantRevoke', { id })
+      for (const id of typeof ids === 'string' ? [ids] : ids)
+        await executeDevUtilityCommand(fence, 'dev.machine.grantRevoke', { id })
       setTick((value) => value + 1)
     } catch (failure) {
       if (!isDevUtilityContextChanged(failure)) setError("Couldn't revoke that access.")
@@ -142,9 +178,11 @@ export function ControlLinksPane(props: {
   links: readonly MachineControlLink[]
   busy: boolean
   error?: string | undefined
-  onRevoke: (id: string) => void
+  /** Revokes one grant, or every grant of one machine. */
+  onRevoke: (ids: string | readonly string[]) => void
 }) {
   const live = () => props.grants.filter((grant) => grant.revokedAt === undefined)
+  const groups = () => grantsByMachine(live())
   createNoticeToast(() => props.error, { key: 'control-links-error' })
   return (
     <>
@@ -165,34 +203,43 @@ export function ControlLinksPane(props: {
             aria-label="Machines that can control this one"
             class="flex flex-col divide-y divide-border"
           >
-            <For each={live()}>
-              {(grant) => (
-                <li>
-                  <HostRow
-                    icon={<GrantIcon grant={grant} />}
-                    title={grant.peerLabel}
-                    badges={
-                      <StatusChip
-                        label={grant.access === 'full' ? 'Can run work' : 'Can read history'}
-                        tone={grant.access === 'full' ? 'info' : 'neutral'}
-                      />
-                    }
-                    detail={grantDescription(grant)}
-                    actions={
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={props.busy}
-                        aria-label={`Revoke ${grant.peerLabel}`}
-                        onClick={() => props.onRevoke(grant.id)}
-                      >
-                        Revoke
-                      </Button>
-                    }
-                  />
-                </li>
-              )}
+            <For each={groups()}>
+              {(group) => {
+                const full = () => group.grants.some((grant) => grant.access === 'full')
+                return (
+                  <li>
+                    <HostRow
+                      icon={<GrantIcon grant={group.grants[0]!} />}
+                      title={group.label}
+                      badges={
+                        <StatusChip
+                          label={full() ? 'Can run work' : 'Can read history'}
+                          tone={full() ? 'info' : 'neutral'}
+                        />
+                      }
+                      detail={grantGroupDescription(group)}
+                      actions={
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={props.busy}
+                          aria-label={`Revoke ${group.label}`}
+                          onClick={() =>
+                            props.onRevoke(
+                              group.grants.length === 1
+                                ? group.grants[0]!.id
+                                : group.grants.map((grant) => grant.id)
+                            )
+                          }
+                        >
+                          Revoke
+                        </Button>
+                      }
+                    />
+                  </li>
+                )
+              }}
             </For>
           </ul>
         </Show>
@@ -417,7 +464,7 @@ export function ControlLinksSection(props: { context: DevUtilityContextReader })
       links={control.links()}
       busy={control.busy()}
       error={control.error()}
-      onRevoke={(id) => void control.revoke(id)}
+      onRevoke={(ids) => void control.revoke(ids)}
     />
   )
 }

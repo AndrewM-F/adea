@@ -55,6 +55,7 @@ import type {
 import {
   runtimeNodeDeviceOnline,
   runtimeNodeInstall,
+  runtimeNodeMachine,
   type ApiRuntimeNode,
   type ApiRuntimeNodeConnectionsResponse,
   type ApiRuntimeNodesResponse,
@@ -510,8 +511,10 @@ export class AgentHqApiClient {
           platform,
           softwareVersion,
           trustMetadata,
-        }: ApiRuntimeNode & { trustMetadata?: unknown }) => {
+          machine: reportedMachine,
+        }: ApiRuntimeNode & { trustMetadata?: unknown; machine?: unknown }) => {
           const install = runtimeNodeInstall(trustMetadata)
+          const machine = runtimeNodeMachine(reportedMachine)
           return {
             id,
             controlPlaneRuntimeNodeRefId,
@@ -525,6 +528,7 @@ export class AgentHqApiClient {
             platform,
             softwareVersion,
             ...(install ? { install } : {}),
+            ...(machine ? { machine } : {}),
           }
         }
       ),
@@ -559,6 +563,17 @@ export class AgentHqApiClient {
     await this.request<unknown>(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/runtime-nodes/${encodeURIComponent(runtimeNodeId)}/revoke`,
       { method: 'POST', body: JSON.stringify({ reason }) }
+    )
+  }
+
+  /**
+   * Forgets one machine path: it leaves the workspace's machine list. A path that is still paired
+   * is revoked in the same step; the record stays for audit.
+   */
+  async forgetRuntimeNode(workspaceId: string, runtimeNodeId: string): Promise<void> {
+    await this.request<unknown>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/runtime-nodes/${encodeURIComponent(runtimeNodeId)}/forget`,
+      { method: 'POST', body: JSON.stringify({}) }
     )
   }
 

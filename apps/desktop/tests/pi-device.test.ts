@@ -56,6 +56,7 @@ import {
   derivePiDeviceIdentity,
   loadPiDeviceSeed,
 } from '../shell/src/pi-device/identity'
+import { hostIdFor } from '../shell/src/pi-device/host-id'
 import {
   PiDevicePairingError,
   pairPiDevice,
@@ -338,6 +339,21 @@ describe('Pi device pairing', () => {
       softwareVersion: '0.111.0',
       trustMetadata: { install: 'server' },
     })
+  })
+
+  test('sends a workspace-salted host id and never the raw machine id', async () => {
+    const machineId = '4c4c4544-0042-3510-8051-c4c04f4e4a32'
+    const cloud = pairingCloud()
+    await cloud.pair({ machineId: () => machineId })
+    const hostId = cloud.calls[1]!.body.hostId
+    expect(hostId).toBe(hostIdFor(WORKSPACE, machineId))
+    expect(String(hostId)).toMatch(/^[0-9a-f]{64}$/)
+    expect(JSON.stringify(cloud.calls.map((call) => call.body))).not.toContain(machineId)
+    // Another workspace sees an unrelated digest for the same computer.
+    expect(hostIdFor('00000000-0000-4000-8000-000000000001', machineId)).not.toBe(hostId)
+    const unknown = pairingCloud()
+    await unknown.pair({ machineId: () => undefined })
+    expect(unknown.calls[1]!.body.hostId).toBeUndefined()
   })
 
   test('keeps the keyring head Adea hands a machine at pairing, to trust the chain from', async () => {

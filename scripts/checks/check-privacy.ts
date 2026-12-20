@@ -231,6 +231,7 @@ export const CHILD_PROCESS_EXEMPT: Readonly<Record<string, string>> = {
   'apps/desktop/shell/src/gitbutler/host.ts': 'open -a GitButler, when the person clicks Open',
   'apps/desktop/shell/src/herdr-core/askpass.ts': 'the ssh askpass helper',
   'apps/desktop/shell/src/pi-device/direct-listener.ts': 'tailscale ip, read locally',
+  'apps/desktop/shell/src/pi-device/host-id.ts': 'ioreg or reg, to read the OS machine id',
   'apps/desktop/shell/src/shell-exit.ts': 'ps',
   'apps/desktop/shell/src/supervision/capture.ts': 'ps or PowerShell process queries',
   'apps/desktop/shell/src/system-theme.ts': 'gsettings',

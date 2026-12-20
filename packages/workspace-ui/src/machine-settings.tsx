@@ -158,6 +158,8 @@ export type YourMachinesParts = MachinesSettingsParts &
     thisNodeId: string | undefined
     onSelfNode: (nodeId: string | undefined) => void
     pageLinks: (machineId: string, title: string) => JSX.Element
+    /** SSH and direct rows the account's machines draw as their own paths, left out here. */
+    onLinkedEntries: (entryIds: ReadonlySet<string>) => void
   }>
 
 /** The readiness list's mode switcher: every mode, ready or not, so its needs can be read. */
@@ -232,6 +234,8 @@ export function MachineSettings(props: MachineSettingsProps) {
   }
   // This computer's row comes from the account inventory once it lists this machine's node.
   const [selfNodeId, setSelfNodeId] = createSignal<string>()
+  // SSH and direct rows that reach an account machine are drawn under that machine, as its paths.
+  const [linkedEntries, setLinkedEntries] = createSignal<ReadonlySet<string>>(new Set())
   /** A machine row's Execution and Agents links, when Settings has pages for that machine. */
   const pageLinks = (machineId: string, title: string) => (
     <Show when={findMachineTarget(targets(), machineId)}>
@@ -296,6 +300,7 @@ export function MachineSettings(props: MachineSettingsProps) {
                   // Another row for this computer (its account route, merged with a nearby advert).
                   (selfNodeId() !== undefined &&
                     entry.aliases.includes(`device:${selfNodeId()}`)) ||
+                  linkedEntries().has(entry.id) ||
                   entry.routes.every((route) => route.via === 'account')
                 }
                 frame={(parts) =>
@@ -304,6 +309,9 @@ export function MachineSettings(props: MachineSettingsProps) {
                     thisNodeId: props.runtime?.preferenceScope?.()?.runtimeNodeId,
                     onSelfNode: (nodeId) => {
                       setSelfNodeId(nodeId)
+                    },
+                    onLinkedEntries: (entryIds) => {
+                      setLinkedEntries(entryIds)
                     },
                     pageLinks,
                   })

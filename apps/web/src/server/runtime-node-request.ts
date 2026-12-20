@@ -84,10 +84,21 @@ function parseTrustMetadata(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>
 }
 
+/** A host id: the SHA-256 hex digest a node makes of its OS machine id and the workspace id. */
+const HOST_ID = /^[0-9a-f]{64}$/
+
+/** Absent is fine (older builds send none); anything else must be a host id. */
+function parseHostId(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return null
+  return typeof value === 'string' && HOST_ID.test(value) ? value : undefined
+}
+
 export type RuntimeNodeRegistrationInput = Readonly<{
   challengeId: string
   displayName: string
   encryptionSignature: string | null
+  /** The salted host id, so the node's other installs list as the same machine. */
+  hostId: string | null
   keys: RuntimeNodeKeyInputValue[]
   kind: RuntimeNodeKindValue
   platform: string
@@ -108,7 +119,9 @@ export function parseRuntimeNodeRegistration(body: unknown): RuntimeNodeRegistra
   const keys = parseRuntimeNodeKeys(candidate.keys)
   const signature = parseRuntimeNodeSignature(candidate.signature)
   const trustMetadata = parseTrustMetadata(candidate.trustMetadata)
+  const hostId = parseHostId(candidate.hostId)
   if (
+    hostId === undefined ||
     !kind ||
     !challengeId ||
     !displayName ||
@@ -128,6 +141,7 @@ export function parseRuntimeNodeRegistration(body: unknown): RuntimeNodeRegistra
       candidate.encryptionSignature === undefined
         ? null
         : parseRuntimeNodeSignature(candidate.encryptionSignature),
+    hostId,
     keys,
     kind,
     platform,

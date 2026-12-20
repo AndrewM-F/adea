@@ -26,6 +26,7 @@ export type {
   ApiRuntimeDeviceOnline,
   ApiRuntimeConnection,
   ApiRuntimeNode,
+  ApiRuntimeNodeMachine,
   ApiRuntimeNodeConnectionsResponse,
   ApiRuntimeNodesResponse,
   RuntimeConnectionUnknownField,
