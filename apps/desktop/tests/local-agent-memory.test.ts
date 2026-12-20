@@ -109,18 +109,20 @@ describe("an agent's memory review", () => {
     await context.local.proposeAgentMemory({ intentId, text: 'Prefers tabs' })
     const view = await memoryOf(context, octy.id)
     expect(view.memory).toEqual([])
-    expect(view.proposals.map((entry) => entry.text)).toEqual([
+    // Proposals can share a creation timestamp and then sort by ID.
+    expect(view.proposals.map((entry) => entry.text).toSorted()).toEqual([
       'Design reviews are on Fridays',
       'Prefers tabs',
     ])
-    expect(view.proposals[0]).toMatchObject({
+    const fridays = view.proposals.find((entry) => entry.text === 'Design reviews are on Fridays')!
+    const tabs = view.proposals.find((entry) => entry.text === 'Prefers tabs')!
+    expect(fridays).toMatchObject({
       status: 'pending',
       revision: 1,
       source: { kind: 'conversation', available: true },
     })
     expect(context.store.agentMemory(octy.id, 'active')).toEqual([])
 
-    const [fridays, tabs] = view.proposals
     const rejected = await context.call('POST', `/agents/${octy.id}/memory/${tabs.id}/review`, {
       decision: 'reject',
       expectedRevision: 1,
@@ -426,7 +428,7 @@ describe("an agent's memory stays its own", () => {
       `/agents/${octy.id}/memory/${before.proposals[0].id}/review`,
       { decision: 'accept', expectedRevision: 1 }
     )
-    expect(saved.body.memory.map((entry: any) => entry.text)).toEqual([
+    expect(saved.body.memory.map((entry: any) => entry.text).toSorted()).toEqual([
       'Lives in Puerto Rico',
       'Ships daily at 4 AM',
     ])
