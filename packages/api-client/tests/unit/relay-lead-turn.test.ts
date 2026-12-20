@@ -904,3 +904,106 @@ test('the window checks a prepare answer on Adea’s terms', async () => {
   ).toBe('INTENT_MISMATCH')
   expect(relayPreparationIssue(null, intent, at)).toBe('NOT_OBJECT')
 })
+
+test('a prepare the machine answered with a refusal names the machine’s reason, not the check', async () => {
+  // Dec 20 omarchy run: the spend cap's refusal read as PREPARE_ANSWER_UNKNOWN_FIELD.
+  const invalid: ApiLeadTurnStatus = {
+    ...base,
+    state: 'blocked',
+    availability: 'unavailable',
+    reasonCode: 'RUNTIME_RESPONSE_INVALID',
+  }
+  const turnsAnswering = (data: unknown) =>
+    createRelayLeadTurn({
+      request: async <T>(path: string) =>
+        (path.endsWith('/relay-intent')
+          ? {
+              intent: { intentId, workspaceId: 'wsp', projectId: null, ...DEVICE_LEAD_PROFILE_PIN },
+              admittedAt,
+            }
+          : { leadTurn: invalid }) as T,
+      workspaceId,
+      lead: {
+        collectPrepare: async () => null,
+        deliverIntent: async () => {},
+        prepare: async () => ({ data, answer: answer('pi-durable.lead.prepare') }),
+      } as never,
+    })
+  for (const data of [
+    { error: { code: 'PI_LEAD_SPEND_CAP_REACHED', message: 'x' } },
+    { code: 'PI_LEAD_SPEND_CAP_REACHED', message: 'Lead dispatch request could not be completed' },
+    {
+      state: 'blocked',
+      reasonCode: 'RUNTIME_UNAVAILABLE',
+      machineRefusal: 'PI_LEAD_SPEND_CAP_REACHED',
+    },
+  ])
+    expect(await turnsAnswering(data).prepare(intentId)).toEqual({
+      leadTurn: invalid,
+      machineRefusal: 'PI_LEAD_SPEND_CAP_REACHED',
+    })
+  // An answer that is neither a refusal nor a preparation still names the part that failed.
+  expect(
+    await turnsAnswering({ ...preparation({ state: 'ready' }), extra: 1 }).prepare(intentId)
+  ).toEqual({
+    leadTurn: invalid,
+    machineRefusal: 'PREPARE_ANSWER_UNKNOWN_FIELD',
+  })
+})
+
+test('the machine’s refusal Adea relayed comes before the window’s own check', async () => {
+  const unavailable: ApiLeadTurnStatus = {
+    ...base,
+    state: 'blocked',
+    availability: 'unavailable',
+    reasonCode: 'RUNTIME_UNAVAILABLE',
+  }
+  const turns = createRelayLeadTurn({
+    request: async <T>(path: string) =>
+      (path.endsWith('/relay-intent')
+        ? {
+            intent: { intentId, workspaceId: 'wsp', projectId: null, ...DEVICE_LEAD_PROFILE_PIN },
+            admittedAt,
+          }
+        : { leadTurn: unavailable }) as T,
+    workspaceId,
+    lead: {
+      collectPrepare: async () => null,
+      deliverIntent: async () => {},
+      prepare: async () => {
+        throw new RelayLeadError(
+          'PI_LEAD_SPEND_CAP_REACHED',
+          409,
+          answer('pi-durable.lead.prepare')
+        )
+      },
+    } as never,
+  })
+  expect(await turns.prepare(intentId)).toEqual({
+    leadTurn: unavailable,
+    machineRefusal: 'PI_LEAD_SPEND_CAP_REACHED',
+  })
+})
+
+test('only an answer without a preparation reads as a refusal; a preparation stays strict', async () => {
+  const { relayPreparationRefusal, relayPreparationIssue, relayPreparationShape } =
+    await import('../../src/relay-lead-preparation')
+  const intent = { intentId, workspaceId: 'wsp' }
+  const at = Date.parse('2026-12-19T00:00:00Z')
+  const ready = preparation({ state: 'ready' })
+  expect(relayPreparationRefusal(ready)).toBeUndefined()
+  // A preparation that also carries a code is not a refusal: it is checked, and refused, strictly.
+  const smuggled = { ...ready, code: 'PI_LEAD_SPEND_CAP_REACHED' }
+  expect(relayPreparationRefusal(smuggled)).toBeUndefined()
+  expect(relayPreparationIssue(smuggled, intent, at)).toBe('UNKNOWN_FIELD')
+  expect(relayPreparationShape(smuggled)).toMatchObject({ unknownFields: ['code'] })
+  expect(relayPreparationRefusal({ error: { details: { reasonCode: 'PI_LEAD_MISSING' } } })).toBe(
+    'PI_LEAD_MISSING'
+  )
+  // Only bounded codes cross: free text never becomes a refusal.
+  expect(
+    relayPreparationRefusal({ code: 'spend cap reached for jane@example.com' })
+  ).toBeUndefined()
+  expect(relayPreparationRefusal({ state: 'ready', reasonCode: 'PI_LEAD_MISSING' })).toBeUndefined()
+  expect(relayPreparationRefusal(null)).toBeUndefined()
+})

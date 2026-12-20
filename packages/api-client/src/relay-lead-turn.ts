@@ -27,7 +27,11 @@ import {
   type RelayQueuedPrepare,
 } from './relay-lead.js'
 import { isRecord } from './record.js'
-import { relayPreparationIssue, relayPreparationShape } from './relay-lead-preparation.js'
+import {
+  relayPreparationIssue,
+  relayPreparationRefusal,
+  relayPreparationShape,
+} from './relay-lead-preparation.js'
 
 type LeadClient = ReturnType<typeof createRelayLeadClient>
 
@@ -291,13 +295,18 @@ export function createRelayLeadTurn(options: {
     // The machine's answer is checked here on Adea's terms too, so a refusal of it as invalid names
     // which part (adea#454): Adea's record says only RUNTIME_RESPONSE_INVALID.
     let issue: string | null = null
+    let answeredRefusal: string | undefined
     const startedAt = now().getTime()
     const recorded = await within('RELAY_PREPARE_TIMEOUT', limit.machine + limit.adea, () =>
       recordProfileRefusal(intentId, 'prepare', [
         async () => {
           const result = await options.lead.prepare(intentId, handover.admittedAt)
-          issue = relayPreparationIssue(result.data, handover.intent, now().getTime())
-          console.info(`ADEA lead turn: machine answered prepare ${issue ?? 'OK'}`, {
+          answeredRefusal = relayPreparationRefusal(result.data)
+          issue = answeredRefusal
+            ? null
+            : relayPreparationIssue(result.data, handover.intent, now().getTime())
+          const outcome = answeredRefusal ?? issue ?? 'OK'
+          console.info(`ADEA lead turn: machine answered prepare ${outcome}`, {
             intentId,
             controlPlaneWorkspaceId: handover.intent.workspaceId,
             ms: now().getTime() - startedAt,
@@ -314,7 +323,11 @@ export function createRelayLeadTurn(options: {
       reasonCode: turnState.reasonCode ?? null,
       machineRefusal: recorded.machineRefusal ?? null,
     })
-    return issue && !recorded.machineRefusal && turnState.reasonCode === 'RUNTIME_RESPONSE_INVALID'
+    // The machine's own reason comes first: a refusal it answered with names itself, and only an
+    // answer that is neither a refusal nor a valid preparation reads as the part Adea could not check.
+    if (recorded.machineRefusal) return recorded
+    if (answeredRefusal) return withMachineRefusal(recorded, answeredRefusal)
+    return issue && turnState.reasonCode === 'RUNTIME_RESPONSE_INVALID'
       ? withMachineRefusal(recorded, `PREPARE_ANSWER_${issue}`)
       : recorded
   }

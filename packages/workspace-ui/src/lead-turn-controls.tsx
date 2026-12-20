@@ -26,6 +26,7 @@ import {
 } from './lead-turn-presentation'
 import { LeadChildJobs, leadChildJobsObserved } from './lead-child-jobs'
 import { refreshLocalMachine } from './machine-connection'
+import { LeadTurnSpendCapToast } from './lead-turn-spend-toast'
 import { leadTurnRoute, publishLeadTurnDiagnostics, sentPrepareSkip } from './lead-turn-diagnostics'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { LeadTurnTranscript } from './lead-turn-transcript'
@@ -445,6 +446,7 @@ export function LeadTurnControls(props: {
   createNoticeToast(
     () => {
       const current = view()
+      if (presentation().notice?.kind === 'spend') return null
       if (current.setupFailure && current.turn?.state === 'blocked' && !current.turn.dispatchId)
         return presentation().notice?.text ?? null
       return current.notice && !current.machineQueuedUntil ? current.notice : null
@@ -459,6 +461,8 @@ export function LeadTurnControls(props: {
     if (view().requiresNewAdmission) return LEAD_TURN_NEW_ADMISSION_COPY
     // A turn queued for its offline machine says only that, never "setup unavailable".
     const notice = !view().machineQueuedUntil ? presentation().notice : null
+    // The spend cap says itself in its toast; the card keeps only its label.
+    if (notice?.kind === 'spend') return undefined
     if (notice) return notice.text
     if (funding() && !readyFunding()) return blockedFundingMessage(funding())
     if (presentation().detail) return presentation().detail
@@ -475,6 +479,10 @@ export function LeadTurnControls(props: {
         { hidden: !shown() }
       )}
     >
+      <LeadTurnSpendCapToast
+        shown={presentation().notice?.kind === 'spend'}
+        workspaceId={props.workspaceId}
+      />
       <div class="flex min-h-7 min-w-0 items-center gap-3">
         <span class="flex shrink-0 items-center gap-2 text-sm font-semibold">
           <span aria-hidden="true" class="relative flex size-2">

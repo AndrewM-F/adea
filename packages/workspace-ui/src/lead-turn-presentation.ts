@@ -87,8 +87,59 @@ export const LEAD_TURN_NEW_ADMISSION_COPY = 'Payer changed. Start a new turn.'
 export const LEAD_TURN_NO_MODEL_COPY =
   'Nothing ran. Octy had no model it could use. Pick a model, then send again.'
 
-/** A turn this computer's spend cap refused before anything ran. */
-const LEAD_TURN_SPEND_CAP_COPY = 'Nothing ran. This computer’s spend limit is reached.'
+/**
+ * A turn the host's spend cap refused before anything ran: its ceiling would take the workspace past
+ * the cap the host enforces. The toast that says it opens Settings › Octy, where the model and payer
+ * are chosen.
+ */
+export const LEAD_TURN_SPEND_CAP_COPY =
+  'Nothing ran. This turn would go past the workspace spend cap.'
+
+/** The machine's code for a turn its spend cap refused (the Pi host's typed refusal). */
+export const LEAD_TURN_SPEND_CAP_REFUSAL = 'PI_LEAD_SPEND_CAP_REACHED'
+
+/** Where the spend cap toast's action goes: Settings › Octy, its models and who pays. */
+export const LEAD_TURN_SPEND_SETTINGS_SECTION = 'machine-octy'
+
+/**
+ * What a machine's own refusal of a prepare says, in plain words: never its code as the text. The
+ * codes are the Pi host's typed lead refusals (control-plane `piLeadStatus`). Undefined for a code
+ * with no copy of its own.
+ */
+export function leadTurnMachineRefusalCopy(code: string): string | undefined {
+  switch (code) {
+    case LEAD_TURN_SPEND_CAP_REFUSAL:
+      return LEAD_TURN_SPEND_CAP_COPY
+    case 'PI_LEAD_MODEL_NOT_READY':
+    case 'PI_HOST_SELECTION_REQUIRED':
+      return 'Nothing ran. Octy’s model isn’t set up on this machine. Check Settings › Octy, then Review to try again.'
+    case 'PI_LEAD_FUNDING_CONFIRMATION_STALE':
+    case 'PI_LEAD_PREPARATION_REQUIRED':
+      return 'Nothing ran. The payer for this turn needs confirming again. Review to try again.'
+    case 'PI_CONVERSATION_BUSY':
+      return 'Nothing ran. Octy is still answering an earlier message here. Try again when it’s done.'
+    case 'PI_LEAD_DEADLINE_EXPIRED':
+      return 'Nothing ran. This turn expired before the machine prepared it. Send again.'
+    case 'PI_LEAD_SCOPE_REJECTED':
+    case 'PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED':
+      return 'Nothing ran. The machine doesn’t serve Octy for this workspace.'
+    case 'PI_LEAD_MISSING':
+      return 'Nothing ran. The machine no longer has this turn. Send again.'
+    case 'PI_LEAD_INVALID':
+      return 'Nothing ran. The machine couldn’t read this turn. Send again.'
+    case 'PI_LEAD_NOT_CONFIGURED':
+    case 'PI_LEAD_UNAVAILABLE':
+    case 'RELAY_LEAD_REFUSED':
+      return 'Nothing ran. The machine couldn’t run Octy right now. Review to try again.'
+    default:
+      // An answer the window could not check names the part only in the console (adea#454).
+      return code.startsWith('PREPARE_ANSWER_') ? LEAD_TURN_ANSWER_INVALID_COPY : undefined
+  }
+}
+
+/** What an unprepared turn says when nothing more specific is known: plain words, no code. */
+const LEAD_TURN_PREPARE_REFUSED_COPY =
+  'Nothing ran. Octy couldn’t prepare this turn. Review to try again.'
 
 /** A turn whose prepare this computer's agent host never answered: nothing ran anywhere. */
 export const LEAD_TURN_HOST_UNREACHABLE_COPY =
@@ -153,12 +204,13 @@ export function leadTurnSetupCopy(
     case 'CONTROL_GRANT_VIEW_ONLY':
       return 'Nothing ran. Octy can only view this computer. Give it full access in Settings › Octy, then Review to try again.'
     default: {
-      // A reason the prepare itself answered with reads as that reason, with its code: the refresh
-      // after it reads only Adea's plain record (adea#454).
+      // The machine's own refusal reads first, in plain words. A reason the prepare itself answered
+      // with reads as that reason, with its code after it: the refresh after it reads only Adea's
+      // plain record (adea#454). Any other code stays in the console, never as the text.
+      const machine = leadTurnMachineRefusalCopy(setupFailure)
+      if (machine) return machine
       const known = reasonCopy(setupFailure)
-      return known
-        ? `${known} (${setupFailure})`
-        : `Nothing ran. Octy couldn’t prepare this turn: ${setupFailure}.`
+      return known ? `${known} (${setupFailure})` : LEAD_TURN_PREPARE_REFUSED_COPY
     }
   }
   return reasonCopy(reasonCode) ?? 'Nothing ran. Octy hasn’t prepared this turn yet.'
@@ -246,6 +298,18 @@ export function leadTurnPresentation(
       tone: 'warn',
       notice: { kind: 'host', text: LEAD_TURN_HOST_UNREACHABLE_COPY },
     }
+  // The machine's own refusal is the newest fact about why the turn did not prepare: it reads
+  // before Adea's record of the turn or a readiness check this view made earlier.
+  const refusedByMachine =
+    turn.state === 'blocked' && !turn.dispatchId && setupFailure ? setupFailure : null
+  if (refusedByMachine === LEAD_TURN_SPEND_CAP_REFUSAL || turn.reasonCode === 'SPEND_CAP_REACHED')
+    return {
+      label: 'Spend limit reached',
+      tone: 'bad',
+      notice: { kind: 'spend', text: LEAD_TURN_SPEND_CAP_COPY },
+    }
+  const machineCopy = refusedByMachine ? leadTurnMachineRefusalCopy(refusedByMachine) : undefined
+  if (machineCopy) return { label, tone, notice: { kind: 'setup', text: machineCopy } }
   const fresh = turn.reasonCode === 'MODEL_NOT_READY'
   const refusal = fresh
     ? turn.readinessReason
@@ -293,13 +357,6 @@ export function leadTurnPresentation(
         kind: 'payer',
         text: 'The payer you picked can’t pay for this turn. Nothing ran. Send again with another payer or model.',
       },
-    }
-  // Final: the cap refused the turn before anything ran, so it never reads as still preparing.
-  if (turn.reasonCode === 'SPEND_CAP_REACHED')
-    return {
-      label: 'Spend limit reached',
-      tone: 'bad',
-      notice: { kind: 'spend', text: LEAD_TURN_SPEND_CAP_COPY },
     }
   // A prepare that already failed says why at once, never "Preparing" for the settle wait.
   if (turn.state === 'blocked' && settling && !turn.dispatchId && !setupFailure)
