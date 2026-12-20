@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = 'a98589308d0317bb816429be86e968a187bc0f82d17b6fe07b27d45995ef1e1a'
+export const SOURCE_SHA256 = '74121a4266e08cfb153bcf851a23638c8cab505259ba7e70ce6b135656147393'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
