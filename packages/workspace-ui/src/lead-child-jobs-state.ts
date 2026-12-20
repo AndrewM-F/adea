@@ -69,6 +69,9 @@ export type LeadChildJobsRead =
     }>
   | Readonly<{ availability: 'unavailable'; message: string }>
 
+/** Why a turn not yet running lists no jobs: an explanation, never a failure. */
+export const LEAD_CHILD_JOBS_NOT_STARTED = 'Child jobs appear once the lead turn is running.'
+
 /** The first page of children as reported by the control plane; the rest is counted, not hidden. */
 export function leadChildJobsRead(response: ApiLeadTurnChildrenResponse): LeadChildJobsRead {
   const observed = response.childObservations
@@ -77,7 +80,7 @@ export function leadChildJobsRead(response: ApiLeadTurnChildrenResponse): LeadCh
       availability: 'unavailable',
       message:
         observed.reasonCode === 'NOT_DISPATCHED'
-          ? 'Child jobs appear once the lead turn is running.'
+          ? LEAD_CHILD_JOBS_NOT_STARTED
           : 'Child jobs could not be read right now. Refresh to try again.',
     }
   return {

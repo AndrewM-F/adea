@@ -1184,11 +1184,20 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // no new files; startup +93 raw, Chat +26 gzip). Not measured on macOS; the total's gzip adds the
   // 459-byte macOS gap measured above and rounds up to 256 bytes. Startup raw is rounded up to 100
   // bytes; Chat's caps and the total raw are set to the measured build.
-  total: { rawBytes: 9_154_800, gzipBytes: 3_110_400, fileCount: 740 },
+  // 2026-12-20: a finished Octy turn's Child jobs block no longer reads as an error when its
+  // machine stops answering child reads (a failed read of a running turn is a toast), and a
+  // reply's `stats` value that only says "checking..." reads "Not checked". Re-measured on Linux
+  // with `bun apps/desktop/scripts/client.ts`: main ab9bfd270 9,155,039 raw / 3,109,801 gzip / 740
+  // files (startup 1,423,254 / 506,901, Chat 347,814 / 132,022; main is already 239 bytes past
+  // the total raw cap); this change 9,157,662 / 3,110,838 / 740 (+2,623 raw / +1,037 gzip, no new
+  // files; startup +3 gzip, Chat +1,635 raw / +695 gzip). Not measured on macOS; the total's gzip
+  // adds the 459-byte macOS gap measured above and rounds up to 256 bytes. Chat's caps and the
+  // total raw are set to the measured build.
+  total: { rawBytes: 9_157_662, gzipBytes: 3_111_424, fileCount: 740 },
   startup: { rawBytes: 1_423_300, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 347_814, gzipBytes: 132_045 },
+    chat: { rawBytes: 349_449, gzipBytes: 132_717 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

@@ -17,7 +17,13 @@ import {
  * answers arrive in (row 2 of the 2026-11-27 Mac cert: the block kept `dispatched` while reads
  * listed the child `running`).
  */
-type Held = Readonly<{ asked: number; read: LeadChildJobsRead }>
+type Available = Extract<LeadChildJobsRead, { availability: 'available' }>
+/**
+ * `read` is the latest read as asked; `available` is the newest list any read gave, kept when a
+ * later read could not be had. A child is never removed once started, so a finished lead whose
+ * machine no longer answers child reads still shows the jobs it listed while it ran.
+ */
+type Held = Readonly<{ asked: number; read: LeadChildJobsRead; available?: Available }>
 const [sharedReads, setSharedReads] = createSignal<Readonly<Record<string, Held>>>({})
 let asked = 0
 
@@ -58,15 +64,26 @@ function mergeLeadChildReads(
   }
 }
 
+const availableOf = (read: LeadChildJobsRead): Available | undefined =>
+  read.availability === 'available' ? read : undefined
+
 function recordRead(key: string, order: number, read: LeadChildJobsRead) {
   setSharedReads((current) => {
     const held = current[key]
-    if (!held) return { ...current, [key]: { asked: order, read } }
-    const next =
+    if (!held) {
+      const available = availableOf(read)
+      return { ...current, [key]: { asked: order, read, ...(available ? { available } : {}) } }
+    }
+    const merged =
       held.asked > order
         ? { asked: held.asked, read: mergeLeadChildReads(held.read, read) }
         : { asked: order, read: mergeLeadChildReads(read, held.read) }
-    return next.read === held.read && next.asked === held.asked
+    const latest = availableOf(merged.read)
+    const kept = held.available
+    const available =
+      latest && kept ? availableOf(mergeLeadChildReads(latest, kept)) : (latest ?? kept)
+    const next = { ...merged, ...(available ? { available } : {}) }
+    return next.read === held.read && next.asked === held.asked && next.available === kept
       ? current
       : { ...current, [key]: next }
   })
@@ -79,6 +96,18 @@ export function leadChildSharedRead(
 ): LeadChildJobsRead | null {
   if (!workspaceId || !intentId) return null
   return sharedReads()[readKey(workspaceId, intentId)]?.read ?? null
+}
+
+/**
+ * The newest list of one lead turn's children any read gave, or null when none has. It stays
+ * when a later read fails, so a list once read is not replaced by an error.
+ */
+export function leadChildKnownJobs(
+  workspaceId: string | undefined,
+  intentId: string | undefined
+): Available | null {
+  if (!workspaceId || !intentId) return null
+  return sharedReads()[readKey(workspaceId, intentId)]?.available ?? null
 }
 
 /** Reads share only within the same client, workspace, turn and synchronous run. */

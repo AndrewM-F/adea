@@ -117,6 +117,29 @@ test('fenced code renders as the shared CodeBlock and copies its source exactly'
   expect(copied).toEqual([code])
 })
 
+test("an Agent's stat that only says checking... reads as not checked", async () => {
+  // Octy's "what can you do?" reply drew "Machines connected: checking..." as a still figure that
+  // never moved on (Dec 20 omarchy run).
+  const root = mount({
+    message: message({
+      sender: { kind: 'agent', agentId: 'agent-1' },
+      bodyText:
+        'I can help.\n\n```stats\n[{"label":"Machines connected","value":"checking..."}]\n```',
+    }),
+  })
+  await settle()
+  expect(root.textContent).toContain('Machines connected')
+  expect(root.textContent).toContain('Not checked')
+  expect(root.textContent).not.toContain('checking...')
+})
+
+test("a person's own message keeps a stats fence exactly as typed", async () => {
+  const body = '```stats\n[{"label":"Machines connected","value":"checking..."}]\n```'
+  const root = mount({ message: message({ bodyText: body }) })
+  await settle()
+  expect(root.textContent).toContain('checking...')
+})
+
 test('a deleted message replaces its body and drops its actions', () => {
   const root = mount({
     message: message({ deleted: true, bodyText: 'secret plan' }),
