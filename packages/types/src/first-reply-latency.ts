@@ -8,11 +8,14 @@
 /** In order. A spinner, an echo, a tool call or a placeholder is never `first_visible_text`. */
 const FIRST_REPLY_PHASES = [
   'submit',
+  'local_accepted',
   'accepted',
   'placement_ready',
   'worktree_ready',
   'harness_ready',
   'first_provider_text',
+  'user_input_received',
+  'first_received_text',
   'first_visible_text',
 ] as const
 
@@ -21,9 +24,9 @@ type FirstReplyPhase = (typeof FIRST_REPLY_PHASES)[number]
 /** How the turn was started. Only enumerated or pattern-checked values: never free text. */
 export type FirstReplyDimensions = Readonly<{
   /** `warm`: a live harness connection took the turn. `cold`: the harness was started for it. */
-  start: 'warm' | 'cold'
+  start: 'warm' | 'cold' | 'unknown'
   checkout: 'existing' | 'new_worktree'
-  host: 'local' | 'paired'
+  host: 'local' | 'paired' | 'unknown'
   route: 'in_process' | 'local' | 'direct' | 'relay' | 'ssh' | 'unknown'
   /** Harness family (`claude-code`, `codex`, `fixture`, ...). */
   harness: string
@@ -37,10 +40,12 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/
 /** Refuses anything that is not a known dimension value, so free text cannot ride along. */
 export function checkFirstReplyDimensions(dimensions: FirstReplyDimensions): FirstReplyDimensions {
   const { start, checkout, host, route, harness, model } = dimensions
-  if (start !== 'warm' && start !== 'cold') throw new TypeError('first reply: unknown start')
+  if (start !== 'warm' && start !== 'cold' && start !== 'unknown')
+    throw new TypeError('first reply: unknown start')
   if (checkout !== 'existing' && checkout !== 'new_worktree')
     throw new TypeError('first reply: unknown checkout')
-  if (host !== 'local' && host !== 'paired') throw new TypeError('first reply: unknown host')
+  if (host !== 'local' && host !== 'paired' && host !== 'unknown')
+    throw new TypeError('first reply: unknown host')
   if (!['in_process', 'local', 'direct', 'relay', 'ssh', 'unknown'].includes(route))
     throw new TypeError('first reply: unknown route')
   if (!FAMILY.test(harness)) throw new TypeError('first reply: harness is not a family id')
@@ -173,7 +178,15 @@ export function createFirstReplyRecorder(
     fail(key, code, phase) {
       const turn = opened.get(key)
       if (!turn) return
-      const at = phase ?? FIRST_REPLY_PHASES.find((each) => turn.marks[each] === undefined)
+      const at =
+        phase ??
+        FIRST_REPLY_PHASES.find(
+          (each) =>
+            each !== 'local_accepted' &&
+            each !== 'user_input_received' &&
+            each !== 'first_received_text' &&
+            turn.marks[each] === undefined
+        )
       end(key, {
         outcome: 'failed',
         failure: {
@@ -273,9 +286,13 @@ export function summarizeFirstReply(
     const totals: PhaseSample[] = []
     for (const trace of textTraces) {
       let previous: FirstReplyPhase = 'submit'
-      for (const phase of FIRST_REPLY_PHASES.slice(1)) {
-        const at = trace.marks[phase]
-        if (at === undefined) continue
+      // Renderer paint and transport observations can arrive out of logical order.
+      // Group intervals between observed timestamps rather than dropping a negative interval.
+      const observed = FIRST_REPLY_PHASES.slice(1)
+        .filter((phase) => trace.marks[phase] !== undefined)
+        .toSorted((left, right) => trace.marks[left]! - trace.marks[right]!)
+      for (const phase of observed) {
+        const at = trace.marks[phase]!
         segments.push({
           phase: `${previous}:${phase}`,
           startMs: trace.marks[previous] ?? 0,

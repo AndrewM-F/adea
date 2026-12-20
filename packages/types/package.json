@@ -21,6 +21,11 @@
       "development": "./src/index.ts",
       "import": "./dist/index.js"
     },
+    "./first-reply-latency": {
+      "types": "./dist/first-reply-latency.d.ts",
+      "development": "./src/first-reply-latency.ts",
+      "import": "./dist/first-reply-latency.js"
+    },
     "./harness-catalog": {
       "types": "./dist/harness-catalog.d.ts",
       "development": "./src/harness-catalog.ts",

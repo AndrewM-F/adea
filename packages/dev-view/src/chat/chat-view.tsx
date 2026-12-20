@@ -50,6 +50,11 @@ import {
   type ChatTranscriptProps,
 } from './chat-transcript'
 import { useOutputDetail } from './output-detail'
+import {
+  afterRendererPaint,
+  createRendererFirstReply,
+  type ReplyPaintTarget,
+} from './model/renderer-first-reply'
 import { createFollowUpsBinding } from './chat-follow-ups'
 import { createSteerBinding } from './chat-steer'
 import { createAttachmentsBinding, type AttachmentsBinding } from './chat-attachments'
@@ -353,6 +358,8 @@ function initialTranscript(conversation: ChatConversation): TranscriptAccumulato
 }
 
 export function ChatView(props: ChatViewProps): JSX.Element {
+  const [replyPaintTarget, setReplyPaintTarget] = createSignal<ReplyPaintTarget>()
+  const rendererFirstReply = createRendererFirstReply(setReplyPaintTarget)
   // The host hands over a new conversation object for the same session on every draft
   // keystroke and refresh. Effects and derivations read these facts, not the object, so
   // only a real change of session, generation, lifecycle or projection reaches them:
@@ -366,6 +373,17 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   const generation = createMemo(() => conversation().generation)
   const lifecycle = createMemo(() => conversation().status)
   const projection = createMemo(() => conversation().projection)
+  const timingScope = createMemo(() =>
+    JSON.stringify([
+      sessionId(),
+      generation(),
+      conversation().scope.accountId,
+      conversation().scope.workspaceId,
+      conversation().scope.runtimeNodeId,
+      props.terminalId,
+    ])
+  )
+  createEffect(timingScope, () => rendererFirstReply.dispose(), { defer: true })
   // Both start from the conversation as it opens; the attach effect below resets them per session.
   const [sessionTranscript, setTranscript] = createSignal<TranscriptAccumulator>(
     untrack(() => initialTranscript(conversation()))
@@ -774,6 +792,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     // The one place a transcript state is judged, for the state a handle opens with and for
     // every later one: an ended or stale stream is never shown as live.
     const observe = (next: TranscriptAccumulator): boolean => {
+      if (rendererFirstReply.tracking())
+        rendererFirstReply.observe(sessionRunEvents(next.events, runIdentity(), runRecords()))
       setTranscript(next)
       if (!endsLiveView(next)) return false
       cursorRejected = next.streamClosed?.cursorRejected === true || (!settled && cursorRejected)
@@ -821,8 +841,13 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       }
       const unsubscribe = handle.subscribe((next) => {
         if (currentAttachment !== attachment) return
+        const firstReply =
+          rendererFirstReply.tracking() &&
+          rendererFirstReply.observe(sessionRunEvents(next.events, runIdentity(), runRecords()))
         pending = next
-        if (endsLiveView(next)) flush()
+        // The first real reply should not wait behind the normal frame batch.
+        // The same accumulator includes all earlier events, preserving their order.
+        if (firstReply || endsLiveView(next)) flush()
         else scheduled ??= requestFrame(flush)
       })
       closeStream = () => {
@@ -876,6 +901,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     }
   )
   onCleanup(() => {
+    rendererFirstReply.dispose()
     closeAttachment()
     historyControl.dispose()
   })
@@ -896,7 +922,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     if (!run || conversation().archived || props.onSend || !props.model?.launch) return undefined
     return sessionRunRelaunchInput(run)
   })
-  const send = async (text: string) => {
+  const deliver = async (text: string) => {
     if (wrapsTerminal()) return tui.send(text)
     if (props.onSend) return props.onSend(text)
     const tray = currentAttachments
@@ -919,6 +945,32 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       attachmentIds.length > 0 ? { attachmentIds } : undefined
     )
     tray?.sent(attachmentIds)
+  }
+  const send = async (text: string) => {
+    if (props.onSend || (wrapsTerminal() && !followsLog())) return deliver(text)
+    const trace = rendererFirstReply.begin({
+      sessionId: sessionId(),
+      generation: generation(),
+      afterSequence: transcript().retention.newestSequence ?? '0',
+      dimensions: {
+        start: restartLaunch() ? 'cold' : runWaiting() ? 'warm' : 'unknown',
+        checkout: 'existing',
+        host: 'unknown',
+        route: 'unknown',
+        harness: 'unknown',
+      },
+    })
+    if (trace === undefined) return deliver(text)
+    const cancelAcceptance = afterRendererPaint(() => {
+      if (document.visibilityState === 'visible') rendererFirstReply.acceptingPaint(trace)
+    })
+    try {
+      await deliver(text)
+    } catch (error) {
+      cancelAcceptance()
+      rendererFirstReply.refused(trace)
+      throw error
+    }
   }
   let fallbackPasteBlockId = 0
   const stop = async () => {
@@ -1397,6 +1449,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 resetKey={scopeKey}
                 projection={projection()}
                 transcript={transcript()}
+                replyPaintTarget={replyPaintTarget()}
+                onReplyPainted={rendererFirstReply.painted}
                 running={followsLog() ? logTurnOpen() && !cliQuestion() : responding()}
                 detail={detail()}
                 awaitingApproval={props.awaitingApproval}

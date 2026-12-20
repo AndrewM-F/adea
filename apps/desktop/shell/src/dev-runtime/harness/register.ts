@@ -3079,6 +3079,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       payload: {
         harnessRunId: run.id,
         installationId: run.installationId,
+        harnessFamily: installation.family ?? 'unknown',
         agentProfileId: run.agentProfile.id,
         agentProfileVersion: run.agentProfile.version,
         ...(run.modelId !== undefined ? { modelId: run.modelId } : {}),

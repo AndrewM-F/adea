@@ -8715,6 +8715,24 @@ verified empty default still permits the existing local harness-default path.
 This only preserves selection intent: Control Plane denials and native launch
 eligibility remain authoritative, and no account or access requirement changes.
 
+### First-reply timing (adea#449)
+
+When an open structured chat hands a prompt to its send path, it records monotonic renderer-local
+offsets for local acceptance paint, the observed user input, received assistant
+text and visible assistant text. Only a new, matching user event and real
+assistant delta or message for its run can complete the sample. The transcript
+observes its corresponding visible entry after a browser paint opportunity;
+tool activity, result summaries, placeholders and history cannot count as a
+reply. The first matching text bypasses the renderer frame batch, while the
+same accumulated stream preserves preceding events and subsequent batching.
+
+The host's provider-text endpoint is independent of the renderer's received-text
+endpoint. Unobserved route, host or startup dimensions remain unknown. New
+`run.created` facts identify the resolved harness family and model without
+recording a prompt or credential. Renderer samples remain local in a bounded
+Performance timeline under `adea.first-reply.renderer`; this stores only
+opaque trace keys, enumerated dimensions and monotonic phase offsets.
+
 ### Steering a running turn (adea#451)
 
 `dev.session.steer` is one host operation under `dev.session.manage` and a
