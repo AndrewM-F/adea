@@ -23,6 +23,37 @@ const codeWord = (value: unknown) =>
     ? value.toUpperCase()
     : 'UNKNOWN'
 
+/** A machine refusal code: upper-case words, as the host's typed errors are named. */
+const REFUSAL_CODE = /^[A-Z][A-Z0-9_]{2,63}$/
+
+const refusalCode = (value: unknown) =>
+  typeof value === 'string' && REFUSAL_CODE.test(value) ? value : undefined
+
+/**
+ * The machine's own refusal, when its prepare answer is a refusal rather than a preparation: the
+ * host answered the prepare with why it would not prepare the turn (its spend cap, for example)
+ * instead of a `pi-lead-preparation/v1` disclosure. Such an answer carries no `preparationRef`, and
+ * names its reason as a contract error (`error.code`, `error.details.reasonCode`), a bare `code`, or
+ * a blocked state's `machineRefusal` / `reasonCode`. The machine's own code wins over Adea's word
+ * for it, so a turn reads as the cap and not as an answer Adea could not check (Dec 20 omarchy
+ * run: `PREPARE_ANSWER_UNKNOWN_FIELD` hid `PI_LEAD_SPEND_CAP_REACHED`). Undefined for anything
+ * else: a preparation is still checked field by field by {@link relayPreparationIssue}.
+ */
+export function relayPreparationRefusal(data: unknown): string | undefined {
+  if (!isRecord(data) || 'preparationRef' in data) return undefined
+  const error = isRecord(data.error) ? data.error : undefined
+  const details = error && isRecord(error.details) ? error.details : undefined
+  return (
+    refusalCode(data.machineRefusal) ??
+    refusalCode(error?.code) ??
+    refusalCode(data.code) ??
+    refusalCode(details?.reasonCode) ??
+    (data.state === 'blocked' || data.state === 'refused'
+      ? refusalCode(data.reasonCode)
+      : undefined)
+  )
+}
+
 /**
  * Why Adea would call a machine's prepare answer invalid (`RUNTIME_RESPONSE_INVALID`), checked here
  * on the same terms before it is relayed, as a bounded code: `FUNDING_BLOCKED`,
@@ -63,6 +94,8 @@ export function relayPreparationShape(data: unknown): Readonly<Record<string, un
   const funding = isRecord(data.funding) ? data.funding : undefined
   return {
     fields: Object.keys(data),
+    // The names a strict check refuses (`UNKNOWN_FIELD`), so a device run can say which they were.
+    unknownFields: Object.keys(data).filter((key) => !PREPARATION_FIELDS.has(key)),
     schemaVersion: typeof data.schemaVersion === 'string' ? data.schemaVersion.slice(0, 40) : null,
     fundingState: funding ? codeWord(funding.state) : null,
     fundingFields: funding ? Object.keys(funding) : null,

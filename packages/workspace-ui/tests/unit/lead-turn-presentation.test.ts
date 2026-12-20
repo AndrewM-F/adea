@@ -8,6 +8,8 @@ import {
   LEAD_TURN_RUNTIME_CHANGED_COPY,
   LEAD_TURN_UNKNOWN_COPY,
   leadTurnMachineMismatchCopy,
+  leadTurnMachineRefusalCopy,
+  LEAD_TURN_SPEND_CAP_COPY,
   leadTurnPresentation,
   leadTurnSetupCopy,
 } from '../../src/lead-turn-presentation'
@@ -357,7 +359,7 @@ test('an unprepared turn names what is missing, never a bare "model connection u
   )
   expect(
     setupText(unpreparedTurn('RUNTIME_UNAVAILABLE'), 'PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED')
-  ).toBe('Nothing ran. Octy couldn’t prepare this turn: PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED.')
+  ).toBe('Nothing ran. The machine doesn’t serve Octy for this workspace.')
   expect(setupText(unpreparedTurn(), 'PREPARE_FAILED')).toBe(
     'Nothing ran. Octy couldn’t prepare this turn. Try again. (PREPARE_FAILED)'
   )
@@ -367,8 +369,9 @@ test('an unprepared turn names what is missing, never a bare "model connection u
   expect(setupText(unpreparedTurn('ADMISSION_SERVICE_UNAVAILABLE'), 'PREPARE_NOT_RECORDED')).toBe(
     'Nothing ran. The prepare finished, but Adea didn’t record the turn as prepared.'
   )
+  // A code with no copy of its own never becomes the text: it stays in the console.
   expect(setupText(unpreparedTurn(), 'RELAY_INTENT_DELIVERY_TIMEOUT')).toBe(
-    'Nothing ran. Octy couldn’t prepare this turn: RELAY_INTENT_DELIVERY_TIMEOUT.'
+    'Nothing ran. Octy couldn’t prepare this turn. Review to try again.'
   )
   // Adea's own reads stamp this on any turn nobody prepared: never "ADEA can't prepare turns".
   expect(setupText(unpreparedTurn('ADMISSION_SERVICE_UNAVAILABLE'))).toBe(
@@ -415,4 +418,58 @@ test('a turn waiting on Octy’s access says what is needed in plain words, neve
     expect(text).not.toContain(code)
     expect(text).not.toContain('CONTROL_GRANT')
   }
+})
+
+test('the machine’s spend cap refusal reads first, in plain words (Dec 20 omarchy run)', () => {
+  // Adea records the cap as "runtime unavailable"; the machine's code is the reason.
+  const turn = unpreparedTurn('RUNTIME_UNAVAILABLE')
+  for (const lastRefusal of [null, 'READINESS_UNAVAILABLE']) {
+    const shown = leadTurnPresentation(
+      turn,
+      true,
+      lastRefusal,
+      false,
+      false,
+      false,
+      'PI_LEAD_SPEND_CAP_REACHED'
+    )
+    expect(shown.label).toBe('Spend limit reached')
+    expect(shown.notice).toEqual({ kind: 'spend', text: LEAD_TURN_SPEND_CAP_COPY })
+  }
+  expect(LEAD_TURN_SPEND_CAP_COPY).toBe(
+    'Nothing ran. This turn would go past the workspace spend cap.'
+  )
+  // The host's own record of the cap reads the same.
+  expect(leadTurnPresentation(unpreparedTurn('SPEND_CAP_REACHED'), true).notice?.kind).toBe('spend')
+})
+
+test('every machine refusal reads in plain words, never as its code', () => {
+  for (const code of [
+    'PI_LEAD_SPEND_CAP_REACHED',
+    'PI_LEAD_MODEL_NOT_READY',
+    'PI_HOST_SELECTION_REQUIRED',
+    'PI_LEAD_FUNDING_CONFIRMATION_STALE',
+    'PI_LEAD_PREPARATION_REQUIRED',
+    'PI_CONVERSATION_BUSY',
+    'PI_LEAD_DEADLINE_EXPIRED',
+    'PI_LEAD_SCOPE_REJECTED',
+    'PI_LEAD_WORKSPACE_SCOPE_UNSUPPORTED',
+    'PI_LEAD_MISSING',
+    'PI_LEAD_INVALID',
+    'PI_LEAD_NOT_CONFIGURED',
+    'PI_LEAD_UNAVAILABLE',
+    'RELAY_LEAD_REFUSED',
+    'PREPARE_ANSWER_UNKNOWN_FIELD',
+    'PI_SOMETHING_NEW',
+  ]) {
+    const text = setupText(unpreparedTurn('RUNTIME_UNAVAILABLE'), code)!
+    expect(text).toStartWith('Nothing ran. ')
+    expect(text).not.toContain(code)
+    expect(text).not.toMatch(/[A-Z]{2,}_[A-Z_]+/)
+    expect(text).not.toContain('—')
+  }
+  expect(leadTurnMachineRefusalCopy('PREPARE_ANSWER_FUNDING_BLOCKED')).toBe(
+    'Nothing ran. The machine’s answer couldn’t be checked.'
+  )
+  expect(leadTurnMachineRefusalCopy('PI_SOMETHING_NEW')).toBeUndefined()
 })
