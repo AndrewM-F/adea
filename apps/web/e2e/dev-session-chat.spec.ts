@@ -264,6 +264,7 @@ test('a Dev session chat keeps its draft when it flips to the terminal and back'
   const report = await page.evaluate(() => window.desktopRuntimeChatHarness.report())
   expect(report.draft).toBe('Scoped unfinished draft')
   expect(report.closes).toBeGreaterThan(0)
+  expect(report.calls).toContain('dev.session.steer.read')
   expect(
     report.calls.filter(
       (operation) =>
@@ -274,6 +275,8 @@ test('a Dev session chat keeps its draft when it flips to the terminal and back'
           'dev.harness.runs',
           // The composer's one read of the host follow-up queue, to decide whether to offer Queue.
           'dev.session.followUps',
+          // The composer reads the host steer offer; an actual send remains forbidden.
+          'dev.session.steer.read',
         ].includes(operation)
     )
   ).toEqual([])
