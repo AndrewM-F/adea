@@ -335,7 +335,9 @@ const client = {
   // Nor does it link agents that live with a provider, so the shell starts no external-agent
   // carrier (adea !1781).
   canLinkExternalAgents: () => false,
+  canImportAgentSetup: () => false,
   localAgentPort: () => undefined,
+  messagingConnections: () => undefined,
   eventStreamHeaders: () => ({}),
   workspaceEventStreamUrl: () => undefined,
   bootstrapWorkspace: async () => {

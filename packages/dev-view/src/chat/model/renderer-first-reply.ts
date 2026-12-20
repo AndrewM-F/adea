@@ -132,23 +132,44 @@ export function createRendererFirstReply(
   recorder: FirstReplyRecorder = rendererRecorder
 ) {
   let pending: OpenReply | undefined
-  const finish = () => {
+  const finish = (notifyTarget = true) => {
     if (pending) clearTimeout(pending.timer)
     pending = undefined
-    onTarget(undefined)
+    if (notifyTarget) onTarget(undefined)
   }
-  function fail(code: string): void {
-    if (!pending) return
-    recorder.fail(
-      pending.key,
-      code,
-      pending.target
-        ? 'first_visible_text'
-        : pending.userEventId
-          ? 'first_received_text'
-          : 'user_input_received'
-    )
-    finish()
+  function fail(code: string, notifyTarget = true): false {
+    if (pending) {
+      recorder.fail(
+        pending.key,
+        code,
+        pending.target
+          ? 'first_visible_text'
+          : pending.userEventId
+            ? 'first_received_text'
+            : 'user_input_received'
+      )
+      finish(notifyTarget)
+    }
+    return false
+  }
+  function track(
+    key: string,
+    sessionId: string,
+    generation: number,
+    cursor: bigint,
+    delay: number
+  ) {
+    pending = {
+      key,
+      sessionId,
+      generation,
+      cursor,
+      timer: setTimeout(() => {
+        if (pending?.key !== key) return
+        recorder.timeout(key)
+        finish()
+      }, delay),
+    }
   }
   return {
     begin(input: {
@@ -167,17 +188,7 @@ export function createRendererFirstReply(
         // An unmeasurable turn still sends normally.
         return undefined
       }
-      pending = {
-        key,
-        sessionId: input.sessionId,
-        generation: input.generation,
-        cursor,
-        timer: setTimeout(() => {
-          if (pending?.key !== key) return
-          recorder.timeout(key)
-          finish()
-        }, DEADLINE_MS),
-      }
+      track(key, input.sessionId, input.generation, cursor, DEADLINE_MS)
       return key
     },
     adoptInitial(scope: Scope, sessionId: string, generation: number): boolean {
@@ -188,21 +199,7 @@ export function createRendererFirstReply(
       fail('superseded')
       clearTimeout(reply.timer)
       initialReplies.delete(identity)
-      const key = reply.key
-      pending = {
-        key,
-        sessionId,
-        generation,
-        cursor: 0n,
-        timer: setTimeout(
-          () => {
-            if (pending?.key !== key) return
-            recorder.timeout(key)
-            finish()
-          },
-          Math.max(0, reply.deadline - performance.now())
-        ),
-      }
+      track(reply.key, sessionId, generation, 0n, Math.max(0, reply.deadline - performance.now()))
       return true
     },
     acceptingPaint(key: string): void {
@@ -217,8 +214,7 @@ export function createRendererFirstReply(
       try {
         while (first > 0 && BigInt(events[first - 1]!.seq) > turn.cursor) first--
       } catch {
-        fail('invalid_sequence')
-        return false
+        return fail('invalid_sequence')
       }
       for (const event of events.slice(first)) {
         if (event.runtimeSessionId !== turn.sessionId || event.generation !== turn.generation)
@@ -227,12 +223,10 @@ export function createRendererFirstReply(
         turn.cursor = BigInt(event.seq)
         if (event.kind === 'turn.user_input') {
           if (turn.userEventId !== undefined) {
-            fail('ambiguous_turn')
-            return false
+            return fail('ambiguous_turn')
           }
           if (event.harnessRunId === undefined) {
-            fail('unbound_turn')
-            return false
+            return fail('unbound_turn')
           }
           turn.userEventId = event.eventId
           recorder.mark(turn.key, 'user_input_received')
@@ -255,8 +249,7 @@ export function createRendererFirstReply(
           (event.kind === 'run.failed' ||
             (event.kind === 'turn.result' && payload(event).isError === true))
         ) {
-          fail('provider_error')
-          return false
+          return fail('provider_error')
         }
         if (
           turn.userEventId === undefined ||
@@ -283,7 +276,9 @@ export function createRendererFirstReply(
     refused(key: string): void {
       if (pending?.key === key) fail('send_refused')
     },
-    dispose: () => fail('view_closed'),
+    dispose(notifyTarget = true): void {
+      fail('view_closed', notifyTarget)
+    },
   }
 }
 

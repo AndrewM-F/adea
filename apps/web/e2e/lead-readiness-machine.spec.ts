@@ -79,7 +79,8 @@ async function addKey(page: Page, provider: string, secret: string, notice: stri
   await page.getByRole('button', { name: 'Add provider' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Add an API key' }).click()
   const form = page.getByRole('form', { name: 'Add an API key' })
-  await form.getByLabel('Provider').selectOption(provider)
+  await form.getByRole('button', { name: 'Show providers' }).click()
+  await page.getByRole('option', { name: provider, exact: true }).click()
   await form.getByLabel('API key', { exact: true }).fill(secret)
   await form.getByRole('button', { name: 'Connect' }).click()
   await expect(
@@ -175,7 +176,7 @@ test('a key on this machine makes the lead ready on its own provider; revoking t
 
   // Steps 3-4: the key goes to the machine's vault once, its model connection is registered, and
   // the first provider becomes the lead's model without a visit to Agent models.
-  await addKey(page, 'openai', SECRET, 'OpenAI connected. The lead now uses gpt-fixture.')
+  await addKey(page, 'OpenAI', SECRET, 'OpenAI connected. The lead now uses gpt-fixture.')
   await expect(defaultTrigger(page, 'Lead')).toContainText('gpt-fixture')
   await expect(defaultTrigger(page, 'Lead')).toContainText('OpenAI')
   // The child selection is its own saved default, following the lead's first model.
@@ -183,7 +184,7 @@ test('a key on this machine makes the lead ready on its own provider; revoking t
   await expect(leadState(page)).toHaveAttribute('data-state', 'setup_ready')
 
   // A second provider's key and connection exist on the same machine, ready but never chosen.
-  await addKey(page, 'anthropic', OTHER_SECRET, 'Anthropic connected.')
+  await addKey(page, 'Anthropic', OTHER_SECRET, 'Anthropic connected.')
   await expect
     .poll(async () =>
       (await machine(page)).connections.map((item) => `${item.provider}:${item.status}`)

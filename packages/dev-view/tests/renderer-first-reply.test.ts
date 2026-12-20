@@ -110,6 +110,23 @@ describe('renderer first reply', () => {
     })
   })
 
+  test('closing a view records the pending sample without notifying its disposed target', () => {
+    const { tracker, recorder, targets } = fixture()
+    expect(
+      tracker.observe([
+        event(3, 'turn.user_input'),
+        event(4, 'turn.assistant_delta', { text: 'reply' }),
+      ])
+    ).toBe(true)
+    tracker.dispose(false)
+    expect(targets).toEqual([{ userEventId: 'event-3', textEventId: 'event-4' }])
+    expect(recorder.traces()[0]).toMatchObject({
+      outcome: 'failed',
+      failure: { code: 'view_closed' },
+    })
+    expect(tracker.tracking()).toBe(false)
+  })
+
   test('a changed generation and a second prompt cannot satisfy the first submit', () => {
     const { tracker, recorder } = fixture()
     expect(tracker.observe([event(3, 'turn.user_input', {}, { generation: 2 })])).toBe(false)
