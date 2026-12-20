@@ -52,9 +52,15 @@ export function messagingProviderUnsupported(
 function summary(
   provider: MessagingProvider,
   status: ProviderStatus | undefined,
-  hasService: boolean
+  hasService: boolean,
+  onDesktop: boolean
 ): string {
-  if (!hasService) return 'Needs ADEA Desktop on this computer.'
+  // The gateway runs beside this computer's own workspace: in ADEA Desktop, a workspace on Adea
+  // (signed in) has no chat apps yet, and saying it needs ADEA Desktop would be wrong (adea#436).
+  if (!hasService)
+    return onDesktop
+      ? 'Not available in signed-in workspaces yet.'
+      : 'Needs ADEA Desktop on this computer.'
   if (!status) return 'Checking…'
   const [first, ...rest] = status.connections
   if (first) {
@@ -78,6 +84,8 @@ function summary(
 export function MessagingSettingsSection(props: {
   client?: AgentHqApiClient | undefined
   workspaceId: string
+  /** This window is ADEA Desktop, so a missing gateway is the workspace's, not the app's. */
+  onDesktop?: boolean
 }) {
   const service = () => props.client?.messagingConnections(props.workspaceId)
   const [agents, setAgents] = createSignal<readonly AgentSummary[]>([])
@@ -134,7 +142,12 @@ export function MessagingSettingsSection(props: {
           <ServiceRow serviceId={provider} name={MESSAGING_PROVIDER_NAMES[provider]}>
             <div class="flex min-w-0 items-center gap-3">
               <span role="status" class="truncate text-sm text-muted-foreground">
-                {summary(provider, status()?.[provider], Boolean(service()))}
+                {summary(
+                  provider,
+                  status()?.[provider],
+                  Boolean(service()),
+                  props.onDesktop === true
+                )}
               </span>
               <Button
                 type="button"

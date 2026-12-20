@@ -1200,11 +1200,14 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // raw / +2,125 gzip / +1 file; startup +462 raw / +155 gzip; Chat +1,286 raw / +450 gzip). The
   // total's gzip adds the 459-byte macOS gap and rounds up to 256 bytes; the rest are set to the
   // measured build.
-  total: { rawBytes: 9_163_604, gzipBytes: 3_113_472, fileCount: 741 },
+  // Messaging copy for signed-in desktops (adea#436): +115 raw on the total. Chat's raw is unchanged,
+  // but its gzip moved by up to 13 bytes between builds of the same source (the chunk hashes its
+  // imports name), so Chat's gzip cap takes 256 bytes over the measured 133,167.
+  total: { rawBytes: 9_163_719, gzipBytes: 3_113_472, fileCount: 741 },
   startup: { rawBytes: 1_423_716, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 350_735, gzipBytes: 133_167 },
+    chat: { rawBytes: 350_735, gzipBytes: 133_423 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
