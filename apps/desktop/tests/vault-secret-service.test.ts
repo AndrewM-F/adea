@@ -30,6 +30,23 @@ try {
 console.log(JSON.stringify({ degraded: resolved.degraded, reason: resolved.reason, problem: resolved.problem, digest, seed, thrown }))
 `
 
+const relayPin = new URL('../shell/src/pi-device/relay-pin.ts', import.meta.url).pathname
+// One app start that pairs with a hosted workspace: pins the presented primary, or says why not.
+const pinProbe = `
+import { resolveBootCredentialStore } from ${JSON.stringify(boot)}
+import { pinRelayPrimary } from ${JSON.stringify(relayPin)}
+const resolved = await resolveBootCredentialStore({ runtimeVersion: Bun.version })
+const key = process.argv[2]
+const pairing = {
+  runtimeNodeId: 'rn_this', runtimeNodeRefId: 'rnr_this', assertionIssuer: 'issuer', keyId: 'kid',
+  controlPlaneWorkspaceId: '00000000-0000-4000-8000-000000000001',
+  relay: { principalId: 'prn_1', primaryDeviceId: 'rnr_primary', primarySigningPublicKey: key },
+}
+let pinned = null
+try { pinRelayPrimary(resolved.store, pairing); pinned = 'ok' } catch (error) { pinned = error.message }
+console.log(JSON.stringify({ degraded: resolved.degraded, pinned }))
+`
+
 function filesUnder(directory: string): string[] {
   if (!existsSync(directory)) return []
   return readdirSync(directory).flatMap((name) => {
@@ -82,6 +99,22 @@ describe.skipIf(!haveKeyring)('the Linux vault key in a real Secret Service', ()
     expect(first!.seed).toMatch(/^[0-9a-f]{16}$/)
     expect(first!.seed).not.toBe(first!.digest)
     expect(second).toEqual(first!)
+  })
+
+  test('pairs with a hosted workspace, and the next start trusts only the same primary', () => {
+    const pinFile = join(scratch, 'pin-probe.ts')
+    writeFileSync(pinFile, pinProbe)
+    const pin = (key: string) => `${process.execPath} ${pinFile} ${key}`
+    const results = inSession(
+      `${pin('A'.repeat(43))}; ${pin('A'.repeat(43))}; ${pin('B'.repeat(43))}`,
+      scratch,
+      true
+    )
+    expect(results).toEqual([
+      { degraded: false, pinned: 'ok' },
+      { degraded: false, pinned: 'ok' },
+      { degraded: false, pinned: 'PI_DEVICE_RELAY_PRIMARY_CHANGED' },
+    ])
   })
 
   test('with no keyring to answer, the boot degrades and fails closed, writing nothing', () => {

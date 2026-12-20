@@ -20,8 +20,15 @@
 //
 // The reason string is fixed and secret-free. It never carries a store
 // message, a path, an account name or a keychain service.
+import { desktopDataDir } from '../desktop-profile'
 import { DevAuthorityError } from '../dev-runtime/authority'
-import { PI_DEVICE_SEED_ACCOUNT, PI_DEVICE_SEED_SERVICE } from '../pi-device/identity'
+import {
+  deriveRelayPinKey,
+  loadPiDeviceSeed,
+  PI_DEVICE_SEED_ACCOUNT,
+  PI_DEVICE_SEED_SERVICE,
+} from '../pi-device/identity'
+import { relayPinsOutsideKeyring } from '../pi-device/relay-pin'
 import {
   createBunSecretsVaultKeyStore,
   KeyringUnavailableError,
@@ -131,6 +138,8 @@ export async function resolveBootCredentialStore(
     legacyStore?: VaultKeyStore
     secrets?: BunSecretsApi
     runtimeVersion?: string
+    /** Where the relay pins live on Linux and Windows; the desktop's data directory by default. */
+    dataDir?: string
   } = {}
 ): Promise<BootCredentialStore> {
   try {
@@ -144,13 +153,26 @@ export async function resolveBootCredentialStore(
     // The platform chooses the backend: macOS keeps the Keychain adapter beside Bun.secrets, Linux
     // keeps the key only in the Secret Service (no legacy slot, no file), and any other platform
     // resolves the system store, which refuses it, so the boot degrades and fails closed.
+    // The keyring store keeps only the slots it sets up here. The relay pins are named only once
+    // the machine pairs with a workspace, so they live in files sealed under a key from the device
+    // seed that this same keyring holds (relay-pin.ts).
+    let resolved: VaultKeyStore | undefined
+    const relayPins = relayPinsOutsideKeyring({
+      dataDir: dependencies.dataDir ?? desktopDataDir(),
+      key: () => {
+        if (!resolved) throw new DevAuthorityError('auth_required', 'the keyring is not open yet')
+        return deriveRelayPinKey(loadPiDeviceSeed(resolved))
+      },
+    })
     const store = await createBunSecretsVaultKeyStore({
       ...(dependencies.legacyStore ? { legacyStore: dependencies.legacyStore } : {}),
       secrets: nativeSecrets,
       // Linux keeps the device seed in the same keyring as the vault key.
       extraSlots: [{ service: PI_DEVICE_SEED_SERVICE, account: PI_DEVICE_SEED_ACCOUNT }],
+      outside: relayPins,
       runtimeVersion: dependencies.runtimeVersion,
     })
+    resolved = store
     return { store: createFixedReasonKeyStore(store), degraded: false, reason: null, problem: null }
   } catch (error) {
     // The vault owns this classification. A typed fault that is not the store

@@ -123,6 +123,14 @@ export function deriveOctyIdentityKey(seed: Buffer): Buffer {
   return derive(seed, 'octy-identity-v1')
 }
 
+/**
+ * The AES-256-GCM key that seals the relay primary pins on Linux and Windows, where the keyring
+ * store keeps no slot it did not set up at boot (relay-pin.ts `createRelayPinFileStore`).
+ */
+export function deriveRelayPinKey(seed: Buffer): Buffer {
+  return derive(seed, 'relay-primary-pin-v1')
+}
+
 function rawPublic(key: KeyObject): string {
   const x = key.export({ format: 'jwk' }).x
   if (!x) throw new Error('PI_DEVICE_KEY_INVALID')

@@ -652,6 +652,10 @@ export function serveStatusLine(
       return 'not serving: the secret store could not hold this machine’s key'
     case 'relay_primary_changed':
       return 'not serving: the workspace key changed since this machine paired; re-pair deliberately'
+    case 'relay_pin_unreadable':
+      return 'not serving: the secret store could not read the workspace key this machine trusts; the key did not change. Unlock the store; serve retries each round'
+    case 'relay_pin_not_saved':
+      return 'not serving: the secret store did not keep the workspace key this machine trusts; the key did not change. Serve retries each round'
     case 'pairing_revoked':
       return 'this machine was revoked from the workspace: nothing reaches it through the relay.'
     case 'pairing_update_required':
