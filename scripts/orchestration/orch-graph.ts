@@ -157,7 +157,8 @@ export const PACKAGE_RULES: Record<string, PackageRule> = {
     build: ['scripts/build/solid-library-vite-config.mts'],
     // The rail and App Library tests register the real built-in apps from their source
     // (`tests/unit/built-in-apps.ts`); the package cannot depend on @adea-ai/apps, which depends on it.
-    test: ['packages/apps/src/**'],
+    // The account storage inventory enumerates packages and scans application source for storage keys.
+    test: ['packages/apps/src/**', 'apps/web/src/**', 'packages', 'packages/*/src/**'],
   },
   'apps/desktop': {
     // Its tests spawn children with a scrubbed environment and assert that no loader variable reaches them
