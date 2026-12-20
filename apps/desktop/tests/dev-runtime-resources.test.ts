@@ -521,6 +521,29 @@ describe('metric history', () => {
     expect(history.list().every((point) => point.confidence === 'measured')).toBe(true)
   })
 
+  test('a replacement launch starts a fresh CPU baseline even when the terminal record ID stays', () => {
+    let clock = 1_000
+    const history = createMetricsHistory({ now: () => clock })
+    const owner = { ownerId: 'p1', processRecordId: 'p1' }
+    history.recordSample(
+      { ...owner, generation: 1, startIdentity: 'old' },
+      { pid: 10, cpuSeconds: 2 }
+    )
+    clock += 1_000
+    history.recordSample(
+      { ...owner, generation: 2, startIdentity: 'new' },
+      { pid: 10, cpuSeconds: 4 }
+    )
+    expect(history.list().at(-1)).toMatchObject({ generation: 2 })
+    expect(history.list().at(-1)?.cpuPercent).toBeUndefined()
+    clock += 1_000
+    history.recordSample(
+      { ...owner, generation: 2, startIdentity: 'new' },
+      { pid: 10, cpuSeconds: 4.5 }
+    )
+    expect(history.list().at(-1)?.cpuPercent).toBe(50)
+  })
+
   test('the default 720-point cap binds when a single owner is sampled past it', () => {
     let clock = 1_000
     const history = createMetricsHistory({ now: () => clock })
