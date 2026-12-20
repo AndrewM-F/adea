@@ -1118,17 +1118,23 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // (unchanged) / 359,844 gzip (+15) and Dev editor 898,998 raw (unchanged) / 315,736 gzip (+1): the
   // entry chunk's renamed import. The total and those two gzip caps are set to the measured build,
   // the total's gzip rounded up to 256 bytes.
-  total: { rawBytes: 9_113_073, gzipBytes: 3_095_552, fileCount: 738 },
+  // 2026-12-20: the Add provider dialog's provider picker is a searchable Combobox. Re-measured
+  // with `bun apps/desktop/scripts/client.ts` on main 62fca19b: 9,115,427 raw / 3,096,329 gzip /
+  // 739 files against main's 9,113,073 / 3,095,273 / 738 (+2,354 raw / +1,056 gzip, +1 file: the
+  // combobox chunk the settings pane now loads). Dev View shell, Dev terminal and Dev editor keep
+  // their raw bytes; their gzip moves +28 / +29 / +28 from the renamed chunk hashes. The total and
+  // those gzip caps are set to the measured build, the total's gzip rounded up to 256 bytes.
+  total: { rawBytes: 9_115_427, gzipBytes: 3_096_576, fileCount: 739 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 343_767, gzipBytes: 130_964 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
-    devShell: { rawBytes: 515_550, gzipBytes: 189_564 },
+    devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_135_226, gzipBytes: 359_844 },
-    devEditor: { rawBytes: 898_998, gzipBytes: 315_736 },
+    devTerminal: { rawBytes: 1_135_226, gzipBytes: 359_856 },
+    devEditor: { rawBytes: 898_998, gzipBytes: 315_750 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }

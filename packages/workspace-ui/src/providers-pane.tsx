@@ -54,9 +54,26 @@ import { Item, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { Ellipsis, KeyRound, LogIn, Plus, Trash2 } from '@lucide/solid'
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxControl,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxTrigger,
+} from '@adea-ai/ui/components/ui/combobox'
+import { ChevronDown, Ellipsis, KeyRound, LogIn, Plus, Trash2 } from '@lucide/solid'
 import { useQueryClient } from '@tanstack/solid-query'
-import { For, Match, Show, Switch, createEffect, createSignal, onSettled } from 'solid-js'
+import {
+  For,
+  Match,
+  Show,
+  Switch,
+  createEffect,
+  createMemo,
+  createSignal,
+  onSettled,
+} from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import {
@@ -826,6 +843,7 @@ function AddProviderDialog(props: {
     props.onStep('api-key')
   }
   const keyUrl = () => apiKeyProvider(provider())?.keyUrl
+  const providerChoices = createMemo(() => apiKeyProviderOptions(props.keys))
   return (
     <ModalDialog
       open={props.step !== undefined}
@@ -932,14 +950,27 @@ function AddProviderDialog(props: {
           >
             <div class="flex flex-col gap-2">
               <Label for="provider-picker">Provider</Label>
-              <NativeSelect
-                id="provider-picker"
-                wrapperClass="w-full"
-                aria-label="Provider"
-                value={provider()}
-                options={apiKeyProviderOptions(props.keys)}
-                onChange={(event) => choose(event.currentTarget.value)}
-              />
+              {/* A searchable picker: the provider list is long enough that people
+                  look for a name rather than scan it. */}
+              <Combobox
+                options={providerChoices()}
+                optionValue="value"
+                optionTextValue="label"
+                optionLabel="label"
+                value={providerChoices().find((choice) => choice.value === provider()) ?? null}
+                onChange={(option) => option && choose(option.value)}
+                itemComponent={(itemProps) => (
+                  <ComboboxItem item={itemProps.item}>{itemProps.item.rawValue.label}</ComboboxItem>
+                )}
+              >
+                <ComboboxControl class="w-full">
+                  <ComboboxInput id="provider-picker" placeholder="Search providers" />
+                  <ComboboxTrigger aria-label="Show providers">
+                    <ChevronDown aria-hidden="true" />
+                  </ComboboxTrigger>
+                </ComboboxControl>
+                <ComboboxContent />
+              </Combobox>
             </div>
             <Show when={connected()}>
               <div class="flex flex-col gap-2">
