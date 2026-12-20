@@ -109,6 +109,7 @@ import {
 import { CallAlert, CallLine, kindIcon } from './chat-calls'
 import { ResultLine } from './chat-results'
 import { chatTranscriptActionDisabledReason } from './transcript-availability'
+import { observeVisibleReply, type ReplyPaintTarget } from './model/renderer-first-reply'
 import { useChatReadAloud } from '@adea-ai/app-ui/lib/read-aloud'
 
 export type ChatTranscriptProps = Readonly<{
@@ -117,6 +118,8 @@ export type ChatTranscriptProps = Readonly<{
   resetKey: string
   projection?: RuntimeSession['projection']
   transcript?: TranscriptAccumulator
+  replyPaintTarget?: ReplyPaintTarget
+  onReplyPainted?: (target: ReplyPaintTarget) => void
   /**
    * The session's lifecycle says the runtime is working. This is the only thing
    * that draws a "working" line or marks the newest prose as still arriving; no
@@ -425,6 +428,35 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
   let thread: HTMLDivElement | undefined
   const [threadElement, setThreadElement] = createSignal<HTMLDivElement>()
   onCleanup(registerEventRevealConsumer())
+  const replyPaintCandidate = createMemo(
+    () => {
+      const target = props.replyPaintTarget
+      const root = threadElement()
+      if (!target || !root || props.hideAnswer || !props.onReplyPainted) return undefined
+      const turn = projection().turns.find((item) => item.user?.id === target.userEventId)
+      const text = turn?.entries.find(
+        (entry) =>
+          entry.type === 'text' &&
+          entry.source !== 'result' &&
+          entry.text.trim().length > 0 &&
+          entry.eventIds.includes(target.textEventId)
+      )
+      const entryId = text ? projection().entryByEventId.get(target.textEventId) : undefined
+      return entryId ? { target, root, entryId } : undefined
+    },
+    {
+      equals: (previous, next) =>
+        previous?.target === next?.target &&
+        previous?.root === next?.root &&
+        previous?.entryId === next?.entryId,
+    }
+  )
+  createEffect(replyPaintCandidate, (candidate) => {
+    if (!candidate) return
+    return observeVisibleReply(candidate.root, candidate.entryId, () =>
+      props.onReplyPainted?.(candidate.target)
+    )
+  })
   createEffect(
     () => {
       const request = eventRevealRequest()
