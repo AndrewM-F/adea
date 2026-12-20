@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.168.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.168.1...v0.168.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **test:** prohibit production guest origin in test guard ([1116d3a](https://gitlab.com/adea-ai/ade/adea/commit/1116d3adbe03bc1704b86954f66a29a91ada9c23))
+
+
+### Performance
+
+* **chat:** trace newly launched first replies ([870bd9e](https://gitlab.com/adea-ai/ade/adea/commit/870bd9ea7f848a5ed46fd64b0b85269709ec11b5))
+
 ## [0.168.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.168.0...v0.168.1) (2026-12-20)
 
 
