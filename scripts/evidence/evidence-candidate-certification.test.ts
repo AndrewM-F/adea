@@ -6,7 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -1007,61 +1007,62 @@ describe('clean checkout', () => {
     rmSync(scratch, { recursive: true, force: true })
   })
 
-  test('a workspace package is linked to the clean checkout and a third-party one to the installed tree', () => {
+  test('the frozen install points workspace packages at the candidate and uses its lockfile', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-deps-'))
-    const source = join(scratch, 'source')
-    const target = join(scratch, 'target')
-    mkdirSync(source, { recursive: true })
-    mkdirSync(target, { recursive: true })
-    writeFileSync(join(source, 'package.json'), JSON.stringify({ workspaces: ['packages/*'] }))
-    mkdirSync(join(source, 'node_modules', '@adea-ai'), { recursive: true })
-    mkdirSync(join(source, 'node_modules', 'left-pad'), { recursive: true })
-    mkdirSync(join(source, 'packages', 'types'), { recursive: true })
-    writeFileSync(
-      join(source, 'packages', 'types', 'package.json'),
-      JSON.stringify({ name: '@adea-ai/types', version: '0.0.0' })
-    )
-    writeFileSync(join(source, 'node_modules', 'left-pad', 'index.js'), 'module.exports = 1\n')
-    symlinkSync(
-      join(source, 'packages', 'types'),
-      join(source, 'node_modules', '@adea-ai', 'types')
-    )
-    // The clean checkout carries its own root manifest and its own package.
-    writeFileSync(join(target, 'package.json'), JSON.stringify({ workspaces: ['packages/*'] }))
-    mkdirSync(join(target, 'packages', 'types'), { recursive: true })
-    writeFileSync(
-      join(target, 'packages', 'types', 'package.json'),
-      JSON.stringify({ name: '@adea-ai/types', version: '0.0.0' })
-    )
-    const result = installWorkspaceDependencies(source, target)
-    expect(result.installed).toBe(true)
-    expect(result.linked).toContain('workspace:types')
-    expect(readlinkSync(join(target, 'node_modules', '@adea-ai', 'types'))).toBe(
-      '../../packages/types'
-    )
-    expect(readlinkSync(join(target, 'node_modules', 'left-pad'))).toBe(
-      join(source, 'node_modules', 'left-pad')
-    )
-    rmSync(scratch, { recursive: true, force: true })
+    try {
+      mkdirSync(join(scratch, 'packages', 'types'), { recursive: true })
+      writeFileSync(
+        join(scratch, 'package.json'),
+        JSON.stringify({
+          name: 'fixture',
+          workspaces: ['packages/*'],
+          dependencies: { '@adea-ai/types': 'workspace:*' },
+        })
+      )
+      writeFileSync(
+        join(scratch, 'packages', 'types', 'package.json'),
+        JSON.stringify({ name: '@adea-ai/types', version: '0.0.0', main: './index.js' })
+      )
+      writeFileSync(join(scratch, 'packages', 'types', 'index.js'), 'export const value = 1')
+      const lock = spawnSync('bun', ['install', '--lockfile-only'], {
+        cwd: scratch,
+        encoding: 'utf8',
+      })
+      expect(lock.status).toBe(0)
+      const before = readFileSync(join(scratch, 'bun.lock'), 'utf8')
+      const result = installWorkspaceDependencies(scratch)
+      expect(result).toEqual({ installed: true, exitCode: 0 })
+      expect(createRequire(join(scratch, 'package.json')).resolve('@adea-ai/types')).toBe(
+        realpathSync(join(scratch, 'packages', 'types', 'index.js'))
+      )
+      expect(readFileSync(join(scratch, 'bun.lock'), 'utf8')).toBe(before)
+      // A candidate with a manifest inconsistent with its lock must refuse installation.
+      writeFileSync(
+        join(scratch, 'package.json'),
+        JSON.stringify({
+          name: 'fixture',
+          workspaces: ['packages/*'],
+          dependencies: { '@adea-ai/types': 'workspace:^1.0.0' },
+        })
+      )
+      expect(installWorkspaceDependencies(scratch).installed).toBe(false)
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 
-  test('a scope entry without a matching local package keeps the installed entry', () => {
+  test('a candidate without a lockfile cannot borrow installed dependencies', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-deps-'))
-    const source = join(scratch, 'source')
-    const target = join(scratch, 'target')
-    mkdirSync(source, { recursive: true })
-    mkdirSync(target, { recursive: true })
-    writeFileSync(join(source, 'package.json'), JSON.stringify({ workspaces: ['packages/*'] }))
-    mkdirSync(join(source, 'node_modules', '@adea-ai', 'ui'), { recursive: true })
-    writeFileSync(join(target, 'package.json'), JSON.stringify({ workspaces: ['packages/*'] }))
-    mkdirSync(join(target, 'packages'), { recursive: true })
-    const result = installWorkspaceDependencies(source, target)
-    expect(result.installed).toBe(true)
-    expect(result.linked).toEqual([])
-    expect(readlinkSync(join(target, 'node_modules', '@adea-ai', 'ui'))).toBe(
-      join(source, 'node_modules', '@adea-ai', 'ui')
-    )
-    rmSync(scratch, { recursive: true, force: true })
+    try {
+      writeFileSync(join(scratch, 'package.json'), JSON.stringify({ name: 'fixture' }))
+      mkdirSync(join(scratch, 'node_modules'), { recursive: true })
+      expect(installWorkspaceDependencies(scratch)).toEqual({
+        installed: false,
+        reason: 'the pinned candidate has no bun.lock',
+      })
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 })
 
@@ -1858,6 +1859,31 @@ test('clean-checkout execution preserves the package-native Solid transform prel
   const preload = args[args.indexOf('--preload') + 1]!
   expect(preload.startsWith(root + '/')).toBe(true)
   expect(preload.endsWith('/@adea-ai/ui/src/testing/solid-transform.ts')).toBe(true)
+})
+
+test('candidate preloads resolve inside the real checkout path and refuse an outside file', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-preload-'))
+  try {
+    const candidate = join(scratch, 'candidate')
+    mkdirSync(candidate)
+    writeFileSync(
+      join(candidate, 'package.json'),
+      JSON.stringify({ scripts: { test: 'bun test --preload ./preload.ts' } })
+    )
+    writeFileSync(join(candidate, 'preload.ts'), '// candidate preload')
+    expect(testRuntimeArguments(candidate, 'proof.test.ts')).toEqual([
+      '--preload',
+      join(candidate, 'preload.ts'),
+    ])
+    rmSync(join(candidate, 'preload.ts'))
+    writeFileSync(join(scratch, 'outside.ts'), '// outside the candidate')
+    symlinkSync(join(scratch, 'outside.ts'), join(candidate, 'preload.ts'))
+    expect(() => testRuntimeArguments(candidate, 'proof.test.ts')).toThrow(
+      'the native test preload is not in the pinned candidate'
+    )
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 })
 
 test('a depth-one synthetic merge reports unavailable historical comparison without carrying evidence', () => {

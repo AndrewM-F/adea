@@ -3452,7 +3452,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             </div>
           </ModalDialog>
           <Portal>
-            <Toaster position="bottom-right" shortcut={toastRegionShortcut()} />
+            {/* Leave the bottom task and conversation controls clear of the notification stack. */}
+            <Toaster position="bottom-right" class="bottom-14" shortcut={toastRegionShortcut()} />
           </Portal>
           <Show when={contextualUtilitiesAvailable() && sidebarActionMount()}>
             {(mount) => (

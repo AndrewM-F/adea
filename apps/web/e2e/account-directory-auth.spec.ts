@@ -460,6 +460,12 @@ test.describe('account directory routes behind real sign-in', () => {
     await connection.db
       .delete(temporaryUserSessions)
       .where(eq(temporaryUserSessions.userId, owner.userId))
+    consoleGuard.expect({
+      why: 'the open Tasks sidebar reads its tasks and awaiting-input lead turns after reconnect, and both reject the revoked session',
+      method: 'GET',
+      status: 401,
+      url: /\/api\/v1\/workspaces\/[^/]+\/(?:tasks|lead-turns\?state=awaiting_input)$/,
+    })
     await context.setOffline(false)
 
     // The stale cookie's requests are fenced with exactly the unauthenticated
@@ -477,6 +483,16 @@ test.describe('account directory routes behind real sign-in', () => {
       `/api/v1/account/conversations/${conversation.id}`
     )
     expect(fencedConversation.body).toEqual(UNAUTHENTICATED_BODY)
+
+    for (const path of ['tasks', 'lead-turns?state=awaiting_input']) {
+      const fencedWorkspaceRead = await fetchFromPage(
+        page,
+        `/api/v1/workspaces/${workspaceId}/${path}`
+      )
+      expect(fencedWorkspaceRead.status).toBe(401)
+      expect(fencedWorkspaceRead.body).toEqual(UNAUTHENTICATED_BODY)
+      expect(fencedWorkspaceRead.cacheControl).toBe('private, no-store')
+    }
 
     // The app itself recovers: reloading re-signs the browser in as a fresh
     // guest through the real bootstrap and renders the workspace shell again.

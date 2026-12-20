@@ -68,6 +68,29 @@ function fixture<T>(files: Record<string, string>, use: (repository: FixtureRepo
       mkdirSync(dirname(join(root, path)), { recursive: true })
       writeFileSync(join(root, path), text)
     }
+    // A local fixture dependency produces a real lockfile even when the fixture has no workspace packages.
+    const packagePath = join(root, 'package.json')
+    const manifest = JSON.parse(readFileSync(packagePath, 'utf8'))
+    writeFileSync(
+      packagePath,
+      JSON.stringify({
+        ...manifest,
+        dependencies: {
+          ...manifest.dependencies,
+          'candidate-fixture-dep': 'file:./fixture-dependency',
+        },
+      })
+    )
+    mkdirSync(join(root, 'fixture-dependency'), { recursive: true })
+    writeFileSync(
+      join(root, 'fixture-dependency', 'package.json'),
+      JSON.stringify({ name: 'candidate-fixture-dep', version: '1.0.0' })
+    )
+    const lock = spawnSync('bun', ['install', '--lockfile-only'], {
+      cwd: root,
+      encoding: 'utf8',
+    })
+    if (lock.status !== 0) throw new Error(lock.stderr)
     git('init', '-q', '-b', 'main')
     git('config', 'user.name', 'Fixture')
     git('config', 'user.email', 'fixture@example.invalid')
@@ -120,7 +143,6 @@ test('clean journey executes committed bytes with native preload and records pas
         checkout,
         baseHead,
         files: ['proof.test.ts'],
-        sourceRoot: root,
         execute: (executable, args, options) => {
           executedRoot = options.cwd
           expect(executable).toBe('bun')
@@ -143,12 +165,11 @@ test('clean journey executes committed bytes with native preload and records pas
 
 for (const scenario of ['failure', 'missing-junit', 'skipped', 'timeout'])
   test(`clean journey refuses ${scenario} execution as a passing lane`, () =>
-    fixture({ 'proof.test.ts': '// proof' }, ({ root, baseHead, checkout }) => {
+    fixture({ 'proof.test.ts': '// proof' }, ({ baseHead, checkout }) => {
       const result = runCleanCheckoutJourney({
         checkout,
         baseHead,
         files: ['proof.test.ts'],
-        sourceRoot: root,
         conditions: 'browser',
         execute: (_command, args) => {
           expect(args).toContain('--conditions=browser')
@@ -177,13 +198,12 @@ for (const scenario of ['failure', 'missing-junit', 'skipped', 'timeout'])
 test('clean journey rejects an archive filtered away from its committed tree before executing', () =>
   fixture(
     { '.gitattributes': 'excluded.txt export-ignore\n', 'excluded.txt': 'required candidate file' },
-    ({ root, baseHead, checkout }) => {
+    ({ baseHead, checkout }) => {
       let called = false
       const result = runCleanCheckoutJourney({
         checkout,
         baseHead,
         files: [],
-        sourceRoot: root,
         execute: () => {
           called = true
           return ok
@@ -213,7 +233,6 @@ test('clean journey stops before tests on build failure and retains a failed con
       checkout,
       baseHead,
       files: ['proof.test.ts'],
-      sourceRoot: root,
       execute: (_command, args) => {
         executed = true
         junit(args)
