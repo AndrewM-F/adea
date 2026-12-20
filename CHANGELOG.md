@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.168.3](https://gitlab.com/adea-ai/ade/adea/compare/v0.168.2...v0.168.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **test:** cover release-gated type and JUnit contracts ([0778ac3](https://gitlab.com/adea-ai/ade/adea/commit/0778ac3979b88e8587d7ab316cb8b8c3a291f808))
+
 ## [0.168.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.168.1...v0.168.2) (2026-12-20)
 
 
