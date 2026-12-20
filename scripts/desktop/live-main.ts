@@ -10,9 +10,8 @@
 //   bun run desktop:live:install --main   # the installed "Adea (Dev)" app runs this
 //   bun apps/desktop/scripts/live-main.ts --hosted
 //
-// The only update it performs is a fast-forward: `git fetch origin main` then `git reset --hard
-// origin/main`. Local edits in the worktree are never discarded; the launcher refuses instead,
-// except a lockfile only its own install rewrote, which is restored to HEAD first.
+// The launcher sets aside stray edits in the isolated clone before advancing its detached HEAD.
+// An old linked worktree must still be clean to convert, and the in-app pull remains conservative.
 // `desktop:live` in the main checkout still runs the workspace, for previewing a branch.
 //
 // The worktree, install and build steps run on Effect here, in the host tooling; the desktop file
@@ -20,6 +19,7 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Data, Effect } from 'effect'
@@ -28,7 +28,8 @@ import {
   type RunResult,
   defaultRunEffect,
   prepareDevBaseClone,
-  updateMainWorktree,
+  protectDevBaseClone,
+  refreshDevBaseClone,
 } from './main-worktree.ts'
 import {
   type HostOperationFailure,
@@ -67,8 +68,8 @@ export function mainWorktreePath(
 }
 
 /**
- * Creates, converts or fast-forwards the base clone, installs and builds what the client needs, and
- * returns the runner to hand off to. Every refusal fails with LiveMainStop and moves nothing.
+ * Prepares and refreshes the base clone, installs and builds what the client needs, and
+ * returns the runner to hand off to. Recovery is kept in the isolated clone and local data directory.
  */
 export const prepareMainWorktreeEffect = (
   worktree: string = mainWorktreePath()
@@ -93,14 +94,34 @@ export const prepareMainWorktreeEffect = (
         )
       )
 
-    // Fast-forward only: a clean worktree can still hold commits of its own, and this must never
-    // move HEAD off them (see main-worktree.ts).
+    const protectedClone = yield* hostSync(() =>
+      protectDevBaseClone({ run, worktreePath: worktree })
+    )
+    if (!protectedClone.ok) return yield* stop(protectedClone.message)
+
+    const dataDir =
+      process.env.ADEA_LIVE_DATA_DIR ||
+      join(homedir(), 'Library', 'Application Support', 'Adea Live')
     const updated = yield* hostSync(() =>
-      updateMainWorktree({ run, worktreePath: worktree, remote: REMOTE, branch: BRANCH })
+      refreshDevBaseClone({
+        run,
+        worktreePath: worktree,
+        strayDir: join(dataDir, 'stray-edits'),
+        remote: REMOTE,
+        branch: BRANCH,
+      })
     )
     if (!updated.ok) return yield* stop(updated.message)
-    if (updated.commits > 0)
-      yield* Effect.sync(() => console.log(`desktop main: ${BRANCH} ${updated.message}`))
+    if (updated.stray)
+      yield* Effect.logInfo(
+        `desktop main: set aside ${updated.stray.count} local change(s) in ${updated.stray.patch}`
+      )
+    if (updated.branchLeft)
+      yield* Effect.logInfo(`desktop main: left branch ${updated.branchLeft} unchanged`)
+    if (updated.backup)
+      yield* Effect.logInfo(`desktop main: kept local commits at ${updated.backup}`)
+    if (updated.commits > 0 || updated.diverged)
+      yield* Effect.logInfo(`desktop main: ${BRANCH} ${updated.message}`)
 
     // Dependencies follow the lockfile, not the clock. The marker lives in the worktree's
     // node_modules, which is ignored by git, so a fresh worktree installs once and every later

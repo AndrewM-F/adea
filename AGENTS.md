@@ -107,12 +107,14 @@ Run from the repository root unless a package directory is specified.
 - The private app UI package is `@adea-ai/app-ui`; published shared primitives
   come from `@adea-ai/ui`. Existing UI sections below describe their styling
   conventions. The app is Solid, so use its existing component patterns.
-- The installed Adea (Dev) app runs `bun run desktop:main`: a base clone at
-  `origin/main` (`Adea (Dev)` beside the checkout, its own `.git`, marked
-  `adea.devbase`), fast-forwarded on launch, so the window is always
-  CI-verified code. Never edit, commit, stash or update snapshots in it; a
-  local change stops the next launch. Land changes on `main` instead. `bun run desktop:live` runs the GitButler workspace
-  instead, which is what previews a branch and what a bad merge breaks.
+- The installed Adea (Dev) app runs `bun run desktop:main` from its own
+  base clone at `origin/main` (`Adea (Dev)` beside the checkout, marked
+  `adea.devbase`). Work in your own clone. The base clone refuses commits
+  and pushes, saves stray edits in the local app data directory and in its
+  own Git stash, leaves checked-out branches where they were, and retains
+  otherwise-unreferenced commits under `refs/adea-dev/backup/` before advancing.
+  An old linked worktree must be clean before conversion.
+  `bun run desktop:live` still previews the GitButler workspace.
 - Desktop builds on a shared Mac: `bun run desktop:live` in the main checkout
   builds and opens the one Adea (Dev) app
   (`apps/desktop/shell/build.noindex/dev-macos-arm64/Adea (Dev).app`; the

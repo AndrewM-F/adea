@@ -1,7 +1,6 @@
 // The managed main worktree's update: fast-forward only.
 //
-// `live-main.ts` refreshes the worktree on every launch with this, and the same rules keep the
-// in-app "Pull latest changes" (apps/desktop/shell/src/dev-pull.ts) honest:
+// The in-app "Pull latest changes" (apps/desktop/shell/src/dev-pull.ts) still uses these rules:
 //
 //   1. refuse local changes (a merge would overwrite them or stop halfway), and restore nothing:
 //      an install's lockfile rewrite is indistinguishable from a person's edit (#283);
@@ -18,6 +17,7 @@ import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -25,7 +25,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { Effect } from 'effect'
 import { type HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
 
@@ -178,7 +178,7 @@ export const DEV_BASE_GUARD_FILES = ['AGENTS.override.md', 'CLAUDE.local.md'] as
 const DEV_BASE_GUARD = `# Adea (Dev) base clone: do not edit
 
 This checkout is the base clone the installed Adea (Dev) app runs from. The launcher fast-forwards
-it to \`origin/main\` on every start and refuses to start while it has local changes or commits.
+it to \`origin/main\` on every start. It saves stray edits and detached commits before moving.
 
 Do not edit, commit, stash, run snapshot updates, or check out anything here. Work in your own
 checkout or worktree of the adea repository instead, and land the change on \`main\`; this clone
@@ -398,4 +398,266 @@ function writeDevBaseGuards(dir: string): void {
       `${current}${current === '' || current.endsWith('\n') ? '' : '\n'}${missing.join('\n')}\n`,
       'utf8'
     )
+}
+
+export const READ_ONLY_MESSAGE =
+  'Adea (Dev) is a read-only copy of main. Make changes in your own clone.'
+
+export function strayStamp(date: Date = new Date()): string {
+  return date.toISOString().replace(/[-:.]/g, '')
+}
+
+const refusingHook = `#!/bin/sh
+echo "${READ_ONLY_MESSAGE}" >&2
+exit 1
+`
+
+/** Protect only the isolated clone, never the developer repository or an old shared worktree. */
+export function protectDevBaseClone({
+  run,
+  worktreePath,
+}: {
+  run: Run
+  worktreePath: string
+}): { ok: true } | { ok: false; message: string } {
+  if (!isDevBaseClone({ run, dir: worktreePath }))
+    return { ok: false, message: `${worktreePath} is not a marked base clone` }
+  const hooksPath = join(worktreePath, '.git', 'adea-dev-hooks')
+  mkdirSync(hooksPath, { recursive: true })
+  for (const hook of ['pre-commit', 'pre-push'])
+    writeFileSync(join(hooksPath, hook), refusingHook, { encoding: 'utf8', mode: 0o755 })
+  const wired = run('git', ['config', '--local', 'core.hooksPath', hooksPath], worktreePath)
+  if (wired.status !== 0)
+    return { ok: false, message: `could not install the hooks: ${lastLine(wired.output)}` }
+  return { ok: true }
+}
+
+/** Stray edits that were set aside: the patch, its file list and the stash that holds them. */
+export type StrayEdits = { patch: string; files: string; stash: string; count: number }
+
+/** A refused or failed refresh, and a completed one with what it set aside on the way. */
+export type DevBaseRefresh =
+  | { ok: false; message: string }
+  | {
+      ok: true
+      from: string
+      to: string
+      commits: number
+      message: string
+      stray?: StrayEdits
+      /** The backup ref made for commits that existed nowhere else. */
+      backup?: string
+      /** HEAD held commits not on the target, so the checkout was reset rather than merged. */
+      diverged?: boolean
+      /** A branch that was checked out here; it was left where it was and HEAD detached. */
+      branchLeft?: string
+    }
+
+/** `-c` options that give git an identity when the machine has none, for the stash commit. */
+function identityFallback(run: Run, worktreePath: string): string[] {
+  const name = run('git', ['config', 'user.name'], worktreePath).output.trim()
+  const email = run('git', ['config', 'user.email'], worktreePath).output.trim()
+  return [
+    ...(name ? [] : ['-c', 'user.name=Adea (Dev) launcher']),
+    ...(email ? [] : ['-c', 'user.email=adea-dev@localhost']),
+  ]
+}
+
+/**
+ * Saves every local change in `worktreePath` as a patch under `strayDir` and then stashes it, so
+ * the checkout is clean and nothing is lost. Fails, naming the patch, when the stash does not.
+ */
+function setAsideStrayEdits({
+  run,
+  worktreePath,
+  strayDir,
+  stamp,
+  changed,
+}: {
+  run: Run
+  worktreePath: string
+  strayDir: string
+  stamp: string
+  changed: readonly string[]
+}): { ok: true; stray: StrayEdits } | { ok: false; message: string } {
+  mkdirSync(strayDir, { recursive: true })
+  const canonical = realpathSync(strayDir)
+  const location = relative(realpathSync(worktreePath), canonical)
+  if (!isAbsolute(location) && location !== '..' && !location.startsWith(`..${sep}`))
+    return { ok: false, message: 'Recovery storage must be outside the Dev checkout' }
+  const recovery = mkdtempSync(join(canonical, `${stamp}-`))
+  const patch = join(recovery, 'changes.patch')
+  const files = join(recovery, 'changes.files')
+  writeFileSync(files, `${changed.join('\n')}\n`, 'utf8')
+
+  // Tracked changes, staged and unstaged, against HEAD; git writes the bytes itself, so binary and
+  // non-UTF-8 content reach the patch unchanged.
+  const tracked = run('git', ['diff', '--binary', `--output=${patch}`, 'HEAD'], worktreePath)
+  if (tracked.status !== 0)
+    return { ok: false, message: `could not save the local changes: ${lastLine(tracked.output)}` }
+
+  // Untracked files, as new-file diffs appended to the same patch (`git apply` takes both).
+  const untracked = run('git', ['ls-files', '--others', '--exclude-standard', '-z'], worktreePath)
+  if (untracked.status !== 0)
+    return { ok: false, message: `could not list untracked changes: ${lastLine(untracked.output)}` }
+  const parts = [readFileSync(patch)]
+  const piece = `${patch}.part`
+  for (const file of untracked.output.split('\0').filter((name) => name !== '')) {
+    rmSync(piece, { force: true })
+    const added = run(
+      'git',
+      ['diff', '--binary', '--no-index', `--output=${piece}`, '--', '/dev/null', file],
+      worktreePath
+    )
+    // --no-index exits 1 when the files differ, which is the expected case here.
+    if (added.status !== 0 && added.status !== 1)
+      return { ok: false, message: `could not save ${file}: ${lastLine(added.output)}` }
+    if (existsSync(piece)) parts.push(readFileSync(piece))
+  }
+  rmSync(piece, { force: true })
+  writeFileSync(patch, Buffer.concat(parts))
+
+  const stash = `adea-dev stray edits ${recovery.slice(canonical.length + 1)}`
+  const stashed = run(
+    'git',
+    [...identityFallback(run, worktreePath), 'stash', 'push', '--include-untracked', '-m', stash],
+    worktreePath
+  )
+  if (stashed.status !== 0)
+    return {
+      ok: false,
+      message: `could not stash the local changes (saved in ${patch}): ${lastLine(stashed.output)}`,
+    }
+  const after = run('git', ['status', '--porcelain'], worktreePath)
+  if (after.status !== 0 || after.output.trim() !== '')
+    return {
+      ok: false,
+      message: `${worktreePath} still has local changes after stashing them (saved in ${patch})`,
+    }
+  return { ok: true, stray: { patch, files, stash, count: changed.length } }
+}
+
+/**
+ * Brings the base clone at `worktreePath` to `<remote>/<branch>` whatever was left in it:
+ * local changes are saved to a private directory under `strayDir` and stashed, a checked-out branch is left
+ * where it is and HEAD detached, commits not on the target that no ref holds get
+ * `refs/adea-dev/backup/<stamp>` before moving the detached checkout. The marker is required.
+ */
+export function refreshDevBaseClone({
+  run,
+  worktreePath,
+  strayDir,
+  stamp = strayStamp(),
+  remote = 'origin',
+  branch = 'main',
+}: {
+  run: Run
+  worktreePath: string
+  strayDir: string
+  stamp?: string
+  remote?: string
+  branch?: string
+}): DevBaseRefresh {
+  if (!isDevBaseClone({ run, dir: worktreePath }))
+    return { ok: false, message: `${worktreePath} is not a marked base clone` }
+  const target = `${remote}/${branch}`
+
+  const dirty = run('git', ['status', '--porcelain', '--untracked-files=all'], worktreePath)
+  if (dirty.status !== 0)
+    return {
+      ok: false,
+      message: `Could not read ${worktreePath}${lastLine(dirty.output) ? `: ${lastLine(dirty.output)}` : '.'}`,
+    }
+  const changed = dirty.output.split('\n').filter((line) => line.trim() !== '')
+  const fetched = run('git', ['fetch', '--prune', remote, branch], worktreePath)
+  if (fetched.status !== 0)
+    return { ok: false, message: `fetch failed: ${lastLine(fetched.output)}` }
+
+  let stray: StrayEdits | undefined
+  if (changed.length > 0) {
+    const saved = setAsideStrayEdits({ run, worktreePath, strayDir, stamp, changed })
+    if (!saved.ok) return saved
+    stray = saved.stray
+  }
+
+  // A branch checked out here (another agent switched to its own branch and committed, say) is
+  // someone's real work: never reset it. Detach instead, so only this checkout's HEAD moves and
+  // the branch keeps pointing where it did.
+  let branchLeft: string | undefined
+  const symbolic = run('git', ['symbolic-ref', '-q', '--short', 'HEAD'], worktreePath)
+  if (symbolic.status !== 0 && symbolic.status !== 1)
+    return { ok: false, message: `could not read the current branch: ${lastLine(symbolic.output)}` }
+  if (symbolic.status === 0) {
+    branchLeft = symbolic.output.trim()
+    const detached = run(
+      'git',
+      ['checkout', '--quiet', '--no-overwrite-ignore', '--detach'],
+      worktreePath
+    )
+    if (detached.status !== 0)
+      return { ok: false, message: `could not detach HEAD: ${lastLine(detached.output)}` }
+  }
+
+  const head = run('git', ['rev-parse', '--verify', 'HEAD'], worktreePath)
+  if (head.status !== 0)
+    return { ok: false, message: `could not read HEAD: ${lastLine(head.output)}` }
+  const from = head.output.trim()
+  let backup: string | undefined
+  const diverged =
+    run('git', ['merge-base', '--is-ancestor', 'HEAD', target], worktreePath).status !== 0
+  if (diverged) {
+    // Commits a branch, remote branch, tag or earlier backup already holds are safe as they are;
+    // only commits that exist nowhere else get a backup ref.
+    const held = run(
+      'git',
+      [
+        'for-each-ref',
+        '--contains',
+        'HEAD',
+        '--count=1',
+        '--format=%(refname)',
+        'refs/heads',
+        'refs/remotes',
+        'refs/tags',
+        'refs/adea-dev',
+      ],
+      worktreePath
+    )
+    if (held.status !== 0 || held.output.trim() === '') {
+      backup = `refs/adea-dev/backup/${stamp}`
+      const kept = run('git', ['update-ref', backup, from, '0'.repeat(from.length)], worktreePath)
+      if (kept.status !== 0)
+        return {
+          ok: false,
+          message: `could not back up the local commits: ${lastLine(kept.output)}; nothing was moved`,
+        }
+    }
+  }
+  // Never force checkout or overwrite ignored output if the target now tracks its path.
+  const moved = run(
+    'git',
+    ['checkout', '--quiet', '--no-overwrite-ignore', '--detach', target],
+    worktreePath
+  )
+  if (moved.status !== 0)
+    return { ok: false, message: `could not move to ${target}: ${lastLine(moved.output)}` }
+  const to = run('git', ['rev-parse', 'HEAD'], worktreePath).output.trim()
+  const counted = run('git', ['rev-list', '--count', `${from}..${to}`], worktreePath)
+  const commits = Number.parseInt(counted.output.trim(), 10) || 0
+  const message = diverged
+    ? `moved detached HEAD from ${from.slice(0, 7)} to ${target} (${to.slice(0, 7)})`
+    : commits === 0
+      ? `already at ${target} (${to.slice(0, 7)})`
+      : `moved ${from.slice(0, 7)}..${to.slice(0, 7)} (${commits} commit(s))`
+  return {
+    ok: true,
+    from,
+    to,
+    commits,
+    message,
+    ...(stray ? { stray } : {}),
+    ...(backup ? { backup } : {}),
+    ...(branchLeft ? { branchLeft } : {}),
+    ...(diverged ? { diverged } : {}),
+  }
 }
