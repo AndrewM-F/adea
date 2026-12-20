@@ -1124,7 +1124,13 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // combobox chunk the settings pane now loads). Dev View shell, Dev terminal and Dev editor keep
   // their raw bytes; their gzip moves +28 / +29 / +28 from the renamed chunk hashes. The total and
   // those gzip caps are set to the measured build, the total's gzip rounded up to 256 bytes.
-  total: { rawBytes: 9_115_427, gzipBytes: 3_096_576, fileCount: 739 },
+  // 2026-12-20: Settings › Providers says why model setup failed when the Pi host is down, and keeps
+  // Set up models on a key's row after a reload. Re-measured with `bun apps/desktop/scripts/client.ts`
+  // on the same machine: main b929d47 9,122,716 raw / 3,098,955 gzip / 739 files (already past the
+  // previous total: the renderer first-reply timing it merged), this change 9,123,836 / 3,099,243 /
+  // 739 (+1,120 raw / +288 gzip, no new files); every view stays inside its cap. The total is set to
+  // the measured build, its gzip rounded up to 256 bytes.
+  total: { rawBytes: 9_123_836, gzipBytes: 3_099_392, fileCount: 739 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

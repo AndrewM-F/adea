@@ -43,6 +43,20 @@ export function piHostReason(
   return (typeof reason === 'string' ? PI_HOST_REASONS[reason] : undefined) ?? PI_HOST_STOPPED
 }
 
+/**
+ * Why this computer's Pi host did not answer a call, in words, or undefined when the error is not
+ * that. The keys read names the host's status; a model call through the desktop only learns that
+ * nothing served it (`local_agent_unavailable`, as the error's code or, from the bridge, its
+ * message).
+ */
+export function piHostUnansweredText(error: unknown): string | undefined {
+  const host = piHostReason(error)
+  if (host) return host.text
+  const { code } = errorFields(error)
+  const named = typeof code === 'string' ? code : error instanceof Error ? error.message : undefined
+  return named === 'local_agent_unavailable' ? PI_HOST_STOPPED.text : undefined
+}
+
 /** True when the Pi host is not serving and Start can help. */
 export function piHostStartable(error: unknown): boolean {
   return piHostReason(error)?.start === true
