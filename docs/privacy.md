@@ -46,6 +46,16 @@ Signed out or in a guest workspace there is no profile photo or username, and si
 the one shown. Earlier versions kept the photo on the device; that copy is offered to your account
 once when you sign in, then deleted from the device either way.
 
+What the app keeps in the browser's or the desktop window's storage is either a preference of the
+device (theme, sizes, shortcuts, which panes are open), which stays, or state that names your
+account's projects, sessions, tasks, machines or content (Dev layouts, drafts, recent folders, pins,
+model choices, prompt templates, review notes, terminal history), which belongs to the signed-in
+account. Signing out deletes that account state and the caches kept with it, and another account
+signing in on the device deletes the previous account's before it can show. State kept before this
+existed is given to the first account that signs in. Sealed stores that hold only ciphertext and
+writes still on their way to the account (relay sessions, queued relay commands, the synced library
+index) stay through a sign-out for the same account and are deleted when another account signs in.
+
 ## At startup
 
 Requests wait for the feature that needs them or for an explicit opt-in:

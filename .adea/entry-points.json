@@ -332,6 +332,7 @@
         "./lead-child-jobs-state": "client",
         "./cost-latency-preference": "client",
         "./account-profile": "client",
+        "./account-storage": "client",
         "./local-profile": "client",
         "./lead-model-ranking": "client",
         "./dialog-background-state": "client",

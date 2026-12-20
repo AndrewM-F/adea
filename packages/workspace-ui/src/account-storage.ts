@@ -1,0 +1,348 @@
+/**
+ * What this device keeps in browser storage for the signed-in account, and keeping it to that
+ * account. Every key the web and desktop clients write is one of three kinds:
+ *
+ * - device: a preference of this device (theme, sizes, shortcuts, which panes are open). Kept.
+ * - account: state that names the account's projects, sessions, tasks, machines or content
+ *   (Dev layouts, drafts, recents, pins, model choices, templates, notes). It belongs to one
+ *   account: `adea:account-storage-owner:v1` names that account. Signing out deletes it; another
+ *   account signing in deletes it before anything reads it. State kept before this marker existed
+ *   is taken by the first account that signs in, once.
+ * - cache: copies of the account's data that the app reads again (plugin catalog, event cursors).
+ *   Deleted with the account's state.
+ *
+ * Sealed IndexedDB stores (relay sessions, queued relay commands, the synced-library index) hold
+ * only ciphertext and queued writes that have not reached the account yet, so signing out keeps
+ * them for the same account's return; another account signing in deletes them.
+ *
+ * `classifyStorageKey` sorts keys; `tests/unit/account-storage.test.ts` lists the device keys and
+ * fails when a source file writes a key that is in neither list.
+ */
+
+export type StorageKeyClass = 'device' | 'account' | 'cache'
+
+type KeyStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
+
+/** The account whose account-scoped keys this device holds; empty while signed out. */
+export const ACCOUNT_STORAGE_OWNER_KEY = 'adea:account-storage-owner:v1'
+/** The account whose sealed IndexedDB stores this device holds. */
+export const ACCOUNT_SEALED_OWNER_KEY = 'adea:account-sealed-owner:v1'
+const SIGNED_OUT = ''
+
+const ACCOUNT_KEYS: ReadonlySet<string> = new Set([
+  'adea.dev-onboarding.v1',
+  'adea.dev.sessionLineage.v1',
+  'adea.dev.terminal-agents.v1',
+  'adea.guest-share-keys.v1',
+  'adea.octy-proactive.v1',
+  'adea.task-runs.v1',
+  'adea.terminal.commandHistory.v1',
+  'adea:agent-avatars:v1',
+  'adea:agent-tasks-expanded:v1',
+  // Ownerless drafts quarantined by the v3 move; no account can read them back.
+  'adea:conventional-workspace:v2',
+  'adea:dev-nav-marks:v1',
+  'adea:dev-session-surface:v1',
+  'adea:dev-tab-order:v1',
+  'adea:launch-selection:v1',
+  'adea:local-profile:v1',
+  'adea:prompt-templates:v1',
+  'adea:workspace-machines:v1',
+])
+
+/** Keys whose next segment is the Dev runtime scope's account id (`Scope.accountId`). */
+export const DEV_SCOPE_KEY_PREFIXES: readonly string[] = [
+  'adea.dev-attribution-saves.v1:',
+  'adea.dev-layout.v1:',
+  'adea.dev-layout.v2:',
+  'adea.dev-review-notes.v1:',
+  'adea.dev.worktree-mode.v1.',
+  'adea:dev-chat-draft:v1:',
+  'adea:source-control:v1',
+]
+
+const ACCOUNT_PREFIXES: readonly string[] = [
+  ...DEV_SCOPE_KEY_PREFIXES,
+  'adea.dev.new-session-folder.',
+  'adea.octy-payer.',
+  'adea.provider-key.',
+  'adea.provider-setup-pending.',
+  'adea.subtasks-model-pin.',
+  'adea.threads-model-pin.',
+  'adea:agent-automations-open:v1:',
+  'adea:dev-live-settings:v1:',
+  'adea:home-focus:v1',
+  'adea:home-reminders:v1',
+]
+
+const CACHE_PREFIXES: readonly string[] = [
+  'adea:plugin-catalog-cache:v2',
+  'adea:workspace-events-cursor:',
+  'adea:workspace-events-resume:',
+]
+
+/** Conventional-workspace records, one family per owner: `["principal",id]` or `["device-local",id]`. */
+const WORKSPACE_PERSISTENCE_PREFIX = 'adea:conventional-workspace:v3'
+
+const QUARANTINE_SUFFIX = ':quarantine:v1'
+
+function principalOfWorkspaceRecord(key: string): string | undefined {
+  const rest = key.slice(WORKSPACE_PERSISTENCE_PREFIX.length + 1)
+  const end = rest.indexOf(':')
+  try {
+    const owner: unknown = JSON.parse(decodeURIComponent(end < 0 ? rest : rest.slice(0, end)))
+    return Array.isArray(owner) && owner[0] === 'principal' && typeof owner[1] === 'string'
+      ? owner[1]
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The kind of a browser-storage key. Anything not account state or a cache is a device preference
+ * and is kept. A `:quarantine:v1` copy is the kind of the key it was taken from.
+ */
+export function classifyStorageKey(key: string): StorageKeyClass {
+  if (key.endsWith(QUARANTINE_SUFFIX))
+    return classifyStorageKey(key.slice(0, -QUARANTINE_SUFFIX.length))
+  if (ACCOUNT_KEYS.has(key)) return 'account'
+  if (key.startsWith(WORKSPACE_PERSISTENCE_PREFIX))
+    return principalOfWorkspaceRecord(key) === undefined ? 'device' : 'account'
+  if (ACCOUNT_PREFIXES.some((prefix) => key.startsWith(prefix))) return 'account'
+  if (CACHE_PREFIXES.some((prefix) => key.startsWith(prefix))) return 'cache'
+  return 'device'
+}
+
+function localStore(): KeyStore | undefined {
+  try {
+    return globalThis.localStorage
+  } catch {
+    return undefined
+  }
+}
+
+function keysOf(storage: KeyStore): string[] {
+  const keys: string[] = []
+  try {
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index)
+      if (key !== null) keys.push(key)
+    }
+  } catch {
+    // Storage that refuses to list keeps nothing this could clear.
+  }
+  return keys
+}
+
+function removeKeys(storage: KeyStore, keep: (key: string) => boolean): number {
+  let removed = 0
+  for (const key of keysOf(storage)) {
+    if (keep(key)) continue
+    try {
+      storage.removeItem(key)
+      removed += 1
+    } catch {
+      // Best effort: a refused removal leaves the key for the next sign-in to retry.
+    }
+  }
+  return removed
+}
+
+function read(storage: KeyStore, key: string): string | null {
+  try {
+    return storage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function write(storage: KeyStore, key: string, value: string) {
+  try {
+    storage.setItem(key, value)
+  } catch {
+    // Storage that refuses writes keeps no account state either.
+  }
+}
+
+const isAccountOrCache = (key: string) => {
+  const kind = classifyStorageKey(key)
+  return kind === 'account' || kind === 'cache'
+}
+
+/**
+ * Deletes the account-scoped keys and caches this device holds, whichever account wrote them, and
+ * marks the device signed out. Device preferences, and the device-local Home's records, stay.
+ */
+export function clearAccountStorage(storage: KeyStore | undefined = localStore()): number {
+  if (!storage) return 0
+  const removed = removeKeys(storage, (key) => !isAccountOrCache(key))
+  write(storage, ACCOUNT_STORAGE_OWNER_KEY, SIGNED_OUT)
+  return removed
+}
+
+export type AccountStorageAdoption = 'kept' | 'adopted' | 'cleared'
+
+/**
+ * Gives this device's account-scoped state to `principalId` as it signs in. Its own state is kept;
+ * state written signed out, or before this marker existed, becomes its own once; another
+ * account's state, and any conventional-workspace record another principal owns, is deleted.
+ */
+export function adoptAccountStorage(
+  principalId: string,
+  storage: KeyStore | undefined = localStore()
+): AccountStorageAdoption {
+  if (!storage) return 'kept'
+  const owner = read(storage, ACCOUNT_STORAGE_OWNER_KEY)
+  let outcome: AccountStorageAdoption = owner === principalId ? 'kept' : 'adopted'
+  if (owner !== null && owner !== SIGNED_OUT && owner !== principalId) {
+    removeKeys(storage, (key) => !isAccountOrCache(key))
+    outcome = 'cleared'
+  }
+  removeKeys(storage, (key) => {
+    if (!key.startsWith(WORKSPACE_PERSISTENCE_PREFIX)) return true
+    const owned = principalOfWorkspaceRecord(key)
+    return owned === undefined || owned === principalId
+  })
+  if (owner !== principalId) write(storage, ACCOUNT_STORAGE_OWNER_KEY, principalId)
+  return outcome
+}
+
+/**
+ * Deletes Dev state kept for another Dev runtime account than `devAccountId` (Dev layouts, drafts,
+ * worktree modes, source-control drafts, review notes). Returns how many keys went.
+ */
+export function pruneForeignDevScopes(
+  devAccountId: string,
+  storage: KeyStore | undefined = localStore()
+): number {
+  if (!storage || !devAccountId) return 0
+  return removeKeys(storage, (key) => {
+    const prefix = DEV_SCOPE_KEY_PREFIXES.find((candidate) => key.startsWith(candidate))
+    if (!prefix) return true
+    const rest = key.slice(prefix.length).replace(/^[:/]/, '')
+    const end = rest.search(/[:/]/)
+    const segment = end < 0 ? rest : rest.slice(0, end)
+    try {
+      return decodeURIComponent(segment) === devAccountId
+    } catch {
+      return segment === devAccountId
+    }
+  })
+}
+
+/** Sealed IndexedDB databases (relay sessions, queued relay commands, synced-library indexes). */
+export function isSealedAccountDatabase(name: string): boolean {
+  return (
+    name === 'adea-relay-session' ||
+    name === 'adea-relay-queued' ||
+    name.startsWith('adea-device-sync:')
+  )
+}
+
+type DatabaseFactory = Pick<IDBFactory, 'deleteDatabase'> & Partial<Pick<IDBFactory, 'databases'>>
+
+function indexedDatabases(): DatabaseFactory | undefined {
+  try {
+    return globalThis.indexedDB
+  } catch {
+    return undefined
+  }
+}
+
+/** Deletes the sealed IndexedDB stores; a factory that cannot list them loses the fixed ones. */
+export async function deleteSealedAccountDatabases(
+  factory: DatabaseFactory | undefined = indexedDatabases()
+): Promise<void> {
+  if (!factory) return
+  let names = ['adea-relay-session', 'adea-relay-queued']
+  try {
+    if (factory.databases)
+      names = (await factory.databases())
+        .map(({ name }) => name ?? '')
+        .filter(isSealedAccountDatabase)
+  } catch {
+    // Listing is unavailable: the fixed names are still deleted.
+  }
+  await Promise.all(
+    names.map(
+      (name) =>
+        new Promise<void>((resolve) => {
+          try {
+            const request = factory.deleteDatabase(name)
+            request.addEventListener('success', () => resolve())
+            request.addEventListener('error', () => resolve())
+            request.addEventListener('blocked', () => resolve())
+          } catch {
+            resolve()
+          }
+        })
+    )
+  )
+}
+
+export type AccountStorageState = Readonly<{
+  /** True only for a real account, never a guest or a workspace still opening. */
+  authenticated: boolean
+  /** The account's id; null when the app knows there is none, undefined until it knows. */
+  principalId: string | null | undefined
+  /**
+   * Whether a signed-out state is final. The web app knows it is when its bootstrap settles. The
+   * desktop app opens its local Home signed out while it restores a saved sign-in, so there only
+   * a sign-out seen in this window (or `signOutAccountStorage`) counts.
+   */
+  signedOutIsFinal: boolean
+}>
+
+export type AccountStorageEnvironment = Readonly<{
+  storage?: KeyStore
+  databases?: DatabaseFactory
+}>
+
+let signedInAs: string | undefined
+
+/**
+ * Keeps browser storage to the account the app is signed in to. Call it whenever the account, or
+ * whether one is signed in, may have changed, before views read their stored state.
+ */
+export function reconcileAccountStorage(
+  state: AccountStorageState,
+  environment: AccountStorageEnvironment = {}
+): void {
+  const storage = environment.storage ?? localStore()
+  if (state.authenticated && state.principalId) {
+    const principalId = state.principalId
+    if (signedInAs === principalId) return
+    signedInAs = principalId
+    adoptAccountStorage(principalId, storage)
+    if (!storage) return
+    const sealedOwner = read(storage, ACCOUNT_SEALED_OWNER_KEY)
+    if (sealedOwner !== principalId) {
+      write(storage, ACCOUNT_SEALED_OWNER_KEY, principalId)
+      if (sealedOwner)
+        void deleteSealedAccountDatabases(environment.databases ?? indexedDatabases())
+    }
+    return
+  }
+  if (state.authenticated || state.principalId === undefined) return
+  if (signedInAs !== undefined) {
+    signOutAccountStorage(environment)
+    return
+  }
+  if (!state.signedOutIsFinal || !storage) return
+  const owner = read(storage, ACCOUNT_STORAGE_OWNER_KEY)
+  if (owner === SIGNED_OUT) return
+  if (owner === null) write(storage, ACCOUNT_STORAGE_OWNER_KEY, SIGNED_OUT)
+  else clearAccountStorage(storage)
+}
+
+/** The sign-out path: deletes the signed-out account's state and caches from this device. */
+export function signOutAccountStorage(environment: AccountStorageEnvironment = {}): void {
+  signedInAs = undefined
+  clearAccountStorage(environment.storage ?? localStore())
+}
+
+/** Tests only: forgets which account this module last saw signed in. */
+export function resetAccountStorageForTests(): void {
+  signedInAs = undefined
+}

@@ -312,6 +312,13 @@
       "import": "./dist/cost-latency-preference.js",
       "default": "./dist/cost-latency-preference.js"
     },
+    "./account-storage": {
+      "types": "./dist/account-storage.d.ts",
+      "solid": "./src/account-storage.ts",
+      "development": "./src/account-storage.ts",
+      "import": "./dist/account-storage.js",
+      "default": "./dist/account-storage.js"
+    },
     "./account-profile": {
       "types": "./dist/account-profile.d.ts",
       "solid": "./src/account-profile.ts",

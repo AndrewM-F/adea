@@ -114,6 +114,7 @@ import {
   type DesktopWorkspaceBootstrap,
 } from '../lib/desktop-workspace-session'
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
+import { signOutAccountStorage } from '@adea-ai/workspace-ui/account-storage'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
 import type { DevSessionChatHost } from './dev-session-chat'
 import type { AgentSessionSelection } from './agent-session-dev-view'
@@ -664,6 +665,7 @@ export function DesktopWorkspaceEntry(props: {
   async function signOut() {
     setUpdatesOpen(false)
     await runtime.sessionManager.signOut().catch(() => undefined)
+    signOutAccountStorage()
     await openWorkspace()
   }
 
@@ -679,6 +681,7 @@ export function DesktopWorkspaceEntry(props: {
     if (!cleared || session()?.sessionId !== ended.sessionId) return false
     setUpdatesOpen(false)
     setAccountGoneNotice(true)
+    signOutAccountStorage()
     await openWorkspace()
     return true
   }
