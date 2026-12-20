@@ -2,6 +2,7 @@
   "account-deletion.ts": "promise-legacy",
   "account-directory-input.ts": "promise-legacy",
   "account-directory-request.ts": "promise-legacy",
+  "account-profile-input.ts": "boundary-route-helper",
   "addressed-turn-request.ts": "promise-legacy",
   "addressed-turn-routes.ts": "boundary-route-helper",
   "agent-edit-request.ts": "promise-legacy",

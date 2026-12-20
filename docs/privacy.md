@@ -40,6 +40,12 @@ SDK, a telemetry beacon or a credential read that this page does not list.
 No account is needed. Without one, the app talks only to the hosts below that a feature you use
 needs.
 
+The profile photo and username in Settings › Account belong to your Adea account: they are saved
+on the Adea cloud with the account, shown on every machine it signs in on, and deleted with it.
+Signed out or in a guest workspace there is no profile photo or username, and signing out forgets
+the one shown. Earlier versions kept the photo on the device; that copy is offered to your account
+once when you sign in, then deleted from the device either way.
+
 ## At startup
 
 Requests wait for the feature that needs them or for an explicit opt-in:

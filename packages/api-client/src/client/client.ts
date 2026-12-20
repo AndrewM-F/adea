@@ -62,6 +62,8 @@ import {
 } from '../runtime-connections'
 import { ApiClientError, MachineNotConnectedError, groupGrantRejections } from './errors'
 import type {
+  ApiAccountProfileResponse,
+  ApiAccountProfileUpdateInput,
   ApiAccountSummaryResponse,
   ApiAgentCreateInput,
   ApiAgentMemoryInput,
@@ -1628,6 +1630,34 @@ export class AgentHqApiClient {
   /** Unread channel and mention counts for every workspace the caller belongs to. */
   async accountSummary(): Promise<ApiAccountSummaryResponse> {
     return this.request<ApiAccountSummaryResponse>('/v1/account/summary')
+  }
+
+  /** The signed-in account's name and photo. A guest session has none (403). */
+  async getAccountProfile(): Promise<ApiAccountProfileResponse> {
+    return this.request<ApiAccountProfileResponse>('/v1/account/profile')
+  }
+
+  /** Sets or clears the account's name, or clears its photo; answers the whole profile. */
+  async updateAccountProfile(
+    input: ApiAccountProfileUpdateInput
+  ): Promise<ApiAccountProfileResponse> {
+    return this.request<ApiAccountProfileResponse>('/v1/account/profile', {
+      body: JSON.stringify(input),
+      headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+    })
+  }
+
+  /**
+   * Uploads the account's photo: a PNG, JPEG or WebP up to 256 KB and 512 px on a side, sent as
+   * the request body with its own type.
+   */
+  async uploadAccountProfilePhoto(photo: Blob): Promise<ApiAccountProfileResponse> {
+    return this.request<ApiAccountProfileResponse>('/v1/account/profile/photo', {
+      body: photo,
+      headers: { 'Content-Type': photo.type },
+      method: 'POST',
+    })
   }
 
   /**

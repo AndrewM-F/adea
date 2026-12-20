@@ -93,6 +93,8 @@ const excluded: Readonly<Record<string, string>> = {
   task_mutations: 'derived_and_personal_state',
   temporary_user_sessions: 'credentials',
   thread_read_states: 'derived_and_personal_state',
+  // A person's own photo and name belong to their account, not to any workspace they are in.
+  user_profiles: 'derived_and_personal_state',
   workspace_deletions: 'soft_deleted_records',
   workspace_event_dispatches: 'derived_and_personal_state',
   workspace_event_sequences: 'derived_and_personal_state',

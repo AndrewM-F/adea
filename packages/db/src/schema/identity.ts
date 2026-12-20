@@ -16,6 +16,34 @@ export const users = appSchema.table(
   (table) => [index('users_active_idx').on(table.disabledAt)]
 )
 
+/**
+ * The account's own profile: the name and photo its person chose in Settings › Account. One row per
+ * user, kept apart from `users` so member lists never load a photo. The photo is a small data URL
+ * (PNG, JPEG or WebP, at most 512 px square and 256 KB) that the account route checked; the row
+ * goes with the account (`on delete cascade`, and account deletion removes it outright).
+ */
+export const userProfiles = appSchema.table(
+  'user_profiles',
+  {
+    userId: uuid('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    displayName: text('display_name'),
+    photo: text('photo'),
+    ...timestampColumns(),
+  },
+  (table) => [
+    check(
+      'user_profiles_display_name_bounded',
+      sql`${table.displayName} is null or (length(${table.displayName}) between 1 and 40)`
+    ),
+    check(
+      'user_profiles_photo_bounded',
+      sql`${table.photo} is null or (length(${table.photo}) <= 350000 and ${table.photo} ~ '^data:image/(png|jpeg|webp).base64,')`
+    ),
+  ]
+)
+
 export const temporaryUserSessions = appSchema.table(
   'temporary_user_sessions',
   {

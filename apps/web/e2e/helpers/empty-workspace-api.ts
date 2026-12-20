@@ -44,6 +44,10 @@ export async function serveEmptyWorkspaceApi(
   await target.route('**/api/v1/account/summary', (route) =>
     route.fulfill({ json: { workspaces: [] } })
   )
+  // No photo or name on the account unless a test serves its own profile.
+  await target.route('**/api/v1/account/profile', (route) =>
+    route.fulfill({ json: { profile: { name: null, photo: null, updatedAt: null } } })
+  )
   await target.route('**/api/v1/account/agents**', (route) =>
     route.fulfill({ json: { agents: [] } })
   )

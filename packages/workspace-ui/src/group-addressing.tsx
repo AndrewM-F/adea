@@ -57,7 +57,7 @@ import {
 } from './addressed-turn-model'
 import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
-import { localProfile } from './local-profile'
+import { accountPhoto } from './account-profile'
 import type {
   GroupAudienceContext,
   GroupGrantActions,
@@ -502,10 +502,7 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
               title={human.label}
               data-group-human=""
             >
-              <ConversationAvatar
-                kind="user"
-                avatarRef={human.self ? localProfile().photo || undefined : undefined}
-              />
+              <ConversationAvatar kind="user" avatarRef={human.self ? accountPhoto() : undefined} />
               <span class="sr-only">{human.label}</span>
             </li>
           )}

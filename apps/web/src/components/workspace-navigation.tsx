@@ -51,7 +51,7 @@ import {
 } from '@adea-ai/ui/components/composites/settings'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
-import { createNoticeToast, notify } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, dismissNotice, notify } from '@adea-ai/app-ui/lib/notify'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { CornerBadge, cornerBadgeLabel } from '@adea-ai/ui/components/ui/badge'
@@ -100,7 +100,7 @@ import {
   type SettingsSection,
 } from '@adea-ai/workspace-ui/workspace-settings-sections'
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
-import { localProfile } from '@adea-ai/workspace-ui/local-profile'
+import { accountPhoto, bindAccountProfile } from '@adea-ai/workspace-ui/account-profile'
 import {
   provideAppearanceRuntime,
   prefetchAppearancePanel,
@@ -749,6 +749,47 @@ function appLibraryMoveAnnouncementFor(
 
 const ANONYMOUS_BROWSER_OWNER_ID = 'anonymous-browser'
 
+const LEGACY_PROFILE_NOTICE = 'account-profile-move'
+
+/**
+ * After sign-in, when an earlier version kept a photo or username on this device and the account
+ * has neither: offers once to move it to the account. The device's copy is already deleted.
+ */
+function offerLegacyProfile(
+  legacy: Readonly<{ name: string; photo: string }>,
+  move: () => Promise<boolean>
+) {
+  notify(
+    'info',
+    legacy.photo
+      ? 'Move your profile photo to your account?'
+      : 'Move your username to your account?',
+    {
+      key: LEGACY_PROFILE_NOTICE,
+      description: 'It was saved on this device only.',
+      persistent: true,
+      action: () => (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            dismissNotice(LEGACY_PROFILE_NOTICE)
+            void move().then((moved) =>
+              moved
+                ? notify('success', 'Moved to your account', { key: LEGACY_PROFILE_NOTICE })
+                : notify('error', 'Couldn’t move it. Add it again in Settings › Account.', {
+                    key: LEGACY_PROFILE_NOTICE,
+                  })
+            )
+          }}
+        >
+          Move
+        </Button>
+      ),
+    }
+  )
+}
+
 export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   const identity = () => (props.accountPrincipalId ? props.accountPrincipalId() : null)
   const identityKnown = () => identity() !== undefined
@@ -775,6 +816,17 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     if (props.deviceLocal !== true || !props.initialBootstrap) return
     onCleanup(answerWorkspaceMembershipLocally(client, () => props.initialBootstrap?.()))
   })
+  // The profile photo and name belong to the signed-in account: read while signed in, forgotten
+  // on sign-out, so a signed-out window shows the default icon and no name.
+  createEffect(
+    () => {
+      const principalId = identity()
+      return props.account.authenticated && principalId
+        ? { principalId, client: props.client }
+        : null
+    },
+    (binding) => void bindAccountProfile(binding, offerLegacyProfile)
+  )
   // Dev View's chat transcripts offer read aloud on agent replies through this.
   const readAloud: ChatReadAloud = (text) => (
     <Show when={props.services.voice}>
@@ -3217,9 +3269,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         : {})}
       accountMenu={{
         label: 'User settings',
-        // The profile photo from Settings › Account stays on this device, and the rail shows it
-        // signed in or not: ADEA needs no account.
-        avatarSrc: localProfile().photo || undefined,
+        // The signed-in account's photo (Settings › Account); signed out, the default icon.
+        avatarSrc: accountPhoto(),
         busy: props.account.busy,
         // The menu is the path to Settings: warm its panels when the user reaches for it.
         onIntent: () => preloadPanel('settings'),

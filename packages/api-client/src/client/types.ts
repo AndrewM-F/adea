@@ -350,6 +350,18 @@ export type ApiContentRefResponse = Readonly<{ contentRef: ContentRefSummary }>
 export type ApiReadStateResponse = Readonly<{ readState: readonly ChannelReadStateSummary[] }>
 /** Counts-only unread status for every workspace the caller belongs to. */
 export type ApiAccountSummaryResponse = AccountSummary
+/**
+ * The signed-in account's own profile: the name and photo shown for it on every machine. The photo
+ * is a small `data:image/...;base64,` URL. Nulls were never set.
+ */
+export type ApiAccountProfile = Readonly<{
+  name: string | null
+  photo: string | null
+  updatedAt: string | null
+}>
+export type ApiAccountProfileResponse = Readonly<{ profile: ApiAccountProfile }>
+/** A name to set (`null` clears it), and `photo: null` to clear the photo. */
+export type ApiAccountProfileUpdateInput = Readonly<{ name?: string | null; photo?: null }>
 
 export type ApiChannelResponse = Readonly<{ channel: ChannelSummary }>
 /**

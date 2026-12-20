@@ -9,6 +9,7 @@ import {
   projectMembers,
   runtimeNodeChallenges,
   runtimeNodes,
+  userProfiles,
   users,
   workspaceInvitations,
   workspaceMemberships,
@@ -243,6 +244,8 @@ export async function deleteAccountForAuthIdentity(
       .update(authIdentities)
       .set({ revokedAt: now, updatedAt: now })
       .where(and(eq(authIdentities.userId, userId), isNull(authIdentities.revokedAt)))
+    // The profile name and photo go with the account, not with its disabled row.
+    await transaction.delete(userProfiles).where(eq(userProfiles.userId, userId))
     await transaction
       .update(users)
       .set({ disabledAt: now, displayName: null, updatedAt: now })

@@ -14,6 +14,9 @@ import {
   accountWorkspaceSummaries,
   findAccountAgent,
   findAccountConversation,
+  readUserProfile,
+  saveUserProfile,
+  type UserProfileRecord,
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 
@@ -23,6 +26,14 @@ import {
   accountConversationInboxResponse,
   accountConversationLookupResponse,
 } from '../account-directory-request'
+import {
+  PROFILE_PATCH_BODY_LIMIT,
+  PROFILE_PHOTO_MAX_BYTES,
+  profilePatchInput,
+  profilePhotoDataUrl,
+  profilePhotoType,
+} from '../account-profile-input'
+import { readBoundedJsonEffect, readBoundedRequestBytesEffect } from '../bounded-request-body'
 import { provideRequestDatabase } from '../database'
 import { desktopTrustedOrigins, rejectUntrustedDesktopWorkspaceRequest } from '../desktop-workspace'
 import { type WorkspacePrincipalResolution } from '../workspace-principal'
@@ -30,7 +41,10 @@ import { workspaceJsonResponse } from '../workspace-response'
 import {
   routeFailureResponse,
   type WorkspaceRouteFailure,
+  WorkspaceRouteForbidden,
   WorkspaceRouteGuardRefused,
+  WorkspaceRouteInvalidRequest,
+  WorkspaceRouteRefusal,
   WorkspaceRouteUnauthenticated,
 } from './error-catalogue'
 import { RequestDatabase, requestDatabaseClient } from './database'
@@ -166,6 +180,109 @@ export function accountSummaryProgram(request: Request): AccountProgram {
           headers: { 'cache-control': 'private, no-store' },
         })
       })
+    })
+  )
+}
+
+/**
+ * The profile routes: only a signed-in account has one. A guest (temporary) session is refused
+ * with 403, never 401, so a client that asks by mistake keeps its guest session.
+ */
+function accountPrincipal(request: Request) {
+  return Effect.gen(function* () {
+    const resolution = yield* principal(request)
+    if (resolution.temporary) return yield* Effect.fail(new WorkspaceRouteForbidden())
+    return resolution
+  })
+}
+
+function profileJson(
+  profile: UserProfileRecord,
+  resolution: WorkspacePrincipalResolution,
+  request: Request
+) {
+  return workspaceJsonResponse(
+    {
+      profile: {
+        name: profile.name,
+        photo: profile.photo,
+        updatedAt: profile.updatedAt?.toISOString() ?? null,
+      },
+    },
+    resolution,
+    request,
+    { headers: { 'cache-control': 'private, no-store' } }
+  )
+}
+
+/** GET /api/v1/account/profile: the account's name and photo; nulls when never set. */
+export function accountProfileProgram(request: Request): AccountProgram {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      yield* guard(request)
+      const resolution = yield* accountPrincipal(request)
+      const database = yield* RequestDatabase
+      const profile = yield* database.use((db) => readUserProfile(db, resolution.principal))
+      return profileJson(profile, resolution, request)
+    })
+  )
+}
+
+/** POST /api/v1/account/profile: `{ name?: string | null, photo?: null }` sets or clears fields. */
+export function accountProfileUpdateProgram(request: Request): AccountProgram {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      yield* guard(request)
+      const resolution = yield* accountPrincipal(request)
+      const read = yield* readBoundedJsonEffect(request, PROFILE_PATCH_BODY_LIMIT)
+      const patch = read.ok ? profilePatchInput(read.value) : undefined
+      if (!patch) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const database = yield* RequestDatabase
+      const profile = yield* database.use((db) => saveUserProfile(db, resolution.principal, patch))
+      if (!profile) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
+      return profileJson(profile, resolution, request)
+    })
+  )
+}
+
+const photoRefusals = {
+  unsupported_type: { status: 415, message: 'Use a PNG, JPEG or WebP image' },
+  too_large: { status: 413, message: 'Use an image up to 512 px and 256 KB' },
+  invalid_image: { status: 400, message: 'The image could not be read' },
+} as const
+
+/**
+ * POST /api/v1/account/profile/photo: the body is the image itself, its `Content-Type` one of PNG,
+ * JPEG or WebP, at most 256 KB and 512 px on a side. Stored on the account as a data URL.
+ */
+export function accountProfilePhotoProgram(request: Request): AccountProgram {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      yield* guard(request)
+      const resolution = yield* accountPrincipal(request)
+      const refuse = (reason: keyof typeof photoRefusals) =>
+        Effect.fail(
+          new WorkspaceRouteRefusal({
+            resolution,
+            status: photoRefusals[reason].status,
+            body: { code: `profile_photo_${reason}`, message: photoRefusals[reason].message },
+          })
+        )
+      const type = profilePhotoType(request.headers.get('content-type'))
+      if (!type) return yield* refuse('unsupported_type')
+      const bytes = yield* readBoundedRequestBytesEffect(request, PROFILE_PHOTO_MAX_BYTES)
+      if (!bytes) {
+        const claimed = Number(request.headers.get('content-length') ?? 0)
+        return yield* refuse(claimed > PROFILE_PHOTO_MAX_BYTES ? 'too_large' : 'invalid_image')
+      }
+      const encoded = profilePhotoDataUrl(bytes, type)
+      if (!encoded.ok) return yield* refuse(encoded.reason)
+      const database = yield* RequestDatabase
+      const profile = yield* database.use((db) =>
+        saveUserProfile(db, resolution.principal, { photo: encoded.photo })
+      )
+      if (!profile) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
+      return profileJson(profile, resolution, request)
     })
   )
 }

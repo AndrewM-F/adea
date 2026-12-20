@@ -197,6 +197,12 @@ export {
   type TemporaryUserSessionRecord,
 } from './identity'
 export {
+  readUserProfile,
+  saveUserProfile,
+  type UserProfilePatch,
+  type UserProfileRecord,
+} from './user-profiles'
+export {
   consumeDesktopAuthorizationCode,
   createDesktopSessionRecord,
   revokeDesktopSessionRecord,
