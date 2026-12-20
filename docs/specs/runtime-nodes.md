@@ -139,7 +139,8 @@ disowned.
 a node that is still paired is revoked first in the same transaction, with the
 same `runtime_node.revoked` event and the same end of its relay socket, then
 `forgotten_at` is set and a `runtime_node.forgotten` event is appended. The
-product list (`GET .../runtime-nodes`) leaves forgotten nodes out; the row and
+product list (`GET .../runtime-nodes`) leaves forgotten nodes out and omits
+the internal `forgottenAt` audit timestamp from each response node; the row and
 its public keys stay, because task attempts and retention receipts reference
 it, the relay keyring's anchor is proved against it, and a kept revoked key can
 never pair again. A forgotten node's name is free for a rename.
