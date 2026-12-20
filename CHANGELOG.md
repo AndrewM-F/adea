@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.168.4](https://gitlab.com/adea-ai/ade/adea/compare/v0.168.3...v0.168.4) (2026-12-20)
+
+
+### Bug Fixes
+
+* **release:** qualify Agent browser and candidate evidence ([9b76178](https://gitlab.com/adea-ai/ade/adea/commit/9b761786151c7b4ce66184a5bada418094b1d07c))
+
 ## [0.168.3](https://gitlab.com/adea-ai/ade/adea/compare/v0.168.2...v0.168.3) (2026-12-20)
 
 
