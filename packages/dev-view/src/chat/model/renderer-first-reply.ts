@@ -1,4 +1,4 @@
-import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+import type { RuntimeEvent, Scope } from '@adea-ai/types/dev-runtime'
 import {
   createFirstReplyRecorder,
   type FirstReplyDimensions,
@@ -22,6 +22,85 @@ function retainTrace(trace: FirstReplyTrace): void {
 const rendererRecorder = createFirstReplyRecorder({ capacity: MAX_TRACES, onEnded: retainTrace })
 
 export type ReplyPaintTarget = Readonly<{ userEventId: string; textEventId: string }>
+
+type InitialReply = { key: string; deadline: number; timer: ReturnType<typeof setTimeout> }
+const initialReplies = new Map<string, InitialReply>()
+
+function initialIdentity(
+  scope: Scope,
+  kind: 'request' | 'session',
+  id: string,
+  generation?: number
+) {
+  return JSON.stringify([
+    scope.accountId,
+    scope.workspaceId,
+    scope.runtimeNodeId,
+    kind,
+    id,
+    generation,
+  ])
+}
+
+function endInitial(identity: string, code?: string): void {
+  const reply = initialReplies.get(identity)
+  if (!reply) return
+  initialReplies.delete(identity)
+  clearTimeout(reply.timer)
+  if (code) rendererRecorder.fail(reply.key, code)
+  else rendererRecorder.timeout(reply.key)
+}
+
+function storeInitial(identity: string, key: string, deadline: number): void {
+  if (initialReplies.has(identity)) endInitial(identity, 'superseded')
+  if (initialReplies.size >= MAX_TRACES) {
+    const oldest = initialReplies.keys().next().value
+    if (oldest !== undefined) endInitial(oldest, 'superseded')
+  }
+  const timer = setTimeout(() => endInitial(identity), Math.max(0, deadline - performance.now()))
+  if (typeof timer === 'object' && timer !== null) (timer as { unref?: () => void }).unref?.()
+  initialReplies.set(identity, { key, deadline, timer })
+}
+
+/** Begin before launch decision resolution, or at model creation for a directly prompted session. */
+export function beginInitialReply(scope: Scope, requestId: string): string {
+  const identity = initialIdentity(scope, 'request', requestId)
+  const existing = initialReplies.get(identity)
+  if (existing) return existing.key
+  const key = `renderer-${++nextKey}`
+  rendererRecorder.begin(key, {
+    start: 'cold',
+    checkout: 'existing',
+    host: 'unknown',
+    route: 'unknown',
+    harness: 'unknown',
+  })
+  storeInitial(identity, key, performance.now() + DEADLINE_MS)
+  return key
+}
+
+export function initialReplyAccepted(key: string): void {
+  rendererRecorder.mark(key, 'local_accepted')
+}
+
+export function refuseInitialReply(scope: Scope, requestId: string): void {
+  endInitial(initialIdentity(scope, 'request', requestId), 'launch_refused')
+}
+
+/** Only a newly created, canonical session may receive its own first-prompt timing. */
+export function bindInitialReply(
+  scope: Scope,
+  requestId: string,
+  sessionId: string,
+  generation: number
+): void {
+  const identity = initialIdentity(scope, 'request', requestId)
+  const reply = initialReplies.get(identity)
+  if (!reply) return
+  clearTimeout(reply.timer)
+  initialReplies.delete(identity)
+  storeInitial(initialIdentity(scope, 'session', sessionId, generation), reply.key, reply.deadline)
+}
 
 type OpenReply = {
   key: string
@@ -100,6 +179,31 @@ export function createRendererFirstReply(
         }, DEADLINE_MS),
       }
       return key
+    },
+    adoptInitial(scope: Scope, sessionId: string, generation: number): boolean {
+      if (recorder !== rendererRecorder) return false
+      const identity = initialIdentity(scope, 'session', sessionId, generation)
+      const reply = initialReplies.get(identity)
+      if (!reply) return false
+      fail('superseded')
+      clearTimeout(reply.timer)
+      initialReplies.delete(identity)
+      const key = reply.key
+      pending = {
+        key,
+        sessionId,
+        generation,
+        cursor: 0n,
+        timer: setTimeout(
+          () => {
+            if (pending?.key !== key) return
+            recorder.timeout(key)
+            finish()
+          },
+          Math.max(0, reply.deadline - performance.now())
+        ),
+      }
+      return true
     },
     acceptingPaint(key: string): void {
       if (pending?.key === key) recorder.mark(key, 'local_accepted')

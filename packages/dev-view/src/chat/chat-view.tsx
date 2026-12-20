@@ -383,7 +383,6 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       props.terminalId,
     ])
   )
-  createEffect(timingScope, () => rendererFirstReply.dispose(), { defer: true })
   // Both start from the conversation as it opens; the attach effect below resets them per session.
   const [sessionTranscript, setTranscript] = createSignal<TranscriptAccumulator>(
     untrack(() => initialTranscript(conversation()))
@@ -436,6 +435,14 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     const window = sessionTranscript()
     const events = sessionRunEvents(window.events, runIdentity(), runRecords())
     return events === window.events ? window : { ...window, events }
+  })
+  createEffect(timingScope, () => {
+    rendererFirstReply.dispose()
+    const current = untrack(conversation)
+    if (
+      rendererFirstReply.adoptInitial(current.scope, current.runtimeSessionId, current.generation)
+    )
+      rendererFirstReply.observe(untrack(transcript).events)
   })
   const paneChat = () => props.terminalId !== undefined
   const agentActions = createAgentActions({

@@ -8726,6 +8726,13 @@ tool activity, result summaries, placeholders and history cannot count as a
 reply. The first matching text bypasses the renderer frame batch, while the
 same accumulated stream preserves preceding events and subsequent batching.
 
+A prompted new conversation starts its renderer timing when the composer submits the launch
+decision, or when the model receives a direct prompted creation. The pending trace follows the
+creation request only to its returned canonical session and generation. The newly opened chat
+observes the matching input and assistant text even if they arrived during launch. Decision
+refusal ends the trace, and retrying an already-known creation request never begins a second
+measurement. The request and session handoff expires at the original trace deadline.
+
 The host's provider-text endpoint is independent of the renderer's received-text
 endpoint. Unobserved route, host or startup dimensions remain unknown. New
 `run.created` facts identify the resolved harness family and model without

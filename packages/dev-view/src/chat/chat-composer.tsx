@@ -12,6 +12,12 @@ import { ChatInput } from './chat-input'
 import { SourceDictationButton, type DictationSource } from '../dictation'
 
 import type { ChatConversation } from './model'
+import {
+  afterRendererPaint,
+  beginInitialReply,
+  initialReplyAccepted,
+  refuseInitialReply,
+} from './model/renderer-first-reply'
 import type { ChatUsageFigures } from './model/usage'
 import { ChatUsage } from './chat-usage'
 import type { ChatDraftValue } from './model'
@@ -419,6 +425,8 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     }
     setResolving(true)
     setResolutionStatus(undefined)
+    const timingScope = props.conversation.scope
+    let timingRequest: string | undefined
     try {
       const objective = expandChatDraftForSend(draft())
       const explicitPins: DecisionPins =
@@ -437,6 +445,11 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           : {}
       const request = context.request({ mode: launchMode(), objective, explicitPins })
       if (!isCurrent()) return
+      timingRequest = request.requestId
+      const timingKey = beginInitialReply(timingScope, timingRequest)
+      afterRendererPaint(() => {
+        if (isCurrent() && document.visibilityState === 'visible') initialReplyAccepted(timingKey)
+      })
       const guardedConsumer: ComposerDecisionConsumer = {
         client: {
           resolve: (decisionRequest) => {
@@ -453,6 +466,8 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         },
       }
       const outcome = await resolveAndLaunchComposer(guardedConsumer, request)
+      if (outcome.kind !== 'resolved' || !isCurrent())
+        refuseInitialReply(timingScope, timingRequest)
       if (!isCurrent()) return
       if (outcome.kind === 'resolved') {
         // Which location actually runs is the resolution's answer, not the
@@ -465,6 +480,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         })
       } else setResolutionStatus(outcome.message)
     } catch (error) {
+      if (timingRequest) refuseInitialReply(timingScope, timingRequest)
       if (isCurrent())
         setResolutionStatus(
           error instanceof Error ? error.message : 'Decision layer is unavailable.'

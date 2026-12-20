@@ -15,6 +15,7 @@ import {
   projectChatConversations,
   type ChatUserInput,
 } from '../src/chat/model'
+import { beginInitialReply, createRendererFirstReply } from '../src/chat/model/renderer-first-reply'
 import {
   acceptRuntimeEvent,
   acceptRuntimeStreamFrame,
@@ -717,6 +718,7 @@ describe('ChatConversationModel', () => {
       throw new Error(`unexpected ${command.operation}`)
     })
     const model = createChatConversationModel(service, SCOPE)
+    beginInitialReply(SCOPE, 'chat-create-1')
 
     const first = await model.create({
       projectId: 'project-1',
@@ -738,6 +740,16 @@ describe('ChatConversationModel', () => {
     })
 
     expect(retry.runtimeSessionId).toBe(first.runtimeSessionId)
+    const tracker = createRendererFirstReply(() => undefined)
+    expect(tracker.adoptInitial(SCOPE, first.runtimeSessionId, first.generation)).toBe(true)
+    expect(
+      createRendererFirstReply(() => undefined).adoptInitial(
+        SCOPE,
+        retry.runtimeSessionId,
+        retry.generation
+      )
+    ).toBe(false)
+    tracker.dispose()
     expect(calls.map((call) => call.operation)).toEqual([
       'dev.session.create',
       'dev.session.launchDefault',
