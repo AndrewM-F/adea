@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.168.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.168.0...v0.168.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **appearance:** keep System as the theme mode while following the desktop ([7499d51](https://gitlab.com/adea-ai/ade/adea/commit/7499d51e3ff9d49accc52f5367a39fd2572674ce))
+* **release:** stabilize desktop memory qualification ([66e1c61](https://gitlab.com/adea-ai/ade/adea/commit/66e1c6195568f93050fcd2d40f8b1edf1f1c971d))
+
 ## [0.168.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.167.1...v0.168.0) (2026-12-20)
 
 
