@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { PublicContractFixtures } from '@adea-ai/contracts'
 import {
   encodeBase64Url,
   generateRelayEncryptionKeyPair,
@@ -15,6 +16,7 @@ import {
   publicationRefusalMatches,
   publicationRefusalFromAnswer,
   relayedLeadCall,
+  withoutRelayTurnFields,
 } from '../src/server/lead-turn-relay'
 import { LeadRuntimeRefusal } from '../src/server/lead-runtime-refusal'
 
@@ -475,4 +477,95 @@ test('one step carries one machine: answers from a second machine never mix in',
   expect(
     await check({ answers: [status, elsewhere], keyring: w.keyring, primary: w.primary })
   ).toBeUndefined()
+})
+
+test('a relayed v10.18.2 prepare and receipt with the turn’s conversation pass the SDK schema', async () => {
+  // Dec 20 omarchy run: the pinned Pi host adds the turn's `conversationRef` to every lead answer
+  // for that turn, and the SDK's strict schemas read it as RUNTIME_RESPONSE_INVALID.
+  const { contractVersion, requestId, correlation } = PublicContractFixtures.request
+  const intentId = crypto.randomUUID()
+  const conversationRef = `conv_${'c'.repeat(64)}`
+  const binding = {
+    executionId: `exe_${'0'.repeat(26)}`,
+    attemptId: `att_${'0'.repeat(26)}`,
+    selectionRef: `msel_${'a'.repeat(32)}`,
+    selectionRevision: 1,
+  }
+  const expiresAt = '2099-01-01T00:05:00.000Z'
+  const prepared = {
+    schemaVersion: 'pi-lead-preparation/v1',
+    preparationRef: `prep_${'a'.repeat(32)}`,
+    intentId,
+    ...binding,
+    funding: {
+      schemaVersion: 'model-funding-display/v1',
+      workspaceId,
+      ...binding,
+      state: 'ready',
+      provider: 'openai',
+      providerModel: 'gpt-5',
+      accountRef: 'acct_1',
+      authKind: 'api_key',
+      fundingSource: 'byo_api',
+      authorizationRef: 'auth_1',
+      fundingOwner: {
+        ownerRef: 'owner_1',
+        kind: 'provider_account',
+        displayName: 'Owner',
+        revision: 1,
+        evidenceRef: 'ev_1',
+      },
+      authorityRevision: 1,
+      expiresAt,
+    },
+    expiresAt,
+    replayed: false,
+    conversationRef,
+  }
+  const receipt = {
+    schemaVersion: 'pi-lead-dispatch/v1',
+    dispatchId: `dispatch_${'b'.repeat(32)}`,
+    intentId,
+    executionId: binding.executionId,
+    attemptId: binding.attemptId,
+    runtimeSessionId: `ses_${'0'.repeat(26)}`,
+    state: 'running',
+    replayed: false,
+    conversationRef,
+    conversationProjectId: 'proj_1',
+  }
+  const envelope = (data: Record<string, unknown>) => ({
+    status: 200,
+    body: { contractVersion, requestId, correlation, data },
+  })
+  const call = relayedLeadCall(
+    new Map([
+      ['pi-durable.lead.prepare', envelope(prepared)],
+      ['pi-durable.lead.dispatch', envelope(receipt)],
+      ['pi-durable.lead.status', envelope({ ...receipt, conversationRef: 7, extra: true })],
+    ])
+  )
+  const parsed = (await call(
+    'preparePiDurableLead',
+    'pi-durable.lead.prepare',
+    {},
+    'execution:accept'
+  )) as { data: Record<string, unknown> }
+  expect(parsed.data.preparationRef).toBe(prepared.preparationRef)
+  expect(parsed.data).not.toHaveProperty('conversationRef')
+  const dispatched = (await call(
+    'dispatchPiDurableLead',
+    'pi-durable.lead.dispatch',
+    {},
+    'execution:accept'
+  )) as { data: Record<string, unknown> }
+  expect(dispatched.data.dispatchId).toBe(receipt.dispatchId)
+  // Only the relay's own turn fields are dropped: anything else is still refused.
+  await expect(
+    call('getPiDurableLeadStatus', 'pi-durable.lead.status', {}, 'execution:read')
+  ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
+  // Without them the answer is passed on as it came.
+  const plain = { data: { intentId } }
+  expect(withoutRelayTurnFields(plain)).toBe(plain)
+  expect(withoutRelayTurnFields(null)).toBeNull()
 })
