@@ -69,7 +69,16 @@ const runtime: DevRuntimeService = {
     throw new Error('Unexpected capability mutation')
   },
   execute: async (command: DevCommand) => {
-    calls.push(command.operation)
+    const steerSession =
+      command.operation === 'dev.session.steer' && command.body.action === 'read'
+        ? sessions.find(
+            (session) =>
+              session.id === command.body.runtimeSessionId &&
+              session.generation === command.body.expectedGeneration
+          )
+        : undefined
+    const observedOperation = steerSession ? 'dev.session.steer.read' : command.operation
+    calls.push(observedOperation)
     // Hold the session lists so the pending-attach window stays observable. A
     // newer target discards the held lists: a late attach must not replace it.
     if (command.operation === 'dev.session.list' && delayed) {
@@ -200,6 +209,14 @@ const runtime: DevRuntimeService = {
       value = { items: [] }
     } else if (command.operation === 'dev.session.events') {
       value = { resource: { generation: 3 }, fromSequence: '0' }
+    } else if (steerSession) {
+      value = {
+        schemaVersion: 1,
+        runtimeSessionId: steerSession.id,
+        generation: steerSession.generation,
+        capability: { mode: 'unsupported', reason: 'no_active_run' },
+        commands: [],
+      }
     }
     if (!value) throw new Error(`Unexpected operation: ${command.operation}`)
     return {

@@ -99,6 +99,7 @@ const DEV_READS = new Set([
   'dev.session.list',
   'dev.session.events',
   'dev.session.followUps',
+  'dev.session.steer.read',
   'dev.worktree.list',
   'dev.harness.runs',
 ])
@@ -126,7 +127,16 @@ const runtime: DevRuntimeService = {
     throw new Error('Unexpected capability mutation')
   },
   execute: async (command: DevCommand) => {
-    devCalls.push(command.operation)
+    const steerSession =
+      command.operation === 'dev.session.steer' && command.body.action === 'read'
+        ? sessions.find(
+            (session) =>
+              session.id === command.body.runtimeSessionId &&
+              session.generation === command.body.expectedGeneration
+          )
+        : undefined
+    const observedOperation = steerSession ? 'dev.session.steer.read' : command.operation
+    devCalls.push(observedOperation)
     let value: unknown
     if (command.operation === 'dev.session.list') value = { items: sessions }
     else if (command.operation === 'dev.project.list')
@@ -155,7 +165,15 @@ const runtime: DevRuntimeService = {
     else if (command.operation === 'dev.session.events')
       value = { resource: { generation: 3 }, fromSequence: '0' }
     else if (command.operation === 'dev.session.followUps') value = { items: [] }
-    if (value === undefined || !DEV_READS.has(command.operation)) {
+    else if (steerSession)
+      value = {
+        schemaVersion: 1,
+        runtimeSessionId: steerSession.id,
+        generation: steerSession.generation,
+        capability: { mode: 'unsupported', reason: 'no_active_run' },
+        commands: [],
+      }
+    if (value === undefined || !DEV_READS.has(observedOperation)) {
       refused.push(command.operation)
       throw new Error(`Unexpected operation: ${command.operation}`)
     }
@@ -196,7 +214,10 @@ const agentPort = new Proxy({} as AgentTasksPort, {
       }
     return async (workspaceId: string, second: string) => {
       agentCalls.push(String(name))
-      if (name === 'getAwaitingLeadTurns' && workspaceId === scope.workspaceId)
+      if (
+        (name === 'getAwaitingLeadTurns' || name === 'getActiveLeadTurns') &&
+        workspaceId === scope.workspaceId
+      )
         return { leadTurns: [] }
       if (
         name === 'getChannelLeadTurns' &&

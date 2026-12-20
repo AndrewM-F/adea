@@ -104,6 +104,7 @@ test('a task opened from Agent view is the same RuntimeSession in Dev chat and t
   expect(new Set(snapshot.agentCalls)).toEqual(
     new Set([
       'getAwaitingLeadTurns',
+      'getActiveLeadTurns',
       'getChannelLeadTurns',
       'leadTurnEvents',
       'getLeadTurnChildren',
@@ -112,6 +113,7 @@ test('a task opened from Agent view is the same RuntimeSession in Dev chat and t
   )
   expect(snapshot.devCalls.length).toBeGreaterThan(0)
   expect(snapshot.devCalls).toContain('dev.session.list')
+  expect(snapshot.devCalls).toContain('dev.session.steer.read')
   expect(
     snapshot.devCalls.filter((operation) => /create|start|send|prompt|cancel/.test(operation))
   ).toEqual([])
