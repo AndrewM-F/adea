@@ -4,6 +4,7 @@ import {
   type AgentHqApiClient,
 } from '@adea-ai/api-client'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
+import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
 import {
   scheduledTaskFollowUps,
   type AgentSummary,
@@ -28,9 +29,11 @@ import { createClientRequestId } from './request-id'
  * off). One task runs at a time per workspace, in priority order. Everything goes through the routes the board and the Agent view already use, so it works
  * the same with no account (the machine's own store) and signed in (Adea, relayed to the machine).
  *
- * Queueing a task is the person's go-ahead for the lead to start it: the runner starts the turn
- * only when the prepared model's funding is ready, and otherwise leaves the task queued with the
- * reason on its card.
+ * Queueing a task is the person's go-ahead for the lead to take it, not for spending: before the
+ * runner starts a turn it passes the same payer gate a chat turn does. The prepared model's funding
+ * must be ready and the person must confirm the payer (`confirmPayer`, the shell's Confirm payer
+ * dialog). Until then the task stays queued with the reason on its card, and the turn waits
+ * undispatched in the task's conversation, where its own Confirm payer and Start also start it.
  *
  * A task's follow-ups are fired here too: once one is due and its task is waiting for review, the
  * runner asks the lead to do the check in the task's conversation, marks it fired (which puts the
@@ -176,6 +179,22 @@ export function taskRunHeldCopy(
     : 'Waiting to confirm background work is on.'
 }
 
+/** A ready funding view: the model and the payer a start would spend with. */
+export type TaskRunFunding = Extract<ApiModelFundingView, { state: 'ready' }>
+
+/** What the person confirms before a task's turn starts: the task, its turn, the model and payer. */
+export type TaskPayerRequest = Readonly<{
+  workspaceId: string
+  task: TaskSummary
+  intentId: string
+  funding: TaskRunFunding
+  /** Set when the start is a due follow-up check rather than the task's first run. */
+  followUp?: TaskFollowUp
+}>
+
+/** A task's card while its start waits on the person's payer confirmation. */
+export const TASK_RUN_PAYER_COPY = 'Confirm the payer to start. Open its conversation.'
+
 /** Why the lead could not take a task, in words for its card. */
 export function taskRunBlockedCopy(error: unknown): string {
   if (error instanceof MachineNotConnectedError) return 'Waiting for your machine to connect.'
@@ -212,6 +231,17 @@ export function createTaskAgentRunner(options: {
   /** Re-reads the board after the runner moved a task. */
   refresh: () => void
   /**
+   * Puts a task the runner just wrote into the shared cache, so its row moves straight to the
+   * new state (Working, then Ready for review) instead of showing the stale one until a re-read.
+   */
+  settle?: (workspaceId: string, task: TaskSummary) => void
+  /**
+   * The payer gate (the chat's Confirm payer): resolves true only once the person confirmed the
+   * model and payer for this start. Absent, nothing the runner takes is ever started by it; the
+   * person starts the turn from the task's conversation.
+   */
+  confirmPayer?: (request: TaskPayerRequest) => Promise<boolean>
+  /**
    * Reads the lead's background-work hold now (adea#442). A card queued for Octy is unattended
    * work: it starts only while the hold says on. Absent where the host keeps no holds.
    */
@@ -236,6 +266,13 @@ export function createTaskAgentRunner(options: {
   let generation = 0
   // A task that could not start waits before the next attempt, so a stopped host is not hammered.
   const retryAt = new Map<string, number>()
+  // Starts the person declined (or could not be asked about), by task and turn: never asked again.
+  // The person starts those from the task's conversation; a new turn asks again.
+  const declined = new Set<string>()
+  const settle = (workspaceId: string, task: TaskSummary) => {
+    options.settle?.(workspaceId, task)
+    return task
+  }
   onCleanup(() => {
     disposed = true
     generation += 1
@@ -320,10 +357,17 @@ export function createTaskAgentRunner(options: {
       task.lifecycleState === 'in_progress' &&
       task.agentId === lead?.id
     ) {
-      if (options.review?.() ?? true)
-        await options.client.reviewTask(workspaceId, task.id, command('review', task.version))
-      else
-        await options.client.completeTask(workspaceId, task.id, command('complete', task.version))
+      // The finished run goes straight to its next state in the cache, so the row reads Working,
+      // then Ready for review, with no stale state flashing between them.
+      const moved =
+        (options.review?.() ?? true)
+          ? await options.client.reviewTask(workspaceId, task.id, command('review', task.version))
+          : await options.client.completeTask(
+              workspaceId,
+              task.id,
+              command('complete', task.version)
+            )
+      if (moved?.task) settle(workspaceId, moved.task)
       if (!live(epoch)) return
       note(run.taskId, undefined)
     } else if (turn.state !== 'completed')
@@ -355,10 +399,9 @@ export function createTaskAgentRunner(options: {
       mentions: [],
     })
     const intentId = sent.leadTurn?.intentId ?? sent.message.id
-    const turn = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
-    if (!turn.dispatchId && !TERMINAL.has(turn.state) && !(await funded(workspaceId, task, turn)))
-      return
-    if (!live(epoch)) return
+    const read = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+    const turn = await admitted(workspaceId, task, intentId, read, epoch, followUp)
+    if (!turn || !live(epoch)) return
     const current = await latest(workspaceId, task.id)
     const still = current.followUps?.find((entry) => entry.id === followUp.id)
     if (current.lifecycleState !== 'in_review' || still?.state !== 'scheduled') {
@@ -371,12 +414,13 @@ export function createTaskAgentRunner(options: {
       run,
     ])
     try {
-      await options.client.setTaskFollowUp(
+      const fired = await options.client.setTaskFollowUp(
         workspaceId,
         task.id,
         { op: 'fire', followUpId: followUp.id },
         command('follow-up', current.version)
       )
+      if (fired?.task) settle(workspaceId, fired.task)
     } catch (error) {
       // Another machine fired it, or the task moved meanwhile: not this runner's to do.
       if (error instanceof ApiClientError && error.status === 409) {
@@ -393,8 +437,15 @@ export function createTaskAgentRunner(options: {
     await follow(workspaceId, run, epoch)
   }
 
-  /** Whether the turn's model can run now; otherwise the task's card says why, and it waits. */
-  async function funded(workspaceId: string, task: TaskSummary, prepared: ApiLeadTurnStatus) {
+  /**
+   * The turn's ready funding when its model can run now; otherwise the task's card says why, and
+   * it waits.
+   */
+  async function funded(
+    workspaceId: string,
+    task: TaskSummary,
+    prepared: ApiLeadTurnStatus
+  ): Promise<TaskRunFunding | undefined> {
     let turn = prepared
     if (turn.state !== 'prepared')
       turn = (await options.client.prepareLeadTurn(workspaceId, turn.intentId)).leadTurn
@@ -403,16 +454,71 @@ export function createTaskAgentRunner(options: {
       note(task.id, { tone: 'blocked', text: 'Octy is waiting to start. Open its conversation.' })
       retryAt.set(task.id, now() + RETRY_MS)
       options.refresh()
-      return false
+      return undefined
     }
     const funding = (await options.client.getModelSelectionFunding(workspaceId, binding)).funding
     if (funding.state !== 'ready') {
       note(task.id, { tone: 'blocked', text: 'Set up a model for Octy in Settings › Providers.' })
       retryAt.set(task.id, now() + RETRY_MS)
       options.refresh()
-      return false
+      return undefined
     }
-    return true
+    return funding
+  }
+
+  /**
+   * The payer gate, as a chat turn passes it: the person confirms the model and payer before the
+   * turn starts. A start the person declined is not asked about again; it waits for them in the
+   * task's conversation, and the runner takes the task once that turn has started.
+   */
+  async function payerConfirmed(
+    request: TaskPayerRequest,
+    epoch: number
+  ): Promise<'confirmed' | 'held'> {
+    const { task, intentId } = request
+    const key = `${task.id}\u0000${intentId}`
+    const hold = () => {
+      declined.add(key)
+      note(task.id, { tone: 'blocked', text: TASK_RUN_PAYER_COPY })
+      retryAt.set(task.id, now() + RETRY_MS)
+      return 'held' as const
+    }
+    const ask = options.confirmPayer
+    if (declined.has(key) || !ask) return hold()
+    note(task.id, { tone: 'blocked', text: TASK_RUN_PAYER_COPY })
+    const confirmed = await ask(request).catch(() => false)
+    if (!confirmed) return hold()
+    if (!live(epoch)) return 'held'
+    return 'confirmed'
+  }
+
+  /**
+   * Whether the runner may dispatch the turn: it was already started (by the person, from the
+   * conversation), or its funding is ready and the person confirmed the payer for it now.
+   */
+  async function admitted(
+    workspaceId: string,
+    task: TaskSummary,
+    intentId: string,
+    turn: ApiLeadTurnStatus,
+    epoch: number,
+    followUp?: TaskFollowUp
+  ): Promise<ApiLeadTurnStatus | undefined> {
+    if (turn.dispatchId || TERMINAL.has(turn.state)) return turn
+    const funding = await funded(workspaceId, task, turn)
+    if (!funding || !live(epoch)) return undefined
+    const answer = await payerConfirmed(
+      { workspaceId, task, intentId, funding, ...(followUp ? { followUp } : {}) },
+      epoch
+    )
+    if (answer !== 'confirmed') {
+      options.refresh()
+      return undefined
+    }
+    // The person may have started it from the conversation while the dialog was open: read the
+    // turn again, so a started turn is followed rather than started twice. A preparation that
+    // lapsed meanwhile is refused at dispatch, and the task is tried again later.
+    return (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
   }
 
   /** The task's conversation, made (once) when it has none yet. */
@@ -456,7 +562,9 @@ export function createTaskAgentRunner(options: {
     const first = await admission(workspaceId, lead)
     if (!first.admitted) return holdCard(task.id, first)
     if (!live(epoch)) return
-    note(task.id, { tone: 'progress', text: 'Octy is picking this up.' })
+    // A start waiting on the person keeps saying so while the runner looks again.
+    if (notes().get(task.id)?.text !== TASK_RUN_PAYER_COPY)
+      note(task.id, { tone: 'progress', text: 'Octy is picking this up.' })
     const channelId = await conversationOf(workspaceId, task, lead, epoch)
     if (!channelId) return
     let current = task
@@ -468,10 +576,9 @@ export function createTaskAgentRunner(options: {
       mentions: [],
     })
     const intentId = sent.leadTurn?.intentId ?? sent.message.id
-    const turn = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
-    if (!turn.dispatchId && !TERMINAL.has(turn.state) && !(await funded(workspaceId, task, turn)))
-      return
-    if (!live(epoch)) return
+    const read = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+    const turn = await admitted(workspaceId, current, intentId, read, epoch)
+    if (!turn || !live(epoch)) return
     // Claim the task before Octy starts: it must still be queued and the lead's or nobody's, and
     // each write names the version it read, so a task cancelled, reassigned or edited meanwhile is
     // never run. A refused claim leaves the turn undispatched.
@@ -491,14 +598,17 @@ export function createTaskAgentRunner(options: {
     }
     if (!live(epoch)) return
     if (!current.agentId)
-      current = (
-        await options.client.assignTask(
-          workspaceId,
-          current.id,
-          lead.id,
-          command('assign', current.version)
-        )
-      ).task
+      current = settle(
+        workspaceId,
+        (
+          await options.client.assignTask(
+            workspaceId,
+            current.id,
+            lead.id,
+            command('assign', current.version)
+          )
+        ).task
+      )
     // The start is recorded before it is sent, so one whose response is lost (the write landed,
     // the caller never saw it) is resumed on the same turn once its replay confirms it.
     const claimed: Run = {
@@ -511,7 +621,10 @@ export function createTaskAgentRunner(options: {
       ...storedRuns(workspaceId).filter((stored) => stored.taskId !== task.id),
       claimed,
     ])
-    current = (await options.client.startTask(workspaceId, current.id, claimed.start!)).task
+    current = settle(
+      workspaceId,
+      (await options.client.startTask(workspaceId, current.id, claimed.start!)).task
+    )
     if (!turn.dispatchId && !TERMINAL.has(turn.state) && live(epoch))
       await options.client.dispatchLeadTurn(workspaceId, intentId)
     options.refresh()

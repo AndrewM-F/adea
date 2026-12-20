@@ -1373,6 +1373,18 @@ export function useTaskListQuery(
 ) {
   return useQuery(() => taskQueryOptions.list(client, resolveAccessor(workspaceId)))
 }
+/**
+ * Puts a Task the caller already wrote (the desktop's task runner, which writes through the client
+ * directly) into the shared cache at once, so the Tasks sidebar, the board and Home show its new
+ * state without waiting on a refetch: a run's task moves Working → Ready for review with no stale
+ * On hold in between. An older copy never replaces a newer one.
+ */
+export function useSettleTask(): (workspaceId: string, task: TaskSummary) => void {
+  const queryClient = useQueryClient()
+  return (workspaceId, task) => {
+    void taskMutationSuccess(queryClient, workspaceId)({ task })
+  }
+}
 export function useCreateTaskMutation(
   client: AgentHqApiClient,
   workspaceId: MaybeAccessor<string>

@@ -306,12 +306,29 @@ describe.skipIf(!connectionUrl)('durable product Tasks', () => {
         command('cancel-completed', 5)
       )
     ).rejects.toThrow('Invalid Task lifecycle transition')
+    // Reopen (adea#444): a finished task goes back to review, then can be finished again.
+    const reopened = await reviewTask(
+      connection.db,
+      workspace.id,
+      completable.id,
+      owner.principal,
+      command('reopen-completed', 5)
+    )
+    expect(reopened).toMatchObject({ lifecycleState: 'in_review', version: 6 })
+    const finishedAgain = await completeTask(
+      connection.db,
+      workspace.id,
+      completable.id,
+      owner.principal,
+      command('complete-again', 6)
+    )
+    expect(finishedAgain).toMatchObject({ lifecycleState: 'completed', version: 7 })
     const completedArchived = await archiveTask(
       connection.db,
       workspace.id,
       completable.id,
       owner.principal,
-      command('archive-completed', 5)
+      command('archive-completed', 7)
     )
     expect(completedArchived.lifecycleState).toBe('archived')
     const raced = await createTask(

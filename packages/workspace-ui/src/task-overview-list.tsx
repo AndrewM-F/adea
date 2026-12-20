@@ -1,4 +1,10 @@
 import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@adea-ai/ui/components/ui/context-menu'
 import { ChevronDown, ChevronRight } from '@lucide/solid'
 import { cn } from '@adea-ai/ui/lib/utils'
 import type { JSX } from '@solidjs/web'
@@ -10,7 +16,14 @@ import {
   type TaskOverviewGroups,
   type TaskOverviewItem,
 } from './task-overview-model'
+import { taskReopenTarget } from './task-reopen'
 import { TASK_STATUS_TEXT, TaskStatusRing } from './task-status-ring'
+
+/** What a row's menu offers: Mark as done on an open task, Reopen on a resolved one (adea#444). */
+export type TaskRowActions = Readonly<{
+  complete?: (item: TaskOverviewItem) => unknown
+  reopen?: (item: TaskOverviewItem) => unknown
+}>
 
 /**
  * The Tasks list: one row per task, grouped into Important (everything not resolved, in the chosen
@@ -27,6 +40,8 @@ export function TaskOverviewList(props: {
   onToggleImportant: () => void
   onToggleResolved: () => void
   onOpen: (item: TaskOverviewItem) => void
+  /** The row menu's actions (right-click a row); without them a row has no menu. */
+  rowActions?: TaskRowActions
   /** Shown in place of the groups when both are empty. */
   empty?: JSX.Element
 }) {
@@ -43,6 +58,7 @@ export function TaskOverviewList(props: {
             now={props.now}
             selectedId={props.selectedId}
             onOpen={props.onOpen}
+            rowActions={props.rowActions}
           />
         </Show>
         <Show when={props.groups.resolved.length > 0}>
@@ -54,6 +70,7 @@ export function TaskOverviewList(props: {
             now={props.now}
             selectedId={props.selectedId}
             onOpen={props.onOpen}
+            rowActions={props.rowActions}
           />
         </Show>
       </div>
@@ -69,6 +86,7 @@ function TaskOverviewGroup(props: {
   now: number
   selectedId?: string
   onOpen: (item: TaskOverviewItem) => void
+  rowActions?: TaskRowActions
 }) {
   const id = () => `task-group-${props.label.toLowerCase()}`
   return (
@@ -94,18 +112,69 @@ function TaskOverviewGroup(props: {
           <For each={props.items} keyed={(item) => item.id}>
             {(item) => (
               <li>
-                <TaskOverviewRow
-                  item={item()}
-                  now={props.now}
-                  selected={item().id === props.selectedId}
-                  onOpen={() => props.onOpen(item())}
-                />
+                <Show
+                  when={props.rowActions}
+                  fallback={
+                    <TaskOverviewRow
+                      item={item()}
+                      now={props.now}
+                      selected={item().id === props.selectedId}
+                      onOpen={() => props.onOpen(item())}
+                    />
+                  }
+                >
+                  {(actions) => (
+                    <TaskRowMenu
+                      item={item()}
+                      actions={actions()}
+                      onOpen={() => props.onOpen(item())}
+                    >
+                      <TaskOverviewRow
+                        item={item()}
+                        now={props.now}
+                        selected={item().id === props.selectedId}
+                        onOpen={() => props.onOpen(item())}
+                      />
+                    </TaskRowMenu>
+                  )}
+                </Show>
               </li>
             )}
           </For>
         </ul>
       </Show>
     </section>
+  )
+}
+
+/** A row's right-click menu: Open, then Mark as done or Reopen, as the task's state allows. */
+function TaskRowMenu(props: {
+  item: TaskOverviewItem
+  actions: TaskRowActions
+  onOpen: () => void
+  children: JSX.Element
+}) {
+  const reopenable = () => Boolean(props.actions.reopen && taskReopenTarget(props.item.task))
+  const completable = () => Boolean(props.actions.complete) && props.item.status !== 'resolved'
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger class="contents" data-task-row-menu={props.item.id}>
+        {props.children}
+      </ContextMenuTrigger>
+      <ContextMenuContent class="w-44">
+        <ContextMenuItem onSelect={() => props.onOpen()}>Open</ContextMenuItem>
+        <Show when={completable()}>
+          <ContextMenuItem onSelect={() => void props.actions.complete?.(props.item)}>
+            Mark as done
+          </ContextMenuItem>
+        </Show>
+        <Show when={reopenable()}>
+          <ContextMenuItem onSelect={() => void props.actions.reopen?.(props.item)}>
+            Reopen
+          </ContextMenuItem>
+        </Show>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }
 
