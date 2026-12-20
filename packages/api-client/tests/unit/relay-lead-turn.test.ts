@@ -1007,3 +1007,46 @@ test('only an answer without a preparation reads as a refusal; a preparation sta
   expect(relayPreparationRefusal({ state: 'ready', reasonCode: 'PI_LEAD_MISSING' })).toBeUndefined()
   expect(relayPreparationRefusal(null)).toBeUndefined()
 })
+
+test('a v10.18.2 Pi host prepare answer with its conversation passes the check', async () => {
+  // Dec 20 omarchy run: every Octy turn read PREPARE_ANSWER_UNKNOWN_FIELD on `conversationRef`.
+  const { relayPreparationIssue, relayPreparationShape } =
+    await import('../../src/relay-lead-preparation')
+  const intent = { intentId, workspaceId: 'wsp' }
+  const at = Date.parse('2026-12-19T00:00:00Z')
+  const answered = {
+    ...preparation({ state: 'ready' }),
+    childAllowance: { schemaVersion: 'pi-lead-child-allowance/v1', state: 'not_stated' },
+    conversationRef: `conv_${'c'.repeat(64)}`,
+  }
+  // The field list the pinned host (control-plane v10.18.2) answered with on the device.
+  expect(Object.keys(answered)).toEqual([
+    'schemaVersion',
+    'preparationRef',
+    'intentId',
+    'executionId',
+    'attemptId',
+    'selectionRef',
+    'selectionRevision',
+    'funding',
+    'expiresAt',
+    'replayed',
+    'childAllowance',
+    'conversationRef',
+  ])
+  expect(relayPreparationIssue(answered, intent, at)).toBeNull()
+  expect(relayPreparationShape(answered)).toMatchObject({ unknownFields: [] })
+  const inProject = { ...answered, conversationProjectId: 'proj_1' }
+  expect(relayPreparationIssue(inProject, intent, at)).toBeNull()
+  // Optional: an answer without them is still a preparation.
+  expect(relayPreparationIssue(preparation({ state: 'ready' }), intent, at)).toBeNull()
+  // Shaped as the host records them, or the answer is refused.
+  expect(relayPreparationIssue({ ...answered, conversationRef: 'conv_x' }, intent, at)).toBe(
+    'RELAY_FIELD_INVALID'
+  )
+  expect(relayPreparationIssue({ ...answered, conversationProjectId: 7 }, intent, at)).toBe(
+    'RELAY_FIELD_INVALID'
+  )
+  // Anything else is still unknown.
+  expect(relayPreparationIssue({ ...answered, extra: 1 }, intent, at)).toBe('UNKNOWN_FIELD')
+})

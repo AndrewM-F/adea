@@ -323,6 +323,24 @@ function schemaIssues(error: unknown): string[] {
 }
 
 /**
+ * Fields the Pi host's relay adds to a lead answer for a turn that recorded them (control-plane
+ * v10.18.2 `local-control-plane/src/pi-host/relay-lead.ts`: the turn's `conversationRef` and
+ * `conversationProjectId`). No SDK lead schema has them and several are strict, so a relayed
+ * prepare read RUNTIME_RESPONSE_INVALID with `data.conversationRef` unrecognized (Dec 20 omarchy
+ * run). Adea already holds the turn's conversation; they are dropped before the SDK's check.
+ */
+const RELAY_TURN_FIELDS = ['conversationRef', 'conversationProjectId'] as const
+
+/** A relayed answer without the relay's turn fields on its `data`; the same object without any. */
+export function withoutRelayTurnFields(body: unknown): unknown {
+  if (!isRecord(body) || !isRecord(body.data)) return body
+  if (!RELAY_TURN_FIELDS.some((key) => key in (body.data as Record<string, unknown>))) return body
+  const data: Record<string, unknown> = { ...body.data }
+  for (const key of RELAY_TURN_FIELDS) delete data[key]
+  return { ...body, data }
+}
+
+/**
  * The lead runtime's calls, answered from attested device answers instead of a network hop. A
  * call with no answer is unavailable; a refusal keeps only the agreed readiness vocabulary.
  */
@@ -354,7 +372,7 @@ export function relayedLeadCall(
       throw new Error('RUNTIME_UNAVAILABLE')
     }
     try {
-      return parseLeadSdkResponse(method, answer.body)
+      return parseLeadSdkResponse(method, withoutRelayTurnFields(answer.body))
     } catch (error) {
       // Which parts of a device's answer missed the SDK's schema, by path and issue code only, never
       // a value (adea#454: a relayed prepare read RUNTIME_RESPONSE_INVALID with no trace of why).

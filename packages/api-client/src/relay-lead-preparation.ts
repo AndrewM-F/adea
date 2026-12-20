@@ -1,7 +1,18 @@
 import { isRecord } from './record.js'
 
-/** Every field a `pi-lead-preparation/v1` answer may carry; Adea's schema is strict. */
-const PREPARATION_FIELDS: ReadonlySet<string> = new Set([
+/**
+ * The fields the Pi host's relay adds to any lead answer whose turn recorded them (control-plane
+ * v10.18.2 `apps/local-control-plane/src/pi-host/relay-lead.ts`): the turn's conversation and its
+ * conversation project, as the intent carried them. Optional, and not part of the SDK's
+ * `pi-lead-preparation/v1` schema, so Adea drops them before its own strict check.
+ */
+const RELAY_TURN_FIELDS = {
+  conversationRef: /^conv_[a-f0-9]{64}$/,
+  conversationProjectId: /^[A-Za-z0-9._:-]{1,128}$/,
+} as const
+
+/** Every field a `pi-lead-preparation/v1` answer must carry; Adea's schema is strict. */
+const SDK_PREPARATION_FIELDS = [
   'schemaVersion',
   'preparationRef',
   'intentId',
@@ -13,8 +24,13 @@ const PREPARATION_FIELDS: ReadonlySet<string> = new Set([
   'childAllowance',
   'expiresAt',
   'replayed',
+] as const
+/** Every field a relayed `pi-lead-preparation/v1` answer may carry. */
+const PREPARATION_FIELDS: ReadonlySet<string> = new Set([
+  ...SDK_PREPARATION_FIELDS,
+  ...Object.keys(RELAY_TURN_FIELDS),
 ])
-const REQUIRED_FIELDS = [...PREPARATION_FIELDS].filter((field) => field !== 'childAllowance')
+const REQUIRED_FIELDS = SDK_PREPARATION_FIELDS.filter((field) => field !== 'childAllowance')
 const BINDING = ['executionId', 'attemptId', 'selectionRef', 'selectionRevision'] as const
 
 /** A short upper-case code from an enum word the machine sent, such as `blocked` → `BLOCKED`. */
@@ -71,6 +87,11 @@ export function relayPreparationIssue(
   if (data.intentId !== intent.intentId) return 'INTENT_MISMATCH'
   if (Object.keys(data).some((key) => !PREPARATION_FIELDS.has(key))) return 'UNKNOWN_FIELD'
   if (REQUIRED_FIELDS.some((key) => !(key in data))) return 'MISSING_FIELD'
+  for (const [key, shape] of Object.entries(RELAY_TURN_FIELDS)) {
+    const value = data[key]
+    if (value !== undefined && (typeof value !== 'string' || !shape.test(value)))
+      return 'RELAY_FIELD_INVALID'
+  }
   const funding = data.funding
   if (!isRecord(funding)) return 'FUNDING_MISSING'
   if (funding.state !== 'ready') return `FUNDING_${codeWord(funding.state)}`
