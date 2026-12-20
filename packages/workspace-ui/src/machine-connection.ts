@@ -2,6 +2,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { channelQueryKeys, messageKeyChannel } from '@adea-ai/data'
 import { modelConnectionsQueryKeys } from '@adea-ai/data/model-connections'
 import { useQueryClient } from '@tanstack/solid-query'
+import { notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 
 import type { approveOwnRelaySession, connectMachine, readMachineSelection } from './machine-relay'
@@ -71,6 +72,11 @@ export function publishLocalMachine(workspaceId: string, online: boolean): void 
     workspaceId,
     localMachineSelection(online, localHostSeenAt.get(workspaceId) ?? null)
   )
+}
+
+/** What the person reads when Octy's machine was picked for them (`soleServingMachine`). */
+export function autoPickedCopy(name: string): string {
+  return `Octy now runs on ${name}, the only machine that can run it.`
 }
 
 /** How often presence is read again for the machine picker and the map's machine state. */
@@ -363,6 +369,12 @@ export function createMachineConnection(options: {
             machines: connection.machines,
             choice: connection.choice,
           })
+          // The saved machine could not run Octy and one approved machine could: it runs Octy
+          // now, and the person is told which, so nothing runs somewhere they did not see.
+          if (connection.autoPicked)
+            notifyInfo(autoPickedCopy(connection.autoPicked.name), {
+              key: `machine-auto-picked:${workspaceId}`,
+            })
           publishSyncedLibrary(workspaceId, connection.synced)
           if (connection.historyOpens) void refetchSealedMessages(workspaceId)
           if (connection.choice?.machine) void refetchModels(workspaceId)

@@ -161,6 +161,31 @@ async function addresserChoice(
 }
 
 /**
+ * A saved Octy host that can no longer run turns (or none at all) falls back to the one approved
+ * machine that can, only when there is exactly one and this person may change the workspace's
+ * choice. Adea keeps it as the choice, so every window and the machine itself agree on it, and the
+ * caller tells the person which machine was picked. With two or more, or no right to change it,
+ * nothing moves: the person picks.
+ */
+async function fallBackToSoleMachine(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  machines: readonly RelayMachine[]
+  choice: RelayMachineChoice
+  canManage: () => Promise<boolean>
+}): Promise<RelayMachine | undefined> {
+  const { soleServingMachine, writeOctyHost } = await import('@adea-ai/api-client/relay-machines')
+  const sole = soleServingMachine(input.machines, input.choice)
+  if (!sole || !(await input.canManage().catch(() => false))) return undefined
+  const saved = await writeOctyHost(
+    (path, init) => input.client.relayJson(path, init),
+    input.workspaceId,
+    sole.deviceId
+  ).catch(() => undefined)
+  return saved?.host === sole.deviceId ? sole : undefined
+}
+
+/**
  * The sealed device calls to the chosen machine, which runs the turn and holds its own keys: a
  * plain call, and a queued one that waits for the machine while it is offline and is kept in this
  * browser, sealed and with wrapped keys only, so its answer is still collected after a reload.
@@ -260,6 +285,11 @@ export type MachineConnection = Readonly<{
   choice: RelayMachineChoice | null
   /** This session's reader of the encrypted sync log; null while the browser is not approved. */
   synced: SyncedLibrary | null
+  /**
+   * The machine this connect made the workspace's Octy host because the saved choice could not run
+   * turns and it was the only approved machine that could (`soleServingMachine`); the caller says so.
+   */
+  autoPicked?: RelayMachine
 }>
 
 /**
@@ -274,7 +304,7 @@ export async function readMachineSelection(input: {
   /** Whether this person holds `runtime.invoke`; undefined when unknown. See `connectMachine`. */
   canInvoke?: () => Promise<boolean | undefined>
   session?: MachineRelaySession
-}): Promise<Omit<MachineConnection, 'historyOpens' | 'synced'> | null> {
+}): Promise<Omit<MachineConnection, 'historyOpens' | 'synced' | 'autoPicked'> | null> {
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   const approval = (await session.pinned()) ? await session.approval() : null
   if (approval?.state !== 'approved') return null
@@ -373,8 +403,20 @@ export async function connectMachine(input: {
     addresserCanInvoke(input.canInvoke),
   ])
   if (!current()) return abandonedConnection()
-  const choice = await addresserChoice(machines, host, canInvoke)
+  let choice = await addresserChoice(machines, host, canInvoke)
   if (!current()) return abandonedConnection()
+  const autoPicked = choice.machine
+    ? undefined
+    : await fallBackToSoleMachine({
+        client: input.client,
+        workspaceId: input.workspaceId,
+        machines,
+        choice,
+        canManage: input.canManage,
+      })
+  if (!current()) return abandonedConnection()
+  if (autoPicked) choice = { machine: autoPicked, reason: 'chosen' }
+  const picked = autoPicked ? { autoPicked } : {}
   if (!choice.machine) {
     onAdea()
     return { historyOpens: true, machines, choice, synced }
@@ -393,7 +435,7 @@ export async function connectMachine(input: {
   if (!current()) return abandonedConnection()
   if (!calls) {
     onAdea()
-    return { historyOpens: true, machines, choice, synced }
+    return { historyOpens: true, machines, choice, synced, ...picked }
   }
   const canManage = await input.canManage()
   if (!current()) return abandonedConnection()
@@ -424,7 +466,7 @@ export async function connectMachine(input: {
   )
   // The same client reads a turn's events and answers its questions, sealed here.
   input.client.useMachineLeadEvents(input.workspaceId, lead)
-  return { historyOpens: true, machines, choice, synced }
+  return { historyOpens: true, machines, choice, synced, ...picked }
 }
 
 /**

@@ -177,6 +177,21 @@ export function chooseRelayMachine(
     : { machine: null, reason: 'no_machine' }
 }
 
+/**
+ * The one machine a choice that cannot run turns may fall back to: when the saved choice is no
+ * longer usable (`chosen_unavailable`) or there is none to use (`no_machine`), and exactly one
+ * approved machine can run turns, that machine. Any other case, including two or more that could,
+ * is undefined: the person picks, since nothing runs on a machine they did not clearly mean.
+ */
+export function soleServingMachine(
+  machines: readonly RelayMachine[],
+  choice: RelayMachineChoice
+): RelayMachine | undefined {
+  if (choice.reason !== 'chosen_unavailable' && choice.reason !== 'no_machine') return undefined
+  const serving = machines.filter(relayMachineSelectable)
+  return serving.length === 1 ? serving[0] : undefined
+}
+
 /** Who addresses the turn, and where. */
 export type RelayAddresser = Readonly<{
   /** Whether the addresser holds `runtime.invoke` in the workspace (an owner or admin does). */

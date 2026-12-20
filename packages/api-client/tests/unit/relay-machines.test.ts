@@ -10,6 +10,7 @@ import {
   readOctyHost,
   readRelayPresence,
   relayMachines,
+  soleServingMachine,
   writeOctyHost,
 } from '../../src/relay-machines'
 
@@ -186,6 +187,22 @@ test('a revoked or unknown machine cannot be chosen, and no other machine stands
       chosenDeviceId: chosen,
     })
   expect(chooseRelayMachine([], null)).toEqual({ machine: null, reason: 'no_machine' })
+})
+
+test('an unusable choice falls back only to the one approved machine that can run turns', () => {
+  // Desk and Laptop can both run turns: two candidates, so the person picks.
+  const stale = chooseRelayMachine(machines, old)
+  expect(soleServingMachine(machines, stale)).toBeUndefined()
+  // Only the laptop is left approved: it is the clear choice.
+  const onlyLaptop = machines.filter((machine) => machine.deviceId !== desk)
+  expect(soleServingMachine(onlyLaptop, chooseRelayMachine(onlyLaptop, old))).toMatchObject({
+    deviceId: laptop,
+  })
+  // A usable choice, Octy off, and no approved machine at all never fall back.
+  expect(soleServingMachine(onlyLaptop, chooseRelayMachine(onlyLaptop, laptop))).toBeUndefined()
+  expect(soleServingMachine(onlyLaptop, chooseRelayMachine(onlyLaptop, 'off'))).toBeUndefined()
+  const none = machines.filter((machine) => machine.state === 'revoked')
+  expect(soleServingMachine(none, chooseRelayMachine(none, null))).toBeUndefined()
 })
 
 // A plain member's machine list: Adea lists only the machines they paired (#388).

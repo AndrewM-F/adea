@@ -282,6 +282,60 @@ test('a removed chosen machine runs no turns, and no other machine stands in', a
   expect(host.routed).toEqual(['content:workspace', 'models:adea', 'leads:adea', 'events:adea'])
 })
 
+test('a saved machine that can no longer run Octy falls back to the only approved machine, kept on Adea', async () => {
+  // A fresh install: the workspace still names an old pairing, and only this computer can serve.
+  const host = client([paired, { ...laptop, pairingState: 'revoked' }], [], laptopDeviceId)
+  const read = host.client.relayJson.bind(host.client)
+  const written: unknown[] = []
+  ;(host.client as unknown as { relayJson: unknown }).relayJson = async (
+    path: string,
+    init?: RequestInit
+  ) => {
+    if (path.endsWith('/relay/octy-host') && init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body)) as { host: string }
+      written.push(body.host)
+      return { host: body.host, updatedAt: '2026-12-20T00:00:00.000Z' }
+    }
+    return read(path, init as RequestInit)
+  }
+  const connected = await connectMachine({
+    client: host.client,
+    workspaceId: 'workspace',
+    canManage: async () => true,
+    session: session('approved'),
+  })
+  expect(written).toEqual([primaryDeviceId])
+  expect(connected.choice).toMatchObject({
+    reason: 'chosen',
+    machine: { deviceId: primaryDeviceId },
+  })
+  expect(connected.autoPicked?.name).toBe('Desk')
+  expect(host.routed).toContain('leads:workspace')
+})
+
+test('no fallback when two machines could serve, or this person may not change the choice', async () => {
+  const stale = `rnr_${'9'.repeat(26)}`
+  for (const [nodes, canManage] of [
+    [[paired, laptop], true],
+    [[paired], false],
+  ] as const) {
+    const host = client(nodes, [], stale)
+    const connected = await connectMachine({
+      client: host.client,
+      workspaceId: 'workspace',
+      canManage: async () => canManage,
+      session: session('approved'),
+    })
+    expect(connected.choice).toEqual({
+      machine: null,
+      reason: 'chosen_unavailable',
+      chosenDeviceId: stale,
+    })
+    expect(connected.autoPicked).toBeUndefined()
+    expect(host.routed).toContain('leads:adea')
+  }
+})
+
 test("another machine's sessions are read on that machine, and an offline one is refused, not replaced", async () => {
   const posted: string[] = []
   const host = {

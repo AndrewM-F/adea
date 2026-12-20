@@ -1147,11 +1147,18 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 154aa12f (+18 raw, no new files). The same client build on macOS produced 9,132,575 raw /
   // 3,102,897 gzip / 739 files. All startup and view budgets hold; round the higher measured
   // gzip total up to 256 bytes, as above, to cover both build hosts.
-  total: { rawBytes: 9_132_575, gzipBytes: 3_102_976, fileCount: 739 },
+  // 2026-12-20: a request about this machine (Octy's access to it among them) opens its dialog
+  // wherever the person is and a toast reopens it, and the machine pill says why no machine runs
+  // Octy and offers "Use this computer". Re-measured with `bun apps/desktop/scripts/client.ts` on
+  // the same machine: main e8f0073 9,132,223 raw / 3,102,453 gzip / 739 files (Chat 343,820 /
+  // 130,815), this change 9,136,087 / 3,103,576 / 739 (+3,864 raw / +1,123 gzip, no new files;
+  // Chat +2,460 raw / +817 gzip, startup +569 raw / +153 gzip inside its cap). The total and
+  // Chat's caps are set to the measured build, the total's gzip rounded up to 256 bytes.
+  total: { rawBytes: 9_136_087, gzipBytes: 3_103_744, fileCount: 739 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 343_820, gzipBytes: 130_964 },
+    chat: { rawBytes: 346_280, gzipBytes: 131_632 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

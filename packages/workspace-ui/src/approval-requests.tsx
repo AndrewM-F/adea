@@ -157,28 +157,74 @@ export function ApprovalRequests(props: {
 const machineRequest = (request: ApprovalRequest) =>
   request.kind === 'machine' || request.kind === 'control'
 
-/** Prompts once for each newly observed machine request; dismissal leaves it in settings. */
+/**
+ * What the standing toast says while a request about this machine waits and its dialog is closed,
+ * so a request is never left where nobody looks (an Octy turn waits on it: adea "Setup blocked").
+ */
+export function machineRequestWaitingCopy(requests: readonly ApprovalRequest[]): string | null {
+  const waiting = requests.filter(machineRequest)
+  if (waiting.length === 0) return null
+  if (waiting.length > 1) return 'Machine access requests are waiting for you.'
+  const request = waiting[0]!
+  return request.kind === 'control'
+    ? `${request.name} is waiting for your OK to control this computer.`
+    : `${request.name} is waiting to join this computer’s keyring.`
+}
+
+/**
+ * Opens a dialog once for each newly observed request about this machine: another machine joining
+ * its keyring, or a controller (Octy, another machine, a browser) asking to control it. Closed
+ * while one still waits, a standing toast says so and reopens it, so the request is always in view.
+ */
 export function MachineApprovalPrompt(props: Parameters<typeof ApprovalRequests>[0]) {
   const [open, setOpen] = createSignal(false)
+  // Set when the person closes the dialog with a request still waiting: only then the toast shows.
+  const [closed, setClosed] = createSignal(false)
+  const show = () => {
+    setClosed(false)
+    setOpen(true)
+  }
   const seen = new Set<string>()
+  const waiting = () => props.requests.filter(machineRequest)
   createEffect(
     () => props.requests,
     (requests) => {
       const machines = requests.filter(machineRequest)
       const fresh = machines.some((request) => !seen.has(request.id))
       for (const request of machines) seen.add(request.id)
-      if (fresh) setOpen(true)
+      if (fresh) show()
       else if (machines.length === 0) setOpen(false)
     }
   )
+  createStandingToast(() => {
+    const title = closed() && !open() && machineRequestWaitingCopy(props.requests)
+    return title
+      ? {
+          tone: 'warning',
+          title,
+          action: () => (
+            <Button size="xs" variant="outline" onClick={show}>
+              Review
+            </Button>
+          ),
+        }
+      : null
+  })
   return (
     <ModalDialog
       open={open()}
-      onClose={() => setOpen(false)}
-      title="Machine access request"
+      onClose={() => {
+        setOpen(false)
+        setClosed(true)
+      }}
+      title={
+        waiting().every((request) => request.kind === 'control')
+          ? 'Control request'
+          : 'Machine access request'
+      }
       description="Compare the code on the requesting machine before deciding."
     >
-      <ApprovalRequests {...props} requests={props.requests.filter(machineRequest)} />
+      <ApprovalRequests {...props} requests={waiting()} />
     </ModalDialog>
   )
 }
