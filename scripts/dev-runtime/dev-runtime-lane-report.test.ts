@@ -18,10 +18,11 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { Effect } from 'effect'
 import { existsSync, readFileSync, rmdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { runLaneMain, writeLaneSummary } from './dev-runtime-lane-report.ts'
 
-const root = resolve(new URL('../..', import.meta.url).pathname)
+const root = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const written: string[] = []
 
 /** A disposable lane directory under the git-ignored artifacts tree. */
