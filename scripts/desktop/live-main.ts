@@ -1,9 +1,11 @@
-// The developer app's stable checkout: a git worktree at `origin/main`, refreshed on every launch.
+// The developer app's stable checkout: a base clone at `origin/main`, refreshed on every launch.
 //
 // The live app used to run from the GitButler workspace, so it showed whatever the applied branches
-// merged to, and a bad merge resolution there broke the window with no warning. This launcher keeps
-// a separate worktree (`Adea (Dev)`, beside this checkout by default) checked out at `origin/main`
-// and hands off to the same live runner in it:
+// merged to, and a bad merge resolution there broke the window with no warning. Then it ran from a
+// linked worktree of this checkout, which agents working here could see and edit. This launcher
+// keeps a clone of its own (`Adea (Dev)`, beside this checkout by default, marked `adea.devbase`
+// and tracking only `origin/main`) and hands off to the same live runner in it. An old linked
+// worktree there is converted in place on the next launch:
 //
 //   bun run desktop:live:install --main   # the installed "Adea (Dev)" app runs this
 //   bun apps/desktop/scripts/live-main.ts --hosted
@@ -25,7 +27,7 @@ import { Data, Effect } from 'effect'
 import {
   type RunResult,
   defaultRunEffect,
-  isWorktreeOfEffect,
+  prepareDevBaseClone,
   updateMainWorktree,
 } from './main-worktree.ts'
 import {
@@ -57,7 +59,7 @@ const inherit = (
 ): Effect.Effect<number | null, HostOperationFailure> =>
   hostSync(() => spawnSync(command, [...args], { cwd, stdio: 'inherit' }).status)
 
-/** The managed worktree's path: ADEA_DEV_WORKTREE_PATH, or `Adea (Dev)` beside this checkout. */
+/** The base clone's path: ADEA_DEV_WORKTREE_PATH, or `Adea (Dev)` beside this checkout. */
 export function mainWorktreePath(
   environment: Readonly<Record<string, string | undefined>> = process.env
 ): string {
@@ -65,35 +67,31 @@ export function mainWorktreePath(
 }
 
 /**
- * Creates or fast-forwards the managed worktree, installs and builds what the client needs, and
+ * Creates, converts or fast-forwards the base clone, installs and builds what the client needs, and
  * returns the runner to hand off to. Every refusal fails with LiveMainStop and moves nothing.
  */
 export const prepareMainWorktreeEffect = (
   worktree: string = mainWorktreePath()
 ): Effect.Effect<string, LiveMainStop | HostOperationFailure> =>
   Effect.gen(function* () {
-    // A worktree that already exists but is not ours (a stray clone, say) is left alone.
-    if (
-      (yield* hostSync(() => existsSync(worktree))) &&
-      !(yield* isWorktreeOfEffect({ run, checkout: repositoryRoot, dir: worktree }))
+    // The base clone: created on the first launch, converted in place from the old linked
+    // worktree, kept otherwise. Anything else at the path is refused and left alone.
+    const prepared = yield* hostSync(() =>
+      prepareDevBaseClone({
+        run,
+        checkout: repositoryRoot,
+        dir: worktree,
+        remote: REMOTE,
+        branch: BRANCH,
+      })
     )
-      return yield* stop(
-        `${worktree} exists and is not a worktree of this repository; move it away or set ADEA_DEV_WORKTREE_PATH`
-      )
-
-    if (!(yield* hostSync(() => existsSync(worktree)))) {
+    if (!prepared.ok) return yield* stop(prepared.message)
+    if (prepared.action !== 'kept')
       yield* Effect.sync(() =>
-        console.log(`desktop main: creating the ${worktree} worktree at ${REMOTE}/${BRANCH}`)
+        console.log(
+          `desktop main: ${prepared.action === 'created' ? 'created' : 'converted'} the ${worktree} base clone at ${REMOTE}/${BRANCH}`
+        )
       )
-      yield* hostSync(() => mkdirSync(dirname(worktree), { recursive: true }))
-      const added = yield* defaultRunEffect(
-        'git',
-        ['worktree', 'add', '--detach', worktree, `${REMOTE}/${BRANCH}`],
-        repositoryRoot
-      )
-      if (added.status !== 0)
-        return yield* stop(`could not create the worktree: ${added.output.trim()}`)
-    }
 
     // Fast-forward only: a clean worktree can still hold commits of its own, and this must never
     // move HEAD off them (see main-worktree.ts).
