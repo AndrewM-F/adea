@@ -361,7 +361,11 @@ let command: 'automations' | 'user_workflows' = 'automations'
 const call = async (workspaceId: string, operation: string, input: Fields = {}) => {
   const args = { workspaceId, operation, input }
   try {
-    return record(await invoke<unknown>(command, args))
+    return record(
+      command === 'automations'
+        ? await invoke<unknown>('automations', args)
+        : await invoke<unknown>('user_workflows', args)
+    )
   } catch (error) {
     if (
       command !== 'automations' ||
@@ -370,7 +374,7 @@ const call = async (workspaceId: string, operation: string, input: Fields = {}) 
     )
       throw error
     command = 'user_workflows'
-    return record(await invoke<unknown>(command, args))
+    return record(await invoke<unknown>('user_workflows', args))
   }
 }
 /** An answer's automation or automations, under the host's old field name or the new one. */

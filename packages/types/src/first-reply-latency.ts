@@ -24,7 +24,7 @@ export type FirstReplyDimensions = Readonly<{
   start: 'warm' | 'cold'
   checkout: 'existing' | 'new_worktree'
   host: 'local' | 'paired'
-  route: 'in_process' | 'local' | 'direct' | 'relay' | 'ssh'
+  route: 'in_process' | 'local' | 'direct' | 'relay' | 'ssh' | 'unknown'
   /** Harness family (`claude-code`, `codex`, `fixture`, ...). */
   harness: string
   /** Provider-qualified model id, when the launch named one. */
@@ -41,7 +41,7 @@ export function checkFirstReplyDimensions(dimensions: FirstReplyDimensions): Fir
   if (checkout !== 'existing' && checkout !== 'new_worktree')
     throw new TypeError('first reply: unknown checkout')
   if (host !== 'local' && host !== 'paired') throw new TypeError('first reply: unknown host')
-  if (!['in_process', 'local', 'direct', 'relay', 'ssh'].includes(route))
+  if (!['in_process', 'local', 'direct', 'relay', 'ssh', 'unknown'].includes(route))
     throw new TypeError('first reply: unknown route')
   if (!FAMILY.test(harness)) throw new TypeError('first reply: harness is not a family id')
   if (model !== undefined && !MODEL.test(model))
@@ -244,11 +244,10 @@ export type FirstReplyScenarioSummary = Readonly<{
   timedOut: number
   /** Timeouts over all samples. */
   timeoutRate: number
-  /**
-   * Submit to first visible text over turns that showed text. A host-only (`published`) trace
-   * counts to its first provider text, so the report names which kind each scenario holds.
-   */
+  /** Submit to first visible text over turns with an observed visible reply. */
   total: PhaseStats
+  /** Submit to first provider text over turns with an observed provider reply. */
+  provider: PhaseStats
   /** Each phase from the phase reached before it; a phase not exercised has no row. */
   phases: readonly (Readonly<{ phase: FirstReplyPhase; from: FirstReplyPhase }> & PhaseStats)[]
   failures: Readonly<Record<string, number>>
@@ -267,25 +266,32 @@ export function summarizeFirstReply(
   }
   const summaries: FirstReplyScenarioSummary[] = []
   for (const [scenario, list] of groups) {
-    const replied = list.filter(
+    const textTraces = list.filter(
       (trace) => trace.outcome === 'replied' || trace.outcome === 'published'
     )
     const segments: PhaseSample[] = []
     const totals: PhaseSample[] = []
-    const fromOf = new Map<FirstReplyPhase, FirstReplyPhase>()
-    for (const trace of replied) {
+    for (const trace of textTraces) {
       let previous: FirstReplyPhase = 'submit'
       for (const phase of FIRST_REPLY_PHASES.slice(1)) {
         const at = trace.marks[phase]
         if (at === undefined) continue
-        segments.push({ phase, startMs: trace.marks[previous] ?? 0, endMs: at })
-        if (!fromOf.has(phase)) fromOf.set(phase, previous)
+        segments.push({
+          phase: `${previous}:${phase}`,
+          startMs: trace.marks[previous] ?? 0,
+          endMs: at,
+        })
         previous = phase
       }
-      const reached = trace.marks.first_visible_text ?? trace.marks.first_provider_text
-      if (reached !== undefined) totals.push({ phase: 'total', startMs: 0, endMs: reached })
+      const provider = trace.marks.first_provider_text
+      if (provider !== undefined) totals.push({ phase: 'provider', startMs: 0, endMs: provider })
+      const visible = trace.marks.first_visible_text
+      if (trace.outcome === 'replied' && visible !== undefined)
+        totals.push({ phase: 'visible', startMs: 0, endMs: visible })
     }
     const segmentStats = summarizePhaseSamples(segments)
+    const totalStats = summarizePhaseSamples(totals)
+    const unavailable = { samples: 0, p50: NaN, p95: NaN }
     const failures: Record<string, number> = {}
     for (const trace of list)
       if (trace.failure) {
@@ -297,15 +303,18 @@ export function summarizeFirstReply(
       scenario,
       dimensions: list[0]!.dimensions,
       samples: list.length,
-      replied: replied.length,
+      replied: textTraces.filter((trace) => trace.outcome === 'replied').length,
       failed: list.filter((trace) => trace.outcome === 'failed').length,
       timedOut,
       timeoutRate: timedOut / list.length,
-      total: summarizePhaseSamples(totals)['total'] ?? { samples: 0, p50: NaN, p95: NaN },
-      phases: FIRST_REPLY_PHASES.slice(1).flatMap((phase) => {
-        const stats = segmentStats[phase]
-        return stats ? [{ phase, from: fromOf.get(phase) ?? 'submit', ...stats }] : []
-      }),
+      total: totalStats['visible'] ?? unavailable,
+      provider: totalStats['provider'] ?? unavailable,
+      phases: FIRST_REPLY_PHASES.slice(1).flatMap((phase) =>
+        FIRST_REPLY_PHASES.flatMap((from) => {
+          const stats = segmentStats[`${from}:${phase}`]
+          return stats ? [{ phase, from, ...stats }] : []
+        })
+      ),
       failures,
     })
   }
@@ -317,11 +326,11 @@ const ms = (value: number): string => (Number.isFinite(value) ? value.toFixed(2)
 /** A Markdown report: one totals table and one phase table per scenario. */
 export function formatFirstReplyReport(summaries: readonly FirstReplyScenarioSummary[]): string {
   const lines = [
-    '| Scenario | Samples | Replied | Failed | Timeout rate | p50 ms | p95 ms |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    '| Scenario | Samples | Visible replies | Failed | Timeout rate | Visible n | Visible p50 ms | Visible p95 ms | Provider n | Provider p50 ms | Provider p95 ms |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ...summaries.map(
       (summary) =>
-        `| ${summary.scenario} | ${summary.samples} | ${summary.replied} | ${summary.failed} | ${(summary.timeoutRate * 100).toFixed(1)}% | ${ms(summary.total.p50)} | ${ms(summary.total.p95)} |`
+        `| ${summary.scenario} | ${summary.samples} | ${summary.replied} | ${summary.failed} | ${(summary.timeoutRate * 100).toFixed(1)}% | ${summary.total.samples} | ${ms(summary.total.p50)} | ${ms(summary.total.p95)} | ${summary.provider.samples} | ${ms(summary.provider.p50)} | ${ms(summary.provider.p95)} |`
     ),
   ]
   for (const summary of summaries) {

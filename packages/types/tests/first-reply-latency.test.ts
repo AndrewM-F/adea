@@ -149,3 +149,33 @@ describe('summary', () => {
     expect(report).toContain('accepted:sandbox_unavailable ×1')
   })
 })
+
+test('reports host-only provider text separately from actual visible replies', () => {
+  const time = clock()
+  const recorder = createFirstReplyRecorder({ now: time.now })
+  recorder.begin('host', DIMENSIONS)
+  time.advance(100)
+  recorder.mark('host', 'first_provider_text')
+  recorder.publish('host')
+  recorder.begin('visible', DIMENSIONS)
+  time.advance(10)
+  recorder.mark('visible', 'accepted')
+  time.advance(290)
+  recorder.mark('visible', 'first_provider_text')
+  time.advance(100)
+  recorder.mark('visible', 'first_visible_text')
+  const [summary] = summarizeFirstReply(recorder.traces())
+  expect(summary).toMatchObject({
+    replied: 1,
+    total: { samples: 1, p50: 400, p95: 400 },
+    provider: { samples: 2, p50: 100, p95: 300 },
+  })
+  expect(summary!.phases.filter((row) => row.phase === 'first_provider_text')).toEqual([
+    { phase: 'first_provider_text', from: 'submit', samples: 1, p50: 100, p95: 100 },
+    { phase: 'first_provider_text', from: 'accepted', samples: 1, p50: 290, p95: 290 },
+  ])
+  const [hostOnly] = summarizeFirstReply(recorder.traces().slice(0, 1))
+  expect(hostOnly!.total.samples).toBe(0)
+  expect(hostOnly!.total.p50).toBeNaN()
+  expect(formatFirstReplyReport([hostOnly!])).toContain('| 0 | n/a | n/a | 1 | 100.00 | 100.00 |')
+})
