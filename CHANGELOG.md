@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.167.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.167.0...v0.167.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **desktop:** say why a sign-in failed and when a link was already used ([62fca19](https://gitlab.com/adea-ai/ade/adea/commit/62fca19bd88142e1020ff4df54c005a2de38f16a))
+
+
+### Tests
+
+* **release:** isolate UI fixtures and await tab selection ([92942c1](https://gitlab.com/adea-ai/ade/adea/commit/92942c17f42a2141639263868c3c4074d9d45db8))
+
 ## [0.167.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.166.0...v0.167.0) (2026-12-19)
 
 
