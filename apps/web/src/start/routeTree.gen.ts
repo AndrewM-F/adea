@@ -137,6 +137,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsIndexRouteImpor
 import { Route as ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsRequestIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/relay/session-approvals/$requestId'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdChallengesRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/challenges'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdConnectionsRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/connections'
+import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdProofRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRelayRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/relay'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRenameRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/rename'
@@ -901,6 +902,12 @@ const ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdConnectionsRoute =
       getParentRoute: () => rootRouteImport,
     } as any,
   )
+const ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRoute =
+  ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRouteImport.update({
+    id: '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget',
+    path: '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdProofRoute =
   ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdProofRouteImport.update({
     id: '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof',
@@ -1160,6 +1167,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/relay/session-approvals/$requestId': typeof ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsRequestIdRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/challenges': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdChallengesRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/connections': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdConnectionsRoute
+  '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdProofRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/relay': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRelayRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/rename': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRenameRoute
@@ -1310,6 +1318,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/relay/session-approvals/$requestId': typeof ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsRequestIdRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/challenges': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdChallengesRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/connections': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdConnectionsRoute
+  '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdProofRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/relay': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRelayRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/rename': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRenameRoute
@@ -1462,6 +1471,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/relay/session-approvals/$requestId': typeof ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsRequestIdRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/challenges': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdChallengesRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/connections': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdConnectionsRoute
+  '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdProofRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/relay': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRelayRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/rename': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRenameRoute
@@ -1614,6 +1624,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/session-approvals/$requestId'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/challenges'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/connections'
+    | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/relay'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/rename'
@@ -1764,6 +1775,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/session-approvals/$requestId'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/challenges'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/connections'
+    | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/relay'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/rename'
@@ -1915,6 +1927,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/session-approvals/$requestId'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/challenges'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/connections'
+    | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/relay'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/rename'
@@ -2010,6 +2023,7 @@ export interface RootRouteChildren {
   ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsRequestIdRoute: typeof ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsRequestIdRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdChallengesRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdChallengesRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdConnectionsRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdConnectionsRoute
+  ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdProofRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdProofRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRelayRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRelayRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRenameRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRenameRoute
@@ -2918,6 +2932,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdConnectionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget': {
+      id: '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget'
+      path: '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget'
+      fullPath: '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof': {
       id: '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof'
       path: '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof'
@@ -3685,6 +3706,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdChallengesRoute,
   ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdConnectionsRoute:
     ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdConnectionsRoute,
+  ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRoute:
+    ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdForgetRoute,
   ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdProofRoute:
     ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdProofRoute,
   ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRelayRoute:

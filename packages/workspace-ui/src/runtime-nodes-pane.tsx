@@ -2,6 +2,16 @@ import type { AgentHqApiClient, ApiRuntimeConnection, ApiRuntimeNode } from '@ad
 import { settledData } from '@adea-ai/data'
 import { useRuntimeNodesQuery, useRuntimeNodeConnectionsQuery } from '@adea-ai/data/runtime-nodes'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@adea-ai/ui/components/ui/alert-dialog'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
@@ -30,6 +40,13 @@ import {
   type NodeProof,
 } from './runtime-inventory-model'
 import { HarnessMark, harnessDisplayName } from './harness-mark'
+import type { DirectoryEntry, DirectoryRoute } from '@adea-ai/dev-view/machines'
+import {
+  forgettablePath,
+  linkedDirectoryEntries,
+  runtimeNodeMachines,
+  type RuntimeNodeMachine,
+} from './runtime-node-machines'
 import { lastSeenCopy, machineSelection } from './machine-selection'
 import { piRelayApproversLine, piRelayApproversOffline } from '@adea-ai/types/pi-device-relay'
 import { RecoveryKeySection, UseRecoveryKey } from './recovery-key-section'
@@ -96,6 +113,43 @@ export type RuntimeNodeRows = Readonly<{
   others: JSX.Element
 }>
 
+/**
+ * The SSH and direct machines Your machines also lists, so one of them that reaches a paired
+ * machine is drawn as a way into that machine instead of as a machine of its own.
+ */
+export type RuntimeNodeDirectory = Readonly<{
+  entries: () => readonly DirectoryEntry[]
+  reconnect?: ((route: DirectoryRoute) => void) | undefined
+  remove?: ((route: DirectoryRoute) => void) | undefined
+}>
+
+type DirectoryStatus = DirectoryEntry['status']
+
+const DIRECTORY_STATUS: Readonly<
+  Record<
+    DirectoryStatus,
+    Readonly<{ label: string; tone: 'success' | 'info' | 'warning' | 'danger' | 'neutral' }>
+  >
+> = {
+  here: { label: 'Ready', tone: 'success' },
+  online: { label: 'Online', tone: 'success' },
+  connecting: { label: 'Connecting', tone: 'info' },
+  unknown: { label: 'Paired', tone: 'info' },
+  needs_login: { label: 'Needs login', tone: 'warning' },
+  pending: { label: 'Waiting for approval', tone: 'warning' },
+  offline: { label: 'Offline', tone: 'danger' },
+  revoked: { label: 'Revoked', tone: 'danger' },
+  nearby: { label: 'Nearby', tone: 'info' },
+}
+
+/** What a way into a machine from the directory is called, and what removing it is called. */
+const DIRECTORY_ROUTE: Readonly<
+  Partial<Record<DirectoryRoute['via'], { label: string; remove: string }>>
+> = {
+  ssh: { label: 'SSH', remove: 'Remove' },
+  direct: { label: 'Direct pair', remove: 'Revoke' },
+}
+
 const PLATFORM_NAMES: Readonly<Record<string, string>> = {
   darwin: 'macOS',
   linux: 'Linux',
@@ -149,6 +203,10 @@ export default function RuntimeNodesPane(props: {
   onSelfNode?: (nodeId: string | undefined) => void
   /** A machine's Execution and Agents links, by its machine page id (`local`, `device:<node>`). */
   pageLinks?: (machineId: string, title: string) => JSX.Element
+  /** Settings: the SSH and direct machines, so one that reaches a paired machine is its path. */
+  directory?: RuntimeNodeDirectory
+  /** The directory rows drawn here as paths of a paired machine, for the directory to leave out. */
+  onLinkedEntries?: (entryIds: ReadonlySet<string>) => void
   workspaceId: string
 }) {
   const scope = createMemo(() =>
@@ -198,6 +256,8 @@ export default function RuntimeNodesPane(props: {
             thisInstall={props.thisInstall}
             onSelfNode={props.onSelfNode}
             pageLinks={props.pageLinks}
+            directory={props.directory}
+            onLinkedEntries={props.onLinkedEntries}
             workspaceId={current.workspaceId}
           />
         )}
@@ -355,6 +415,8 @@ function RuntimeNodesContent(props: {
   onSelfNode?: (nodeId: string | undefined) => void
   /** A machine's Execution and Agents links, by its machine page id (`local`, `device:<node>`). */
   pageLinks?: (machineId: string, title: string) => JSX.Element
+  directory?: RuntimeNodeDirectory | undefined
+  onLinkedEntries?: ((entryIds: ReadonlySet<string>) => void) | undefined
   workspaceId: string
 }) {
   const nodes = useRuntimeNodesQuery(props.client, () => props.workspaceId)
@@ -421,6 +483,28 @@ function RuntimeNodesContent(props: {
         node.id,
         'Revoked from Settings > Machines'
       )
+      return 'done'
+    })
+  }
+  /** The paths a Forget is waiting to be confirmed for, and what the dialog calls them. */
+  const [forgetting, setForgetting] = createSignal<{
+    title: string
+    nodes: readonly ApiRuntimeNode[]
+  }>()
+  async function forget() {
+    const pending = forgetting()
+    setForgetting(undefined)
+    if (!pending || pending.nodes.length === 0) return
+    await change(pending.nodes[0]!.id, async () => {
+      for (const node of pending.nodes) {
+        // A path that is still paired is revoked first, keyring included, exactly as Revoke does.
+        const deviceId = node.controlPlaneRuntimeNodeRefId
+        if (node.pairingState !== 'revoked' && deviceId && props.revokeDevice) {
+          const keyring = await props.revokeDevice(props.workspaceId, deviceId)
+          if (keyring !== 'done' && keyring !== 'not_manager') return keyring
+        }
+        await props.client.forgetRuntimeNode(props.workspaceId, node.id)
+      }
       return 'done'
     })
   }
@@ -576,7 +660,28 @@ function RuntimeNodesContent(props: {
   const isSelf = (node: ApiRuntimeNode) =>
     isThisComputerNode(node, { thisNodeId: props.thisNodeId, device: thisDevice() })
   const selfNode = () => inventory()?.nodes.find(isSelf)
-  const otherNodes = () => (inventory()?.nodes ?? []).filter((node) => !isSelf(node))
+  /** One row per machine: its paired paths grouped by the host id they sent (or by name). */
+  const machines = createMemo(() => runtimeNodeMachines(inventory()?.nodes ?? [], isSelf))
+  const selfMachine = () => machines().find((machine) => machine.nodes.some(isSelf))
+  const otherMachines = () => machines().filter((machine) => !machine.nodes.some(isSelf))
+  /** The SSH and direct rows that reach one machine's paths. */
+  const linkedEntries = (machine: RuntimeNodeMachine) =>
+    props.directory
+      ? linkedDirectoryEntries(
+          props.directory.entries(),
+          machine.nodes.map((node) => node.id)
+        )
+      : []
+  createEffect(
+    () =>
+      machines()
+        .flatMap((machine) => linkedEntries(machine).map((entry) => entry.id))
+        .toSorted()
+        .join('\n'),
+    (ids) => {
+      props.onLinkedEntries?.(new Set(ids ? ids.split('\n') : []))
+    }
+  )
   createEffect(
     () => selfNode()?.id,
     // Braced: an effect's return value is its cleanup, and the setter behind onSelfNode returns
@@ -600,37 +705,173 @@ function RuntimeNodesContent(props: {
       </Show>
     </>
   )
+  /** A paired path's state: its relay machine's when known, else its pairing's. */
+  const pathStatus = (node: ApiRuntimeNode) => {
+    const machine = relayMachinesByNode().get(node.id)
+    const denied =
+      enrollment()?.denied === true && enrollment()?.deviceId === node.controlPlaneRuntimeNodeRefId
+    return runtimeNodeStatus(node, machine, denied)
+  }
+  const pathSeen = (node: ApiRuntimeNode) => {
+    const machine = relayMachinesByNode().get(node.id)
+    return machine?.state === 'online'
+      ? undefined
+      : lastSeenCopy(machine?.lastSeenAt ?? node.lastSeenAt ?? null, new Date(now()))
+  }
+  /** Adea Desktop or Adea Server and its version; this computer knows its own install. */
+  const pathInstall = (node: ApiRuntimeNode) =>
+    runtimeNodeInstallLabel(
+      isSelf(node) && props.thisInstall
+        ? props.thisInstall
+        : node.install
+          ? { kind: node.install, version: node.softwareVersion }
+          : undefined
+    )
+  const pathForgettable = (node: ApiRuntimeNode) =>
+    forgettablePath(node, {
+      now: now(),
+      self: isSelf(node),
+      online: relayMachinesByNode().get(node.id)?.state === 'online',
+    })
+  /** The inline Revoke confirmation, under the row or path it was asked from. */
+  const revokeConfirm = (node: ApiRuntimeNode) => (
+    <Show when={confirmingRevoke() === node.id}>
+      <div class="flex flex-wrap items-center gap-2">
+        <Show when={relayMachinesByNode().get(node.id)?.genesis}>
+          <EmptyDescription class="basis-full">{GENESIS_REVOKE_WARNING}</EmptyDescription>
+        </Show>
+        <Button size="sm" variant="destructive" disabled={busy()} onClick={() => void revoke(node)}>
+          Revoke {node.displayName}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setConfirmingRevoke(undefined)}>
+          Cancel
+        </Button>
+      </div>
+    </Show>
+  )
+  const revokeButton = (node: ApiRuntimeNode, label: string) => (
+    <Show when={node.pairingState !== 'revoked' && !isSelf(node) && confirmingRevoke() !== node.id}>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy()}
+        aria-label={`Revoke ${label}`}
+        onClick={() => setConfirmingRevoke(node.id)}
+      >
+        Revoke
+      </Button>
+    </Show>
+  )
+  const forgetButton = (title: string, paths: readonly ApiRuntimeNode[]) => (
+    <Show when={paths.length > 0 && paths.every(pathForgettable)}>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy()}
+        aria-label={`Forget ${title}`}
+        onClick={() => setForgetting({ title, nodes: paths })}
+      >
+        Forget
+      </Button>
+    </Show>
+  )
+  /** One paired way into a machine, under its row: the install, its state and when it was seen. */
+  const pathRow = (node: ApiRuntimeNode, machineTitle: () => string) => {
+    const label = () => pathInstall(node) ?? `Adea Connect v${node.softwareVersion}`
+    const detail = () =>
+      [node.displayName === machineTitle() ? undefined : node.displayName, pathSeen(node)]
+        .filter(Boolean)
+        .join(' · ')
+    return (
+      <li class="flex flex-col gap-2 px-3 py-2" data-machine-path={node.id}>
+        <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <span class="flex min-w-0 flex-1 items-center gap-2">
+            <span class="truncate text-sm" title={label()}>
+              {label()}
+            </span>
+            <StatusChip label={pathStatus(node).label} tone={pathStatus(node).tone} />
+            <Show when={detail()}>
+              <span class="min-w-0 truncate text-xs text-muted-foreground" title={detail()}>
+                {detail()}
+              </span>
+            </Show>
+          </span>
+          <span class="ms-auto flex shrink-0 items-center gap-1">
+            {revokeButton(node, `${label()} on ${machineTitle()}`)}
+            {forgetButton(`${label()} on ${machineTitle()}`, [node])}
+          </span>
+        </div>
+        {revokeConfirm(node)}
+      </li>
+    )
+  }
+  /** An SSH or direct way into a machine, from the directory, with its own controls. */
+  const directoryPathRows = (entry: DirectoryEntry) => (
+    <For each={entry.routes.filter((route) => DIRECTORY_ROUTE[route.via] !== undefined)}>
+      {(route) => {
+        const kind = () => DIRECTORY_ROUTE[route.via]!
+        const status = () => DIRECTORY_STATUS[entry.status]
+        const offline = () => entry.status !== 'online' && entry.status !== 'here'
+        return (
+          <li class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+            <span class="flex min-w-0 flex-1 items-center gap-2">
+              <span class="truncate text-sm">{kind().label}</span>
+              <StatusChip label={status().label} tone={status().tone} />
+              <span class="min-w-0 truncate text-xs text-muted-foreground" title={entry.title}>
+                {entry.title}
+              </span>
+            </span>
+            <span class="ms-auto flex shrink-0 items-center gap-1">
+              <Show when={offline() && entry.status !== 'revoked' && props.directory?.reconnect}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy()}
+                  aria-label={`Reconnect ${kind().label} to ${entry.title}`}
+                  onClick={() => props.directory?.reconnect?.(route)}
+                >
+                  Reconnect
+                </Button>
+              </Show>
+              <Show when={entry.status !== 'revoked' && props.directory?.remove}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy()}
+                  aria-label={`${kind().remove} ${kind().label} to ${entry.title}`}
+                  onClick={() => props.directory?.remove?.(route)}
+                >
+                  {kind().remove}
+                </Button>
+              </Show>
+            </span>
+          </li>
+        )
+      }}
+    </For>
+  )
   /**
    * One machine on two lines, like every row of Your machines: name, badges and controls first,
-   * then its platform, version and when it was last seen, muted.
+   * then its platform, version and when it was last seen, muted. A machine reached more than one
+   * way lists each way under it, with that way's own state and controls.
    */
-  const nodeRow = (node: ApiRuntimeNode) => {
-    const self = isSelf(node)
-    const machine = () => relayMachinesByNode().get(node.id)
-    const denied = () =>
-      enrollment()?.denied === true && enrollment()?.deviceId === node.controlPlaneRuntimeNodeRefId
-    const status = () => runtimeNodeStatus(node, machine(), denied())
-    const role = () => runtimeNodeRole(machine())
-    const seen = () =>
-      machine()?.state === 'online'
-        ? undefined
-        : lastSeenCopy(machine()?.lastSeenAt ?? node.lastSeenAt ?? null, new Date(now()))
+  const machineRow = (machine: RuntimeNodeMachine) => {
+    const node = machine.primary
+    const self = () => machine.nodes.some(isSelf)
+    const relay = () => relayMachinesByNode().get(node.id)
+    const status = () => pathStatus(node)
+    const role = () => runtimeNodeRole(relay())
+    const links = () => linkedEntries(machine)
+    const paths = () => machine.nodes.length > 1 || links().length > 0
     const proof = () => nodeProofState(node, now())
-    // This computer knows its own install and version; another machine's are what it paired with.
-    const install = () =>
-      runtimeNodeInstallLabel(
-        self && props.thisInstall
-          ? props.thisInstall
-          : node.install
-            ? { kind: node.install, version: node.softwareVersion }
-            : undefined
-      )
+    const install = () => pathInstall(node)
+    const title = () => (self() ? 'This computer' : node.displayName)
     const detail = () =>
       [
-        self ? node.displayName : undefined,
+        self() ? node.displayName : undefined,
         platformName(node.platform),
-        install() ? undefined : `v${node.softwareVersion}`,
-        seen(),
+        paths() || install() ? undefined : `v${node.softwareVersion}`,
+        paths() ? undefined : pathSeen(node),
         proof() === 'Recent proof' ? undefined : proof(),
       ]
         .filter(Boolean)
@@ -638,12 +879,12 @@ function RuntimeNodesContent(props: {
     const live = () => node.pairingState !== 'revoked'
     return (
       <HostRow
-        data-machine-id={self ? 'local' : `device:${node.id}`}
+        data-machine-id={self() ? 'local' : `device:${node.id}`}
         icon={
-          <HostKindIcon kind={self ? 'this-computer' : 'desktop'} off={!self && status().off} />
+          <HostKindIcon kind={self() ? 'this-computer' : 'desktop'} off={!self() && status().off} />
         }
-        title={self ? 'This computer' : node.displayName}
-        muted={!self && status().off}
+        title={title()}
+        muted={!self() && status().off}
         detail={detail()}
         badges={
           <>
@@ -654,8 +895,19 @@ function RuntimeNodesContent(props: {
               </Badge>
             </Show>
             {/* The same chips as the directory's rows: how it is connected, and its install. */}
-            <Badge variant="outline">Adea Connect</Badge>
-            <Show when={install()}>{(label) => <Badge variant="outline">{label()}</Badge>}</Show>
+            <Show when={!paths()}>
+              <Badge variant="outline">Adea Connect</Badge>
+              <Show when={install()}>{(label) => <Badge variant="outline">{label()}</Badge>}</Show>
+            </Show>
+            <Show when={machine.guessed}>
+              <Badge
+                variant="outline"
+                data-machine-match="name"
+                title="Paired before ADEA could tell machines apart, so it is grouped by name"
+              >
+                Matched by name
+              </Badge>
+            </Show>
           </>
         }
         actions={
@@ -663,10 +915,7 @@ function RuntimeNodesContent(props: {
             class="flex flex-wrap items-center justify-end gap-1"
             data-runtime-inventory-machine-row
           >
-            {props.pageLinks?.(
-              self ? 'local' : `device:${node.id}`,
-              self ? 'This computer' : node.displayName
-            )}
+            {props.pageLinks?.(self() ? 'local' : `device:${node.id}`, title())}
             <Button
               size="sm"
               variant="ghost"
@@ -710,17 +959,9 @@ function RuntimeNodesContent(props: {
                 {role()?.manager ? 'Stop managing' : 'Make manager'}
               </Button>
             </Show>
-            <Show when={live() && !self && confirmingRevoke() !== node.id}>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy()}
-                aria-label={`Revoke ${node.displayName}`}
-                onClick={() => setConfirmingRevoke(node.id)}
-              >
-                Revoke
-              </Button>
-            </Show>
+            {/* One path: its own Revoke here. Several: each path has its own below. */}
+            <Show when={!paths()}>{revokeButton(node, node.displayName)}</Show>
+            {forgetButton(title(), machine.nodes)}
           </span>
         }
       >
@@ -749,27 +990,54 @@ function RuntimeNodesContent(props: {
             </Button>
           </form>
         </Show>
-        <Show when={confirmingRevoke() === node.id}>
-          <div class="flex flex-wrap items-center gap-2">
-            <Show when={machine()?.genesis}>
-              <EmptyDescription class="basis-full">{GENESIS_REVOKE_WARNING}</EmptyDescription>
-            </Show>
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={busy()}
-              onClick={() => void revoke(node)}
-            >
-              Revoke {node.displayName}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirmingRevoke(undefined)}>
-              Cancel
-            </Button>
-          </div>
+        <Show when={!paths()}>{revokeConfirm(node)}</Show>
+        <Show when={paths()}>
+          <ul
+            aria-label={`Ways into ${title()}`}
+            class="flex flex-col divide-y divide-border rounded-md border border-border"
+            data-machine-paths
+          >
+            <For each={machine.nodes}>{(path) => pathRow(path, () => node.displayName)}</For>
+            <For each={links()}>{(entry) => directoryPathRows(entry)}</For>
+          </ul>
         </Show>
       </HostRow>
     )
   }
+  const forgetDialog = () => (
+    <AlertDialog
+      open={forgetting() !== undefined}
+      onOpenChange={(open) => {
+        if (!open) setForgetting(undefined)
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            <span class="block truncate">Forget {forgetting()?.title}?</span>
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {forgetting()?.nodes.some((node) => node.pairingState !== 'revoked')
+              ? 'It is revoked first, then leaves Your machines. To use it again, pair it as a new machine.'
+              : 'It leaves Your machines. To use it again, pair it as a new machine.'}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel as={Button} type="button" variant="outline">
+            Cancel
+          </AlertDialogCancel>
+          <AlertDialogAction
+            as={Button}
+            type="button"
+            variant="destructive"
+            onClick={() => void forget()}
+          >
+            Forget
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
   return (
     <>
       <Show
@@ -782,16 +1050,16 @@ function RuntimeNodesContent(props: {
             action={refreshButton()}
           >
             {inventoryNotices()}
-            <For each={inventory()?.nodes ?? []}>{(node) => nodeRow(node)}</For>
+            <For each={machines()}>{(machine) => machineRow(machine)}</For>
           </SettingsSection>
         }
       >
         {(frame) =>
           frame()({
             action: refreshButton(),
-            self: <Show when={selfNode()}>{(node) => nodeRow(node())}</Show>,
+            self: <Show when={selfMachine()}>{(machine) => machineRow(machine())}</Show>,
             others: (
-              <Show when={!inventory() || otherNodes().length > 0 || nodes.isError}>
+              <Show when={!inventory() || otherMachines().length > 0 || nodes.isError}>
                 <div
                   id={PAIRED_SECTION_ID}
                   role="list"
@@ -799,8 +1067,8 @@ function RuntimeNodesContent(props: {
                   class="flex flex-col divide-y divide-border"
                 >
                   {inventoryNotices()}
-                  <For each={otherNodes()}>
-                    {(node) => <div role="listitem">{nodeRow(node)}</div>}
+                  <For each={otherMachines()}>
+                    {(machine) => <div role="listitem">{machineRow(machine)}</div>}
                   </For>
                 </div>
               </Show>
@@ -808,6 +1076,7 @@ function RuntimeNodesContent(props: {
           })
         }
       </Show>
+      {forgetDialog()}
       <Show when={props.chooseManagers && managerChoice()}>
         {(choice) => (
           <ManagerChoiceSection

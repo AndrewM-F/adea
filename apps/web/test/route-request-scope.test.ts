@@ -156,6 +156,7 @@ const moved = [
   'api/v1/workspaces/$workspaceId/runtime-nodes/pair.ts',
   'api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/challenges.ts',
   'api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/connections.ts',
+  'api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/forget.ts',
   'api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/proof.ts',
   'api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/rename.ts',
   'api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/revoke.ts',

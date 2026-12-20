@@ -12,6 +12,7 @@ import { KeyringHeadSchema, type KeyringHead } from '@adea-ai/runtime-gateway-pr
 import type { AdeaInstallKind } from '../../../../../packages/types/src/peer-dev'
 import { cloudFetch } from '../cloud-fetch'
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
+import { hostIdFor, osMachineId, type MachineIdSource } from './host-id'
 import type { PiDeviceIdentity } from './identity'
 
 const KIND = 'local_device'
@@ -64,6 +65,11 @@ export async function pairPiDevice(
     softwareVersion: string
     /** Which install pairs: Adea Desktop or Adea Server. Shown with the machine's version. */
     install?: AdeaInstallKind
+    /**
+     * This computer's OS machine id, hashed with the workspace id into the host id that lists every
+     * install on it as one machine. Only the digest is sent. Defaults to the OS's own.
+     */
+    machineId?: MachineIdSource
     fetchImpl?: typeof fetch
   }>
 ): Promise<PiDevicePairing> {
@@ -99,6 +105,8 @@ export async function pairPiDevice(
     return json as Record<string, unknown>
   }
 
+  const machineId = (input.machineId ?? osMachineId)()
+  const hostId = machineId ? hostIdFor(input.workspaceId, machineId) : undefined
   const opened = await call(base, { kind: KIND })
   const challenge = opened.challenge as { challengeId?: unknown; nonce?: unknown } | undefined
   if (typeof challenge?.challengeId !== 'string' || typeof challenge.nonce !== 'string')
@@ -118,6 +126,7 @@ export async function pairPiDevice(
     platform: input.platform,
     softwareVersion: input.softwareVersion,
     ...(input.install ? { trustMetadata: { install: input.install } } : {}),
+    ...(hostId ? { hostId } : {}),
     keys: [
       { role: 'signing', algorithm: 'ed25519', publicKey: input.identity.signingPublicKey },
       {

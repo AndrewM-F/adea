@@ -135,6 +135,7 @@ function post(request: Request, workspaceId: string) {
           const node = await registerRuntimeNode(database, {
             challengeId: parsed.challengeId,
             displayName: parsed.displayName,
+            hostId: parsed.hostId,
             keys: parsed.keys,
             kind: parsed.kind,
             ownerUserId: resolution.principal.userId,

@@ -16,7 +16,7 @@ import { WorkspaceExportSettings, WorkspaceRestoreSettings } from './workspace-p
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { type JSX } from '@solidjs/web'
-import type { RuntimeNodeRows } from './runtime-nodes-pane'
+import type { RuntimeNodeDirectory, RuntimeNodeRows } from './runtime-nodes-pane'
 import { WorkspaceMachineLink } from './workspace-machine-link'
 import { MessagingSettingsSection } from './messaging-settings'
 
@@ -432,6 +432,9 @@ export function PairedMachinesBody(props: {
   thisNodeId?: string
   onSelfNode?: (nodeId: string | undefined) => void
   pageLinks?: (machineId: string, title: string) => JSX.Element
+  /** The SSH and direct machines, so one that reaches a paired machine is drawn as its path. */
+  directory?: RuntimeNodeDirectory | undefined
+  onLinkedEntries?: ((entryIds: ReadonlySet<string>) => void) | undefined
 }) {
   const relay = () => props.services?.relayApprovals
   const client = () =>
@@ -469,6 +472,8 @@ export function PairedMachinesBody(props: {
         thisInstall={thisInstall(props.services)}
         onSelfNode={props.onSelfNode}
         pageLinks={props.pageLinks}
+        directory={props.directory}
+        onLinkedEntries={props.onLinkedEntries}
         workspaceId={props.workspace.id}
       />
     </Loading>

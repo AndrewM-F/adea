@@ -24,6 +24,8 @@ export const PAIRING_CHALLENGE_LIFETIME_MS = 10 * 60 * 1_000
 export const PROOF_CHALLENGE_LIFETIME_MS = 2 * 60 * 1_000
 /** A node whose last proof is older than this reads as stale rather than healthy. */
 export const RUNTIME_NODE_STALE_AFTER_MS = 5 * 60 * 1_000
+/** A host id: the SHA-256 hex digest a node computes from its OS machine id and the workspace. */
+export const RUNTIME_NODE_HOST_ID = /^[0-9a-f]{64}$/
 
 export class RuntimeNodeError extends Error {
   constructor(
@@ -47,6 +49,8 @@ export class RuntimeNodeError extends Error {
 export type RuntimeNodeView = Readonly<{
   controlPlaneRuntimeNodeRefId: string
   displayName: string
+  /** When the person forgot this node: it stays revoked and leaves the machine list. */
+  forgottenAt: string | null
   health: 'healthy' | 'stale' | 'unknown'
   id: string
   keys: ReadonlyArray<
@@ -200,6 +204,8 @@ export async function registerRuntimeNode(
   input: Readonly<{
     challengeId: string
     displayName: string
+    /** The node's salted host id (see the column); absent from builds that predate it. */
+    hostId?: string | null
     keys: readonly RuntimeNodeKeyInput[]
     kind: RuntimeNodeKindValue
     ownerUserId: string
@@ -220,6 +226,10 @@ export async function registerRuntimeNode(
   }
   if (signing.publicKey === encryption.publicKey) {
     throw new RuntimeNodeError('key_mismatch', 'Signing and encryption keys must be distinct')
+  }
+  const hostId = input.hostId ?? null
+  if (hostId !== null && !RUNTIME_NODE_HOST_ID.test(hostId)) {
+    throw new RuntimeNodeError('invalid', 'A host id is a lowercase SHA-256 hex digest')
   }
 
   return inTransaction(database, async (transaction) => {
@@ -255,6 +265,8 @@ export async function registerRuntimeNode(
         .update(runtimeNodes)
         .set({
           displayName: input.displayName,
+          // A build that sends no host id keeps the one an earlier pairing recorded.
+          ...(hostId !== null ? { hostId } : {}),
           lastProofAt: now,
           lastSeenAt: now,
           platform: input.platform,
@@ -282,6 +294,7 @@ export async function registerRuntimeNode(
       .values({
         controlPlaneRuntimeNodeRefId: mintControlPlaneIdentifier('rnr'),
         displayName: input.displayName,
+        hostId,
         kind: input.kind,
         lastProofAt: now,
         lastSeenAt: now,
@@ -486,6 +499,63 @@ export async function revokeRuntimeNode(
   })
 }
 
+/** Why forgetting a node that was still paired revoked it. */
+export const RUNTIME_NODE_FORGET_REASON = 'Forgotten from Settings > Machines'
+
+/**
+ * Forget a node: it leaves the machine list for good. A node that is still paired is revoked first,
+ * in the same transaction and with the same audit event as a revocation, so forgetting can never
+ * leave a working key behind a hidden row. The row and its public keys are kept rather than
+ * deleted: task history and retention receipts reference it, the relay keyring's anchor is proved
+ * against it, and a kept revoked key can never pair again. Forgetting twice is refused.
+ */
+export async function forgetRuntimeNode(
+  database: AgentHqDatabase,
+  input: Readonly<{
+    actorUserId: string
+    runtimeNodeId: string
+    workspaceId: string
+  }>
+): Promise<Readonly<{ node: RuntimeNodeView; revoked: boolean }>> {
+  return inTransaction(database, async (transaction) => {
+    const node = await requireNode(transaction, input.workspaceId, input.runtimeNodeId, true)
+    if (node.forgottenAt) throw new RuntimeNodeError('not_found', 'Runtime node unavailable')
+    const now = new Date()
+    const revoked = node.pairingState !== 'revoked'
+    await transaction
+      .update(runtimeNodes)
+      .set({
+        forgottenAt: now,
+        updatedAt: now,
+        ...(revoked
+          ? {
+              pairingState: 'revoked' as const,
+              revocationReason: RUNTIME_NODE_FORGET_REASON,
+              revokedAt: now,
+            }
+          : {}),
+      })
+      .where(eq(runtimeNodes.id, node.id))
+    if (revoked) {
+      await appendWorkspaceEvent(transaction, {
+        eventType: 'runtime_node.revoked',
+        payload: {
+          actorUserId: input.actorUserId,
+          reason: RUNTIME_NODE_FORGET_REASON,
+          runtimeNodeId: node.id,
+        },
+        workspaceId: input.workspaceId,
+      })
+    }
+    await appendWorkspaceEvent(transaction, {
+      eventType: 'runtime_node.forgotten',
+      payload: { actorUserId: input.actorUserId, runtimeNodeId: node.id, revoked },
+      workspaceId: input.workspaceId,
+    })
+    return { node: await readRuntimeNode(transaction, input.workspaceId, node.id), revoked }
+  })
+}
+
 /**
  * The lock one workspace's host renames take before they check a name.
  *
@@ -554,6 +624,8 @@ export async function renameRuntimeNode(
         and(
           eq(runtimeNodes.workspaceId, input.workspaceId),
           ne(runtimeNodes.id, node.id),
+          // A forgotten node is no longer listed, so its old name is free again.
+          isNull(runtimeNodes.forgottenAt),
           sql`lower(${runtimeNodes.displayName}) = ${displayName.toLowerCase()}`
         )
       )
@@ -602,6 +674,7 @@ function runtimeNodeView(
   return {
     controlPlaneRuntimeNodeRefId: node.controlPlaneRuntimeNodeRefId,
     displayName: node.displayName,
+    forgottenAt: node.forgottenAt?.toISOString() ?? null,
     health,
     id: node.id,
     keys: keys.map((key) => ({
@@ -642,10 +715,96 @@ export async function readRuntimeNode(
   return runtimeNodeView(node, keys, Date.now())
 }
 
+/**
+ * How a node was put with the other ways into the same machine: by the host id the nodes sent
+ * (`host`), by the same owner, OS and name when an older pairing sent none (`name`, a guess the
+ * product labels as one), or not at all (`single`).
+ */
+export type RuntimeNodeMachineMatch = 'host' | 'name' | 'single'
+
+/** The machine a node belongs to: every node with the same key is one machine. */
+export type RuntimeNodeMachine = Readonly<{ key: string; matchedBy: RuntimeNodeMachineMatch }>
+
+export type RuntimeNodeListView = RuntimeNodeView & Readonly<{ machine: RuntimeNodeMachine }>
+
+type RuntimeNodeMachineCandidate = Readonly<{
+  id: string
+  hostId: string | null
+  ownerUserId: string
+  displayName: string
+  platform: string
+  forgottenAt: Date | null
+}>
+
+/** Owner, OS family and name: what two pairings of one machine share when neither sent a host id. */
+function runtimeNodeNameKey(node: RuntimeNodeMachineCandidate): string {
+  const os = node.platform.split('-')[0] ?? node.platform
+  return `${node.ownerUserId}\0${os}\0${node.displayName.trim().toLowerCase()}`
+}
+
+/**
+ * Groups a workspace's nodes into machines. Nodes with the same host id are one machine. A node
+ * without one (it paired before host ids) joins the one host-id machine with its owner, OS and name,
+ * or else the other such nodes with that owner, OS and name; when two host-id machines share that
+ * name it stays apart, because the guess would be ambiguous. Two different host ids never merge,
+ * whatever they are called. Forgotten nodes stay apart. `nodes` is in pairing order, and a
+ * machine's key is its first node's.
+ */
+export function runtimeNodeMachines(
+  nodes: readonly RuntimeNodeMachineCandidate[]
+): Map<string, RuntimeNodeMachine> {
+  const machines = new Map<string, RuntimeNodeMachine>()
+  const listed = nodes.filter((node) => node.forgottenAt === null)
+  for (const node of nodes) {
+    if (node.forgottenAt !== null) machines.set(node.id, { key: node.id, matchedBy: 'single' })
+  }
+  // Host-id machines, and the names each one goes by.
+  const hostKeys = new Map<string, string>()
+  const hostsByName = new Map<string, Set<string>>()
+  for (const node of listed) {
+    if (node.hostId === null) continue
+    const key = hostKeys.get(node.hostId) ?? `host:${node.id}`
+    hostKeys.set(node.hostId, key)
+    machines.set(node.id, { key, matchedBy: 'host' })
+    const name = runtimeNodeNameKey(node)
+    hostsByName.set(name, (hostsByName.get(name) ?? new Set()).add(node.hostId))
+  }
+  const unhosted = new Map<string, string[]>()
+  for (const node of listed) {
+    if (node.hostId !== null) continue
+    const name = runtimeNodeNameKey(node)
+    const hosts = hostsByName.get(name)
+    if (hosts?.size === 1) {
+      const [hostId] = hosts
+      machines.set(node.id, { key: hostKeys.get(hostId!)!, matchedBy: 'name' })
+      continue
+    }
+    if (hosts && hosts.size > 1) {
+      machines.set(node.id, { key: node.id, matchedBy: 'single' })
+      continue
+    }
+    unhosted.set(name, [...(unhosted.get(name) ?? []), node.id])
+  }
+  for (const ids of unhosted.values()) {
+    const key = `name:${ids[0]}`
+    for (const id of ids) {
+      machines.set(
+        id,
+        ids.length > 1 ? { key, matchedBy: 'name' } : { key: id, matchedBy: 'single' }
+      )
+    }
+  }
+  return machines
+}
+
+/**
+ * Every node of the workspace, forgotten ones included (the relay keyring's anchor is proved
+ * against them), each with the machine it belongs to. The product list leaves forgotten nodes out.
+ */
 export async function listRuntimeNodesForUser(
   database: AgentHqDatabase,
   workspaceId: string
-): Promise<RuntimeNodeView[]> {
+): Promise<RuntimeNodeListView[]> {
   // Two queries for the whole list. This used to select only ids and then
   // re-read each node and its keys, so it cost 2N+1 round trips to assemble a
   // list the caller already had every row for.
@@ -669,7 +828,11 @@ export async function listRuntimeNodesForUser(
   for (const row of rows) keysByNode.set(row.id, [])
   for (const key of keys) keysByNode.get(key.runtimeNodeId)?.push(key)
   const now = Date.now()
-  return rows.map((row) => runtimeNodeView(row, keysByNode.get(row.id) ?? [], now))
+  const machines = runtimeNodeMachines(rows)
+  return rows.map((row) => ({
+    ...runtimeNodeView(row, keysByNode.get(row.id) ?? [], now),
+    machine: machines.get(row.id) ?? { key: row.id, matchedBy: 'single' },
+  }))
 }
 
 /**

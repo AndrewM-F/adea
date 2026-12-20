@@ -9,9 +9,13 @@ SDK, a telemetry beacon or a credential read that this page does not list.
 - No product telemetry, analytics, usage statistics or session replay, on or off. There is no
   setting for it because there is nothing to turn off.
 - No crash or error reporting to Adea or anyone else. Errors stay in local logs.
-- No install, hardware or advertising identifier exists to send. A machine you connect to an Adea
+- No install, hardware or advertising identifier is sent. A machine you connect to an Adea
   account is known to that account by the key pair it creates when you pair it, and only the
-  relay you pair with sees the public half.
+  relay you pair with sees the public half. So that the desktop app and `adea serve` on one
+  computer list as one machine, pairing also sends a host id: a SHA-256 of the OS machine id
+  (`/etc/machine-id`, the macOS IOPlatformUUID or the Windows MachineGuid) salted with the
+  workspace id (`apps/desktop/shell/src/pi-device/host-id.ts`). The raw id never leaves the
+  machine, and two workspaces get unrelated values.
 - No third-party analytics, crash, tracing or tracking SDK is a dependency of any package in this
   repository.
 - No prompt, file, transcript, model name or usage figure leaves the machine unless a feature you

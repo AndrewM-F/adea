@@ -810,6 +810,16 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   thisNodeId={parts.thisNodeId}
                   onSelfNode={parts.onSelfNode}
                   pageLinks={parts.pageLinks}
+                  directory={
+                    parts.entries
+                      ? {
+                          entries: parts.entries,
+                          reconnect: parts.onReconnectRoute,
+                          remove: parts.onRemoveRoute,
+                        }
+                      : undefined
+                  }
+                  onLinkedEntries={parts.onLinkedEntries}
                   // One Your machines table: the inventory's This computer, the directory's SSH and
                   // direct machines, then the account's other machines; Who can control after it.
                   frame={(nodes) => (

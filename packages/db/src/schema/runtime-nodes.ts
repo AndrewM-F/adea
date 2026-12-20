@@ -84,10 +84,22 @@ export const runtimeNodes = appSchema.table(
     lastSeenAt: timestamp('last_seen_at', { mode: 'date', withTimezone: true }),
     revokedAt: timestamp('revoked_at', { mode: 'date', withTimezone: true }),
     revocationReason: text('revocation_reason'),
+    /**
+     * The machine this node runs on, as a salted SHA-256 the node computes itself: the OS machine
+     * id hashed with the workspace id, so the raw id never leaves the machine and two workspaces
+     * cannot correlate it. Nodes that paired before it existed have none.
+     */
+    hostId: text('host_id'),
+    /**
+     * Set when the person forgot this node. It is revoked first and its row and public keys stay
+     * for audit and the relay keyring's anchor proof; it is only left out of the machine list.
+     */
+    forgottenAt: timestamp('forgotten_at', { mode: 'date', withTimezone: true }),
     ...timestampColumns(),
   },
   (table) => [
     index('runtime_nodes_workspace_idx').on(table.workspaceId, table.kind),
+    index('runtime_nodes_host_idx').on(table.workspaceId, table.hostId),
     index('runtime_nodes_owner_idx').on(table.ownerUserId),
     uniqueIndex('runtime_nodes_control_plane_ref_uidx').on(table.controlPlaneRuntimeNodeRefId),
     uniqueIndex('runtime_nodes_workspace_id_uidx').on(table.workspaceId, table.id),
@@ -98,6 +110,11 @@ export const runtimeNodes = appSchema.table(
     check(
       'runtime_nodes_revocation_consistent',
       sql`(${table.pairingState} = 'revoked' and ${table.revokedAt} is not null) or (${table.pairingState} = 'paired' and ${table.revokedAt} is null)`
+    ),
+    check('runtime_nodes_host_id_valid', sql`${table.hostId} ~ '^[0-9a-f]{64}$'`),
+    check(
+      'runtime_nodes_forgotten_revoked',
+      sql`${table.forgottenAt} is null or ${table.pairingState} = 'revoked'`
     ),
     check(
       'runtime_nodes_display_name_bounded',

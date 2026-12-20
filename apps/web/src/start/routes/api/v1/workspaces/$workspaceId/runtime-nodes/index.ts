@@ -47,7 +47,10 @@ function get(request: Request, workspaceId: string) {
         const requestDatabase = yield* RequestDatabase
         const database = yield* requestDatabase.client
         return yield* workspaceRouteCommandStep(resolution, async () => {
-          const listed = await listRuntimeNodesForUser(database, workspaceId)
+          // A forgotten machine path is kept for audit but is no longer one of the machines.
+          const listed = (await listRuntimeNodesForUser(database, workspaceId)).filter(
+            (node) => !node.forgottenAt
+          )
           const own = groupScoped
             ? await runtimeNodeIdsOwnedBy(database, workspaceId, resolution.principal.userId)
             : undefined

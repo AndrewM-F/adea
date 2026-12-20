@@ -134,6 +134,16 @@ fingerprint for audit. A revoked node is also refused a new challenge, so a
 stale client cannot keep proving liveness for something the workspace has
 disowned.
 
+**Forgetting is a hidden revocation, not a delete** (`forgetRuntimeNode`,
+`POST .../runtime-nodes/:id/forget`, same `runtime.invoke` permission as revoke):
+a node that is still paired is revoked first in the same transaction, with the
+same `runtime_node.revoked` event and the same end of its relay socket, then
+`forgotten_at` is set and a `runtime_node.forgotten` event is appended. The
+product list (`GET .../runtime-nodes`) leaves forgotten nodes out; the row and
+its public keys stay, because task attempts and retention receipts reference
+it, the relay keyring's anchor is proved against it, and a kept revoked key can
+never pair again. A forgotten node's name is free for a rename.
+
 **Node identity is independent of sessions.** Signing out; a session expiring
 or being revoked, leaves every node paired, verified, and eligible, so signing
 back in finds the machines where they were; only an explicit revocation changes
@@ -167,6 +177,20 @@ display name, kind, platform, software version, pairing state, timestamps, and
 the key list, each key carrying its role, algorithm, public key, fingerprint,
 version, and verified/retired timestamps. No private key, credential digest, or
 node endpoint is ever part of the view; there is nothing for a client to leak.
+
+**One machine, several nodes.** The desktop app, `adea serve` and an older
+pairing of the same computer are separate nodes (separate keys). At pairing a
+node may send `hostId`: a SHA-256 hex digest the node computes from its OS
+machine id (`/etc/machine-id`, the macOS IOPlatformUUID, the Windows
+MachineGuid) salted with the Adea workspace id, so the raw id never leaves the
+machine and two workspaces cannot correlate it. It is stored in `host_id`
+(migration `0094_runtime_node_host_identity`, nullable, grammar-checked) and is
+never part of the read model. `listRuntimeNodesForUser` adds `machine: { key,
+matchedBy }` to every node: nodes with the same host id share a key (`host`); a
+node without one (it paired before host ids) joins the one host-id machine with
+the same owner, OS family and name, or else the other such nodes, as a labelled
+guess (`name`); two different host ids never merge, and an ambiguous guess stays
+apart (`single`). Settings › Machines lists one row per key.
 
 `health` is derived on read from the last accepted proof, never stored:
 `unknown` when no proof has ever been recorded, `healthy` within
@@ -315,10 +339,11 @@ see it in the same transaction as the change:
 | `runtime_node.key_rotated`    | `actorUserId`, `keyFingerprints`                              |
 | `runtime_node.proof_accepted` | `actorUserId`, `challengeId`                                  |
 | `runtime_node.revoked`        | `actorUserId`, `reason`                                       |
+| `runtime_node.forgotten`      | `actorUserId`, `revoked` (whether forgetting revoked it)      |
 
 Payloads carry fingerprints and ids, never key material, and stay inside the
 fail-closed redaction rules of `docs/specs/workspace-events.md`.
-`aggregate_type` is `runtime_node` for all four, which is what lets a client
+`aggregate_type` is `runtime_node` for all five, which is what lets a client
 refresh exactly one node's view from the stream. The realtime client's family
 map refreshes the runtime-node query group
 (`['workspaces', workspaceId, 'runtime-nodes']`), including observed connection

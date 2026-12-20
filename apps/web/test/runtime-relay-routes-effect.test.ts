@@ -84,7 +84,18 @@ mock.module('@adea-ai/db', () => ({
     if (!pinning) return callActual(realDb, 'listRuntimeNodesForUser', args)
     record('listRuntimeNodesForUser', args)
     failing('listNodes')
-    return [NODE]
+    return failures.has('withForgotten')
+      ? [NODE, { ...NODE, id: 'forgotten-node', forgottenAt: '2031-01-02T00:00:00.000Z' }]
+      : [NODE]
+  },
+  forgetRuntimeNode: async (...args: unknown[]) => {
+    if (!pinning) return callActual(realDb, 'forgetRuntimeNode', args)
+    record('forgetRuntimeNode', args)
+    failing('forget')
+    return {
+      node: { ...NODE, pairingState: 'revoked' },
+      revoked: !failures.has('alreadyRevoked'),
+    }
   },
   readRuntimeNode: async (...args: unknown[]) => {
     if (!pinning) return callActual(realDb, 'readRuntimeNode', args)
@@ -228,6 +239,7 @@ const connectionsRoute = await load(`${base}/runtime-nodes/$runtimeNodeId/connec
 const proofRoute = await load(`${base}/runtime-nodes/$runtimeNodeId/proof`)
 const renameRoute = await load(`${base}/runtime-nodes/$runtimeNodeId/rename`)
 const revokeRoute = await load(`${base}/runtime-nodes/$runtimeNodeId/revoke`)
+const forgetRoute = await load(`${base}/runtime-nodes/$runtimeNodeId/forget`)
 const rotateRoute = await load(`${base}/runtime-nodes/$runtimeNodeId/rotate`)
 
 type Options = {
@@ -825,6 +837,88 @@ describe('runtime-nodes revoke', () => {
       params: nodeParams,
     })
     expect(await snapshot(other)).toMatchObject({ body: unavailable, status: 404 })
+  })
+})
+
+describe('runtime-nodes forget', () => {
+  test('forgets the node with the member as actor, revoking it in the same step', async () => {
+    const response = await forgetRoute.POST!({
+      request: send('POST', `${nodePath}/forget`, { body: {} }),
+      params: nodeParams,
+    })
+    expect(await snapshot(response)).toEqual({
+      body: { node: { ...NODE, pairingState: 'revoked' }, revoked: true },
+      cacheControl: 'private, no-store',
+      contentType: 'application/json;charset=utf-8',
+      setCookie: null,
+      status: 200,
+    })
+    expect(calls.find((call) => call.name === 'authorizeWorkspace')?.args).toEqual([
+      'runtime.invoke',
+      WORKSPACE_ID,
+    ])
+    expect(calls.find((call) => call.name === 'forgetRuntimeNode')?.args[1]).toEqual({
+      actorUserId: PRINCIPAL.userId,
+      runtimeNodeId: NODE_ID,
+      workspaceId: WORKSPACE_ID,
+    })
+  })
+
+  test('maps RuntimeNodeError codes to their status and refuses a denied caller first', async () => {
+    const notFound = await forgetRoute.POST!({
+      request: send('POST', `${nodePath}/forget`, {
+        body: {},
+        fail: { forget: new actualDb.RuntimeNodeError('not_found', 'Gone') },
+      }),
+      params: nodeParams,
+    })
+    expect(await snapshot(notFound)).toMatchObject({
+      body: refusal('not_found', 'Gone'),
+      status: 404,
+    })
+    const other = await forgetRoute.POST!({
+      request: send('POST', `${nodePath}/forget`, {
+        body: {},
+        fail: { forget: new Error('down') },
+      }),
+      params: nodeParams,
+    })
+    expect(await snapshot(other)).toMatchObject({ body: unavailable, status: 404 })
+    calls.length = 0
+    const denied = await forgetRoute.POST!({
+      request: send('POST', `${nodePath}/forget`, { body: {}, authz: 'deny' }),
+      params: nodeParams,
+    })
+    expect(denied.status).toBe(404)
+    expect(calls.map((call) => call.name)).not.toContain('forgetRuntimeNode')
+  })
+})
+
+describe('runtime-nodes machines', () => {
+  test('the list leaves forgotten nodes out', async () => {
+    const response = await indexRoute.GET!({
+      request: send('GET', runtimeNodesPath, { fail: { withForgotten: true } }),
+      params,
+    })
+    expect(((await response.json()) as { nodes: unknown[] }).nodes).toEqual([NODE])
+  })
+
+  test('pairing passes the host id on, and refuses one that is not a digest', async () => {
+    const hostId = 'e'.repeat(64)
+    const paired = await pairRoute.POST!({
+      request: send('POST', `${runtimeNodesPath}/pair`, { body: { ...pairBody, hostId } }),
+      params,
+    })
+    expect(paired.status).toBe(200)
+    const registered = calls.findLast((call) => call.name === 'registerRuntimeNode')
+    expect(registered?.args[1]).toMatchObject({ hostId })
+    const refused = await pairRoute.POST!({
+      request: send('POST', `${runtimeNodesPath}/pair`, {
+        body: { ...pairBody, hostId: '/etc/machine-id' },
+      }),
+      params,
+    })
+    expect(refused.status).toBe(400)
   })
 })
 

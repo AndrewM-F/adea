@@ -32,7 +32,27 @@ export type ApiRuntimeNode = ApiRuntimeNodeConnectionsResponse['node'] &
     lastSeenAt: string | null
     /** Adea Desktop or Adea Server, from the node's trust metadata; older nodes leave it out. */
     install?: 'desktop' | 'server'
+    /**
+     * The machine this node is one way into. Nodes with the same key are one machine: matched by
+     * the host id they sent (`host`), guessed from the same owner, OS and name for older pairings
+     * (`name`), or on their own (`single`). Older servers leave it out.
+     */
+    machine?: ApiRuntimeNodeMachine
   }>
+
+export type ApiRuntimeNodeMachine = Readonly<{
+  key: string
+  matchedBy: 'host' | 'name' | 'single'
+}>
+
+/** The machine a node reported, when it is well formed, and nothing else. */
+export function runtimeNodeMachine(value: unknown): ApiRuntimeNodeMachine | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const { key, matchedBy } = value as { key?: unknown; matchedBy?: unknown }
+  if (typeof key !== 'string' || key.length === 0 || key.length > 200) return undefined
+  if (matchedBy !== 'host' && matchedBy !== 'name' && matchedBy !== 'single') return undefined
+  return { key, matchedBy }
+}
 
 /** The install kind a node put in its trust metadata at pairing, and nothing else from it. */
 export function runtimeNodeInstall(metadata: unknown): ApiRuntimeNode['install'] {
