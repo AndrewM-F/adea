@@ -1410,4 +1410,31 @@ describe("this computer's agent host", () => {
       'local agent: the host session did not open (LOCAL_HOST_KEYRING_REFUSED)',
     ])
   })
+
+  test('a refused model call goes to the shell log with its call and code, not its message', async () => {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 10))
+    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 10), identity)
+    const shellLog: string[] = []
+    const local = createLocalAgent({
+      store: openLocalAgentStore(join(tempDir(), 'm.sqlite')),
+      scope: () => ({ identity, pairing }),
+      // The Pi host is not serving (on Linux: it stopped on relay_primary_changed).
+      host: () => ({ hostOrigin: 'http://127.0.0.1:1', pairing, identity, ready: () => false }),
+      log: (line) => shellLog.push(line),
+    })
+    expect(
+      await local
+        .invoke('models', 'listModelConnections', ['wrk'])
+        .catch((error: Error) => error.message)
+    ).toBe('local_agent_unavailable')
+    expect(
+      await local
+        .invoke('models', 'createModelConnection', ['wrk', { credentialRef: 'crd_x' }])
+        .catch((error: Error) => error.message)
+    ).toBe('local_agent_unavailable')
+    expect(shellLog).toEqual([
+      'local agent: model call listModelConnections refused (local_agent_unavailable)',
+      'local agent: model call createModelConnection refused (local_agent_unavailable)',
+    ])
+  })
 })

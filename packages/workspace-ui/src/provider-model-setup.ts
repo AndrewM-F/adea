@@ -23,6 +23,7 @@ import type {
   ApiWorkspaceModelDefaults,
 } from '@adea-ai/api-client/model-connections'
 
+import { piHostUnansweredText } from './pi-host-status'
 import { providerConnections, startingModel } from './providers-model'
 
 const ROLES: readonly ApiModelRole[] = ['lead', 'child', 'direct']
@@ -63,24 +64,32 @@ export type ModelSetupStage = 'inventory' | 'register' | 'defaults'
 /**
  * Setup stopped at `stage`; `connection` is set when the registration itself succeeded. `reason` is
  * the machine's readiness reason for the refusal, when it gave one (a provider that refused the key,
- * a key that changed, a provider it could not reach), so the notice can say what to do.
+ * a key that changed, a provider it could not reach), so the notice can say what to do. `hostDown`
+ * says, in words, why this computer's Pi host did not answer, when that is why setup stopped.
  */
 export class ModelSetupError extends Error {
+  readonly hostDown: string | undefined
   constructor(
     readonly stage: ModelSetupStage,
     readonly connection?: ApiModelConnection,
-    readonly reason?: Exclude<ModelReadinessReasonCode, 'READY'>
+    readonly reason?: Exclude<ModelReadinessReasonCode, 'READY'>,
+    cause?: unknown
   ) {
     super(`model setup failed at ${stage}${reason ? ` (${reason})` : ''}`)
     this.name = 'ModelSetupError'
+    this.hostDown = piHostUnansweredText(cause)
   }
 }
 
-/** The machine's readiness reason carried by a refusal; undefined for anything else. */
+/**
+ * The machine's readiness reason carried by a refusal; undefined for anything else. A Pi host that
+ * did not answer at all gave no reason of its own: its models' readiness is READINESS_UNAVAILABLE.
+ */
 export function refusalReason(
   error: unknown
 ): Exclude<ModelReadinessReasonCode, 'READY'> | undefined {
   if (!(error instanceof Error)) return undefined
+  if (piHostUnansweredText(error)) return 'READINESS_UNAVAILABLE'
   const code = (error as { code?: unknown }).code
   return typeof code === 'string' &&
     code !== 'READY' &&
@@ -190,7 +199,7 @@ async function step<T>(
   try {
     return await run()
   } catch (error) {
-    throw new ModelSetupError(stage, connection, refusalReason(error))
+    throw new ModelSetupError(stage, connection, refusalReason(error), error)
   }
 }
 
@@ -209,7 +218,7 @@ async function freshInventory(port: ModelSetupPort, connection: ApiModelConnecti
       return await port.inventory()
     } catch (error) {
       if (attempt >= FRESH_INVENTORY_ATTEMPTS)
-        throw new ModelSetupError('inventory', connection, refusalReason(error))
+        throw new ModelSetupError('inventory', connection, refusalReason(error), error)
       await new Promise((resolve) => setTimeout(resolve, FRESH_INVENTORY_BACKOFF_MS * attempt))
     }
   }
@@ -293,7 +302,7 @@ export async function setUpProviderModels(
       // Only a moved revision is worth another try: anything else is a refusal.
       const now = await step('defaults', port.defaults, connection)
       if ((now.defaults?.revision ?? 0) === revision || attempt >= DEFAULTS_ATTEMPTS)
-        throw new ModelSetupError('defaults', connection, refusalReason(error))
+        throw new ModelSetupError('defaults', connection, refusalReason(error), error)
     }
   }
 

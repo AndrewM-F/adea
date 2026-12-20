@@ -97,6 +97,7 @@ import {
 } from './provider-model-setup'
 import { focusWithAttentionOnMount } from './focus-attention'
 import { pickedProviderKey, pickProviderKey } from './provider-key-choice'
+import { markProviderSetupPending, providerSetupPending } from './provider-setup-pending'
 import { addProviderRequested, takeAddProviderRequest } from './provider-setup-intent'
 import {
   apiKeyProviderOptions,
@@ -179,6 +180,9 @@ function refusalText(name: string, reason: ModelSetupError['reason']): string | 
 function modelSetupNotice(name: string, error: unknown): string {
   const retry = 'Use Set up models on its row to try again.'
   const setup = error instanceof ModelSetupError ? error : undefined
+  // This computer's Pi host did not answer: nothing was refused, so it can be tried once it serves.
+  if (setup?.hostDown)
+    return `The ${name} key is saved, but this computer's models can't be set up right now. ${setup.hostDown} ${retry}`
   const why = refusalText(name, setup?.reason)
   const tail = why ? `${why} ${retry}` : retry
   // Registered already: only the lead choice or the defaults are left to finish.
@@ -363,25 +367,22 @@ function ProvidersContent(props: {
       .catch(() => setHarnesses([]))
   })
 
-  /** Keys whose model setup failed in this window; their rows offer Set up models. */
-  const [unset, setUnset] = createSignal<ReadonlySet<string>>(new Set())
+  /** Keys whose model setup failed, kept on this device so their rows still offer Set up models. */
   const markUnset = (credentialId: string, value: boolean) =>
-    setUnset((current) => {
-      const next = new Set(current)
-      if (value) next.add(credentialId)
-      else next.delete(credentialId)
-      return next
-    })
+    markProviderSetupPending(props.workspaceId, credentialId, value)
 
   const port: ModelSetupPort = {
     inventory: async () => {
       const result = await models.refetch()
-      if (result.isError || !result.data) throw new Error('model inventory unavailable')
+      // The query's own error keeps the machine's code, so setup can say why (a Pi host down).
+      if (result.isError || !result.data)
+        throw result.error ?? new Error('model inventory unavailable')
       return result.data
     },
     defaults: async () => {
       const result = await defaults.refetch()
-      if (result.isError || !result.data) throw new Error('model defaults unavailable')
+      if (result.isError || !result.data)
+        throw result.error ?? new Error('model defaults unavailable')
       return result.data
     },
     register: async (input) => (await register.mutateAsync(input)).connection,
@@ -424,6 +425,7 @@ function ProvidersContent(props: {
         provider: key.provider,
         stage: error instanceof ModelSetupError ? error.stage : 'unknown',
         reason: error instanceof ModelSetupError ? (error.reason ?? 'none') : 'none',
+        hostDown: error instanceof ModelSetupError && error.hostDown !== undefined,
         registered: error instanceof ModelSetupError && error.connection !== undefined,
       })
       markWorkspaceLeadChanged(props.workspaceId)
@@ -571,15 +573,17 @@ function ProvidersContent(props: {
   }
 
   /**
-   * A key needs setup when its setup failed in this window, or when the machine's own state says a
-   * setup or replacement did not finish; the second part survives reopening Settings.
+   * A key needs setup when the machine's own model list says a setup or replacement did not finish
+   * (a saved key with no model connection, among others). While that list cannot be read (the Pi
+   * host is not serving), a key whose setup failed on this device still does, after a reload too.
    */
   const needsSetup = (shown: ApiProviderKey) => {
     const key = copyOf(shown)
     if (!key) return false
-    if (unset().has(key.credentialId)) return true
     const inventory = settledData(models)
-    if (!inventory || inventory.availability !== 'available' || !inventory.canManage) return false
+    if (!inventory || inventory.availability !== 'available')
+      return providerSetupPending(props.workspaceId, key.credentialId)
+    if (!inventory.canManage) return false
     const saved = settledData(defaults)?.defaults
     return (
       providerSetupNeeded(key, inventory.connections, saved) ||
@@ -612,6 +616,7 @@ function ProvidersContent(props: {
             idempotencyKey: createClientRequestId(),
           })
       await revoke.mutateAsync({ credentialId: key.credentialId })
+      markUnset(key.credentialId, false)
       markWorkspaceLeadChanged(props.workspaceId)
       // Workspaces give back their copy of a removed machine key; a removed copy is not copied again.
       await syncCopies()
@@ -848,6 +853,9 @@ function AddProviderDialog(props: {
     <ModalDialog
       open={props.step !== undefined}
       onClose={close}
+      // One column no wider than the dialog. The dialog is a grid whose implicit column grew to a
+      // row's untruncated one-line text, which pushed each row's action past the dialog's edge.
+      class="grid-cols-1"
       title={
         props.step === 'sign-in'
           ? 'Sign in'
@@ -1056,7 +1064,9 @@ function ChoiceItem(props: {
     >
       <ItemTitle>
         <span class="flex min-w-0 items-baseline gap-2">
-          <span class="shrink-0">{props.title}</span>
+          {/* The text truncates first; the title keeps its line until even it cannot fit. The
+              action never shrinks (Item's trailing slot). */}
+          <span class="max-w-full shrink-0 truncate">{props.title}</span>
           <span class="min-w-0 truncate text-xs font-normal text-muted-foreground">
             {props.text}
           </span>

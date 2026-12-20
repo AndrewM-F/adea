@@ -206,6 +206,11 @@ export type LocalAgentOptions = Readonly<{
    * notifies or only stays in history. The message in the conversation is the in-app record.
    */
   activity?: (event: ActivityEvent) => void
+  /**
+   * The shell's on-disk log: a refused model call (Settings › Providers' model setup) is written
+   * there with the call and its code, so a setup that failed can be traced after the fact.
+   */
+  log?: (line: string) => void
 }>
 
 /** The scope key of this machine's own conversations in background-update records. */
@@ -253,6 +258,15 @@ function callable(target: object, method: string): boolean {
     Object.hasOwn(target, method) &&
     typeof (target as Record<string, unknown>)[method] === 'function'
   )
+}
+
+/** A log-safe name: a model call's method, or `other` for anything that is not a plain name. */
+const modelCallName = (method: string) => (/^[A-Za-z]{1,48}$/.test(method) ? method : 'other')
+
+/** A refusal's typed code for the shell log, never its message: `unknown` when it has none. */
+function errorCode(error: unknown): string {
+  const code = isRecord(error) ? error.code : undefined
+  return typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_]{1,63}$/.test(code) ? code : 'unknown'
 }
 
 const LOCAL_WORKSPACE = 'local'
@@ -3614,12 +3628,19 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const [workspaceId, ...rest] = args
     if (typeof workspaceId !== 'string' || method in Object.prototype)
       throw new Refusal(400, 'invalid_request')
-    const client = (await modelConnections(workspaceId)) as unknown as Record<
-      string,
-      (...input: unknown[]) => unknown
-    >
-    if (!callable(client, method)) throw new Refusal(400, 'invalid_request')
-    return client[method]!(workspaceId, ...rest)
+    try {
+      const client = (await modelConnections(workspaceId)) as unknown as Record<
+        string,
+        (...input: unknown[]) => unknown
+      >
+      if (!callable(client, method)) throw new Refusal(400, 'invalid_request')
+      return await client[method]!(workspaceId, ...rest)
+    } catch (error) {
+      options.log?.(
+        `local agent: model call ${modelCallName(method)} refused (${errorCode(error)})`
+      )
+      throw error
+    }
   }
 
   const MESSAGING_TITLES = { telegram: 'Telegram', slack: 'Slack', discord: 'Discord' } as const

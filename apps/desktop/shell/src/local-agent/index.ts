@@ -153,6 +153,7 @@ export function createDeviceLocalAgent(
     authorizeProjects: options.authorizeProjects,
     authorizeProjectConversations: options.authorizeProjectConversations,
     ...(options.activity ? { activity: options.activity } : {}),
+    ...(options.log ? { log: options.log } : {}),
     ...(options.externalAgentCloud
       ? {
           externalAgents: {
