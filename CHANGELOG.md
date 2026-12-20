@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.168.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.167.1...v0.168.0) (2026-12-20)
+
+
+### Features
+
+* **settings:** search the Add provider dialog's provider list ([15183e5](https://gitlab.com/adea-ai/ade/adea/commit/15183e5c9023c548f4be9d88e75c3492368fecb3))
+
+
+### Bug Fixes
+
+* **backend:** correct reply timing reports and isolate guest links ([dd91dd0](https://gitlab.com/adea-ai/ade/adea/commit/dd91dd03d5033f7a8ea827f7e3a634e553a94fbd))
+* **desktop:** pair the Pi host with a hosted workspace on Linux ([738054a](https://gitlab.com/adea-ai/ade/adea/commit/738054a7b2217404563b36ae96874996146e3f5e))
+* **release:** restore qualification gates and Windows relaunch recovery ([cf50b1b](https://gitlab.com/adea-ai/ade/adea/commit/cf50b1b758e5fc7d49395956a92d44d437844c4c))
+* **settings:** fit the Add provider dialog and explain model setup failures ([5e38c86](https://gitlab.com/adea-ai/ade/adea/commit/5e38c86a5b539f743ed2fde4a20cd28a6e14e12e))
+
+
+### Performance
+
+* **dev-view:** measure and accelerate the first painted reply ([b929d47](https://gitlab.com/adea-ai/ade/adea/commit/b929d47439977bb726846c435d1a1440f46ea5c3))
+
 ## [0.167.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.167.0...v0.167.1) (2026-12-20)
 
 
