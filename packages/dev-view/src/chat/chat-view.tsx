@@ -392,7 +392,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   const runIdentity = () => ({
     runtimeSessionId: sessionId(),
     generation: generation(),
-    ...(props.terminalId !== undefined ? { terminalId: props.terminalId } : {}),
+    terminalId: props.terminalId,
   })
   // The host's records of the session's runs, read only while the event window has lost the
   // runs' own facts: the host replays a session's newest 500 events to a stream that opens, so a
@@ -565,14 +565,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       {(live) => (
         <LiveSessionModelControls
           harnessRunId={live.run.harnessRunId}
-          {...(live.run.modelId !== undefined ? { launchedModelId: live.run.modelId } : {})}
-          {...(live.run.effort !== undefined ? { launchedEffort: live.run.effort } : {})}
-          {...(live.run.observedModelId !== undefined
-            ? { observedModelId: live.run.observedModelId }
-            : {})}
-          {...(live.run.observedEffort !== undefined
-            ? { observedEffort: live.run.observedEffort }
-            : {})}
+          launchedModelId={live.run.modelId}
+          launchedEffort={live.run.effort}
+          observedModelId={live.run.observedModelId}
+          observedEffort={live.run.observedEffort}
           offer={live.offer}
           busy={followsLog() ? logTurnOpen() : tui.working()}
           send={(text) => tui.send(text)}
@@ -603,6 +599,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     () => runStateEnded() || sessionRunEnded(transcript().events, runIdentity())
   )
   const busy = () => lifecycle() === 'active' && !runEnded()
+  const activeTurn = () => (followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : busy())
   // A structured run with no message handed to it yet (Start again) has nothing to work on: it
   // is waiting for the person, so the transcript never says it is working or responding.
   const awaitingFirstMessage = createMemo(() =>
@@ -781,6 +778,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     historyControl.detach()
   }
 
+  const observeFirstReply = (next: TranscriptAccumulator) =>
+    rendererFirstReply.tracking() &&
+    rendererFirstReply.observe(sessionRunEvents(next.events, runIdentity(), runRecords()))
+
   const attach = async () => {
     const model = props.model
     if (!model) return
@@ -799,8 +800,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     // The one place a transcript state is judged, for the state a handle opens with and for
     // every later one: an ended or stale stream is never shown as live.
     const observe = (next: TranscriptAccumulator): boolean => {
-      if (rendererFirstReply.tracking())
-        rendererFirstReply.observe(sessionRunEvents(next.events, runIdentity(), runRecords()))
+      observeFirstReply(next)
       setTranscript(next)
       if (!endsLiveView(next)) return false
       cursorRejected = next.streamClosed?.cursorRejected === true || (!settled && cursorRejected)
@@ -848,9 +848,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       }
       const unsubscribe = handle.subscribe((next) => {
         if (currentAttachment !== attachment) return
-        const firstReply =
-          rendererFirstReply.tracking() &&
-          rendererFirstReply.observe(sessionRunEvents(next.events, runIdentity(), runRecords()))
+        const firstReply = observeFirstReply(next)
         pending = next
         // The first real reply should not wait behind the normal frame batch.
         // The same accumulator includes all earlier events, preserving their order.
@@ -908,7 +906,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     }
   )
   onCleanup(() => {
-    rendererFirstReply.dispose()
+    // Finalize the local timing sample without writing to the unmounting view.
+    rendererFirstReply.dispose(false)
     closeAttachment()
     historyControl.dispose()
   })
@@ -1331,10 +1330,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   sendNextTurn: (text) => send(text),
                 })
               : undefined
-            createEffect(
-              () => (followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : busy()),
-              () => steer?.refresh()
-            )
+            createEffect(activeTurn, () => steer?.refresh())
             const attachmentPort = untrack(() => props.attachments ?? props.model?.attachments)
             const attachments = attachmentPort
               ? createAttachmentsBinding({ port: attachmentPort, identity })
@@ -1379,7 +1375,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   drivesTerminal={wrapsTerminal()}
                   sessionControls={wrapsTerminal() ? liveModelControls() : undefined}
                   restartsOnSend={restartLaunch() !== undefined}
-                  busy={followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : busy()}
+                  busy={activeTurn()}
                   onSend={wrapsTerminal() || props.onSend || props.model ? send : undefined}
                   // Steer goes through the host's steer authority, never typed into a terminal.
                   steer={steer}

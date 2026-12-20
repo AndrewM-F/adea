@@ -8738,7 +8738,9 @@ endpoint. Unobserved route, host or startup dimensions remain unknown. New
 `run.created` facts identify the resolved harness family and model without
 recording a prompt or credential. Renderer samples remain local in a bounded
 Performance timeline under `adea.first-reply.renderer`; this stores only
-opaque trace keys, enumerated dimensions and monotonic phase offsets.
+opaque trace keys, enumerated dimensions and monotonic phase offsets. Closing or replacing
+the chat ends a pending sample as `view_closed`. Unmounting the view finalizes the
+sample without notifying the disposed paint target.
 
 ### Steering a running turn (adea#451)
 

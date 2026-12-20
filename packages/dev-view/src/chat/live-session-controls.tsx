@@ -36,10 +36,10 @@ export const LIVE_DEFAULT_MODEL = 'harness-default'
  * something newer (the harness took the pick, or the person changed it in the TUI), the log wins.
  */
 type LiveChoice = Readonly<{
-  modelId?: string
-  effort?: string
-  basisModelId?: string
-  basisEffort?: string
+  modelId?: string | undefined
+  effort?: string | undefined
+  basisModelId?: string | undefined
+  basisEffort?: string | undefined
 }>
 
 /** A readable name for a model id the harness's inventory does not list: `claude-opus-5-5` reads "Claude Opus 5.5". */
@@ -56,11 +56,11 @@ export function LiveSessionModelControls(
   props: Readonly<{
     harnessRunId: string
     /** What the run was launched with; undefined model means the harness's own default. */
-    launchedModelId?: string
-    launchedEffort?: string
+    launchedModelId?: string | undefined
+    launchedEffort?: string | undefined
     /** What the harness's own session log says it runs on now; wins over the launch facts. */
-    observedModelId?: string
-    observedEffort?: string
+    observedModelId?: string | undefined
+    observedEffort?: string | undefined
     offer: LiveHarnessOffer
     /** The harness is working on a reply: a typed command would land inside its turn. */
     busy: boolean
@@ -73,12 +73,8 @@ export function LiveSessionModelControls(
   const choice = (): LiveChoice => {
     const pick = stored()
     return {
-      ...(pick.modelId !== undefined && pick.basisModelId === props.observedModelId
-        ? { modelId: pick.modelId }
-        : {}),
-      ...(pick.effort !== undefined && pick.basisEffort === props.observedEffort
-        ? { effort: pick.effort }
-        : {}),
+      modelId: pick.basisModelId === props.observedModelId ? pick.modelId : undefined,
+      effort: pick.basisEffort === props.observedEffort ? pick.effort : undefined,
     }
   }
   const [sending, setSending] = createSignal(false)
@@ -87,8 +83,8 @@ export function LiveSessionModelControls(
   const remember = (next: LiveChoice) => {
     const pick: LiveChoice = {
       ...next,
-      ...(props.observedModelId !== undefined ? { basisModelId: props.observedModelId } : {}),
-      ...(props.observedEffort !== undefined ? { basisEffort: props.observedEffort } : {}),
+      basisModelId: props.observedModelId,
+      basisEffort: props.observedEffort,
     }
     choices.set(props.harnessRunId, pick)
     setChoice(pick)

@@ -70,7 +70,8 @@ test('no account: add a provider from the list, and its models are ready to choo
   await panel.getByRole('button', { name: 'Add provider' }).click()
   await page.getByRole('button', { name: 'Add an API key' }).click()
   const form = page.getByRole('form', { name: 'Add an API key' })
-  await form.getByLabel('Provider').selectOption('openai')
+  await form.getByRole('combobox', { name: 'Provider', exact: true }).fill('OpenAI')
+  await page.getByRole('option', { name: 'OpenAI', exact: true }).click()
   const secret = form.getByLabel('API key', { exact: true })
   await expect(secret).toHaveAttribute('type', 'password')
   await secret.fill(AGENT_VIEW_LOCAL_API_KEY)
@@ -88,7 +89,7 @@ test('no account: add a provider from the list, and its models are ready to choo
   await dialog.getByRole('tab', { name: 'Octy', exact: true }).click()
   const octy = dialog.getByRole('tabpanel', { name: 'Octy', exact: true })
   await expect(octy.getByRole('heading', { name: 'Agent models' })).toBeVisible()
-  for (const role of [/^Lead\b/u, /^Subtasks\b/u, /^Direct sessions\b/u]) {
+  for (const role of [/^Lead\b/u, /^Tasks\b/u, /^Direct sessions\b/u]) {
     // The default-model trigger is a select-only combobox.
     const trigger = octy.getByRole('combobox', { name: role })
     await expectReachable(trigger)

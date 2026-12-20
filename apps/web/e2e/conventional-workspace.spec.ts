@@ -28,6 +28,7 @@ import { approveBrowser } from './helpers/approved-browser'
 import { markUnread } from './support/chords'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
+const snapshotTime = new Date('2026-08-30T13:00:00.000Z')
 const modifierKey = (page: Page) =>
   page.evaluate(() => (/Mac|iPhone|iPad|iPod/i.test(navigator.platform) ? '⌘' : 'Ctrl'))
 const workspace = {
@@ -1458,6 +1459,7 @@ test('keeps thread reply metadata separate from the project draft', async ({ pag
 })
 
 test('renders empty and populated workspace states', async ({ page }) => {
+  await page.clock.setFixedTime(snapshotTime)
   await mockWorkspace(page, true)
   await page.goto('/')
   await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
@@ -1474,6 +1476,8 @@ test('renders empty and populated workspace states', async ({ page }) => {
     timeout: 15_000,
   })
   await expect(tasksPanel.getByRole('region', { name: 'Machine' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
+  await expect(page.getByText('No Agents yet', { exact: true })).toBeVisible()
   await expect(page).toHaveScreenshot('workspace-empty-light.png', { animations: 'disabled' })
 
   await page.unrouteAll({ behavior: 'wait' })
@@ -1979,6 +1983,7 @@ test('a New conversation draft does not carry into another workspace', async ({ 
 test('toggles Agent and Virtual views without losing shared selection or drafts', async ({
   page,
 }) => {
+  await page.clock.setFixedTime(snapshotTime)
   test.setTimeout(180_000)
   await mockConnectedWorkspace(page)
   await page.goto('/')
@@ -2210,6 +2215,7 @@ test('browses the verified registry marketplace and submits an exact install req
 })
 
 test('navigates direct, group, and thread surfaces', async ({ page }) => {
+  await page.clock.setFixedTime(snapshotTime)
   await mockWorkspace(page)
   await page.goto('/')
   await page.getByRole('button', { name: 'Research Agent', exact: true }).click()
@@ -2395,6 +2401,7 @@ test('restores a channel reading position without rearming transcript follow', a
 })
 
 test('opens the Task panel beside the board and restores focus on dismissal', async ({ page }) => {
+  await page.clock.setFixedTime(snapshotTime)
   await mockWorkspace(page)
   await page.goto('/?view=agent&app=kanban')
   const taskTrigger = page.getByRole('button', { name: 'Launch planning', exact: true })
@@ -2922,6 +2929,7 @@ test('Task board preserves task data and moves cards with keyboard and drag', as
 })
 
 test('supports narrow navigation, keyboard search, and dark mode', async ({ page }) => {
+  await page.clock.setFixedTime(snapshotTime)
   await page.setViewportSize({ width: 390, height: 844 })
   await mockWorkspace(page)
   await page.goto('/')
@@ -3208,6 +3216,7 @@ test('retains drafts across navigation and reloads at supported breakpoints', as
 test('the live appearance popover previews the visible workspace at wide and narrow widths', async ({
   page,
 }) => {
+  await page.clock.setFixedTime(snapshotTime)
   await mockWorkspace(page)
   const popup = page.getByRole('dialog', { name: 'Appearance', exact: true })
   const appearanceControl = page.getByRole('button', { name: 'Appearance settings', exact: true })
@@ -3342,6 +3351,7 @@ test('overlay bands paint the muted rung on sheets and the settings dialog', asy
 test('deep-links settings and customizes an Agent without fabricating runtime status', async ({
   page,
 }, testInfo) => {
+  await page.clock.setFixedTime(snapshotTime)
   await mockWorkspace(page)
   const profileId = 'prf_01JABCDEF0123456789ABCDEFG'
   await page.route('**/api/v1/workspaces/*/agents', (route) => {
@@ -5997,7 +6007,9 @@ test.describe("Tasks in Agent view gives the workspace's tasks at a glance", () 
         ),
     })
     const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
-    await expect(tasksPanel.getByRole('status')).toContainText('Tasks could not be read right now.')
+    await expect(
+      tasksPanel.getByRole('status').filter({ hasText: 'Tasks could not be read right now.' })
+    ).toBeVisible()
     fail = false
     await tasksPanel.getByRole('button', { name: 'Retry' }).click()
     await expect(tasksPanel.locator('[data-task-row]')).toHaveCount(2)
