@@ -63,6 +63,7 @@ export const PRODUCTION_TARGET_HOSTS: readonly string[] = [
   'updates.adea.dev',
   'octy.ink',
   'www.octy.ink',
+  'guest.octy.ink',
   'adea-web.adea-ai.workers.dev',
   'octy-web.adea-ai.workers.dev',
   'agent-sim.adea-ai.workers.dev',
