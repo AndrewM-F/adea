@@ -235,6 +235,11 @@ export function leadTurnFollowed(state: ApiLeadTurnStatus['state'] | undefined):
 const cancellable = new Set(['starting', 'running', 'awaiting_input', 'cancelling'])
 const terminal = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 
+/** Whether a turn has ended: completed, failed, cancelled or timed out. */
+export function leadTurnEnded(turn: Pick<ApiLeadTurnStatus, 'state'> | null | undefined): boolean {
+  return Boolean(turn && terminal.has(turn.state))
+}
+
 /** The turn runs on this computer, whose agent host is the one that did not answer. */
 const onThisComputer = (workspaceId: string) =>
   machineSelection(workspaceId)?.choice?.machine?.deviceId === LOCAL_MACHINE_ID

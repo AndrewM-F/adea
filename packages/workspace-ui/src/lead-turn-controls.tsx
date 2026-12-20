@@ -13,6 +13,7 @@ import {
   leadChildAllowanceChip,
   leadPreparationCurrent,
   leadTurnCanCancel,
+  leadTurnEnded,
   leadTurnFollowed,
   leadTurnFunding,
   type LeadTurnView,
@@ -658,6 +659,7 @@ export function LeadTurnControls(props: {
             workspaceId={props.workspaceId}
             intentId={intentId()}
             live={leadTurnCanCancel({ turn: view().turn, busy: false })}
+            ended={leadTurnEnded(view().turn)}
             observed={leadChildJobsObserved(view().turn?.state, view().cursor, turnEvents.events())}
           />
         )}

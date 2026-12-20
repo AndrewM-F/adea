@@ -38,6 +38,7 @@ import { artifactAttachment } from './artifact-attachment'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
+import { settleReplyFigures } from './reply-figures'
 import { OctyBriefCard } from './octy-brief-card'
 import type { RowSizeMemory } from './row-size-memory'
 import { staticIcon } from './static-icon'
@@ -195,7 +196,7 @@ function PrivateMessageBody(props: {
       }
     >
       <SharedMessageBody
-        text={props.message.bodyText ?? resolvedBody() ?? ''}
+        text={replyText(props.message.bodyText ?? resolvedBody() ?? '', props.format)}
         format={props.format}
       />
     </Show>
@@ -219,6 +220,10 @@ function ArtifactAttachments(props: {
   )
 }
 
+/** An agent's reply, with any figure value that only says "checking..." shown as not checked. */
+const replyText = (text: string, format: 'plain' | 'markdown' | undefined) =>
+  format === 'markdown' ? settleReplyFigures(text) : text
+
 /**
  * The body as written. An agent's reply reads as Markdown, so its
  * tables, alerts, task lists and chart, stats and diff fences draw as such; a person's own message
@@ -239,7 +244,7 @@ function RowBody(props: { message: OpenedMessage; privateContent?: PrivateConten
         />
       }
     >
-      {(text) => <SharedMessageBody text={text()} format={format} />}
+      {(text) => <SharedMessageBody text={replyText(text(), format)} format={format} />}
     </Show>
   )
 }

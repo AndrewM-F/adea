@@ -6,11 +6,13 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { LeadChildJobs } = await import('../../src/lead-child-jobs')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
+  clearRecordedToasts()
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
@@ -90,11 +92,99 @@ test('blocks mounted in one run share one read, and both show its answer', async
   }
 })
 
-test('a failed read still says the jobs could not be read', async () => {
-  const client = {
-    getLeadTurnChildren: async () => {
-      throw new Error('offline')
+const failing = {
+  getLeadTurnChildren: async () => {
+    throw new Error('offline')
+  },
+  cancelLeadTurnChild: async () => {
+    throw new Error('not under test')
+  },
+}
+const FAILED = 'Child jobs could not be read right now. Refresh to try again.'
+
+test('a failed read of a running lead says so in a toast, never inline', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <LeadChildJobs client={failing as never} workspaceId="w" intentId="i-failed" live={false} />
+    ),
+    root
+  )
+  await until(() => recordedTitles().includes(FAILED), 'the read failure toast')
+  expect(blocks()[0]).not.toContain('could not be read')
+  expect(document.querySelector('[aria-label="Refresh jobs"]')).not.toBeNull()
+})
+
+test('a finished lead whose machine refuses child reads shows nothing and no error', async () => {
+  // A device Pi host retires a finished turn's intent and refuses its child reads (CP
+  // `PI_LEAD_UNAVAILABLE`), which Adea answers as RUNTIME_UNAVAILABLE (Dec 20 omarchy run).
+  const refused = {
+    getLeadTurnChildren: async () => ({
+      childObservations: { availability: 'unavailable', reasonCode: 'RUNTIME_UNAVAILABLE' },
+    }),
+    cancelLeadTurnChild: async () => {
+      throw new Error('not under test')
     },
+  }
+  let asked = false
+  const counted = {
+    ...refused,
+    getLeadTurnChildren: async () => {
+      asked = true
+      return refused.getLeadTurnChildren()
+    },
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <LeadChildJobs
+        client={counted as never}
+        workspaceId="w"
+        intentId="i-ended"
+        live={false}
+        ended
+      />
+    ),
+    root
+  )
+  await until(() => asked, 'the read')
+  await promisesSettled()
+  expect(blocks()).toEqual([])
+  expect(recordedTitles()).toEqual([])
+})
+
+test('jobs read while the lead ran stay listed when a later read is refused', async () => {
+  let call = 0
+  const client = {
+    getLeadTurnChildren: async () =>
+      call++ === 0
+        ? page([researcher])
+        : { childObservations: { availability: 'unavailable', reasonCode: 'RUNTIME_UNAVAILABLE' } },
+    cancelLeadTurnChild: async () => {
+      throw new Error('not under test')
+    },
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => <LeadChildJobs client={client as never} workspaceId="w" intentId="i-kept" live={false} />,
+    root
+  )
+  await until(() => blocks()[0]?.includes('researcher') === true, 'the first list')
+  document.querySelector<HTMLButtonElement>('button[aria-label="Refresh jobs"]')!.click()
+  await until(() => call === 2, 'the refused read')
+  await promisesSettled()
+  expect(blocks()[0]).toContain('researcher')
+  expect(recordedTitles()).toEqual([])
+})
+
+test('a lead not yet running explains itself inline, not as an error', async () => {
+  const client = {
+    getLeadTurnChildren: async () => ({
+      childObservations: { availability: 'unavailable', reasonCode: 'NOT_DISPATCHED' },
+    }),
     cancelLeadTurnChild: async () => {
       throw new Error('not under test')
     },
@@ -103,15 +193,15 @@ test('a failed read still says the jobs could not be read', async () => {
   document.body.append(root)
   dispose = render(
     () => (
-      <LeadChildJobs client={client as never} workspaceId="w" intentId="i-failed" live={false} />
+      <LeadChildJobs client={client as never} workspaceId="w" intentId="i-early" live={false} />
     ),
     root
   )
   await until(
-    () => blocks()[0]?.includes('Child jobs could not be read right now.') === true,
-    'the read failure'
+    () => blocks()[0]?.includes('Child jobs appear once the lead turn is running.') === true,
+    'the explanation'
   )
-  expect(blocks()[0]).toContain('Child jobs could not be read right now. Refresh to try again.')
+  expect(recordedTitles()).toEqual([])
 })
 
 test('an answer that took longer than the next poll still lands', async () => {

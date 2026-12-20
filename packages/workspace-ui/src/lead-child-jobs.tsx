@@ -4,14 +4,21 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { RefreshCw } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import {
+  LEAD_CHILD_JOBS_NOT_STARTED,
   leadChildCancelMessage,
   leadChildJobRows,
   leadChildStateLabel,
   type LeadChildJobsPort,
   type LeadChildJobsRead,
 } from './lead-child-jobs-state'
-import { leadChildrenUnsettled, leadChildSharedRead, readLeadChildren } from './lead-child-reads'
+import {
+  leadChildKnownJobs,
+  leadChildrenUnsettled,
+  leadChildSharedRead,
+  readLeadChildren,
+} from './lead-child-reads'
 import { useViewActive } from './view-active'
 import { subagentProgress } from './agent-subtask-handoff'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
@@ -46,6 +53,12 @@ export function LeadChildJobs(props: {
    * long as any child it lists has not ended: a child keeps running after its lead stops.
    */
   live: boolean
+  /**
+   * The lead has ended (completed, failed, cancelled or timed out). Its machine stops answering
+   * child reads once the turn's intent is retired, so a read it refuses then is not an error: the
+   * block keeps the jobs it listed while the lead ran, or shows nothing when it listed none.
+   */
+  ended?: boolean
   /**
    * What the lead turn last showed: its state and how far its progress has read. Each change is one
    * read, shown or not, so a child that started or ended between polls is listed, and a lead that
@@ -155,10 +168,58 @@ export function LeadChildJobs(props: {
       await refresh()
     }
   }
+  const known = () => leadChildKnownJobs(props.workspaceId, props.intentId)
   const available = () => {
     const value = read()
-    return value?.availability === 'available' ? value : undefined
+    return value?.availability === 'available' ? value : (known() ?? undefined)
   }
+  const unavailable = () => {
+    const value = read()
+    return value?.availability === 'unavailable' ? value : undefined
+  }
+  /** Not started yet: an explanation, not a failure, so it stays in the block. */
+  const notStarted = () =>
+    unavailable()?.message === LEAD_CHILD_JOBS_NOT_STARTED ? unavailable() : undefined
+  /** A read that failed for a lead still running, and nothing listed yet to show instead. */
+  const failed = () => {
+    const value = unavailable()
+    return value && !notStarted() && !props.ended && !known() ? value : undefined
+  }
+  // Errors are toasts, never inline: the block keeps its place and its Refresh control.
+  createNoticeToast(() => failed()?.message, {
+    key: `lead-child-jobs:${props.workspaceId}:${props.intentId}`,
+  })
+  /** A finished lead whose jobs cannot be read and that listed none: nothing to show. */
+  const hidden = () => Boolean(props.ended && unavailable() && !notStarted() && !known())
+  return (
+    <Show when={!hidden()}>
+      <LeadChildJobsBlock
+        notStarted={notStarted()?.message}
+        available={available()}
+        pending={pending()}
+        notice={notice()}
+        onRefresh={() => void refresh()}
+        onCancel={(delegationId, role) => void cancel(delegationId, role)}
+        {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
+      />
+    </Show>
+  )
+}
+
+function LeadChildJobsBlock(props: {
+  notStarted: string | undefined
+  available: Extract<LeadChildJobsRead, { availability: 'available' }> | undefined
+  pending: ReadonlySet<string>
+  notice: string | null
+  onRefresh: () => void
+  onCancel: (delegationId: string, role: string) => void
+  onOpenSession?: (runtimeSessionId: string) => void
+}) {
+  const available = () => props.available
+  const pending = () => props.pending
+  const notice = () => props.notice
+  const refresh = () => props.onRefresh()
+  const cancel = (delegationId: string, role: string) => props.onCancel(delegationId, role)
   return (
     <section aria-label="Lead child jobs" class="flex flex-col gap-1">
       <div class="flex min-h-7 items-center gap-2">
@@ -174,12 +235,8 @@ export function LeadChildJobs(props: {
           <RefreshCw aria-hidden="true" />
         </ActionButton>
       </div>
-      <Show when={read()?.availability === 'unavailable' ? read() : undefined}>
-        {(value) => (
-          <EmptyDescription role="status">
-            {(value() as Extract<LeadChildJobsRead, { availability: 'unavailable' }>).message}
-          </EmptyDescription>
-        )}
+      <Show when={props.notStarted}>
+        {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
       </Show>
       <Show when={available()}>
         {(value) => (
