@@ -673,6 +673,13 @@
       "when": 1797748982801,
       "tag": "0095_user_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1797803552235,
+      "tag": "0096_agent_drafts",
+      "breakpoints": true
     }
   ]
 }

@@ -25,6 +25,9 @@ export const agentLifecycleState = appSchema.enum('agent_lifecycle_state', [
   'active',
   'archived',
   'configuration_error',
+  // An agent made from an imported setup (adea#443): listed, but it takes no turns, joins no
+  // conversation and runs nothing until the person enables it.
+  'draft',
 ])
 /**
  * The stored catalog state of an Agent's pinned profile version.
@@ -79,6 +82,11 @@ export const agents = appSchema.table(
     profileRevision: integer('profile_revision').default(0).notNull(),
     /** Presentation and project-placement revision; profile pins keep `profileRevision`. */
     revision: integer('revision').default(0).notNull(),
+    /**
+     * The Idempotency-Key the agent was made with, when one was sent: a repeated submit (an
+     * imported setup's Add as draft, adea#443) answers the agent it already made.
+     */
+    creationKey: text('creation_key'),
     ...timestampColumns(),
   },
   (table) => [
@@ -108,5 +116,12 @@ export const agents = appSchema.table(
     ),
     index('agents_workspace_project_idx').on(table.workspaceId, table.projectId),
     index('agents_profile_idx').on(table.profileId, table.profileVersion),
+    uniqueIndex('agents_workspace_creation_key_unique')
+      .on(table.workspaceId, table.creationKey)
+      .where(sql`${table.creationKey} is not null`),
+    check(
+      'agents_creation_key_bounded',
+      sql`${table.creationKey} is null or length(${table.creationKey}) between 1 and 128`
+    ),
   ]
 )

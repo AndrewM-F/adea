@@ -107,6 +107,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdSyncActionRouteImport } from './rout
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId'
 import { Route as ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRouteImport } from './routes/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
 import { Route as ApiV1AccountExternalAgentsConnectionIdRepliesAckRouteImport } from './routes/api/v1/account/external-agents/$connectionId/replies/ack'
+import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/project'
@@ -714,6 +715,12 @@ const ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute =
     path: '/ack',
     getParentRoute: () => ApiV1AccountExternalAgentsConnectionIdRepliesRoute,
   } as any)
+const ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute =
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRouteImport.update({
+    id: '/enable',
+    path: '/enable',
+    getParentRoute: () => ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute =
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRouteImport.update({
     id: '/presentation',
@@ -1152,6 +1159,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/runtime-nodes/': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRoute
   '/api/v1/account/external-agents/$connectionId/replies/ack': typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/project': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRoute
@@ -1305,6 +1313,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/runtime-nodes': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRoute
   '/api/v1/account/external-agents/$connectionId/replies/ack': typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/project': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRoute
@@ -1460,6 +1469,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/runtime-nodes/': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRoute
   '/api/v1/account/external-agents/$connectionId/replies/ack': typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/project': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRoute
@@ -1615,6 +1625,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/'
     | '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
     | '/api/v1/account/external-agents/$connectionId/replies/ack'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/project'
@@ -1768,6 +1779,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/runtime-nodes'
     | '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
     | '/api/v1/account/external-agents/$connectionId/replies/ack'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/project'
@@ -1922,6 +1934,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/'
     | '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
     | '/api/v1/account/external-agents/$connectionId/replies/ack'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/project'
@@ -2748,6 +2761,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRouteImport
       parentRoute: typeof ApiV1AccountExternalAgentsConnectionIdRepliesRoute
     }
+    '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': {
+      id: '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
+      path: '/enable'
+      fullPath: '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute
+    }
     '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': {
       id: '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
       path: '/presentation'
@@ -3296,6 +3316,7 @@ const ApiV1AccountProfileRouteWithChildren =
   ApiV1AccountProfileRoute._addFileChildren(ApiV1AccountProfileRouteChildren)
 
 interface ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteChildren {
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRoute
@@ -3303,6 +3324,8 @@ interface ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteChildren {
 
 const ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteChildren: ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteChildren =
   {
+    ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute:
+      ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute,
     ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute:
       ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute,
     ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute:

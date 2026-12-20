@@ -187,7 +187,12 @@ export const migrationTaskLifecycleStates = [
 export type MigrationTaskLifecycleState = (typeof migrationTaskLifecycleStates)[number]
 
 /** Mirrors `AgentLifecycleState`. */
-export const migrationAgentLifecycleStates = ['active', 'archived', 'configuration_error'] as const
+export const migrationAgentLifecycleStates = [
+  'active',
+  'archived',
+  'configuration_error',
+  'draft',
+] as const
 export type MigrationAgentLifecycleState = (typeof migrationAgentLifecycleStates)[number]
 
 /** Mirrors `ContentRefSummary['availability']`. */

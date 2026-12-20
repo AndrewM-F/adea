@@ -43,6 +43,7 @@ type WorkspaceEventContract = Readonly<{
 export const WORKSPACE_EVENT_CONTRACTS = {
   'agent.archived': { schemaVersion: 1, aggregateType: 'agent', aggregateIdKey: 'agentId' },
   'agent.created': { schemaVersion: 1, aggregateType: 'agent', aggregateIdKey: 'agentId' },
+  'agent.enabled': { schemaVersion: 1, aggregateType: 'agent', aggregateIdKey: 'agentId' },
   'agent.presentation_updated': {
     schemaVersion: 1,
     aggregateType: 'agent',

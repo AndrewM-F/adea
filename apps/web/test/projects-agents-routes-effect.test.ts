@@ -51,7 +51,7 @@ type OpMode = 'ok' | { failure: string } | 'throw'
 const opModes = new Map<string, OpMode>()
 
 const actualDb = await import('@adea-ai/db')
-const { AgentRevisionConflictError } = actualDb
+const { AgentNotDraftError, AgentRevisionConflictError } = actualDb
 const record = (name: string, args: unknown[]) => calls.push({ args, name })
 const maybeThrow = (key: string) => {
   if (failures.has(key)) throw failures.get(key)
@@ -77,6 +77,11 @@ mock.module('@adea-ai/db', () => ({
   createAgent: async (...args: unknown[]) => {
     record('createAgent', args)
     maybeThrow('createAgent')
+    return AGENT
+  },
+  enableAgent: async (...args: unknown[]) => {
+    record('enableAgent', args)
+    maybeThrow('enable')
     return AGENT
   },
   ensureWorkspaceLead: async (...args: unknown[]) => {
@@ -255,6 +260,7 @@ const agentsRoute = await load(`${base}/agents`)
 const leadRoute = await load(`${base}/agents/lead`)
 const agentRoute = await load(`${base}/agents/$agentId`)
 const presentationRoute = await load(`${base}/agents/$agentId/presentation`)
+const enableRoute = await load(`${base}/agents/$agentId/enable`)
 const profileRoute = await load(`${base}/agents/$agentId/profile`)
 const agentProjectRoute = await load(`${base}/agents/$agentId/project`)
 const candidatesRoute = await load(`${base}/group-agent-candidates`)
@@ -1116,6 +1122,81 @@ describe('agents', () => {
       params: agentParams,
     })
     expect(await snapshot(anonymous)).toMatchObject({ body: unavailable, status: 401 })
+  })
+
+  test('GET lists drafts with the roster, so an imported setup can be reviewed (adea#443)', async () => {
+    await agentsRoute.GET!({ request: send('GET', agentsPath), params })
+    const listed = calls.find((call) => call.name === 'listAgentsForUser')
+    expect(listed?.args[3]).toEqual({ includeDrafts: true })
+  })
+
+  test('POST makes a draft under the request key, so a repeated submit answers the same agent', async () => {
+    const response = await agentsRoute.POST!({
+      request: send('POST', agentsPath, {
+        body: { name: 'Imported', ...DEVICE_PIN, draft: true },
+        headers: { 'idempotency-key': 'setup-1' },
+      }),
+      params,
+    })
+    expect(response.status).toBe(201)
+    const created = calls.find((call) => call.name === 'createAgent')
+    expect(created?.args[3]).toMatchObject({ draft: true, creationKey: 'setup-1' })
+  })
+
+  test('POST refuses a non-boolean draft and a blank or oversize key', async () => {
+    for (const [body, key] of [
+      [{ name: 'Imported', ...DEVICE_PIN, draft: 'yes' }, undefined],
+      [{ name: 'Imported', ...DEVICE_PIN, draft: true }, ' '],
+      [{ name: 'Imported', ...DEVICE_PIN, draft: true }, 'k'.repeat(129)],
+    ] as const) {
+      const response = await agentsRoute.POST!({
+        request: send('POST', agentsPath, {
+          body,
+          ...(key !== undefined ? { headers: { 'idempotency-key': key } } : {}),
+        }),
+        params,
+      })
+      expect(await snapshot(response)).toMatchObject({ body: invalid, status: 400 })
+    }
+    expect(calls.some((call) => call.name === 'createAgent')).toBe(false)
+  })
+
+  test('POST enable turns a draft on against the reviewed revision', async () => {
+    const response = await enableRoute.POST!({
+      request: send('POST', `${agentPath}/enable`, { body: { expectedRevision: 1 } }),
+      params: agentParams,
+    })
+    expect(response.status).toBe(200)
+    const enabled = calls.find((call) => call.name === 'enableAgent')
+    expect(enabled?.args.slice(1)).toEqual([WORKSPACE_ID, AGENT_ID, PRINCIPAL, 1])
+  })
+
+  test('POST enable refuses a malformed body, and answers 409 for a stale revision or a non-draft', async () => {
+    for (const body of ['{nope', {}, { expectedRevision: -1 }, { expectedRevision: 1, x: 1 }]) {
+      const response = await enableRoute.POST!({
+        request: send('POST', `${agentPath}/enable`, { body }),
+        params: agentParams,
+      })
+      expect(await snapshot(response)).toMatchObject({ body: invalid, status: 400 })
+    }
+    for (const error of [new AgentRevisionConflictError(), new AgentNotDraftError()]) {
+      const response = await enableRoute.POST!({
+        request: send('POST', `${agentPath}/enable`, {
+          body: { expectedRevision: 1 },
+          fail: { enable: error },
+        }),
+        params: agentParams,
+      })
+      expect(response.status).toBe(409)
+    }
+    const denied = await enableRoute.POST!({
+      request: send('POST', `${agentPath}/enable`, {
+        body: { expectedRevision: 1 },
+        deny: ['workspace.update'],
+      }),
+      params: agentParams,
+    })
+    expect(await snapshot(denied)).toMatchObject({ body: unavailable, status: 404 })
   })
 
   test('PATCH presentation updates the agent and answers 200', async () => {

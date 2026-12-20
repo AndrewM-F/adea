@@ -113,7 +113,7 @@ describe('path ids past the workspace become branded ids at admission', async ()
       new URL('../src/server/project-route-programs.ts', import.meta.url),
       'utf8'
     )
-    expect(agents.match(/admitPathId\(parseAgentId, agentId\)/g)?.length).toBe(4)
+    expect(agents.match(/admitPathId\(parseAgentId, agentId\)/g)?.length).toBe(5)
     expect(projects.match(/admitPathId\(parseProjectId, projectId\)/g)?.length).toBe(3)
   })
 })

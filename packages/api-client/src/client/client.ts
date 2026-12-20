@@ -1262,9 +1262,13 @@ export class AgentHqApiClient {
     })
   }
 
-  /** Whether this workspace keeps draft agents, which an imported setup becomes (#443). */
-  canImportAgentSetup(workspaceId: string): boolean {
-    return this.hasLocalAgent(workspaceId)
+  /**
+   * Whether this workspace keeps draft agents, which an imported setup becomes (#443). A workspace
+   * this machine serves keeps them in its own store; an Adea workspace keeps them on Adea, which
+   * makes them under the request's Idempotency-Key and turns them on only through `enableAgent`.
+   */
+  canImportAgentSetup(_workspaceId: string): boolean {
+    return true
   }
 
   /** Turns a draft agent on, against the revision the person reviewed. */
