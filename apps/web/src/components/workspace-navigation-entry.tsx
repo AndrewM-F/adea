@@ -7,6 +7,7 @@ import { settledData, useWorkspaceBootstrapQuery } from '@adea-ai/data'
 import { useWorkspaceState } from '@adea-ai/state'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
 import { createBrowserSettingsProvider } from '@adea-ai/workspace-ui/preferences'
+import { signOutAccountStorage } from '@adea-ai/workspace-ui/account-storage'
 import { createWebVoiceClient } from '@adea-ai/app-framework/voice'
 import { isDesktopRuntime } from '../lib/desktop-bridge'
 import { migrateLegacyDictationPreferences } from '../lib/app-voice'
@@ -103,6 +104,7 @@ function WebNavigationEntry(props: {
       onSignOut: async () => {
         const { createAuthClientAdapter } = await import('@adea-ai/auth/client')
         await createAuthClientAdapter().signOut()
+        signOutAccountStorage()
         window.location.assign('/')
       },
     },

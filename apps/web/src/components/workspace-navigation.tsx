@@ -102,6 +102,10 @@ import {
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
 import { accountPhoto, bindAccountProfile } from '@adea-ai/workspace-ui/account-profile'
 import {
+  pruneForeignDevScopes,
+  reconcileAccountStorage,
+} from '@adea-ai/workspace-ui/account-storage'
+import {
   provideAppearanceRuntime,
   prefetchAppearancePanel,
   requestAppearancePanel,
@@ -793,6 +797,16 @@ function offerLegacyProfile(
 export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   const identity = () => (props.accountPrincipalId ? props.accountPrincipalId() : null)
   const identityKnown = () => identity() !== undefined
+  // Local app state belongs to the signed-in account: another account's is deleted as this one
+  // signs in, and signing out deletes it. A memo computes when it is created, so views below read
+  // their stored state only after this.
+  createMemo(() =>
+    reconcileAccountStorage({
+      authenticated: props.account.authenticated,
+      principalId: identity(),
+      signedOutIsFinal: props.platform === 'web',
+    })
+  )
   const persistenceOwner = () =>
     resolveWorkspacePersistenceOwner({
       principalId: identity() ?? null,
@@ -909,6 +923,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           }
         : undefined,
   }
+  // Dev state kept for another Dev runtime account (a pairing, an earlier install) is deleted
+  // once this window knows its own.
+  createMemo(() => {
+    const devAccountId = utilityRuntime.preferenceScope?.()?.accountId
+    if (props.account.authenticated && props.accountPrincipalId?.() && devAccountId)
+      untrack(() => pruneForeignDevScopes(devAccountId))
+  })
   const utilityOwner =
     props.utilityOwner ??
     createSharedDevUtilityOwner(

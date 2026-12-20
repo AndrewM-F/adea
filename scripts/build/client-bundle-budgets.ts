@@ -1167,11 +1167,20 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // chat 346,350 raw / 131,644 gzip. Not measured on macOS; the gzip cap adds the 459-byte macOS
   // gap measured above (3,107,626) and rounds up to 256 bytes. The total raw and Chat's caps are
   // set to the measured build; startup and every other view stay inside their caps.
-  total: { rawBytes: 9_147_413, gzipBytes: 3_107_840, fileCount: 740 },
-  startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
+  // 2026-12-20: local app state belongs to the signed-in account: the window deletes another
+  // account's Dev layouts, drafts, recents and caches as one signs in, and its own on sign-out,
+  // before any view reads them. The check runs before the first view, so it is in startup.
+  // Re-measured on Linux with `bun apps/desktop/scripts/client.ts` on main 03994b5: main 9,147,413
+  // raw / 3,107,167 gzip / 740 files (startup 1,419,379 / 505,513, Chat 346,350 / 131,644); this
+  // change 9,151,211 / 3,108,669 / 740 (+3,798 raw / +1,502 gzip, no new files; startup +3,782 raw
+  // / +1,370 gzip, Chat +5 gzip). Not measured on macOS; the total's gzip adds the 459-byte macOS
+  // gap measured above and rounds up to 256 bytes. Startup raw is rounded up to 100 bytes; Chat's
+  // gzip and the total raw are set to the measured build.
+  total: { rawBytes: 9_151_211, gzipBytes: 3_109_376, fileCount: 740 },
+  startup: { rawBytes: 1_423_200, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 346_350, gzipBytes: 131_644 },
+    chat: { rawBytes: 346_350, gzipBytes: 131_649 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
