@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,6 +31,21 @@ test('uses the unchanged Dev View selection and keeps custom test options', () =
   ])
   expect(testCommand([], '30000')).toContain('--timeout=30000')
   expect(run(extra, (observed) => (observed === extra ? 7 : 9))).toBe(7)
+})
+
+test('the default child runner passes through the test selection and process exit code', () => {
+  const result = Bun.spawnSync([process.execPath, '-e', 'process.exit(17)'])
+  const spawn = spyOn(Bun, 'spawnSync').mockReturnValue(result)
+  const extra = ['--test-name-pattern=menu']
+  try {
+    expect(run(extra)).toBe(17)
+    expect(spawn).toHaveBeenCalledWith(
+      [process.execPath, ...testCommand(extra, process.env['ADEA_TEST_TIMEOUT_MS'])],
+      { stdio: ['inherit', 'inherit', 'inherit'] }
+    )
+  } finally {
+    spawn.mockRestore()
+  }
 })
 
 test('retains both files, their duplicate titles and the second shard failure', () => {
