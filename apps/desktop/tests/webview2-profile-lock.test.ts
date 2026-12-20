@@ -9,6 +9,7 @@ import {
   bundleVersionInfo,
   isLockHeld,
   waitForWebView2Profile,
+  waitForWebView2WindowReady,
   webView2ProfileLocks,
 } from '../shell/src/webview2-profile-lock'
 
@@ -107,7 +108,7 @@ describe('WebView2 profile wait', () => {
     expect(result).toEqual({ outcome: 'free', waitedMs: 300 })
   })
 
-  test('gives up after the bound so a stuck lock never stops the launch', async () => {
+  test('the bounded profile check reports a timeout while the lock remains held', async () => {
     const { execPath, localAppData } = fixture()
     let clock = 0
     const result = await waitForWebView2Profile({
@@ -122,5 +123,65 @@ describe('WebView2 profile wait', () => {
       now: () => clock,
     })
     expect(result).toEqual({ outcome: 'timeout', waitedMs: 1000 })
+  })
+})
+
+describe('WebView2 window startup recovery', () => {
+  function recoveryFixture(releaseAt: number) {
+    const { execPath, localAppData } = fixture()
+    const reports: Awaited<ReturnType<typeof waitForWebView2Profile>>[] = []
+    let clock = 0
+    let confirmations = 0
+    const wait: typeof waitForWebView2Profile = (options) =>
+      waitForWebView2Profile({
+        ...options,
+        platform: 'win32',
+        execPath,
+        localAppData,
+        held: () => clock < releaseAt,
+        sleep: async (ms) => {
+          clock += ms
+        },
+        now: () => clock,
+      })
+    const run = (retry: boolean) =>
+      waitForWebView2WindowReady({
+        wait,
+        report: (result) => reports.push(result),
+        confirmRetry: () => {
+          confirmations += 1
+          return retry
+        },
+      })
+    return { run, reports, clock: () => clock, confirmations: () => confirmations }
+  }
+
+  test('waits past the initial bound instead of launching against a held profile', async () => {
+    const setup = recoveryFixture(20_000)
+    expect(await setup.run(false)).toBe(true)
+    expect(setup.reports).toEqual([
+      { outcome: 'timeout', waitedMs: 10_000 },
+      { outcome: 'free', waitedMs: 10_000 },
+    ])
+    expect(setup.confirmations()).toBe(0)
+  })
+
+  test('cancelling after the additional wait prevents window creation', async () => {
+    const setup = recoveryFixture(Infinity)
+    expect(await setup.run(false)).toBe(false)
+    expect(setup.reports.map((result) => result.outcome)).toEqual(['timeout', 'timeout'])
+    expect(setup.clock()).toBe(60_000)
+    expect(setup.confirmations()).toBe(1)
+  })
+
+  test('Retry repeats the check and permits launch only after the lock is free', async () => {
+    const setup = recoveryFixture(60_500)
+    expect(await setup.run(true)).toBe(true)
+    expect(setup.reports).toEqual([
+      { outcome: 'timeout', waitedMs: 10_000 },
+      { outcome: 'timeout', waitedMs: 50_000 },
+      { outcome: 'free', waitedMs: 500 },
+    ])
+    expect(setup.confirmations()).toBe(1)
   })
 })
