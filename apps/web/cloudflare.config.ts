@@ -196,6 +196,7 @@ export function productionEnv() {
     // Guest links of one conversation (#409), on after two internal security reviews. Mirrored in
     // wrangler.jsonc.
     ADEA_GUEST_SHARES: bindings.text('enabled'),
+    ADEA_GUEST_ORIGIN: bindings.text('https://guest.octy.ink'),
   }
 }
 
@@ -229,9 +230,8 @@ export default defineConfig(({ isPreview, mode }) => {
       // only: a Preview's isolated database may live elsewhere.
       placement: preview ? undefined : { region: PRODUCTION_DATABASE_REGION },
       workersDev: false,
-      // The live product Custom Domain is declared only for production. A Preview may not claim
-      // the production hostname.
-      domains: preview ? undefined : ['octy.ink'],
+      // The product and cookieless guest Custom Domains are production-only.
+      domains: preview ? undefined : ['octy.ink', 'guest.octy.ink'],
       // The guest link sweep (#409). Production only: a Preview runs no cron.
       triggers: preview
         ? undefined

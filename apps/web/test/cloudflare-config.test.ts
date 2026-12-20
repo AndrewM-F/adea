@@ -314,6 +314,7 @@ describe('cloudflare.config.ts preview isolation', () => {
   test('a production build keeps the full production binding set', () => {
     const production = evaluate({ isPreview: false, mode: undefined }).worker.env
     expect(Object.keys(production).toSorted()).toEqual([
+      'ADEA_GUEST_ORIGIN',
       'ADEA_GUEST_SHARES',
       'ADEA_SIM_ORIGIN',
       'ASSETS',
@@ -416,6 +417,7 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(wrangler.workers_dev).toBe(false)
     expect(wrangler.secrets_store_secrets).toBeUndefined()
     for (const name of [
+      'ADEA_GUEST_ORIGIN',
       'ADEA_GUEST_SHARES',
       'AUTH_BASE_URL',
       'AUTH_TRUSTED_ORIGINS',
@@ -427,6 +429,7 @@ describe('cloudflare.config.ts preview isolation', () => {
     }
     expect(wrangler.vars.AUTH_BASE_URL).toBe('https://octy.ink')
     expect(wrangler.vars.ADEA_GUEST_SHARES).toBe('enabled')
+    expect(wrangler.vars.ADEA_GUEST_ORIGIN).toBe('https://guest.octy.ink')
     // The Sim frame origin is production-only; local dev runs from wrangler.jsonc.
     expect(worker.env.ADEA_SIM_ORIGIN).toEqual({
       type: 'text',
@@ -438,11 +441,17 @@ describe('cloudflare.config.ts preview isolation', () => {
     for (const secret of secrets) expect(wrangler.vars[secret]).toBeUndefined()
   })
 
-  test('the live octy.ink Custom Domain is declared for production only, in both configs', async () => {
+  test('the product and guest Custom Domains are declared for production only, in both configs', async () => {
     // `cf deploy --prebuilt` is strict: a live route the source does not declare aborts the deploy
-    // (production run 40144533223). The domain is declared unchanged, and a Preview never carries it.
-    expect(evaluate({ isPreview: false, mode: undefined }).worker.domains).toEqual(['octy.ink'])
-    expect(evaluate({ isPreview: false, mode: 'production' }).worker.domains).toEqual(['octy.ink'])
+    // (production run 40144533223). Both domains are declared; a Preview never carries them.
+    expect(evaluate({ isPreview: false, mode: undefined }).worker.domains).toEqual([
+      'octy.ink',
+      'guest.octy.ink',
+    ])
+    expect(evaluate({ isPreview: false, mode: 'production' }).worker.domains).toEqual([
+      'octy.ink',
+      'guest.octy.ink',
+    ])
     const keys = Object.keys(selection)
     const before = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
     try {
@@ -450,8 +459,11 @@ describe('cloudflare.config.ts preview isolation', () => {
       for (const context of [
         { isPreview: true, mode: 'preview' },
         { isPreview: false, mode: 'preview' },
-      ])
-        expect(evaluate(context).worker.domains).toBeUndefined()
+      ]) {
+        const worker = evaluate(context).worker
+        expect(worker.domains).toBeUndefined()
+        expect(worker.env.ADEA_GUEST_ORIGIN).toBeUndefined()
+      }
     } finally {
       for (const key of keys) {
         if (before[key] === undefined) delete process.env[key]
@@ -462,7 +474,10 @@ describe('cloudflare.config.ts preview isolation', () => {
     const wrangler = JSON.parse(
       text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
     ) as { routes: { pattern: string; custom_domain?: boolean }[] }
-    expect(wrangler.routes).toEqual([{ pattern: 'octy.ink', custom_domain: true }])
+    expect(wrangler.routes).toEqual([
+      { pattern: 'octy.ink', custom_domain: true },
+      { pattern: 'guest.octy.ink', custom_domain: true },
+    ])
   })
 
   test('the live Preview URLs setting is declared for production only, in both configs', async () => {

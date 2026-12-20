@@ -3547,7 +3547,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         start: 'cold',
         checkout: 'existing',
         host: 'local',
-        route: 'local',
+        route: 'unknown',
         harness: 'unknown',
       })
       firstReply.mark(key, 'accepted')

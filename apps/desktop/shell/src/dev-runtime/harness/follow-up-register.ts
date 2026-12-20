@@ -236,7 +236,7 @@ export function registerFollowUpQueue(input: {
           start: 'warm',
           checkout: 'existing',
           host: 'local',
-          route: 'local',
+          route: 'unknown',
           harness: input.familyOf?.(run.installationId) ?? 'unknown',
           ...(run.modelId !== undefined ? { model: run.modelId } : {}),
         })

@@ -68,7 +68,7 @@ test('the real CLI boundary resolves a checkout revision and preserves the web b
     await runCloudflareBuildMain({ root, env: {}, spawnProcess: fakeSpawn })
     expect(process.exitCode).toBe(23)
   } finally {
-    process.exitCode = previousExitCode
+    process.exitCode = previousExitCode ?? 0
   }
   expect(seen.map(({ command }) => command)).toEqual(['bun', 'bun', 'git', 'bun'])
   expect(seen[3]?.env.DEPLOY_GIT_COMMIT_SHA).toBe(sha)

@@ -67,6 +67,7 @@
     // Guest links of one conversation (#409), on after two internal security reviews.
     // Mirrored in cloudflare.config.ts.
     "ADEA_GUEST_SHARES": "enabled",
+    "ADEA_GUEST_ORIGIN": "https://guest.octy.ink",
   },
   // Workers VPC service `octy-control-api` (Cloudflare Tunnel to control-api on Railway's private
   // network), used for the private CONTROL_PLANE_ORIGIN (src/server/control-plane-transport.ts).
@@ -116,9 +117,12 @@
   },
   // No workers.dev hostname: Access covers preview URLs only (see CLOUDFLARE.md).
   "workers_dev": false,
-  // The live Custom Domain, declared so a strict deploy does not abort on an undeclared route.
+  // The product and cookieless guest Custom Domains.
   // Mirrored in cloudflare.config.ts (`domains`), which is the deploy source.
-  "routes": [{ "pattern": "octy.ink", "custom_domain": true }],
+  "routes": [
+    { "pattern": "octy.ink", "custom_domain": true },
+    { "pattern": "guest.octy.ink", "custom_domain": true },
+  ],
   // Live value (behind the "All preview URLs" Access application). With a route declared the
   // implicit default is false, which strict mode reports against the live true. Mirrored in
   // cloudflare.config.ts (`previewUrls`).
