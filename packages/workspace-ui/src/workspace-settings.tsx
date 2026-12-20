@@ -222,6 +222,8 @@ export type WorkspaceSettingsPanelProps = {
   section: SettingsSection
   accountAuthenticated: boolean
   accountLabel: string
+  /** Why the last sign-in did not finish, while signed out; the row says it in place of its hint. */
+  accountIssue?: string
   agents: readonly AgentSummary[]
   busy: boolean
   /** Closes the Settings dialog. */
@@ -483,7 +485,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             description={
               props.accountAuthenticated
                 ? 'Saved to your account.'
-                : 'Sign in to keep this workspace across devices.'
+                : (props.accountIssue ?? 'Sign in to keep this workspace across devices.')
             }
           >
             <Button

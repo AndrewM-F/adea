@@ -225,6 +225,53 @@ export function writeDesktopAuthCallback(dataDir: string, callback: string): voi
   renameSync(temporary, target)
 }
 
+/**
+ * The shell log line for a callback receipt, naming this app's own callback (`adea-dev://` in the
+ * developer app). Only the typed reason is written: the URL and `detail` can carry its parameters.
+ */
+export function desktopAuthCallbackReceiptLine(
+  callbackUrl: DesktopCallbackUri,
+  receipt: DesktopAuthCallbackReceipt
+): string | undefined {
+  if (receipt.status === 'delivered') return `desktop shell: queued the ${callbackUrl} handoff`
+  if (receipt.status === 'rejected')
+    return `desktop shell: refused an ${callbackUrl} (${receipt.reason})`
+  return undefined
+}
+
+/** The shell log line for a handoff write that failed, by the error's code only. */
+export function desktopAuthCallbackQueueFailureLine(
+  callbackUrl: DesktopCallbackUri,
+  error: unknown
+): string {
+  // The error's own text is not logged: a filesystem error can echo the path and payload.
+  const code = error instanceof Error && 'code' in error ? String(error.code) : 'write failed'
+  return `desktop shell: could not queue the ${callbackUrl} handoff (${code})`
+}
+
+const SIGN_IN_FAILURE_REASON = /^[a-z][a-z_]{0,39}$/u
+
+/**
+ * The shell log line for a sign-in the renderer could not finish after the callback reached it
+ * (`desktop_auth_note_failure`). Only a reason code and an HTTP status are accepted, so nothing
+ * from the callback, the code exchange or the server's answer can reach the log.
+ */
+export function desktopSignInFailureLine(args: unknown): string {
+  const record = typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : {}
+  const reason =
+    typeof record.reason === 'string' && SIGN_IN_FAILURE_REASON.test(record.reason)
+      ? record.reason
+      : 'unknown'
+  const status =
+    typeof record.status === 'number' &&
+    Number.isInteger(record.status) &&
+    record.status >= 100 &&
+    record.status <= 599
+      ? `, HTTP ${record.status}`
+      : ''
+  return `desktop shell: sign-in did not finish (${reason}${status})`
+}
+
 export interface DesktopAuthCallbackReceiver {
   receive(delivery: DesktopAuthCallbackDelivery): Promise<DesktopAuthCallbackReceipt>
 }

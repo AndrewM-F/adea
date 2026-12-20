@@ -16,7 +16,7 @@ import {
 import type { JSX } from '@solidjs/web'
 import { createAsyncResource } from '../lib/async-resource'
 import type { AgentHqApiClient, ApiWorkspaceDeleteResponse } from '@adea-ai/api-client'
-import { DesktopAuthorizationDeniedError, type DesktopSession } from '@adea-ai/auth/desktop'
+import type { DesktopSession } from '@adea-ai/auth/desktop'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import type {
   WorkspacePlatformServices,
@@ -90,7 +90,8 @@ import {
 // registering here never offers the row on the web lane.
 registerDesktopWindowOpacity()
 import { desktopRuntime } from '../lib/desktop-runtime'
-import { createDesktopSignInWait } from '../lib/desktop-sign-in-wait'
+import { createDesktopSignInWait, desktopSignInRefusalMessage } from '../lib/desktop-sign-in-wait'
+import { desktopSignInFailure, desktopSignInFailureNote } from '../lib/desktop-sign-in-failure'
 import {
   DESKTOP_SIGN_IN_LINK_MESSAGE,
   startDesktopBrowserSignIn,
@@ -214,6 +215,10 @@ export function DesktopWorkspaceEntry(props: {
   const [message, setMessage] = createSignal<StartMessage>({ busy: 'Opening your workspace' })
   // The sign-in link to copy when the system browser did not open; cleared when the attempt ends.
   const [signInLink, setSignInLink] = createSignal<string | undefined>()
+  // Why the last sign-in did not finish: a toast with Sign in, and Settings › Account, say it even
+  // while a workspace is open (the start surface's sentence is hidden then). Each failure is a new
+  // object, so a second failure with the same reason shows its toast again.
+  const [signInIssue, setSignInIssue] = createSignal<{ message: string } | undefined>()
   const [workspaceState, setWorkspaceState] = createSignal<DesktopWorkspaceBootstrap | null>(null)
   const [session, setSession] = createSignal<DesktopSession | undefined>()
   const [pendingRestoredSession, setPendingRestoredSession] = createSignal<DesktopSession>()
@@ -298,6 +303,7 @@ export function DesktopWorkspaceEntry(props: {
       void runtime.cancelAuthorization().catch(() => undefined)
       setStatus(previous)
       setMessage(sentence)
+      setSignInIssue({ message: sentence })
     },
   })
   // Each cloud workspace owns its own Dev partition: the shell selects the
@@ -543,14 +549,18 @@ export function DesktopWorkspaceEntry(props: {
         const sessionState = await runtime.sessionManager.completeSignIn(exchange)
         if (sessionState.status !== 'authenticated') throw new Error('Authentication failed')
         setAccountGoneNotice(false)
+        setSignInIssue(undefined)
         await openWorkspace(sessionState.session)
       } catch (error) {
-        setStatus('failed')
-        setMessage(
-          error instanceof DesktopAuthorizationDeniedError
-            ? 'ADEA is in early access.'
-            : 'Sign-in link expired. Your workspace is unchanged.'
+        const failure = desktopSignInFailure(error)
+        // The reason code (and HTTP status) only, never the callback or the server's answer, goes
+        // to the shell's lasting log so a failed sign-in can be diagnosed afterwards.
+        void invoke('desktop_auth_note_failure', desktopSignInFailureNote(failure)).catch(
+          () => undefined
         )
+        setStatus('failed')
+        setMessage(failure.message)
+        setSignInIssue({ message: failure.message })
       }
     }
 
@@ -585,9 +595,13 @@ export function DesktopWorkspaceEntry(props: {
     })
 
     // A refused callback never reaches the handoff, so it is announced on its own (#267).
-    void listen<{ reason?: string } | null>('desktop-auth-callback-refused', (event) =>
-      signInWait.refuse(event?.payload?.reason)
-    ).then((dispose) => {
+    // With no sign-in waiting (a link opened again after it was used) the wait has nothing to
+    // abandon, so the refusal is said on its own.
+    void listen<{ reason?: string } | null>('desktop-auth-callback-refused', (event) => {
+      const reason = event?.payload?.reason
+      if (!signInWait.refuse(reason))
+        setSignInIssue({ message: desktopSignInRefusalMessage(reason) })
+    }).then((dispose) => {
       if (disposed) return dispose()
       unlistenRefused = dispose
     })
@@ -620,6 +634,7 @@ export function DesktopWorkspaceEntry(props: {
     const previous = signInWait.previous() ?? status()
     signInWait.settle()
     setSignInLink(undefined)
+    setSignInIssue(undefined)
     setStatus('opening')
     setMessage({ busy: 'Opening your system browser' })
     try {
@@ -744,6 +759,16 @@ export function DesktopWorkspaceEntry(props: {
       </Button>
     ),
   }))
+  createStateToast(signInIssue, (issue) => ({
+    title: issue.message,
+    tone: 'warning',
+    persistent: true,
+    action: () => (
+      <Button variant="outline" size="sm" disabled={busy()} onClick={() => void beginSignIn()}>
+        Sign in
+      </Button>
+    ),
+  }))
   createStateToast(
     () => (accountGoneNotice() ? true : undefined),
     () => ({ title: DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE, tone: 'info' })
@@ -826,6 +851,7 @@ export function DesktopWorkspaceEntry(props: {
                 nativeInventoryAuthorizationContext={nativeInventoryAuthorizationContext()}
                 nativeInventoryContext={nativeInventoryContext}
                 onBeginSignIn={beginSignIn}
+                signInIssue={signInIssue()?.message}
                 onSignOut={signOut}
                 onSessionEnded={signOutEndedSession}
                 onUpdatesOpenChange={setUpdatesOpen}
@@ -881,6 +907,8 @@ function DesktopWorkspace(props: {
     generation: number
   }
   onBeginSignIn: () => Promise<void>
+  /** Why the last sign-in did not finish, for Settings › Account. */
+  signInIssue?: string | undefined
   onSignOut: () => Promise<void>
   /** Signs out of a session the cloud no longer resolves, only while it is still this app's. */
   onSessionEnded: (ended: DesktopSession) => Promise<boolean>
@@ -1221,6 +1249,7 @@ function DesktopWorkspace(props: {
           authenticated: signedIn(),
           busy: props.busy,
           label: accountLabel(),
+          ...(props.signInIssue && !signedIn() ? { issue: props.signInIssue } : {}),
           onOpenUpdates: () => props.onUpdatesOpenChange(true),
           onSignIn: () => void props.onBeginSignIn(),
           onSignOut: () => void props.onSignOut(),

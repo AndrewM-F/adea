@@ -1,4 +1,5 @@
-// The desktop's wait for a browser sign-in to come back through adea://auth/callback (#267).
+// The desktop's wait for a browser sign-in to come back through its callback, adea://auth/callback
+// (adea-dev:// in the developer app) (#267).
 //
 // A callback the shell refuses (no-pending-attempt, replay, wrong-instance, binding-failed,
 // malformed, ...) never reaches the handoff, and one the browser never sends never arrives at all.
@@ -15,11 +16,16 @@ export const DESKTOP_SIGN_IN_WAIT_MS = 5 * 60 * 1_000 + 5_000
 export const DESKTOP_SIGN_IN_TIMEOUT_MESSAGE =
   'Sign-in didn’t finish in time. Nothing changed. Sign in again.'
 
-/** The sentence a refused `adea://auth/callback` shows, by the shell's typed reason. */
+/** What a sign-in link opened again after it was used says, with a Sign in action beside it. */
+export const DESKTOP_SIGN_IN_LINK_USED_MESSAGE =
+  'This sign-in link was already used. Click Sign in to get a new one.'
+
+/** The sentence a refused sign-in callback shows, by the shell's typed reason. */
 export function desktopSignInRefusalMessage(reason: string | undefined): string {
   switch (reason) {
     case 'no-pending-attempt':
     case 'replay':
+      return DESKTOP_SIGN_IN_LINK_USED_MESSAGE
     case 'binding-failed':
       return 'That sign-in link was already used or has expired. Sign in again.'
     case 'wrong-instance':
@@ -36,8 +42,11 @@ export type DesktopSignInWait<Status> = {
   start(previous: Status): void
   /** The callback arrived: stop waiting without abandoning. */
   settle(): void
-  /** The shell refused a callback: abandon with the reason's sentence. No-op when not waiting. */
-  refuse(reason: string | undefined): void
+  /**
+   * The shell refused a callback: abandon with the reason's sentence. False when no sign-in was
+   * waiting (a used link opened again), so the caller says the refusal on its own.
+   */
+  refuse(reason: string | undefined): boolean
   /** The status the in-flight sign-in started from, if one is in flight. */
   previous(): Status | undefined
 }
@@ -62,6 +71,7 @@ export function createDesktopSignInWait<Status>(options: {
   const abandon = (message: string) => {
     const was = stop()
     if (was) options.onAbandon(was.previous, message)
+    return was !== undefined
   }
 
   return {
@@ -77,7 +87,7 @@ export function createDesktopSignInWait<Status>(options: {
       stop()
     },
     refuse(reason) {
-      abandon(desktopSignInRefusalMessage(reason))
+      return abandon(desktopSignInRefusalMessage(reason))
     },
     previous() {
       return current?.previous

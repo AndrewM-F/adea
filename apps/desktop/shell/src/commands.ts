@@ -22,6 +22,7 @@ import {
   type DesktopAuthKeychainPort,
   type DesktopAuthStore,
 } from './desktop-auth-store'
+import { desktopSignInFailureLine } from './auth-callback'
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
 import { NO_SYSTEM_THEME, type SystemThemeHost } from './system-theme'
 import type { WindowOpacityHost } from './window-opacity'
@@ -399,6 +400,11 @@ async function profileCall<T>(run: () => Promise<T>): Promise<T> {
 export function createCommandSurface(
   dataDir: string,
   options?: {
+    /**
+     * The shell's lasting log (shell-log.ts). `desktop_auth_note_failure` writes there, so a
+     * sign-in that did not finish can be diagnosed afterwards. Defaults to the console.
+     */
+    log?: (line: string) => void
     macPermissions?: MacPermissionService
     /**
      * Settings › Notifications (`notifications_status`, `notifications_open_settings`,
@@ -1287,6 +1293,11 @@ export function createCommandSurface(
     },
     voice: (args) => runVoiceCommand(options?.voice, args, { microphone: macPermissions }),
     desktop_prompt_link_take: () => options?.promptLinks?.take() ?? null,
+    // Why a sign-in did not finish after its callback arrived: a reason code and HTTP status only.
+    desktop_auth_note_failure: (args) => {
+      ;(options?.log ?? ((line: string) => console.error(line)))(desktopSignInFailureLine(args))
+      return null
+    },
     desktop_auth_take_callback: () => {
       const callback = readJson('auth-callback.json') as string | null
       if (callback) clear('auth-callback.json')

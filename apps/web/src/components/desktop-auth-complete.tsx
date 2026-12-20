@@ -114,12 +114,14 @@ export function DesktopAuthComplete() {
         </span>
         <p class="auth-eyebrow">Sign-in successful</p>
         <Heading as="h1" size="display" data-auth-title id="desktop-auth-complete-title">
-          You’re all set
+          One more step
         </Heading>
+        {/* Signing in is not finished until ADEA takes the link: the button is the step, so the
+            page says so plainly rather than reading as done. */}
         <p class="auth-introduction" role="status" aria-live="polite">
           {status() === 'opened'
             ? 'Opening ADEA. You can close this tab.'
-            : 'Open ADEA to continue. You can close this tab after.'}
+            : 'Click Open ADEA to finish signing in.'}
         </p>
         <Button type="button" onClick={openDesktopApp}>
           Open ADEA

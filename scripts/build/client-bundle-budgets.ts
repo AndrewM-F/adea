@@ -1111,7 +1111,14 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 2026-12-19: main 576cf345 merged into steering (!1932, with the locked review), re-measured
   // with `bun apps/desktop/scripts/client.ts`: 9,110,649 raw / 3,094,551 gzip / 738 files; every
   // view stays inside its cap.
-  total: { rawBytes: 9_110_649, gzipBytes: 3_094_784, fileCount: 738 },
+  // 2026-12-20: a desktop sign-in that did not finish says why in a toast and Settings › Account,
+  // and a sign-in link opened again says it was already used. Re-measured with
+  // `bun apps/desktop/scripts/client.ts` on main 34a29b35: 9,113,073 raw / 3,095,423 gzip / 738
+  // files (+2,424 raw / +872 gzip on the previous total, no new files). Dev terminal 1,135,226 raw
+  // (unchanged) / 359,844 gzip (+15) and Dev editor 898,998 raw (unchanged) / 315,736 gzip (+1): the
+  // entry chunk's renamed import. The total and those two gzip caps are set to the measured build,
+  // the total's gzip rounded up to 256 bytes.
+  total: { rawBytes: 9_113_073, gzipBytes: 3_095_552, fileCount: 738 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
@@ -1120,8 +1127,8 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
     devShell: { rawBytes: 515_550, gzipBytes: 189_564 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_135_226, gzipBytes: 359_829 },
-    devEditor: { rawBytes: 898_998, gzipBytes: 315_735 },
+    devTerminal: { rawBytes: 1_135_226, gzipBytes: 359_844 },
+    devEditor: { rawBytes: 898_998, gzipBytes: 315_736 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }

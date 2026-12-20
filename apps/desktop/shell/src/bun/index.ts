@@ -52,6 +52,8 @@ import {
   DESKTOP_AUTH_CALLBACK_READY_EVENT,
   DESKTOP_AUTH_CALLBACK_REFUSED_EVENT,
   createDesktopAuthCallbackReceiver,
+  desktopAuthCallbackQueueFailureLine,
+  desktopAuthCallbackReceiptLine,
   desktopAuthCallbackUrl,
   writeDesktopAuthCallback,
   type DesktopAuthorizationAttempt,
@@ -1370,6 +1372,8 @@ automationStepWorker.start()
 // An agent's standing rules (#448), kept by this machine's Pi host under its tool policy.
 const standingRules = createStandingRulesHost({ host: () => piDevice.localHost() })
 const baseInvoke = createCommandSurface(DATA_DIR, {
+  // Lines worth keeping after the fact, such as why a sign-in did not finish.
+  log: shellLog,
   promptLinks: { take: () => promptLinkInbox.take() },
   macPermissions,
   appWindows,
@@ -1576,12 +1580,7 @@ const authCallbackReceiver = createDesktopAuthCallbackReceiver({
       // handoff, so a later delivery may retry safely.
       writeDesktopAuthCallback(DATA_DIR, callback)
     } catch (error) {
-      // The error's own text is not logged: a filesystem error can echo the path and payload.
-      shellLog(
-        `desktop shell: could not queue the adea://auth/callback handoff (${
-          error instanceof Error && 'code' in error ? String(error.code) : 'write failed'
-        })`
-      )
+      shellLog(desktopAuthCallbackQueueFailureLine(AUTH_CALLBACK_URL, error))
       return 'failed'
     }
     try {
@@ -1595,11 +1594,10 @@ const authCallbackReceiver = createDesktopAuthCallbackReceiver({
     return 'delivered'
   },
   onReceipt: (receipt) => {
-    if (receipt.status === 'delivered') {
-      shellLog('desktop shell: queued the adea://auth/callback handoff')
-    } else if (receipt.status === 'rejected') {
-      // The typed reason only; `detail` and the URL can carry callback parameters.
-      shellLog(`desktop shell: refused an adea://auth/callback (${receipt.reason})`)
+    // The typed reason only, under this app's own scheme (`adea-dev://` in the developer app).
+    const line = desktopAuthCallbackReceiptLine(AUTH_CALLBACK_URL, receipt)
+    if (line) shellLog(line)
+    if (receipt.status === 'rejected') {
       try {
         gateway.publish(DESKTOP_AUTH_CALLBACK_REFUSED_EVENT, { reason: receipt.reason })
       } catch {
