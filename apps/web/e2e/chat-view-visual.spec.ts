@@ -7,8 +7,9 @@
 // inside the pinned Playwright container so rendering stays reproducible.
 // The captures render the development-only ChatView fixture
 // (`/?view=agent&chatE2e=visual`), so no database or runtime is needed — only
-// the bootstrap request is mocked.
+// the empty workspace APIs are mocked.
 import { expect, test, type Page } from './helpers/visual'
+import { serveEmptyWorkspaceApi } from './helpers/empty-workspace-api'
 
 const workspace = {
   id: 'workspace-chat-visual-e2e',
@@ -61,16 +62,10 @@ for (const state of states) {
       test(`ChatView ${state} ${theme} ${viewport.name}`, async ({ page }) => {
         await page.setViewportSize({ width: viewport.width, height: viewport.height })
         await applyTheme(page, theme)
-        await page.route('**/api/workspaces/bootstrap', (route) =>
-          route.fulfill({
-            contentType: 'application/json',
-            json: {
-              activeWorkspace: workspace,
-              principal: { temporary: true, userId: 'chat-visual-user' },
-              workspaces: [workspace],
-            },
-          })
-        )
+        await serveEmptyWorkspaceApi(page, {
+          workspace,
+          principal: { temporary: true, userId: 'chat-visual-user' },
+        })
 
         // The fixture's events are dated 2026-09-22T10:00Z and the turn shows how long it has been
         // working; a real clock made that read "1744h 46m" and grow every minute. Pin the clock to
@@ -82,6 +77,11 @@ for (const state of states) {
         await expect(fixture).toHaveAttribute('data-chat-visual-state', state)
         await expect(page.locator('[data-dev-chat]')).toBeVisible()
         await forceResolvedTheme(page, theme)
+        if (viewport.name === 'desktop') {
+          await expect(
+            page.getByText('No tasks yet. Add one below, or ask Octy in a conversation.')
+          ).toBeVisible()
+        }
 
         // This fixture has no authoritative Control Plane decision seam.
         // Preserve the ordinary composer without offering unwired launch controls.
@@ -126,16 +126,10 @@ test('ChatView keeps an existing transcript row mounted when a stream event is a
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await applyTheme(page, 'light')
-  await page.route('**/api/workspaces/bootstrap', (route) =>
-    route.fulfill({
-      contentType: 'application/json',
-      json: {
-        activeWorkspace: workspace,
-        principal: { temporary: true, userId: 'chat-visual-user' },
-        workspaces: [workspace],
-      },
-    })
-  )
+  await serveEmptyWorkspaceApi(page, {
+    workspace,
+    principal: { temporary: true, userId: 'chat-visual-user' },
+  })
 
   await page.goto('/?view=agent&chatE2e=visual&chatState=streaming')
   await expect(page.locator('[data-chat-visual-state="streaming"]')).toBeVisible({

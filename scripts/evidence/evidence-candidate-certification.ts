@@ -9,9 +9,9 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -294,8 +294,7 @@ export interface JourneyConsumer {
 export interface InstalledDependencies {
   readonly installed: boolean
   readonly reason?: string
-  readonly workspaces?: number
-  readonly linked?: string[]
+  readonly exitCode?: number | null
 }
 
 /** One lane's journey over a clean checkout of the certification base. */
@@ -1626,105 +1625,35 @@ function workspaceDirectoriesEffect(root: string): Effect.Effect<string[], HostO
 }
 
 /**
- * Creates one `node_modules` scope in the clean checkout.
- *
- * A third-party entry is a link to the installed tree, so the clean checkout
- * resolves the same pinned dependency without copying it. A workspace package
- * is a link to the checkout's own package directory, so the clean checkout
- * resolves its own source and not the working tree's.
- */
-function linkScopeEffect(
-  checkoutRoot: string,
-  scopeTarget: string,
-  sourceScope: string,
-  scopeName = '@adea-ai'
-): Effect.Effect<string[], HostOperationFailure> {
-  return Effect.gen(function* () {
-    const linked: string[] = []
-    if (!(yield* hostSync(() => existsSync(sourceScope)))) return linked
-    yield* hostSync(() => mkdirSync(scopeTarget, { recursive: true }))
-    const names = yield* hostSync(() => readdirSync(sourceScope))
-    for (const name of names) {
-      const source = join(sourceScope, name)
-      const target = join(scopeTarget, name)
-      const local = yield* localPackageByNameEffect(checkoutRoot, `${scopeName}/${name}`)
-      if (local !== null) {
-        yield* hostSync(() =>
-          symlinkSync(relative(scopeTarget, join(checkoutRoot, local.directory)), target)
-        )
-        linked.push(`workspace:${name}`)
-        continue
-      }
-      yield* hostSync(() => symlinkSync(source, target))
-    }
-    return linked
-  })
-}
-
-/**
- * Installs the dependency tree into the clean checkout.
- *
- * The root tree and every workspace's own tree are resolved, because Bun
- * resolves a workspace dependency through the depending package's
- * `node_modules`. Third-party dependencies are linked to the installed tree
- * rather than copied, so the run does not duplicate the whole tree; the
- * workspace packages themselves are linked to the checkout's own packages.
+ * Install the exact lockfile exported from the candidate. Resolving a third-party preload
+ * through the working checkout's dependency tree would make the run depend on another revision.
  */
 function installWorkspaceDependenciesEffect(
-  sourceRoot: string,
   checkoutRoot: string
 ): Effect.Effect<InstalledDependencies, HostOperationFailure> {
-  return Effect.gen(function* () {
-    const source = join(sourceRoot, 'node_modules')
-    if (!(yield* hostSync(() => existsSync(source)))) {
-      return { installed: false, reason: 'the repository has no installed node_modules tree' }
+  return hostSync(() => {
+    if (!existsSync(join(checkoutRoot, 'bun.lock'))) {
+      return { installed: false, reason: 'the pinned candidate has no bun.lock' }
     }
-    const rootTarget = join(checkoutRoot, 'node_modules')
-    yield* hostSync(() => {
-      rmSync(rootTarget, { recursive: true, force: true })
-      mkdirSync(rootTarget, { recursive: true })
+    const result = spawnSync('bun', ['install', '--frozen-lockfile'], {
+      cwd: checkoutRoot,
+      encoding: 'utf8',
+      timeout: 300_000,
+      maxBuffer: 32 * 1024 * 1024,
     })
-    const linked: string[] = []
-    for (const name of yield* hostSync(() => readdirSync(source))) {
-      if (name === '@adea-ai') continue
-      yield* hostSync(() => symlinkSync(join(source, name), join(rootTarget, name)))
-    }
-    linked.push(
-      ...(yield* linkScopeEffect(
-        checkoutRoot,
-        join(rootTarget, '@adea-ai'),
-        join(source, '@adea-ai')
-      ))
-    )
-    const workspaces: string[] = []
-    for (const workspace of yield* workspaceDirectoriesEffect(sourceRoot)) {
-      const from = join(sourceRoot, workspace, 'node_modules')
-      if (!(yield* hostSync(() => existsSync(from)))) continue
-      const to = join(checkoutRoot, workspace, 'node_modules')
-      yield* hostSync(() => {
-        rmSync(to, { recursive: true, force: true })
-        mkdirSync(to, { recursive: true })
-      })
-      for (const name of yield* hostSync(() => readdirSync(from))) {
-        if (name === '@adea-ai') continue
-        yield* hostSync(() => symlinkSync(join(from, name), join(to, name)))
+    if (result.status !== 0 || result.error) {
+      return {
+        installed: false,
+        exitCode: result.status,
+        reason: 'the pinned candidate frozen dependency installation failed',
       }
-      linked.push(
-        ...(yield* linkScopeEffect(checkoutRoot, join(to, '@adea-ai'), join(from, '@adea-ai'))).map(
-          (entry) => `${workspace}/${entry}`
-        )
-      )
-      workspaces.push(workspace)
     }
-    return { installed: true, workspaces: workspaces.length, linked }
+    return { installed: true, exitCode: 0 }
   })
 }
 
-export function installWorkspaceDependencies(
-  sourceRoot: string,
-  checkoutRoot: string
-): InstalledDependencies {
-  return runHostSync(installWorkspaceDependenciesEffect(sourceRoot, checkoutRoot))
+export function installWorkspaceDependencies(checkoutRoot: string): InstalledDependencies {
+  return runHostSync(installWorkspaceDependenciesEffect(checkoutRoot))
 }
 
 /**
@@ -1953,10 +1882,12 @@ function testRuntimeArgumentsEffect(
             preload.startsWith('.') || isAbsolute(preload)
               ? resolve(directory, preload)
               : yield* hostSync(() => createRequire(path).resolve(preload))
-          if (
-            !resolved.startsWith(checkoutRoot + sep) ||
-            !(yield* hostSync(() => existsSync(resolved)))
+          const insideCandidate = yield* hostSync(
+            () =>
+              existsSync(resolved) &&
+              realpathSync(resolved).startsWith(realpathSync(checkoutRoot) + sep)
           )
+          if (!insideCandidate)
             return yield* failWith(
               new Error('the native test preload is not in the pinned candidate')
             )
@@ -1997,7 +1928,6 @@ export interface CleanCheckoutJourneyOptions {
   readonly checkout: CertificationCheckout
   readonly baseHead: string
   readonly files: readonly string[]
-  readonly sourceRoot: string
   readonly kind?: string
   readonly conditions?: string | null
   readonly timeoutMs?: number
@@ -2010,7 +1940,6 @@ function runCleanCheckoutJourneyEffect({
   checkout,
   baseHead,
   files,
-  sourceRoot,
   kind = 'clean-checkout',
   conditions = null,
   timeoutMs = 300_000,
@@ -2041,7 +1970,19 @@ function runCleanCheckoutJourneyEffect({
           detail: { missing: exported.missing.slice(0, 20), extra: exported.extra.slice(0, 20) },
         }
       }
-      const dependencies = yield* installWorkspaceDependenciesEffect(sourceRoot, checkoutRoot)
+      const dependencies = yield* installWorkspaceDependenciesEffect(checkoutRoot)
+      if (!dependencies.installed) {
+        return {
+          kind,
+          status: 'failed',
+          command: 'bun install --frozen-lockfile',
+          exitCode: dependencies.exitCode ?? 1,
+          checkout: checkoutRoot,
+          dependencies,
+          results,
+          reason: dependencies.reason ?? 'the pinned dependencies could not be installed',
+        }
+      }
       const builds = yield* requiredBuildsEffect(checkoutRoot, files)
       const buildResults =
         builds.length === 0 ? [] : yield* hostSync(() => buildPackages(checkoutRoot, builds))
@@ -2893,7 +2834,18 @@ function runDisposableIntegrationJourneyEffect({
       yield* hostSync(() => mkdirSync(junitRoot, { recursive: true }))
       const results: JourneyTestResult[] = []
       yield* exportCleanCheckoutEffect(checkout, baseHead, checkoutRoot)
-      yield* installWorkspaceDependenciesEffect(checkout.root, checkoutRoot)
+      const dependencies = yield* installWorkspaceDependenciesEffect(checkoutRoot)
+      if (!dependencies.installed) {
+        return {
+          kind: 'disposable-integration',
+          status: 'failed',
+          command: 'bun install --frozen-lockfile',
+          exitCode: dependencies.exitCode ?? 1,
+          dependencies,
+          results,
+          reason: dependencies.reason ?? 'the pinned dependencies could not be installed',
+        }
+      }
       const builds = yield* requiredBuildsEffect(checkoutRoot, files)
       const buildResults =
         builds.length === 0 ? [] : yield* hostSync(() => buildPackages(checkoutRoot, builds))
@@ -2969,6 +2921,7 @@ function runDisposableIntegrationJourneyEffect({
       return {
         kind: 'disposable-integration',
         status: journeyStatus(results),
+        dependencies,
         command: `bun test --conditions=react-server <file> (disposable loopback database)`,
         exitCode: journeyStatus(results) === 'passed' ? 0 : 1,
         builds: buildResults,
@@ -3509,7 +3462,6 @@ function runCertificationCommandEffect(
           checkout,
           baseHead,
           files: lane.map((file) => file.path),
-          sourceRoot: repoRoot,
         })
       )
       journeys.push(journey)
@@ -3528,7 +3480,6 @@ function runCertificationCommandEffect(
             checkout,
             baseHead,
             files: discoveredLaneFiles,
-            sourceRoot: repoRoot,
             kind: 'discovered',
           })
         )
@@ -3544,7 +3495,6 @@ function runCertificationCommandEffect(
             checkout,
             baseHead,
             files: browser,
-            sourceRoot: repoRoot,
             kind: 'browser-condition',
             conditions: 'browser',
           })
