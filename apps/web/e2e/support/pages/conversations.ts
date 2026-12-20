@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 
-/** The Agent view: the conversation sidebar, the main pane and the Threads sidebar. */
+/** The Agent view: the conversation sidebar, the main pane and the Tasks sidebar. */
 export class Conversations {
   readonly sidebar: Locator
   readonly tasks: Locator

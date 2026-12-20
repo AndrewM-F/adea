@@ -176,7 +176,7 @@ test('Agent view puts Tasks in the right sidebar instead of the developer utilit
   const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
   await expect(tasksPanel).toBeVisible()
   await expect(page.getByLabel('Shared developer utilities')).toHaveCount(0)
-  await expect(tasksPanel.getByText('No tasks yet.', { exact: false })).toBeVisible()
+  await expect(tasksPanel.getByText('Open a workspace to see its tasks.')).toBeVisible()
 
   await page.getByRole('button', { name: 'Collapse tasks', exact: true }).click()
   await expect(tasksPanel).toHaveCount(0)
