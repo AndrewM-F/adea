@@ -11,6 +11,8 @@ import {
   taskPrompt,
   taskRunBlockedCopy,
   taskRunHeldCopy,
+  TASK_RUN_PAYER_COPY,
+  type TaskPayerRequest,
 } from '../../src/task-agent-runner'
 import type { BackgroundWorkHold } from '../../src/platform'
 import { taskWriteFailureCopy } from '../../src/task-presentation'
@@ -193,6 +195,8 @@ describe('the task runner', () => {
         const [tasks] = createSignal<readonly TaskSummary[]>([current])
         createTaskAgentRunner({
           client: client as never,
+          // The person confirms the payer whenever the gate asks.
+          confirmPayer: async () => true,
           enabled: () => true,
           workspaceId: () => 'w',
           tasks,
@@ -296,6 +300,8 @@ describe('the task runner', () => {
       const dispose = createRoot((stop) => {
         createTaskAgentRunner({
           client: client as never,
+          // The person confirms the payer whenever the gate asks.
+          confirmPayer: async () => true,
           enabled: () => true,
           workspaceId: () => 'w',
           tasks: () => [task({ id: `t-${label}`, conversation: { channelId: 'c3' } })],
@@ -398,6 +404,8 @@ describe('the task runner', () => {
           const [tasks] = createSignal<readonly TaskSummary[]>([current])
           createTaskAgentRunner({
             client: client as never,
+            // The person confirms the payer whenever the gate asks.
+            confirmPayer: async () => true,
             enabled: () => true,
             workspaceId: () => 'w',
             tasks,
@@ -485,6 +493,8 @@ describe('the task runner', () => {
       const dispose = createRoot((stop) => {
         createTaskAgentRunner({
           client: client as never,
+          // The person confirms the payer whenever the gate asks.
+          confirmPayer: async () => true,
           enabled: () => true,
           workspaceId: () => 'w',
           tasks: () => [current],
@@ -557,6 +567,8 @@ describe('the task runner', () => {
     const dispose = createRoot((stop) => {
       createTaskAgentRunner({
         client: client as never,
+        // The person confirms the payer whenever the gate asks.
+        confirmPayer: async () => true,
         enabled: () => true,
         workspaceId: () => 'w',
         tasks: rows,
@@ -608,6 +620,8 @@ describe('the task runner', () => {
     const dispose = createRoot((stop) => {
       runner = createTaskAgentRunner({
         client: client as never,
+        // The person confirms the payer whenever the gate asks.
+        confirmPayer: async () => true,
         enabled: () => true,
         workspaceId: () => 'w',
         tasks: () => [current],
@@ -663,6 +677,8 @@ function harness(holds: readonly (BackgroundWorkHold | Error)[]) {
   const dispose = createRoot((stop) => {
     runner = createTaskAgentRunner({
       client: client as never,
+      // The person confirms the payer whenever the gate asks.
+      confirmPayer: async () => true,
       enabled: () => true,
       workspaceId: () => 'w',
       tasks: () => [current],
@@ -858,6 +874,8 @@ describe("a task's follow-ups", () => {
     const dispose = createRoot((stop) => {
       createTaskAgentRunner({
         client: client as never,
+        // The person confirms the payer whenever the gate asks.
+        confirmPayer: async () => true,
         enabled: () => true,
         workspaceId: () => 'w',
         tasks: () => [current],
@@ -910,6 +928,8 @@ describe("a task's follow-ups", () => {
     const dispose = createRoot((stop) => {
       runner = createTaskAgentRunner({
         client: client as never,
+        // The person confirms the payer whenever the gate asks.
+        confirmPayer: async () => true,
         enabled: () => true,
         workspaceId: () => 'w',
         tasks: () => [current],
@@ -925,5 +945,178 @@ describe("a task's follow-ups", () => {
     expect(dispatched).toBe(false)
     expect(runner.note('t10')).toBeUndefined()
     dispose()
+  })
+})
+
+/** Lets every pending timer and promise of a runner pass settle. */
+const drain = async () => {
+  for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0))
+}
+
+describe('the payer gate on a task Octy starts', () => {
+  const prepared = {
+    state: 'prepared',
+    executionId: 'e',
+    attemptId: 'a',
+    selectionRef: 's',
+    selectionRevision: 1,
+  }
+  const funding = {
+    state: 'ready',
+    provider: 'opencode-go',
+    providerModel: 'deepseek-v4.1-flash',
+    authKind: 'api_key',
+    fundingOwner: { displayName: 'Your key' },
+  }
+  function payerHarness(options: { turn?: { state: string; dispatchId?: string } } = {}) {
+    const calls: string[] = []
+    let current = task({ id: 'tp', conversation: { channelId: 'cp' } })
+    let turn = options.turn ?? { state: 'blocked' }
+    const client = {
+      getTask: async () => ({ task: current }),
+      createMessage: async () => ({ message: { id: 'mp' }, leadTurn: { intentId: 'ip' } }),
+      getLeadTurnStatus: async () => ({ leadTurn: turn }),
+      prepareLeadTurn: async () => {
+        calls.push('prepare')
+        turn = prepared
+        return { leadTurn: prepared }
+      },
+      getModelSelectionFunding: async () => ({ funding }),
+      assignTask: async () => {
+        calls.push('assign')
+        current = { ...current, agentId: LEAD, version: current.version + 1 }
+        return { task: current }
+      },
+      startTask: async () => {
+        calls.push('start')
+        current = { ...current, lifecycleState: 'in_progress', version: current.version + 1 }
+        // A turn the person already started finishes once the task is claimed.
+        if (turn.dispatchId) turn = { state: 'completed', dispatchId: turn.dispatchId }
+        return { task: current }
+      },
+      dispatchLeadTurn: async () => {
+        calls.push('dispatch')
+        turn = { state: 'completed', dispatchId: 'd' }
+        return { leadTurn: { state: 'running', dispatchId: 'd' } }
+      },
+      reviewTask: async () => {
+        calls.push('review')
+        current = { ...current, lifecycleState: 'in_review', version: current.version + 1 }
+        return { task: current }
+      },
+    }
+    return { calls, client, current: () => current }
+  }
+
+  test('without a confirmation, a task added from the sidebar never starts a run', async () => {
+    const { calls, client, current } = payerHarness()
+    let runner: ReturnType<typeof createTaskAgentRunner> | undefined
+    const dispose = createRoot((stop) => {
+      runner = createTaskAgentRunner({
+        client: client as never,
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: () => [current()],
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => {},
+      })
+      return stop
+    })
+    flush()
+    await drain()
+    dispose()
+    expect(calls).toEqual(['prepare'])
+    expect(current().lifecycleState).toBe('queued')
+    expect(runner!.note('tp')).toEqual({ tone: 'blocked', text: TASK_RUN_PAYER_COPY })
+  })
+
+  test('the gate is shown the model and payer; Not now holds the task and is not asked again', async () => {
+    const { calls, client, current } = payerHarness()
+    const asked: TaskPayerRequest[] = []
+    let clock = 0
+    const [rows, setRows] = createSignal<TaskSummary[]>([current()])
+    const dispose = createRoot((stop) => {
+      createTaskAgentRunner({
+        client: client as never,
+        confirmPayer: async (request) => {
+          asked.push(request)
+          return false
+        },
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: rows,
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => {},
+        now: () => clock,
+      })
+      return stop
+    })
+    flush()
+    await drain()
+    clock += 60_000
+    setRows([current()])
+    flush()
+    await drain()
+    dispose()
+    expect(asked).toHaveLength(1)
+    expect(asked[0]!.funding.providerModel).toBe('deepseek-v4.1-flash')
+    expect(asked[0]!.intentId).toBe('ip')
+    expect(calls).not.toContain('dispatch')
+    expect(calls).not.toContain('start')
+    expect(current().lifecycleState).toBe('queued')
+  })
+
+  test('confirmed, the run starts, and each move lands in the cache: Working, then review', async () => {
+    const { calls, client, current } = payerHarness()
+    const settled: string[] = []
+    const dispose = createRoot((stop) => {
+      createTaskAgentRunner({
+        client: client as never,
+        confirmPayer: async () => true,
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: () => [task({ id: 'tp', conversation: { channelId: 'cp' } })],
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => {},
+        settle: (_w, moved) => settled.push(moved.lifecycleState),
+        sleep: async () => {},
+      })
+      return stop
+    })
+    flush()
+    await drain()
+    dispose()
+    expect(calls).toEqual(['prepare', 'assign', 'start', 'dispatch', 'review'])
+    // Never back to queued (On hold) between the start and review.
+    expect(settled).toEqual(['queued', 'in_progress', 'in_review'])
+    expect(current().lifecycleState).toBe('in_review')
+  })
+
+  test('a turn the person started from the conversation is taken without asking again', async () => {
+    const { calls, client } = payerHarness({ turn: { state: 'running', dispatchId: 'd' } })
+    let asked = 0
+    const dispose = createRoot((stop) => {
+      createTaskAgentRunner({
+        client: client as never,
+        confirmPayer: async () => {
+          asked += 1
+          return true
+        },
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: () => [task({ id: 'tp', conversation: { channelId: 'cp' } })],
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => {},
+        sleep: async () => {},
+      })
+      return stop
+    })
+    flush()
+    await drain()
+    dispose()
+    expect(asked).toBe(0)
+    expect(calls.slice(0, 2)).toEqual(['assign', 'start'])
+    expect(calls).not.toContain('dispatch')
+    expect(calls).not.toContain('prepare')
   })
 })

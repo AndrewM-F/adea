@@ -12,7 +12,12 @@ import {
   untrack,
 } from 'solid-js'
 import { type ComponentProps } from '@solidjs/web'
-import { settledData, useArtifactBackfill, usePrefetchChannelMessages } from '@adea-ai/data'
+import {
+  settledData,
+  useArtifactBackfill,
+  usePrefetchChannelMessages,
+  useSettleTask,
+} from '@adea-ai/data'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 
@@ -25,7 +30,7 @@ import { highlightSetting } from './settings-highlight'
 import type { SettingsSearchEntry } from './settings-search'
 import { machineSelection, publishThisMachineDevice, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
-import { createTaskAgentRunner } from './task-agent-runner'
+import { createTaskAgentRunner, type TaskPayerRequest } from './task-agent-runner'
 import { agentMemoryService } from './agent-memory-service'
 import { createOctyProactiveRunner } from './octy-proactive-runner'
 import { startExternalAgentCarrier } from './external-agent-carrier'
@@ -84,6 +89,10 @@ const ConversationDetailsDialog = lazy(() =>
   import('./conversation-details').then((module) => ({
     default: module.ConversationDetailsDialog,
   }))
+)
+// The payer gate for a task Octy is about to start loads when one first asks.
+const TaskPayerDialog = lazy(() =>
+  import('./task-payer-dialog').then((module) => ({ default: module.TaskPayerDialog }))
 )
 const WorkspaceSearchDialog = lazy(() =>
   import('./workspace-utility-dialogs').then((module) => ({
@@ -158,6 +167,20 @@ export function ConventionalWorkspaceShell(props: {
   // Review before Done is the runner's to apply, so the board offers it only beside the runner.
   const taskReview = { required: taskReviewRequired, onChange: setTaskReviewRequired }
   const boardReview = createMemo(() => (taskRunnerEnabled() ? taskReview : undefined))
+  // A task Octy is about to start waits on the same payer gate as a chat turn: one request at a
+  // time (the runner takes one task at a time), answered by the dialog below.
+  const [payerRequest, setPayerRequest] = createSignal<
+    Readonly<{ request: TaskPayerRequest; answer: (confirmed: boolean) => void }> | undefined
+  >()
+  const settleTask = useSettleTask()
+  // Another workspace: a start still waiting on the gate is not confirmed.
+  createEffect(
+    () => controller.workspaceId,
+    (workspaceId) => {
+      const pending = untrack(payerRequest)
+      if (pending && pending.request.workspaceId !== workspaceId) pending.answer(false)
+    }
+  )
   const taskRunner = createTaskAgentRunner({
     client: services()?.client ?? createApiClient(),
     enabled: taskRunnerEnabled,
@@ -166,6 +189,17 @@ export function ConventionalWorkspaceShell(props: {
     lead: () => controller.agents.find((agent) => agent.isWorkspaceLead),
     review: taskReviewRequired,
     refresh: controller.refreshTasks,
+    settle: settleTask,
+    confirmPayer: (request) =>
+      new Promise<boolean>((resolve) => {
+        setPayerRequest({
+          request,
+          answer: (confirmed) => {
+            setPayerRequest(undefined)
+            resolve(confirmed)
+          },
+        })
+      }),
     // Kanban cards queued for Octy are unattended starts: they wait while its background work is
     // paused (adea#442).
     backgroundHold: () => {
@@ -1141,6 +1175,11 @@ export function ConventionalWorkspaceShell(props: {
               tasks={controller.tasks}
               workspaceId={controller.workspaceId!}
             />
+          </Show>
+          <Show when={payerRequest()}>
+            {(pending) => (
+              <TaskPayerDialog request={pending().request} onAnswer={pending().answer} />
+            )}
           </Show>
           <Show when={dialog() === 'details' ? controller.selectedChannel : undefined}>
             {(channel) => (

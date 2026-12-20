@@ -1193,11 +1193,18 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // files; startup +3 gzip, Chat +1,635 raw / +695 gzip). Not measured on macOS; the total's gzip
   // adds the 459-byte macOS gap measured above and rounds up to 256 bytes. Chat's caps and the
   // total raw are set to the measured build.
-  total: { rawBytes: 9_157_662, gzipBytes: 3_111_424, fileCount: 740 },
-  startup: { rawBytes: 1_423_300, gzipBytes: 514_000 },
+  // Tasks walk fixes (adea#444): the payer gate a task run passes before Octy starts it (one lazy
+  // dialog chunk), the runner's cache settle, and Reopen on resolved tasks. Measured on Linux with
+  // `bun apps/desktop/scripts/client.ts`: main b0427b2 9,157,662 / 3,110,838 / 740 (startup
+  // 1,423,254 / 506,904, Chat 349,449 / 132,717); this change 9,163,604 / 3,112,963 / 741 (+5,942
+  // raw / +2,125 gzip / +1 file; startup +462 raw / +155 gzip; Chat +1,286 raw / +450 gzip). The
+  // total's gzip adds the 459-byte macOS gap and rounds up to 256 bytes; the rest are set to the
+  // measured build.
+  total: { rawBytes: 9_163_604, gzipBytes: 3_113_472, fileCount: 741 },
+  startup: { rawBytes: 1_423_716, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 349_449, gzipBytes: 132_717 },
+    chat: { rawBytes: 350_735, gzipBytes: 133_167 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

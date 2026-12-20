@@ -161,6 +161,8 @@ export type AgentTasksSource = Readonly<{
   /** Adds a task the lead picks up (created, then queued for Octy). */
   create?: (input: Readonly<{ title: string; projectId?: string }>) => Promise<unknown>
   complete: (task: TaskSummary) => Promise<unknown>
+  /** Reopens a resolved task, back to the state it left (adea#444); without it there is no Reopen. */
+  reopen?: (task: TaskSummary) => Promise<unknown>
   /** Schedules or cancels one of the task's one-off follow-up checks. */
   followUp?: (task: TaskSummary, command: TaskFollowUpCommand) => Promise<unknown>
   /** Sends the person's reply into the task's conversation as the lead's next turn. */
@@ -446,6 +448,20 @@ export function AgentTasks(props: {
       setFailure('The task could not be added. Try again.')
     } finally {
       setAdding(false)
+    }
+  }
+
+  // A row's menu (Mark as done, Reopen): its failure is a toast, like the composer's.
+  const runRowAction = async (action: () => Promise<unknown>, kind: 'done' | 'reopen') => {
+    setFailure(null)
+    try {
+      await action()
+    } catch {
+      setFailure(
+        kind === 'reopen'
+          ? 'This task could not be reopened. Try again.'
+          : 'This task could not be marked done. Try again.'
+      )
     }
   }
 
@@ -936,6 +952,15 @@ export function AgentTasks(props: {
               onToggleImportant={() => setImportantOpen((open) => !open)}
               onToggleResolved={() => setResolvedOpen((open) => !open)}
               onOpen={(item) => setOpenId(item.id)}
+              rowActions={{
+                complete: (item) => runRowAction(() => props.tasks!.complete(item.task), 'done'),
+                ...(props.tasks?.reopen
+                  ? {
+                      reopen: (item: TaskOverviewItem) =>
+                        runRowAction(() => props.tasks!.reopen!(item.task), 'reopen'),
+                    }
+                  : {}),
+              }}
               empty={
                 <EmptyDescription>
                   {items().length > 0
@@ -1004,6 +1029,9 @@ export function AgentTasks(props: {
       alwaysAllow={props.alwaysAllow}
       onBack={() => setOpenId(undefined)}
       onComplete={(open) => props.tasks!.complete(open.task)}
+      {...(props.tasks?.reopen
+        ? { onReopen: (open: TaskOverviewItem) => props.tasks!.reopen!(open.task) }
+        : {})}
       {...(props.tasks?.followUp
         ? {
             onFollowUp: (open: TaskOverviewItem, command: TaskFollowUpCommand) =>

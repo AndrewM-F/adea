@@ -5,6 +5,7 @@ import {
   useCreateTaskMutation,
   useProjectListQuery,
   useQueueTaskMutation,
+  useReviewTaskMutation,
   useSetTaskFollowUpMutation,
   useTaskListQuery,
 } from '@adea-ai/data'
@@ -13,6 +14,7 @@ import { createMemo } from 'solid-js'
 
 import type { AgentTasksSource } from './agent-tasks'
 import { createClientRequestId } from './request-id'
+import { taskReopenTarget } from './task-reopen'
 
 function command(prefix: string, expectedVersion?: number) {
   const id = createClientRequestId()
@@ -41,6 +43,7 @@ export function useAgentTasksSource(
   const createTask = useCreateTaskMutation(client, writeWorkspace)
   const queueTask = useQueueTaskMutation(client, writeWorkspace)
   const completeTask = useCompleteTaskMutation(client, writeWorkspace)
+  const reviewTask = useReviewTaskMutation(client, writeWorkspace)
   const followUp = useSetTaskFollowUpMutation(client, writeWorkspace)
   const list = createMemo(() => settledData(tasks))
   const projectRows = createMemo(
@@ -65,6 +68,12 @@ export function useAgentTasksSource(
     },
     complete: (task) =>
       completeTask.mutateAsync({ command: command('complete', task.version), taskId: task.id }),
+    reopen: (task) => {
+      const target = taskReopenTarget(task)
+      if (!target) return Promise.reject(new Error('This task can’t be reopened.'))
+      const input = { command: command('reopen', task.version), taskId: task.id }
+      return target === 'queued' ? queueTask.mutateAsync(input) : reviewTask.mutateAsync(input)
+    },
     followUp: (task, input) =>
       followUp.mutateAsync({
         command: command('follow-up', task.version),

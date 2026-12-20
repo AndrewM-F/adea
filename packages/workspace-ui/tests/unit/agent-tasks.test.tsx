@@ -45,6 +45,7 @@ function task(overrides: Partial<TaskSummary> & Pick<TaskSummary, 'id'>): TaskSu
 
 type Calls = {
   completed: string[]
+  reopened: string[]
   replies: [string, string][]
   created: unknown[]
   followUps: [string, unknown][]
@@ -58,7 +59,14 @@ function source(
     projects: { id: string; name: string }[]
   }> = {}
 ) {
-  const calls: Calls = { completed: [], replies: [], created: [], followUps: [], refreshed: 0 }
+  const calls: Calls = {
+    completed: [],
+    reopened: [],
+    replies: [],
+    created: [],
+    followUps: [],
+    refreshed: 0,
+  }
   const [list, setList] = createSignal<readonly TaskSummary[]>(tasks)
   const [state, setState] = createSignal(options.state ?? 'ready')
   return {
@@ -72,6 +80,7 @@ function source(
       projects: () => options.projects ?? [],
       create: async (input: unknown) => void calls.created.push(input),
       complete: async (entry: TaskSummary) => void calls.completed.push(entry.id),
+      reopen: async (entry: TaskSummary) => void calls.reopened.push(entry.id),
       followUp: async (entry: TaskSummary, command: unknown) =>
         void calls.followUps.push([entry.id, command]),
       reply: async (entry: TaskSummary, body: string) => void calls.replies.push([entry.id, body]),
@@ -1108,4 +1117,67 @@ test('Automations opens full size from its own control and stays so across tab s
   await until(() => aside().getAttribute('data-expanded-view') === 'automations', 'full size again')
   buttonNamed('Collapse automations to the sidebar')!.click()
   await until(() => !aside().hasAttribute('data-expanded'), 'back to the sidebar')
+})
+
+/** Picks a menu item the way a mouse does: press, release, then the click the release makes. */
+const choose = (item: HTMLElement) => {
+  for (const type of ['pointerdown', 'pointerup'])
+    item.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', button: 0 }))
+  item.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
+}
+const menuItem = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (item) => item.textContent?.trim() === name
+  )
+
+test('a resolved task reopens from its options menu (adea#444)', async () => {
+  const { tasks, calls } = source([task({ id: 'done', lifecycleState: 'completed' })])
+  mount({ tasks })
+  buttonNamed('Resolved · 1')!.click()
+  await until(() => row('done') !== null, 'the resolved task')
+  row('done')!.click()
+  await until(() => buttonNamed('Task options') !== undefined, 'the options')
+  for (const type of ['pointerdown', 'pointerup'])
+    buttonNamed('Task options')!.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, pointerType: 'mouse', button: 0 })
+    )
+  buttonNamed('Task options')!.click()
+  await until(() => menuItem('Reopen') !== undefined, 'Reopen')
+  expect(menuItem('Mark as done')).toBeUndefined()
+  choose(menuItem('Reopen')!)
+  await until(() => calls.reopened.length === 1, 'the reopen')
+  expect(calls.reopened).toEqual(['done'])
+})
+
+const openMenu = (id: string) =>
+  row(id)!.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })
+  )
+
+test('a row’s menu offers Reopen on a resolved task and Mark as done on an open one', async () => {
+  const { tasks, calls } = source([
+    task({ id: 'open', lifecycleState: 'in_review' }),
+    task({ id: 'gone', lifecycleState: 'cancelled' }),
+    task({ id: 'shelved', lifecycleState: 'archived' }),
+  ])
+  mount({ tasks })
+  buttonNamed('Resolved · 2')!.click()
+  await until(() => row('gone') !== null, 'the resolved tasks')
+  openMenu('gone')
+  await until(() => menuItem('Reopen') !== undefined, 'Reopen on the cancelled task')
+  choose(menuItem('Reopen')!)
+  await until(() => calls.reopened.length === 1, 'the reopen')
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await until(() => menuItem('Reopen') === undefined, 'the menu closed')
+  openMenu('shelved')
+  await until(() => menuItem('Open') !== undefined, 'the archived task menu')
+  // An archived task stays archived.
+  expect(menuItem('Reopen')).toBeUndefined()
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await until(() => menuItem('Open') === undefined, 'the menu closed')
+  openMenu('open')
+  await until(() => menuItem('Mark as done') !== undefined, 'Mark as done on the open task')
+  choose(menuItem('Mark as done')!)
+  await until(() => calls.completed.length === 1, 'the completion')
+  expect(calls).toMatchObject({ reopened: ['gone'], completed: ['open'] })
 })

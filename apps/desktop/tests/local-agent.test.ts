@@ -187,7 +187,13 @@ describe('the local agent routes', () => {
     expect(edited.body.task).toMatchObject({ title: 'Fix sign-in', version: 5 })
     expect((await command('review', 5)).body.task.lifecycleState).toBe('in_review')
     expect((await command('complete', 6)).body.task.lifecycleState).toBe('completed')
-    expect((await command('archive', 7)).body.task.lifecycleState).toBe('archived')
+    // Reopen (adea#444): a finished task goes back to review; a done one is never re-queued.
+    expect((await command('queue', 7)).status).toBe(409)
+    expect((await command('review', 7)).body.task.lifecycleState).toBe('in_review')
+    expect((await command('cancel', 8)).body.task.lifecycleState).toBe('cancelled')
+    expect((await command('queue', 9)).body.task.lifecycleState).toBe('queued')
+    expect((await command('complete', 10)).body.task.lifecycleState).toBe('completed')
+    expect((await command('archive', 11)).body.task.lifecycleState).toBe('archived')
     expect((await call(local, 'GET', '/tasks')).body).toEqual([])
   })
 

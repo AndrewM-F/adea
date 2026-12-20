@@ -760,8 +760,9 @@ async function transitionTask(
     async (transaction, row) => {
       const valid: Record<TaskLifecycleState, readonly TaskLifecycleState[]> = {
         archived: [],
-        cancelled: ['archived'],
-        completed: ['archived'],
+        // Reopen: a finished task goes back to review; a cancelled one to where it waited.
+        cancelled: ['queued', 'in_review', 'archived'],
+        completed: ['in_review', 'archived'],
         created: ['queued', 'in_progress', 'completed', 'cancelled', 'archived'],
         in_progress: ['in_review', 'completed', 'cancelled', 'archived'],
         in_review: ['in_progress', 'completed', 'cancelled', 'archived'],

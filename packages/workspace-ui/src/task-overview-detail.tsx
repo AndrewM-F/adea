@@ -55,6 +55,7 @@ import {
 } from './task-overview-model'
 import { TaskDictationButton } from './task-dictation'
 import { FOLLOW_UP_PRESETS, followUpPresetCommand, TaskFollowUps } from './task-follow-ups'
+import { taskReopenTarget } from './task-reopen'
 import { TASK_STATUS_TEXT, TaskStatusRing } from './task-status-ring'
 import {
   earlierStepsLabel,
@@ -144,6 +145,8 @@ export function TaskOverviewDetail(props: {
   alwaysAllow?: (proposal: OctyRuleProposal, approvalId: string) => Promise<unknown>
   onBack: () => void
   onComplete: (item: TaskOverviewItem) => Promise<unknown>
+  /** Reopens a resolved task (adea#444); without it a resolved task has no Reopen. */
+  onReopen?: (item: TaskOverviewItem) => Promise<unknown>
   /** Schedules or cancels one of the task's follow-ups; without it the task shows them read-only. */
   onFollowUp?: (item: TaskOverviewItem, command: TaskFollowUpCommand) => Promise<unknown>
   onReply: (item: TaskOverviewItem, text: string) => Promise<unknown>
@@ -320,6 +323,18 @@ export function TaskOverviewDetail(props: {
       setSending(false)
     }
   }
+  const reopen = async () => {
+    if (completing() || !props.onReopen) return
+    setCompleting(true)
+    setFailure(null)
+    try {
+      await props.onReopen(props.item)
+    } catch {
+      setFailure('This task could not be reopened. Try again.')
+    } finally {
+      setCompleting(false)
+    }
+  }
   const complete = async () => {
     if (completing()) return
     setCompleting(true)
@@ -450,6 +465,9 @@ export function TaskOverviewDetail(props: {
             </Show>
             <Show when={props.item.status !== 'resolved'}>
               <DropdownMenuItem onSelect={() => void complete()}>Mark as done</DropdownMenuItem>
+            </Show>
+            <Show when={props.onReopen && taskReopenTarget(props.item.task)}>
+              <DropdownMenuItem onSelect={() => void reopen()}>Reopen</DropdownMenuItem>
             </Show>
           </DropdownMenuContent>
         </DropdownMenu>

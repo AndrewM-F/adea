@@ -36,8 +36,9 @@ export const laneFor = (state: TaskState) => taskLanes.find((lane) => lane.id ==
 // be dropped on columns the Task can legally transition to.
 export const validTransitions: Record<TaskState, readonly TaskState[]> = {
   archived: [],
-  cancelled: ['archived'],
-  completed: ['archived'],
+  // Reopen (adea#444): a finished task goes back to review; a cancelled one to where it waited.
+  cancelled: ['queued', 'in_review', 'archived'],
+  completed: ['in_review', 'archived'],
   created: ['queued', 'in_progress', 'completed', 'cancelled', 'archived'],
   in_progress: ['in_review', 'completed', 'cancelled', 'archived'],
   in_review: ['in_progress', 'completed', 'cancelled', 'archived'],
