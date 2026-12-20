@@ -54,7 +54,8 @@ function get(request: Request, workspaceId: string) {
           const own = groupScoped
             ? await runtimeNodeIdsOwnedBy(database, workspaceId, resolution.principal.userId)
             : undefined
-          const nodes = own ? listed.filter((node) => own.has(node.id)) : listed
+          const visible = own ? listed.filter((node) => own.has(node.id)) : listed
+          const nodes = visible.map(({ forgottenAt: _forgottenAt, ...node }) => node)
           return workspaceJsonResponse({ nodes }, resolution, request, {
             headers: { 'cache-control': 'private, no-store' },
           })

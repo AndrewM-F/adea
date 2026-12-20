@@ -17,6 +17,7 @@ import {
   createTemporaryUserSession,
   createWorkspaceWithOwner,
   controlPlaneScopeIds,
+  forgetRuntimeNode,
   registerRuntimeNode,
   type DatabaseConnection,
   type UserPrincipalRef,
@@ -626,7 +627,7 @@ describe('runtime connections: route to Control Plane to typed client and data q
     expect(upstreamRequests[0]?.body.workspaceId).toBe(controlPlaneWorkspaceId)
   })
 
-  test('the runtime node list answers the client schema on the live route', async () => {
+  async function recordRuntimeNodeList() {
     const recorded: unknown[] = []
     const recording = new AgentHqApiClient({
       baseUrl: 'http://adea.test/api',
@@ -640,10 +641,38 @@ describe('runtime connections: route to Control Plane to typed client and data q
     })
     const listed = await recording.listRuntimeNodes(workspaceId)
     expect(recorded).toHaveLength(1)
-    expect(familyProblems('runtimeNodes', recorded[0])).toEqual([])
+    return { listed, wire: recorded[0] }
+  }
+
+  test('the runtime node list answers the client schema on the live route', async () => {
+    const { listed, wire } = await recordRuntimeNodeList()
+    expect(familyProblems('runtimeNodes', wire)).toEqual([])
     expect(listed.nodes.map((node) => node.id).toSorted()).toEqual(
       [remoteNode.id, localNode.id].toSorted()
     )
+  })
+
+  test('the live machine list groups active paths and hides forgotten nodes and audit timestamps', async () => {
+    const forgotten = await registerNode(
+      'local_device',
+      owner.userId,
+      workspaceId,
+      `forgotten-${suffix}`
+    )
+    await forgetRuntimeNode(runtime.db, {
+      actorUserId: owner.userId,
+      runtimeNodeId: forgotten.id,
+      workspaceId,
+    })
+
+    const { listed, wire } = await recordRuntimeNodeList()
+    expect(familyProblems('runtimeNodes', wire)).toEqual([])
+    expect(listed.nodes.map((node) => node.id).toSorted()).toEqual(
+      [remoteNode.id, localNode.id].toSorted()
+    )
+    const machine = { key: `name:${listed.nodes[0]?.id}`, matchedBy: 'name' }
+    expect(listed.nodes.map((node) => node.machine)).toEqual([machine, machine])
+    expect(wire).toMatchObject({ nodes: [{ machine }, { machine }] })
   })
 
   test('denies a non-member before any Control Plane request', async () => {

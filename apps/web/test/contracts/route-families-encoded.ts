@@ -243,6 +243,7 @@ export const runtimeNode = obj({
   kind: lit('local_device'),
   lastProofAt: nullable(str),
   lastSeenAt: nullable(str),
+  machine: obj({ key: str, matchedBy: oneOf(['host', 'name', 'single']) }),
   pairedAt: str,
   pairingState: oneOf(['paired', 'revoked']),
   platform: str,
