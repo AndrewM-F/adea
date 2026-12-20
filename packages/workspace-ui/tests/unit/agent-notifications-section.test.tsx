@@ -2,7 +2,7 @@
 // agent's own choices, quiet hours save From, To and the zone, and a failed save puts the shown
 // value back with a toast, never an inline alert. The DOM is registered before the components load
 // because Solid's browser build decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -16,6 +16,7 @@ const { AgentNotificationsSection, QUIET_HOUR_OPTIONS, timeZoneLabel } =
 type Preferences = import('../../src/platform').WorkspacePreferences
 
 const disposers: Array<() => void> = []
+beforeEach(() => clearRecordedToasts())
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''

@@ -8,7 +8,7 @@ GlobalRegistrator.register()
 
 // Toasts go to the shared recorder: a module mock is process-wide, so a mock of this file's own
 // would take the toasts of every test file that runs after it.
-const { recordedToasts } = await import('./toast-recorder')
+const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { ArchivedSessionsSettings } = await import('../../src/archived-sessions-settings')
@@ -103,6 +103,7 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 
 function mount(runtime: unknown) {

@@ -8,6 +8,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
 const { DevSessionTabs } = await import('../src/sidebar/session-tabs')
+const { until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -66,7 +67,7 @@ test('a closed worktree tab is muted, picks on click, and deletes its worktree f
   trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
   trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
   trigger.click()
-  await wait(40)
+  await until(() => selected.length > 0, 'closed worktree tab selection')
   expect(selected).toEqual(['wt-b'])
   done()
 })
