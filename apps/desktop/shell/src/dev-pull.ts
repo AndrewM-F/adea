@@ -1,6 +1,6 @@
 // "Pull latest changes" for the managed developer app.
 //
-// Adea (Dev) runs from a git worktree checked out at `origin/main` that the launcher
+// Adea (Dev) runs from a base clone checked out at `origin/main` that the launcher
 // (`apps/desktop/scripts/live-main.ts`) refreshes on every launch. This module is the
 // in-app equivalent: the same fast-forward (`git fetch origin main`, then
 // `git reset --hard origin/main`) without quitting and relaunching the app.
@@ -105,8 +105,8 @@ export function pullLatestMain(input: {
   if (env.ADEA_DEV_WORKTREE !== '1')
     return { ok: false, message: 'This build is not the managed developer app.' }
 
-  // The worktree must be the linked checkout the launcher manages, never the person's main
-  // checkout: `git dir` and `common dir` are the same directory only in a primary worktree.
+  // The checkout must be the one the launcher manages, never the person's main checkout:
+  // `git dir` and `common dir` are the same directory only in a primary worktree.
   const gitDir = run('git', ['rev-parse', '--absolute-git-dir'], checkout)
   const commonDir = run(
     'git',
@@ -115,7 +115,11 @@ export function pullLatestMain(input: {
   )
   if (gitDir.status !== 0 || commonDir.status !== 0)
     return { ok: false, message: `Could not read the checkout: ${lastLine(gitDir.output)}` }
-  if (gitDir.output.trim() === commonDir.output.trim())
+  // The base clone (scripts/desktop/main-worktree.ts) is a primary checkout of its own, so the
+  // launcher's `adea.devbase` marker in its local config is what admits it.
+  const devBase = () =>
+    run('git', ['config', '--local', '--get', 'adea.devbase'], checkout).output.trim() === 'true'
+  if (gitDir.output.trim() === commonDir.output.trim() && !devBase())
     return {
       ok: false,
       message: 'This is not the managed worktree; pulling here would move the checkout itself.',

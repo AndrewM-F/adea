@@ -1,11 +1,17 @@
 // Real temporary repositories: the update path is only trustworthy if it is verified against git
 // itself. Every case here builds its own origin, so a failure names the rule it broke.
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { isWorktreeOf, updateMainWorktree } from '../scripts/main-worktree.ts'
+import {
+  DEV_BASE_GUARD_FILES,
+  isDevBaseClone,
+  isWorktreeOf,
+  prepareDevBaseClone,
+  updateMainWorktree,
+} from '../scripts/main-worktree.ts'
 import { pullLatestMain } from '../shell/src/dev-pull'
 
 // A runner isolated from this machine's git configuration: the shared agent hooks and any commit
@@ -247,5 +253,90 @@ describe('dev pull (in-app path)', () => {
     const { checkout } = fixture()
     const result = pullLatestMain({ run, checkout, env: {} })
     expect(result).toEqual({ ok: false, message: 'This build is not the managed developer app.' })
+  }, 30_000)
+})
+
+describe('base clone (launcher path)', () => {
+  /** The checkout's refs and the clone's, as `for-each-ref` lists them. */
+  const refs = (cwd: string) =>
+    git(cwd, 'for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes')
+  const expectBaseClone = (dir: string, origin: string) => {
+    expect(statSync(join(dir, '.git')).isDirectory()).toBe(true)
+    expect(isDevBaseClone({ run, dir })).toBe(true)
+    expect(git(dir, 'remote', 'get-url', 'origin')).toBe(origin)
+    expect(refs(dir)).toBe('refs/remotes/origin/main')
+    expect(git(dir, 'status', '--porcelain')).toBe('')
+    expect(run('git', ['symbolic-ref', '-q', 'HEAD'], dir).status).not.toBe(0)
+    for (const file of DEV_BASE_GUARD_FILES) expect(existsSync(join(dir, file))).toBe(true)
+  }
+
+  test('a missing clone is created at origin/main', () => {
+    const { root, origin, checkout } = fixture()
+    const dir = join(root, 'Adea (Dev)')
+    expect(prepareDevBaseClone({ run, checkout, dir })).toEqual({ ok: true, action: 'created' })
+    expectBaseClone(dir, origin)
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(git(checkout, 'rev-parse', 'origin/main'))
+    expect(readFileSync(join(dir, 'file.txt'), 'utf8')).toBe('one\n')
+    expect(git(checkout, 'worktree', 'list', '--porcelain')).not.toContain('Adea (Dev)')
+  }, 30_000)
+
+  test('a clean linked worktree is converted in place and keeps its ignored files', () => {
+    const { root, origin, checkout, advance } = fixture()
+    // node_modules is ignored by the tracked .gitignore, as in the repository.
+    advance('.gitignore', 'node_modules/\n', 'ignore')
+    git(checkout, 'fetch', '--quiet', 'origin')
+    const dir = join(root, 'Adea (Dev)')
+    git(checkout, 'worktree', 'add', '--detach', dir, 'origin/main')
+    const head = git(dir, 'rev-parse', 'HEAD')
+    mkdirSync(join(dir, 'node_modules'))
+    writeFileSync(join(dir, 'node_modules', 'marker'), 'installed\n')
+    advance()
+
+    expect(prepareDevBaseClone({ run, checkout, dir })).toEqual({ ok: true, action: 'converted' })
+    expectBaseClone(dir, origin)
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(head)
+    expect(readFileSync(join(dir, 'node_modules', 'marker'), 'utf8')).toBe('installed\n')
+    expect(git(checkout, 'worktree', 'list', '--porcelain')).not.toContain('Adea (Dev)')
+    expect(existsSync(`${dir}.base-clone`)).toBe(false)
+
+    // From here the usual fast-forward moves it.
+    const updated = updateMainWorktree({ run, worktreePath: dir })
+    expect(updated.ok).toBe(true)
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(git(dir, 'rev-parse', 'origin/main'))
+  }, 30_000)
+
+  test('a linked worktree with local changes is refused and left a worktree', () => {
+    const { root, checkout } = fixture()
+    const dir = join(root, 'Adea (Dev)')
+    git(checkout, 'worktree', 'add', '--detach', dir, 'origin/main')
+    writeFileSync(join(dir, 'file.txt'), 'edited\n')
+    const result = prepareDevBaseClone({ run, checkout, dir })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.message).toContain('local changes')
+    expect(statSync(join(dir, '.git')).isFile()).toBe(true)
+    expect(readFileSync(join(dir, 'file.txt'), 'utf8')).toBe('edited\n')
+    expect(isWorktreeOf({ run, checkout, dir })).toBe(true)
+  }, 30_000)
+
+  test('an existing base clone is kept; a foreign directory is refused', () => {
+    const { root, checkout } = fixture()
+    const dir = join(root, 'Adea (Dev)')
+    expect(prepareDevBaseClone({ run, checkout, dir }).ok).toBe(true)
+    expect(prepareDevBaseClone({ run, checkout, dir })).toEqual({ ok: true, action: 'kept' })
+    const foreign = join(root, 'elsewhere')
+    mkdirSync(foreign)
+    const refused = prepareDevBaseClone({ run, checkout, dir: foreign })
+    expect(refused.ok).toBe(false)
+    expect(existsSync(join(foreign, '.git'))).toBe(false)
+  }, 30_000)
+
+  test('the in-app pull moves the base clone', () => {
+    const { root, checkout, advance } = fixture()
+    const dir = join(root, 'Adea (Dev)')
+    expect(prepareDevBaseClone({ run, checkout, dir }).ok).toBe(true)
+    advance()
+    const result = pullLatestMain({ run, checkout: dir, env: { ADEA_DEV_WORKTREE: '1' } })
+    expect(result.ok).toBe(true)
+    expect(result.commits).toBe(1)
   }, 30_000)
 })
