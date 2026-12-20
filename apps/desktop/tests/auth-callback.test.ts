@@ -16,7 +16,10 @@ import {
 import {
   DESKTOP_AUTH_CALLBACK_READY_EVENT,
   createDesktopAuthCallbackReceiver,
+  desktopAuthCallbackQueueFailureLine,
+  desktopAuthCallbackReceiptLine,
   desktopAuthCallbackUrl,
+  desktopSignInFailureLine,
   parseDesktopAuthCallback,
   writeDesktopAuthCallback,
   type DesktopAuthCallbackDelivery,
@@ -662,5 +665,81 @@ describe('bound desktop authorization denial', () => {
     expect((await receive(createReceiver(attempt).receiver, valid, WRONG_INSTANCE)).status).toBe(
       'rejected'
     )
+  })
+})
+
+describe('sign-in log lines', () => {
+  test('name the scheme this app receives, adea-dev in the developer app', () => {
+    const delivered = { callback: 'adea-dev://auth/callback?code=x', status: 'delivered' } as const
+    expect(desktopAuthCallbackReceiptLine('adea-dev://auth/callback', delivered)).toBe(
+      'desktop shell: queued the adea-dev://auth/callback handoff'
+    )
+    expect(
+      desktopAuthCallbackReceiptLine('adea-dev://auth/callback', {
+        detail: 'code=secret',
+        reason: 'replay',
+        status: 'rejected',
+      })
+    ).toBe('desktop shell: refused an adea-dev://auth/callback (replay)')
+    // A release build keeps the lines the installed-app acceptance reads.
+    expect(
+      desktopAuthCallbackReceiptLine('adea://auth/callback', {
+        callback: 'adea://auth/callback?code=x',
+        status: 'delivered',
+      })
+    ).toBe('desktop shell: queued the adea://auth/callback handoff')
+    expect(
+      desktopAuthCallbackReceiptLine('adea://auth/callback', {
+        reason: 'foreign-target',
+        status: 'ignored',
+      })
+    ).toBeUndefined()
+    const writeError = Object.assign(new Error('EACCES: /home/someone/secret'), { code: 'EACCES' })
+    expect(desktopAuthCallbackQueueFailureLine('adea-dev://auth/callback', writeError)).toBe(
+      'desktop shell: could not queue the adea-dev://auth/callback handoff (EACCES)'
+    )
+  })
+
+  test('a sign-in that did not finish logs its reason code and status only', () => {
+    expect(desktopSignInFailureLine({ reason: 'server_unavailable', status: 502 })).toBe(
+      'desktop shell: sign-in did not finish (server_unavailable, HTTP 502)'
+    )
+    expect(desktopSignInFailureLine({ reason: 'link_used' })).toBe(
+      'desktop shell: sign-in did not finish (link_used)'
+    )
+    for (const args of [
+      { reason: 'code=secret&state=abc' },
+      { reason: 'x'.repeat(41) },
+      { reason: 42 },
+      undefined,
+      'link_used',
+    ])
+      expect(desktopSignInFailureLine(args)).toBe('desktop shell: sign-in did not finish (unknown)')
+    expect(desktopSignInFailureLine({ reason: 'unknown', status: 'HTTP 1' })).toBe(
+      'desktop shell: sign-in did not finish (unknown)'
+    )
+    expect(desktopSignInFailureLine({ reason: 'unknown', status: 1e9 })).toBe(
+      'desktop shell: sign-in did not finish (unknown)'
+    )
+  })
+
+  test('desktop_auth_note_failure writes the line to the shell log', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-auth-note-failure-'))
+    try {
+      const lines: string[] = []
+      const invoke = createCommandSurface(dataDir, { log: (line) => void lines.push(line) })
+      expect(
+        invoke('desktop_auth_note_failure', {
+          reason: 'server_unavailable',
+          status: 503,
+          callback: 'adea-dev://auth/callback?code=secret',
+        })
+      ).toEqual({ ok: true, value: null })
+      expect(lines).toEqual([
+        'desktop shell: sign-in did not finish (server_unavailable, HTTP 503)',
+      ])
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
   })
 })

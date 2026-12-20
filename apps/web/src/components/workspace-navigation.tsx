@@ -612,6 +612,8 @@ type WorkspaceNavigationAccount = Readonly<{
   /** The desktop's route to the same page: it opens in the system browser, then checks the outcome. */
   deleteAccount?: DesktopAccountDeletion
   label: string
+  /** Why the last sign-in did not finish; Settings › Account says it while signed out. */
+  issue?: string
   onOpenUpdates?(opener: HTMLButtonElement | undefined): void
   onSignIn(): void
   onSignOut(): void | Promise<void>
@@ -2917,6 +2919,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               section={section}
               accountAuthenticated={props.account.authenticated}
               accountLabel={props.account.label}
+              {...(props.account.issue ? { accountIssue: props.account.issue } : {})}
               busy={props.account.busy}
               client={props.client}
               hosted={!settingsOnDevice()}

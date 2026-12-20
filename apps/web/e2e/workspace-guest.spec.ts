@@ -237,8 +237,8 @@ test('desktop authentication ends on a clear browser success page', async ({ pag
 
   await page.goto(`/auth/desktop/complete#${fragment}`, { waitUntil: 'commit' })
 
-  await expect(page.getByRole('heading', { name: 'You’re all set' })).toBeVisible()
-  await expect(page.getByText('You can close this tab')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'One more step' })).toBeVisible()
+  await expect(page.getByText('Click Open ADEA to finish signing in.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open ADEA' })).toBeVisible()
   await expect(page).toHaveURL(/\/auth\/desktop\/complete$/)
 })

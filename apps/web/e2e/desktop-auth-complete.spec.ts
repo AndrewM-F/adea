@@ -66,7 +66,7 @@ test('a valid handoff opens ADEA only when Open ADEA is pressed', async ({ page 
   })
   await expect(page.getByRole('textbox', { name: 'Return link' })).toHaveValue(callback)
   const status = page.getByRole('status')
-  await expect(status).toHaveText('Open ADEA to continue. You can close this tab after.')
+  await expect(status).toHaveText('Click Open ADEA to finish signing in.')
   await page.waitForLoadState('networkidle')
   expect(launches).toEqual([])
 

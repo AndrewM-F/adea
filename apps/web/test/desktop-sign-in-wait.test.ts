@@ -4,6 +4,7 @@ import {
   createDesktopSignInWait,
   DESKTOP_SIGN_IN_TIMEOUT_MESSAGE,
   DESKTOP_SIGN_IN_WAIT_MS,
+  DESKTOP_SIGN_IN_LINK_USED_MESSAGE,
   desktopSignInRefusalMessage,
 } from '../src/lib/desktop-sign-in-wait'
 
@@ -74,10 +75,14 @@ describe('desktop sign-in wait (#267)', () => {
       expect(time.timers.size).toBe(0)
     })
 
-  test('a refusal with no sign-in in flight does nothing', () => {
+  test('a refusal with no sign-in in flight abandons nothing and says so', () => {
     const { abandoned, wait } = harness()
-    wait.refuse('replay')
+    // False: the entry then toasts the refusal itself (a used link opened again).
+    expect(wait.refuse('replay')).toBe(false)
     expect(abandoned).toEqual([])
+    wait.start('guest')
+    expect(wait.refuse('replay')).toBe(true)
+    expect(abandoned).toEqual([{ previous: 'guest', message: DESKTOP_SIGN_IN_LINK_USED_MESSAGE }])
   })
 
   test('a delivered callback settles the wait; the timer never fires', () => {
@@ -100,8 +105,16 @@ describe('desktop sign-in wait (#267)', () => {
   test('every reason has a sentence and none echoes callback contents', () => {
     for (const reason of [...REASONS, undefined]) {
       const message = desktopSignInRefusalMessage(reason)
-      expect(message).toMatch(/[Ss]ign in again\.$/u)
+      expect(message).toMatch(/[Ss]ign in again\.$|Click Sign in to get a new one\.$/u)
       expect(message).not.toMatch(/code=|state=|nonce=|adea:\/\//u)
     }
+  })
+
+  test('a link opened again after it was used says so and points at Sign in', () => {
+    for (const reason of ['replay', 'no-pending-attempt'])
+      expect(desktopSignInRefusalMessage(reason)).toBe(
+        'This sign-in link was already used. Click Sign in to get a new one.'
+      )
+    expect(DESKTOP_SIGN_IN_LINK_USED_MESSAGE).toBe(desktopSignInRefusalMessage('replay'))
   })
 })
