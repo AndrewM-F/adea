@@ -91,6 +91,13 @@ bundled by `electrobun.config.ts`) and quits; the helper swaps the staged tree i
 after the app exits and relaunches it. On the next start the shell reports what
 the helper did and cleans up after it.
 
+On Windows the shell waits for the previous WebView2 profile lock to release before
+creating its window. If the initial ten-second wait expires, it gives the old
+process another fifty seconds. A profile still held after that interval opens
+a native Retry/Cancel dialog; Retry repeats the bounded waits and Cancel exits
+before any WebView2 window is created. The shell never starts a new renderer
+against a profile it still detects as locked.
+
 Before anything downloads, an install is held when the target's Pi host could not
 reopen this machine's agent data (`update-pi-runtime-guard.ts`). Each host launch
 records the newest Pi runtime its pin embeds (`piRuntime` in `pi-host-pin.json`) in

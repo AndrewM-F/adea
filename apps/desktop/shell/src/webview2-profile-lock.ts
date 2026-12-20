@@ -15,6 +15,7 @@ import { closeSync, existsSync, openSync, readFileSync, readdirSync } from 'node
 import { dirname, join } from 'node:path'
 
 const WEBVIEW2_PROFILE_WAIT_MS = 10_000
+const WEBVIEW2_PROFILE_RECOVERY_WAIT_MS = 50_000
 const POLL_MS = 100
 
 /** The app's identifier and channel, from the bundle's `Resources/version.json`. */
@@ -72,6 +73,11 @@ export interface WaitForWebView2ProfileOptions {
   now?: () => number
 }
 
+export interface WebView2ProfileWaitResult {
+  outcome: 'free' | 'timeout' | 'skipped'
+  waitedMs: number
+}
+
 /**
  * Waits until no WebView2 profile lock of this app is held, for at most `timeoutMs`. Returns how
  * it ended: `free` (nothing held, possibly after waiting), `timeout`, or `skipped` (not Windows,
@@ -79,7 +85,7 @@ export interface WaitForWebView2ProfileOptions {
  */
 export async function waitForWebView2Profile(
   options: WaitForWebView2ProfileOptions = {}
-): Promise<{ outcome: 'free' | 'timeout' | 'skipped'; waitedMs: number }> {
+): Promise<WebView2ProfileWaitResult> {
   const platform = options.platform ?? process.platform
   const localAppData = options.localAppData ?? process.env.LOCALAPPDATA
   if (platform !== 'win32' || !localAppData) return { outcome: 'skipped', waitedMs: 0 }
@@ -95,5 +101,48 @@ export async function waitForWebView2Profile(
     if (!locks.some(held)) return { outcome: 'free', waitedMs: now() - started }
     if (now() - started >= timeoutMs) return { outcome: 'timeout', waitedMs: now() - started }
     await sleep(POLL_MS)
+  }
+}
+
+/** Never construct a window while a previous profile is still held. A slow exit gets an
+ * additional bounded wait, and a persistent lock gives the person a retry or cancel choice. */
+export async function waitForWebView2WindowReady(options: {
+  wait?: typeof waitForWebView2Profile
+  report: (result: WebView2ProfileWaitResult) => void
+  confirmRetry: () => boolean | Promise<boolean>
+}): Promise<boolean> {
+  const wait = options.wait ?? waitForWebView2Profile
+  for (;;) {
+    const initial = await wait()
+    options.report(initial)
+    if (initial.outcome !== 'timeout') return true
+
+    const recovery = await wait({ timeoutMs: WEBVIEW2_PROFILE_RECOVERY_WAIT_MS })
+    options.report(recovery)
+    if (recovery.outcome !== 'timeout') return true
+    if (!(await options.confirmRetry())) return false
+  }
+}
+
+/** Display a recovery choice without creating another WebView2 control in the locked profile. */
+export async function showWebView2ProfileRetry(): Promise<boolean> {
+  if (process.platform !== 'win32') return false
+  const { dlopen, FFIType, ptr } = await import('bun:ffi')
+  const user32 = dlopen('user32.dll', {
+    MessageBoxW: {
+      args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u32],
+      returns: FFIType.i32,
+    },
+  })
+  try {
+    const title = Buffer.from('Adea is still closing\0', 'utf16le')
+    const message = Buffer.from(
+      'The previous Adea browser process is still using its profile. Wait for it to finish, then choose Retry. Choose Cancel to close Adea.\0',
+      'utf16le'
+    )
+    // MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND
+    return user32.symbols.MessageBoxW(null, ptr(message), ptr(title), 0x10035) === 4
+  } finally {
+    user32.close()
   }
 }

@@ -412,7 +412,7 @@ test('the tap publisher needs the explicit opt-in, its token and a staged cask',
   })
   expect(await publishTap(stageDir, { ADEA_CHANNELS_PUBLISH: '1' }, rollout)).toEqual({
     status: 'skipped',
-    reason: 'HOMEBREW_TAP_TOKEN is not set',
+    reason: 'HOMEBREW_TAP_TOKEN or HOMEBREW_TAP_DEPLOY_KEY_B64 is not set',
   })
   writeFileSync(
     join(stageDir, 'channels.json'),
@@ -837,7 +837,7 @@ test('the Scoop publisher needs a live channel, the opt-in and its token, then c
   })
   expect(await publishScoop(stageDir, { ADEA_CHANNELS_PUBLISH: '1' }, rollout)).toEqual({
     status: 'skipped',
-    reason: 'SCOOP_BUCKET_TOKEN is not set',
+    reason: 'SCOOP_BUCKET_TOKEN or SCOOP_BUCKET_DEPLOY_KEY_B64 is not set',
   })
   expect(await publishScoop(stageDir, env, rollout)).toEqual({ status: 'published', tag: 'v1.2.3' })
   expect(git(remote, 'show', 'main:bucket/adea.json')).toBe('{"version":"1.2.3"}')

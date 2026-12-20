@@ -310,3 +310,8 @@ export { default as GalleryVerticalEnd } from '@lucide/solid/icons/gallery-verti
 export { default as CloudUpload } from '@lucide/solid/icons/cloud-upload'
 export { default as GitPullRequestCreate } from '@lucide/solid/icons/git-pull-request-create'
 export { default as PanelBottomClose } from '@lucide/solid/icons/panel-bottom-close'
+export { default as FileUp } from '@lucide/solid/icons/file-up'
+export { default as Pause } from '@lucide/solid/icons/pause'
+export { default as Presentation } from '@lucide/solid/icons/presentation'
+export { default as Table } from '@lucide/solid/icons/table'
+export { default as Unplug } from '@lucide/solid/icons/unplug'

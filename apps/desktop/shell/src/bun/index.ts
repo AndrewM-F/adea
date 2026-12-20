@@ -184,7 +184,7 @@ import { createPromptLinkInbox, DESKTOP_PROMPT_LINK_EVENT } from '../prompt-link
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { createWindowOpacityHost, windowOpacityApplierFor } from '../window-opacity'
 import { createNativeWindowOpacity, prepareSeeThroughWebView } from '../window-opacity-native'
-import { waitForWebView2Profile } from '../webview2-profile-lock'
+import { showWebView2ProfileRetry, waitForWebView2WindowReady } from '../webview2-profile-lock'
 import { desktopRendererFor } from '../desktop-renderer'
 import { rendererStorageCarryOverWindowOptions } from '../renderer-storage-carryover'
 import {
@@ -549,11 +549,20 @@ if (desktopRendererFor(process.platform) === 'native') prepareSeeThroughWebView(
 // A relaunch right after a quit must wait for the previous WebView2 to let go of the profile, or
 // the window stays blank (webview2-profile-lock.ts).
 if (process.platform === 'win32' && desktopRendererFor(process.platform) === 'native') {
-  const profile = await waitForWebView2Profile()
-  if (profile.waitedMs > 0)
-    shellLog(
-      `desktop shell: waited ${profile.waitedMs} ms for the previous WebView2 (${profile.outcome})`
-    )
+  const ready = await waitForWebView2WindowReady({
+    report: (profile) => {
+      if (profile.waitedMs > 0)
+        shellLog(
+          `desktop shell: waited ${profile.waitedMs} ms for the previous WebView2 (${profile.outcome})`
+        )
+    },
+    confirmRetry: showWebView2ProfileRetry,
+  })
+  if (!ready) {
+    shellLog('desktop shell: cancelled launch while the previous WebView2 profile was busy')
+    server.stop(true)
+    process.exit(0)
+  }
 }
 // Electrobun registers the window as a constructor side effect. Keep the
 // reference only to observe native focus; this signal suppresses presentation
