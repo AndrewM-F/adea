@@ -4,9 +4,15 @@ import {
   createFirstReplyRecorder,
   summarizeFirstReply,
   type FirstReplyDimensions,
+  type FirstReplyTrace,
 } from '@adea-ai/types/first-reply-latency'
 import {
+  beginInitialReply,
+  bindInitialReply,
   createRendererFirstReply,
+  FIRST_REPLY_RENDERER_MARK,
+  initialReplyAccepted,
+  refuseInitialReply,
   type ReplyPaintTarget,
 } from '../src/chat/model/renderer-first-reply'
 
@@ -133,5 +139,49 @@ describe('renderer first reply', () => {
       outcome: 'failed',
       failure: { code: 'send_refused' },
     })
+  })
+})
+
+const trace = (key: string) =>
+  performance
+    .getEntriesByName(FIRST_REPLY_RENDERER_MARK, 'mark')
+    .map((entry) => (entry as PerformanceMark).detail as FirstReplyTrace)
+    .find((entry) => entry.key === key)
+
+describe('initial prompt renderer timing', () => {
+  const scope = { accountId: 'account', workspaceId: 'workspace', runtimeNodeId: 'node' }
+
+  test('hands off a decision trace to only the new session and waits for its painted reply', () => {
+    const key = beginInitialReply(scope, 'request')
+    initialReplyAccepted(key)
+    expect(beginInitialReply(scope, 'request')).toBe(key)
+    bindInitialReply(scope, 'request', 'session', 1)
+    const tracker = createRendererFirstReply(() => undefined)
+    expect(tracker.adoptInitial({ ...scope, runtimeNodeId: 'other' }, 'session', 1)).toBe(false)
+    expect(tracker.adoptInitial(scope, 'other-session', 1)).toBe(false)
+    expect(tracker.adoptInitial(scope, 'session', 2)).toBe(false)
+    expect(tracker.adoptInitial(scope, 'session', 1)).toBe(true)
+    expect(createRendererFirstReply(() => undefined).adoptInitial(scope, 'session', 1)).toBe(false)
+    expect(
+      tracker.observe([
+        event(1, 'turn.user_input'),
+        event(2, 'turn.result', { summary: 'progress' }),
+        event(3, 'turn.assistant_delta', { text: 'first reply' }),
+      ])
+    ).toBe(true)
+    expect(trace(key)).toBeUndefined()
+    tracker.painted({ userEventId: 'event-1', textEventId: 'event-3' })
+    expect(trace(key)).toMatchObject({ dimensions: { start: 'cold' }, outcome: 'replied' })
+    expect(trace(key)?.marks.local_accepted).toBeDefined()
+    expect(trace(key)?.marks.first_visible_text).toBeDefined()
+    expect(JSON.stringify(trace(key))).not.toContain('first reply')
+  })
+
+  test('a refused decision cannot be attached to a later session', () => {
+    const key = beginInitialReply(scope, 'refused-request')
+    refuseInitialReply(scope, 'refused-request')
+    bindInitialReply(scope, 'refused-request', 'session', 1)
+    expect(createRendererFirstReply(() => undefined).adoptInitial(scope, 'session', 1)).toBe(false)
+    expect(trace(key)).toMatchObject({ outcome: 'failed', failure: { code: 'launch_refused' } })
   })
 })

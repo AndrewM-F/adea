@@ -23,6 +23,7 @@ import {
   sessionResource,
 } from './commands'
 import { CHAT_EVENT_RETENTION_LIMIT } from './transcript'
+import { beginInitialReply, bindInitialReply, refuseInitialReply } from './renderer-first-reply'
 import type {
   ChatConversation,
   ChatConversationProjection,
@@ -500,6 +501,8 @@ export function createChatConversationModel(
       if (existing.result) return existing.result
       if (existing.promise) return existing.promise
     }
+    const prompted = input.initialPrompt !== undefined && input.initialPrompt.trim().length > 0
+    if (prompted && !existing) beginInitialReply(scope, idempotencyKey)
     const request: CreateRequest = {
       fingerprint,
       createdAt: now().getTime(),
@@ -589,9 +592,15 @@ export function createChatConversationModel(
       (expirationTimer as { unref?: () => void }).unref?.()
     try {
       const result = await promise
-      if (createRequests.get(idempotencyKey) === request) request.result = result
+      if (createRequests.get(idempotencyKey) === request) {
+        request.result = result
+        if (prompted)
+          bindInitialReply(scope, idempotencyKey, result.runtimeSessionId, result.generation)
+      }
       return result
     } catch (error) {
+      if (prompted && createRequests.get(idempotencyKey) === request)
+        refuseInitialReply(scope, idempotencyKey)
       // A transport loss may follow a committed host create. Keep the body's
       // fingerprint, but retry the same key through the durable host replay.
       if (createRequests.get(idempotencyKey) === request) request.promise = undefined
