@@ -12,6 +12,9 @@ const {
   WorkspaceMachinePicker,
   machineNickname,
   machineOptionLabel,
+  machinePillReason,
+  machinePillText,
+  thisComputerOffer,
 } = await import('../../src/machine-picker')
 const {
   chooseMachine,
@@ -22,6 +25,7 @@ const {
   memberCanInvoke,
   needsOwnMachine,
   publishMachineSelection,
+  publishThisMachineDevice,
   turnMachineName,
 } = await import('../../src/machine-selection')
 
@@ -187,6 +191,59 @@ test('choosing another machine from the conversation moves Octy for the workspac
   expect(written).toEqual([laptop.deviceId])
   expect(chosenMachine('conversation-choice')).toBe(laptop.deviceId)
   publishOctyHostWriter('conversation-choice', null)
+})
+
+test('a pill with no machine says why in one word, and its menu explains and offers this computer', async () => {
+  const unavailable = {
+    machine: null,
+    reason: 'chosen_unavailable',
+    chosenDeviceId: old.deviceId,
+  } as const
+  expect(machinePillText(unavailable)).toBe('Unavailable')
+  expect(machinePillText({ machine: null, reason: 'off' })).toBe('Off')
+  expect(machinePillText({ machine: null, reason: 'no_machine' })).toBe('None')
+  expect(machinePillReason(unavailable, [desk, laptop, old])).toBe(
+    'The machine chosen for Octy can’t run it now. Pick another.'
+  )
+  // A fresh install: this computer is listed but no manager approved it yet.
+  const pending = { ...desk, state: 'not_approved' } as const
+  expect(machinePillReason({ machine: null, reason: 'no_machine' }, [pending], desk.deviceId)).toBe(
+    'This computer isn’t approved yet. Approve it on a machine that manages this workspace.'
+  )
+  expect(thisComputerOffer({ machine: null, reason: 'no_machine' }, [pending], desk.deviceId)).toBe(
+    undefined
+  )
+  // Never offered while a machine runs Octy, nor without knowing which machine this is.
+  expect(
+    thisComputerOffer({ machine: laptop, reason: 'chosen' }, [desk, laptop], desk.deviceId)
+  ).toBe(undefined)
+  expect(thisComputerOffer(unavailable, [desk, laptop])).toBeUndefined()
+  expect(thisComputerOffer(unavailable, [desk, laptop], desk.deviceId)).toBe(desk)
+
+  const written: Array<string | null> = []
+  publishOctyHostWriter('use-this-computer', async (host) => {
+    written.push(host)
+    return host
+  })
+  publishThisMachineDevice('use-this-computer', desk.deviceId)
+  publishMachineSelection('use-this-computer', {
+    machines: [desk, laptop, old],
+    choice: unavailable,
+  })
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => <WorkspaceMachinePicker workspaceId="use-this-computer" />, root)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(root.querySelector('[aria-label="Machine that runs Octy: Unavailable"]')).not.toBeNull()
+  await openMenu(root)
+  expect(document.body.textContent).toContain('The machine chosen for Octy can’t run it now.')
+  const use = document.querySelector<HTMLElement>('[data-use-this-computer]')
+  expect(use?.textContent).toBe('Use this computer')
+  use!.click()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(written).toEqual([desk.deviceId])
+  publishOctyHostWriter('use-this-computer', null)
+  publishThisMachineDevice('use-this-computer', null)
 })
 
 test('a choice Adea refused changes nothing', async () => {

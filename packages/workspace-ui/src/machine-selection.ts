@@ -106,6 +106,25 @@ export function memberCanInvoke(
   return role === 'owner' || role === 'admin'
 }
 
+const [thisDevices, setThisDevices] = createSignal<Readonly<Record<string, string>>>({})
+
+/**
+ * This computer's relay device id in the workspace, when the app runs on one of its machines (the
+ * desktop says which); the machine pill offers "Use this computer" with it.
+ */
+export function thisMachineDevice(workspaceId: string): string | undefined {
+  return thisDevices()[workspaceId]
+}
+
+export function publishThisMachineDevice(workspaceId: string, deviceId: string | null): void {
+  setThisDevices((current) => {
+    if ((current[workspaceId] ?? null) === deviceId) return current
+    if (deviceId) return { ...current, [workspaceId]: deviceId }
+    const { [workspaceId]: _removed, ...rest } = current
+    return rest
+  })
+}
+
 /** The machines and the current choice the workspace shell last resolved. */
 export function machineSelection(workspaceId: string): MachineSelection | undefined {
   return selections()[workspaceId]

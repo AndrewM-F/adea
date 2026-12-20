@@ -23,7 +23,7 @@ import { createMachineConnection } from './machine-connection'
 import { settingsSectionHash } from './settings-section'
 import { highlightSetting } from './settings-highlight'
 import type { SettingsSearchEntry } from './settings-search'
-import { machineSelection, syncedLibrary } from './machine-selection'
+import { machineSelection, publishThisMachineDevice, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { createTaskAgentRunner } from './task-agent-runner'
 import { agentMemoryService } from './agent-memory-service'
@@ -294,6 +294,22 @@ export function ConventionalWorkspaceShell(props: {
       ? { selfRelaySession: props.services.selfRelaySession }
       : {}),
   })
+  // Which of the workspace's machines this computer is, so the machine pill can offer "Use this
+  // computer" when the workspace's choice cannot run Octy. A browser has no such machine.
+  createEffect(
+    () => controller.workspaceId,
+    (workspaceId) => {
+      const read = props.services?.relayApprovals?.thisDevice
+      if (!workspaceId || !read) return
+      let live = true
+      void read(workspaceId)
+        .then((device) => live && publishThisMachineDevice(workspaceId, device?.deviceId ?? null))
+        .catch(() => undefined)
+      return () => {
+        live = false
+      }
+    }
+  )
 
   // A file opened from workspace search can be older than the newest page of the artifact list.
   // Reading its id into the list is what lets the detail pane find it, exactly as a message's

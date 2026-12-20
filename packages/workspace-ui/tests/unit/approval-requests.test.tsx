@@ -12,6 +12,7 @@ const {
   ApprovalRequests,
   MachineApprovalPrompt,
   SpendAlertBanner,
+  machineRequestWaitingCopy,
   relayApprovalRequest,
   spendAlertMessage,
 } = await import('../../src/approval-requests')
@@ -312,6 +313,62 @@ test('an already waiting machine request opens the prompt on mount', async () =>
   await settle()
   expect(document.querySelector('[aria-label="Machine access request"]')).not.toBeNull()
   expect(document.body.textContent).toContain('JKLM-NOPQ')
+})
+
+test('Octy asking to control this computer opens the prompt, and a toast reopens it while it waits', async () => {
+  const octy = {
+    id: 'control:octy:w1',
+    kind: 'control',
+    name: 'Octy',
+    code: 'OCTY-CODE',
+    access: 'commands',
+  } as const
+  expect(machineRequestWaitingCopy([octy])).toBe(
+    'Octy is waiting for your OK to control this computer.'
+  )
+  expect(machineRequestWaitingCopy([requests[0]])).toBeNull()
+  await withToastActions('warning', async (showAction) => {
+    const { createSignal } = await import('solid-js')
+    const [items, setItems] = createSignal<Parameters<typeof ApprovalRequests>[0]['requests']>([
+      octy,
+    ])
+    const decided: string[] = []
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(
+      () => (
+        <MachineApprovalPrompt
+          requests={items()}
+          onApprove={async (id) => {
+            decided.push(id)
+            setItems([])
+          }}
+          onDeny={async () => {}}
+        />
+      ),
+      root
+    )
+    await settle()
+    // The dialog is up at once: nothing to find in a closed sidebar.
+    expect(document.querySelector('[aria-label="Control request"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('Octy wants to control this computer.')
+    expect(document.body.textContent).toContain('OCTY-CODE')
+    expect(recordedTitles()).not.toContain('Octy is waiting for your OK to control this computer.')
+    // Closed while it still waits: a standing toast says so, and its Review reopens the dialog.
+    button('Close')!.click()
+    await settle()
+    expect(document.querySelector('[aria-label="Control request"]')).toBeNull()
+    expect(recordedTitles()).toContain('Octy is waiting for your OK to control this computer.')
+    const review = [...showAction().querySelectorAll('button')].find(
+      (candidate) => candidate.textContent === 'Review'
+    )
+    review!.click()
+    await settle()
+    expect(document.querySelector('[aria-label="Control request"]')).not.toBeNull()
+    button('Approve Octy')!.click()
+    await settle()
+    expect(decided).toEqual(['control:octy:w1'])
+  })
 })
 
 test('a new request leaves the rows already shown in place; a changed one redraws its own text', async () => {

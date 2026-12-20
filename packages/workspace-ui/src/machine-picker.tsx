@@ -3,10 +3,13 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
+import { notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { ComposerMenuPill, ComposerStaticPill } from '@adea-ai/dev-view/chat/composer-controls'
 import { Monitor } from '@lucide/solid'
 import { For, Show } from 'solid-js'
@@ -16,6 +19,8 @@ import {
   LOCAL_MACHINE_ID,
   machineChoiceCopy,
   machineSelection,
+  NO_OWN_MACHINE_COPY,
+  thisMachineDevice,
 } from './machine-selection'
 
 type MachineOption = Readonly<{
@@ -49,6 +54,52 @@ export function machineNickname(machine: RelayMachine): string {
 }
 
 /**
+ * The pill's one word when no machine runs Octy: "Off" when someone turned it off, "Unavailable"
+ * when the chosen machine can no longer run it, else "None". Never a sentence: it does not wrap.
+ */
+export function machinePillText(choice: RelayMachineChoice | null): string {
+  if (choice?.reason === 'off') return 'Off'
+  if (choice?.reason === 'chosen_unavailable') return 'Unavailable'
+  return 'None'
+}
+
+/**
+ * Why no machine runs Octy, in plain words, for the top of the pill's menu; null when one does.
+ * It names this computer when it is listed but not approved, the usual case on a fresh install.
+ */
+export function machinePillReason(
+  choice: RelayMachineChoice | null,
+  machines: readonly RelayMachine[],
+  thisDeviceId?: string
+): string | null {
+  if (choice?.machine) return null
+  const here = thisDeviceId
+    ? machines.find((machine) => machine.deviceId === thisDeviceId)
+    : undefined
+  if (choice?.reason === 'off') return 'Octy is off for this workspace.'
+  if (choice?.reason === 'no_own_machine') return NO_OWN_MACHINE_COPY
+  if (here?.state === 'not_approved')
+    return 'This computer isn’t approved yet. Approve it on a machine that manages this workspace.'
+  if (choice?.reason === 'chosen_unavailable')
+    return 'The machine chosen for Octy can’t run it now. Pick another.'
+  return 'No approved machine can run Octy yet.'
+}
+
+/**
+ * This computer, when no machine runs Octy and it could: the pill offers "Use this computer".
+ * Never offered while another machine runs Octy, so picking it is always the person's own step.
+ */
+export function thisComputerOffer(
+  choice: RelayMachineChoice | null,
+  machines: readonly RelayMachine[],
+  thisDeviceId?: string
+): RelayMachine | undefined {
+  if (choice?.machine || !thisDeviceId || choice?.reason === 'no_own_machine') return undefined
+  const here = machines.find((machine) => machine.deviceId === thisDeviceId)
+  return here && (here.state === 'online' || here.state === 'offline') ? here : undefined
+}
+
+/**
  * Which of the workspace's machines runs Octy, as the composer's machine pill: a machine icon and
  * the machine's one-word name, left of the model pill. It is the workspace's one choice (Settings ›
  * Octy, "Runs on"), so picking another machine here moves Octy for everyone; with none, the
@@ -64,6 +115,8 @@ export function MachinePicker(props: {
   disabled?: boolean
   /** Whether the chosen machine's state shows under the picker; off where the composer shows it. */
   notice?: boolean
+  /** This computer's relay device id, for "Use this computer" when no machine runs Octy. */
+  thisDeviceId?: string
   now?: Date
 }) {
   const options = (): MachineOption[] =>
@@ -89,10 +142,30 @@ export function MachinePicker(props: {
         <ComposerMenuPill
           label="Machine that runs Octy"
           title="Machine"
-          text={chosen() ? machineNickname(chosen()!) : 'None'}
+          text={chosen() ? machineNickname(chosen()!) : machinePillText(props.choice)}
           icon={<Monitor aria-hidden="true" />}
           disabled={props.disabled || props.machines.length === 0}
         >
+          <Show when={machinePillReason(props.choice, props.machines, props.thisDeviceId)}>
+            {(reason) => (
+              <EmptyDescription role="status" class="mx-2 my-1.5 text-start">
+                {reason()}
+              </EmptyDescription>
+            )}
+          </Show>
+          <Show when={thisComputerOffer(props.choice, props.machines, props.thisDeviceId)}>
+            {(here) => (
+              <>
+                <DropdownMenuItem
+                  data-use-this-computer=""
+                  onSelect={() => props.onChoose(here().deviceId)}
+                >
+                  Use this computer
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
+          </Show>
           <DropdownMenuGroup>
             <DropdownMenuLabel>Machine that runs Octy for this workspace</DropdownMenuLabel>
             <DropdownMenuRadioGroup
@@ -169,7 +242,17 @@ export function WorkspaceMachinePicker(props: { workspaceId: string }) {
           machines={current().machines}
           choice={current().choice}
           notice={false}
-          onChoose={(deviceId) => void chooseOctyHost(props.workspaceId, deviceId)}
+          {...(thisMachineDevice(props.workspaceId)
+            ? { thisDeviceId: thisMachineDevice(props.workspaceId)! }
+            : {})}
+          onChoose={(deviceId) => {
+            const name = current().machines.find((machine) => machine.deviceId === deviceId)?.name
+            void chooseOctyHost(props.workspaceId, deviceId).then((moved) =>
+              moved
+                ? name && notifyInfo(`Octy now runs on ${name}.`)
+                : notifyError('Couldn’t change the machine that runs Octy.')
+            )
+          }}
         />
       )}
     </Show>

@@ -142,6 +142,16 @@ export function leadTurnSetupCopy(
       return 'Nothing ran. The prepare finished, but Adea didn’t record the turn as prepared.'
     case 'RELAY_INTENT_EXPIRED':
       return 'Nothing ran. This turn expired before it reached the machine. Send again.'
+    // Octy's access to the machine (octy-gate.ts): plain words and the step to take, never the code.
+    // A pending request opens its own dialog, and a toast reopens it (MachineApprovalPrompt).
+    case 'CONTROL_GRANT_PENDING':
+      return 'Nothing ran. Octy needs your OK to use this computer. Approve the request, then Review to try again.'
+    case 'CONTROL_GRANT_REQUIRED':
+      return 'Nothing ran. Octy has no access to this computer. Turn it on in Settings › Octy, then Review to try again.'
+    case 'CONTROL_GRANT_REVOKED':
+      return 'Nothing ran. Octy’s access to this computer is off. Turn it on in Settings › Octy, then Review to try again.'
+    case 'CONTROL_GRANT_VIEW_ONLY':
+      return 'Nothing ran. Octy can only view this computer. Give it full access in Settings › Octy, then Review to try again.'
     default: {
       // A reason the prepare itself answered with reads as that reason, with its code: the refresh
       // after it reads only Adea's plain record (adea#454).

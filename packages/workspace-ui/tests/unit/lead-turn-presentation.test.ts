@@ -399,3 +399,20 @@ test('a reason the prepare answered with reads as that reason, with its code (ad
     'Nothing ran. Octy hasn’t prepared this turn yet.'
   )
 })
+
+test('a turn waiting on Octy’s access says what is needed in plain words, never the code', () => {
+  const byCode: Record<string, string> = {
+    CONTROL_GRANT_PENDING: 'Octy needs your OK to use this computer. Approve the request',
+    CONTROL_GRANT_REQUIRED: 'Turn it on in Settings › Octy',
+    CONTROL_GRANT_REVOKED: 'Octy’s access to this computer is off',
+    CONTROL_GRANT_VIEW_ONLY: 'Give it full access in Settings › Octy',
+  }
+  for (const [code, expected] of Object.entries(byCode)) {
+    const text = setupText(unpreparedTurn(), code)
+    expect(text).toStartWith('Nothing ran. ')
+    expect(text).toContain(expected)
+    expect(text).toEndWith('Review to try again.')
+    expect(text).not.toContain(code)
+    expect(text).not.toContain('CONTROL_GRANT')
+  }
+})

@@ -1367,8 +1367,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // closed Tasks counts them on its toggle so none waits unseen.
   const relayApprovals = useRelayApprovals(props.services.relayApprovals)
   const approvalRequests = createMemo(() => relayApprovals.approvals().map(relayApprovalRequest))
+  // Requests about this machine itself (joining its keyring, or controlling it: Octy's access
+  // among them) also open a dialog wherever the person is, since an Octy turn waits on them and
+  // Tasks may be closed or on another tab.
   const machineRequests = createMemo(() =>
-    approvalRequests().filter((request) => request.kind === 'machine')
+    approvalRequests().filter((request) => request.kind === 'machine' || request.kind === 'control')
   )
   const workspaceMachineRequests = (workspaceId: string | undefined) =>
     workspaceId
