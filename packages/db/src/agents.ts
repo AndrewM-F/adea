@@ -1,5 +1,5 @@
 import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary, type UserPrincipalRef } from '@adea-ai/types'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import { AgentPersonaPolicyError, decideAgentPersonaChange } from './agent-persona-policy'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
@@ -25,7 +25,19 @@ type AgentCreateInput = Readonly<{
   profileVersion: string
   roleSummary?: string
   projectId?: string
+  /** Makes the agent as a draft that takes no turns until it is enabled (adea#443). */
+  draft?: boolean
+  /** The request's Idempotency-Key: the same key answers the agent it already made. */
+  creationKey?: string
 }>
+
+/** Enable was asked of an agent that is neither a draft nor already on (archived, in error). */
+export class AgentNotDraftError extends Error {
+  constructor() {
+    super('Agent is not a draft')
+    this.name = 'AgentNotDraftError'
+  }
+}
 
 type AgentPresentationInput = Readonly<{
   avatarRef?: string | null
@@ -192,12 +204,28 @@ export async function createAgent(
   principal: UserPrincipalRef,
   input: AgentCreateInput
 ): Promise<AgentSummary> {
+  const creationKey = input.creationKey?.trim() || undefined
+  if (creationKey && creationKey.length > 128) throw new Error('Agent creation key invalid')
+  const made = (transaction: AgentHqTransaction) =>
+    creationKey
+      ? transaction
+          .select()
+          .from(agents)
+          .where(and(eq(agents.workspaceId, workspaceId), eq(agents.creationKey, creationKey)))
+          .limit(1)
+          .then(([row]) => row)
+      : Promise.resolve(undefined)
   return database.transaction(async (transaction) => {
     await requireProfileManager(transaction, workspaceId, principal)
+    // A repeated submit answers the agent the first one made, never a second agent.
+    const existing = await made(transaction)
+    if (existing) return summary(existing)
     if (input.projectId) await requireActiveProject(transaction, workspaceId, input.projectId)
     const [created] = await transaction
       .insert(agents)
       .values({
+        ...(input.draft ? { lifecycleState: 'draft' as const } : {}),
+        ...(creationKey ? { creationKey } : {}),
         avatarRef: input.avatarRef?.trim() || null,
         characterRef: input.characterRef?.trim() || null,
         name: input.name.trim(),
@@ -290,7 +318,7 @@ export async function listAgentsForUser(
   database: AgentHqDatabase,
   workspaceId: string,
   principal: UserPrincipalRef,
-  options: Readonly<{ includeArchived?: boolean }> = {}
+  options: Readonly<{ includeArchived?: boolean; includeDrafts?: boolean }> = {}
 ): Promise<AgentSummary[]> {
   await requireMembership(database, workspaceId, principal)
   const rows = await database
@@ -304,7 +332,13 @@ export async function listAgentsForUser(
     .where(
       and(
         eq(agents.workspaceId, workspaceId),
-        ...(options.includeArchived ? [] : [eq(agents.lifecycleState, 'active')])
+        ...(options.includeArchived
+          ? []
+          : [
+              options.includeDrafts
+                ? inArray(agents.lifecycleState, ['active', 'draft'])
+                : eq(agents.lifecycleState, 'active'),
+            ])
       )
     )
     .orderBy(asc(agents.name), asc(agents.id))
@@ -545,7 +579,8 @@ export async function archiveAgent(
         and(
           eq(agents.id, agentId),
           eq(agents.workspaceId, workspaceId),
-          eq(agents.lifecycleState, 'active'),
+          // Discard draft archives a draft the same way (adea#443).
+          inArray(agents.lifecycleState, ['active', 'draft']),
           eq(agents.isWorkspaceLead, false)
         )
       )
@@ -556,5 +591,51 @@ export async function archiveAgent(
       payload: { actorUserId: principal.userId, agentId },
       workspaceId,
     })
+  })
+}
+
+/**
+ * Turns a draft agent on (adea#443), against the revision the person reviewed. Only here does an
+ * imported setup start to act: an agent already on answers as it is; anything else is refused.
+ */
+export async function enableAgent(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  agentId: string,
+  principal: UserPrincipalRef,
+  expectedRevision: number
+): Promise<AgentSummary> {
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
+    throw new AgentRevisionConflictError()
+  return database.transaction(async (transaction) => {
+    await requireProfileManager(transaction, workspaceId, principal)
+    const [current] = await transaction
+      .select()
+      .from(agents)
+      .where(and(eq(agents.id, agentId), eq(agents.workspaceId, workspaceId)))
+      .for('update')
+    if (!current) throw new Error('Agent unavailable')
+    if (current.lifecycleState === 'active') return summary(current)
+    if (current.lifecycleState !== 'draft') throw new AgentNotDraftError()
+    if (current.revision !== expectedRevision) throw new AgentRevisionConflictError()
+    const [enabled] = await transaction
+      .update(agents)
+      .set({ lifecycleState: 'active', revision: current.revision + 1, updatedAt: new Date() })
+      .where(
+        and(
+          eq(agents.id, agentId),
+          eq(agents.workspaceId, workspaceId),
+          eq(agents.lifecycleState, 'draft'),
+          eq(agents.revision, expectedRevision)
+        )
+      )
+      .returning()
+    if (!enabled) throw new AgentRevisionConflictError()
+    await appendWorkspaceEvent(transaction, {
+      eventType: 'agent.enabled',
+      payload: { actorUserId: principal.userId, agentId },
+      workspaceId,
+    })
+    return summary(enabled)
   })
 }

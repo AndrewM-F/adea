@@ -46,8 +46,8 @@ export type ApiAgentCreateInput = Readonly<{
   roleSummary?: string
   projectId?: string
   /**
-   * Makes the agent as a draft that takes no turns until it is enabled (#443). Only a workspace
-   * this machine serves keeps drafts today.
+   * Makes the agent as a draft that takes no turns until it is enabled (#443), on this machine or
+   * on Adea alike.
    */
   draft?: boolean
 }>

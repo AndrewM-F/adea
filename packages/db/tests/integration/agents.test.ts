@@ -4,10 +4,13 @@ import { and, eq } from 'drizzle-orm'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { createTemporaryUserSession } from '../../src/identity'
 import {
+  AgentNotDraftError,
+  AgentRevisionConflictError,
   archiveAgent,
   assignAgentToProject,
   changeAgentProfile,
   createAgent,
+  enableAgent,
   getAgentForUser,
   listAgentsForUser,
   updateAgentPresentation,
@@ -251,6 +254,106 @@ describe.skipIf(!connectionUrl)('persistent Agent identity', () => {
       await connection.db.delete(channels).where(eq(channels.workspaceId, workspaceId))
     await connection.db.delete(projects).where(eq(projects.workspaceId, b.workspace.id))
     for (const workspaceId of [a.workspace.id, b.workspace.id]) {
+      await connection.db
+        .delete(workspaceMemberships)
+        .where(eq(workspaceMemberships.workspaceId, workspaceId))
+      await connection.db.delete(workspaces).where(eq(workspaces.id, workspaceId))
+    }
+    await connection.db
+      .delete(temporaryUserSessions)
+      .where(eq(temporaryUserSessions.userId, owner.principal.userId))
+    await connection.db.delete(users).where(eq(users.id, owner.principal.userId))
+  })
+
+  test('an imported setup becomes a draft: made once per key, listed only when asked, off until enabled (adea#443)', async () => {
+    const owner = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `agent-draft-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const a = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: 'draft-a',
+      name: 'A',
+      owner: owner.principal,
+    })
+    const b = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: 'draft-b',
+      name: 'B',
+      owner: owner.principal,
+    })
+    const input = {
+      name: 'Imported',
+      profileId: 'general',
+      profileVersion: '1',
+      draft: true,
+      creationKey: 'setup-1',
+    }
+    const draft = await createAgent(connection.db, a.workspace.id, owner.principal, input)
+    expect(draft.lifecycleState).toBe('draft')
+    // A repeated submit answers the same draft; the same key in another workspace is its own.
+    const again = await createAgent(connection.db, a.workspace.id, owner.principal, input)
+    expect(again.id).toBe(draft.id)
+    const elsewhere = await createAgent(connection.db, b.workspace.id, owner.principal, input)
+    expect(elsewhere.id).not.toBe(draft.id)
+    const rows = await connection.db
+      .select()
+      .from(agents)
+      .where(eq(agents.workspaceId, a.workspace.id))
+    expect(rows.filter((row) => row.name === 'Imported')).toHaveLength(1)
+
+    // Nothing that acts on active agents sees a draft; the roster asks for drafts by name.
+    const active = await listAgentsForUser(connection.db, a.workspace.id, owner.principal)
+    expect(active.map((agent) => agent.id)).not.toContain(draft.id)
+    const roster = await listAgentsForUser(connection.db, a.workspace.id, owner.principal, {
+      includeDrafts: true,
+    })
+    expect(roster.map((agent) => agent.id)).toContain(draft.id)
+
+    await expect(
+      enableAgent(connection.db, a.workspace.id, draft.id, owner.principal, draft.revision + 1)
+    ).rejects.toBeInstanceOf(AgentRevisionConflictError)
+    const enabled = await enableAgent(
+      connection.db,
+      a.workspace.id,
+      draft.id,
+      owner.principal,
+      draft.revision
+    )
+    expect(enabled.lifecycleState).toBe('active')
+    // Enabling again answers the agent as it is.
+    const repeat = await enableAgent(
+      connection.db,
+      a.workspace.id,
+      draft.id,
+      owner.principal,
+      draft.revision
+    )
+    expect(repeat.lifecycleState).toBe('active')
+    const [event] = await connection.db
+      .select()
+      .from(workspaceEvents)
+      .where(
+        and(
+          eq(workspaceEvents.workspaceId, a.workspace.id),
+          eq(workspaceEvents.eventType, 'agent.enabled')
+        )
+      )
+    expect(event).toBeDefined()
+
+    // Discarding a draft archives it; an archived agent cannot be enabled.
+    await archiveAgent(connection.db, b.workspace.id, elsewhere.id, owner.principal)
+    await expect(
+      enableAgent(
+        connection.db,
+        b.workspace.id,
+        elsewhere.id,
+        owner.principal,
+        elsewhere.revision + 1
+      )
+    ).rejects.toBeInstanceOf(AgentNotDraftError)
+
+    for (const workspaceId of [a.workspace.id, b.workspace.id]) {
+      await connection.db.delete(agents).where(eq(agents.workspaceId, workspaceId))
+      await connection.db.delete(channels).where(eq(channels.workspaceId, workspaceId))
       await connection.db
         .delete(workspaceMemberships)
         .where(eq(workspaceMemberships.workspaceId, workspaceId))

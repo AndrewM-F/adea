@@ -12,6 +12,8 @@ import {
   archiveAgent,
   getAgentForUser,
   AgentRevisionConflictError,
+  AgentNotDraftError,
+  enableAgent,
   updateAgentPresentation,
   assignAgentToProject,
   ensureWorkspaceLead,
@@ -45,7 +47,8 @@ export function agentListProgram(
       const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
       const database = yield* RequestDatabase
       const agents = yield* database.use((db) =>
-        listAgentsForUser(db, workspaceId, resolution.principal)
+        // The roster lists drafts too, so an imported setup shows up to be reviewed (adea#443).
+        listAgentsForUser(db, workspaceId, resolution.principal, { includeDrafts: true })
       )
       const now = yield* Clock.currentTimeMillis
       return workspaceJsonResponse(withAgentProfileAvailability(agents, now), resolution, request, {
@@ -62,6 +65,10 @@ export function agentCreateProgram(
   return provideRequestDatabase(
     Effect.gen(function* () {
       const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+      // A repeated submit with the same key answers the agent the first one made (adea#443).
+      const creationKey = request.headers.get('idempotency-key') ?? undefined
+      if (creationKey !== undefined && (!creationKey.trim() || creationKey.length > 128))
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const input = yield* Effect.tryPromise({
         try: async () => {
           if (Number(request.headers.get('content-length') ?? 0) > 65_536) throw new RangeError()
@@ -76,6 +83,7 @@ export function agentCreateProgram(
         typeof input.name !== 'string' ||
         !input.name.trim() ||
         !isAgentProfilePin(input) ||
+        (input.draft !== undefined && typeof input.draft !== 'boolean') ||
         Object.keys(input).some(
           (key) =>
             ![
@@ -87,6 +95,7 @@ export function agentCreateProgram(
               'presentationMetadata',
               'roleSummary',
               'projectId',
+              'draft',
             ].includes(key)
         )
       )
@@ -97,7 +106,10 @@ export function agentCreateProgram(
         try: async () => {
           admitAgentProfilePin(input)
           const payload: ApiAgentResponse = {
-            agent: await createAgent(database, workspaceId, resolution.principal, input),
+            agent: await createAgent(database, workspaceId, resolution.principal, {
+              ...input,
+              ...(creationKey ? { creationKey } : {}),
+            }),
           }
           return workspaceJsonResponse(payload, resolution, request, { status: 201 })
         },
@@ -153,6 +165,59 @@ export function agentRemoveProgram(
         catch: () => new WorkspaceRouteUnavailable(),
       })
       return workspaceJsonResponse({ archived: true as const }, resolution, request)
+    })
+  )
+}
+
+/** Enable turns a draft on, against the revision the person reviewed: the only way it starts. */
+function parseEnableBody(body: unknown): number | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined
+  const keys = Object.keys(body)
+  const expected = (body as { expectedRevision?: unknown }).expectedRevision
+  return keys.length === 1 &&
+    typeof expected === 'number' &&
+    Number.isSafeInteger(expected) &&
+    expected >= 0
+    ? expected
+    : undefined
+}
+
+export function agentEnableProgram(
+  request: Request,
+  { agentId, workspaceId }: { agentId: string; workspaceId: string }
+): Effect.Effect<Response, WorkspaceRouteFailure, RequestAuthority> {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
+      yield* admitPathId(parseAgentId, agentId)
+      const expected = yield* Effect.tryPromise({
+        try: async () => {
+          if (Number(request.headers.get('content-length') ?? 0) > 512) return undefined
+          return parseEnableBody(await readJsonRequest(request))
+        },
+        catch: () => new WorkspaceRouteInvalidRequest(),
+      })
+      if (expected === undefined) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const requestDatabase = yield* RequestDatabase
+      const database = yield* requestDatabase.client
+      return yield* Effect.tryPromise({
+        try: async () => {
+          const payload: ApiAgentResponse = {
+            agent: await enableAgent(
+              database,
+              workspaceId,
+              agentId,
+              resolution.principal,
+              expected
+            ),
+          }
+          return workspaceJsonResponse(payload, resolution, request)
+        },
+        catch: (error) =>
+          error instanceof AgentRevisionConflictError || error instanceof AgentNotDraftError
+            ? new WorkspaceRouteAgentRevisionConflict()
+            : new WorkspaceRouteUnavailable(),
+      })
     })
   )
 }

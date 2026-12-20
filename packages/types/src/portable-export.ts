@@ -409,7 +409,7 @@ export type PortableAgent = Readonly<{
   agentId: string
   createdAt: string
   isWorkspaceLead: boolean
-  lifecycleState: 'active' | 'archived' | 'configuration_error'
+  lifecycleState: 'active' | 'archived' | 'configuration_error' | 'draft'
   name: string
   profileId: string
   profileRevision: number
@@ -771,7 +771,8 @@ const recordSpecs = {
     isWorkspaceLead: { kind: 'bool' },
     lifecycleState: {
       kind: 'enum',
-      values: ['active', 'archived', 'configuration_error'],
+      // A draft is an agent made from an imported setup that is not enabled yet (adea#443).
+      values: ['active', 'archived', 'configuration_error', 'draft'],
     },
     name,
     profileId: { kind: 'text', max: 200, nonEmpty: true },
