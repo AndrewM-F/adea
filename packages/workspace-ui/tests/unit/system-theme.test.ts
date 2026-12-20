@@ -6,6 +6,7 @@ import { flush } from 'solid-js'
 import {
   catalogueThemeForSystem,
   followAfterSelectionChange,
+  followPatch,
   followSystemTheme,
   hasChosenTheme,
   parseSystemThemeSnapshot,
@@ -14,6 +15,7 @@ import {
   setFollowSystemTheme,
   systemTheme,
   systemThemeDocument,
+  systemThemeSnapshot,
 } from '../../src/system-theme'
 
 const ANSI = Array.from(
@@ -85,13 +87,15 @@ describe('the shell report', () => {
     expect(parseSystemThemeSnapshot('none')).toBeUndefined()
   })
 
-  test('a none report hides the switch', () => {
+  test('a none report is nothing to follow, but is still a report', () => {
     reportSystemTheme({ source: 'freedesktop', name: null, appearance: 'light', palette: null })
     flush()
     expect(systemTheme()?.appearance).toBe('light')
+    expect(systemThemeSnapshot()?.appearance).toBe('light')
     reportSystemTheme({ source: 'none', name: null, appearance: null, palette: null })
     flush()
     expect(systemTheme()).toBeUndefined()
+    expect(systemThemeSnapshot()?.source).toBe('none')
   })
 })
 
@@ -205,5 +209,36 @@ describe('the follow switch', () => {
     const system = { ...ours, appearance: 'system' }
     expect(followAfterSelectionChange({ ...system, darkThemeId: 'nord' }, system)).toBe(false)
     expect(followAfterSelectionChange({ ...system, lightThemeId: 'paper' }, system)).toBe(false)
+  })
+})
+
+describe('what following changes', () => {
+  const system = { appearance: 'system', lightThemeId: 'adea-light', darkThemeId: 'adea-dark' }
+
+  test('keeps the mode on System and selects the desktop theme for its appearance', () => {
+    expect(followPatch(system, 'dark', 'catppuccin-mocha')).toEqual({
+      darkThemeId: 'catppuccin-mocha',
+    })
+    expect(followPatch(system, 'light', 'catppuccin-latte')).toEqual({
+      lightThemeId: 'catppuccin-latte',
+    })
+  })
+
+  test('a plain freedesktop report changes nothing: System already answers with it', () => {
+    expect(followPatch(system, 'dark', undefined)).toEqual({})
+    expect(followPatch({ ...system, darkThemeId: 'nord' }, 'dark', 'nord')).toEqual({})
+  })
+
+  test('puts back System where an earlier build wrote the desktop mode', () => {
+    expect(followPatch({ ...system, appearance: 'dark' }, 'dark', undefined)).toEqual({
+      mode: 'system',
+    })
+    expect(
+      followPatch(
+        { ...system, appearance: 'light', lightThemeId: 'flexoki-light' },
+        'light',
+        'flexoki-light'
+      )
+    ).toEqual({ mode: 'system' })
   })
 })

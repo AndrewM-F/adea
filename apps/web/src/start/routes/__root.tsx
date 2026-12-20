@@ -2,6 +2,7 @@ import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/solid-r
 import type { JSX } from '@solidjs/web'
 import { ThemeScript } from '@adea-ai/app-framework/appearance-host'
 import { RootStatePage } from '../root-state-page'
+import { desktopColorSchemeScript } from '../../lib/desktop-color-scheme-script'
 import { restoreNativeHistoryScript } from '../../lib/native-history'
 import { PRODUCT } from '../../lib/product'
 import { THEME_STYLESHEETS } from '../../lib/theme-stylesheets'
@@ -93,6 +94,9 @@ function Document(props: { children: JSX.Element }) {
       <head>
         {/* Also renders Solid's hydration bookkeeping, without which the client cannot hydrate. */}
         <HeadContent />
+        {/* Before the theme script: System resolves through the colour-scheme query, which on a
+            Linux desktop answers with the desktop's own dark or light (desktop-color-scheme.ts). */}
+        <script innerHTML={desktopColorSchemeScript} />
         {/* A dynamically linked catalogue sheet is render-blocking only from the head. */}
         <ThemeScript {...THEME_STYLESHEETS} />
         {/* Not route head meta: the router de-duplicates metas by name, which

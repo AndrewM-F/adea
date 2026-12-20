@@ -30,6 +30,12 @@ describe('per-theme stylesheets', () => {
     expect(bootstrap).toBeLessThan(rootRoute.indexOf('</head>'))
   })
 
+  test("the desktop's colour scheme is answered before the theme bootstrap reads it", () => {
+    const scheme = rootRoute.indexOf('<script innerHTML={desktopColorSchemeScript} />')
+    expect(scheme).toBeGreaterThan(rootRoute.indexOf('<HeadContent />'))
+    expect(scheme).toBeLessThan(rootRoute.indexOf('<ThemeScript '))
+  })
+
   test('the served directory is named for the sheets it holds', () => {
     const sources = themeStylesheetSources()
     const base = themeStylesheetBase(sources)
