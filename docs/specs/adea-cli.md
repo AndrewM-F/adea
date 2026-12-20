@@ -590,7 +590,8 @@ minutes is taken over. It reconciles every 30 seconds, so sign-in, workspace cha
 retries take effect without a restart. A background step that fails is logged and retried; serve
 refreshes its session at start and hourly once the session is 12 hours old. The
 statuses are the Pi device's own (`idle`, `running`, `no_bundle`, `insecure_cloud`,
-`credential_store_unavailable`, `relay_primary_changed`, `pairing_*`) plus `starting` and
+`credential_store_unavailable`, `relay_primary_changed`, `relay_pin_unreadable`,
+`relay_pin_not_saved`, `pairing_*`) plus `starting` and
 `stopped`.
 
 A repo run has no pinned Pi host bundle and reports `no_bundle` unless `ADEA_PI_HOST_BUNDLE` and

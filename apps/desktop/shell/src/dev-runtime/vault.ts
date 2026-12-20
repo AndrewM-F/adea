@@ -368,6 +368,16 @@ function keyringFailure(
 export type KeySlot = Readonly<{ service: string; account: string }>
 
 /**
+ * Slots that hold no secret and are not set up at boot, so the keyring store keeps them elsewhere:
+ * the relay primary pins (pi-device/relay-pin.ts), one per workspace this machine pairs with,
+ * named only once it pairs. `holds` picks them out; every other unknown slot is still refused.
+ */
+export type OutsideKeyringSlots = Readonly<{
+  holds(service: string, account: string): boolean
+  store: VaultKeyStore
+}>
+
+/**
  * The Linux key store: the freedesktop Secret Service through Bun.secrets, and nothing else. There
  * is no legacy slot to seed and no file to fall back on; with no keyring to answer, every start
  * fails closed (`auth_required`), because a key made up and kept anywhere weaker would be lost on
@@ -375,11 +385,13 @@ export type KeySlot = Readonly<{ service: string; account: string }>
  *
  * The store contract is synchronous and the Secret Service is not, so each slot the shell uses is
  * read (or created and read back) once here, at boot, and served from memory afterwards. A slot
- * that already exists is never replaced or deleted through this store.
+ * that already exists is never replaced or deleted through this store. A slot `outside` holds is
+ * not a key: it is read and written through that store instead.
  */
 export async function createSecretServiceVaultKeyStore(options: {
   secrets: BunSecretsApi
   extraSlots?: readonly KeySlot[]
+  outside?: OutsideKeyringSlots
 }): Promise<VaultKeyStore> {
   const slots: KeySlot[] = [
     { service: VAULT_KEY_SERVICE, account: VAULT_KEY_ACCOUNT },
@@ -417,12 +429,19 @@ export async function createSecretServiceVaultKeyStore(options: {
     }
     loaded.set(keyOf(service, account), key)
   }
+  const outside = (service: string, account: string) =>
+    !loaded.has(keyOf(service, account)) && options.outside?.holds(service, account) === true
+      ? options.outside.store
+      : undefined
   return {
     get: (service, account) => {
       const key = loaded.get(keyOf(service, account))
-      return key ? Buffer.from(key) : undefined
+      if (key) return Buffer.from(key)
+      return outside(service, account)?.get(service, account)
     },
     set: (service, account, next) => {
+      const elsewhere = outside(service, account)
+      if (elsewhere) return elsewhere.set(service, account, next)
       const key = loaded.get(keyOf(service, account))
       if (!key) throw new DevAuthorityError('not_found', 'unknown key slot')
       if (next.byteLength !== 32) throw new DevAuthorityError('corrupt_state', 'invalid key')
@@ -431,6 +450,8 @@ export async function createSecretServiceVaultKeyStore(options: {
       }
     },
     delete: (service, account) => {
+      const elsewhere = outside(service, account)
+      if (elsewhere) return elsewhere.delete(service, account)
       if (loaded.has(keyOf(service, account))) {
         throw new DevAuthorityError('unauthorized', 'key deletion is refused')
       }
@@ -464,6 +485,8 @@ export async function createBunSecretsVaultKeyStore(options?: {
   runtimeVersion?: string
   /** Further slots the Linux keyring must hold (the device seed), created at boot if absent. */
   extraSlots?: readonly KeySlot[]
+  /** On Linux and Windows, the non-secret slots kept outside the keyring (the relay pins). */
+  outside?: OutsideKeyringSlots
 }): Promise<VaultKeyStore> {
   const runtime = currentBunRuntime()
   const secrets = options?.secrets ?? (process.platform === 'darwin' ? undefined : runtime?.secrets)
@@ -476,7 +499,11 @@ export async function createBunSecretsVaultKeyStore(options?: {
       // memory or in a file would be replaced on the next start and strand the sealed vault.
       throw new KeyringUnavailableError('keyring_unknown', 'no system keyring is available')
     }
-    return createSecretServiceVaultKeyStore({ secrets, extraSlots: options?.extraSlots ?? [] })
+    return createSecretServiceVaultKeyStore({
+      secrets,
+      extraSlots: options?.extraSlots ?? [],
+      ...(options?.outside ? { outside: options.outside } : {}),
+    })
   }
   const legacyStore = options?.legacyStore ?? createSystemVaultKeyStore()
 

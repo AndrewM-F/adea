@@ -107,7 +107,7 @@ import {
   type RelayRecoveryKeyUse,
 } from './relay-recovery-key'
 import { parsePiRuntime } from './pi-runtime'
-import { pinRelayPrimary } from './relay-pin'
+import { pinRelayPrimary, PiDeviceRelayPinStoreError } from './relay-pin'
 import type { startPiDeviceSync } from './sync'
 import type { HarnessSessionAccess } from './sync/harness-sessions'
 import type { PiDeviceSyncHandle } from './sync/surface'
@@ -196,9 +196,20 @@ export type PiDeviceStatus =
   | 'insecure_cloud'
   | 'credential_store_unavailable'
   | 'relay_primary_changed'
+  /** The credential store could not read this workspace's relay pin. The key did not change. */
+  | 'relay_pin_unreadable'
+  /** The credential store did not keep the relay pin of a first pairing. The key did not change. */
+  | 'relay_pin_not_saved'
   /** The person turned the Pi host off on this machine (Settings › Machines › Octy). */
   | 'disabled'
   | `pairing_${PiDevicePairingError['code']}`
+
+/** The hosted relay was not started because of its pin; the device-local host may still run. */
+const RELAY_PIN_STATUSES: ReadonlySet<PiDeviceStatus> = new Set<PiDeviceStatus>([
+  'relay_primary_changed',
+  'relay_pin_unreadable',
+  'relay_pin_not_saved',
+])
 
 /** How often a manager device looks for sessions waiting on its approval. */
 export const RELAY_APPROVAL_POLL_MS = 5_000
@@ -748,9 +759,14 @@ export function createPiDeviceManager(
     options.onHostedPaired?.(workspaceId)
     try {
       pairing = pinRelayPrimary(options.credentialStore, pairing)
-    } catch {
+    } catch (error) {
       // The hosted relay is not trusted, so it is not started; the agent still runs locally.
       await startDeviceLocal(target, capturedGeneration)
+      if (error instanceof PiDeviceRelayPinStoreError) {
+        // The key did not change; the store could not answer. Try again, like an offline pairing.
+        scheduleHostedRetry()
+        return error.action === 'read' ? 'relay_pin_unreadable' : 'relay_pin_not_saved'
+      }
       return 'relay_primary_changed'
     }
     if (!(await isCurrent())) return 'idle'
@@ -1267,8 +1283,8 @@ export function createPiDeviceManager(
       requestedGeneration === generation ? reconcileOnce(requestedGeneration) : 'idle'
     queue = queue.then(reconcileCurrent, reconcileCurrent).then((status) => {
       // A host's readiness may have changed since reconcileOnce answered.
-      // A relay pin mismatch stays reported while the device-local host keeps the agent running.
-      const current = running && status !== 'relay_primary_changed' ? hostStatus(running) : status
+      // A relay pin refusal stays reported while the device-local host keeps the agent running.
+      const current = running && !RELAY_PIN_STATUSES.has(status) ? hostStatus(running) : status
       emit(current)
       return current
     })

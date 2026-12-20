@@ -22,6 +22,7 @@ import {
   createInMemoryVaultKeyStore,
   createSystemVaultKeyStore,
   KeychainAccessError,
+  type VaultKeyStore,
 } from '../shell/src/dev-runtime/vault'
 import { resolveBootCredentialStore } from '../shell/src/bun/boot-credential-store'
 import { signPiDeviceAssertion } from '../shell/src/pi-device/assertion'
@@ -2160,6 +2161,42 @@ describe('Pi device manager', () => {
     } finally {
       presentedRelay = relayPrimary
     }
+  })
+
+  test('a store that cannot keep the pin says so, not that the workspace key changed', async () => {
+    // The Linux keyring store before the pins moved to a sealed file: it refused any slot it had
+    // not set up at boot, and the first pairing reported a changed key that never changed.
+    const inner = createInMemoryVaultKeyStore()
+    inner.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    let refuse: 'read' | 'save' | undefined = 'save'
+    const store: VaultKeyStore = {
+      get: (service, account) => {
+        if (refuse === 'read' && account.startsWith('relay-primary:')) throw new Error('locked')
+        return inner.get(service, account)
+      },
+      set: (service, account, key) => {
+        if (refuse === 'save' && account.startsWith('relay-primary:'))
+          throw new Error('unknown key slot')
+        inner.set(service, account, key)
+      },
+      delete: (service, account) => inner.delete(service, account),
+    }
+    const { instance, state, started } = manager({ credentialStore: store })
+    expect(await instance.reconcile()).toBe('relay_pin_not_saved')
+    expect(instance.status()).toBe('relay_pin_not_saved')
+    // The relay is not started on an unkept pin, but the agent runs on the device-local host.
+    expect(started.filter((entry) => entry.startsWith('relay'))).toHaveLength(0)
+    expect(instance.localHost()?.pairing.relay.principalId).toMatch(DEVICE_LOCAL_PRINCIPAL)
+    refuse = undefined
+    expect(await instance.reconcile()).toBe('running')
+    expect(started.filter((entry) => entry.startsWith('relay'))).toHaveLength(1)
+    state.session = undefined
+    expect(await instance.reconcile()).toBe('running')
+    refuse = 'read'
+    state.session = session
+    expect(await instance.reconcile()).toBe('relay_pin_unreadable')
+    expect(started.filter((entry) => entry.startsWith('relay'))).toHaveLength(1)
+    instance.stop()
   })
 
   test('runs nothing without a verified bundle, an https cloud, or a usable credential store', async () => {

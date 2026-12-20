@@ -191,6 +191,19 @@ explicit stop, before pinning relay trust or starting a fallback. The local host
 Cortana access come from the same snapshot; a hosted lane is never attached to a different local
 workspace, and a changed lane token restarts the host.
 
+The first hosted pairing with a workspace pins its primary device (`pi-device/relay-pin.ts`): the
+SHA-256 of the primary device id and signing key, under the account `relay-primary:<workspace>` of
+the `com.adea.desktop.pi-device` service. Every later pairing must present the same primary, or the
+relay is not started and the status is `relay_primary_changed`. On macOS the pin is a Keychain item.
+The Linux and Windows keyring store only holds the slots it opens at boot (the vault key and the
+device seed), and a workspace is only known once the machine pairs, so there the pin is a file under
+`<dataDir>/components/pi-relay/`, one per workspace, sealed with AES-256-GCM under a key derived
+from the device seed in the keyring (`deriveRelayPinKey`). The seal binds each file to its slot: a
+file edited, copied from another workspace or sealed on another machine does not open. A pin the
+store cannot read is `relay_pin_unreadable` and one it does not keep is `relay_pin_not_saved`;
+neither is reported as a changed key, and neither pins whatever Adea presents. Both leave the
+device-local host running and retry the hosted pairing on the same schedule as an unreachable one.
+
 The Agent view's conversations follow it too. With no signed-in session the renderer registers
 this machine as the workspace's conversation server (`client.useLocalAgent`, fed by the
 `local_agent_request`, `local_agent_content`, `local_agent_invoke` and `local_agent_state`
