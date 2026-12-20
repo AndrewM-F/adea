@@ -271,7 +271,8 @@ test('rows group Built in and Yours, with next run in the schedule’s zone and 
   )
   expect(groups).toEqual(['Built in', 'Yours'])
   const weekly = container.querySelector(`[data-automation-row="${ID}"]`)!
-  expect(weekly.textContent).toContain('Next Fri, Dec 25, 3:00 PM AST')
+  // Intl uses a comma on Linux and ‘at’ on macOS between the date and time.
+  expect(weekly.textContent).toMatch(/Next Fri, Dec 25(?:,| at) 3:00 PM AST/)
   expect(weekly.textContent).toContain('Fridays · 3:00 PM')
   expect(weekly.querySelector('[data-automation-last]')!.textContent).toContain('Done')
   const brief = container.querySelector('[data-automation-row="uwf_brief"]')!
@@ -301,7 +302,7 @@ test('a proposal’s switch opens its preview; nothing is enabled or run until E
   expect(detail.querySelector('[data-automation-proposal]')).not.toBeNull()
   // The preview names the times it would run, in its own zone.
   expect(detail.querySelector('[data-automation-next]')!.textContent).toMatch(
-    /^Fri, Dec \d+, 3:00 PM · Fri, /
+    /^Fri, Dec \d+(?:,| at) 3:00 PM · Fri, /
   )
   expect(detail.textContent).toContain('Octy · this computer')
   expect(detail.textContent).toContain('adea')
