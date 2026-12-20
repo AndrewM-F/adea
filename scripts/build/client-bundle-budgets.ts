@@ -1136,11 +1136,17 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 2691eb4c on the same machine (9,123,836 raw / 3,099,396 gzip / 739 files): 9,125,882 raw /
   // 3,100,073 gzip / 739 files (+2,046 raw / +677 gzip, the head script in startup). Every view stays
   // inside its cap. The total is set to the measured build, its gzip rounded up to 256 bytes.
-  total: { rawBytes: 9_125_882, gzipBytes: 3_100_160, fileCount: 739 },
+  // 2026-12-20: @adea-ai/ui 0.182.0 (ui!589): NativeSelect and Select lists with more than 8 options
+  // open with a search row. Re-measured with `bun apps/desktop/scripts/client.ts` on the same machine:
+  // main 835a534e 9,127,531 raw / 3,100,550 gzip / 739 files, this change 9,132,557 / 3,102,460 / 739
+  // (+5,026 raw / +1,910 gzip, no new files). Chat +53 raw / +21 gzip and startup +3,192 raw /
+  // +1,329 gzip; startup and every other view stay inside their caps. The total and Chat's raw cap are
+  // set to the measured build, the total's gzip rounded up to 256 bytes.
+  total: { rawBytes: 9_132_557, gzipBytes: 3_102_464, fileCount: 739 },
   startup: { rawBytes: 1_420_100, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 343_767, gzipBytes: 130_964 },
+    chat: { rawBytes: 343_820, gzipBytes: 130_964 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
