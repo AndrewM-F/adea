@@ -6,7 +6,6 @@ import postgres from 'postgres'
 
 import type { UserPrincipalRef } from '@adea-ai/types'
 
-import { createAgent } from '../../src/agents'
 import { createDatabase, type AgentHqDatabase, type DatabaseConnection } from '../../src/connection'
 import {
   archiveChannel,
@@ -48,7 +47,11 @@ import {
   legacyBackfillProfile,
   quarantineLegacyAudience,
 } from '../fixtures/legacy-audience-quarantine'
-import { seedLegacyAudience, type LegacyAudienceSeed } from '../fixtures/legacy-audience-seed'
+import {
+  insertLegacyAgent,
+  seedLegacyAudience,
+  type LegacyAudienceSeed,
+} from '../fixtures/legacy-audience-seed'
 
 // #1222 quarantine-to-product-read gate, proved through the product read and write paths of the
 // forward-merged #1232 join point, through the functions the web routes call for group channels:
@@ -401,16 +404,26 @@ describe.skipIf(!provisioned)(
         runtime: upgrade.runtime.db,
       })
       // Quarantine digests must be computed before these retained principals are read.
-      const activeAgent = await createAgent(upgrade.runtime.db, seed.workspaceId, seed.owner, {
-        name: 'Retained archived roster agent',
-        profileId: 'software-engineer',
-        profileVersion: '1.0.0',
-      })
-      const inactiveAgent = await createAgent(upgrade.runtime.db, seed.workspaceId, seed.owner, {
-        name: 'Inactive archived roster agent',
-        profileId: 'software-engineer',
-        profileVersion: '1.0.0',
-      })
+      const activeAgent = await insertLegacyAgent(
+        upgrade.runtime.db,
+        seed.workspaceId,
+        seed.owner,
+        {
+          name: 'Retained archived roster agent',
+          profileId: 'software-engineer',
+          profileVersion: '1.0.0',
+        }
+      )
+      const inactiveAgent = await insertLegacyAgent(
+        upgrade.runtime.db,
+        seed.workspaceId,
+        seed.owner,
+        {
+          name: 'Inactive archived roster agent',
+          profileId: 'software-engineer',
+          profileVersion: '1.0.0',
+        }
+      )
       retainedAgentId = activeAgent.id
       await upgrade.migration.db
         .update(agents)

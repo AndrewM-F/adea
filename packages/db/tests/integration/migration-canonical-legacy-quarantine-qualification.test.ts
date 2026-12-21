@@ -17,7 +17,6 @@ import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
 
-import { createAgent } from '../../src/agents'
 import { createDatabase, type AgentHqDatabase, type DatabaseConnection } from '../../src/connection'
 import {
   captureMigrationSnapshot,
@@ -34,6 +33,7 @@ import {
 import { canonicalChainFolders } from '../fixtures/canonical-chain'
 import { migrationsFolderBefore } from '../fixtures/cutover-rehearsal'
 import {
+  insertLegacyAgent,
   insertLegacyMessage,
   insertLegacyReadState,
   seedLegacyAudience,
@@ -355,7 +355,7 @@ async function addLifecycleAgents(
   seed: LegacyAudienceSeed
 ): Promise<LifecycleAgents> {
   const create = (name: string) =>
-    createAgent(runtime, seed.workspaceId, seed.owner, {
+    insertLegacyAgent(runtime, seed.workspaceId, seed.owner, {
       name: `Quarantine qualification ${name} ${crypto.randomUUID()}`,
       profileId: 'software-engineer',
       profileVersion: '1.0.0',

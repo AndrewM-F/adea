@@ -1,17 +1,16 @@
 import { and, eq, sql } from 'drizzle-orm'
 
-import type { UserPrincipalRef } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, type UserPrincipalRef } from '@adea-ai/types'
 
-import { createAgent } from '../../src/agents'
 import type { AgentHqDatabase } from '../../src/connection'
 import { createTemporaryUserSession } from '../../src/identity'
 import { channelParticipants, channels, workspaceMemberships } from '../../src/schema'
+import { appendWorkspaceEvent } from '../../src/transactions'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 
 // Legacy group data for the #1222 upgrade fixtures: the shape the pre-#1232 product wrote. Only
-// channels, participant rows and workspace memberships are written, directly, because the current
-// product path would also write group admissions and grants that the stage-one schema lacks. Users,
-// workspaces and agents go through their product functions.
+// historical group and Agent rows are written directly because their current writers use columns
+// or tables not present in the stage-one schema. Users and workspaces still use their product writers.
 export type LegacyAudienceSeed = Readonly<{
   workspaceId: string
   activeGroupId: string
@@ -61,7 +60,7 @@ export async function seedLegacyAudience(input: {
     name: 'Quarantine other',
     owner: otherOwner,
   })
-  const agent = await createAgent(runtime, otherWorkspace.id, otherOwner, {
+  const agent = await insertLegacyAgent(runtime, otherWorkspace.id, otherOwner, {
     name: 'Other Agent',
     profileId: 'software-engineer',
     profileVersion: '1.0.0',
@@ -119,6 +118,34 @@ export async function seedLegacyAudience(input: {
     removedUserId: removed.userId,
     workspaceId,
   }
+}
+
+/** Seed the historical Agent shape before 0096 without changing the rehearsal's schema. */
+export async function insertLegacyAgent(
+  runtime: AgentHqDatabase,
+  workspaceId: string,
+  owner: UserPrincipalRef,
+  input:
+    | Readonly<{ name: string; profileId: string; profileVersion: string }>
+    | Readonly<{ workspaceLead: true }>
+): Promise<{ id: string }> {
+  const isWorkspaceLead = 'workspaceLead' in input
+  const profile = isWorkspaceLead ? DEVICE_LEAD_PROFILE_PIN : input
+  return runtime.transaction(async (tx) => {
+    const [row] = await tx.execute<{ id: string }>(sql`
+      insert into app.agents (workspace_id, is_workspace_lead, name, role_summary, profile_id, profile_version)
+      values (${workspaceId}::uuid, ${isWorkspaceLead}, ${isWorkspaceLead ? 'Octy' : input.name},
+        ${isWorkspaceLead ? 'Your default lead. Coordinates work across your agents.' : null},
+        ${profile.profileId}, ${profile.profileVersion})
+      returning id::text as id`)
+    if (!row) throw new Error('legacy Agent insert returned no row')
+    await appendWorkspaceEvent(tx, {
+      eventType: 'agent.created',
+      payload: { actorUserId: owner.userId, agentId: row.id },
+      workspaceId,
+    })
+    return row
+  })
 }
 
 /**

@@ -6,7 +6,6 @@ import { and, eq, sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
 
-import { createAgent } from '../../src/agents'
 import { createArtifact } from '../../src/artifacts'
 import {
   ArtifactReferenceGrantError,
@@ -82,6 +81,7 @@ import {
   replayCanonicalBackfill,
 } from '../fixtures/legacy-audience-quarantine'
 import {
+  insertLegacyAgent,
   insertLegacyGroup,
   insertLegacyMessage,
   insertLegacyMessageSequence,
@@ -232,12 +232,12 @@ async function seedLegacyFixture(connection: DatabaseConnection): Promise<Fixtur
     owner: audienceOwner,
   })
   // An Agent that lives in the audience workspace, later placed on the host workspace's legacy roster.
-  const foreignAgent = await createAgent(connection.db, audience.id, audienceOwner, {
+  const foreignAgent = await insertLegacyAgent(connection.db, audience.id, audienceOwner, {
     name: 'Rehearsal foreign agent',
     profileId: 'software-engineer',
     profileVersion: '1.0.0',
   })
-  const homeAgent = await createAgent(connection.db, workspaceId, owner, {
+  const homeAgent = await insertLegacyAgent(connection.db, workspaceId, owner, {
     name: 'Rehearsal home agent',
     profileId: 'software-engineer',
     profileVersion: '1.0.0',
