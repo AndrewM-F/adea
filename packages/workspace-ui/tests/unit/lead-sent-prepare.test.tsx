@@ -114,7 +114,7 @@ function workspace() {
 const refreshButton = () =>
   document.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')
 
-test('a sent turn whose first read failed is prepared on the next read, once (adea#454)', async () => {
+test('a sent turn whose first read failed is still prepared, once (adea#454)', async () => {
   const host = workspace()
   const [draft, setDraft] = createSignal('')
   dispose = render(
@@ -154,11 +154,12 @@ test('a sent turn whose first read failed is prepared on the next read, once (ad
   await settle()
   await wait(50)
   await settle()
-  // The read after the send failed: nothing was prepared yet, and the controls say the read failed.
-  expect(host.prepares).toEqual([])
+  // The read after the send failed once: a blip, not a reason to leave the turn unprepared
+  // (Dec 21 walk: one failed read flashed "Status unavailable" and held the turn back). The turn
+  // is handed to the machine now.
+  expect(host.prepares).toEqual(['intent-m-2'])
   expect(refreshButton()).not.toBeNull()
 
-  // The next read settles: the turn is handed to the machine now, not left unprepared.
   refreshButton()!.click()
   await settle()
   await wait(20)

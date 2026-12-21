@@ -399,6 +399,12 @@ const PREPARE_REASONS: ReadonlySet<string> = new Set([
 const queueCode = (machineQueue: ApiLeadTurnMachineQueue) =>
   `MACHINE_QUEUE_${machineQueue.state}${'reason' in machineQueue && machineQueue.reason ? `_${machineQueue.reason}` : ''}`.toUpperCase()
 
+/** What a turn whose status could not be read says. */
+export const LEAD_TURN_READ_FAILED_COPY = 'Status unavailable. Draft kept.'
+
+/** Failed re-reads in a row before a turn already on show says its status is unavailable. */
+const READ_FAILURES_SHOWN = 2
+
 /** Owns view state only. Canonical intent/execution/session authority stays on the server. */
 export function createLeadTurnViewController(options: {
   scope: () => LeadTurnScope
@@ -415,6 +421,8 @@ export function createLeadTurnViewController(options: {
   let lastPrepare: LeadTurnPrepareRecord | null = null
   /** The last read of the turn that failed: which step, and its bounded code. */
   let lastReadFailure: Readonly<{ at: string; step: string; code: string }> | null = null
+  /** Failed re-reads in a row; one is not shown (see refresh). */
+  let readFailures = 0
   /** Keeps the prepare's record and says it on the console, once per outcome. */
   const note = (record: Omit<LeadTurnPrepareRecord, 'at'>) => {
     lastPrepare = { at: new Date(now()).toISOString(), ...record }
@@ -511,14 +519,20 @@ export function createLeadTurnViewController(options: {
               ? leadTurnMessageConflictCopy(chosenMachineName(options.scope().workspaceId))
               : refusal === LEAD_TURN_MACHINE_AUTHORITY_INVALID
                 ? leadTurnMachineAuthorityCopy(chosenMachineName(options.scope().workspaceId))
-                : 'Status unavailable. Draft kept.',
+                : LEAD_TURN_READ_FAILED_COPY,
     })
   }
 
   async function refresh() {
     if (view.loading || view.busy || disposed) return
     const scope = capture()
-    update({ loading: true, funding: null, notice: null })
+    // A read that keeps failing keeps saying so until one succeeds, instead of blinking off at
+    // every re-read and on again when it fails (Dec 21 walk: "Status unavailable" flickered).
+    update({
+      loading: true,
+      funding: null,
+      notice: view.notice === LEAD_TURN_READ_FAILED_COPY ? view.notice : null,
+    })
     // Which read failed, and how, for the console and the diagnostics (adea#454: a refresh after a
     // prepare read "Status unavailable" with no trace of why).
     let step = 'latest'
@@ -593,17 +607,32 @@ export function createLeadTurnViewController(options: {
         (view.turn?.state !== 'prepared' || leadPreparationCurrent(view.turn, now()))
       ) {
         step = 'funding'
-        const fundingResponse = await read(() => options.port.funding(scope, binding))
-        if (!current(scope)) return
-        const funding = projectModelFunding(
-          fundingResponse.funding,
-          { workspaceId: scope.workspaceId, ...binding },
-          { current: true, now: now() }
-        )
-        update({ funding })
+        // The payer line is extra: the turn's status above is already read. A payer read the
+        // machine refuses (a running turn whose disclosure has lapsed) shows no payer line, never
+        // "Status unavailable" over a turn that is fine.
+        try {
+          const fundingResponse = await read(() => options.port.funding(scope, binding))
+          if (!current(scope)) return
+          const funding = projectModelFunding(
+            fundingResponse.funding,
+            { workspaceId: scope.workspaceId, ...binding },
+            { current: true, now: now() }
+          )
+          update({ funding })
+        } catch (error) {
+          if (!current(scope)) return
+          console.info(
+            `ADEA lead turn: funding read failed ${leadTurnSetupFailure(error, 'READ_FAILED')}`,
+            { workspaceId: scope.workspaceId, intentId: view.turn?.intentId ?? null }
+          )
+          update({ funding: null })
+        }
       }
+      readFailures = 0
+      if (view.notice === LEAD_TURN_READ_FAILED_COPY) update({ notice: null })
     } catch (error) {
       if (current(scope)) {
+        readFailures += 1
         lastReadFailure = {
           at: new Date(now()).toISOString(),
           step,
@@ -614,7 +643,14 @@ export function createLeadTurnViewController(options: {
           intentId: view.turn?.intentId ?? null,
           ...lastReadFailure,
         })
-        fail(error)
+        // One failed re-read of a turn already on show is a blip: the last status stays until
+        // the next read. A refusal, or a second failure in a row, says so.
+        if (
+          readFailures >= READ_FAILURES_SHOWN ||
+          !view.turn ||
+          leadTurnRefusalState(error) !== null
+        )
+          fail(error)
       }
     } finally {
       if (current(scope)) update({ loading: false })
@@ -765,7 +801,7 @@ export function createLeadTurnViewController(options: {
         { workspaceId: scope.workspaceId, ...binding },
         { current: true, now: now() }
       )
-      if (fresh.state !== 'ready' || JSON.stringify(fresh) !== JSON.stringify(displayed)) {
+      if (fresh.state !== 'ready' || !sameFundingDisclosure(fresh, displayed)) {
         update({
           funding: fresh,
           requiresNewAdmission: true,
@@ -836,4 +872,51 @@ export function createLeadTurnViewController(options: {
       generation += 1
     },
   }
+}
+
+/**
+ * When the payer window of a prepared turn closes: the turn's own preparation deadline, which is
+ * how long Start works. The payer disclosure's expiry is only how long that read of it holds; it is
+ * read again before then (`fundingRefreshAt`). Counting down to the disclosure read "2m left"
+ * seconds after sending (Dec 21 walk) while the turn could still start for minutes.
+ */
+export function payerWindowEnd(
+  turn: ApiLeadTurnStatus | null | undefined,
+  funding: Readonly<{ expiresAt: string }> | null | undefined
+): string | undefined {
+  const preparation = turn?.preparationExpiresAt
+  if (preparation && Number.isFinite(Date.parse(preparation))) return preparation
+  return funding?.expiresAt
+}
+
+/** Read the payer disclosure again this long before it lapses, so the card never shows it lapsed. */
+export const FUNDING_REFRESH_MARGIN_MS = 15_000
+
+/**
+ * When the shown payer disclosure should be read again: shortly before it lapses, if the turn's own
+ * window outlasts it. Undefined when the turn's window ends first (nothing to read again for).
+ */
+export function fundingRefreshAt(
+  turn: ApiLeadTurnStatus | null | undefined,
+  funding: Readonly<{ expiresAt: string }> | null | undefined
+): number | undefined {
+  const disclosure = Date.parse(funding?.expiresAt ?? '')
+  if (!Number.isFinite(disclosure)) return undefined
+  const window = Date.parse(turn?.preparationExpiresAt ?? '')
+  if (Number.isFinite(window) && window <= disclosure) return undefined
+  return disclosure - FUNDING_REFRESH_MARGIN_MS
+}
+
+/**
+ * Whether two payer disclosures name the same payer for the same turn: everything the person
+ * confirmed (model, account, payer, authorization, revision) is the same, and only how long the
+ * read holds differs. A read again of the same payer keeps the person's confirmation; any other
+ * change still needs a new one.
+ */
+export function sameFundingDisclosure(left: unknown, right: unknown): boolean {
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object')
+    return left === right
+  const { expiresAt: _left, ...leftRest } = left as Record<string, unknown>
+  const { expiresAt: _right, ...rightRest } = right as Record<string, unknown>
+  return JSON.stringify(leftRest) === JSON.stringify(rightRest)
 }

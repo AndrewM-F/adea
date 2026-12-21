@@ -1203,11 +1203,20 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // Messaging copy for signed-in desktops (adea#436): +115 raw on the total. Chat's raw is unchanged,
   // but its gzip moved by up to 13 bytes between builds of the same source (the chunk hashes its
   // imports name), so Chat's gzip cap takes 256 bytes over the measured 133,167.
-  total: { rawBytes: 9_163_719, gzipBytes: 3_113_472, fileCount: 741 },
-  startup: { rawBytes: 1_423_716, gzipBytes: 514_000 },
+  // Octy turn start and payer walk fixes (Dec 21): "Default" asks for the workspace's lead model,
+  // the task runner sends it with the payer, the payer window counts to the turn's own deadline,
+  // quiet single read failures, and Run now's payer gate and follow for automations. Measured on
+  // Linux with `bun apps/desktop/scripts/client.ts`, together with the Tasks reload fix (data's
+  // route watch) so that lands without moving the caps: main cbd17ac 9,163,699 / 3,112,924 / 741
+  // (startup 1,423,696 / 507,020, Chat 350,735 / 133,166); this change 9,171,979 / 3,115,652 / 741
+  // (+8,280 raw / +2,728 gzip / +0 files; startup +177 raw / +82 gzip; Chat +3,320 raw / +1,007
+  // gzip). The total's gzip adds the 459-byte macOS gap and rounds up to 256 bytes; Chat's gzip
+  // keeps its 256 bytes over the measured build; the rest are set to the measured build.
+  total: { rawBytes: 9_171_979, gzipBytes: 3_116_288, fileCount: 741 },
+  startup: { rawBytes: 1_423_873, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 350_735, gzipBytes: 133_423 },
+    chat: { rawBytes: 354_055, gzipBytes: 134_429 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

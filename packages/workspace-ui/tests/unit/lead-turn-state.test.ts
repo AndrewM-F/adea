@@ -6,6 +6,11 @@ import { blockedFundingMessage } from '../../src/lead-model-state'
 import { publishMachineSelection } from '../../src/machine-selection'
 import {
   createLeadTurnViewController,
+  FUNDING_REFRESH_MARGIN_MS,
+  fundingRefreshAt,
+  LEAD_TURN_READ_FAILED_COPY,
+  payerWindowEnd,
+  sameFundingDisclosure,
   leadChildAllowanceChip,
   leadChildAllowanceText,
   leadTurnFunding,
@@ -534,8 +539,9 @@ test('an undecided turn stays followed, so its timeout shows within one refresh'
   ] as const)
     expect(leadTurnFollowed(state)).toBe(false)
   expect(leadTurnFollowed(undefined)).toBe(false)
-  // A refused payer read leaves the undecided turn reading "Status unavailable"; the next refresh
-  // still reads the turn, and the timeout replaces both.
+  // A refused payer read leaves the undecided turn with no payer line, never "Status unavailable"
+  // (Dec 21 walk: it flickered on most turns); the next refresh still reads the turn, and the
+  // timeout replaces it.
   const undecided = { ...running(), state: 'unknown' as const }
   const h = fixture(undecided)
   h.overrides.funding = async () => {
@@ -544,7 +550,8 @@ test('an undecided turn stays followed, so its timeout shows within one refresh'
   h.overrides.progress = async () => ({ leadTurn: undecided, events: [], nextSequence: 0 })
   await h.controller.refresh()
   expect(h.controller.view.turn?.state).toBe('unknown')
-  expect(h.controller.view.notice).toBe('Status unavailable. Draft kept.')
+  expect(h.controller.view.notice).toBeNull()
+  expect(h.controller.view.funding).toBeNull()
   expect(leadTurnFollowed(h.controller.view.turn?.state)).toBe(true)
   const ended = { ...running(), state: 'timed_out' as const }
   h.overrides.status = async () => ({ leadTurn: ended })
@@ -1228,6 +1235,9 @@ test('a read that never answers lets go of the view, so the next prepare runs (a
   h.overrides.status = () => never()
   await h.controller.refresh()
   expect(h.controller.view.loading).toBe(false)
+  // One read that never answers is a blip; a second in a row says so.
+  expect(h.controller.view.notice).toBeNull()
+  await h.controller.refresh()
   expect(h.controller.view.notice).toBe('Status unavailable. Draft kept.')
   h.overrides.prepare = async () => ({ leadTurn: admitted() })
   h.overrides.status = async () => ({ leadTurn: admitted() })
@@ -1267,6 +1277,7 @@ test('a read that fails says which step and how', async () => {
   h.overrides.status = async () => {
     throw Object.assign(new Error('nope'), { status: 500, code: 'internal_error' })
   }
+  await h.controller.refresh()
   await h.controller.refresh()
   expect(h.controller.view.notice).toBe('Status unavailable. Draft kept.')
   expect(h.controller.lastReadFailure).toMatchObject({
@@ -1353,4 +1364,82 @@ test('a prepare that throws records its bounded code', async () => {
     outcome: 'threw',
     code: 'MACHINE_NOT_CONNECTED',
   })
+})
+
+test('a status read that fails once keeps the turn quiet; it says so only when it keeps failing', async () => {
+  // Dec 21 walk: "Status unavailable. Draft kept." flickered on most turns.
+  const shown = { ...running() }
+  const h = fixture(shown)
+  h.overrides.progress = async () => ({ leadTurn: shown, events: [], nextSequence: 0 })
+  let failing = true
+  h.overrides.status = async () => {
+    if (failing) throw Object.assign(new Error('blip'), { status: 502 })
+    return { leadTurn: shown }
+  }
+  const notices: (string | null | undefined)[] = []
+  await h.controller.refresh()
+  notices.push(h.controller.view.notice)
+  failing = false
+  await h.controller.refresh()
+  notices.push(h.controller.view.notice)
+  expect(notices).toEqual([null, null])
+  expect(h.controller.view.turn?.state).toBe('running')
+  // Failing again and again: it says so, and stays said (no blinking) until a read succeeds.
+  failing = true
+  await h.controller.refresh()
+  await h.controller.refresh()
+  expect(h.controller.view.notice).toBe(LEAD_TURN_READ_FAILED_COPY)
+  await h.controller.refresh()
+  expect(h.controller.view.notice).toBe(LEAD_TURN_READ_FAILED_COPY)
+  failing = false
+  await h.controller.refresh()
+  expect(h.controller.view.notice).toBeNull()
+})
+
+test('a payer read that fails never reads as the turn failing', async () => {
+  const h = fixture()
+  h.overrides.funding = async () => {
+    throw Object.assign(new Error('lapsed'), { status: 409 })
+  }
+  await h.controller.refresh()
+  await h.controller.refresh()
+  expect(h.controller.view.notice).toBeNull()
+  expect(h.controller.view.funding).toBeNull()
+})
+
+test('the payer window counts to the turn’s own deadline, and the disclosure is read again first', () => {
+  const turn = {
+    ...admitted(),
+    preparationExpiresAt: '2026-10-08T11:05:00Z',
+  } as ApiLeadTurnStatus
+  const disclosure = { expiresAt: '2026-10-08T11:02:00Z' }
+  // "2m left" seconds after sending was the disclosure's own expiry, not the turn's window.
+  expect(payerWindowEnd(turn, disclosure)).toBe('2026-10-08T11:05:00Z')
+  expect(fundingRefreshAt(turn, disclosure)).toBe(
+    Date.parse('2026-10-08T11:02:00Z') - FUNDING_REFRESH_MARGIN_MS
+  )
+  // A window that ends first needs no read again.
+  expect(fundingRefreshAt(turn, { expiresAt: '2026-10-08T11:09:00Z' })).toBeUndefined()
+  // With no preparation deadline, the disclosure is the window.
+  expect(payerWindowEnd({ ...turn, preparationExpiresAt: undefined } as never, disclosure)).toBe(
+    '2026-10-08T11:02:00Z'
+  )
+})
+
+test('the same payer read again keeps the confirmation; another payer does not', () => {
+  const first = funded()
+  expect(sameFundingDisclosure(first, { ...first, expiresAt: '2026-10-08T12:00:00Z' })).toBe(true)
+  expect(sameFundingDisclosure(first, { ...first, providerModel: 'another-model' } as never)).toBe(
+    false
+  )
+  expect(sameFundingDisclosure(first, null)).toBe(false)
+})
+
+test('Start accepts a payer read again whose only change is how long it holds', async () => {
+  const h = fixture()
+  const shown = funded()
+  h.overrides.funding = async () => ({ funding: { ...shown, expiresAt: '2026-10-08T11:30:00Z' } })
+  await h.controller.start(shown)
+  expect(h.calls).toEqual(['funding', 'start'])
+  expect(h.controller.view.requiresNewAdmission).toBe(false)
 })

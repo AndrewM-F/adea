@@ -30,6 +30,7 @@ import { highlightSetting } from './settings-highlight'
 import type { SettingsSearchEntry } from './settings-search'
 import { machineSelection, publishThisMachineDevice, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
+import { octyDefaultPayer } from './octy-payer'
 import { createTaskAgentRunner, type TaskPayerRequest } from './task-agent-runner'
 import { agentMemoryService } from './agent-memory-service'
 import { createOctyProactiveRunner } from './octy-proactive-runner'
@@ -190,6 +191,14 @@ export function ConventionalWorkspaceShell(props: {
     review: taskReviewRequired,
     refresh: controller.refreshTasks,
     settle: settleTask,
+    // The task's turn asks for the workspace's lead model and payer, as a chat turn on "Default".
+    modelSelections: async (workspaceId, key) => {
+      const client = services()?.client
+      if (!client) return undefined
+      const { createLeadModelRequestResolver } = await import('./lead-chat')
+      return createLeadModelRequestResolver(client).resolve(workspaceId, key, {}, () => true)
+    },
+    payer: octyDefaultPayer,
     confirmPayer: (request) =>
       new Promise<boolean>((resolve) => {
         setPayerRequest({

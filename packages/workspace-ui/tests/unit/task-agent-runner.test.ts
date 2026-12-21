@@ -1120,3 +1120,133 @@ describe('the payer gate on a task Octy starts', () => {
     expect(calls).not.toContain('prepare')
   })
 })
+
+function withStorage<T>(run: () => Promise<T>): Promise<T> {
+  const stored = new Map<string, string>()
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    },
+  })
+  return run().finally(() => {
+    if (before) Object.defineProperty(globalThis, 'localStorage', before)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  })
+}
+function modelHarness(createMessage: (input: Record<string, unknown>) => Promise<unknown>) {
+  const current = task({ id: 'tm', conversation: { channelId: 'cm' } })
+  return {
+    getTask: async () => ({ task: current }),
+    createMessage: async (_w: string, _c: string, input: Record<string, unknown>) =>
+      createMessage(input),
+    getChannelLeadTurn: async () => ({ leadTurn: { intentId: 'kept', state: 'blocked' } }),
+    getLeadTurnStatus: async (_w: string, intentId: string) => ({
+      leadTurn: { intentId, state: 'blocked' },
+    }),
+    prepareLeadTurn: async (_w: string, intentId: string) => ({
+      leadTurn: { intentId, state: 'blocked' },
+      machineRefusal: 'PI_LEAD_MODEL_NOT_READY',
+    }),
+  }
+}
+describe('the model and payer a task’s turn asks for (Dec 21 walk)', () => {
+  const refs = { lead: { selectionRef: `msel_${'a'.repeat(32)}`, selectionRevision: 1 } }
+  const start = (client: unknown, resolved: string[], extra: Record<string, unknown> = {}) => {
+    let runner: ReturnType<typeof createTaskAgentRunner> | undefined
+    let clock = 0
+    const [rows, setRows] = createSignal([task({ id: 'tm', conversation: { channelId: 'cm' } })])
+    const dispose = createRoot((stop) => {
+      runner = createTaskAgentRunner({
+        client: client as never,
+        confirmPayer: async () => true,
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: rows,
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => {},
+        now: () => clock,
+        modelSelections: async (_w, key) => {
+          resolved.push(key)
+          return refs
+        },
+        payer: () => 'byo_api',
+        ...extra,
+      })
+      return stop
+    })
+    return {
+      runner: () => runner!,
+      again: () => {
+        clock += 60_000
+        setRows([task({ id: 'tm', conversation: { channelId: 'cm' } })])
+      },
+      dispose,
+    }
+  }
+
+  test('names the workspace’s lead model and payer, and a retry sends the very same', async () => {
+    await withStorage(async () => {
+      const sent: Record<string, unknown>[] = []
+      const resolved: string[] = []
+      const client = modelHarness(async (input) => {
+        sent.push(input)
+        return { message: { id: 'm' }, leadTurn: { intentId: 'i' } }
+      })
+      const run = start(client, resolved)
+      flush()
+      await drain()
+      run.again()
+      flush()
+      await drain()
+      run.dispose()
+      expect(sent.length).toBeGreaterThanOrEqual(2)
+      for (const input of sent) {
+        expect(input.idempotencyKey).toBe('task-run:tm')
+        expect(input.requestedModelSelections).toEqual(refs)
+        expect(input.requestedPayer).toEqual({ fundingSource: 'byo_api' })
+      }
+      // Resolved once: the retry replays the stored selection, which Adea requires.
+      expect(resolved).toEqual(['task-run:tm'])
+    })
+  })
+
+  test('a prepare the machine refuses says why on the card, in plain words', async () => {
+    await withStorage(async () => {
+      const client = modelHarness(async () => ({
+        message: { id: 'm' },
+        leadTurn: { intentId: 'i' },
+      }))
+      const run = start(client, [])
+      flush()
+      await drain()
+      run.dispose()
+      expect(run.runner().note('tm')?.text).toBe(
+        'Nothing ran. Octy’s model isn’t set up on this machine. Check Settings › Octy, then Review to try again.'
+      )
+    })
+  })
+
+  test('a replay refused because the message already holds another model reads the turn there', async () => {
+    await withStorage(async () => {
+      const prepared: string[] = []
+      const client = {
+        ...modelHarness(async () => {
+          throw new ApiClientError('conflict', 409, 'conversation_conflict')
+        }),
+        prepareLeadTurn: async (_w: string, intentId: string) => {
+          prepared.push(intentId)
+          return { leadTurn: { intentId, state: 'blocked' } }
+        },
+      }
+      const run = start(client, [])
+      flush()
+      await drain()
+      run.dispose()
+      expect(prepared).toEqual(['kept'])
+    })
+  })
+})

@@ -453,9 +453,16 @@ function utcTimestamp(value: string): boolean {
 
 function modelChoice(value: unknown): ApiModelChoice | null {
   const choice = record(value)
+  // A saved default may name its effort too (Settings › Octy › Agent models); the model is the
+  // same either way. Refusing it made "Default" read "None set yet" for a configured lead.
+  const keys =
+    choice?.thinkingLevel === undefined
+      ? ['connectionRef', 'providerModel']
+      : ['connectionRef', 'providerModel', 'thinkingLevel']
   if (
     !choice ||
-    !exactKeys(choice, ['connectionRef', 'providerModel']) ||
+    !exactKeys(choice, keys) ||
+    (choice.thinkingLevel !== undefined && !thinkingLevelsProjection([choice.thinkingLevel])) ||
     !connectionRef(choice.connectionRef) ||
     !text(choice.providerModel)
   )
@@ -499,4 +506,26 @@ export function leadEffortLevel(
   if (picked && levels.includes(picked)) return picked
   if (workspaceLevel && levels.includes(workspaceLevel)) return workspaceLevel
   return defaultEffortLevel('pi', levels)
+}
+
+/**
+ * What "Default" in the lead's model picker runs on: the workspace's configured lead model
+ * (Settings › Octy › Agent models) when it is ready here, at a level that model offers. A turn sent
+ * on "Default" asks for exactly this model and level, as a picked model does, instead of leaving
+ * the machine to choose (Dec 21 walk: Default turns were refused at prepare while the same model
+ * picked by hand ran). Null when no default is configured or it is not ready on this target.
+ */
+export function leadDefaultChoice(
+  connections: unknown,
+  defaults: ApiWorkspaceModelDefaults | null | undefined
+): ApiModelChoice | null {
+  const model = projectRoleModel(connections, defaults, 'lead')
+  if (!model) return null
+  const level = leadEffortLevel(model.thinkingLevels, undefined, defaults?.lead?.thinkingLevel)
+  const { choice } = model
+  return {
+    connectionRef: choice.connectionRef,
+    providerModel: choice.providerModel,
+    ...(level ? { thinkingLevel: level } : {}),
+  }
 }

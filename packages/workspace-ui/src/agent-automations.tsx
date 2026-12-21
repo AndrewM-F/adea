@@ -28,8 +28,11 @@ import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/st
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { cn } from '@adea-ai/ui/lib/utils'
 import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Pencil, Play } from '@lucide/solid'
-import { For, Show, createEffect, createMemo, createSignal } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 
+import { AutomationPayerDialog } from './automation-payer-dialog'
+import { askPayer, showRunToast, type PayerGate } from './automation-run-toast'
+import { runAutomationNow } from './automation-run-now'
 import {
   automationChecks,
   automationsScopeKey,
@@ -333,15 +336,44 @@ export function AgentAutomations(props: {
     void setEnabled(automation, on)
   }
 
+  // Run now passes the payer gate and is followed to its end (automation-run-now.ts).
+  const [payerGate, setPayerGate] = createSignal<PayerGate>()
+  // A run still followed when the view closes is left to the host; nothing more is read.
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
   const startRun = async (automation: Automation, values: AutomationInputValues) => {
     const workspaceId = props.workspaceId
     if (!workspaceId) return
-    const run = await act(`run:${automation.automationId}`, () =>
-      props.service.run(workspaceId, automation.automationId, automation.version, values)
-    )
-    if (!run) return
-    setInputs(undefined)
-    await readRuns(automation.automationId)
+    const asked = epoch
+    const key = `run:${automation.automationId}`
+    setBusy(key)
+    setError(undefined)
+    try {
+      const outcome = await runAutomationNow({
+        service: props.service,
+        workspaceId,
+        automation,
+        inputs: values,
+        confirmPayer: (request) => askPayer(setPayerGate, request),
+        started: () => {
+          if (asked !== epoch) return
+          setInputs(undefined)
+          if (busy() === key) setBusy(undefined)
+          void readRuns(automation.automationId)
+        },
+        live: () => !closed && asked === epoch,
+      })
+      if (asked !== epoch) return
+      showRunToast(automation.spec.name, outcome)
+      if (outcome.kind === 'ended' || outcome.kind === 'stuck')
+        await readRuns(automation.automationId)
+    } catch (failure) {
+      if (asked === epoch) setError(automationErrorMessage(failure))
+    } finally {
+      if (busy() === key) setBusy(undefined)
+    }
   }
   const runNow = (automation: Automation) => {
     if (automation.spec.inputs.length === 0) return void startRun(automation, {})
@@ -579,6 +611,10 @@ export function AgentAutomations(props: {
       data-agent-automations=""
       data-agent-automations-scope={props.agent?.id}
     >
+      <AutomationPayerDialog
+        request={payerGate()?.request}
+        onAnswer={(ok) => payerGate()?.answer(ok)}
+      />
       <Show
         when={scope()}
         fallback={

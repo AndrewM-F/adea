@@ -3,8 +3,11 @@ import {
   MachineNotConnectedError,
   type AgentHqApiClient,
 } from '@adea-ai/api-client'
-import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
-import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
+import type { ApiLeadTurnStatus, ApiRequestedRoleModelSelections } from '@adea-ai/api-client'
+import type {
+  ApiModelFundingSource,
+  ApiModelFundingView,
+} from '@adea-ai/api-client/model-connections'
 import {
   scheduledTaskFollowUps,
   type AgentSummary,
@@ -19,6 +22,7 @@ import {
   type BackgroundAdmission,
 } from './background-admission'
 import type { BackgroundWorkHold } from './platform'
+import { leadTurnMachineRefusalCopy } from './lead-turn-presentation'
 import { leadFundingBinding, leadTurnRefusalState } from './lead-turn-state'
 import { createClientRequestId } from './request-id'
 
@@ -97,6 +101,42 @@ function saveRuns(workspaceId: string, runs: readonly Run[]) {
     globalThis.localStorage?.setItem(RUNS_KEY, JSON.stringify(all))
   } catch {
     // Without storage a reload starts over; idempotency keys keep the rerun on the same turn.
+  }
+}
+
+/**
+ * The model each runner message asked for, by its idempotency key: a retry (or a reload) sends the
+ * very same selection, since Adea refuses a replayed message whose model changed.
+ */
+const MODELS_KEY = 'adea.task-run-models.v1'
+
+function storedModels(workspaceId: string): Record<string, ApiRequestedRoleModelSelections | null> {
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(MODELS_KEY) ?? '{}') as Record<
+      string,
+      Record<string, ApiRequestedRoleModelSelections | null>
+    >
+    const kept = all[workspaceId]
+    return kept && typeof kept === 'object' ? kept : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveModels(
+  workspaceId: string,
+  models: Record<string, ApiRequestedRoleModelSelections | null>
+) {
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(MODELS_KEY) ?? '{}') as Record<
+      string,
+      unknown
+    >
+    // Bounded: the newest keys only, so an old workspace never grows without end.
+    all[workspaceId] = Object.fromEntries(Object.entries(models).slice(-64))
+    globalThis.localStorage?.setItem(MODELS_KEY, JSON.stringify(all))
+  } catch {
+    // Without storage a reload resolves again; a refused replay reads the turn already there.
   }
 }
 
@@ -245,6 +285,17 @@ export function createTaskAgentRunner(options: {
    * Reads the lead's background-work hold now (adea#442). A card queued for Octy is unattended
    * work: it starts only while the hold says on. Absent where the host keeps no holds.
    */
+  /**
+   * The model the lead's turn asks for (lead-model-request.ts): the workspace's configured lead
+   * model at a level it runs at, exactly as a chat turn on "Default". Absent, the machine picks,
+   * which the Dec 21 walk saw refused at prepare ("Setup blocked", Model "Default").
+   */
+  modelSelections?: (
+    workspaceId: string,
+    key: string
+  ) => Promise<ApiRequestedRoleModelSelections | undefined>
+  /** Who pays, as set in Settings › Octy (the chat's default payer); sent with the turn. */
+  payer?: (workspaceId: string) => ApiModelFundingSource | undefined
   backgroundHold?: () =>
     | ((workspaceId: string, lead: AgentSummary) => Promise<BackgroundWorkHold>)
     | undefined
@@ -313,6 +364,37 @@ export function createTaskAgentRunner(options: {
 
   async function latest(workspaceId: string, taskId: string) {
     return (await options.client.getTask(workspaceId, taskId)).task
+  }
+
+  /**
+   * Posts the lead's message for a task (or a follow-up) once, under `key`, and answers its turn.
+   * The turn names its model and payer as a chat turn does. A replay that Adea refuses because the
+   * message is already there with another model (a run from before this, or storage lost) reads
+   * the conversation's turn instead of asking again.
+   */
+  async function leadMessage(workspaceId: string, channelId: string, key: string, body: string) {
+    let models = storedModels(workspaceId)[key]
+    if (models === undefined) {
+      models = (await options.modelSelections?.(workspaceId, key).catch(() => undefined)) ?? null
+      saveModels(workspaceId, { ...storedModels(workspaceId), [key]: models })
+    }
+    const payer = options.payer?.(workspaceId)
+    try {
+      const sent = await options.client.createMessage(workspaceId, channelId, {
+        bodyText: body,
+        idempotencyKey: key,
+        leadTurn: true,
+        mentions: [],
+        ...(models ? { requestedModelSelections: models } : {}),
+        ...(payer ? { requestedPayer: { fundingSource: payer } } : {}),
+      })
+      return sent.leadTurn?.intentId ?? sent.message.id
+    } catch (error) {
+      if (!(error instanceof ApiClientError && error.status === 409)) throw error
+      const kept = (await options.client.getChannelLeadTurn(workspaceId, channelId)).leadTurn
+      if (!kept) throw error
+      return kept.intentId
+    }
   }
 
   /** Follows a dispatched turn to its end, then moves the task to review. */
@@ -392,13 +474,12 @@ export function createTaskAgentRunner(options: {
     note(task.id, { tone: 'progress', text: 'Octy is checking back.' })
     const channelId = await conversationOf(workspaceId, task, lead, epoch)
     if (!channelId || !live(epoch)) return
-    const sent = await options.client.createMessage(workspaceId, channelId, {
-      bodyText: followUpPrompt(task, followUp),
-      idempotencyKey: `task-follow-up:${followUp.id}`,
-      leadTurn: true,
-      mentions: [],
-    })
-    const intentId = sent.leadTurn?.intentId ?? sent.message.id
+    const intentId = await leadMessage(
+      workspaceId,
+      channelId,
+      `task-follow-up:${followUp.id}`,
+      followUpPrompt(task, followUp)
+    )
     const read = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
     const turn = await admitted(workspaceId, task, intentId, read, epoch, followUp)
     if (!turn || !live(epoch)) return
@@ -447,11 +528,21 @@ export function createTaskAgentRunner(options: {
     prepared: ApiLeadTurnStatus
   ): Promise<TaskRunFunding | undefined> {
     let turn = prepared
-    if (turn.state !== 'prepared')
-      turn = (await options.client.prepareLeadTurn(workspaceId, turn.intentId)).leadTurn
+    let refusal: string | undefined
+    if (turn.state !== 'prepared') {
+      const answer = await options.client.prepareLeadTurn(workspaceId, turn.intentId)
+      turn = answer.leadTurn
+      refusal = answer.machineRefusal
+    }
     const binding = leadFundingBinding(turn)
     if (turn.state !== 'prepared' || !binding) {
-      note(task.id, { tone: 'blocked', text: 'Octy is waiting to start. Open its conversation.' })
+      // The machine's own reason, in plain words, when it gave one (never its code).
+      note(task.id, {
+        tone: 'blocked',
+        text:
+          (refusal && leadTurnMachineRefusalCopy(refusal)) ??
+          'Octy is waiting to start. Open its conversation.',
+      })
       retryAt.set(task.id, now() + RETRY_MS)
       options.refresh()
       return undefined
@@ -569,13 +660,12 @@ export function createTaskAgentRunner(options: {
     if (!channelId) return
     let current = task
     if (!live(epoch)) return
-    const sent = await options.client.createMessage(workspaceId, channelId, {
-      bodyText: taskPrompt(current),
-      idempotencyKey: `task-run:${task.id}`,
-      leadTurn: true,
-      mentions: [],
-    })
-    const intentId = sent.leadTurn?.intentId ?? sent.message.id
+    const intentId = await leadMessage(
+      workspaceId,
+      channelId,
+      `task-run:${task.id}`,
+      taskPrompt(current)
+    )
     const read = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
     const turn = await admitted(workspaceId, current, intentId, read, epoch)
     if (!turn || !live(epoch)) return

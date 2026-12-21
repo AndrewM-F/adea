@@ -16,6 +16,9 @@ import {
   leadTurnEnded,
   leadTurnFollowed,
   leadTurnFunding,
+  fundingRefreshAt,
+  payerWindowEnd,
+  sameFundingDisclosure,
   type LeadTurnView,
 } from './lead-turn-state'
 import { blockedFundingMessage } from './lead-model-state'
@@ -302,36 +305,54 @@ export function LeadTurnControls(props: {
     },
     { defer: true }
   )
+  // The payer window closes with the turn's own preparation (or, with none, the disclosure). The
+  // disclosure itself is read again shortly before it lapses, so a window that outlasts it keeps
+  // its payer and the person's confirmation.
   createEffect(
     () => {
       const disclosure = readyFunding()
-      const preparationExpiry = Date.parse(view().turn?.preparationExpiresAt ?? '')
+      const end = Date.parse(payerWindowEnd(view().turn, disclosure) ?? '')
+      const reread = fundingRefreshAt(view().turn, disclosure)
       const current = now()
-      return [disclosure ? Date.parse(disclosure.expiresAt) : NaN, preparationExpiry].filter(
-        (deadline) => Number.isFinite(deadline) && deadline > current
-      )
+      return [
+        Number.isFinite(end) && end > current ? end : undefined,
+        reread !== undefined && Number.isFinite(reread) ? Math.max(reread, current) : undefined,
+      ] as const
     },
-    (deadlines) => {
-      if (!deadlines.length) return
-      const deadline = Math.min(...deadlines)
-      const timer = setTimeout(
-        () => {
-          setNow(Date.now())
-          setConfirmed(false)
-        },
-        Math.min(deadline - Date.now(), 2_147_483_647)
-      )
-      return () => clearTimeout(timer)
+    ([end, reread]) => {
+      const timers: ReturnType<typeof setTimeout>[] = []
+      if (end !== undefined)
+        timers.push(
+          setTimeout(
+            () => {
+              setNow(Date.now())
+              setConfirmed(false)
+            },
+            Math.min(end - Date.now(), 2_147_483_647)
+          )
+        )
+      if (reread !== undefined && (end === undefined || reread < end))
+        timers.push(
+          setTimeout(
+            () => {
+              setNow(Date.now())
+              void controller.refresh()
+            },
+            Math.min(Math.max(reread - Date.now(), 0), 2_147_483_647)
+          )
+        )
+      return () => timers.forEach(clearTimeout)
     }
   )
-  let disclosureKey = ''
+  // A new payer disclosure needs a new confirmation. The same payer read again (only its expiry
+  // moved), or the moment a refresh clears it, keeps the one given.
+  let disclosure: ApiModelFundingView | null = null
   createEffect(
-    () => JSON.stringify(funding()),
+    () => funding(),
     (next) => {
-      if (next !== disclosureKey) {
-        disclosureKey = next
-        setConfirmed(false)
-      }
+      if (!next) return
+      if (!sameFundingDisclosure(next, disclosure)) setConfirmed(false)
+      disclosure = next as ApiModelFundingView
     }
   )
   let lastPublished: string | undefined
@@ -616,7 +637,7 @@ export function LeadTurnControls(props: {
                 <span class="inline-flex h-5.5 items-center rounded-full border border-border px-2 text-xs font-medium whitespace-nowrap">
                   {leadChildAllowanceChip(view().turn?.childAllowance)}
                 </span>
-                <Show when={timeLeft(now(), value().expiresAt, view().turn?.preparationExpiresAt)}>
+                <Show when={timeLeft(now(), payerWindowEnd(view().turn, value()))}>
                   {(left) => (
                     <span class="inline-flex h-5.5 items-center rounded-full border border-border px-2 text-xs font-medium whitespace-nowrap text-muted-foreground">
                       {left()}

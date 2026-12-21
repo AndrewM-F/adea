@@ -123,10 +123,10 @@ test('changed same-key choices and revoked audience cannot reuse retained refs',
   ).rejects.toThrow('scope changed')
   expect(f.calls).toHaveLength(2)
 })
-test('no explicit choice invokes no metadata; child-only never inherits lead', async () => {
+test('no explicit choice and no workspace default sends none; child-only never inherits lead', async () => {
   const f = fixture()
   expect(await f.resolver.resolve('workspace', 'default', {}, () => true)).toBeUndefined()
-  expect(f.calls).toHaveLength(0)
+  expect(f.calls).toEqual(['list'])
   expect(
     await f.resolver.resolve('workspace', 'child', { child: f.choice }, () => true)
   ).not.toHaveProperty('lead')
@@ -151,4 +151,95 @@ test('unready choice, invalid accepted response and changed audience fail withou
   await expect(
     f.resolver.resolve('workspace', 'invalid', { lead: f.choice }, () => true)
   ).rejects.toThrow('response invalid')
+})
+
+/** A machine whose model runs at low and high only, with the workspace's lead default on it. */
+function defaultsFixture(defaultLevel?: 'low' | 'medium' | 'high' | 'xhigh') {
+  const target = {
+    location: 'local_device',
+    harness: 'pi_durable',
+    harnessVersion: '1.1.0',
+    providerBinding: 'pi_durable_models',
+  } as const
+  const choice = {
+    connectionRef: `mconn_${'c'.repeat(32)}`,
+    providerModel: 'deepseek-v4.1-flash',
+  }
+  const asked: unknown[] = []
+  const client = {
+    listModelConnections: async () => ({
+      availability: 'available',
+      target,
+      canManage: true,
+      connections: [
+        {
+          ...choice,
+          revision: 1,
+          provider: 'opencode-go',
+          accountRef: 'acct',
+          authKind: 'api_key',
+          fundingSource: 'byo_api',
+          status: 'active',
+          models: [
+            {
+              providerModel: choice.providerModel,
+              readiness: { ready: true, reasonCode: 'READY', remedy: null },
+              thinkingLevels: ['low', 'high'],
+            },
+          ],
+        },
+      ],
+    }),
+    getWorkspaceModelDefaults: async () => ({
+      availability: 'available',
+      canManage: true,
+      defaults: {
+        revision: 2,
+        lead: { ...choice, ...(defaultLevel ? { thinkingLevel: defaultLevel } : {}) },
+      },
+    }),
+    resolveWorkspaceModelSelection: async (
+      _workspaceId: string,
+      input: { role: 'lead' | 'child'; override: Record<string, unknown> }
+    ) => {
+      asked.push(input)
+      return {
+        selection: {
+          ...input.override,
+          target,
+          provider: 'opencode-go',
+          authKind: 'api_key',
+          fundingSource: 'byo_api',
+          selectionRef: `msel_${'d'.repeat(32)}`,
+          selectionRevision: 1,
+        },
+      }
+    },
+  } as unknown as AgentHqModelConnectionsClient
+  return { resolver: createLeadModelRequestResolver(client), choice, asked }
+}
+
+test('"Default" asks for the workspace’s configured lead model at its own level', async () => {
+  const f = defaultsFixture('high')
+  const refs = await f.resolver.resolve('workspace', 'default', {}, () => true)
+  expect(refs?.lead?.selectionRef).toBe(`msel_${'d'.repeat(32)}`)
+  expect(f.asked).toEqual([{ role: 'lead', override: { ...f.choice, thinkingLevel: 'high' } }])
+})
+
+test('"Default" with a saved level the model cannot run at asks for one it can', async () => {
+  const f = defaultsFixture('xhigh')
+  await f.resolver.resolve('workspace', 'default', {}, () => true)
+  // Pi's own default (medium) is not offered either: the middle offered level, as the pill shows.
+  expect(f.asked).toEqual([{ role: 'lead', override: { ...f.choice, thinkingLevel: 'low' } }])
+})
+
+test('a picked model is sent at a level it offers, never one it lacks', async () => {
+  const f = defaultsFixture()
+  await f.resolver.resolve(
+    'workspace',
+    'picked',
+    { lead: { ...f.choice, thinkingLevel: 'medium' } },
+    () => true
+  )
+  expect(f.asked).toEqual([{ role: 'lead', override: { ...f.choice, thinkingLevel: 'low' } }])
 })
