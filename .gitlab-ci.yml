@@ -318,6 +318,68 @@ bundled-pins:
     - bun scripts/ci/ci-postgres-service.ts forward 5432 postgres > "$TMPDIR/postgres-forward.log" 2>&1 &
     - bun scripts/ci/ci-postgres-service.ts init "postgresql://adea_local_admin:adea_local_admin@127.0.0.1:5432/adea?sslmode=disable"
 
+# Advisory MR pilot (adea#459): qualify two live wire contracts without repeating the full
+# integration lane. Same-project detached MRs only, never a fork, train, publish or fleet run.
+route-contract-pilot:
+  extends: [.adea-linux-tests, .adea-postgres-service]
+  stage: test
+  allow_failure: true
+  timeout: 10m
+  needs: []
+  rules:
+    - if: >-
+        $CI_PIPELINE_SOURCE == "merge_request_event" &&
+        $CI_MERGE_REQUEST_EVENT_TYPE == "detached" &&
+        $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID &&
+        $CI_MERGE_REQUEST_PROJECT_ID == $CI_PROJECT_ID &&
+        $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH &&
+        $CI_MERGE_REQUEST_DRAFT != "true"
+      changes:
+        - .gitlab-ci.yml
+        - package.json
+        - bun.lock
+        - bunfig.toml
+        - patches/**/*
+        - packages/*/package.json
+        - packages/types/src/**/*
+        - packages/api-client/src/**/*
+        - packages/auth/src/**/*
+        - packages/db/src/**/*
+        - packages/db/drizzle/**/*
+        - infra/postgres/**/*
+        - apps/web/src/start/routes/api/v1/workspaces/*/agents/**/*
+        - apps/web/src/start/routes/api/v1/workspaces/*/runtime-nodes/**/*
+        - apps/web/src/start/routes/api/v1/workspaces/*/members.ts
+        - apps/web/src/start/routes/api/v1/workspaces/*/tasks/**/*
+        - apps/web/src/server/**/*
+        - apps/web/test/contracts/route-families-encoded.ts
+        - apps/web/test/helpers/native-authority-ports.ts
+        - apps/web/test/integration/route-family-live.test.ts
+        - apps/web/test/integration/runtime-node-connections.test.ts
+        - packages/db/tests/fixtures/canonical-boundary.ts
+        - scripts/ci/ci-postgres-service.ts
+        - scripts/ci/route-contract-pilot*.ts
+        - scripts/evidence/junit.ts
+        - scripts/orchestration/test-target-guard.ts
+  variables:
+    # Both fixtures use this job's own disposable service; Machines creates a separate database
+    # and exercises restricted roles there, so it needs no second service or external credentials.
+    MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL: postgresql://adea_local_admin:adea_local_admin@127.0.0.1:5432/postgres?sslmode=disable
+  before_script:
+    - !reference [.adea-linux, before_script]
+    - bun install --frozen-lockfile
+    - !reference [.adea-postgres-service, script]
+  script:
+    - for package in types auth spatial db api-client state; do bun run --cwd "packages/$package" build || exit 1; done
+    - bun run --cwd packages/db db:verify
+    - mkdir -p junit-reports
+    - bun --no-env-file scripts/ci/route-contract-pilot.ts
+  artifacts:
+    when: always
+    expire_in: 7 days
+    reports:
+      junit: junit-reports/route-contract-*.xml
+
 # Integration, in two shards on the test runner, each against its own PostgreSQL service.
 # scripts/ci/integration-shard-entry.ts maps the shard inputs onto the integration inventory. A second
 # service, forwarded to 127.0.0.1:5433, stands in for the throwaway instance the migration-snapshot
