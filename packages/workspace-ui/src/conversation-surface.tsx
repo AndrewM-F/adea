@@ -914,7 +914,9 @@ export function ConversationSurface(props: {
       const choices: LeadRequestedChoices = defaultPayer
         ? { ...picked, payer: defaultPayer }
         : picked
-      if (newTurn && (choices.lead || choices.child) && !modelRequests) {
+      // Every new lead turn names its model: a pick, or the workspace's configured lead model for
+      // "Default" (lead-model-request.ts).
+      if (newTurn && !modelRequests) {
         const module = await import('./lead-chat')
         if (!stillCurrent()) return { clearDraft: false }
         modelRequests = module.createLeadModelRequestResolver(submittedClient)

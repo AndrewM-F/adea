@@ -335,6 +335,10 @@ test('saving a described automation proposes it: no run, no approval', async () 
   expect(calls.some((call) => call.startsWith('run:') || call.startsWith('approve:'))).toBe(false)
 })
 
+/** A button outside the pane (a dialog's), by its text. */
+const inBody = (text: string) =>
+  [...document.body.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === text)!
+
 test('Run now is its own action: it runs the shown version and does not enable it', async () => {
   const calls: string[] = []
   const { container, button } = mount(
@@ -347,6 +351,12 @@ test('Run now is its own action: it runs the shown version and does not enable i
   container.querySelector<HTMLButtonElement>('[data-automation-row]')!.click()
   await settle()
   button('Run now')!.click()
+  await settle()
+  // The payer gate comes first (Dec 21 walk: Morning brief ran without one): nothing yet.
+  expect(calls).toEqual([])
+  inBody('Confirm payer').click()
+  await settle()
+  inBody('Start').click()
   await settle()
   expect(calls).toEqual([`run:${ID}:2`])
   expect(container.querySelector('[data-automation-proposal]')).not.toBeNull()

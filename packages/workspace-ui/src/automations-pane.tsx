@@ -29,7 +29,7 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
-import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onSettled } from 'solid-js'
 
 import type {
   Automation,
@@ -66,6 +66,9 @@ import {
   automationTrust,
   type AutomationDraft,
 } from './automations-model'
+import { AutomationPayerDialog } from './automation-payer-dialog'
+import { runAutomationNow } from './automation-run-now'
+import { askPayer, showRunToast, type PayerGate } from './automation-run-toast'
 import { BackgroundWorkCard } from './background-work-card'
 import { backgroundWorkNext, backgroundWorkSources } from './background-work-inputs'
 import type { BackgroundWorkAgent } from './background-work-model'
@@ -189,13 +192,43 @@ export function AutomationsPane(props: {
     if (historyFor() === automationId) setRuns(answer ?? [])
   }
 
+  // Run now passes the payer gate and is followed to its end (automation-run-now.ts).
+  const [payerGate, setPayerGate] = createSignal<PayerGate>()
+  // A run still followed when the view closes is left to the host; nothing more is read.
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
   const startRun = async (automation: Automation, values: AutomationInputValues) => {
-    const run = await act(`run:${automation.automationId}`, () =>
-      props.service.run(props.workspaceId, automation.automationId, automation.version, values)
-    )
-    if (!run) return
-    setRunForm(undefined)
-    await loadHistory(automation.automationId)
+    const key = `run:${automation.automationId}`
+    const workspaceId = props.workspaceId
+    setBusy(key)
+    setError(undefined)
+    try {
+      const outcome = await runAutomationNow({
+        service: props.service,
+        workspaceId,
+        automation,
+        inputs: values,
+        confirmPayer: (request) => askPayer(setPayerGate, request),
+        started: () => {
+          setRunForm(undefined)
+          if (busy() === key) setBusy(undefined)
+          void loadHistory(automation.automationId)
+        },
+        live: () => !closed && props.workspaceId === workspaceId,
+      })
+      showRunToast(automation.spec.name, outcome)
+      if (
+        (outcome.kind === 'ended' || outcome.kind === 'stuck') &&
+        historyFor() === automation.automationId
+      )
+        await loadHistory(automation.automationId)
+    } catch (failure) {
+      setError(automationErrorMessage(failure))
+    } finally {
+      if (busy() === key) setBusy(undefined)
+    }
   }
 
   const runNow = (automation: Automation) => {
@@ -313,6 +346,10 @@ export function AutomationsPane(props: {
 
   return (
     <Show when={available()}>
+      <AutomationPayerDialog
+        request={payerGate()?.request}
+        onAnswer={(ok) => payerGate()?.answer(ok)}
+      />
       <SettingsSection
         title="Automations"
         help="Steps you write once and run on this computer’s agent host. A schedule runs on its own only after you approve that version."

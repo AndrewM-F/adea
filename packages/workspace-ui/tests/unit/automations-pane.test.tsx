@@ -127,6 +127,22 @@ function service(overrides: Partial<Service> = {}, calls: string[] = []): Servic
   }
 }
 
+/** A computer whose step worker runs agent steps in a checkout. */
+const READY_WORKER = {
+  stepWorker: async () => ({ enabled: true, worktreeId: 'wt_1' }),
+} as const
+
+/** Answers Run now's payer gate (the dialog sits outside the pane): Confirm payer, then Start. */
+const inBody = (text: string) =>
+  [...document.body.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === text)!
+
+async function confirmPayer() {
+  inBody('Confirm payer').click()
+  await settle()
+  inBody('Start').click()
+  await settle()
+}
+
 function mount(automationsService: Service) {
   const container = document.createElement('div')
   document.body.append(container)
@@ -162,7 +178,7 @@ test('the section stays hidden while the host does not serve automations', async
 
 test('approve the schedule, run now, see history and cancel a running run', async () => {
   const calls: string[] = []
-  const { container, button } = mount(service({}, calls))
+  const { container, button } = mount(service(READY_WORKER, calls))
   await settle()
   const row = container.querySelector('[data-slot="automation-row"]')!
   expect(row.textContent).toContain('Morning triage')
@@ -176,6 +192,7 @@ test('approve the schedule, run now, see history and cancel a running run', asyn
 
   button('Run now').click()
   await settle()
+  await confirmPayer()
   expect(calls.at(-1)).toBe('run:uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD:2:{}')
   const history = container.querySelector('[data-slot="automation-run"]')!
   expect(history.textContent).toContain('Running')
@@ -199,7 +216,9 @@ test('an automation with inputs asks for them before it runs', async () => {
       ],
     } as Automation['spec'],
   })
-  const { container, button, type } = mount(service({ list: async () => [withInputs] }, calls))
+  const { container, button, type } = mount(
+    service({ ...READY_WORKER, list: async () => [withInputs] }, calls)
+  )
   await settle()
   expect(container.textContent).toContain('Run by hand')
   button('Run now').click()
@@ -217,6 +236,7 @@ test('an automation with inputs asks for them before it runs', async () => {
     .querySelector('form[aria-label="Run Morning triage"]')!
     .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await settle()
+  await confirmPayer()
   expect(calls.at(-1)).toBe('run:uwf_01K9Z4M2Q8W6T3N5R7V1X0B2CD:2:{"branch":"main","retries":2}')
 })
 
@@ -292,6 +312,7 @@ test('an agent step declares output fields in the editor', async () => {
 test('a refusal is toasted as a sentence, never the host text', async () => {
   const { button } = mount(
     service({
+      ...READY_WORKER,
       run: async () => {
         throw new Error('USER_WORKFLOW_CONCURRENCY_LIMIT')
       },
@@ -300,6 +321,7 @@ test('a refusal is toasted as a sentence, never the host text', async () => {
   await settle()
   button('Run now').click()
   await settle()
+  await confirmPayer()
   expect(recordedTitles()).toContain(
     'This automation is already running as often as it may at once.'
   )
@@ -845,4 +867,16 @@ test('names, prompts and evidence render as text, never as markup (secrets canar
   expect(container.querySelector('img')).toBeNull()
   expect(container.textContent).toContain(markup)
   expect((globalThis as { adeaAutomationCanary?: number }).adeaAutomationCanary).toBeUndefined()
+})
+
+test('Run now with agent steps and no checkout starts nothing, and a toast says how (Dec 21 walk)', async () => {
+  const calls: string[] = []
+  const { button } = mount(service({}, calls))
+  await settle()
+  button('Run now').click()
+  await settle()
+  expect(calls.some((call) => call.startsWith('run:'))).toBe(false)
+  expect(recordedTitles()).toContain(
+    'Nothing ran. Agent steps need a checkout on this computer. Pick one in Settings › Octy › Automations.'
+  )
 })
