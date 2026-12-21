@@ -86,6 +86,11 @@ export type KeyringInput = Readonly<{
    * `genesis_key_changed`, so the shell's log says why an approval round was refused (adea#454).
    */
   onRefused?: (step: string) => void
+  /**
+   * A plain keyring read may answer from another plain read of the same workspace and session made
+   * in the last `RELAY_KEYRING_SHARE_MS` (the shell's minute loops set it; see there).
+   */
+  shareKeyringReads?: boolean
 }>
 
 /** Reports the refusing step, then refuses. */
@@ -1022,7 +1027,74 @@ export async function verifiedRelayKeyring(
   return newest
 }
 
-async function readRelayKeyring(input: KeyringInput, requestId?: string, after?: number) {
+/**
+ * How long one plain keyring read from Adea answers every plain read of the same workspace and
+ * session that sets `shareKeyringReads` (adea#292, Dec 21). `keepWraps` and `revokeDepartures`
+ * each read the keyring every `RELAY_MEMBERSHIP_POLL_MS` (index.ts), on timers started together,
+ * so they asked Adea twice within a few milliseconds: two of octy-web's most frequent requests on
+ * Workers Free. Ten seconds joins those two and no others; a publication from this device forgets
+ * the shared read at once.
+ */
+export const RELAY_KEYRING_SHARE_MS = 10_000
+
+type RelayKeyringAnswer = {
+  keyring?: unknown
+  denial?: unknown
+  revisions?: unknown
+} | null
+
+/** Shared reads per transport (the injected `fetchImpl`, else the global fetch), then per key. */
+const sharedKeyringReads = new WeakMap<
+  object,
+  Map<string, { at: number; answer: Promise<RelayKeyringAnswer> }>
+>()
+
+function sharedKeyringReadsOf(input: KeyringInput) {
+  const transport = input.fetchImpl ?? globalThis
+  let reads = sharedKeyringReads.get(transport)
+  if (!reads) {
+    reads = new Map()
+    sharedKeyringReads.set(transport, reads)
+  }
+  return reads
+}
+
+const sharedKeyringKey = (input: KeyringInput) =>
+  `${input.cloudOrigin}\n${input.workspaceId}\n${input.session.sessionId}\n${input.session.credential}`
+
+/** Drops the shared plain keyring read of this workspace and session; see `RELAY_KEYRING_SHARE_MS`. */
+export function forgetSharedRelayKeyringRead(input: KeyringInput): void {
+  sharedKeyringReadsOf(input).delete(sharedKeyringKey(input))
+}
+
+async function readRelayKeyring(
+  input: KeyringInput,
+  requestId?: string,
+  after?: number
+): Promise<RelayKeyringAnswer> {
+  // Only the plain read is shared, and only where the caller asks: an approval request's denial
+  // and a revision walk are asked fresh.
+  if (!input.shareKeyringReads || requestId || after !== undefined)
+    return fetchRelayKeyring(input, requestId, after)
+  const reads = sharedKeyringReadsOf(input)
+  const key = sharedKeyringKey(input)
+  const at = Date.now()
+  const shared = reads.get(key)
+  if (shared && at - shared.at < RELAY_KEYRING_SHARE_MS) return shared.answer
+  const answer = fetchRelayKeyring(input)
+  reads.set(key, { at, answer })
+  // A failed read is never shared: the next caller asks again.
+  answer.catch(() => {
+    if (reads.get(key)?.answer === answer) reads.delete(key)
+  })
+  return answer
+}
+
+async function fetchRelayKeyring(
+  input: KeyringInput,
+  requestId?: string,
+  after?: number
+): Promise<RelayKeyringAnswer> {
   const url = new URL(`${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring`)
   if (requestId) url.searchParams.set('approvalRequest', requestId)
   if (after !== undefined) url.searchParams.set('after', String(after))
@@ -1031,11 +1103,7 @@ async function readRelayKeyring(input: KeyringInput, requestId?: string, after?:
     headers: desktopHeaders(input),
   })
   if (!response.ok) throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
-  return (await response.json().catch(() => null)) as {
-    keyring?: unknown
-    denial?: unknown
-    revisions?: unknown
-  } | null
+  return (await response.json().catch(() => null)) as RelayKeyringAnswer
 }
 
 /**
@@ -1357,6 +1425,8 @@ async function publish(
   keyring: AuthorizedSenderKeyring
 ): Promise<Exclude<RelayKeyringPublication, 'not_manager'> | 'conflict'> {
   let response: Response
+  // Whatever the answer, the next plain read asks Adea for the keyring as it is now.
+  forgetSharedRelayKeyringRead(input)
   try {
     response = await cloudFetch(input.fetchImpl)(
       `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring`,
@@ -1364,6 +1434,8 @@ async function publish(
     )
   } catch {
     return 'refused'
+  } finally {
+    forgetSharedRelayKeyringRead(input)
   }
   // 409 CONFLICT: another manager published a revision first.
   if (response.status === 409) {

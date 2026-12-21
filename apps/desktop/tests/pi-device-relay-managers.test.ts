@@ -484,3 +484,58 @@ describe('manager devices: attacks on the keyring', () => {
     }
   })
 })
+
+describe("the shell's minute loops share one keyring read (adea#292, Workers Free)", () => {
+  test('reads that ask to share are one request to Adea until a publication', async () => {
+    const w = await world()
+    try {
+      let reads = 0
+      const counted = (async (url: string, init: RequestInit = {}) => {
+        if (new URL(url).pathname.endsWith('/relay/keyring') && init.method !== 'PUT') reads += 1
+        return w.cloud.fetchImpl(url, init)
+      }) as typeof fetch
+      const shared: KeyringInput = { ...w.genesis, fetchImpl: counted, shareKeyringReads: true }
+      // keepWraps and revokeDepartures run on timers started together.
+      const [kept, managed] = await Promise.all([
+        verifiedRelayKeyring(shared),
+        managedKeyring(shared),
+      ])
+      expect(kept.revision).toBe(3)
+      expect(typeof managed).toBe('object')
+      expect(reads).toBe(1)
+      await verifiedRelayKeyring(shared)
+      expect(reads).toBe(1)
+      // This device publishes: the next read asks Adea for the keyring as it is now.
+      await twoManagers({ ...w, genesis: shared })
+      const before = reads
+      expect((await verifiedRelayKeyring(shared)).revision).toBe(4)
+      expect(reads).toBe(before + 1)
+      // A caller that does not ask to share always reads.
+      const plain: KeyringInput = { ...w.genesis, fetchImpl: counted }
+      await verifiedRelayKeyring(plain)
+      await verifiedRelayKeyring(plain)
+      expect(reads).toBe(before + 3)
+    } finally {
+      w.cleanup()
+    }
+  })
+
+  test('a failed read is not shared', async () => {
+    const w = await world()
+    try {
+      let reads = 0
+      const counted = (async (url: string, init: RequestInit = {}) => {
+        if (new URL(url).pathname.endsWith('/relay/keyring')) reads += 1
+        return w.cloud.fetchImpl(url, init)
+      }) as typeof fetch
+      const shared: KeyringInput = { ...w.genesis, fetchImpl: counted, shareKeyringReads: true }
+      w.cloud.offline = true
+      await verifiedRelayKeyring(shared).catch(() => undefined)
+      w.cloud.offline = false
+      expect((await verifiedRelayKeyring(shared)).revision).toBe(3)
+      expect(reads).toBe(2)
+    } finally {
+      w.cleanup()
+    }
+  })
+})
