@@ -2,7 +2,7 @@
 // pairings without one are guessed by owner, OS and name, never across two known hosts.
 import { describe, expect, test } from 'bun:test'
 
-import { runtimeNodeMachines } from '../../src/runtime-nodes'
+import { runtimeNodeMachines } from '../../src/runtime-node-machines'
 
 const HOST_A = 'a'.repeat(64)
 const HOST_B = 'b'.repeat(64)
