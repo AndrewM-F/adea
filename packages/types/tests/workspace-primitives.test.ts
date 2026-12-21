@@ -11,6 +11,12 @@ import {
   WORKSPACE_LOGO_IMAGE_MAX_LENGTH,
   workspaceAccentIds,
 } from '../src/index'
+import {
+  isOctySpendCap,
+  OCTY_DEFAULT_SPEND_CAP_USD,
+  OCTY_SPEND_ALERT_SHARE,
+  OCTY_SPEND_CAP_PRESETS_USD,
+} from '../src/octy-spend-cap'
 
 describe('public workspace primitive guards', () => {
   test.each([
@@ -132,4 +138,16 @@ describe('sealed message bodies', () => {
   ])('rejects %s', (_, value) => {
     expect(isSealedMessageBody(value)).toBe(false)
   })
+})
+
+test('every configured spend-cap preset round-trips without coercion', () => {
+  for (const value of OCTY_SPEND_CAP_PRESETS_USD) expect(isOctySpendCap(value)).toBe(true)
+  expect(isOctySpendCap(OCTY_DEFAULT_SPEND_CAP_USD)).toBe(true)
+  for (const value of [50, ' 50 ', '050', '0', '101', '1000', null, {}, ['50']])
+    expect(isOctySpendCap(value)).toBe(false)
+})
+
+test('the default cap and its warning amount remain consistent', () => {
+  expect(OCTY_DEFAULT_SPEND_CAP_USD).toBe('50')
+  expect(Number(OCTY_DEFAULT_SPEND_CAP_USD) * OCTY_SPEND_ALERT_SHARE).toBe(20)
 })
