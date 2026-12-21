@@ -360,6 +360,9 @@ describe('the base clone’s mise config (Dec 20 omarchy run)', () => {
     writeFileSync(join(clone, '.mise.toml'), '[env]\nADEA_MISE_PROBE = "1"\n')
     const isolated = {
       ...process.env,
+      // CI allows its checkout's mise config, but this fixture starts untrusted.
+      MISE_YES: '0',
+      MISE_TRUSTED_CONFIG_PATHS: '',
       MISE_DATA_DIR: join(home, 'data'),
       MISE_STATE_DIR: join(home, 'state'),
       MISE_CONFIG_DIR: join(home, 'config'),
