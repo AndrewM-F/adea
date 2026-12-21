@@ -2,7 +2,16 @@
 // does with stray edits, local commits and checked-out branches is only trustworthy if git itself
 // agrees.
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -355,42 +364,61 @@ describe('the base clone’s mise config (Dec 20 omarchy run)', () => {
   test('with a real mise, a fast-forwarded config is trusted so bun runs there', () => {
     const mise = Bun.which('mise')
     if (!mise) return
-    const home = mkdtempSync(join(tmpdir(), 'adea-mise-home-'))
-    const clone = mkdtempSync(join(tmpdir(), 'adea-mise-'))
-    writeFileSync(join(clone, '.mise.toml'), '[env]\nADEA_MISE_PROBE = "1"\n')
-    const isolated = {
-      // This process deliberately exercises explicit trust. CI's ambient trust paths and
-      // global settings must never pre-trust the synthetic checkout.
-      HOME: home,
-      PATH: process.env.PATH,
-      MISE_PARANOID: '1',
-      MISE_YES: '0',
-      MISE_DATA_DIR: join(home, 'data'),
-      MISE_STATE_DIR: join(home, 'state'),
-      MISE_CONFIG_DIR: join(home, 'config'),
-      MISE_CACHE_DIR: join(home, 'cache'),
-      MISE_GLOBAL_CONFIG_FILE: join(home, 'config', 'config.toml'),
-      MISE_SYSTEM_CONFIG_FILE: join(home, 'system', 'config.toml'),
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'adea-mise-probe-')))
+    try {
+      const home = join(scratch, 'home')
+      const clone = join(scratch, 'clone')
+      mkdirSync(home)
+      mkdirSync(clone)
+      writeFileSync(join(clone, '.mise.toml'), '[env]\nADEA_MISE_PROBE = "1"\n')
+      const isolated = {
+        // CI trust paths and global config must never pre-trust this synthetic checkout.
+        HOME: home,
+        PATH: process.env.PATH,
+        MISE_PARANOID: '1',
+        MISE_YES: '0',
+        MISE_DATA_DIR: join(home, 'data'),
+        MISE_STATE_DIR: join(home, 'state'),
+        MISE_CONFIG_DIR: join(home, 'config'),
+        MISE_CACHE_DIR: join(home, 'cache'),
+        MISE_GLOBAL_CONFIG_FILE: join(home, 'config', 'config.toml'),
+        MISE_SYSTEM_CONFIG_FILE: join(home, 'system', 'config.toml'),
+      }
+      const runMise = (args: readonly string[], cwd: string) => {
+        // Use one binary for trust and evaluation; do not resolve it again on the child PATH.
+        const result = Bun.spawnSync([mise, ...args], {
+          cwd,
+          env: isolated,
+          stdout: 'pipe',
+          stderr: 'pipe',
+        })
+        return {
+          status: result.exitCode,
+          stdout: result.stdout.toString(),
+          stderr: result.stderr.toString(),
+        }
+      }
+      // Pin output syntax instead of inferring a developer or CI runner shell.
+      const probe = () => runMise(['env', '--shell', 'bash'], clone)
+      const before = probe()
+      expect(before.status).not.toBe(0)
+      expect(before.stderr).toContain('not trusted')
+      expect(before.stdout).not.toContain('export ADEA_MISE_PROBE=')
+      expect(
+        trustDevBaseMise({
+          run: (_command, args, cwd) => {
+            const { status, stderr } = runMise(args, cwd)
+            return { status, output: stderr }
+          },
+          worktreePath: clone,
+        })
+      ).toEqual({ ok: true, trusted: true })
+      const after = probe()
+      // The subprocess only sees test-owned config; do not print its environment output.
+      expect(after.status, `mise env after explicit trust: ${after.stderr.trim()}`).toBe(0)
+      expect(after.stdout).toContain('export ADEA_MISE_PROBE=1')
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
     }
-    const real = (command: string, args: readonly string[], cwd: string) => {
-      const result = Bun.spawnSync([command, ...args], {
-        cwd,
-        env: isolated,
-        stdout: 'pipe',
-        stderr: 'pipe',
-      })
-      return { status: result.exitCode, output: `${result.stdout}${result.stderr}` }
-    }
-    const before = real(mise, ['env'], clone)
-    expect(before.status).not.toBe(0)
-    expect(before.output).toContain('not trusted')
-    expect(before.output).not.toContain('export ADEA_MISE_PROBE=')
-    expect(trustDevBaseMise({ run: real, worktreePath: clone })).toEqual({
-      ok: true,
-      trusted: true,
-    })
-    const after = real(mise, ['env'], clone)
-    expect(after.status).toBe(0)
-    expect(after.output).toContain('export ADEA_MISE_PROBE=')
   })
 })
