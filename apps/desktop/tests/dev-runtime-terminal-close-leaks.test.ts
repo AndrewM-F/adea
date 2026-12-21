@@ -331,6 +331,11 @@ describe('Closing a pane or tab ends what runs in it', () => {
       expect(await send(closed.terminalId, 1)).toMatchObject({
         body: { ok: true, value: { id: closed.terminalId, state: 'exited' } },
       })
+      // The reply confirms exit; Core removal is observed separately.
+      await waitFor(
+        () => (app.coreRecord(closed.terminalId) === undefined ? true : undefined),
+        'the paired terminal to be removed from Core'
+      )
       expect(await send(closed.terminalId, 1)).toMatchObject({
         body: { ok: false, error: { code: 'not_found' } },
       })
