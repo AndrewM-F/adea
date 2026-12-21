@@ -225,6 +225,26 @@ export function chooseAddresserMachine(
   return own ? { machine: own, reason: 'own_machine' } : { machine: null, reason: 'no_own_machine' }
 }
 
+/**
+ * The machines and the Octy host from the picker's batched read (`relay/machines`), as
+ * {@link relayMachines}, {@link readRelayPresence} and {@link readOctyHost} make them from the
+ * separate routes: presence that cannot be read is no presence, and a host that cannot be read is
+ * undefined, so the caller keeps the choice it knew.
+ */
+export function relayMachinesRead(
+  read: Readonly<{ nodes: readonly RuntimeNodeInput[]; presence: unknown; octyHost: unknown }>,
+  keyring: KeyringInput
+): { machines: RelayMachine[]; host: PiDeviceOctyHost | undefined } {
+  return {
+    machines: relayMachines({
+      nodes: read.nodes,
+      keyring,
+      presence: parsePiDeviceRelayPresence(read.presence) ?? [],
+    }),
+    host: parsePiDeviceOctyHost(read.octyHost) ?? undefined,
+  }
+}
+
 /** Reads the relay's presence for the workspace's machines. Unreadable presence is no presence. */
 export async function readRelayPresence(
   request: <T>(path: string, init: RequestInit) => Promise<T>,

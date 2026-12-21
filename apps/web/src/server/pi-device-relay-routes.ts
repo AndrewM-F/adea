@@ -1,10 +1,12 @@
 import 'server-only'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import {
+  admittedToAnyGroup,
   controlPlaneScopeIds,
   findWorkspaceMembershipAndScope,
   groupMemberLeadTurn,
   holdsRuntimeInvoke,
+  runtimeNodeIdsOwnedBy,
   runtimeNodeOwner,
   resolveDesktopSessionWithMembershipAndScope,
   retainLeadPublicationRefusal,
@@ -394,6 +396,110 @@ export function handlePiDeviceRelayOctyHost(
   return request.method === 'PUT'
     ? runWriteRequest(program, { request, mapping })
     : runRequest(program, { request, mapping })
+}
+/**
+ * The four reads a window polls for its machine picker, in one request (adea#292, Dec 21): the
+ * stored keyring (as `relay/keyring` answers it with no query), the workspace's machines (as
+ * `runtime-nodes` lists them, for the same member), the relay's presence (as `relay/presence`) and
+ * the Octy host choice (as `relay/octy-host`). It is one principal resolution, one database
+ * connection and one membership read instead of four of each, and one call to the relay object
+ * (its `/machines`) in parallel with the machines read.
+ *
+ * `nodes` is null when this member may not list machines (no `runtime.invoke`, and not admitted
+ * to a group); `presence` and `octyHost` are null when they do not parse, which the caller reads
+ * as it read those routes failing. A relay that cannot answer fails the whole read, as the
+ * keyring route does. The four routes stay for older clients.
+ */
+export const handlePiDeviceRelayMachinesProgram = (
+  request: Request,
+  params: Readonly<{
+    workspaceId: string
+  }>,
+  dependencies: RelayRouteDependencies = {}
+): Effect.Effect<Response, RelayFailure, RequestDatabase | RuntimeConfig> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const access = yield* relayAccessRoute(
+        request,
+        params.workspaceId,
+        dependencies,
+        'workspace.read'
+      )
+      // One call to the relay object answers its three reads, alongside the machines read.
+      const [relay, nodes] = yield* Effect.all(
+        [
+          relayObjectResponseEffect(access.namespace, access.workspaceId, '/machines').pipe(
+            Effect.flatMap((response) =>
+              response.status === 200
+                ? settledStep(async () => parsed(await response.text()))
+                : Effect.succeed(null)
+            )
+          ),
+          visibleMachinesEffect(access, params.workspaceId),
+        ],
+        { concurrency: 'unbounded' }
+      )
+      const read =
+        relay !== null && typeof relay === 'object' ? (relay as Record<string, unknown>) : null
+      if (!read || (read.keyring !== null && typeof read.keyring !== 'string'))
+        return yield* Effect.fail(new RelayServiceUnavailable())
+      const keyring = read.keyring === null ? null : routingFields(read.keyring)
+      if (read.keyring !== null && !keyring)
+        return yield* Effect.fail(new RelayServiceUnavailable())
+      const presence = parsePiDeviceRelayPresence(read.presence) ? read.presence : null
+      const octyHost = parsePiDeviceOctyHost(read.octyHost)
+      return workspaceJsonResponse(
+        { keyring, nodes, presence: presence ?? null, octyHost: octyHost ?? null },
+        access.resolution,
+        request,
+        { headers: { 'cache-control': 'private, no-store' } }
+      )
+    })
+  )
+/**
+ * The workspace's machines as `runtime-nodes` lists them for this member, or null where that
+ * route refuses: the same `runtime.invoke` check (from the membership the access check read), and
+ * for a member without it, admission to a group, which limits them to machines they own (#388).
+ */
+function visibleMachinesEffect(access: RelayAccess, workspaceId: string) {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const { principal } = access.resolution
+      const invoke = (yield* authorizeWorkspaceEffect(principal, 'runtime.invoke', workspaceId, {
+        database: access.database,
+        ...(access.membership !== undefined ? { membership: access.membership } : {}),
+      })).allowed
+      const groupScoped =
+        !invoke &&
+        (yield* settledStep(async () =>
+          admittedToAnyGroup(access.database, workspaceId, principal.userId)
+        ))
+      if (!invoke && !groupScoped) return null
+      // The picker shows no key, and the client drops them from the list: their query is skipped.
+      const listed = (yield* settledStep(async () =>
+        listRuntimeNodesForUser(access.database, workspaceId, { withKeys: false })
+      )).filter((node) => !node.forgottenAt)
+      const own = groupScoped
+        ? yield* settledStep(async () =>
+            runtimeNodeIdsOwnedBy(access.database, workspaceId, principal.userId)
+          )
+        : undefined
+      const visible = own ? listed.filter((node) => own.has(node.id)) : listed
+      return visible.map(({ forgottenAt: _forgottenAt, ...node }) => node)
+    })
+  )
+}
+export function handlePiDeviceRelayMachines(
+  request: Request,
+  params: Readonly<{
+    workspaceId: string
+  }>,
+  dependencies: RelayRouteDependencies = {}
+): Promise<Response> {
+  return runRequest(
+    provideRequestDatabase(handlePiDeviceRelayMachinesProgram(request, params, dependencies)),
+    { request, mapping: (error) => relayFailureResponse(error, request) }
+  )
 }
 const COMMAND_ID = /^cmd_[A-Za-z0-9_-]{8,64}$/
 /**

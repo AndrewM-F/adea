@@ -253,6 +253,10 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
     const nodes = await listRuntimeNodesForUser(connection.db, workspace.id)
     expect(nodes.map((node) => node.displayName).toSorted()).toEqual(['Laptop', 'Studio'])
     expect(new Set(nodes.map((node) => node.controlPlaneRuntimeNodeRefId)).size).toBe(2)
+    // The machine picker's polled read (adea#292) lists the same nodes without their keys.
+    expect(nodes.every((node) => node.keys.length > 0)).toBe(true)
+    const keyless = await listRuntimeNodesForUser(connection.db, workspace.id, { withKeys: false })
+    expect(keyless).toEqual(nodes.map((node) => ({ ...node, keys: [] })))
   })
 
   test('Control Plane node references have an expand-only default and database constraints', async () => {

@@ -1234,8 +1234,15 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 3,126,242 / 748 (main is 8 raw bytes over the cap above; Chat 356,159 / 134,777); this change
   // 9,198,014 / 3,126,385 / 748 (+464 raw / +143 gzip / +0 files; startup unchanged; Chat +464 raw /
   // +210 gzip). The total's raw and Chat's raw are set to the measured build; both gzip caps hold.
-  total: { rawBytes: 9_198_014, gzipBytes: 3_126_784, fileCount: 748 },
-  startup: { rawBytes: 1_427_886, gzipBytes: 514_000 },
+  // Batched machine reads (Dec 21, octy-web CPU): the machine picker reads the keyring, runtime
+  // nodes, presence and Octy host in one request, and the api-client's batched read rides startup.
+  // Measured on Linux with `bun apps/desktop/scripts/client.ts` over main dcfc7d4: 9,198,014 /
+  // 3,126,385 / 748 (startup 1,427,886 / 508,136, Chat 356,623 / 134,987); this change 9,199,321 /
+  // 3,126,835 / 748 (+1,307 raw / +450 gzip / +0 files; startup +612 raw / +162 gzip; Chat +0 raw /
+  // +7 gzip). The total's raw and the startup raw are set to the measured build; the total's gzip
+  // adds the 459-byte macOS gap and rounds up to 256 bytes; Chat's caps hold.
+  total: { rawBytes: 9_199_321, gzipBytes: 3_127_296, fileCount: 748 },
+  startup: { rawBytes: 1_428_498, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 356_623, gzipBytes: 135_035 },
