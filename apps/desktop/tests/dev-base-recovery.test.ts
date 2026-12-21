@@ -359,14 +359,18 @@ describe('the base clone’s mise config (Dec 20 omarchy run)', () => {
     const clone = mkdtempSync(join(tmpdir(), 'adea-mise-'))
     writeFileSync(join(clone, '.mise.toml'), '[env]\nADEA_MISE_PROBE = "1"\n')
     const isolated = {
-      ...process.env,
-      // CI allows its checkout's mise config, but this fixture starts untrusted.
+      // This process deliberately exercises explicit trust. CI's ambient trust paths and
+      // global settings must never pre-trust the synthetic checkout.
+      HOME: home,
+      PATH: process.env.PATH,
+      MISE_PARANOID: '1',
       MISE_YES: '0',
-      MISE_TRUSTED_CONFIG_PATHS: '',
       MISE_DATA_DIR: join(home, 'data'),
       MISE_STATE_DIR: join(home, 'state'),
       MISE_CONFIG_DIR: join(home, 'config'),
       MISE_CACHE_DIR: join(home, 'cache'),
+      MISE_GLOBAL_CONFIG_FILE: join(home, 'config', 'config.toml'),
+      MISE_SYSTEM_CONFIG_FILE: join(home, 'system', 'config.toml'),
     }
     const real = (command: string, args: readonly string[], cwd: string) => {
       const result = Bun.spawnSync([command, ...args], {
@@ -377,11 +381,16 @@ describe('the base clone’s mise config (Dec 20 omarchy run)', () => {
       })
       return { status: result.exitCode, output: `${result.stdout}${result.stderr}` }
     }
-    expect(real(mise, ['env'], clone).output).toContain('not trusted')
+    const before = real(mise, ['env'], clone)
+    expect(before.status).not.toBe(0)
+    expect(before.output).toContain('not trusted')
+    expect(before.output).not.toContain('export ADEA_MISE_PROBE=')
     expect(trustDevBaseMise({ run: real, worktreePath: clone })).toEqual({
       ok: true,
       trusted: true,
     })
-    expect(real(mise, ['env'], clone).output).toContain('ADEA_MISE_PROBE')
+    const after = real(mise, ['env'], clone)
+    expect(after.status).toBe(0)
+    expect(after.output).toContain('export ADEA_MISE_PROBE=')
   })
 })
