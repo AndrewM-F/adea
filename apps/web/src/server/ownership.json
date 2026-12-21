@@ -6,6 +6,8 @@
   "addressed-turn-request.ts": "promise-legacy",
   "addressed-turn-routes.ts": "boundary-route-helper",
   "agent-edit-request.ts": "promise-legacy",
+  "agent-memory-programs.ts": "effect-helper",
+  "agent-model-profile-programs.ts": "effect-helper",
   "agent-profile-availability.ts": "promise-legacy",
   "agent-profile-pin.ts": "promise-legacy",
   "agent-profile-request.ts": "promise-legacy",

@@ -569,3 +569,15 @@ test('a relayed v10.18.2 prepare and receipt with the turn’s conversation pass
   expect(withoutRelayTurnFields(plain)).toBe(plain)
   expect(withoutRelayTurnFields(null)).toBeNull()
 })
+
+test('a status read keeps its memory proposals for the session, not for the SDK check', () => {
+  const memoryProposals = { ckv: 1, nonce: 'AAAAAAAAAAAAAAAA', ciphertext: 'sealed' }
+  const body = {
+    contractVersion: 'v',
+    data: { intentId: 'intent', state: 'completed', memoryProposals },
+  }
+  const stripped = withoutRelayTurnFields(body) as { data: Record<string, unknown> }
+  expect(stripped.data).toEqual({ intentId: 'intent', state: 'completed' })
+  // The answer the session relayed is left as it came; only the copy checked against the SDK drops it.
+  expect(body.data.memoryProposals).toBe(memoryProposals)
+})

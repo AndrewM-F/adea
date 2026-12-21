@@ -460,8 +460,26 @@ export async function connectMachine(input: {
       request: (path, init) => input.client.relayJson(path, init),
       workspaceId: input.workspaceId,
       lead,
-      // A group turn carries the group's recent messages and roster, as this person reads them.
-      leadContext: groupLeadContextSource({ client: input.client, workspaceId: input.workspaceId }),
+      // A group turn carries the group's recent messages and roster, as this person reads them; a
+      // person's own direct chat carries what that Agent keeps about them (adea#440).
+      leadContext: async (turn) => {
+        const { withAgentMemoryContext } = await import('./agent-memory-relay')
+        return withAgentMemoryContext({
+          client: input.client,
+          workspaceId: input.workspaceId,
+          inner: groupLeadContextSource({ client: input.client, workspaceId: input.workspaceId }),
+        })(turn)
+      },
+      // What a completed turn proposed to remember is opened here and waits for the person's review.
+      onMemoryProposals: async (turn) => {
+        const { fileAgentMemoryProposals } = await import('./agent-memory-relay')
+        return fileAgentMemoryProposals({
+          client: input.client,
+          workspaceId: input.workspaceId,
+          content,
+          ...turn,
+        })
+      },
     })
   )
   // The same client reads a turn's events and answers its questions, sealed here.

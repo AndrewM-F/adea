@@ -9,6 +9,7 @@ import {
   projectMembers,
   runtimeNodeChallenges,
   runtimeNodes,
+  agentMemory,
   userProfiles,
   users,
   workspaceInvitations,
@@ -246,6 +247,8 @@ export async function deleteAccountForAuthIdentity(
       .where(and(eq(authIdentities.userId, userId), isNull(authIdentities.revokedAt)))
     // The profile name and photo go with the account, not with its disabled row.
     await transaction.delete(userProfiles).where(eq(userProfiles.userId, userId))
+    // What any Agent remembers about this person is theirs alone, and goes with the account.
+    await transaction.delete(agentMemory).where(eq(agentMemory.ownerUserId, userId))
     await transaction
       .update(users)
       .set({ disabledAt: now, displayName: null, updatedAt: now })

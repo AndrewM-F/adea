@@ -41,6 +41,7 @@ export {
   projectVisibility,
 } from './projects'
 export { agentLifecycleState, agentProfileState, agents } from './agents'
+export { agentMemory, agentModelProfiles } from './agent-memory'
 export {
   contentAvailability,
   contentRefs,

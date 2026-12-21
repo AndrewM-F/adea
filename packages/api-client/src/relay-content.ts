@@ -80,6 +80,31 @@ export function createRelayContent(options: {
      * answers to a lead turn's question (`answers:<requestId>`); the binding is this workspace's.
      */
     sealField,
+    /**
+     * Seals a text Adea stores for this workspace outside a message, such as a fact an Agent keeps
+     * (`agent-memory`), bound to the id the session chose for it.
+     */
+    async sealRecord<F extends string>(
+      recordId: string,
+      field: F,
+      text: string
+    ): Promise<
+      Readonly<{
+        workspaceId: string
+        messageId: string
+        field: F
+        ckv: number
+        nonce: string
+        ciphertext: string
+      }>
+    > {
+      return {
+        workspaceId: options.workspaceId,
+        messageId: recordId,
+        field,
+        ...(await sealField(recordId, field, text)),
+      }
+    },
     /** Opens a body Adea stores sealed; it must be bound to this workspace. */
     async open(body: SealedMessageBody): Promise<string> {
       if (body.workspaceId !== options.workspaceId) throw new Error('RELAY_CONTENT_FOREIGN')

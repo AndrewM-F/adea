@@ -68,6 +68,11 @@ import type {
   ApiAgentCreateInput,
   ApiAgentMemoryInput,
   ApiAgentMemoryResponse,
+  ApiAgentModelProfile,
+  ApiAgentModelProfileInput,
+  ApiAgentModelProfilesResponse,
+  ApiSealedAgentMemoryEntry,
+  ApiSealedAgentMemoryResponse,
   ApiAgentProfileDraft,
   ApiAgentProfilePreview,
   ApiAgentProfileSaveInput,
@@ -206,6 +211,9 @@ type MachineLeadEvents = Readonly<{
   answerApproval(request: LeadApprovalAnswerRequest): Promise<LeadApprovalAnswerResult>
 }>
 type RelayContent = ReturnType<typeof createRelayContent>
+
+/** The id a session chooses for a record it seals, which the seal is bound to. */
+const newRecordId = () => crypto.randomUUID()
 type SealedSend = Readonly<{
   messageId: string
   bodySealed: Awaited<ReturnType<RelayContent['seal']>>
@@ -1379,9 +1387,9 @@ export class AgentHqApiClient {
 
   /** The facts an Agent keeps across its conversations (an Agent with `keepsMemory`). */
   async listAgentMemory(workspaceId: string, agentId: string): Promise<ApiAgentMemoryResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory`
-    )
+    const path = this.agentMemoryPath(workspaceId, agentId)
+    if (this.localAgents.has(workspaceId)) return this.request(path)
+    return this.openedAgentMemory(workspaceId, await this.request(path))
   }
 
   /** Saves one fact for an Agent; the same key saves it once. Answers the Agent's whole memory. */
@@ -1391,14 +1399,48 @@ export class AgentHqApiClient {
     input: ApiAgentMemoryInput,
     idempotencyKey: string
   ): Promise<ApiAgentMemoryResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory`,
+    const local = this.localAgents.has(workspaceId)
+    const body = local
+      ? input
+      : await (async () => {
+          const id = newRecordId()
+          return { id, textSealed: await this.sealAgentMemory(workspaceId, id, input.text) }
+        })()
+    const answer = await this.request<ApiAgentMemoryResponse | ApiSealedAgentMemoryResponse>(
+      this.agentMemoryPath(workspaceId, agentId),
       {
-        body: JSON.stringify(input),
+        body: JSON.stringify(body),
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
         method: 'POST',
       }
     )
+    return local
+      ? (answer as ApiAgentMemoryResponse)
+      : this.openedAgentMemory(workspaceId, answer as ApiSealedAgentMemoryResponse)
+  }
+
+  /**
+   * Files what an Agent proposed in one of this person's lead turns, for their review, in a
+   * workspace Adea serves: each text is sealed here under the workspace content key. Answers how
+   * many were filed; one already filed (or already answered) is not filed again.
+   */
+  async proposeAgentMemory(
+    workspaceId: string,
+    agentId: string,
+    intentId: string,
+    proposals: readonly Readonly<{ key: string; text: string }>[]
+  ): Promise<number> {
+    const sealed = await Promise.all(
+      proposals.map(async ({ key, text }) => {
+        const id = newRecordId()
+        return { key, id, textSealed: await this.sealAgentMemory(workspaceId, id, text) }
+      })
+    )
+    const answer = await this.postJson<{ filed: number }>(
+      this.agentMemoryPath(workspaceId, agentId),
+      { intentId, proposals: sealed }
+    )
+    return answer.filed
   }
 
   async forgetAgentMemory(
@@ -1406,9 +1448,12 @@ export class AgentHqApiClient {
     agentId: string,
     entryId: string
   ): Promise<ApiAgentMemoryResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(entryId)}`,
-      { method: 'DELETE' }
+    return this.agentMemoryAnswer(
+      workspaceId,
+      await this.request(
+        `${this.agentMemoryPath(workspaceId, agentId)}/${encodeURIComponent(entryId)}`,
+        { method: 'DELETE' }
+      )
     )
   }
 
@@ -1419,13 +1464,22 @@ export class AgentHqApiClient {
     entryId: string,
     input: Readonly<{ text: string; expectedRevision: number }>
   ): Promise<ApiAgentMemoryResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(entryId)}`,
-      {
-        body: JSON.stringify(input),
-        headers: { 'Content-Type': 'application/json' },
-        method: 'PATCH',
-      }
+    const body = this.localAgents.has(workspaceId)
+      ? input
+      : {
+          textSealed: await this.sealAgentMemory(workspaceId, entryId, input.text),
+          expectedRevision: input.expectedRevision,
+        }
+    return this.agentMemoryAnswer(
+      workspaceId,
+      await this.request(
+        `${this.agentMemoryPath(workspaceId, agentId)}/${encodeURIComponent(entryId)}`,
+        {
+          body: JSON.stringify(body),
+          headers: { 'Content-Type': 'application/json' },
+          method: 'PATCH',
+        }
+      )
     )
   }
 
@@ -1436,24 +1490,142 @@ export class AgentHqApiClient {
     entryId: string,
     input: ApiAgentMemoryReview
   ): Promise<ApiAgentMemoryResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/${encodeURIComponent(entryId)}/review`,
-      {
-        body: JSON.stringify(input),
-        headers: { 'Content-Type': 'application/json' },
-        method: 'POST',
-      }
+    const { text, ...rest } = input
+    // An edit of a signed-in workspace's proposal is sealed here, like any fact it keeps.
+    const body = this.localAgents.has(workspaceId)
+      ? input
+      : text !== undefined && input.decision === 'accept'
+        ? { ...rest, textSealed: await this.sealAgentMemory(workspaceId, entryId, text) }
+        : rest
+    return this.agentMemoryAnswer(
+      workspaceId,
+      await this.request(
+        `${this.agentMemoryPath(workspaceId, agentId)}/${encodeURIComponent(entryId)}/review`,
+        {
+          body: JSON.stringify(body),
+          headers: { 'Content-Type': 'application/json' },
+          method: 'POST',
+        }
+      )
     )
   }
 
   /** Forgets every fact and proposal of one Agent, and no other Agent's. */
   async resetAgentMemory(workspaceId: string, agentId: string): Promise<ApiAgentMemoryResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory/reset`,
-      {
+    return this.agentMemoryAnswer(
+      workspaceId,
+      await this.request(`${this.agentMemoryPath(workspaceId, agentId)}/reset`, {
         body: JSON.stringify({ scope: 'agent' }),
         headers: { 'Content-Type': 'application/json' },
         method: 'POST',
+      })
+    )
+  }
+
+  private agentMemoryPath(workspaceId: string, agentId: string) {
+    return `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/memory`
+  }
+
+  /** This machine's answer as it is; Adea's, with each sealed text opened here. */
+  private agentMemoryAnswer(
+    workspaceId: string,
+    answer: ApiAgentMemoryResponse | ApiSealedAgentMemoryResponse
+  ): Promise<ApiAgentMemoryResponse> | ApiAgentMemoryResponse {
+    return this.localAgents.has(workspaceId)
+      ? (answer as ApiAgentMemoryResponse)
+      : this.openedAgentMemory(workspaceId, answer as ApiSealedAgentMemoryResponse)
+  }
+
+  /** Seals a fact's text for Adea, bound to its row; only an approved session can. */
+  private async sealAgentMemory(workspaceId: string, entryId: string, text: string) {
+    const content = this.machineContent.get(workspaceId)
+    if (!content) throw new MachineNotConnectedError()
+    return content.sealRecord(entryId, 'agent-memory', text)
+  }
+
+  /** Opens each fact Adea keeps sealed; one this session cannot open says so and shows nothing. */
+  private async openedAgentMemory(
+    workspaceId: string,
+    answer: ApiSealedAgentMemoryResponse
+  ): Promise<ApiAgentMemoryResponse> {
+    const content = this.machineContent.get(workspaceId)
+    const open = async ({ textSealed, ...entry }: ApiSealedAgentMemoryEntry) => {
+      if (content && textSealed?.messageId === entry.id && textSealed.field === 'agent-memory')
+        try {
+          return {
+            ...entry,
+            text: await content.openField(entry.id, 'agent-memory', textSealed),
+          }
+        } catch {
+          // Shown as unreadable below.
+        }
+      return { ...entry, text: '', unreadable: true }
+    }
+    return {
+      memory: await Promise.all((answer.memory ?? []).map(open)),
+      proposals: await Promise.all((answer.proposals ?? []).map(open)),
+    }
+  }
+
+  /** The workspace's named model and effort choices for its Agents (signed in, #437). */
+  async listAgentModelProfiles(workspaceId: string): Promise<readonly ApiAgentModelProfile[]> {
+    const { profiles } = await this.request<ApiAgentModelProfilesResponse>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/model-profiles`
+    )
+    return profiles
+  }
+
+  async createAgentModelProfile(
+    workspaceId: string,
+    input: ApiAgentModelProfileInput
+  ): Promise<readonly ApiAgentModelProfile[]> {
+    const { profiles } = await this.postJson<ApiAgentModelProfilesResponse>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/model-profiles`,
+      input
+    )
+    return profiles
+  }
+
+  /** Saves a profile at the revision the person opened; a stale one answers 409. */
+  async updateAgentModelProfile(
+    workspaceId: string,
+    profileId: string,
+    input: ApiAgentModelProfileInput & Readonly<{ expectedRevision: number }>
+  ): Promise<readonly ApiAgentModelProfile[]> {
+    const { profiles } = await this.request<ApiAgentModelProfilesResponse>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/model-profiles/${encodeURIComponent(profileId)}`,
+      {
+        body: JSON.stringify(input),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'PATCH',
+      }
+    )
+    return profiles
+  }
+
+  async deleteAgentModelProfile(
+    workspaceId: string,
+    profileId: string
+  ): Promise<readonly ApiAgentModelProfile[]> {
+    const { profiles } = await this.request<ApiAgentModelProfilesResponse>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/model-profiles/${encodeURIComponent(profileId)}`,
+      { method: 'DELETE' }
+    )
+    return profiles
+  }
+
+  /** Picks the profile an Agent runs with, or the workspace default (`null`). */
+  async setAgentModelProfile(
+    workspaceId: string,
+    agentId: string,
+    modelProfileId: string | null
+  ): Promise<ApiAgentResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/model-profile`,
+      {
+        body: JSON.stringify({ modelProfileId }),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'PUT',
       }
     )
   }

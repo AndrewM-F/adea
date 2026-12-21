@@ -102,6 +102,7 @@ export function summary(
       revision: row.profileRevision,
     }),
     revision: row.revision,
+    ...(row.modelProfileId ? { modelProfileId: row.modelProfileId } : {}),
     ...(row.roleSummary ? { roleSummary: row.roleSummary } : {}),
     ...(row.projectId ? { projectId: row.projectId } : {}),
     updatedAt: row.updatedAt.toISOString(),

@@ -45,6 +45,7 @@ import {
 } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { createClientRequestId, leadRequestedChoicesKey } from './request-id'
+import { agentMemoryService } from './agent-memory-service'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { octyDefaultPayer } from './octy-payer'
 import { keyedRows } from './keyed-rows'
@@ -90,6 +91,11 @@ const ExternalAgentChatStatus = lazy(() =>
 )
 const LeadTurnControls = lazy(() =>
   import('./lead-chat').then((module) => ({ default: module.LeadTurnControls }))
+)
+const AgentMemoryReviewCard = lazy(() =>
+  import('./agent-memory-review-card').then((module) => ({
+    default: module.AgentMemoryReviewCard,
+  }))
 )
 const LeadTurnModelChoices = lazy(() =>
   import('./lead-chat').then((module) => ({ default: module.LeadTurnModelChoices }))
@@ -906,9 +912,17 @@ export function ConversationSurface(props: {
         )
       }
       const newTurn = useLead && !steered
-      const picked: LeadRequestedChoices = choicesCleared
+      const composed: LeadRequestedChoices = choicesCleared
         ? {}
         : (pickedChoices ?? requestedChoices())
+      // An Agent with a named model profile (#437) asks for its model unless one was picked here.
+      const submittedAgent = useLead && !isActiveGroup() ? directAgent() : undefined
+      const picked: LeadRequestedChoices =
+        newTurn && submittedAgent?.modelProfileId && !composed.lead
+          ? await (
+              await import('./agent-model-profile-choice')
+            ).withAgentModelProfile(submittedClient, submittedWorkspaceId, submittedAgent, composed)
+          : composed
       // Who pays is set once in Settings › Machines › Octy and goes with every lead turn.
       const defaultPayer = picked.payer ?? octyDefaultPayer(submittedWorkspaceId)
       const choices: LeadRequestedChoices = defaultPayer
@@ -1158,6 +1172,27 @@ export function ConversationSurface(props: {
                           onSendRefused={sendRefused}
                           onSendAgain={sendAgain}
                           onTurnChange={setShownLeadTurn}
+                        />
+                      </Loading>
+                    )}
+                  </Show>
+                  {/* What the agent proposed to remember in this chat, for the person's review. */}
+                  <Show
+                    when={
+                      props.client && directAgent()?.keepsMemory
+                        ? { client: props.client, agent: directAgent()! }
+                        : undefined
+                    }
+                    keyed
+                  >
+                    {(memory) => (
+                      <Loading fallback={null}>
+                        <AgentMemoryReviewCard
+                          service={agentMemoryService(memory.client, () => props.workspaceId)}
+                          agentId={memory.agent.id}
+                          agentName={memory.agent.name}
+                          channelId={openChannelId()}
+                          refreshKey={`${shownLeadTurn()?.intentId ?? ''}:${shownLeadTurn()?.state ?? ''}`}
                         />
                       </Loading>
                     )}

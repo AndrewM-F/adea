@@ -27,6 +27,10 @@ const portable: Readonly<Record<string, string>> = {
 
 const excluded: Readonly<Record<string, string>> = {
   addressed_agent_turns: 'runtime_execution_state',
+  // What an Agent remembers about one person is theirs alone, sealed; never part of a workspace copy.
+  agent_memory: 'derived_and_personal_state',
+  // Model choices name a machine's own connections, which do not move with an exported workspace.
+  agent_model_profiles: 'derived_and_personal_state',
   artifact_reference_grants: 'artifact_bytes_and_locations',
   artifacts: 'artifact_bytes_and_locations',
   auth_identities: 'credentials',

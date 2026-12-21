@@ -141,6 +141,11 @@ export type AgentSummary = {
    */
   profileSettings?: boolean
   /**
+   * The named model and effort the agent runs with in a signed-in workspace (adea#437), when one
+   * was picked; absent runs with the workspace default.
+   */
+  modelProfileId?: string
+  /**
    * An agent that lives with a provider (a Grok Bot, an OpenAI dot), linked from this machine
    * (#387). It answers in the provider, with the provider's one memory for every chat it is in
    * (`sharedContext`); `state` is pending until it answered a check through Adea's relay.

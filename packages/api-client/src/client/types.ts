@@ -97,6 +97,47 @@ export type ApiAgentMemoryEntry = Readonly<{
   revision?: number
   source?: ApiAgentMemorySource
   updatedAt?: string
+  /** A signed-in workspace's fact this session could not open (its relay is not approved yet). */
+  unreadable?: boolean
+}>
+/** A fact as Adea stores it for a signed-in workspace: its text sealed for the person's sessions. */
+export type ApiSealedAgentMemoryEntry = Omit<ApiAgentMemoryEntry, 'text' | 'unreadable'> &
+  Readonly<{
+    textSealed: Readonly<{
+      workspaceId: string
+      messageId: string
+      field: 'agent-memory'
+      ckv: number
+      nonce: string
+      ciphertext: string
+    }>
+  }>
+export type ApiSealedAgentMemoryResponse = Readonly<{
+  memory: readonly ApiSealedAgentMemoryEntry[]
+  proposals?: readonly ApiSealedAgentMemoryEntry[]
+}>
+/**
+ * A named model and effort an Agent can run with in a signed-in workspace (#437). The model is one
+ * of the machine's connections; `agentCount` is how many Agents run with it now.
+ */
+export type ApiAgentModelProfile = Readonly<{
+  id: string
+  name: string
+  connectionRef: string
+  providerModel: string
+  thinkingLevel: import('../model-connections').ApiModelThinkingLevel | null
+  revision: number
+  agentCount: number
+  updatedAt: string
+}>
+export type ApiAgentModelProfileInput = Readonly<{
+  name: string
+  connectionRef: string
+  providerModel: string
+  thinkingLevel: import('../model-connections').ApiModelThinkingLevel | null
+}>
+export type ApiAgentModelProfilesResponse = Readonly<{
+  profiles: readonly ApiAgentModelProfile[]
 }>
 export type ApiAgentMemoryResponse = Readonly<{
   memory: readonly ApiAgentMemoryEntry[]

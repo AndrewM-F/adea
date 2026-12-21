@@ -1,13 +1,19 @@
-import type { ApiExternalAgentLink, MessagingConnectionsService } from '@adea-ai/api-client'
+import type {
+  ApiAgentModelProfile,
+  ApiExternalAgentLink,
+  MessagingConnectionsService,
+} from '@adea-ai/api-client'
 import { isDeviceLeadProfilePin, type AgentSummary, type ProjectSummary } from '@adea-ai/types'
 import { Bot, Download, FileUp, Link2, MessageCircle, Pencil, Plus, Upload } from '@lucide/solid'
 import {
+  createEffect,
   createMemo,
   createSignal,
   For,
   lazy,
   Loading,
   onCleanup,
+  onSettled,
   Show,
   untrack,
   type Accessor,
@@ -21,6 +27,7 @@ import {
   type AgentSetupService,
 } from './agent-setup-model'
 import { AgentNotificationsSection } from './agent-notifications-section'
+import type { AgentModelProfilesService } from './agent-model-profile-dialog'
 import { AgentProfileSection, type AgentProfileService } from './agent-profile-section'
 import { AgentRulesSection } from './agent-rules-section'
 import type { OctyRulesService } from './octy-rules-model'
@@ -95,6 +102,11 @@ export type AgentCustomizationInput = Readonly<{
   profileVersion: string
   roleSummary: string | null
   projectId: string | null
+  /**
+   * The named model profile picked (#437), null for the workspace default; absent where the
+   * workspace keeps none, which leaves the Agent's as it is.
+   */
+  modelProfileId?: string | null
 }>
 
 type Props = Readonly<{
@@ -106,6 +118,8 @@ type Props = Readonly<{
       profileId: string
       profileVersion: string
       roleSummary?: string
+      /** The named model profile picked for it (#437); absent runs with the default. */
+      modelProfileId?: string
     }>
   ) => Promise<void>
   onArchive: (agentId: string) => Promise<void>
@@ -120,6 +134,11 @@ type Props = Readonly<{
   notifications?: WorkspaceSettingsProvider
   /** An Agent's profile settings and skills (`profileSettings`); left out where none are kept. */
   profile?: AgentProfileService
+  /**
+   * The signed-in workspace's named model and effort profiles (#437), listed in the Profile picker
+   * with New profile and Edit; left out where the workspace keeps none.
+   */
+  modelProfiles?: AgentModelProfilesService
   /**
    * An Agent's standing rules (#448), kept by the Control Plane on the machine that runs it; left
    * out where the client cannot reach them, and the Customize dialog then shows no Rules.
@@ -499,6 +518,25 @@ export function AgentRoster(props: Props) {
     )
   })
   const openConnect = (provider: ExternalProvider) => setConnectProvider(provider)
+  // The workspace's named model profiles, read once and after each change made here.
+  const [modelProfileList, setModelProfileList] = createSignal<readonly ApiAgentModelProfile[]>()
+  onSettled(() => {
+    const service = props.modelProfiles
+    if (!service) return
+    void service
+      .list()
+      .then(setModelProfileList)
+      .catch(() => setModelProfileList([]))
+  })
+  const profileManager = () =>
+    props.modelProfiles
+      ? {
+          service: props.modelProfiles,
+          profiles: modelProfileList() ?? [],
+          onSaved: setModelProfileList,
+        }
+      : undefined
+  const profileList = () => (props.modelProfiles ? (modelProfileList() ?? []) : undefined)
   const agentRows = keyedRows(
     () => orderedAgents(),
     (agent) => agent.id,
@@ -572,7 +610,8 @@ export function AgentRoster(props: Props) {
         open={creating()}
         busy={props.busy}
         error={error()}
-        profiles={agentProfileOptions()}
+        profiles={agentProfileOptions(undefined, profileList())}
+        manage={profileManager()}
         onCancel={() => setCreating(false)}
         onSubmit={async (input) => {
           setError(null)
@@ -590,7 +629,8 @@ export function AgentRoster(props: Props) {
             agent={agent}
             busy={props.busy}
             error={error()}
-            profiles={agentProfileOptions(agent.profile)}
+            profiles={agentProfileOptions(agent.profile, profileList())}
+            manage={profileManager()}
             onArchive={async (target) => {
               setError(null)
               try {
@@ -653,6 +693,7 @@ function AgentCustomizationForm(props: {
   busy: boolean
   error: string | null
   profiles: readonly AgentProfileOption[]
+  manage?: ModelProfileManager
   onArchive: (agent: AgentSummary) => Promise<void>
   onCancel: () => void
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
@@ -730,6 +771,7 @@ function AgentCustomizationForm(props: {
           if (!chosen) return
           // Keeping the built-in profile keeps the Agent's own pin, whatever version it names.
           const keep =
+            chosen.modelProfileId !== undefined ||
             chosen.value === selectedAgentProfileOption(props.profiles, props.agent.profile).value
           const picked = image()
           if (picked !== null) setAgentAvatar(props.agent.id, picked)
@@ -741,6 +783,9 @@ function AgentCustomizationForm(props: {
             profileVersion: keep ? props.agent.profile.version : chosen.profileVersion,
             roleSummary: String(form.get('roleSummary') ?? '').trim() || null,
             projectId: String(form.get('projectId') ?? '').trim() || null,
+            ...(chosen.modelProfileId !== undefined
+              ? { modelProfileId: chosen.modelProfileId }
+              : {}),
           })
         }}
       >
@@ -817,7 +862,12 @@ function AgentCustomizationForm(props: {
           </FormField>
           <AgentProfileSelect
             options={props.profiles}
-            selected={selectedAgentProfileOption(props.profiles, props.agent.profile)}
+            selected={selectedAgentProfileOption(
+              props.profiles,
+              props.agent.profile,
+              props.agent.modelProfileId
+            )}
+            manage={props.manage}
           />
         </div>
         {/* Sections in the canvas order: Profile, Skills, Rules, Memory, Notifications, Channels;
@@ -919,6 +969,7 @@ function AgentCreateDialog(props: {
   busy: boolean
   error: string | null
   profiles: readonly AgentProfileOption[]
+  manage?: ModelProfileManager
   onCancel: () => void
   onSubmit: Props['onCreate']
 }) {
@@ -959,6 +1010,7 @@ function AgentCreateDialog(props: {
             profileId: chosen.profileId,
             profileVersion: chosen.profileVersion,
             roleSummary: String(form.get('roleSummary') ?? ''),
+            ...(chosen.modelProfileId ? { modelProfileId: chosen.modelProfileId } : {}),
           })
         }}
       >
@@ -973,19 +1025,57 @@ function AgentCreateDialog(props: {
             placeholder="What does this agent do?"
           />
         </FormField>
-        <AgentProfileSelect options={props.profiles} selected={OCTY_PROFILE_OPTION} />
+        <AgentProfileSelect
+          options={props.profiles}
+          selected={props.profiles[0] ?? OCTY_PROFILE_OPTION}
+          manage={props.manage}
+        />
       </form>
     </ModalDialog>
   )
 }
 
+/** Where the Profile picker creates and edits the workspace's named model profiles (#437). */
+type ModelProfileManager = Readonly<{
+  service: AgentModelProfilesService
+  profiles: readonly ApiAgentModelProfile[]
+  onSaved: (profiles: readonly ApiAgentModelProfile[]) => void
+}>
+
+const AgentModelProfileDialog = lazy(() =>
+  import('./agent-model-profile-dialog').then((module) => ({
+    default: module.AgentModelProfileDialog,
+  }))
+)
+
 /** The Agent's profile, picked by name from Octy and the workspace's approved profiles. */
 function AgentProfileSelect(props: {
   options: readonly AgentProfileOption[]
   selected: AgentProfileOption
+  manage?: ModelProfileManager | undefined
 }) {
   // Seeded once: a refreshed catalog must not undo the person's pick.
   const [selected, setSelected] = createSignal<AgentProfileOption>(untrack(() => props.selected))
+  // The named profile being edited, or `new`; the dialog picks what it saved.
+  const [dialog, setDialog] = createSignal<'new' | ApiAgentModelProfile>()
+  const [pendingPick, setPendingPick] = createSignal<string | null>()
+  // A profile saved in the dialog is picked once the refreshed list offers it; a deleted one
+  // falls back to the default.
+  createEffect(
+    () => [pendingPick(), props.options] as const,
+    ([pick, options]) => {
+      if (pick === undefined) return
+      const option =
+        pick === null ? options[0] : options.find((candidate) => candidate.modelProfileId === pick)
+      if (!option) return
+      setSelected(option)
+      setPendingPick(undefined)
+    }
+  )
+  const editable = () => {
+    const id = selected().modelProfileId
+    return id ? props.manage && id : undefined
+  }
   // The catalog can drop or supersede the chosen version after it was picked.
   const missing = () => !props.options.some((option) => option.value === selected().value)
   return (
@@ -1034,6 +1124,49 @@ function AgentProfileSelect(props: {
         </SelectTrigger>
         <SelectContent />
       </Select>
+      <Show when={props.manage}>
+        {(manage) => (
+          <div class="flex items-center gap-2">
+            <Button type="button" variant="ghost" size="xs" onClick={() => setDialog('new')}>
+              <Plus aria-hidden="true" />
+              New profile
+            </Button>
+            <Show when={editable()}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  const id = editable()
+                  const profile = id
+                    ? manage().profiles.find((candidate) => candidate.id === id)
+                    : undefined
+                  if (profile) setDialog(profile)
+                }}
+              >
+                <Pencil aria-hidden="true" />
+                Edit profile
+              </Button>
+            </Show>
+            <Show when={dialog()}>
+              {(open) => (
+                <Loading fallback={null}>
+                  <AgentModelProfileDialog
+                    service={manage().service}
+                    {...(open() === 'new' ? {} : { profile: open() as ApiAgentModelProfile })}
+                    onClose={() => setDialog(undefined)}
+                    onSaved={(profiles, savedId) => {
+                      manage().onSaved(profiles)
+                      setPendingPick(savedId)
+                      setDialog(undefined)
+                    }}
+                  />
+                </Loading>
+              )}
+            </Show>
+          </div>
+        )}
+      </Show>
     </FormField>
   )
 }

@@ -253,7 +253,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     },
     client: client(),
     createAgent: (input: Parameters<typeof createAgent.mutateAsync>[0]) =>
-      createAgent.mutateAsync(input).then(() => undefined),
+      createAgent.mutateAsync(input).then((response) => response.agent),
     get createAgentBusy() {
       return createAgent.isPending
     },

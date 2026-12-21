@@ -1,4 +1,8 @@
+import type { ApiAgentModelProfile } from '@adea-ai/api-client'
 import { DEVICE_LEAD_PROFILE_PIN, isDeviceLeadProfilePin, type AgentSummary } from '@adea-ai/types'
+import { modelDisplayName } from '@adea-ai/types/model-providers'
+
+import { effortLabel } from './agent-profile-model'
 
 /** One choice in the Agent profile dropdown: a pinned profile version, named for people. */
 export type AgentProfileOption = Readonly<{
@@ -7,6 +11,11 @@ export type AgentProfileOption = Readonly<{
   detail: string
   profileId: string
   profileVersion: string
+  /**
+   * Where a signed-in workspace keeps named model and effort profiles (#437): the one this option
+   * picks, or null for the workspace default. Absent where none are kept.
+   */
+  modelProfileId?: string | null
 }>
 
 const optionValue = (profileId: string, profileVersion: string) => `${profileId}|${profileVersion}`
@@ -25,15 +34,23 @@ export const OCTY_PROFILE_OPTION: AgentProfileOption = Object.freeze({
  * on another profile stays selectable, so opening Customize never silently changes it.
  */
 export function agentProfileOptions(
-  current?: AgentSummary['profile']
+  current?: AgentSummary['profile'],
+  modelProfiles?: readonly ApiAgentModelProfile[]
 ): readonly AgentProfileOption[] {
+  const named = modelProfiles
+    ? modelProfiles.map((profile) => modelProfileOption(profile, current))
+    : []
+  const octy = modelProfiles
+    ? { ...OCTY_PROFILE_OPTION, modelProfileId: null }
+    : OCTY_PROFILE_OPTION
   if (
     !current ||
     isDeviceLeadProfilePin({ profileId: current.id, profileVersion: current.version })
   )
-    return [OCTY_PROFILE_OPTION]
+    return [octy, ...named]
   return [
-    OCTY_PROFILE_OPTION,
+    octy,
+    ...named,
     {
       value: optionValue(current.id, current.version),
       label: 'Current profile',
@@ -44,14 +61,45 @@ export function agentProfileOptions(
   ]
 }
 
-/** The option an Agent's current pin selects; the built-in profile matches any of its versions. */
+/** What a named model profile runs: its model, and its effort when it sets one. */
+export function modelProfileDetail(profile: ApiAgentModelProfile): string {
+  const model = modelDisplayName(profile.providerModel)
+  return profile.thinkingLevel ? `${model} · ${effortLabel(profile.thinkingLevel)}` : model
+}
+
+/** A named model profile as a choice; it keeps the Agent's own pin (or Octy's, for a new Agent). */
+function modelProfileOption(
+  profile: ApiAgentModelProfile,
+  current: AgentSummary['profile'] | undefined
+): AgentProfileOption {
+  return {
+    value: `model:${profile.id}`,
+    label: profile.name,
+    detail: modelProfileDetail(profile),
+    profileId: current?.id ?? DEVICE_LEAD_PROFILE_PIN.profileId,
+    profileVersion: current?.version ?? DEVICE_LEAD_PROFILE_PIN.profileVersion,
+    modelProfileId: profile.id,
+  }
+}
+
+/**
+ * The option an Agent's current pin selects; the built-in profile matches any of its versions. An
+ * Agent that runs with a named model profile selects that profile.
+ */
 export function selectedAgentProfileOption(
   options: readonly AgentProfileOption[],
-  profile: AgentSummary['profile'] | undefined
+  profile: AgentSummary['profile'] | undefined,
+  modelProfileId?: string
 ): AgentProfileOption {
+  if (modelProfileId) {
+    const named = options.find((option) => option.modelProfileId === modelProfileId)
+    if (named) return named
+  }
   if (!profile) return options[0] ?? OCTY_PROFILE_OPTION
   if (isDeviceLeadProfilePin({ profileId: profile.id, profileVersion: profile.version }))
-    return OCTY_PROFILE_OPTION
+    return (
+      options.find((option) => option.value === OCTY_PROFILE_OPTION.value) ?? OCTY_PROFILE_OPTION
+    )
   return (
     options.find(
       (option) => option.profileId === profile.id && option.profileVersion === profile.version
