@@ -33,6 +33,7 @@ import { syncedLibraryFromBridge } from './synced-bridge'
 import { octyDefaultPayer } from './octy-payer'
 import { createTaskAgentRunner, type TaskPayerRequest } from './task-agent-runner'
 import { agentMemoryService } from './agent-memory-service'
+import { agentModelProfilesService } from './agent-model-profiles-service'
 import { createOctyProactiveRunner } from './octy-proactive-runner'
 import { startExternalAgentCarrier } from './external-agent-carrier'
 import { setTaskReviewRequired, taskReviewRequired } from './task-review-preference'
@@ -828,7 +829,27 @@ export function ConventionalWorkspaceShell(props: {
                       agents={controller.agents}
                       busy={controller.createAgentBusy || controller.agentBusy}
                       onArchive={controller.agentActions.archive}
-                      onCreate={controller.createAgent}
+                      onCreate={async ({ modelProfileId, ...input }) => {
+                        const created = await controller.createAgent(input)
+                        // A named model profile picked for it (#437) is set once it exists.
+                        if (modelProfileId && created) {
+                          await controller.client.setAgentModelProfile(
+                            controller.workspaceId!,
+                            created.id,
+                            modelProfileId
+                          )
+                          await controller.refreshAgents()
+                        }
+                      }}
+                      {...(controller.workspaceId &&
+                      !controller.client.localAgentPort(controller.workspaceId)
+                        ? {
+                            modelProfiles: agentModelProfilesService(
+                              controller.client,
+                              () => controller.workspaceId!
+                            ),
+                          }
+                        : {})}
                       onMessage={openAgentChat}
                       onNewConversation={async (agentId, topic) => {
                         await controller.startAgentTopic(agentId, topic)
@@ -870,6 +891,17 @@ export function ConventionalWorkspaceShell(props: {
                             profileId: input.profileId,
                             profileVersion: input.profileVersion,
                           })
+                        if (
+                          input.modelProfileId !== undefined &&
+                          input.modelProfileId !== (agent.modelProfileId ?? null)
+                        ) {
+                          await controller.client.setAgentModelProfile(
+                            controller.workspaceId!,
+                            agent.id,
+                            input.modelProfileId
+                          )
+                          await controller.refreshAgents()
+                        }
                       }}
                       projects={controller.projects}
                       externalAgents={

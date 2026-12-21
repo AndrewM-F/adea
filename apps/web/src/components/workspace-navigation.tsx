@@ -263,6 +263,7 @@ import {
   homeRowOpen,
   readHomeDev,
   answerHomeDevApproval,
+  type HomeAgentMemoryProposal,
   type HomeDevSnapshot,
   type HomeOpen,
   stampNeedsYou,
@@ -2185,7 +2186,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         return props.activeWorkspace?.id
       },
       answer: (approvalId, choiceId) => answerHome(approvalId, choiceId),
-      openApproval: (id) => openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead())),
+      openApproval: (id) =>
+        openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead(), homeMemory())),
       openRow: (widget, id) => openHomeTarget(homeRowOpen(widget, id, homeDev())),
       open: (destination) => {
         if (destination === 'providers') {
@@ -2506,6 +2508,59 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       channels ? channels.map(leadApprovalChannelSignature).join('\n') : 'unread',
     ].join('\u0001')
   }
+  // What the person's Agents proposed to remember about them (adea#440), from the Agents that keep
+  // memory: read with the conversations, and on the same poll as the waiting turns.
+  const [homeMemory, setHomeMemory] = createSignal<readonly HomeAgentMemoryProposal[]>([])
+  const homeMemoryWatch = () => {
+    const workspaceId = props.activeWorkspace?.id
+    if (!workspaceId) return undefined
+    const agents = (settledData(tasksAgents) ?? []).filter(
+      (agent) => agent.keepsMemory && agent.workspaceId === workspaceId
+    )
+    const channels = settledData(homeChannels)
+    return agents.length
+      ? [
+          workspaceId,
+          agents.map((agent) => `${agent.id}:${agent.name}`).join(','),
+          channels ? channels.length : 'unread',
+        ].join('\u0001')
+      : undefined
+  }
+  createEffect(homeMemoryWatch, (watched) => {
+    if (!watched) {
+      setHomeMemory([])
+      return
+    }
+    let cancelled = false
+    const read = async () => {
+      const workspaceId = props.activeWorkspace?.id
+      if (!workspaceId) return
+      const agents = (settledData(tasksAgents) ?? []).filter(
+        (agent) => agent.keepsMemory && agent.workspaceId === workspaceId
+      )
+      const found = await Promise.all(
+        agents.map((agent) =>
+          props.client
+            .listAgentMemory(workspaceId, agent.id)
+            .then((memory) =>
+              (memory.proposals ?? []).map((entry) => ({
+                agentId: agent.id,
+                agentName: agent.name,
+                entry,
+              }))
+            )
+            .catch(() => [])
+        )
+      )
+      if (!cancelled) setHomeMemory(found.flat())
+    }
+    void read()
+    const stop = visibleInterval(() => void read(), HOME_LEAD_APPROVALS_POLL_MS)
+    return () => {
+      cancelled = true
+      stop()
+    }
+  })
   createEffect(homeLeadWatch, (watched) => {
     if (!watched) return
     let cancelled = false
@@ -2635,6 +2690,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       dev: homeDev(),
       relay: relayApprovals.approvals(),
       memories: memoryProposals.proposals(),
+      agentMemories: homeMemory(),
       tasks: settledData(homeTasks),
       lead: homeLead(),
       spend: spendAlert.notice(),
@@ -2727,7 +2783,19 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         .catch(() => setHomeLead((list) => [...list, approval]))
     } else if (answer?.kind === 'relay')
       void (answer.approve ? relayApprovals.approve : relayApprovals.deny)(answer.requestId)
-    else if (answer?.kind === 'memory') {
+    else if (answer?.kind === 'agent-memory') {
+      const workspaceId = props.activeWorkspace?.id
+      if (!workspaceId) return
+      const { agentId, entryId, expectedRevision, decision } = answer
+      const before = homeMemory()
+      setHomeMemory((list) => list.filter((proposal) => proposal.entry.id !== entryId))
+      void props.client
+        .reviewAgentMemory(workspaceId, agentId, entryId, { decision, expectedRevision })
+        .catch(() => {
+          setHomeMemory(before)
+          notify('error', 'Memory could not be updated. Try again.', { key: 'agent-memory-home' })
+        })
+    } else if (answer?.kind === 'memory') {
       const proposal = memoryProposals
         .proposals()
         .find((candidate) => candidate.record.proposal.proposal_id === answer.proposalId)
@@ -3353,7 +3421,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         <NotificationsControl
           items={needsYou()}
           onAnswer={answerHome}
-          onOpenItem={(id) => openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead()))}
+          onOpenItem={(id) =>
+            openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead(), homeMemory()))
+          }
           onOpenChange={setNotificationsOpen}
         />
       )

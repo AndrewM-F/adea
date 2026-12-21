@@ -1050,3 +1050,38 @@ test('a v10.18.2 Pi host prepare answer with its conversation passes the check',
   // Anything else is still unknown.
   expect(relayPreparationIssue({ ...answered, extra: 1 }, intent, at)).toBe('UNKNOWN_FIELD')
 })
+
+test('a completed turn hands its sealed memory proposals to the session once recorded (adea#440)', async () => {
+  const server = adea()
+  const seal = { ckv: 2, nonce: 'AAAAAAAAAAAAAAAA', ciphertext: 'c2VhbGVk' }
+  let state = 'running'
+  const lead = {
+    status: async () => ({
+      data: { state, memoryProposals: seal },
+      answer: answer('pi-durable.lead.status'),
+    }),
+    leadPublication: async () => ({
+      data: {},
+      answer: answer('pi-durable.lead.publication.current'),
+    }),
+  }
+  const handed: unknown[] = []
+  const turn = createRelayLeadTurn({
+    request: server.request,
+    workspaceId,
+    lead: lead as never,
+    onMemoryProposals: (input) => {
+      handed.push(input)
+      throw new Error('a failed filing never fails the read')
+    },
+  })
+  const current = { ...prepared, dispatchId: 'dsp', state: 'running' as const }
+  await turn.status(intentId, current)
+  await Promise.resolve()
+  // A turn still running files nothing yet.
+  expect(handed).toEqual([])
+  state = 'completed'
+  await turn.status(intentId, current)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(handed).toEqual([{ intentId, messageId: 'm', seal }])
+})

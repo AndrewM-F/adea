@@ -53,6 +53,13 @@ export type HomeAnswer =
   | Readonly<{ kind: 'relay'; requestId: string; approve: boolean }>
   | Readonly<{ kind: 'lead'; approval: HomeLeadApproval; decision: 'approve' | 'deny' }>
   | Readonly<{ kind: 'memory'; proposalId: string; decision: 'approved' | 'rejected' }>
+  | Readonly<{
+      kind: 'agent-memory'
+      agentId: string
+      entryId: string
+      expectedRevision: number
+      decision: 'accept' | 'reject'
+    }>
   | Readonly<{ kind: 'harness'; item: HomeDevAttention; decision: 'approved' | 'denied' }>
 
 export type HomeOpen =
@@ -74,6 +81,8 @@ export type HomeOpen =
 const RELAY = 'relay:'
 const MACHINE = 'machine:'
 const MEMORY = 'memory:'
+/** A fact an Agent proposed to remember about the person (adea#440): `agent-memory:<agent>:<id>:<rev>`. */
+const AGENT_MEMORY = 'agent-memory:'
 const SESSION = 'session:'
 /** A harness permission request (the Dev package's Needs you items name it the same way). */
 const HARNESS_APPROVAL = 'harness-approval:'
@@ -116,6 +125,53 @@ export function memoryProposalItems(views: readonly CortanaProposalView[]): Home
         { id: 'rejected', label: 'Reject' },
       ],
     }))
+}
+
+/** One Agent's proposal, with where it came from, as Home shows it. */
+export type HomeAgentMemoryProposal = Readonly<{
+  agentId: string
+  agentName: string
+  entry: Readonly<{
+    id: string
+    text: string
+    revision?: number
+    unreadable?: boolean
+    source?: Readonly<{ channelId?: string }>
+  }>
+}>
+
+/** Facts an Agent proposed to remember, waiting for the person's Save or Reject. */
+function agentMemoryProposalItems(proposals: readonly HomeAgentMemoryProposal[]): HomeApproval[] {
+  return proposals.flatMap(({ agentId, agentName, entry }) =>
+    entry.revision === undefined
+      ? []
+      : [
+          {
+            id: `${AGENT_MEMORY}${agentId}:${entry.id}:${entry.revision}`,
+            who: agentName,
+            title: entry.unreadable ? 'Memory to review' : entry.text,
+            detail: 'Memory to review',
+            need: 'Review',
+            // Text this device cannot read is only ever rejected here, never saved unseen.
+            choices: entry.unreadable
+              ? [{ id: 'reject', label: 'Reject' }]
+              : [
+                  { id: 'accept', label: 'Save', primary: true },
+                  { id: 'reject', label: 'Reject' },
+                ],
+          },
+        ]
+  )
+}
+
+/** The parts of an Agent memory item's id, or undefined for any other id. */
+function agentMemoryRef(approvalId: string) {
+  if (!approvalId.startsWith(AGENT_MEMORY)) return undefined
+  const [agentId, entryId, revision] = approvalId.slice(AGENT_MEMORY.length).split(':')
+  const expectedRevision = Number(revision)
+  return agentId && entryId && Number.isSafeInteger(expectedRevision) && expectedRevision >= 1
+    ? { agentId, entryId, expectedRevision }
+    : undefined
 }
 
 const OPEN_TASK_STATES = new Set<TaskSummary['lifecycleState']>([
@@ -262,6 +318,8 @@ export function homeData(sources: {
   dev?: HomeDevSnapshot
   relay?: readonly RelayApprovalRequest[]
   memories?: readonly CortanaProposalView[]
+  /** What the person's own Agents proposed to remember about them (adea#440). */
+  agentMemories?: readonly HomeAgentMemoryProposal[]
   tasks?: readonly TaskSummary[]
   lead?: readonly HomeLeadApproval[]
   spend?: SpendAlertNotice
@@ -296,6 +354,7 @@ export function homeData(sources: {
       ...leadApprovalItems(sources.lead ?? []),
       ...relayApprovalItems(sources.relay ?? []),
       ...memoryProposalItems(sources.memories ?? []),
+      ...agentMemoryProposalItems(sources.agentMemories ?? []),
       ...attention,
     ],
     running: dev?.running,
@@ -355,6 +414,11 @@ export function homeAnswer(
       requestId: approvalId.slice(RELAY.length),
       approve: choiceId === 'approve',
     }
+  const memoryRef = agentMemoryRef(approvalId)
+  if (memoryRef)
+    return choiceId === 'accept' || choiceId === 'reject'
+      ? { kind: 'agent-memory', ...memoryRef, decision: choiceId }
+      : undefined
   if (approvalId.startsWith(MEMORY) && (choiceId === 'approved' || choiceId === 'rejected'))
     return { kind: 'memory', proposalId: approvalId.slice(MEMORY.length), decision: choiceId }
   return undefined
@@ -364,7 +428,8 @@ export function homeAnswer(
 export function homeApprovalOpen(
   approvalId: string,
   dev: HomeDevSnapshot | undefined,
-  lead: readonly HomeLeadApproval[] = []
+  lead: readonly HomeLeadApproval[] = [],
+  agentMemories: readonly HomeAgentMemoryProposal[] = []
 ): HomeOpen | undefined {
   if (isLeadApprovalId(approvalId)) {
     const approval = lead.find((candidate) => leadApprovalId(candidate) === approvalId)
@@ -394,6 +459,14 @@ export function homeApprovalOpen(
     }
   }
   if (approvalId.startsWith(MACHINE)) return { kind: 'machines' }
+  // An Agent's proposal opens the chat it came from, where its card waits; else the Agent view.
+  if (approvalId.startsWith(AGENT_MEMORY)) {
+    const ref = agentMemoryRef(approvalId)
+    const channelId = ref
+      ? agentMemories.find((proposal) => proposal.entry.id === ref.entryId)?.entry.source?.channelId
+      : undefined
+    return channelId ? { kind: 'channel', channelId } : { kind: 'tasks' }
+  }
   // Relay and memory requests are answered in the Agent view's Tasks sidebar.
   if (approvalId.startsWith(RELAY) || approvalId.startsWith(MEMORY)) return { kind: 'tasks' }
   return undefined

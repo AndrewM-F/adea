@@ -1216,11 +1216,18 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // published there. Measured on Linux with `bun apps/desktop/scripts/client.ts` over main 6064a80:
   // 9,172,725 / 3,116,000 / 741 (+746 raw / +348 gzip / +0 files on the caps above; startup and
   // Chat within theirs). The total's raw is set to the measured build; its gzip cap still holds.
-  total: { rawBytes: 9_172_725, gzipBytes: 3_116_288, fileCount: 741 },
-  startup: { rawBytes: 1_423_873, gzipBytes: 514_000 },
+  // Signed-in Agent memory and model profiles (adea#440, adea#437): the api-client's sealed memory
+  // and profile calls and Home's "Memory to review" items ride startup; the review card, the profile
+  // dialog, the memory relay and the profile choice are lazy chunks. Measured on Linux with
+  // `bun apps/desktop/scripts/client.ts` on main 566f9e8: 9,196,200 / 3,125,757 / 748 (+23,475 raw /
+  // +7 files over the caps above; startup 1,427,886 / 508,145, +4,013 raw; Chat 356,159 / 134,779,
+  // +2,104 raw). The total's gzip adds the 459-byte macOS gap and rounds up to 256 bytes; Chat's
+  // gzip keeps its 256 bytes over the measured build; the rest are set to the measured build.
+  total: { rawBytes: 9_196_200, gzipBytes: 3_126_272, fileCount: 748 },
+  startup: { rawBytes: 1_427_886, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 354_055, gzipBytes: 134_429 },
+    chat: { rawBytes: 356_159, gzipBytes: 135_035 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

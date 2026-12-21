@@ -501,6 +501,7 @@ describe('persistence schema', () => {
     expectReferences(agents, [
       [[agents.workspaceId], [workspaces.id], 'cascade'],
       [[agents.projectId], [projects.id], 'set null'],
+      [[agents.modelProfileId], [schemaIndex.agentModelProfiles.id], 'set null'],
     ])
     expectReferences(projects, [[[projects.workspaceId], [workspaces.id], 'cascade']])
     expectReferences(projectMembers, [

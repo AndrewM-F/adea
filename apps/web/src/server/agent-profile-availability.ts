@@ -1,4 +1,7 @@
-/** Response-local checks. Profile state is never persisted as an Agent pin mutation. */
+/**
+ * Response-local checks. Profile state is never persisted as an Agent pin mutation. A first-party
+ * Agent also says it keeps memory: the person's own, served by the memory routes.
+ */
 import { isDeviceLeadProfilePin, type AgentProfileState, type AgentSummary } from '@adea-ai/types'
 import { isAgentProfilePin } from './agent-profile-request'
 
@@ -19,6 +22,11 @@ export function withAgentProfileAvailability(
       : isAgentProfilePin(pin)
         ? 'unavailable'
         : 'incompatible'
-    return { ...agent, profile: Object.freeze({ ...agent.profile, state, checkedAt }) }
+    return {
+      ...agent,
+      // Each person's memory of a first-party Agent is kept here, sealed (adea#440).
+      ...(agent.external ? {} : { keepsMemory: true }),
+      profile: Object.freeze({ ...agent.profile, state, checkedAt }),
+    }
   })
 }

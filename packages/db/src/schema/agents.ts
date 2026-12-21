@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  type AnyPgColumn,
   boolean,
   check,
   index,
@@ -18,6 +19,7 @@ import {
   timestampColumns,
   type JsonObject,
 } from './conventions'
+import { agentModelProfiles } from './agent-memory'
 import { projects } from './projects'
 import { workspaces } from './workspaces'
 
@@ -87,6 +89,13 @@ export const agents = appSchema.table(
      * imported setup's Add as draft, adea#443) answers the agent it already made.
      */
     creationKey: text('creation_key'),
+    /**
+     * The model and effort the Agent runs with in a signed-in workspace (adea#437), when the person
+     * picked one; null runs with the workspace default. It never moves the profile pin above.
+     */
+    modelProfileId: uuid('model_profile_id').references((): AnyPgColumn => agentModelProfiles.id, {
+      onDelete: 'set null',
+    }),
     ...timestampColumns(),
   },
   (table) => [

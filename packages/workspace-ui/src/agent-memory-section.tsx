@@ -94,6 +94,9 @@ export function memorySourceLine(
   return day ? `${origin} · ${day}` : origin
 }
 
+/** A signed-in workspace's fact this session cannot open until its relay is approved. */
+export const UNREADABLE_COPY = 'Can’t be read on this device'
+
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 export function AgentMemorySection(props: { agent: AgentSummary; service: AgentMemoryService }) {
@@ -207,7 +210,12 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
   )
   const body = (entry: ApiAgentMemoryEntry) => (
     <Show when={editing() !== entry.id} fallback={editor(entry)}>
-      <p class="min-w-0 text-sm break-words whitespace-pre-wrap">{entry.text}</p>
+      <Show
+        when={!entry.unreadable}
+        fallback={<p class="text-muted-foreground min-w-0 text-sm">{UNREADABLE_COPY}</p>}
+      >
+        <p class="min-w-0 text-sm break-words whitespace-pre-wrap">{entry.text}</p>
+      </Show>
       <ItemDescription>{memorySourceLine(entry, props.agent.name)}</ItemDescription>
     </Show>
   )
@@ -229,15 +237,17 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
                         media={<Sparkles aria-hidden="true" />}
                         trailing={
                           <Show when={editing() !== entry.id && entry.revision !== undefined}>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              disabled={busy()}
-                              onClick={() => startEdit(entry)}
-                            >
-                              Edit
-                            </Button>
+                            <Show when={!entry.unreadable}>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                disabled={busy()}
+                                onClick={() => startEdit(entry)}
+                              >
+                                Edit
+                              </Button>
+                            </Show>
                             <Button
                               type="button"
                               size="xs"
@@ -247,15 +257,18 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
                             >
                               Reject
                             </Button>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              disabled={busy()}
-                              onClick={() => reviewEntry(entry, 'accept')}
-                            >
-                              Save
-                            </Button>
+                            {/* Only text the person could read is ever saved as reviewed. */}
+                            <Show when={!entry.unreadable}>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                disabled={busy()}
+                                onClick={() => reviewEntry(entry, 'accept')}
+                              >
+                                Save
+                              </Button>
+                            </Show>
                           </Show>
                         }
                       >
@@ -275,7 +288,7 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
                       <ItemGroupEntry
                         trailing={
                           <Show when={editing() !== entry.id}>
-                            <Show when={entry.revision !== undefined}>
+                            <Show when={entry.revision !== undefined && !entry.unreadable}>
                               <ActionButton
                                 type="button"
                                 variant="ghost"

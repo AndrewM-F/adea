@@ -329,7 +329,13 @@ function schemaIssues(error: unknown): string[] {
  * prepare read RUNTIME_RESPONSE_INVALID with `data.conversationRef` unrecognized (Dec 20 omarchy
  * run). Adea already holds the turn's conversation; they are dropped before the SDK's check.
  */
-const RELAY_TURN_FIELDS = ['conversationRef', 'conversationProjectId'] as const
+/**
+ * A status read also carries `memoryProposals`: the memory the lead proposed in the turn, sealed for
+ * the person's session (control-plane !616). The SDK's status `data` is strict, so a signed-in turn
+ * that proposed memory read RUNTIME_RESPONSE_INVALID at every status step (adea#440). Adea cannot
+ * open it; the session files it for review on the memory routes.
+ */
+const RELAY_TURN_FIELDS = ['conversationRef', 'conversationProjectId', 'memoryProposals'] as const
 
 /** A relayed answer without the relay's turn fields on its `data`; the same object without any. */
 export function withoutRelayTurnFields(body: unknown): unknown {

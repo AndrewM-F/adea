@@ -79,6 +79,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdGuestSharePolicyRouteImport } from '
 import { Route as ApiV1WorkspacesWorkspaceIdInvitationsRouteImport } from './routes/api/v1/workspaces/$workspaceId/invitations'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns'
 import { Route as ApiV1WorkspacesWorkspaceIdMembersRouteImport } from './routes/api/v1/workspaces/$workspaceId/members'
+import { Route as ApiV1WorkspacesWorkspaceIdModelProfilesRouteImport } from './routes/api/v1/workspaces/$workspaceId/model-profiles'
 import { Route as ApiV1WorkspacesWorkspaceIdPortableExportRouteImport } from './routes/api/v1/workspaces/$workspaceId/portable-export'
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects'
 import { Route as ApiV1WorkspacesWorkspaceIdReadStateRouteImport } from './routes/api/v1/workspaces/$workspaceId/read-state'
@@ -95,6 +96,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdGuestFeedbackFeedbackIdRouteImport }
 import { Route as ApiV1WorkspacesWorkspaceIdGuestSharesShareIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/guest-shares/$shareId'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId'
 import { Route as ApiV1WorkspacesWorkspaceIdMessagesMessageIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/messages/$messageId'
+import { Route as ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/model-profiles/$profileId'
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsProjectIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects/$projectId'
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsReorderRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects/reorder'
 import { Route as ApiV1WorkspacesWorkspaceIdRelayKeyringRouteImport } from './routes/api/v1/workspaces/$workspaceId/relay/keyring'
@@ -108,6 +110,8 @@ import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteImport } from './rou
 import { Route as ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRouteImport } from './routes/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
 import { Route as ApiV1AccountExternalAgentsConnectionIdRepliesAckRouteImport } from './routes/api/v1/account/external-agents/$connectionId/replies/ack'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
+import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/memory'
+import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/project'
@@ -158,9 +162,12 @@ import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRouteImport } from
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/queue'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/review'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/start'
+import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId'
+import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/memory/reset'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step'
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersUserIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects/$projectId/members/$userId'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRetentionCleanupReceiptsRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/retention/cleanup-receipts'
+import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId/review'
 import { Route as ApiV1WorkspacesWorkspaceIdChannelsChannelIdTurnsTurnIdCancelRouteImport } from './routes/api/v1/workspaces/$workspaceId/channels/$channelId/turns/$turnId/cancel'
 
 const IndexRoute = IndexRouteImport.update({
@@ -544,6 +551,12 @@ const ApiV1WorkspacesWorkspaceIdMembersRoute =
     path: '/api/v1/workspaces/$workspaceId/members',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiV1WorkspacesWorkspaceIdModelProfilesRoute =
+  ApiV1WorkspacesWorkspaceIdModelProfilesRouteImport.update({
+    id: '/api/v1/workspaces/$workspaceId/model-profiles',
+    path: '/api/v1/workspaces/$workspaceId/model-profiles',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdPortableExportRoute =
   ApiV1WorkspacesWorkspaceIdPortableExportRouteImport.update({
     id: '/api/v1/workspaces/$workspaceId/portable-export',
@@ -640,6 +653,12 @@ const ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute =
     path: '/api/v1/workspaces/$workspaceId/messages/$messageId',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRoute =
+  ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRouteImport.update({
+    id: '/$profileId',
+    path: '/$profileId',
+    getParentRoute: () => ApiV1WorkspacesWorkspaceIdModelProfilesRoute,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdProjectsProjectIdRoute =
   ApiV1WorkspacesWorkspaceIdProjectsProjectIdRouteImport.update({
     id: '/$projectId',
@@ -719,6 +738,18 @@ const ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute =
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRouteImport.update({
     id: '/enable',
     path: '/enable',
+    getParentRoute: () => ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute,
+  } as any)
+const ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRoute =
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteImport.update({
+    id: '/memory',
+    path: '/memory',
+    getParentRoute: () => ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute,
+  } as any)
+const ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute =
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRouteImport.update({
+    id: '/model-profile',
+    path: '/model-profile',
     getParentRoute: () => ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute,
   } as any)
 const ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute =
@@ -1030,6 +1061,18 @@ const ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRoute =
     path: '/start',
     getParentRoute: () => ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute,
   } as any)
+const ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRoute =
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteImport.update({
+    id: '/$entryId',
+    path: '/$entryId',
+    getParentRoute: () => ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRoute,
+  } as any)
+const ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRoute =
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRouteImport.update({
+    id: '/reset',
+    path: '/reset',
+    getParentRoute: () => ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRoute,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute =
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRouteImport.update({
     id: '/relay/$step',
@@ -1051,6 +1094,13 @@ const ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRetentionCleanupReceipt
       getParentRoute: () => rootRouteImport,
     } as any,
   )
+const ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRoute =
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRouteImport.update({
+    id: '/review',
+    path: '/review',
+    getParentRoute: () =>
+      ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRoute,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdChannelsChannelIdTurnsTurnIdCancelRoute =
   ApiV1WorkspacesWorkspaceIdChannelsChannelIdTurnsTurnIdCancelRouteImport.update(
     {
@@ -1131,6 +1181,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/lead-turns': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/members': typeof ApiV1WorkspacesWorkspaceIdMembersRoute
+  '/api/v1/workspaces/$workspaceId/model-profiles': typeof ApiV1WorkspacesWorkspaceIdModelProfilesRouteWithChildren
   '/api/v1/workspaces/$workspaceId/portable-export': typeof ApiV1WorkspacesWorkspaceIdPortableExportRoute
   '/api/v1/workspaces/$workspaceId/projects': typeof ApiV1WorkspacesWorkspaceIdProjectsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/read-state': typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
@@ -1147,6 +1198,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/guest-shares/$shareId': typeof ApiV1WorkspacesWorkspaceIdGuestSharesShareIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/messages/$messageId': typeof ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute
+  '/api/v1/workspaces/$workspaceId/model-profiles/$profileId': typeof ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/projects/reorder': typeof ApiV1WorkspacesWorkspaceIdProjectsReorderRoute
   '/api/v1/workspaces/$workspaceId/relay/keyring': typeof ApiV1WorkspacesWorkspaceIdRelayKeyringRoute
@@ -1160,6 +1212,8 @@ export interface FileRoutesByFullPath {
   '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRoute
   '/api/v1/account/external-agents/$connectionId/replies/ack': typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/project': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRoute
@@ -1210,9 +1264,12 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/start': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRoute
   '/api/v1/workspaces/$workspaceId/relay/content-keys/': typeof ApiV1WorkspacesWorkspaceIdRelayContentKeysIndexRoute
   '/api/v1/workspaces/$workspaceId/relay/session-approvals/': typeof ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsIndexRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/reset': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId/members/$userId': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersUserIdRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/retention/cleanup-receipts': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRetentionCleanupReceiptsRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId/review': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId/turns/$turnId/cancel': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdTurnsTurnIdCancelRoute
 }
 export interface FileRoutesByTo {
@@ -1285,6 +1342,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/lead-turns': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/members': typeof ApiV1WorkspacesWorkspaceIdMembersRoute
+  '/api/v1/workspaces/$workspaceId/model-profiles': typeof ApiV1WorkspacesWorkspaceIdModelProfilesRouteWithChildren
   '/api/v1/workspaces/$workspaceId/portable-export': typeof ApiV1WorkspacesWorkspaceIdPortableExportRoute
   '/api/v1/workspaces/$workspaceId/projects': typeof ApiV1WorkspacesWorkspaceIdProjectsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/read-state': typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
@@ -1301,6 +1359,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/guest-shares/$shareId': typeof ApiV1WorkspacesWorkspaceIdGuestSharesShareIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/messages/$messageId': typeof ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute
+  '/api/v1/workspaces/$workspaceId/model-profiles/$profileId': typeof ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/projects/reorder': typeof ApiV1WorkspacesWorkspaceIdProjectsReorderRoute
   '/api/v1/workspaces/$workspaceId/relay/keyring': typeof ApiV1WorkspacesWorkspaceIdRelayKeyringRoute
@@ -1314,6 +1373,8 @@ export interface FileRoutesByTo {
   '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRoute
   '/api/v1/account/external-agents/$connectionId/replies/ack': typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/project': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRoute
@@ -1364,9 +1425,12 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/start': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRoute
   '/api/v1/workspaces/$workspaceId/relay/content-keys': typeof ApiV1WorkspacesWorkspaceIdRelayContentKeysIndexRoute
   '/api/v1/workspaces/$workspaceId/relay/session-approvals': typeof ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsIndexRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/reset': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId/members/$userId': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersUserIdRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/retention/cleanup-receipts': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRetentionCleanupReceiptsRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId/review': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId/turns/$turnId/cancel': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdTurnsTurnIdCancelRoute
 }
 export interface FileRoutesById {
@@ -1441,6 +1505,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/lead-turns': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/members': typeof ApiV1WorkspacesWorkspaceIdMembersRoute
+  '/api/v1/workspaces/$workspaceId/model-profiles': typeof ApiV1WorkspacesWorkspaceIdModelProfilesRouteWithChildren
   '/api/v1/workspaces/$workspaceId/portable-export': typeof ApiV1WorkspacesWorkspaceIdPortableExportRoute
   '/api/v1/workspaces/$workspaceId/projects': typeof ApiV1WorkspacesWorkspaceIdProjectsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/read-state': typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
@@ -1457,6 +1522,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/guest-shares/$shareId': typeof ApiV1WorkspacesWorkspaceIdGuestSharesShareIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/messages/$messageId': typeof ApiV1WorkspacesWorkspaceIdMessagesMessageIdRoute
+  '/api/v1/workspaces/$workspaceId/model-profiles/$profileId': typeof ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/projects/reorder': typeof ApiV1WorkspacesWorkspaceIdProjectsReorderRoute
   '/api/v1/workspaces/$workspaceId/relay/keyring': typeof ApiV1WorkspacesWorkspaceIdRelayKeyringRoute
@@ -1470,6 +1536,8 @@ export interface FileRoutesById {
   '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRoute
   '/api/v1/account/external-agents/$connectionId/replies/ack': typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/project': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRoute
@@ -1520,9 +1588,12 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/start': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRoute
   '/api/v1/workspaces/$workspaceId/relay/content-keys/': typeof ApiV1WorkspacesWorkspaceIdRelayContentKeysIndexRoute
   '/api/v1/workspaces/$workspaceId/relay/session-approvals/': typeof ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsIndexRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/reset': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId/members/$userId': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersUserIdRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/retention/cleanup-receipts': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRetentionCleanupReceiptsRoute
+  '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId/review': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId/turns/$turnId/cancel': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdTurnsTurnIdCancelRoute
 }
 export interface FileRouteTypes {
@@ -1597,6 +1668,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/invitations'
     | '/api/v1/workspaces/$workspaceId/lead-turns'
     | '/api/v1/workspaces/$workspaceId/members'
+    | '/api/v1/workspaces/$workspaceId/model-profiles'
     | '/api/v1/workspaces/$workspaceId/portable-export'
     | '/api/v1/workspaces/$workspaceId/projects'
     | '/api/v1/workspaces/$workspaceId/read-state'
@@ -1613,6 +1685,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/guest-shares/$shareId'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId'
     | '/api/v1/workspaces/$workspaceId/messages/$messageId'
+    | '/api/v1/workspaces/$workspaceId/model-profiles/$profileId'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId'
     | '/api/v1/workspaces/$workspaceId/projects/reorder'
     | '/api/v1/workspaces/$workspaceId/relay/keyring'
@@ -1626,6 +1699,8 @@ export interface FileRouteTypes {
     | '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
     | '/api/v1/account/external-agents/$connectionId/replies/ack'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/project'
@@ -1676,9 +1751,12 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/start'
     | '/api/v1/workspaces/$workspaceId/relay/content-keys/'
     | '/api/v1/workspaces/$workspaceId/relay/session-approvals/'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/reset'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/members/$userId'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/retention/cleanup-receipts'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId/review'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId/turns/$turnId/cancel'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -1751,6 +1829,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/invitations'
     | '/api/v1/workspaces/$workspaceId/lead-turns'
     | '/api/v1/workspaces/$workspaceId/members'
+    | '/api/v1/workspaces/$workspaceId/model-profiles'
     | '/api/v1/workspaces/$workspaceId/portable-export'
     | '/api/v1/workspaces/$workspaceId/projects'
     | '/api/v1/workspaces/$workspaceId/read-state'
@@ -1767,6 +1846,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/guest-shares/$shareId'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId'
     | '/api/v1/workspaces/$workspaceId/messages/$messageId'
+    | '/api/v1/workspaces/$workspaceId/model-profiles/$profileId'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId'
     | '/api/v1/workspaces/$workspaceId/projects/reorder'
     | '/api/v1/workspaces/$workspaceId/relay/keyring'
@@ -1780,6 +1860,8 @@ export interface FileRouteTypes {
     | '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
     | '/api/v1/account/external-agents/$connectionId/replies/ack'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/project'
@@ -1830,9 +1912,12 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/start'
     | '/api/v1/workspaces/$workspaceId/relay/content-keys'
     | '/api/v1/workspaces/$workspaceId/relay/session-approvals'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/reset'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/members/$userId'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/retention/cleanup-receipts'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId/review'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId/turns/$turnId/cancel'
   id:
     | '__root__'
@@ -1906,6 +1991,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/invitations'
     | '/api/v1/workspaces/$workspaceId/lead-turns'
     | '/api/v1/workspaces/$workspaceId/members'
+    | '/api/v1/workspaces/$workspaceId/model-profiles'
     | '/api/v1/workspaces/$workspaceId/portable-export'
     | '/api/v1/workspaces/$workspaceId/projects'
     | '/api/v1/workspaces/$workspaceId/read-state'
@@ -1922,6 +2008,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/guest-shares/$shareId'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId'
     | '/api/v1/workspaces/$workspaceId/messages/$messageId'
+    | '/api/v1/workspaces/$workspaceId/model-profiles/$profileId'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId'
     | '/api/v1/workspaces/$workspaceId/projects/reorder'
     | '/api/v1/workspaces/$workspaceId/relay/keyring'
@@ -1935,6 +2022,8 @@ export interface FileRouteTypes {
     | '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
     | '/api/v1/account/external-agents/$connectionId/replies/ack'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/project'
@@ -1985,9 +2074,12 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/start'
     | '/api/v1/workspaces/$workspaceId/relay/content-keys/'
     | '/api/v1/workspaces/$workspaceId/relay/session-approvals/'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/reset'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/members/$userId'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/retention/cleanup-receipts'
+    | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId/review'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId/turns/$turnId/cancel'
   fileRoutesById: FileRoutesById
 }
@@ -2042,6 +2134,7 @@ export interface RootRouteChildren {
   ApiV1WorkspacesWorkspaceIdInvitationsRoute: typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdLeadTurnsRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdMembersRoute: typeof ApiV1WorkspacesWorkspaceIdMembersRoute
+  ApiV1WorkspacesWorkspaceIdModelProfilesRoute: typeof ApiV1WorkspacesWorkspaceIdModelProfilesRouteWithChildren
   ApiV1WorkspacesWorkspaceIdPortableExportRoute: typeof ApiV1WorkspacesWorkspaceIdPortableExportRoute
   ApiV1WorkspacesWorkspaceIdProjectsRoute: typeof ApiV1WorkspacesWorkspaceIdProjectsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdReadStateRoute: typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
@@ -2565,6 +2658,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdMembersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/workspaces/$workspaceId/model-profiles': {
+      id: '/api/v1/workspaces/$workspaceId/model-profiles'
+      path: '/api/v1/workspaces/$workspaceId/model-profiles'
+      fullPath: '/api/v1/workspaces/$workspaceId/model-profiles'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdModelProfilesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/v1/workspaces/$workspaceId/portable-export': {
       id: '/api/v1/workspaces/$workspaceId/portable-export'
       path: '/api/v1/workspaces/$workspaceId/portable-export'
@@ -2677,6 +2777,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdMessagesMessageIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/workspaces/$workspaceId/model-profiles/$profileId': {
+      id: '/api/v1/workspaces/$workspaceId/model-profiles/$profileId'
+      path: '/$profileId'
+      fullPath: '/api/v1/workspaces/$workspaceId/model-profiles/$profileId'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdModelProfilesRoute
+    }
     '/api/v1/workspaces/$workspaceId/projects/$projectId': {
       id: '/api/v1/workspaces/$workspaceId/projects/$projectId'
       path: '/$projectId'
@@ -2766,6 +2873,20 @@ declare module '@tanstack/solid-router' {
       path: '/enable'
       fullPath: '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute
+    }
+    '/api/v1/workspaces/$workspaceId/agents/$agentId/memory': {
+      id: '/api/v1/workspaces/$workspaceId/agents/$agentId/memory'
+      path: '/memory'
+      fullPath: '/api/v1/workspaces/$workspaceId/agents/$agentId/memory'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute
+    }
+    '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile': {
+      id: '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile'
+      path: '/model-profile'
+      fullPath: '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRouteImport
       parentRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute
     }
     '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': {
@@ -3118,6 +3239,20 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRouteImport
       parentRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute
     }
+    '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId': {
+      id: '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId'
+      path: '/$entryId'
+      fullPath: '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRoute
+    }
+    '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/reset': {
+      id: '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/reset'
+      path: '/reset'
+      fullPath: '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/reset'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRoute
+    }
     '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step': {
       id: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step'
       path: '/relay/$step'
@@ -3138,6 +3273,13 @@ declare module '@tanstack/solid-router' {
       fullPath: '/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/retention/cleanup-receipts'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRetentionCleanupReceiptsRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId/review': {
+      id: '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId/review'
+      path: '/review'
+      fullPath: '/api/v1/workspaces/$workspaceId/agents/$agentId/memory/$entryId/review'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRoute
     }
     '/api/v1/workspaces/$workspaceId/channels/$channelId/turns/$turnId/cancel': {
       id: '/api/v1/workspaces/$workspaceId/channels/$channelId/turns/$turnId/cancel'
@@ -3315,8 +3457,43 @@ const ApiV1AccountProfileRouteChildren: ApiV1AccountProfileRouteChildren = {
 const ApiV1AccountProfileRouteWithChildren =
   ApiV1AccountProfileRoute._addFileChildren(ApiV1AccountProfileRouteChildren)
 
+interface ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteChildren {
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRoute
+}
+
+const ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteChildren: ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteChildren =
+  {
+    ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRoute:
+      ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRoute,
+  }
+
+const ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteWithChildren =
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRoute._addFileChildren(
+    ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteChildren,
+  )
+
+interface ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteChildren {
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteWithChildren
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRoute
+}
+
+const ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteChildren: ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteChildren =
+  {
+    ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRoute:
+      ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteWithChildren,
+    ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRoute:
+      ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryResetRoute,
+  }
+
+const ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteWithChildren =
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRoute._addFileChildren(
+    ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteChildren,
+  )
+
 interface ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteChildren {
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteWithChildren
+  ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRoute
@@ -3326,6 +3503,10 @@ const ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteChildren: ApiV1WorkspacesWorks
   {
     ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute:
       ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute,
+    ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRoute:
+      ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteWithChildren,
+    ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute:
+      ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute,
     ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute:
       ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute,
     ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute:
@@ -3523,6 +3704,21 @@ const ApiV1WorkspacesWorkspaceIdLeadTurnsRouteChildren: ApiV1WorkspacesWorkspace
 const ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren =
   ApiV1WorkspacesWorkspaceIdLeadTurnsRoute._addFileChildren(
     ApiV1WorkspacesWorkspaceIdLeadTurnsRouteChildren,
+  )
+
+interface ApiV1WorkspacesWorkspaceIdModelProfilesRouteChildren {
+  ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRoute: typeof ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRoute
+}
+
+const ApiV1WorkspacesWorkspaceIdModelProfilesRouteChildren: ApiV1WorkspacesWorkspaceIdModelProfilesRouteChildren =
+  {
+    ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRoute:
+      ApiV1WorkspacesWorkspaceIdModelProfilesProfileIdRoute,
+  }
+
+const ApiV1WorkspacesWorkspaceIdModelProfilesRouteWithChildren =
+  ApiV1WorkspacesWorkspaceIdModelProfilesRoute._addFileChildren(
+    ApiV1WorkspacesWorkspaceIdModelProfilesRouteChildren,
   )
 
 interface ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersRouteChildren {
@@ -3742,6 +3938,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiV1WorkspacesWorkspaceIdLeadTurnsRouteWithChildren,
   ApiV1WorkspacesWorkspaceIdMembersRoute:
     ApiV1WorkspacesWorkspaceIdMembersRoute,
+  ApiV1WorkspacesWorkspaceIdModelProfilesRoute:
+    ApiV1WorkspacesWorkspaceIdModelProfilesRouteWithChildren,
   ApiV1WorkspacesWorkspaceIdPortableExportRoute:
     ApiV1WorkspacesWorkspaceIdPortableExportRoute,
   ApiV1WorkspacesWorkspaceIdProjectsRoute:

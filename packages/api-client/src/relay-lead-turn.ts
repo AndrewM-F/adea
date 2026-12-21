@@ -191,6 +191,46 @@ function dispatched(current: ApiLeadTurnStatus) {
   return current.dispatchId
 }
 
+/** The machine's seal of a turn's memory proposals. */
+export type RelayMemoryProposalsSeal = Readonly<{ ckv: number; nonce: string; ciphertext: string }>
+
+/** The `memoryProposals` seal a status read carries, when it is well formed. */
+export function memoryProposalsSeal(data: unknown): RelayMemoryProposalsSeal | undefined {
+  if (typeof data !== 'object' || data === null) return undefined
+  const seal = (data as Record<string, unknown>).memoryProposals
+  if (typeof seal !== 'object' || seal === null) return undefined
+  const { ckv, nonce, ciphertext } = seal as Record<string, unknown>
+  return typeof ckv === 'number' &&
+    Number.isSafeInteger(ckv) &&
+    ckv >= 1 &&
+    typeof nonce === 'string' &&
+    typeof ciphertext === 'string'
+    ? { ckv, nonce, ciphertext }
+    : undefined
+}
+
+/** The proposals a machine's opened list holds: each one's key and text; anything else is dropped. */
+export function memoryProposalsOf(plaintext: string): readonly { key: string; text: string }[] {
+  let list: unknown
+  try {
+    list = JSON.parse(plaintext)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(list)) return []
+  return list.flatMap((entry: unknown) => {
+    if (typeof entry !== 'object' || entry === null) return []
+    const { key, text } = entry as Record<string, unknown>
+    return typeof key === 'string' &&
+      /^[\x21-\x7e]{1,128}$/.test(key) &&
+      typeof text === 'string' &&
+      text.trim().length > 0 &&
+      text.length <= 2000
+      ? [{ key, text: text.trim() }]
+      : []
+  })
+}
+
 /**
  * A lead turn driven from this session on the machine, and recorded on Adea. The session hands the
  * machine its own intent, makes each sealed call, and relays the machine's signed answers to Adea,
@@ -206,6 +246,13 @@ export function createRelayLeadTurn(options: {
   now?: () => Date
   /** This session's context for a turn, sealed for the machine with the conversation's session. */
   leadContext?: RelayLeadContextSource
+  /**
+   * Called with the memory the lead proposed in a completed turn, sealed by the machine beside its
+   * status read (field `memory-proposals` under the turn's prompt message), for the person's review.
+   */
+  onMemoryProposals?: (
+    input: Readonly<{ intentId: string; messageId: string; seal: RelayMemoryProposalsSeal }>
+  ) => Promise<unknown> | unknown
   /** Overrides {@link RELAY_LEAD_STEP_TIMEOUT_MS}, for tests. */
   stepTimeoutMs?: Partial<Record<keyof typeof RELAY_LEAD_STEP_TIMEOUT_MS, number>>
 }) {
@@ -461,10 +508,13 @@ export function createRelayLeadTurn(options: {
       }
       const dispatchId = current.dispatchId
       let completed = false
+      let memoryProposals: RelayMemoryProposalsSeal | undefined
       const answers = await answered([
         async () => {
           const reply = await options.lead.status(dispatchId)
           completed = reply.data.state === 'completed'
+          // Only a completed turn's proposals are filed; a failed or cancelled turn's are dropped.
+          if (completed) memoryProposals = memoryProposalsSeal(reply.data)
           return reply
         },
       ])
@@ -479,7 +529,15 @@ export function createRelayLeadTurn(options: {
           ...(await answered([() => options.lead.leadPublication(dispatchId, preparationRef)]))
         )
       }
-      return record(intentId, 'status', answers)
+      const recorded = await record(intentId, 'status', answers)
+      if (memoryProposals && options.onMemoryProposals) {
+        const seal = memoryProposals
+        // Filed beside the turn, never in its way: a filing that fails is tried at the next read.
+        void Promise.resolve()
+          .then(() => options.onMemoryProposals!({ intentId, messageId: current.messageId, seal }))
+          .catch(() => undefined)
+      }
+      return recorded
     },
 
     /** Cancels the turn on the machine. A retry repeats the first request's instant. */

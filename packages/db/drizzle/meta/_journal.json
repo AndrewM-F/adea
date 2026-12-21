@@ -680,6 +680,13 @@
       "when": 1797803552235,
       "tag": "0096_agent_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1797834428621,
+      "tag": "0097_agent_memory_and_model_profiles",
+      "breakpoints": true
     }
   ]
 }
