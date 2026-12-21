@@ -828,8 +828,10 @@ async function addAnthropicKey(page: Page) {
     .getByRole('button', { name: 'Add an API key' })
     .click()
   const form = page.getByRole('dialog', { name: 'Add an API key' })
-  await form.getByRole('combobox', { name: 'Provider', exact: true }).fill('Anthropic')
-  await page.getByRole('option', { name: 'Anthropic', exact: true }).click()
+  // OpenAI is connected in these fixtures, so the first available provider is Anthropic.
+  await expect(form.getByRole('combobox', { name: 'Provider', exact: true })).toHaveValue(
+    'Anthropic'
+  )
   await form.getByLabel('API key', { exact: true }).fill(KEY_SECRET_CANARY)
   await form.getByRole('button', { name: 'Connect' }).click()
   await expect(page.getByRole('dialog', { name: 'Add an API key' })).toHaveCount(0)
