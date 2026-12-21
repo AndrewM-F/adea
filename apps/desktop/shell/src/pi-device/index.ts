@@ -1001,8 +1001,11 @@ export function createPiDeviceManager(
             })
           : 0
       )
+    // The two minute loops below read the keyring at the same moment; one read from Adea answers
+    // both (`RELAY_KEYRING_SHARE_MS`, adea#292).
+    const loopKeyringInput = { ...keyringInput, shareKeyringReads: true }
     const keepWraps = () =>
-      void verifiedRelayKeyring(keyringInput)
+      void verifiedRelayKeyring(loopKeyringInput)
         .catch(() => undefined)
         .then(() => keepHostContentKeyWraps({ ...keyringInput, dataDir: options.dataDir }))
         .catch(() => undefined)
@@ -1063,7 +1066,7 @@ export function createPiDeviceManager(
     const departures = setInterval(() => {
       if (revoking || answering) return
       revoking = true
-      void revokeDepartures(keyringInput)
+      void revokeDepartures(loopKeyringInput)
         .catch(() => 'refused')
         .finally(() => {
           revoking = false
