@@ -9,7 +9,12 @@ import {
   flush as applyWrites,
 } from 'solid-js'
 
-import { createMachineConnection, refreshLocalMachine } from '../../src/machine-connection'
+import {
+  createMachineConnection,
+  presenceReadDue,
+  refreshLocalMachine,
+  UNATTENDED_PRESENCE_MS,
+} from '../../src/machine-connection'
 import type { MachineConnection } from '../../src/machine-relay'
 import {
   chooseMachine,
@@ -657,5 +662,77 @@ test('a desktop window that signed in before its machine paired keeps asking unt
   const settled = connects
   await new Promise((resolve) => setTimeout(resolve, 30))
   expect(connects).toBe(settled)
+  dispose()
+})
+
+test('presence is read every tick with focus, once per unattended interval without, never hidden', () => {
+  expect(presenceReadDue({ hidden: true, focused: true, sinceLastReadMs: 10 * 60_000 })).toBe(false)
+  expect(presenceReadDue({ hidden: false, focused: true, sinceLastReadMs: 0 })).toBe(true)
+  expect(presenceReadDue({ hidden: false, focused: false, sinceLastReadMs: 30_000 })).toBe(false)
+  expect(
+    presenceReadDue({ hidden: false, focused: false, sinceLastReadMs: UNATTENDED_PRESENCE_MS - 1 })
+  ).toBe(false)
+  expect(
+    presenceReadDue({ hidden: false, focused: false, sinceLastReadMs: UNATTENDED_PRESENCE_MS })
+  ).toBe(true)
+  // Ten times fewer reads than the 30 second cadence for a window nobody is using.
+  expect(UNATTENDED_PRESENCE_MS / 30_000).toBe(10)
+})
+
+test('a window without focus stops reading presence on every tick, and reads again with focus', async () => {
+  let reads = 0
+  let hasFocus = false
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-unattended',
+      userId: () => 'user-1',
+      deps: {
+        presenceMs: 5,
+        unattendedPresenceMs: 1_000_000,
+        focused: () => hasFocus,
+        connectMachine: async () => connection(deskId, 'Desk'),
+        readMachineSelection: async () => {
+          reads += 1
+          const read = connection(deskId, 'Desk')
+          return { machines: read.machines, choice: read.choice }
+        },
+      },
+    })
+  )
+  await settle()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  expect(reads).toBe(0)
+  hasFocus = true
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  expect(reads).toBeGreaterThan(1)
+  dispose()
+})
+
+test('an unattended window still reads presence once its longer interval has passed', async () => {
+  let reads = 0
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-unattended-slow',
+      userId: () => 'user-1',
+      deps: {
+        presenceMs: 5,
+        unattendedPresenceMs: 40,
+        focused: () => false,
+        connectMachine: async () => connection(deskId, 'Desk'),
+        readMachineSelection: async () => {
+          reads += 1
+          const read = connection(deskId, 'Desk')
+          return { machines: read.machines, choice: read.choice }
+        },
+      },
+    })
+  )
+  await settle()
+  await new Promise((resolve) => setTimeout(resolve, 130))
+  // About one read per 40 ms instead of one per 5 ms tick.
+  expect(reads).toBeGreaterThanOrEqual(1)
+  expect(reads).toBeLessThanOrEqual(4)
   dispose()
 })
