@@ -3,7 +3,7 @@
 // toast, and a fresh read when the window comes back from System Settings. The DOM is
 // registered before the components load because Solid's browser build decides what it is when it
 // is imported.
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type {
@@ -14,26 +14,7 @@ import type {
 
 GlobalRegistrator.register()
 
-// Record toast titles instead of mounting a toaster; the real module goes back afterwards.
-const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
-const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
-const toasts: string[] = []
-let toastId = 0
-const shown = (title: string) => {
-  toasts.push(title)
-  return ++toastId
-}
-mock.module(TOAST_MODULE, () => ({
-  ...realToastModule,
-  toast: {
-    ...realToastModule.toast,
-    error: shown,
-    warning: shown,
-    info: shown,
-    success: shown,
-    dismiss: () => undefined,
-  },
-}))
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { NotificationPermissionSetting, notificationStatusText, notificationTestText } =
@@ -43,10 +24,9 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
-  toasts.length = 0
+  clearRecordedToasts()
 })
 afterAll(async () => {
-  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -187,7 +167,7 @@ describe('Notifications › Permission', () => {
     const { container, button } = mount(value)
     await waitFor(() => container.textContent!.includes('Not asked yet'), 'the status')
     button('Send test')!.click()
-    await waitFor(() => toasts.includes('Sent.'), 'the outcome')
+    await waitFor(() => recordedTitles().includes('Sent.'), 'the outcome')
     await waitFor(() => calls.filter((call) => call === 'status').length >= 2, 'a fresh read')
     expect(calls).toContain('sendTest')
   })
@@ -201,7 +181,7 @@ describe('Notifications › Permission', () => {
     const { button } = mount(value)
     await waitFor(() => button('Send test') !== undefined, 'Send test')
     button('Send test')!.click()
-    await waitFor(() => toasts.includes('Could not send.'), 'the failure')
+    await waitFor(() => recordedTitles().includes('Could not send.'), 'the failure')
   })
 
   test('coming back to the window reads the status again', async () => {

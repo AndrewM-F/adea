@@ -2,33 +2,14 @@
 // register a login item, the switch reflects the shell's answer after each change, and a refused
 // change says so in a toast and leaves the switch as it was. The DOM is registered before the components load
 // because Solid's browser build decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { LoginItemService, LoginItemStatus } from '../../src/platform'
 
 GlobalRegistrator.register()
 
-// Record toast titles instead of mounting a toaster; the real module goes back afterwards.
-const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
-const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
-const toasts: string[] = []
-let toastId = 0
-const shown = (title: string) => {
-  toasts.push(title)
-  return ++toastId
-}
-mock.module(TOAST_MODULE, () => ({
-  ...realToastModule,
-  toast: {
-    ...realToastModule.toast,
-    error: shown,
-    warning: shown,
-    info: shown,
-    success: shown,
-    dismiss: () => undefined,
-  },
-}))
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { LoginItemSetting } = await import('../../src/login-item-setting')
@@ -37,10 +18,9 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
-  toasts.length = 0
+  clearRecordedToasts()
 })
 afterAll(async () => {
-  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -98,7 +78,7 @@ describe('Open at login', () => {
     })
     await waitFor(() => toggle() !== null, 'the switch')
     toggle()!.click()
-    await waitFor(() => toasts.includes('Could not change this.'), 'the toast')
+    await waitFor(() => recordedTitles().includes('Could not change this.'), 'the toast')
     expect(toggle()!.checked).toBe(false)
   })
 })
