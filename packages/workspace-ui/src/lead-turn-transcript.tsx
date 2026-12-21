@@ -1,3 +1,9 @@
+import {
+  MachineNotConnectedError,
+  type AgentHqApiClient,
+  type ApiLeadTurnStatus,
+} from '@adea-ai/api-client'
+import type { LeadQuestionAnswerErrorCode } from '@adea-ai/api-client/relay-lead'
 import { createSignal, Match, onCleanup, Switch } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -36,6 +42,48 @@ export type LeadTurnTranscriptProps = Readonly<{
   /** Hold long replies behind "Show more": the threads panel is narrow. */
   clampProse?: boolean
 }>
+
+const QUESTION_ANSWER_ERRORS: Partial<Record<LeadQuestionAnswerErrorCode, string>> = {
+  PI_QUESTION_NOT_PENDING: 'This question was already answered or closed.',
+  PI_LEAD_DEADLINE_EXPIRED: 'This turn ran out of time before it could take your answer.',
+  PI_LEAD_COMMAND_CONFLICT: 'This question already has a different answer.',
+  PI_QUESTION_ANSWER_INVALID: 'Check your answer and try again.',
+}
+
+/**
+ * A failed answer in plain words. The relay client's refusal is matched by name, not class, so
+ * Agent view's static graph stays clear of it (the relay lead client loads with the machine).
+ */
+function questionAnswerErrorMessage(error: unknown): string {
+  if (error instanceof MachineNotConnectedError) return 'Connect one of your machines to answer.'
+  if (error instanceof Error && error.name === 'LeadQuestionAnswerError') {
+    const message = QUESTION_ANSWER_ERRORS[(error as { code?: unknown }).code as never]
+    if (message) return message
+  }
+  return 'Your answer could not be sent. Try again.'
+}
+
+export async function answerLeadTurnQuestion(
+  client: Pick<AgentHqApiClient, 'answerLeadQuestion'>,
+  workspaceId: string,
+  turn: Pick<ApiLeadTurnStatus, 'dispatchId' | 'messageId'> | undefined | null,
+  ...[requestId, answers, question]: Parameters<
+    NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']>
+  >
+): Promise<void> {
+  try {
+    if (!turn?.dispatchId || !turn.messageId) throw new Error('The lead turn is not dispatched.')
+    await client.answerLeadQuestion(workspaceId, {
+      dispatchId: turn.dispatchId,
+      messageId: turn.messageId,
+      requestId,
+      answers,
+      question,
+    })
+  } catch (error) {
+    throw new Error(questionAnswerErrorMessage(error), { cause: error })
+  }
+}
 
 // Dev's chat transcript is off Agent view's static graph: it loads the first time a
 // turn has events to draw, and a loading or unavailable turn never fetches it.

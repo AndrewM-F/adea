@@ -42,7 +42,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(() => sidecar?.stop())
 
-/** A lead turn started in the conversation is its task: open it in Tasks and return its detail. */
+/** Open the task created for delegated work and return its detail. */
 async function openConversationTaskDetail(page: Page) {
   const tasksPanel = page.getByRole('complementary', { name: 'Tasks' })
   const row = tasksPanel.locator('[data-task-row]').first()
@@ -213,18 +213,31 @@ test('no account: answer a question the lead asks and the turn finishes', async 
   const errors = await openAgentViewLocal(page)
   await openOctyConversation(page)
   await sendAndStart(page, 'please ask me which island')
-  const threads = await openConversationTaskDetail(page)
-  await expect(threads.getByText('Which island?')).toBeVisible({ timeout: 60_000 })
-  const vieques = threads.getByText('Vieques', { exact: true })
-  await expectReachable(vieques)
-  await vieques.click()
-  const submit = threads.getByRole('button', { name: 'Submit answer' })
+  // A conversation turn without delegated work stays in chat, not on the Tasks board.
+  const turn = page.getByRole('region', { name: 'Workspace lead turn' })
+  const question = turn.getByRole('region', { name: 'Question from the agent' })
+  await expect(question.getByRole('heading', { name: 'Which island?' })).toBeVisible({
+    timeout: 60_000,
+  })
+  const vieques = question.getByRole('radio', { name: 'Vieques' })
+  await expect(vieques).toBeEnabled()
+  const choice = question.getByText('Vieques', { exact: true })
+  await expectReachable(choice)
+  await choice.click()
+  await expect(vieques).toBeChecked()
+  const submit = question.getByRole('button', { name: 'Submit answer' })
   await expectReachable(submit)
   await submit.click()
   await expect(submit).toBeHidden({ timeout: 60_000 })
-  // The turn finished: its task waits for the person's review.
-  await expect(threads.getByText('Ready for review').first()).toBeVisible({ timeout: 60_000 })
-  await expect(page.getByText('Local durable answer from the device Pi host.')).toHaveCount(3)
+  await expect(turn.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 })
+  await expect(
+    page
+      .getByRole('log', { name: 'Octy message history' })
+      .getByText('Local durable answer from the device Pi host.', { exact: true })
+  ).toHaveCount(2)
+  await expect(
+    page.getByRole('complementary', { name: 'Tasks' }).locator('[data-task-row]')
+  ).toHaveCount(0)
   await expect(page.locator('body')).not.toContainText(/sign in again|signed out|session expired/i)
   expect(errors).toEqual([])
 })
