@@ -59,6 +59,15 @@ if [ -n "$version" ]; then release_json=$release_url/$version/release.json
 else release_json=$release_url/channels/$channel.json; fi
 curl -fsS "$release_json" -o "$evidence/release.json"
 tag=$(jq -r '.tag' "$evidence/release.json")
+if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo 'release manifest has an invalid tag' | tee -a "$result"; exit 1
+fi
+if [ -n "$version" ] && [ "$tag" != "$version" ]; then
+  echo "release manifest for $version names $tag; refusing R7" | tee -a "$result"; exit 1
+fi
+if [ -z "$version" ] && ! jq -e --arg channel "$channel" '.channel == $channel' "$evidence/release.json" >/dev/null; then
+  echo "release manifest does not name the requested $channel channel; refusing R7" | tee -a "$result"; exit 1
+fi
 asset="adea-cli-$tag-windows-x64.tar.gz"
 if ! jq -e --arg name "$asset" '.assets[] | select(.name == $name)' "$evidence/release.json" >/dev/null; then
   echo "$tag lists no $asset yet: R7 waits for a release with a Windows CLI build" | tee -a "$result"
