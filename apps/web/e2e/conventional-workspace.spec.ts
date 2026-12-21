@@ -3537,6 +3537,8 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
       const version = form.getByRole('combobox', { name: 'Profile' })
       await version.focus()
       await page.keyboard.press('Tab')
+      await expect(form.getByRole('button', { name: 'New profile' })).toBeFocused()
+      await page.keyboard.press('Tab')
       await expect(form.getByRole('button', { name: 'Save changes' })).toBeFocused()
       const bounds = await version.boundingBox()
       expect(bounds).not.toBeNull()
