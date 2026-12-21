@@ -10,7 +10,6 @@ import type { UserPrincipalRef } from '@adea-ai/types'
 import { accountConversationInbox } from '../../src/account-inbox'
 import { accountWorkspaceSummaries } from '../../src/account-summary'
 import { createDatabase, type AgentHqDatabase, type DatabaseConnection } from '../../src/connection'
-import { createAgent } from '../../src/agents'
 import * as schema from '../../src/schema'
 import { classifyWorkspaceEventsForUser } from '../../src/event-visibility'
 import type { WorkspaceEventView } from '../../src/event-log'
@@ -48,7 +47,11 @@ import {
   canonicalBackfillStatements,
   legacyBackfillProfile,
 } from '../fixtures/legacy-audience-quarantine'
-import { seedLegacyAudience, type LegacyAudienceSeed } from '../fixtures/legacy-audience-seed'
+import {
+  insertLegacyAgent,
+  seedLegacyAudience,
+  type LegacyAudienceSeed,
+} from '../fixtures/legacy-audience-seed'
 import { DRIZZLE_DIR, migrationsFolderBefore } from '../fixtures/cutover-rehearsal'
 import { migrateResealingLegacyBodies } from '../fixtures/legacy-body-reseal'
 import { sealedBody, textOf } from '../fixtures/sealed-body'
@@ -89,7 +92,7 @@ async function addAgentLifecycleCases(
   seed: LegacyAudienceSeed
 ): Promise<AgentLifecycleCases> {
   const create = (name: string) =>
-    createAgent(fixture.runtime.db, seed.workspaceId, seed.owner, {
+    insertLegacyAgent(fixture.runtime.db, seed.workspaceId, seed.owner, {
       name,
       profileId: 'software-engineer',
       profileVersion: '1.0.0',

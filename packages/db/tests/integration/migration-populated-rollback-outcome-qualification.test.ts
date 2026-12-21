@@ -48,7 +48,6 @@ import { sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
 
-import { ensureWorkspaceLead } from '../../src/agents'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { getChannelForUser, listMessagesForUser } from '../../src/conversations'
 import { createTemporaryUserSession } from '../../src/identity'
@@ -85,6 +84,7 @@ import {
   reconcileLegacyAudience,
 } from '../fixtures/legacy-audience-quarantine'
 import {
+  insertLegacyAgent,
   insertLegacyGroup,
   insertLegacyMessage,
   insertLegacyReadState,
@@ -638,7 +638,7 @@ async function seedHistoricalBase(connection: DatabaseConnection): Promise<Base>
     values (${workspaceId}::uuid, ${member.userId}::uuid, 'member'),
            (${workspaceId}::uuid, ${removed.userId}::uuid, 'member')`)
 
-  const lead = await ensureWorkspaceLead(connection.db, workspaceId, owner)
+  const lead = await insertLegacyAgent(connection.db, workspaceId, owner, { workspaceLead: true })
   const leadRow = await connection.db.execute<{
     control_plane_agent_id: string
     profile_id: string
