@@ -621,10 +621,11 @@ export function createLeadTurnViewController(options: {
           update({ funding })
         } catch (error) {
           if (!current(scope)) return
-          console.info(
-            `ADEA lead turn: funding read failed ${leadTurnSetupFailure(error, 'READ_FAILED')}`,
-            { workspaceId: scope.workspaceId, intentId: view.turn?.intentId ?? null }
-          )
+          console.info('ADEA lead turn: funding read failed', {
+            code: leadTurnSetupFailure(error, 'READ_FAILED'),
+            workspaceId: scope.workspaceId,
+            intentId: view.turn?.intentId ?? null,
+          })
           update({ funding: null })
         }
       }
