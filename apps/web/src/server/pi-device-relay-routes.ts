@@ -31,6 +31,7 @@ import {
 import { keyringManagers } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { Cause, Data, Effect, Exit } from 'effect'
 import { readBoundedRequestBytesEffect } from './bounded-request-body'
+import { readRelayAccess, rememberRelayAccess, relayAccessCacheKey } from './relay-access-cache'
 import { provideRequestDatabase } from './database'
 import { desktopSessionCompanion } from './desktop-session-companion'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
@@ -289,7 +290,9 @@ export const handlePiDeviceRelayPresenceProgram = (
         request,
         params.workspaceId,
         dependencies,
-        'workspace.read'
+        'workspace.read',
+        undefined,
+        { cacheable: true }
       )
       const listed = yield* relayObjectResponseEffect(
         access.namespace,
@@ -336,7 +339,9 @@ export const handlePiDeviceRelayOctyHostProgram = (
         request,
         params.workspaceId,
         dependencies,
-        'workspace.read'
+        'workspace.read',
+        undefined,
+        { cacheable: request.method === 'GET' }
       )
       const noStore = { headers: { 'cache-control': 'private, no-store' } }
       if (request.method !== 'PUT') {
@@ -423,7 +428,9 @@ export const handlePiDeviceRelayMachinesProgram = (
         request,
         params.workspaceId,
         dependencies,
-        'workspace.read'
+        'workspace.read',
+        undefined,
+        { cacheable: true }
       )
       // One call to the relay object answers its three reads, alongside the machines read.
       const [relay, nodes] = yield* Effect.all(
@@ -620,7 +627,14 @@ export function relayAccessEffect(
     environment: RuntimeEnvironment
   }>,
   permission: 'runtime.invoke' | 'workspace.read' = 'runtime.invoke',
-  groupMember?: RelayGroupMemberCheck
+  groupMember?: RelayGroupMemberCheck,
+  options: Readonly<{
+    /**
+     * A polled `workspace.read` GET that answers from the relay object alone: a desktop session's
+     * allowed access may be kept in the isolate for a few seconds (`relay-access-cache.ts`).
+     */
+    cacheable?: boolean
+  }> = {}
 ): Effect.Effect<Response | RelayAccess> {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -628,12 +642,39 @@ export function relayAccessEffect(
       const rejected = guardDesktopWorkspaceRequest(request, environment)
       if (rejected) return rejected
       if (!UUID.test(workspaceId)) return workspaceUnavailableResponse(request)
+      const cacheKey =
+        options.cacheable && permission === 'workspace.read'
+          ? yield* settledStep(() => relayAccessCacheKey(request, workspaceId))
+          : null
+      const kept = cacheKey ? readRelayAccess<KeptRelayAccess>(cacheKey) : undefined
+      if (kept) {
+        // Kept only once `workspace.read` allowed this membership and the scope was found, so the
+        // same decision stands without asking again; the request's client is made only if a later
+        // step of the route reads the database.
+        const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
+        if (!namespace || !kept.scope) return workspaceUnavailableResponse(request, 503)
+        const controlPlaneWorkspaceId = kept.scope.workspaceId
+        return {
+          resolution: kept.resolution,
+          get database() {
+            return openDatabase()
+          },
+          namespace,
+          workspaceId: controlPlaneWorkspaceId,
+          principalId: `user:${kept.resolution.principal.userId}`,
+          adeaWorkspaceId: workspaceId,
+          membership: kept.membership,
+        }
+      }
       const database = openDatabase()
+      let sessionExpiresAt: number | undefined
       // A desktop session is resolved in the same statement as the membership and scope below
       // (adea#292); the session is refused under the same condition as its own lookup.
-      const companion = desktopSessionCompanion((db, lookup) =>
-        resolveDesktopSessionWithMembershipAndScope(db, lookup, workspaceId)
-      )
+      const companion = desktopSessionCompanion(async (db, lookup) => {
+        const read = await resolveDesktopSessionWithMembershipAndScope(db, lookup, workspaceId)
+        sessionExpiresAt = read.session?.expiresAt
+        return read
+      })
       const resolution = yield* resolveWorkspacePrincipalAtEdgeEffect(request, {
         database,
         desktopSessionRead: companion.desktopSessionRead,
@@ -670,6 +711,13 @@ export function relayAccessEffect(
       const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
       if (!namespace) return workspaceUnavailableResponse(request, 503)
       if (!scope) return workspaceUnavailableResponse(request)
+      // Only an allowed access read from a desktop session in this request is kept.
+      if (cacheKey && allowed && companion.for(resolution.principal))
+        rememberRelayAccess<KeptRelayAccess>(
+          cacheKey,
+          { resolution, membership, scope },
+          { sessionExpiresAt }
+        )
       return {
         resolution,
         database,
@@ -683,6 +731,12 @@ export function relayAccessEffect(
     })
   )
 }
+/** What a desktop session's allowed relay read access keeps in the isolate. */
+type KeptRelayAccess = Readonly<{
+  resolution: WorkspacePrincipalResolution
+  membership: WorkspaceMembership
+  scope: Awaited<ReturnType<typeof findWorkspaceMembershipAndScope>>['scope']
+}>
 /**
  * {@link relayAccess} inside a route program: a refusal it built becomes the route's answer, and
  * a failure it did not expect stays a defect. Both relay and device-sync programs use the native
@@ -693,7 +747,8 @@ const relayAccessRoute = (
   workspaceId: string,
   dependencies: RelayRouteDependencies,
   permission: 'runtime.invoke' | 'workspace.read' = 'runtime.invoke',
-  groupMember?: RelayGroupMemberCheck
+  groupMember?: RelayGroupMemberCheck,
+  options: Readonly<{ cacheable?: boolean }> = {}
 ) =>
   Effect.gen(function* () {
     const openDatabase = yield* provideRequestDatabase(requestDatabaseOpener)
@@ -704,7 +759,8 @@ const relayAccessRoute = (
       dependencies,
       { openDatabase, environment },
       permission,
-      groupMember
+      groupMember,
+      options
     )
   }).pipe(
     Effect.flatMap((access) =>
@@ -924,7 +980,9 @@ export const handlePiDeviceRelayKeyringReadProgram = (
         request,
         params.workspaceId,
         dependencies,
-        'workspace.read'
+        'workspace.read',
+        undefined,
+        { cacheable: true }
       )
       const url = new URL(request.url)
       // One read of the stored keyring serves the answer and, with `?approvers=1`, the devices that
