@@ -1223,7 +1223,12 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // +7 files over the caps above; startup 1,427,886 / 508,145, +4,013 raw; Chat 356,159 / 134,779,
   // +2,104 raw). The total's gzip adds the 459-byte macOS gap and rounds up to 256 bytes; Chat's
   // gzip keeps its 256 bytes over the measured build; the rest are set to the measured build.
-  total: { rawBytes: 9_196_200, gzipBytes: 3_126_272, fileCount: 748 },
+  // Unattended sign-out fix (Dec 21): the desktop restore keeps the session through any failure but
+  // ADEA's own refusal, and names why it signed out in a toast. Measured on Linux with
+  // `bun apps/desktop/scripts/client.ts` over main 85b694a: 9,197,542 / 3,126,254 / 748 (+1,342 raw
+  // / +497 gzip / +0 files; startup +0 raw / +6 gzip; Chat within its caps). The total's raw is set
+  // to the measured build; its gzip adds the 459-byte macOS gap and rounds up to 256 bytes.
+  total: { rawBytes: 9_197_542, gzipBytes: 3_126_784, fileCount: 748 },
   startup: { rawBytes: 1_427_886, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

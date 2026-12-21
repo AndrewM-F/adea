@@ -161,7 +161,10 @@ export function parseDesktopSessionRequest(
   trustedOrigins: readonly string[]
 ): DesktopSessionCredential {
   if (!trustedOrigins.includes(request.headers.get('origin') ?? '')) {
-    throw new DesktopSessionRefusedError('Desktop request origin is not trusted')
+    throw new DesktopSessionRefusedError(
+      'Desktop request origin is not trusted',
+      'untrusted_origin'
+    )
   }
   const authorization = request.headers.get('authorization') ?? ''
   const [scheme, credential, extra] = authorization.split(' ')
@@ -172,7 +175,7 @@ export function parseDesktopSessionRequest(
     !bounded(credential, 32, 512) ||
     !SESSION_ID.test(sessionId)
   ) {
-    throw new DesktopSessionRefusedError('Desktop session credential is invalid')
+    throw new DesktopSessionRefusedError('Desktop session credential is invalid', 'invalid')
   }
   return Object.freeze({ credential, sessionId })
 }

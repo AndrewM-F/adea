@@ -1,4 +1,9 @@
-import { decodeDesktopSession, type DesktopSessionBroker } from '@adea-ai/auth/desktop'
+import {
+  decodeDesktopSession,
+  DesktopSessionRefusalError,
+  isDesktopSessionRefusal,
+  type DesktopSessionBroker,
+} from '@adea-ai/auth/desktop'
 
 /**
  * The window's session broker with its refresh done by the shell (`desktop_user_session_refresh`),
@@ -20,14 +25,16 @@ export function withShellSessionRefresh(
       } catch {
         return broker.refresh(session)
       }
-      const result = answer as { status?: unknown; session?: unknown } | null
+      const result = answer as { status?: unknown; session?: unknown; reason?: unknown } | null
       if (result?.status === 'authenticated') {
         const refreshed = decodeDesktopSession(result.session)
         if (refreshed) return refreshed
       }
-      // The session manager keeps the sign-in through a TypeError (offline), and clears it on any
-      // other failure.
-      if (result?.status === 'refused') throw new Error('Desktop session was refused')
+      // The session manager signs out only on a refusal; anything else keeps the sign-in.
+      if (result?.status === 'refused')
+        throw new DesktopSessionRefusalError(
+          isDesktopSessionRefusal(result.reason) ? result.reason : 'refused'
+        )
       throw new TypeError('Desktop session could not be refreshed now')
     },
   }

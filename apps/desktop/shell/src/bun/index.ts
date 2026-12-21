@@ -93,7 +93,11 @@ import {
   describeSavedSignIn,
 } from '../desktop-auth-store'
 import { createDesktopSessionRefresher } from '../desktop-session-refresh'
-import { observeUserSessionWrites } from '../desktop-session-writes'
+import {
+  observeUserSessionWrites,
+  userSessionWriteLine,
+  type UserSessionWrite,
+} from '../desktop-session-writes'
 import {
   createIdentityCommandSurface,
   type DevRuntimeStatus,
@@ -812,13 +816,13 @@ if (authKeychain.problem) {
   shellLog(`desktop shell: the OS keyring is unavailable for sign-in (${authKeychain.problem})`)
 }
 // Set once the Pi device manager exists: a saved, refreshed or cleared sign-in reaches its relay.
-let onUserSessionWritten: (change: 'saved' | 'cleared') => void = () => undefined
+let onUserSessionWritten: (write: UserSessionWrite) => void = () => undefined
 const authStore = observeUserSessionWrites(
   createDesktopAuthStore({
     dataDir: DATA_DIR,
     port: authKeychain,
   }),
-  (change) => onUserSessionWritten(change)
+  (write) => onUserSessionWritten(write)
 )
 // Complete legacy migration before identity and Pi startup.
 await prepareDesktopAuthStore(authStore)
@@ -2169,28 +2173,27 @@ const piDevice = createPiDeviceManager({
 })
 wakeRelayApprovals = () => piDevice.wakeRelayApprovals()
 // A refresh rotates the credential and Adea refuses the old one at once, so the running relay
-// rounds take the new one now, not at the next relaunch. A new or cleared sign-in is written down.
+// rounds take the new one now, not at the next relaunch. A new sign-in is written down, and every
+// clear with its reason.
 let loggedSessionId: string | null | undefined
 try {
   loggedSessionId = loadDesktopSession()?.sessionId ?? null
 } catch {
   loggedSessionId = undefined
 }
-onUserSessionWritten = (change) => {
-  let sessionId: string | null = null
-  try {
-    sessionId = change === 'saved' ? (loadDesktopSession()?.sessionId ?? null) : null
-  } catch {
-    sessionId = null
+onUserSessionWritten = (write) => {
+  let sessionId: string | null | undefined = null
+  if (write.change === 'saved') {
+    try {
+      sessionId = loadDesktopSession()?.sessionId ?? null
+    } catch {
+      sessionId = undefined
+    }
   }
-  if (sessionId !== loggedSessionId) {
-    loggedSessionId = sessionId
-    shellLog(
-      sessionId
-        ? `desktop shell: a new sign-in was saved (the shell's identity is the ${identity.identityKind()} one)`
-        : 'desktop shell: the sign-in was cleared'
-    )
-  }
+  const line = userSessionWriteLine(write, loggedSessionId, sessionId, identity.identityKind())
+  if (line) shellLog(line)
+  if (write.change === 'cleared') loggedSessionId = null
+  else if (sessionId) loggedSessionId = sessionId
   if (!clientOnly) void piDevice.reconcile()
 }
 // A quit by signal (logout, Activity Monitor, `kill`) stops the Pi host and the Cortana add-on in

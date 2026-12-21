@@ -5,6 +5,7 @@ import {
   createUserWithAuthIdentity,
   createDesktopSessionRecord,
   findUserPrincipalsByAuthIdentity,
+  inspectDesktopSessionRecord,
   revokeDesktopSessionRecord,
   resolveDesktopSessionRecord,
   rotateDesktopSessionRecord,
@@ -96,12 +97,20 @@ function sessionStore(database: AgentHqDatabase, read?: DesktopSessionRead): Des
     resolve: (input) =>
       read ? read(database, input) : resolveDesktopSessionRecord(database, input),
     rotate: (input) => rotateDesktopSessionRecord(database, input),
+    inspect: (sessionId) => inspectDesktopSessionRecord(database, sessionId),
   }
 }
 
 /** The desktop session service over `database`, the request's client. */
-export function desktopSessionService(database: AgentHqDatabase, read?: DesktopSessionRead) {
-  return createDesktopSessionService({ store: sessionStore(database, read) })
+export function desktopSessionService(
+  database: AgentHqDatabase,
+  read?: DesktopSessionRead,
+  rotationKey?: string
+) {
+  return createDesktopSessionService({
+    store: sessionStore(database, read),
+    ...(rotationKey ? { rotationKey } : {}),
+  })
 }
 
 export async function resolveDesktopSessionPrincipal(
@@ -201,9 +210,12 @@ export function desktopExchangeResponse(
 }
 
 /**
- * Answers 401 only when the session itself is refused (malformed, unknown, revoked, expired or from
- * an untrusted origin): the desktop treats that as signed out. Any other failure, such as a
- * database outage, answers 503, which the desktop keeps its session through and retries.
+ * Answers 401 only when the session itself is refused (malformed, unknown, revoked, expired,
+ * superseded or from an untrusted origin), with the refusal's `reason`: the desktop signs out on a
+ * definitive one and says why. Any other failure, such as a database outage, answers 503, which the
+ * desktop keeps its session through and retries. A refresh asked again after its answer was lost
+ * (the Worker stopped after the rotation was stored) gets the same credential again, keyed on the
+ * auth secret.
  */
 export async function desktopSessionResponse(
   request: Request,
@@ -214,7 +226,11 @@ export async function desktopSessionResponse(
   const trustedOrigins = desktopTrustedOrigins(ports.environment)
   try {
     const credential = parseDesktopSessionRequest(request, trustedOrigins)
-    const service = desktopSessionService(ports.database())
+    const service = desktopSessionService(
+      ports.database(),
+      undefined,
+      ports.environment.AUTH_SECRET || undefined
+    )
     if (action === 'refresh') {
       const session = await service.refresh(credential)
       return Response.json(session, { headers: desktopCorsHeaders(origin, trustedOrigins) })
@@ -227,11 +243,9 @@ export async function desktopSessionResponse(
   } catch (error) {
     const refused = error instanceof DesktopSessionRefusedError
     return Response.json(
-      {
-        error: refused
-          ? 'Desktop session is unavailable'
-          : 'Desktop session service is unavailable',
-      },
+      refused
+        ? { error: 'Desktop session is unavailable', reason: error.reason }
+        : { error: 'Desktop session service is unavailable' },
       { headers: desktopCorsHeaders(origin, trustedOrigins), status: refused ? 401 : 503 }
     )
   }

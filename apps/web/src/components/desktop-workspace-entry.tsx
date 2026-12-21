@@ -16,7 +16,7 @@ import {
 import type { JSX } from '@solidjs/web'
 import { createAsyncResource } from '../lib/async-resource'
 import type { AgentHqApiClient, ApiWorkspaceDeleteResponse } from '@adea-ai/api-client'
-import type { DesktopSession } from '@adea-ai/auth/desktop'
+import type { DesktopSession, DesktopSessionState } from '@adea-ai/auth/desktop'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import type {
   WorkspacePlatformServices,
@@ -92,6 +92,7 @@ registerDesktopWindowOpacity()
 import { desktopRuntime } from '../lib/desktop-runtime'
 import { createDesktopSignInWait, desktopSignInRefusalMessage } from '../lib/desktop-sign-in-wait'
 import { desktopSignInFailure, desktopSignInFailureNote } from '../lib/desktop-sign-in-failure'
+import { desktopSessionEndedMessage } from '../lib/desktop-session-ended'
 import {
   DESKTOP_SIGN_IN_LINK_MESSAGE,
   startDesktopBrowserSignIn,
@@ -521,7 +522,7 @@ export function DesktopWorkspaceEntry(props: {
       requestIsCurrent: startupIsCurrent,
       openLocal: () =>
         openDeviceLocalWorkspace(undefined, temporaryCredential, startupIsCurrent, true),
-      restore: () => runtime.sessionManager.restore(),
+      restore: () => runtime.sessionManager.restore().then(noteEndedSession),
       openRestored: (restored) =>
         restored
           ? openRestoredWithRetry({
@@ -684,6 +685,14 @@ export function DesktopWorkspaceEntry(props: {
     signOutAccountStorage()
     await openWorkspace()
     return true
+  }
+
+  /** A restore that forgot the saved sign-in (ADEA refused it for good) says why, in a toast. */
+  function noteEndedSession(state: DesktopSessionState): DesktopSessionState {
+    const ended = state.status === 'unauthenticated' ? state.ended : undefined
+    const sentence = ended ? desktopSessionEndedMessage(ended) : undefined
+    if (sentence) setSignInIssue({ message: sentence })
+    return state
   }
 
   // 'waiting' is not busy: the browser may never answer, so Sign in stays available to retry (#267).

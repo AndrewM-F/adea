@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { DesktopAuthStore } from '../shell/src/desktop-auth-store'
-import { observeUserSessionWrites } from '../shell/src/desktop-session-writes'
+import {
+  observeUserSessionWrites,
+  userSessionClearReason,
+  userSessionWriteLine,
+} from '../shell/src/desktop-session-writes'
 
 function store(options: { flushed?: () => Promise<void>; refuse?: boolean } = {}) {
   let saved: unknown = null
@@ -32,7 +36,7 @@ describe('sign-in writes reach the Pi device manager', () => {
     // A refresh rotates the credential and Adea refuses the old one at once: the relay rounds of
     // this machine must take the new one, so every save and clear is announced.
     const changes: string[] = []
-    const observed = observeUserSessionWrites(store(), (change) => changes.push(change))
+    const observed = observeUserSessionWrites(store(), (write) => changes.push(write.change))
     observed.saveUserSession({ credential: 'rotated' })
     observed.clearUserSession()
     await tick()
@@ -46,8 +50,8 @@ describe('sign-in writes reach the Pi device manager', () => {
       flush = resolve
     })
     const changes: string[] = []
-    const observed = observeUserSessionWrites(store({ flushed: () => flushed }), (change) =>
-      changes.push(change)
+    const observed = observeUserSessionWrites(store({ flushed: () => flushed }), (write) =>
+      changes.push(write.change)
     )
     observed.saveUserSession({ credential: 'rotated' })
     await tick()
@@ -59,11 +63,47 @@ describe('sign-in writes reach the Pi device manager', () => {
 
   test('a refused write throws as before and announces nothing', async () => {
     const changes: string[] = []
-    const observed = observeUserSessionWrites(store({ refuse: true }), (change) =>
-      changes.push(change)
+    const observed = observeUserSessionWrites(store({ refuse: true }), (write) =>
+      changes.push(write.change)
     )
     expect(() => observed.saveUserSession({})).toThrow('malformed session')
     await tick()
     expect(changes).toEqual([])
+  })
+
+  test('a clear carries its reason; an unknown one is unspecified', async () => {
+    const writes: unknown[] = []
+    const observed = observeUserSessionWrites(store(), (write) => writes.push(write))
+    observed.clearUserSession('revoked')
+    observed.clearUserSession()
+    await tick()
+    expect(writes).toEqual([
+      { change: 'cleared', reason: 'revoked' },
+      { change: 'cleared', reason: 'unspecified' },
+    ])
+    expect(userSessionClearReason('superseded')).toBe('superseded')
+    expect(userSessionClearReason('rm -rf')).toBe('unspecified')
+    expect(userSessionClearReason(undefined)).toBe('unspecified')
+  })
+})
+
+describe('the shell-log line for a sign-in write', () => {
+  test('every clear names its reason', () => {
+    expect(
+      userSessionWriteLine({ change: 'cleared', reason: 'revoked' }, 'abc', null, 'user')
+    ).toBe('desktop shell: the sign-in was cleared (revoked)')
+    expect(
+      userSessionWriteLine({ change: 'cleared', reason: 'signed_out' }, null, null, 'user')
+    ).toBe('desktop shell: the sign-in was cleared again (signed_out)')
+  })
+
+  test('a save that reads back nothing is not logged as a clear', () => {
+    expect(userSessionWriteLine({ change: 'saved' }, 'abc', null, 'user')).toBe(
+      'desktop shell: a sign-in was saved, but reading it back found none'
+    )
+    expect(userSessionWriteLine({ change: 'saved' }, 'abc', 'abc', 'user')).toBeUndefined()
+    expect(userSessionWriteLine({ change: 'saved' }, 'abc', 'def', 'device')).toBe(
+      "desktop shell: a new sign-in was saved (the shell's identity is the device one)"
+    )
   })
 })

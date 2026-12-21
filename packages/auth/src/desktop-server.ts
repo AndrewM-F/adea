@@ -1,10 +1,11 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 
 import {
   isDesktopCallbackUri,
   type DesktopCallbackUri,
   type DesktopSession,
   type DesktopSessionExchangeInput,
+  type DesktopSessionRefusal,
 } from './desktop'
 
 const DEFAULT_CODE_TTL_MS = 60_000
@@ -67,7 +68,21 @@ export interface DesktopSessionStore {
       sessionId: string
     }>
   ): Promise<DesktopSessionRecord | null>
+  /**
+   * The session as stored, whatever credential it holds now, or null when there is none. Read only
+   * after a refresh is refused, to say why and to answer a refresh whose first answer was lost.
+   */
+  inspect?(sessionId: string): Promise<DesktopStoredSessionState | null>
 }
+
+/** A stored session's state, read after a refused refresh (`DesktopSessionStore.inspect`). */
+type DesktopStoredSessionState = Readonly<{
+  credentialDigest: string
+  expiresAt: number
+  revokedAt: number | null
+  /** When the row last changed: the last rotation, for a session that was refreshed. */
+  updatedAt: number
+}>
 
 export type DesktopSessionPrincipal = Readonly<{
   /** Provider email, carried so the allowlist can be re-checked at resolve. */
@@ -85,9 +100,15 @@ export type DesktopSessionCredential = Readonly<Pick<DesktopSession, 'credential
  * about the session, so a route maps it to a retryable status instead.
  */
 export class DesktopSessionRefusedError extends Error {
-  constructor(message = 'Desktop session is unavailable') {
+  readonly reason: DesktopSessionRefusal
+
+  constructor(
+    message = 'Desktop session is unavailable',
+    reason: DesktopSessionRefusal = 'invalid'
+  ) {
     super(message)
     this.name = 'DesktopSessionRefusedError'
+    this.reason = reason
   }
 }
 
@@ -191,8 +212,18 @@ export function createDesktopAuthorizationCodeBroker({
   }
 }
 
+function refused(reason: DesktopSessionRefusal) {
+  return new DesktopSessionRefusedError('Desktop session is unavailable', reason)
+}
+
 const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1_000
 const MAX_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1_000
+/**
+ * How long a refresh can be asked again and get the answer it already had. A desktop that never
+ * received that answer (the Worker stopped after the rotation was stored, the connection dropped)
+ * still holds the credential the rotation retired; its next tries come within a couple of minutes.
+ */
+const DESKTOP_REFRESH_REPLAY_MS = 5 * 60_000
 
 function toDesktopSession(record: DesktopSessionRecord, credential: string): DesktopSession {
   return Object.freeze({
@@ -207,19 +238,38 @@ function assertDesktopSession(session: DesktopSessionCredential) {
     assertBounded(session.credential, 'session credential', 32)
     assertBounded(session.sessionId, 'session ID', 16)
   } catch (error) {
-    throw new DesktopSessionRefusedError((error as Error).message)
+    throw new DesktopSessionRefusedError((error as Error).message, 'invalid')
   }
 }
 
 export function createDesktopSessionService({
   now = Date.now,
+  replayMs = DESKTOP_REFRESH_REPLAY_MS,
+  rotationKey,
   store,
   ttlMs = DEFAULT_SESSION_TTL_MS,
 }: {
   now?: () => number
+  /** How long a refresh may be asked again (`DESKTOP_REFRESH_REPLAY_MS`). */
+  replayMs?: number
+  /**
+   * A server secret. With it, the credential a refresh issues is derived from the one it retires,
+   * so the same refresh asked again (its answer was lost) is answered with the same credential
+   * instead of refused. Without it every credential is random and a lost answer signs the device
+   * out.
+   */
+  rotationKey?: string
   store: DesktopSessionStore
   ttlMs?: number
 }) {
+  // Only the server knows the key, so the presented credential alone never yields its successor.
+  const successor = (session: DesktopSessionCredential) =>
+    rotationKey
+      ? createHmac('sha256', rotationKey)
+          .update(`adea-desktop-refresh:v1\0${session.sessionId}\0${digest(session.credential)}`)
+          .digest('base64url')
+      : randomBytes(32).toString('base64url')
+
   if (!Number.isFinite(ttlMs) || ttlMs <= 0 || ttlMs > MAX_SESSION_TTL_MS) {
     throw new Error('Desktop session TTL is invalid')
   }
@@ -256,12 +306,12 @@ export function createDesktopSessionService({
         credentialDigest: digest(session.credential),
         sessionId: session.sessionId,
       })
-      if (!revoked) throw new DesktopSessionRefusedError()
+      if (!revoked) throw refused('revoked')
     },
     async refresh(session: DesktopSessionCredential): Promise<DesktopSession> {
       assertDesktopSession(session)
       const refreshedAt = now()
-      const credential = randomBytes(32).toString('base64url')
+      const credential = successor(session)
       const record = await store.rotate({
         credentialDigest: digest(session.credential),
         expiresAt: refreshedAt + ttlMs,
@@ -269,8 +319,25 @@ export function createDesktopSessionService({
         now: refreshedAt,
         sessionId: session.sessionId,
       })
-      if (!record) throw new DesktopSessionRefusedError()
-      return toDesktopSession(record, credential)
+      if (record) return toDesktopSession(record, credential)
+      if (!store.inspect) throw refused('superseded')
+      const stored = await store.inspect(session.sessionId)
+      if (!stored) throw refused('unknown')
+      if (stored.revokedAt !== null) throw refused('revoked')
+      if (stored.expiresAt <= refreshedAt) throw refused('expired')
+      // This refresh already rotated the session and its answer never arrived: the same answer
+      // again, nothing rotated, while it is recent.
+      if (
+        rotationKey &&
+        stored.updatedAt > refreshedAt - replayMs &&
+        matches(stored.credentialDigest, digest(credential))
+      )
+        return Object.freeze({
+          credential,
+          expiresAt: new Date(stored.expiresAt).toISOString(),
+          sessionId: session.sessionId,
+        })
+      throw refused('superseded')
     },
     async resolve(session: DesktopSessionCredential): Promise<DesktopSessionPrincipal | null> {
       assertDesktopSession(session)
@@ -294,7 +361,7 @@ export function createDesktopSessionService({
         credentialDigest: digest(session.credential),
         sessionId: session.sessionId,
       })
-      if (!revoked) throw new DesktopSessionRefusedError()
+      if (!revoked) throw refused('revoked')
     },
   }
 }

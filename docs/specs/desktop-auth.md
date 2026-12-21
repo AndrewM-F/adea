@@ -486,7 +486,19 @@ is retired only after its replacement has been verified in the keyring.
   within its startup timeout) keeps it and checks again after 3, 10, 30 and 60 seconds.
 - Network failure produces an explicit offline state. Stale credentials are not
   treated as authorization for cloud work.
-- Expired, revoked, or malformed sessions are cleared.
+- A saved session is cleared only when Adea refuses it for good: a 401 whose body names a refusal
+  (`reason`: `revoked`, `expired`, `unknown`, `superseded` or `invalid`; a server from before
+  reasons answers its exact `Desktop session is unavailable` body), or a saved value that is
+  malformed or past its end date. Every other answer keeps it and is retried: a 5xx (a Worker
+  over its CPU limit answers 503), a 400, 403 or 404 from a proxy, a gateway's page, a body that
+  is not a session, an `untrusted_origin` refusal, or a vault that did not answer.
+- Each clear writes its reason to the shell log (`the sign-in was cleared (<reason>)`). A clear
+  the person did not ask for shows a toast saying why, with Sign in.
+- A refresh whose answer was lost (the rotation was stored, then the Worker stopped or the
+  connection dropped) can be asked again with the retired credential for five minutes: the next
+  credential is derived from the retired one with the server's `AUTH_SECRET`, so the same refresh
+  gets the same answer and nothing rotates. After that window, or once the new credential has
+  itself been refreshed, the retired one is refused as `superseded`.
 - Sign-out and user-session revocation do **not** delete or revoke the separate
   RuntimeNode device credential.
 - The account allowlist (`ADEA_ALLOWED_EMAILS`) gates device sessions as well as

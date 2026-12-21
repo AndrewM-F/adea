@@ -30,6 +30,7 @@ function windowBroker(calls: string[]): DesktopSessionBroker {
 
 function restoreWith(answer: () => Promise<unknown>) {
   const calls: string[] = []
+  const cleared: unknown[] = []
   let stored: DesktopSession | null = saved
   const manager = createDesktopSessionManager({
     broker: withShellSessionRefresh(windowBroker(calls), async () => {
@@ -37,7 +38,8 @@ function restoreWith(answer: () => Promise<unknown>) {
       return answer()
     }),
     vault: {
-      clear: async () => {
+      clear: async (reason) => {
+        cleared.push(reason)
         stored = null
       },
       load: async () => stored,
@@ -46,7 +48,7 @@ function restoreWith(answer: () => Promise<unknown>) {
       },
     },
   })
-  return { calls, stored: () => stored, restore: () => manager.restore() }
+  return { calls, cleared, stored: () => stored, restore: () => manager.restore() }
 }
 
 test('the window restores the session the shell refreshed and saved', async () => {
@@ -62,10 +64,20 @@ test('a shell that could not reach Adea keeps the sign-in, offline', async () =>
   expect(run.stored()).toEqual(saved)
 })
 
-test('only a refusal from Adea signs the window out', async () => {
-  const run = restoreWith(async () => ({ status: 'refused' }))
-  expect(await run.restore()).toEqual({ status: 'unauthenticated' })
+test('only a refusal from Adea signs the window out, and says why', async () => {
+  const run = restoreWith(async () => ({ status: 'refused', reason: 'revoked' }))
+  expect(await run.restore()).toEqual({ ended: 'revoked', status: 'unauthenticated' })
   expect(run.stored()).toBeNull()
+  expect(run.cleared).toEqual(['revoked'])
+
+  const older = restoreWith(async () => ({ status: 'refused' }))
+  expect(await older.restore()).toEqual({ ended: 'refused', status: 'unauthenticated' })
+})
+
+test('a refusal for an untrusted origin keeps the sign-in', async () => {
+  const run = restoreWith(async () => ({ status: 'refused', reason: 'untrusted_origin' }))
+  expect(await run.restore()).toEqual({ reason: 'network_unavailable', status: 'offline' })
+  expect(run.stored()).toEqual(saved)
 })
 
 test('a shell without the command is refreshed from the window as before', async () => {

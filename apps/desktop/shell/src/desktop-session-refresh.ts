@@ -7,14 +7,20 @@
 // although the shell had just logged "found a saved sign-in". Here one refresh runs at a time, its
 // answer is saved by the process that outlives the page, and a window that presents a credential
 // the store has since replaced gets the replacement instead of a refusal.
-import { decodeDesktopSession, type DesktopSession } from '@adea-ai/auth/desktop'
+import {
+  decodeDesktopSession,
+  desktopSessionRefusalFromBody,
+  type DesktopSession,
+  type DesktopSessionRefusal,
+} from '@adea-ai/auth/desktop'
 
 import { cloudFetch } from './cloud-fetch'
 
 export type DesktopSessionRefreshResult =
   | Readonly<{ status: 'authenticated'; session: DesktopSession }>
   | Readonly<{ status: 'offline' }>
-  | Readonly<{ status: 'refused' }>
+  /** Adea refused the session for good (`reason`, or `refused` from a server too old to say). */
+  | Readonly<{ status: 'refused'; reason: DesktopSessionRefusal | 'refused' }>
 
 /**
  * A session this shell refreshed this recently is handed out again as it is: a page reload or a
@@ -41,8 +47,9 @@ export function createDesktopSessionRefresher(options: {
 
   async function refreshStored(): Promise<DesktopSessionRefreshResult> {
     const current = stored()
-    if (!current) return { status: 'refused' }
-    if (Date.parse(current.expiresAt) <= now()) return { status: 'refused' }
+    // Nothing readable in the store now (a sign-out meanwhile, or a keyring hiccup): unchecked.
+    if (!current) return { status: 'offline' }
+    if (Date.parse(current.expiresAt) <= now()) return { status: 'refused', reason: 'expired' }
     if (
       refreshed &&
       refreshed.sessionId === current.sessionId &&
@@ -65,25 +72,34 @@ export function createDesktopSessionRefresher(options: {
     } catch {
       return { status: 'offline' }
     }
-    if (response.status >= 500 || response.status === 408 || response.status === 429)
-      return { status: 'offline' }
     if (response.ok) {
       const next = decodeDesktopSession(await response.json().catch(() => null))
       if (!next) return { status: 'offline' }
-      await options.save(next)
+      // Adea has retired the old credential: the new one is the answer even if the store refused
+      // it, and the window saves it again (persistSession).
+      await Promise.resolve()
+        .then(() => options.save(next))
+        .catch(() => undefined)
       refreshed = { sessionId: next.sessionId, credential: next.credential, at: now() }
       return { status: 'authenticated', session: next }
     }
+    // Only a 401 naming a refusal ends the session. A 5xx (a Worker over its CPU limit), a 403 or
+    // 404 from a proxy, or a gateway's page say nothing about it.
+    const refusal =
+      response.status === 401
+        ? desktopSessionRefusalFromBody(await response.json().catch(() => null))
+        : undefined
+    if (!refusal) return { status: 'offline' }
     // Refused. A newer credential saved meanwhile (a sign-in, another refresh) is still good.
     const after = stored()
     if (after && after.credential !== current.credential) return replacement(after)
-    return { status: 'refused' }
+    return { status: 'refused', reason: refusal }
   }
 
   function replacement(session: DesktopSession): DesktopSessionRefreshResult {
     return Date.parse(session.expiresAt) > now()
       ? { status: 'authenticated', session }
-      : { status: 'refused' }
+      : { status: 'refused', reason: 'expired' }
   }
 
   return {
@@ -94,7 +110,7 @@ export function createDesktopSessionRefresher(options: {
      */
     refresh(presented: unknown): Promise<DesktopSessionRefreshResult> {
       const asked = decodeDesktopSession(presented)
-      if (!asked) return Promise.resolve({ status: 'refused' })
+      if (!asked) return Promise.resolve({ status: 'refused', reason: 'invalid' })
       let current: DesktopSession | null
       try {
         current = stored()

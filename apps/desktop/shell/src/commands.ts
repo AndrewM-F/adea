@@ -23,6 +23,7 @@ import {
   type DesktopAuthStore,
 } from './desktop-auth-store'
 import { desktopSignInFailureLine } from './auth-callback'
+import { userSessionClearReason } from './desktop-session-writes'
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
 import { NO_SYSTEM_THEME, type SystemThemeHost } from './system-theme'
 import type { WindowOpacityHost } from './window-opacity'
@@ -1043,8 +1044,10 @@ export function createCommandSurface(
       authStore.saveUserSession(args?.session)
       return finishAuth(null)
     },
-    desktop_user_session_clear: () => {
-      authStore.clearUserSession()
+    // The reason is an allowlisted code for the shell log (desktop-session-writes.ts).
+    desktop_user_session_clear: (args) => {
+      const reason = userSessionClearReason(args?.reason)
+      authStore.clearUserSession(reason === 'unspecified' ? undefined : reason)
       return finishAuth(null)
     },
     desktop_user_session_refresh: (args) => {
