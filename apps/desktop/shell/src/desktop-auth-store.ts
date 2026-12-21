@@ -33,6 +33,7 @@ import {
   encodeTemporaryWorkspaceCredential,
   type DesktopAuthorizationAttempt,
   type DesktopSession,
+  type DesktopSessionClearReason,
 } from '@adea-ai/auth/desktop'
 
 import { ACTIVE_DESKTOP_PROFILE, credentialServiceName } from './desktop-profile'
@@ -364,7 +365,8 @@ export type DesktopAuthStore = Readonly<{
   flushed?(): Promise<void>
   clearAuthorizationAttempt(): void
   clearTemporaryWorkspaceCredential(): void
-  clearUserSession(): void
+  /** `reason` is for the log only (desktop-session-writes.ts); the store ignores it. */
+  clearUserSession(reason?: DesktopSessionClearReason): void
   loadAuthorizationAttempt(): DesktopAuthorizationAttempt | null
   loadTemporaryWorkspaceCredential(): string | null
   loadUserSession(): DesktopSession | null

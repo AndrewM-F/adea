@@ -231,8 +231,90 @@ export type DesktopSession = Readonly<{
 
 export type DesktopSessionExchangeInput = DesktopAuthorizationExchange
 
+/**
+ * Why Adea refused a desktop session, as its 401 answer says (`reason`). Each but
+ * `untrusted_origin` is definitive: that credential can never work again, so the device signs out
+ * and says why. An untrusted origin is the server's configuration, not the session's state.
+ * - `invalid`: the request did not carry a well-formed session;
+ * - `untrusted_origin`: the request came from an origin the desktop lane does not trust;
+ * - `unknown`: no such session (the account was deleted, or the session never existed);
+ * - `revoked`: signed out (on this device, another one, or the website);
+ * - `expired`: the session reached its end;
+ * - `superseded`: a newer credential replaced this one, and the refresh that made it is too old to
+ *   answer again.
+ */
+export const DESKTOP_SESSION_REFUSALS = [
+  'invalid',
+  'untrusted_origin',
+  'unknown',
+  'revoked',
+  'expired',
+  'superseded',
+] as const
+export type DesktopSessionRefusal = (typeof DESKTOP_SESSION_REFUSALS)[number]
+
+export function isDesktopSessionRefusal(value: unknown): value is DesktopSessionRefusal {
+  return (DESKTOP_SESSION_REFUSALS as readonly unknown[]).includes(value)
+}
+
+/** A refusal that ends the sign-in. `untrusted_origin` says nothing about the session itself. */
+export function endsDesktopSession(reason: DesktopSessionRefusal | 'refused'): boolean {
+  return reason !== 'untrusted_origin'
+}
+
+/**
+ * Why this device forgot its saved sign-in. Written to the shell log with every clear, so an
+ * unexpected sign-out can be traced afterwards.
+ * - a server refusal (`DesktopSessionRefusal`), or `refused` from a server too old to say why;
+ * - `signed_out`: the person pressed Sign out;
+ * - `stored_invalid`: the saved value was unreadable;
+ * - `local_expiry`: the saved session's end date passed;
+ * - `account_check`: Settings › Delete account found the session gone.
+ */
+export type DesktopSessionClearReason =
+  | DesktopSessionRefusal
+  | 'refused'
+  | 'signed_out'
+  | 'stored_invalid'
+  | 'local_expiry'
+  | 'account_check'
+
+export const DESKTOP_SESSION_CLEAR_REASONS: readonly DesktopSessionClearReason[] = [
+  ...DESKTOP_SESSION_REFUSALS,
+  'refused',
+  'signed_out',
+  'stored_invalid',
+  'local_expiry',
+  'account_check',
+]
+
+/**
+ * Adea refused the session for good (its 401 named a definitive reason). The only refresh failure
+ * that signs the device out; every other failure keeps the session and tries again later.
+ */
+export class DesktopSessionRefusalError extends Error {
+  constructor(readonly reason: DesktopSessionRefusal | 'refused') {
+    super(`Desktop session was refused (${reason})`)
+    this.name = 'DesktopSessionRefusalError'
+  }
+}
+
+/**
+ * The refusal a 401 body names: its `reason`, or `refused` for the exact answer of a server too old
+ * to give one. Anything else (a proxy's or an access gateway's 401 page) is not a refusal.
+ */
+export function desktopSessionRefusalFromBody(
+  body: unknown
+): DesktopSessionRefusal | 'refused' | undefined {
+  if (!body || typeof body !== 'object') return undefined
+  const { error, reason } = body as { error?: unknown; reason?: unknown }
+  if (isDesktopSessionRefusal(reason)) return reason
+  return error === 'Desktop session is unavailable' ? 'refused' : undefined
+}
+
 export interface DesktopSessionVault {
-  clear(): Promise<void>
+  /** Forgets the saved session; `reason` goes to the shell log. */
+  clear(reason?: DesktopSessionClearReason): Promise<void>
   load(): Promise<DesktopSession | null>
   save(session: DesktopSession): Promise<void>
 }
@@ -284,16 +366,28 @@ export function createDesktopHttpSessionBroker({
     return response
   }
 
+  // A session request fails for good only on a 401 that names a refusal. Any other answer (a
+  // gateway's page, a 403 or 404 from a proxy, a body that is not a session) leaves it unchecked.
   async function authenticatedRequest(path: string, session: DesktopSession) {
-    const response = await request(path, {
+    const response = await fetch(new URL(path, origin), {
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
       headers: {
         authorization: `Desktop ${session.credential}`,
         'x-adea-desktop-session': session.sessionId,
       },
       method: 'POST',
     })
+    if (response.status === 401) {
+      const refusal = desktopSessionRefusalFromBody(await response.json().catch(() => null))
+      if (refusal) throw new DesktopSessionRefusalError(refusal)
+    }
+    if (!response.ok) throw new DesktopSessionUnavailableError(response.status)
     if (response.status === 204) return null
-    return parseDesktopSession(await response.json())
+    const body = await response.json().catch(() => null)
+    if (!decodeDesktopSession(body)) throw new DesktopSessionUnavailableError(response.status)
+    return parseDesktopSession(body)
   }
 
   return {
@@ -310,7 +404,7 @@ export function createDesktopHttpSessionBroker({
     },
     async refresh(session) {
       const refreshed = await authenticatedRequest('/api/auth/desktop/refresh', session)
-      if (!refreshed) throw new Error('Desktop session response is invalid')
+      if (!refreshed) throw new DesktopSessionUnavailableError(204)
       return refreshed
     },
     async revoke(session) {
@@ -326,11 +420,11 @@ export type DesktopSessionState =
    * credential store did not answer in time (`vault_unavailable`). Either way it is kept.
    */
   | Readonly<{ reason: 'network_unavailable' | 'vault_unavailable'; status: 'offline' }>
-  | Readonly<{ status: 'unauthenticated' }>
-
-function isNetworkUnavailable(error: unknown) {
-  return error instanceof TypeError || error instanceof DesktopSessionUnavailableError
-}
+  /**
+   * Signed out. `ended` says why when this restore forgot a saved sign-in: the window tells the
+   * person, since they did not press Sign out.
+   */
+  | Readonly<{ ended?: DesktopSessionClearReason; status: 'unauthenticated' }>
 
 export function createDesktopSessionManager({
   broker,
@@ -361,6 +455,12 @@ export function createDesktopSessionManager({
     }
   }
 
+  /** Forgets the saved sign-in during a restore, saying why. */
+  async function forget(ended: DesktopSessionClearReason) {
+    await vault.clear(ended).catch(() => undefined)
+    return { ended, status: 'unauthenticated' as const }
+  }
+
   async function persistSession(session: DesktopSession) {
     await vault.save(session).catch(() => undefined)
   }
@@ -384,32 +484,31 @@ export function createDesktopSessionManager({
     },
     restore(): Promise<DesktopSessionState> {
       return serialize(async () => {
-        let stored: DesktopSession | null
+        let value: unknown
         try {
-          const value = await loadVaultForStartup()
-          // A slow credential store says nothing about the sign-in: keep it and try again later,
-          // rather than opening signed out (a relaunch while the shell is still busy booting).
-          if (value === vaultLoadTimedOut)
-            return { reason: 'vault_unavailable' as const, status: 'offline' as const }
-          stored = value ? parseDesktopSession(value) : null
-          if (stored && Date.parse(stored.expiresAt) <= Date.now()) {
-            throw new Error('Desktop session expired')
-          }
+          value = await loadVaultForStartup()
         } catch {
-          await vault.clear().catch(() => undefined)
-          return { status: 'unauthenticated' as const }
+          // The credential store did not answer: that says nothing about the sign-in. Keep it.
+          return { reason: 'vault_unavailable' as const, status: 'offline' as const }
         }
-        if (!stored) return { status: 'unauthenticated' as const }
+        // A slow credential store says nothing about the sign-in: keep it and try again later,
+        // rather than opening signed out (a relaunch while the shell is still busy booting).
+        if (value === vaultLoadTimedOut)
+          return { reason: 'vault_unavailable' as const, status: 'offline' as const }
+        if (!value) return { status: 'unauthenticated' as const }
+        const stored = decodeDesktopSession(value)
+        if (!stored) return forget('stored_invalid')
+        if (Date.parse(stored.expiresAt) <= Date.now()) return forget('local_expiry')
         try {
           const session = await broker.refresh(stored)
           await persistSession(session)
           return { session, status: 'authenticated' as const }
         } catch (error) {
-          if (isNetworkUnavailable(error)) {
-            return { reason: 'network_unavailable' as const, status: 'offline' as const }
-          }
-          await vault.clear()
-          return { status: 'unauthenticated' as const }
+          // Only Adea's own definitive refusal signs out. A timeout, a 5xx (a Worker over its CPU
+          // limit), a proxy's page or any other surprise keeps the session for the next try.
+          if (error instanceof DesktopSessionRefusalError && endsDesktopSession(error.reason))
+            return forget(error.reason)
+          return { reason: 'network_unavailable' as const, status: 'offline' as const }
         }
       })
     },
@@ -419,7 +518,7 @@ export function createDesktopSessionManager({
         try {
           if (stored) await broker.revoke(stored)
         } finally {
-          await vault.clear()
+          await vault.clear('signed_out')
         }
       })
     },
@@ -432,7 +531,7 @@ export function createDesktopSessionManager({
       return serialize(async () => {
         const stored = await vault.load()
         if (stored?.sessionId !== sessionId) return false
-        await vault.clear()
+        await vault.clear('account_check')
         return true
       })
     },
@@ -442,7 +541,7 @@ export function createDesktopSessionManager({
           const stored = await vault.load()
           if (stored) await broker.logout(stored)
         } finally {
-          await vault.clear()
+          await vault.clear('signed_out')
         }
       })
     },

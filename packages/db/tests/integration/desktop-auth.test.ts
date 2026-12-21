@@ -6,6 +6,7 @@ import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import {
   consumeDesktopAuthorizationCode,
   createDesktopSessionRecord,
+  inspectDesktopSessionRecord,
   resolveDesktopSessionRecord,
   revokeDesktopSessionRecord,
   rotateDesktopSessionRecord,
@@ -80,12 +81,23 @@ describe.skipIf(!connectionUrl)('desktop auth persistence', () => {
         sessionId: session.sessionId,
       })
     ).toBeNull()
+    // After a refused refresh: the stored state says why, and when the last rotation was.
+    expect(await inspectDesktopSessionRecord(connection.db, session.sessionId)).toEqual({
+      credentialDigest: nextDigest,
+      expiresAt: now + 1_000_000,
+      revokedAt: null,
+      updatedAt: now,
+    })
+    expect(await inspectDesktopSessionRecord(connection.db, crypto.randomUUID())).toBeNull()
     expect(
       await revokeDesktopSessionRecord(connection.db, {
         credentialDigest: nextDigest,
         sessionId: session.sessionId,
       })
     ).toBe(true)
+    expect(
+      (await inspectDesktopSessionRecord(connection.db, session.sessionId))?.revokedAt
+    ).toBeNumber()
     expect(
       await rotateDesktopSessionRecord(connection.db, {
         credentialDigest: nextDigest,

@@ -131,7 +131,7 @@ function createAccountDirectoryClient(
 
 function createDesktopRuntime(cloudOrigin: string): DesktopRuntime {
   const sessionVault: DesktopSessionVault = {
-    clear: () => invoke('desktop_user_session_clear'),
+    clear: (reason) => invoke('desktop_user_session_clear', reason ? { reason } : undefined),
     load: () => invoke<DesktopSession | null>('desktop_user_session_load'),
     save: (session) => invoke('desktop_user_session_save', { session }),
   }

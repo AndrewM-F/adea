@@ -26,7 +26,7 @@ function callbackUrl(attempt: Awaited<ReturnType<typeof createDesktopAuthorizati
 }
 
 /** Restores a stored session through the HTTP broker while Adea answers with `status`. */
-async function restoreWith(status: number) {
+async function restoreWith(status: number, body: unknown = { error: 'unavailable' }) {
   let stored: DesktopSession | null = {
     credential: 'opaque-user-session-credential-0000001',
     expiresAt: '2030-01-01T00:00:00.000Z',
@@ -44,10 +44,16 @@ async function restoreWith(status: number) {
   const broker = createDesktopHttpSessionBroker({
     cloudOrigin,
     fetch: (async () =>
-      Response.json({ error: 'unavailable' }, { status })) as unknown as typeof fetch,
+      typeof body === 'string'
+        ? new Response(body, { status })
+        : Response.json(body, { status })) as unknown as typeof fetch,
   })
-  const state = await createDesktopSessionManager({ broker, vault }).restore()
-  return { kept: stored !== null, state }
+  const cleared: unknown[] = []
+  const state = await createDesktopSessionManager({
+    broker,
+    vault: { ...vault, clear: (reason) => (cleared.push(reason), vault.clear()) },
+  }).restore()
+  return { cleared, kept: stored !== null, state }
 }
 
 describe('desktop authorization boundary', () => {
@@ -317,20 +323,51 @@ describe('desktop session lifecycle', () => {
     expect(stored?.sessionId).toBe(sessionId)
   })
 
-  test('keeps the session through a server failure and clears it when Adea refuses it', async () => {
-    for (const status of [500, 502, 503, 504, 408, 429])
+  test('keeps the session through any failure that is not a refusal from Adea', async () => {
+    // 503 is what a Worker over its CPU limit (Cloudflare 1102) answers: the 06:16Z sign-out.
+    for (const status of [500, 502, 503, 504, 408, 429, 400, 403, 404])
       expect(await restoreWith(status)).toEqual({
+        cleared: [],
         kept: true,
         state: { reason: 'network_unavailable', status: 'offline' },
       })
-    for (const status of [400, 401, 403])
-      expect(await restoreWith(status)).toEqual({
-        kept: false,
-        state: { status: 'unauthenticated' },
+    // A 401 that is not Adea's refusal (an access gateway's page) and a 200 that is not a session.
+    for (const [status, body] of [
+      [401, '<html>Sign in to continue</html>'],
+      [401, { error: 'Unauthorized' }],
+      [200, '<html>challenge</html>'],
+      [200, { ok: true }],
+    ] as const)
+      expect(await restoreWith(status, body)).toEqual({
+        cleared: [],
+        kept: true,
+        state: { reason: 'network_unavailable', status: 'offline' },
       })
+    // An untrusted origin is the server's configuration, not the session's state.
+    expect(
+      await restoreWith(401, {
+        error: 'Desktop session is unavailable',
+        reason: 'untrusted_origin',
+      })
+    ).toMatchObject({ cleared: [], kept: true })
   })
 
-  test('clears a malformed protected session when vault loading fails', async () => {
+  test('clears the session only when Adea refuses it for good, and says why', async () => {
+    for (const reason of ['revoked', 'expired', 'unknown', 'superseded', 'invalid'] as const)
+      expect(await restoreWith(401, { error: 'Desktop session is unavailable', reason })).toEqual({
+        cleared: [reason],
+        kept: false,
+        state: { ended: reason, status: 'unauthenticated' },
+      })
+    // A server from before refusal reasons: its exact refusal still counts.
+    expect(await restoreWith(401, { error: 'Desktop session is unavailable' })).toEqual({
+      cleared: ['refused'],
+      kept: false,
+      state: { ended: 'refused', status: 'unauthenticated' },
+    })
+  })
+
+  test('keeps the saved sign-in, offline, when the vault fails to load', async () => {
     let cleared = false
     const vault: DesktopSessionVault = {
       clear: async () => {
@@ -351,8 +388,11 @@ describe('desktop session lifecycle', () => {
     }
 
     const manager = createDesktopSessionManager({ broker, vault })
-    await expect(manager.restore()).resolves.toEqual({ status: 'unauthenticated' })
-    expect(cleared).toBe(true)
+    await expect(manager.restore()).resolves.toEqual({
+      reason: 'vault_unavailable',
+      status: 'offline',
+    })
+    expect(cleared).toBe(false)
   })
 
   test('keeps the saved sign-in, offline, when the protected session vault does not answer', async () => {
@@ -407,13 +447,19 @@ describe('desktop session lifecycle', () => {
     }
 
     const manager = createDesktopSessionManager({ broker, vault })
-    await expect(manager.restore()).resolves.toEqual({ status: 'unauthenticated' })
+    await expect(manager.restore()).resolves.toEqual({
+      ended: 'stored_invalid',
+      status: 'unauthenticated',
+    })
     expect(cleared).toBe(true)
 
     cleared = false
     persisted = { ...persisted, expiresAt: '2030-01-01T00:00:00.000Z', sessionId: 'invalid-id' }
     const nextManager = createDesktopSessionManager({ broker, vault })
-    await expect(nextManager.restore()).resolves.toEqual({ status: 'unauthenticated' })
+    await expect(nextManager.restore()).resolves.toEqual({
+      ended: 'stored_invalid',
+      status: 'unauthenticated',
+    })
     expect(cleared).toBe(true)
   })
 

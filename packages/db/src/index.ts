@@ -241,6 +241,7 @@ export {
   revokeDesktopSessionRecord,
   resolveDesktopSessionRecord,
   rotateDesktopSessionRecord,
+  inspectDesktopSessionRecord,
   saveDesktopAuthorizationCode,
   type DesktopSessionLookup,
   type StoredDesktopAuthorizationCode,

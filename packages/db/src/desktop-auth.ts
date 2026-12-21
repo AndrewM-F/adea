@@ -137,6 +137,39 @@ export async function rotateDesktopSessionRecord(
   return row ? sessionFromRow(row) : null
 }
 
+/**
+ * A session's stored state whatever credential it holds, read only after a refresh was refused: to
+ * say why, and to answer again a refresh whose answer was lost (packages/auth desktop-server.ts).
+ */
+export async function inspectDesktopSessionRecord(
+  database: AgentHqDatabase,
+  sessionId: string
+): Promise<Readonly<{
+  credentialDigest: string
+  expiresAt: number
+  revokedAt: number | null
+  updatedAt: number
+}> | null> {
+  const [row] = await database
+    .select({
+      credentialDigest: desktopSessions.credentialDigest,
+      expiresAt: desktopSessions.expiresAt,
+      revokedAt: desktopSessions.revokedAt,
+      updatedAt: desktopSessions.updatedAt,
+    })
+    .from(desktopSessions)
+    .where(eq(desktopSessions.sessionId, sessionId))
+    .limit(1)
+  return row
+    ? Object.freeze({
+        credentialDigest: row.credentialDigest,
+        expiresAt: row.expiresAt.valueOf(),
+        revokedAt: row.revokedAt?.valueOf() ?? null,
+        updatedAt: row.updatedAt.valueOf(),
+      })
+    : null
+}
+
 /** What a desktop session lookup is keyed on: the presented session id and credential digest. */
 export type DesktopSessionLookup = Readonly<{
   credentialDigest: string
