@@ -372,6 +372,7 @@ const client = {
   listProjects: async () => [],
   listChannels: async () => [],
   listAgents: async () => [],
+  listAgentModelProfiles: async () => [],
   listTasks: async () => [],
   listArtifacts: async () => [],
   listArtifactsPage: async () => ({ artifacts: [] }),

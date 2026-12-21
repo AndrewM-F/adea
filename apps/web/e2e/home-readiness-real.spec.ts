@@ -147,23 +147,23 @@ async function expectOneLead(workspaceId: string) {
 const EXECUTION_PATH = /^\/api\/.*\/(lead-turn|lead-turns|prepare|progress)(\/|$)/
 
 /**
- * Home's one lead sweep: a GET of the workspace's turns that wait on the reader. It reads Adea's
- * own record of those turns from the database and calls no machine, so it is browsing, not
- * execution. Matched exactly: any other lead-turn request still counts as execution.
+ * Home reads its stored lead-turn list, including active turns for Tasks. These GETs
+ * query Adea's database without starting or contacting a machine. Match only the supported
+ * list queries; other lead-turn requests still count as execution.
  */
-function isAwaitingTurnsRead(entry: { method: string; url: string }): boolean {
+function isLeadTurnListRead(entry: { method: string; url: string }): boolean {
   const url = new URL(entry.url)
   return (
     entry.method === 'GET' &&
     /^\/api\/v1\/workspaces\/[^/]+\/lead-turns$/.test(url.pathname) &&
-    url.search === '?state=awaiting_input'
+    (url.search === '?state=awaiting_input' || url.search === '?state=active')
   )
 }
 
-/** Requests on an execution route, less Home's read of the turns waiting on the reader. */
+/** Requests on an execution route, less Home's read-only lead-turn list queries. */
 function executionRequests(seen: readonly { method: string; url: string }[]) {
   return seen.filter(
-    (entry) => EXECUTION_PATH.test(new URL(entry.url).pathname) && !isAwaitingTurnsRead(entry)
+    (entry) => EXECUTION_PATH.test(new URL(entry.url).pathname) && !isLeadTurnListRead(entry)
   )
 }
 
