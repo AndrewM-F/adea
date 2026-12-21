@@ -16,10 +16,13 @@ test.skipIf(process.env.FRESH_AUTH_ACCEPTANCE !== '1' && !process.env.FRESH_AUTH
       createDesktopAuthorizationAttempt,
       createDesktopAuthorizationUrl,
       createDesktopHttpSessionBroker,
+      DesktopSessionRefusalError,
     } = await import(source('desktop.ts'))
-    const { createDesktopAuthorizationCodeBroker, createDesktopSessionService } = await import(
-      source('desktop-server.ts')
-    )
+    const {
+      createDesktopAuthorizationCodeBroker,
+      createDesktopSessionService,
+      DesktopSessionRefusedError,
+    } = await import(source('desktop-server.ts'))
     const { parseDesktopExchangeRequest, parseDesktopSessionRequest, desktopCorsHeaders } =
       await import(source('desktop-http-server.ts'))
 
@@ -66,6 +69,12 @@ test.skipIf(process.env.FRESH_AUTH_ACCEPTANCE !== '1' && !process.env.FRESH_AUTH
           sessions.set(input.credentialDigest, { ...record, revokedAt: now })
           revocations++
           return true
+        },
+        async inspect(sessionId: string) {
+          const record = [...sessions.values()].find(
+            (candidate) => candidate.sessionId === sessionId
+          )
+          return record ? { expiresAt: record.expiresAt, revokedAt: record.revokedAt } : null
         },
       },
     })
@@ -114,11 +123,20 @@ test.skipIf(process.env.FRESH_AUTH_ACCEPTANCE !== '1' && !process.env.FRESH_AUTH
             response = new Response(null, { status: 204, headers: responseHeaders })
           }
         }
-      } catch {
-        response = Response.json(
-          { error: 'synthetic desktop request denied' },
-          { status: path.endsWith('/exchange') ? 400 : 401, headers: responseHeaders }
-        )
+      } catch (error) {
+        if (path.endsWith('/exchange')) {
+          response = Response.json(
+            { error: 'synthetic desktop request denied' },
+            { status: 400, headers: responseHeaders }
+          )
+        } else if (error instanceof DesktopSessionRefusedError) {
+          response = Response.json(
+            { error: 'Desktop session is unavailable', reason: error.reason },
+            { status: 401, headers: responseHeaders }
+          )
+        } else {
+          throw error
+        }
       }
       assert.equal(response.headers.get('cache-control'), 'no-store')
       assert.equal(
@@ -165,7 +183,11 @@ test.skipIf(process.env.FRESH_AUTH_ACCEPTANCE !== '1' && !process.env.FRESH_AUTH
     assert.notEqual(rotated.credential, session.credential)
     assert.equal(await service.resolve(session), null)
     for (requestOrigin of [null, 'https://hostile.example.test']) {
-      await assert.rejects(client.logout(rotated), /Desktop session service is unavailable/)
+      await assert.rejects(
+        client.logout(rotated),
+        (error: unknown) =>
+          error instanceof DesktopSessionRefusalError && error.reason === 'untrusted_origin'
+      )
       assert.equal(revocations, 0)
       assert.equal((await service.resolve(rotated))?.userId, 'synthetic-user')
     }
@@ -173,8 +195,10 @@ test.skipIf(process.env.FRESH_AUTH_ACCEPTANCE !== '1' && !process.env.FRESH_AUTH
     await client.logout(rotated)
     assert.equal(revocations, 1)
     assert.equal(await service.resolve(rotated), null)
-    await assert.rejects(client.refresh(rotated), /request failed/)
-    await assert.rejects(client.revoke(rotated), /request failed/)
+    const refusedAfterLogout = (error: unknown) =>
+      error instanceof DesktopSessionRefusalError && error.reason === 'revoked'
+    await assert.rejects(client.refresh(rotated), refusedAfterLogout)
+    await assert.rejects(client.revoke(rotated), refusedAfterLogout)
     assert.equal(revocations, 1)
     // PKCE callback binding, expiry and replay refusal through the shared
     // desktop authorization boundary (no native/browser shell required).
