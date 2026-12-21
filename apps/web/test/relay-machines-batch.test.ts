@@ -1,8 +1,8 @@
 // adea#292 (Dec 21): octy-web stays on Workers Free, 10 ms CPU per request. A window's machine
 // picker polled four routes (keyring, runtime-nodes, presence, Octy host), each resolving the
 // session and opening its own database connection. `relay/machines` answers all four from one
-// request. These tests run the real route, resolver and authorization with only the storage
-// below them replaced.
+// request; the desktop session's relay read access is kept in the isolate for at most 30 s. These
+// tests run the real routes, resolver and authorization with only the storage below them replaced.
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 import { Effect } from 'effect'
 
@@ -23,6 +23,7 @@ const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
 const USER_ID = 'user-real'
 const DESKTOP_ORIGIN = 'http://127.0.0.1:1420'
 const SESSION_A = '00000000-0000-4000-8000-0000000000d1'
+const SESSION_B = '00000000-0000-4000-8000-0000000000d2'
 const CREDENTIAL = `adea_tmp_${'A'.repeat(43)}`
 const DEVICE = `rnr_${'1'.repeat(26)}`
 const FAKE_DATABASE = { label: 'request-database' } as unknown as AgentHqDatabase
@@ -117,6 +118,7 @@ mock.module('@adea-ai/db', () => ({
     ]
   },
   runtimeNodeIdsOwnedBy: async () => new Set(['1', '3']),
+  revokeDesktopSessionRecord: async () => true,
 }))
 
 const actualDatabase = await import('../src/server/database')
@@ -129,7 +131,14 @@ mock.module('../src/server/database', () => ({
     ),
 }))
 
-const { handlePiDeviceRelayMachines } = await import('../src/server/pi-device-relay-routes')
+const {
+  handlePiDeviceRelayMachines,
+  handlePiDeviceRelayPresence,
+  handlePiDeviceRelayKeyringRead,
+  handlePiDeviceRelayOctyHost,
+} = await import('../src/server/pi-device-relay-routes')
+const cache = await import('../src/server/relay-access-cache')
+const { desktopSessionResponse } = await import('../src/server/desktop-auth')
 
 const namespace = {
   idFromName: (name: string) => name,
@@ -179,6 +188,7 @@ const guest = (route: string) =>
 const params = { workspaceId: WORKSPACE_ID }
 
 beforeEach(() => {
+  cache.clearRelayAccessCache()
   state.role = 'owner'
   state.inGroup = false
   state.desktopReads = 0
@@ -281,5 +291,111 @@ describe('relay/machines answers the four picker reads in one request', () => {
     expect(response.status).toBe(404)
     expect(state.relayPaths).toEqual([])
     expect(state.nodeReads).toBe(0)
+  })
+})
+
+describe("a desktop session's relay read access is kept in the isolate for at most 30 s", () => {
+  test('polled reads with the same credential resolve the session once', async () => {
+    for (const read of [
+      () => handlePiDeviceRelayPresence(desktop('relay/presence'), params, { namespace }),
+      () => handlePiDeviceRelayKeyringRead(desktop('relay/keyring'), params, { namespace }),
+      () => handlePiDeviceRelayOctyHost(desktop('relay/octy-host'), params, { namespace }),
+      () => handlePiDeviceRelayMachines(desktop('relay/machines'), params, { namespace }),
+    ])
+      expect((await read()).status).toBe(200)
+    expect(state.desktopReads).toBe(1)
+  })
+
+  test('another session or another credential is resolved on its own', async () => {
+    await handlePiDeviceRelayPresence(desktop('relay/presence'), params, { namespace })
+    await handlePiDeviceRelayPresence(desktop('relay/presence', SESSION_B), params, { namespace })
+    await handlePiDeviceRelayPresence(
+      desktop('relay/presence', SESSION_A, 'GET', 'e'.repeat(43)),
+      params,
+      { namespace }
+    )
+    expect(state.desktopReads).toBe(3)
+  })
+
+  test('sign-out drops the kept access, so the next read is refused at once', async () => {
+    expect(
+      (await handlePiDeviceRelayPresence(desktop('relay/presence'), params, { namespace })).status
+    ).toBe(200)
+    state.sessionLive = false
+    cache.forgetRelayAccess(SESSION_A)
+    expect(
+      (await handlePiDeviceRelayPresence(desktop('relay/presence'), params, { namespace })).status
+    ).toBe(401)
+    expect(state.desktopReads).toBe(2)
+  })
+
+  test("the sign-out route drops the session's kept access in its isolate", async () => {
+    await handlePiDeviceRelayPresence(desktop('relay/presence'), params, { namespace })
+    expect(cache.relayAccessCacheSize()).toBe(1)
+    const signedOut = await desktopSessionResponse(
+      desktop('../../../auth/desktop/logout'),
+      'logout',
+      {
+        database: () => FAKE_DATABASE,
+        environment: {},
+      }
+    )
+    expect(signedOut.status).toBe(204)
+    expect(cache.relayAccessCacheSize()).toBe(0)
+  })
+
+  test('a refusal is never kept', async () => {
+    state.sessionLive = false
+    await handlePiDeviceRelayPresence(desktop('relay/presence'), params, { namespace })
+    state.sessionLive = true
+    expect(
+      (await handlePiDeviceRelayPresence(desktop('relay/presence'), params, { namespace })).status
+    ).toBe(200)
+    expect(state.desktopReads).toBe(2)
+    state.role = null
+    cache.clearRelayAccessCache()
+    await handlePiDeviceRelayPresence(desktop('relay/presence'), params, { namespace })
+    await handlePiDeviceRelayPresence(desktop('relay/presence'), params, { namespace })
+    expect(state.desktopReads).toBe(4)
+  })
+
+  test('writes and browser sessions always resolve afresh', async () => {
+    await handlePiDeviceRelayPresence(desktop('relay/presence'), params, { namespace })
+    const put = new Request(path('relay/octy-host'), {
+      method: 'PUT',
+      headers: {
+        authorization: `Desktop ${'d'.repeat(43)}`,
+        origin: DESKTOP_ORIGIN,
+        'x-adea-desktop-session': SESSION_A,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ host: null }),
+    })
+    expect((await handlePiDeviceRelayOctyHost(put, params, { namespace })).status).toBe(200)
+    expect(state.desktopReads).toBe(2)
+    await handlePiDeviceRelayPresence(guest('relay/presence'), params, { namespace })
+    await handlePiDeviceRelayPresence(guest('relay/presence'), params, { namespace })
+    expect(cache.relayAccessCacheSize()).toBe(1)
+  })
+
+  test("an entry lapses after 30 s, and never outlives the session's own expiry", () => {
+    cache.rememberRelayAccess(`${SESSION_A}:k1`, 'kept', { now: 1_000 })
+    expect(cache.readRelayAccess(`${SESSION_A}:k1`, 1_000 + 29_999)).toBe('kept')
+    expect(cache.readRelayAccess(`${SESSION_A}:k1`, 1_000 + 30_000)).toBeUndefined()
+    cache.rememberRelayAccess(`${SESSION_A}:k2`, 'kept', { now: 1_000, sessionExpiresAt: 6_000 })
+    expect(cache.readRelayAccess(`${SESSION_A}:k2`, 5_999)).toBe('kept')
+    expect(cache.readRelayAccess(`${SESSION_A}:k2`, 6_000)).toBeUndefined()
+    cache.rememberRelayAccess(`${SESSION_A}:k3`, 'kept', { now: 1_000, sessionExpiresAt: 900 })
+    expect(cache.relayAccessCacheSize()).toBe(0)
+  })
+
+  test('the isolate keeps a bounded number of entries, oldest out first', () => {
+    for (let index = 0; index <= cache.RELAY_ACCESS_MAX_ENTRIES; index += 1)
+      cache.rememberRelayAccess(`s${index}:k`, index)
+    expect(cache.relayAccessCacheSize()).toBe(cache.RELAY_ACCESS_MAX_ENTRIES)
+    expect(cache.readRelayAccess('s0:k')).toBeUndefined()
+    expect(cache.readRelayAccess(`s${cache.RELAY_ACCESS_MAX_ENTRIES}:k`)).toBe(
+      cache.RELAY_ACCESS_MAX_ENTRIES
+    )
   })
 })

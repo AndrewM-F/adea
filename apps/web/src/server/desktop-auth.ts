@@ -33,6 +33,8 @@ import { requestDatabaseOpener } from './effect/database'
 import { RuntimeConfig, type RuntimeEnvironment } from './effect/runtime-config'
 import { Effect } from 'effect'
 
+import { forgetRelayAccess } from './relay-access-cache'
+
 export { desktopTrustedOrigins } from './desktop-workspace'
 
 /**
@@ -216,8 +218,13 @@ export async function desktopSessionResponse(
 ) {
   const origin = request.headers.get('origin') ?? ''
   const trustedOrigins = desktopTrustedOrigins(ports.environment)
+  let sessionId: string | undefined
   try {
     const credential = parseDesktopSessionRequest(request, trustedOrigins)
+    // A relay read this isolate kept for the session ends with it (relay-access-cache.ts); it is
+    // dropped again once the action settles, in case a read kept it meanwhile.
+    sessionId = credential.sessionId
+    forgetRelayAccess(sessionId)
     const service = desktopSessionService(ports.database())
     if (action === 'refresh') {
       const session = await service.refresh(credential)
@@ -236,5 +243,7 @@ export async function desktopSessionResponse(
         : { error: 'Desktop session service is unavailable' },
       { headers: desktopCorsHeaders(origin, trustedOrigins), status: refused ? 401 : 503 }
     )
+  } finally {
+    forgetRelayAccess(sessionId)
   }
 }
