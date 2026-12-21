@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { QueryClient } from '@tanstack/solid-query'
 
-import { taskMutationOptions, taskQueryKeys, taskQueryOptions } from '../../src'
+import { taskMutationOptions, taskQueryKeys, taskQueryOptions, watchTaskListRoute } from '../../src'
 
 const taskMoveInput = (taskId: string) => ({
   command: { expectedVersion: 1, idempotencyKey: taskId, requestId: taskId },
@@ -261,5 +261,38 @@ describe('Task query contracts', () => {
       { id: 'task-1', version: 1 },
       { id: 'task-2', title: 'New card', version: 1 },
     ])
+  })
+})
+
+describe('Task list route (Dec 21 walk: "No tasks yet" after a reload)', () => {
+  test('reads the workspace’s Tasks again when the client changes where it serves them', async () => {
+    let listener: ((workspaceId: string) => void) | undefined
+    let stopped = false
+    const client = {
+      onLocalAgentChange: (next: (workspaceId: string) => void) => {
+        listener = next
+        return () => {
+          stopped = true
+        }
+      },
+    }
+    const queryClient = new QueryClient()
+    const listKey = taskQueryKeys.list('workspace-1')
+    const otherKey = taskQueryKeys.list('workspace-2')
+    // An empty list read on the old route (this machine's store, which never had these Tasks).
+    queryClient.setQueryData(listKey, [])
+    queryClient.setQueryData(otherKey, [])
+    const stop = watchTaskListRoute(client as never, queryClient, () => 'workspace-1')
+    listener?.('workspace-2')
+    expect(queryClient.getQueryState(otherKey)?.isInvalidated).toBe(false)
+    listener?.('workspace-1')
+    await Promise.resolve()
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true)
+    stop?.()
+    expect(stopped).toBe(true)
+  })
+
+  test('a client without routes is left alone', () => {
+    expect(watchTaskListRoute({} as never, new QueryClient(), () => 'workspace-1')).toBeUndefined()
   })
 })

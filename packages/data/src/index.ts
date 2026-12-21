@@ -3,7 +3,7 @@ import type { AccountDirectoryApiClient } from '@adea-ai/api-client/account-dire
 import type { AccountDirectoryPageInput } from '@adea-ai/types/account-directory'
 import type { AgentSummary, ArtifactSummary, ChannelSummary, TaskSummary } from '@adea-ai/types'
 import { type QueryClient, type QueryFunctionContext, useQueryClient } from '@tanstack/solid-query'
-import { createEffect, createMemo, createSignal } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { useMutation, useQueries, useQuery } from './use-query'
 import {
   appendArtifactPage,
@@ -1371,7 +1371,27 @@ export function useTaskListQuery(
   client: AgentHqApiClient,
   workspaceId?: MaybeAccessor<string | undefined>
 ) {
+  const stop = watchTaskListRoute(client, useQueryClient(), () => resolveAccessor(workspaceId))
+  if (stop) onCleanup(stop)
   return useQuery(() => taskQueryOptions.list(client, resolveAccessor(workspaceId)))
+}
+
+/**
+ * Reads a workspace's Tasks again when the client starts or stops serving it from this machine
+ * (signed out, the cloud unreachable at launch, signed in again). A list read on the old route
+ * answered for a store that never had the workspace's Tasks: after a reload the Tasks sidebar
+ * said "No tasks yet" and every Kanban column read 0 (Dec 21 walk). Returns the unsubscribe, or
+ * undefined for a client without routes (test doubles).
+ */
+export function watchTaskListRoute(
+  client: Pick<AgentHqApiClient, 'onLocalAgentChange'> | Partial<AgentHqApiClient>,
+  queryClient: QueryClient,
+  workspaceId: () => string | undefined
+): (() => void) | undefined {
+  return client.onLocalAgentChange?.((changed) => {
+    if (!changed || changed !== workspaceId()) return
+    void queryClient.invalidateQueries({ queryKey: taskQueryKeys.all(changed) })
+  })
 }
 /**
  * Puts a Task the caller already wrote (the desktop's task runner, which writes through the client
