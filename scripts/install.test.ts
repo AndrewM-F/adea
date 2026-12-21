@@ -32,6 +32,7 @@ let daily = 'v0.112.0'
 let pretty = true
 // The ledger (index.json) the release scripts keep; undefined answers 404.
 let ledger: unknown
+let manifestOverride: unknown
 const requests: string[] = []
 // One CLI archive per tag, each holding adea-cli-<tag>-linux-x64/bin/adea.
 const cliTags = ['v0.111.0', 'v0.112.0', 'v0.113.0']
@@ -102,6 +103,7 @@ beforeAll(async () => {
     if (url.pathname === '/releases/index.json' && ledger !== undefined) return send(ledger)
     if (download && download[2] === `Adea-${download[1]}-macos-arm64.dmg`)
       return response.end(archive)
+    if ((pointer || byTag) && manifestOverride !== undefined) return send(manifestOverride)
     if (pointer) {
       const found = find(pointer[1] === 'daily' ? daily : latest)
       if (found) return send(found)
@@ -320,6 +322,31 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     const missing = await install({ ADEA_VERSION: 'v0.0.1' })
     expect(missing.code).toBe(1)
     expect(missing.output).toContain('there is no Adea release v0.0.1')
+  })
+
+  test('rejects an invalid channel manifest and a mismatched explicit release before downloading', async () => {
+    releases = [release('v0.111.0'), release('v0.112.0')]
+    try {
+      manifestOverride = { assets: [] }
+      for (const channel of ['stable', 'daily']) {
+        const invalid = await install({ ADEA_CHANNEL: channel })
+        expect(invalid.code).toBe(1)
+        expect(invalid.output).toContain(
+          'the release lookup returned no tag; check the release manifest'
+        )
+        expect(invalid.output).toContain('set ADEA_VERSION to an exact published release')
+        expect(requests).not.toContain('/releases/index.json')
+        expect(() => readFileSync(marker)).toThrow()
+      }
+      manifestOverride = release('v0.112.0')
+      const mismatch = await install({ ADEA_VERSION: 'v0.111.0' })
+      expect(mismatch.code).toBe(1)
+      expect(mismatch.output).toContain('release manifest for v0.111.0 names v0.112.0')
+      expect(requests).not.toContain(`/releases/v0.112.0/Adea-v0.112.0-${build}`)
+      expect(() => readFileSync(marker)).toThrow()
+    } finally {
+      manifestOverride = undefined
+    }
   })
 
   test('refuses a download whose digest does not match', async () => {

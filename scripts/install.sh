@@ -234,9 +234,12 @@ fi
 tag="$(json_lines "$release" | sed -n 's/^ *"tag": *"\([^"]*\)" *$/\1/p' | head -n 1)"
 case "$tag" in
   v[0-9]*.[0-9]*.[0-9]*) ;;
-  *) fail "the release lookup returned no tag" ;;
+  *) fail "the release lookup returned no tag; check the release manifest or set ADEA_VERSION to an exact published release" ;;
 esac
 case "$tag" in */* | *..*) fail "the release lookup returned no tag" ;; esac
+if [ -n "$version" ] && [ "$tag" != "$version" ]; then
+  fail "release manifest for ${version} names ${tag}; refusing to install a different release"
+fi
 if [ "$product" = server ]; then
   # The Adea Server archive holds one directory named after it: <root>/bin/adea runs it.
   build="${platform} Adea Server"
