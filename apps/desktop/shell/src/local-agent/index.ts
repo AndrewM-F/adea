@@ -98,6 +98,7 @@ export function createDeviceLocalAgent(
     dataDir: string
     credentialStore: VaultKeyStore
     messagingSecrets?: DesktopAuthKeychainPort
+    trustedTaskWorkspaceId?: () => string | undefined
     authorizeMessaging?: (workspaceId: string) => boolean
     host: () => (PiDeviceLocalHost & LocalHostTarget) | undefined
     /** The host's manager: why it is not serving, and Settings › Providers' Start. */
@@ -133,6 +134,7 @@ export function createDeviceLocalAgent(
   return createLocalAgent({
     store,
     messagingSecrets: options.messagingSecrets,
+    trustedTaskWorkspaceId: options.trustedTaskWorkspaceId,
     authorizeMessaging: options.authorizeMessaging,
     scope: () => {
       if (!scope) {

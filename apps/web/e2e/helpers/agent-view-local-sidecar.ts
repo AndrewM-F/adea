@@ -128,6 +128,7 @@ const messagingFetch = (async (input, init) => {
 const agent = createLocalAgent({
   store: openLocalAgentStore(':memory:'),
   scope: () => ({ identity, pairing }),
+  trustedTaskWorkspaceId: () => workspaceId,
   host: () => running,
   keyHost: () => running,
   fetchImpl: messagingFetch,

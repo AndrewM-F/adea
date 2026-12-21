@@ -274,9 +274,11 @@ test('no account: delegate to a child and read its conclusion in the conversatio
   const threads = await openConversationTaskDetail(page)
   await expect(threads.getByText('Ready for review').first()).toBeVisible({ timeout: 90_000 })
   // The child ran on this machine and its conclusion is delivered to the conversation.
-  await expect(page.getByText('Local child conclusion: ferries run twice a day.')).toBeVisible({
-    timeout: 60_000,
-  })
+  await expect(
+    page
+      .getByRole('log', { name: 'Octy message history' })
+      .getByText('Local child conclusion: ferries run twice a day.', { exact: true })
+  ).toBeVisible({ timeout: 60_000 })
   await expect(page.locator('body')).not.toContainText(/sign in again|signed out|session expired/i)
   expect(errors).toEqual([])
 })

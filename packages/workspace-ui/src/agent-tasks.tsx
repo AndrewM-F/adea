@@ -184,6 +184,11 @@ const AWAITING_POLL_MS = 15_000
 const TURN_POLL_MS = 30_000
 const FOLLOWED_TASKS = 24
 
+function observeWhileAttended(tick: () => void, period: number): () => void {
+  tick()
+  return visibleInterval(tick, period)
+}
+
 function readExpanded(): boolean {
   try {
     return window.localStorage.getItem(EXPANDED_STORAGE_KEY) === '1'
@@ -263,21 +268,18 @@ export function AgentTasks(props: {
     const workspaceId = props.workspaceId
     if (!workspaceId) return
     try {
-      const response = await props.client.getAwaitingLeadTurns(workspaceId)
-      if (workspaceId !== props.workspaceId || !Array.isArray(response.leadTurns)) return
-      setAwaiting(new Set(response.leadTurns.map((turn) => turn.channelId)))
+      const { leadTurns } = await props.client.getAwaitingLeadTurns(workspaceId)
+      if (workspaceId !== props.workspaceId || !Array.isArray(leadTurns)) return
+      setAwaiting(new Set(leadTurns.map((turn) => turn.channelId)))
     } catch {
       // Keep what was last read: a dropped poll is no news.
     }
   }
   const active = useViewActive()
-  const awaitingWorkspace = createMemo(() =>
-    active() && props.workspaceId ? props.workspaceId : undefined
-  )
+  const awaitingWorkspace = createMemo(() => (active() ? props.workspaceId : undefined))
   createEffect(awaitingWorkspace, (workspaceId) => {
     if (!workspaceId) return
-    void readAwaiting()
-    return visibleInterval(() => void readAwaiting(), AWAITING_POLL_MS)
+    return observeWhileAttended(readAwaiting, AWAITING_POLL_MS)
   })
 
   // Each In progress task's latest turn, read while the sidebar shows: a turn that finished makes
@@ -298,10 +300,10 @@ export function AgentTasks(props: {
     const read = await Promise.all(
       channels.map(async (channel) => {
         try {
-          const response = await props.client.getChannelLeadTurns(workspaceId, channel, {
+          const { leadTurns } = await props.client.getChannelLeadTurns(workspaceId, channel, {
             limit: 1,
           })
-          const state = Array.isArray(response.leadTurns) ? response.leadTurns[0]?.state : undefined
+          const state = Array.isArray(leadTurns) ? leadTurns[0]?.state : undefined
           return [channel, taskTurnSignal(state)] as const
         } catch {
           return [channel, turnSignals().get(channel)] as const
@@ -311,9 +313,8 @@ export function AgentTasks(props: {
     if (workspaceId !== props.workspaceId) return
     const next = new Map(read)
     const current = turnSignals()
-    const same =
-      next.size === current.size && [...next].every(([key, value]) => current.get(key) === value)
-    if (!same) setTurnSignals(next)
+    if (next.size !== current.size || [...next].some(([key, value]) => current.get(key) !== value))
+      setTurnSignals(next)
   }
   const followKey = createMemo(() =>
     active() && props.workspaceId && followedChannels()
@@ -324,8 +325,7 @@ export function AgentTasks(props: {
     if (!key) return
     const [workspaceId, joined] = key.split('\u0001') as [string, string]
     const channels = joined.split('\u0000')
-    void readTurns(workspaceId, channels)
-    return visibleInterval(() => void readTurns(workspaceId, channels), TURN_POLL_MS)
+    return observeWhileAttended(() => void readTurns(workspaceId, channels), TURN_POLL_MS)
   })
 
   // ---- Jobs the lead spins off ---------------------------------------------------------------
@@ -334,20 +334,24 @@ export function AgentTasks(props: {
   // makes), so a job appears here, and on the board, without opening its conversation.
   const observeJobs = async (workspaceId: string) => {
     try {
-      const response = await props.client.getActiveLeadTurns(workspaceId)
-      if (workspaceId !== props.workspaceId || !Array.isArray(response.leadTurns)) return
+      const { leadTurns } = await props.client.getActiveLeadTurns(workspaceId)
+      if (workspaceId !== props.workspaceId || !Array.isArray(leadTurns)) return
       await Promise.all(
-        response.leadTurns.map((turn) => readLeadChildren(props.client, workspaceId, turn.intentId))
+        leadTurns.map((turn) => readLeadChildren(props.client, workspaceId, turn.intentId))
       )
-      if (workspaceId === props.workspaceId && response.leadTurns.length) props.tasks?.refresh()
+      // A local turn may finish between sweeps, leaving a task only the conversation observed.
+      if (
+        workspaceId === props.workspaceId &&
+        (leadTurns.length || props.client.hasLocalAgent?.(workspaceId))
+      )
+        props.tasks?.refresh()
     } catch {
       // A dropped poll is no news; the next one observes the same jobs.
     }
   }
   createEffect(awaitingWorkspace, (workspaceId) => {
     if (!workspaceId) return
-    void observeJobs(workspaceId)
-    return visibleInterval(() => void observeJobs(workspaceId), TURN_POLL_MS)
+    return observeWhileAttended(() => void observeJobs(workspaceId), TURN_POLL_MS)
   })
 
   // ---- The list ------------------------------------------------------------------------------
