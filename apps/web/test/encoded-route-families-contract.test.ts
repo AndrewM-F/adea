@@ -86,6 +86,20 @@ describe('route family encoded contracts', () => {
     expect(familyProblems('relayPresence', relayPresenceBody)).toEqual([])
   })
 
+  test('Agent detail permits optional memory capability and model profile without widening the shape', () => {
+    const agent = { ...agentBody.agent, keepsMemory: true, modelProfileId: 'model_profile_1' }
+    expect(familyProblems('agent', { agent })).toEqual([])
+    expect(familyProblems('agent', { agent: { ...agent, keepsMemory: 'true' } })).toEqual([
+      'agent.agent.keepsMemory: not a boolean',
+    ])
+    expect(familyProblems('agent', { agent: { ...agent, modelProfileId: null } })).toEqual([
+      'agent.agent.modelProfileId: not a string',
+    ])
+    expect(familyProblems('agent', { agent: { ...agent, unexpected: true } })).toEqual([
+      'agent.agent: unexpected key unexpected',
+    ])
+  })
+
   test('an unlisted key, including a serialized Effect tag, is a contract break', () => {
     expect(
       familyProblems('workspace', {

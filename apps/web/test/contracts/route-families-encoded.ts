@@ -95,6 +95,8 @@ export const agentSummary = obj(
   },
   {
     isWorkspaceLead: bool,
+    keepsMemory: bool,
+    modelProfileId: str,
     avatarRef: str,
     characterRef: str,
     revision: num,
