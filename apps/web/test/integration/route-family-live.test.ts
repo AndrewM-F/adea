@@ -18,12 +18,14 @@ import { Effect } from 'effect'
 import {
   archiveWorkspace,
   createAgent,
+  createAgentModelProfile,
   createDatabase,
   createProject,
   createTask,
   createTemporaryUserSession,
   createWorkspaceWithOwner,
   ensureWorkspaceLead,
+  setAgentModelProfile,
   type DatabaseConnection,
   type UserPrincipalRef,
 } from '@adea-ai/db'
@@ -133,14 +135,32 @@ describe.skipIf(!connectionUrl)('route family bodies on the live database', () =
     expect(members.status).toBe(200)
     expect(familyProblems('workspaceMembers', await members.json())).toEqual([])
 
-    const agent = await (
-      await load(`${ROUTES}/agents/$agentId`)
-    ).Route.server.handlers.GET!({
-      request: as(`/api/v1/workspaces/${workspaceId}/agents/${agentId}`),
-      params: { workspaceId, agentId },
-    })
+    const getAgent = (await load(`${ROUTES}/agents/$agentId`)).Route.server.handlers.GET!
+    const readAgent = () =>
+      getAgent({
+        request: as(`/api/v1/workspaces/${workspaceId}/agents/${agentId}`),
+        params: { workspaceId, agentId },
+      })
+    const agent = await readAgent()
     expect(agent.status).toBe(200)
-    expect(familyProblems('agent', await agent.json())).toEqual([])
+    const defaultAgent = await agent.json()
+    expect(familyProblems('agent', defaultAgent)).toEqual([])
+    expect(defaultAgent.agent).toHaveProperty('keepsMemory', true)
+    expect(defaultAgent.agent).not.toHaveProperty('modelProfileId')
+
+    const [profile] = await createAgentModelProfile(connection!.db, workspaceId, owner, {
+      name: 'Live model profile',
+      connectionRef: 'live-connection',
+      providerModel: 'live-model',
+      thinkingLevel: 'low',
+    })
+    if (!profile) throw new Error('model profile fixture was not created')
+    await setAgentModelProfile(connection!.db, workspaceId, agentId, owner, profile.id)
+    const configured = await readAgent()
+    expect(configured.status).toBe(200)
+    const configuredAgent = await configured.json()
+    expect(familyProblems('agent', configuredAgent)).toEqual([])
+    expect(configuredAgent.agent).toHaveProperty('modelProfileId', profile.id)
 
     const task = await (
       await load(`${ROUTES}/tasks/$taskId`)
