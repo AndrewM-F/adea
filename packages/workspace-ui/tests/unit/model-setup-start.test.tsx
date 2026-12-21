@@ -1,35 +1,12 @@
 // Agent view › Octy chat › "Pi host isn't running" › Start Pi host. A refused Start used to leave
 // only a console line; it now says why in a toast and leaves the button ready for another try.
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 
 GlobalRegistrator.register()
 
-// Record toasts instead of mounting a toaster; the real module goes back afterwards.
-const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
-const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
-const toasts: { tone: string; title: string; description?: string }[] = []
-let toastId = 0
-const shown = (tone: string) => (title: string, options?: { description?: string }) => {
-  toasts.push({
-    tone,
-    title,
-    ...(options?.description ? { description: options.description } : {}),
-  })
-  return ++toastId
-}
-mock.module(TOAST_MODULE, () => ({
-  ...realToastModule,
-  toast: {
-    ...realToastModule.toast,
-    error: shown('error'),
-    warning: shown('warning'),
-    info: shown('info'),
-    success: shown('success'),
-    dismiss: () => undefined,
-  },
-}))
+const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
@@ -41,10 +18,9 @@ const disposers: (() => void)[] = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
-  toasts.length = 0
+  clearRecordedToasts()
 })
 afterAll(async () => {
-  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -106,9 +82,9 @@ describe('Start Pi host', () => {
     await until(() => Boolean(startButton(host)), 'the Start Pi host button')
 
     startButton(host)!.click()
-    await until(() => toasts.length > 0, 'the toast')
+    await until(() => recordedToasts.length > 0, 'the toast')
     expect(starts).toEqual(['wsp_1'])
-    expect(toasts).toEqual([
+    expect(recordedToasts).toEqual([
       {
         tone: 'error',
         title: PI_HOST_START_FAILED,

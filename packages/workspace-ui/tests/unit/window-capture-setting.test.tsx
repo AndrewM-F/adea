@@ -1,33 +1,14 @@
 // Settings › App › Capture a window (adea#406), used as a person uses it: the opt-in switch, the
 // fixed shortcut list, Capture now and its Cancel, and the honest notices for what stands in the
 // way. Outcomes are toasts.
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { WindowCaptureService, WindowCaptureStatus } from '../../src/platform'
 
 GlobalRegistrator.register()
 
-// Record toast titles instead of mounting a toaster; the real module goes back afterwards.
-const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
-const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
-const toasts: string[] = []
-let toastId = 0
-const shown = (title: string) => {
-  toasts.push(title)
-  return ++toastId
-}
-mock.module(TOAST_MODULE, () => ({
-  ...realToastModule,
-  toast: {
-    ...realToastModule.toast,
-    error: shown,
-    warning: shown,
-    info: shown,
-    success: shown,
-    dismiss: () => undefined,
-  },
-}))
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
 const { WindowCaptureSetting, windowCaptureNotice, windowCaptureShortcutLabel } =
@@ -37,10 +18,9 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
-  toasts.length = 0
+  clearRecordedToasts()
 })
 afterAll(async () => {
-  void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -117,7 +97,7 @@ describe('Capture a window', () => {
       })
       await waitFor(() => view.button('Capture now') !== undefined, 'Capture now')
       view.button('Capture now')!.click()
-      await waitFor(() => toasts.includes(text), `the ${status} toast`)
+      await waitFor(() => recordedTitles().includes(text), `the ${status} toast`)
       expect(view.container.textContent).not.toContain(text)
       for (const dispose of disposers.splice(0)) dispose()
     }
@@ -147,7 +127,7 @@ describe('Capture a window', () => {
     await waitFor(() => view.button('Capture now') !== undefined, 'Capture now again')
     expect(cancelled).toBe(1)
     // A cancel is the person's own choice: nothing to report.
-    expect(toasts).toEqual([])
+    expect(recordedTitles()).toEqual([])
   })
 
   test('a pick the shortcut started shows Cancel, and follows the shell as it ends', async () => {
