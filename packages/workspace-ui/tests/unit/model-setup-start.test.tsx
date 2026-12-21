@@ -1,6 +1,6 @@
 // Agent view › Octy chat › "Pi host isn't running" › Start Pi host. A refused Start used to leave
 // only a console line; it now says why in a toast and leaves the button ready for another try.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 
@@ -15,6 +15,8 @@ const { PI_HOST_START_FAILED, piHostStartFailureText } = await import('../../src
 const { until } = await import('./until')
 
 const disposers: (() => void)[] = []
+// The recorder is process-wide, including toasts from fixtures that only inspect the UI.
+beforeEach(clearRecordedToasts)
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
@@ -81,22 +83,26 @@ describe('Start Pi host', () => {
     const host = mount(client)
     await until(() => Boolean(startButton(host)), 'the Start Pi host button')
 
-    startButton(host)!.click()
-    await until(() => recordedToasts.length > 0, 'the toast')
-    expect(starts).toEqual(['wsp_1'])
-    expect(recordedToasts).toEqual([
+    const expected = [
       {
         tone: 'error',
         title: PI_HOST_START_FAILED,
         description: "It started but didn't become ready. Try again.",
       },
-    ])
+    ]
+    startButton(host)!.click()
+    await until(() => recordedToasts.length > 0, 'the toast')
+    expect(starts).toEqual(['wsp_1'])
+    expect(recordedToasts).toEqual(expected)
     // No inline alert: the line keeps its one status, and the button is usable again.
     expect(host.querySelector('[role="alert"]')).toBeNull()
     await until(() => startButton(host)?.disabled === false, 'the button to be usable again')
 
+    clearRecordedToasts()
     startButton(host)!.click()
-    await until(() => starts.length === 2, 'a second Start')
+    await until(() => recordedToasts.length > 0, 'the retry toast')
+    expect(starts).toEqual(['wsp_1', 'wsp_1'])
+    expect(recordedToasts).toEqual(expected)
   })
 
   test('the toast names each refusal in words', () => {
