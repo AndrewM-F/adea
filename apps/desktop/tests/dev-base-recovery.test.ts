@@ -383,6 +383,9 @@ describe('the base clone’s mise config (Dec 20 omarchy run)', () => {
         MISE_CACHE_DIR: join(home, 'cache'),
         MISE_GLOBAL_CONFIG_FILE: join(home, 'config', 'config.toml'),
         MISE_SYSTEM_CONFIG_FILE: join(home, 'system', 'config.toml'),
+        // mise also reads mise/config.toml from every directory up to the root, and a CI image can
+        // keep one at /mise/config.toml. Stop that walk at the scratch folder.
+        MISE_CEILING_PATHS: scratch,
       }
       const runMise = (args: readonly string[], cwd: string) => {
         // Use one binary for trust and evaluation; do not resolve it again on the child PATH.
