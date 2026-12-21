@@ -5,6 +5,7 @@ import { afterEach, expect, test } from 'bun:test'
 import {
   localTaskRequest,
   recordLocalLeadJobTasks,
+  taskProjectionWorkspace,
   type LocalLeadJob,
 } from '../shell/src/local-agent/tasks'
 import { openLocalAgentStore, type LocalAgentStore } from '../shell/src/local-agent/store'
@@ -33,6 +34,20 @@ const byJob = (store: LocalAgentStore, n: number) =>
 function record(store: LocalAgentStore, jobs: readonly LocalLeadJob[]) {
   return recordLocalLeadJobTasks(store, scope, turn, jobs)
 }
+
+test('a persisted app binding is kept only for its original paired owner', () => {
+  const binding = { taskWorkspaceId: 'app-workspace', taskWorkspaceOwnerId: 'owner-at-admission' }
+  expect(taskProjectionWorkspace(binding, 'paired-workspace', 'owner-at-admission')).toBe(
+    'app-workspace'
+  )
+  expect(
+    taskProjectionWorkspace(binding, 'new-paired-workspace', 'different-owner')
+  ).toBeUndefined()
+  expect(
+    taskProjectionWorkspace({ taskWorkspaceId: 'app-workspace' }, 'paired-workspace', 'me')
+  ).toBeUndefined()
+  expect(taskProjectionWorkspace(null, 'paired-workspace', 'me')).toBe('paired-workspace')
+})
 
 test('records each job once and moves it along the board as it runs', () => {
   const store = openLocalAgentStore(':memory:')

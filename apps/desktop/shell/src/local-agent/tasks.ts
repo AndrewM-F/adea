@@ -293,6 +293,19 @@ function dependenciesValid(
   return !dependencyIds.some((id) => reaches(id, new Set()))
 }
 
+/** Refuse projection of an app-bound turn after its paired owner changes, without falling back. */
+export function taskProjectionWorkspace(
+  requested: Readonly<Record<string, unknown>> | null,
+  pairedWorkspaceId: string,
+  ownerId: string
+): string | undefined {
+  const { taskWorkspaceId, taskWorkspaceOwnerId } = requested ?? {}
+  if (taskWorkspaceId === undefined && taskWorkspaceOwnerId === undefined) return pairedWorkspaceId
+  return typeof taskWorkspaceId === 'string' && taskWorkspaceOwnerId === ownerId
+    ? taskWorkspaceId
+    : undefined
+}
+
 /** One job a lead turn on this machine reported, as its child observation carries it. */
 export type LocalLeadJob = Readonly<{
   delegationId: string

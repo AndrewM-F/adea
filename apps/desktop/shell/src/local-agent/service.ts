@@ -72,7 +72,7 @@ import {
   type ProjectConversationAuthorization,
   type ProjectConversationAccess,
 } from './project-conversations'
-import { localTaskRequest, recordLocalLeadJobTasks } from './tasks'
+import { localTaskRequest, recordLocalLeadJobTasks, taskProjectionWorkspace } from './tasks'
 import {
   AGENT_MEMORY_PENDING_MAX,
   agentMemoryPromptSource,
@@ -182,6 +182,8 @@ export type LocalAgentOptions = Readonly<{
   authorizeProjectConversations?: ProjectConversationAuthorization
   deviceHomeHistory?: DeviceHomeHistory
   now?: () => Date
+  /** App workspace from the desktop identity authority, not the Pi host pairing or a request. */
+  trustedTaskWorkspaceId?: () => string | undefined
   authorizeMessaging?: (workspaceId: string) => boolean
   messagingSecrets?: Parameters<typeof createMessagingConnector>[0]['secrets']
   fetchImpl?: typeof fetch
@@ -482,6 +484,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const localWorkspace = () => options.scope().pairing.controlPlaneWorkspaceId
   const principalId = () => options.scope().pairing.relay.principalId
   const userId = () => principalId().replace(/^user:/, '')
+  // Capture ownership as the turn is admitted; neither a scope switch nor a new pairing can
+  // redirect the old turn's task when its child is observed later.
+  const bindTaskWorkspace = (workspaceId: string) =>
+    workspaceId === options.trustedTaskWorkspaceId?.()
+      ? { taskWorkspaceId: workspaceId, taskWorkspaceOwnerId: principalId() }
+      : {}
   const leadAgentId = () => uuidFrom(`octy-lead:${localWorkspace()}`)
 
   // ---- agents that live with a provider (#387) ------------------------------------------------
@@ -1594,9 +1602,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const channel = store.channel(turn.channelId)
     const agentId = agentOfTurn(turn, channel)?.id
     const projectId = store.projectChannelBinding(turn.channelId)?.projectId
+    const workspaceId = taskProjectionWorkspace(turn.requested, localWorkspace(), principalId())
+    if (!workspaceId) return
     recordLocalLeadJobTasks(
       store,
-      { workspaceId: localWorkspace(), userId: userId(), now: iso },
+      { workspaceId, userId: userId(), now: iso },
       {
         intentId: turn.intentId,
         channelId: turn.channelId,
@@ -3299,6 +3309,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     })
     let turn: ReturnType<LocalAgentStore['leadTurn']>
     if (leadTurn) {
+      const taskWorkspace = bindTaskWorkspace(workspaceId)
       const status = {
         schemaVersion: 'adea-lead-turn/v1',
         intentId: message.id,
@@ -3315,9 +3326,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
         requested:
           isRecord(input.requestedModelSelections) ||
           requestedFundingSource ||
-          Object.keys(admitted).length
+          Object.keys(admitted).length ||
+          taskWorkspace.taskWorkspaceId
             ? {
                 ...admitted,
+                ...taskWorkspace,
                 ...(isRecord(input.requestedModelSelections)
                   ? { requestedModelSelections: input.requestedModelSelections }
                   : {}),
@@ -3398,6 +3411,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       for (const agentId of hostTurns) {
         const intentId = groupIntentId(appended.id, agentId)
         const admission = admissions.get(agentId)!
+        const admittedRequest = { ...admission.requested, ...bindTaskWorkspace(workspaceId) }
         store.insertLeadTurn({
           intentId,
           channelId: channel.id,
@@ -3411,7 +3425,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
             state: 'blocked',
             availability: 'available',
           },
-          requested: Object.keys(admission.requested).length ? admission.requested : null,
+          requested: Object.keys(admittedRequest).length ? admittedRequest : null,
           admittedAt: stamp,
         })
       }

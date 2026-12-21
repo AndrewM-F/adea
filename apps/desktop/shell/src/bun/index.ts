@@ -1149,6 +1149,8 @@ const messagingSecrets =
 const localAgent = createDeviceLocalAgent({
   dataDir: DATA_DIR,
   credentialStore,
+  trustedTaskWorkspaceId: () =>
+    identity.identityKind() === 'cloud' ? undefined : identity.currentScope().workspaceId,
   ...(messagingSecrets ? { messagingSecrets } : {}),
   authorizeMessaging: (workspaceId) =>
     identity.currentScope().workspaceId === workspaceId &&

@@ -395,6 +395,64 @@ describe('the local agent routes', () => {
     expect(await local.invoke('turns', 'queued', [])).toBe(false)
   })
 
+  test('binds task projection only to the native application workspace at turn admission', async () => {
+    const app = 'f28f4aeb-1ff9-4ac2-aedc-1cb605d23846'
+    const other = 'd59168ce-e7e6-4808-82a3-ebecb9fb14be'
+    let ownedWorkspace: string | undefined = app
+    const seed = new Uint8Array(32).fill(17)
+    const identity = derivePiDeviceIdentity(seed)
+    const pairing = deriveLocalPiDevicePairing(seed, identity)
+    const storePath = join(tempDir(), 'scope.sqlite')
+    const store = openLocalAgentStore(storePath)
+    const local = createLocalAgent({
+      store,
+      scope: () => ({ identity, pairing }),
+      host: () => undefined,
+      trustedTaskWorkspaceId: () => ownedWorkspace,
+    })
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    const send = async (workspace: string, messageId: string) =>
+      local.request({
+        method: 'POST',
+        path: `/v1/workspaces/${workspace}/channels/${channel.id}/messages`,
+        body: {
+          messageId,
+          bodySealed: await local.content.seal(messageId, 'prompt', 'Plan the ferry research'),
+          leadTurn: true,
+          taskWorkspaceId: other,
+        },
+      })
+
+    expect(await send(app, 'trusted-app')).toMatchObject({ status: 201 })
+    expect(store.leadTurn('trusted-app')?.requested).toMatchObject({
+      taskWorkspaceId: app,
+      taskWorkspaceOwnerId: pairing.relay.principalId,
+    })
+    expect(await send(other, 'unrelated')).toMatchObject({ status: 201 })
+    expect(store.leadTurn('unrelated')?.requested?.taskWorkspaceId).toBeUndefined()
+
+    ownedWorkspace = other
+    expect(store.leadTurn('trusted-app')?.requested?.taskWorkspaceId).toBe(app)
+    expect(await send(app, 'switched')).toMatchObject({ status: 201 })
+    expect(store.leadTurn('switched')?.requested?.taskWorkspaceId).toBeUndefined()
+
+    ownedWorkspace = undefined
+    expect(await send(app, 'no-mapping')).toMatchObject({ status: 201 })
+    expect(store.leadTurn('no-mapping')?.requested?.taskWorkspaceId).toBeUndefined()
+    store.close()
+
+    const reopened = openLocalAgentStore(storePath)
+    try {
+      expect(reopened.leadTurn('trusted-app')?.requested?.taskWorkspaceId).toBe(app)
+      expect(reopened.leadTurn('switched')?.requested?.taskWorkspaceId).toBeUndefined()
+    } finally {
+      reopened.close()
+    }
+  })
+
   test('a lead turn keeps the payer picked for it, and refuses a malformed one or a topic in a project', async () => {
     const local = agent()
     const lead = (await call(local, 'GET', '/agents/lead')).body.lead
