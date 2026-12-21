@@ -34,8 +34,10 @@ const AUTHORIZATION_QUERY = new URLSearchParams({
 type CodeRecord = Record<string, unknown> & { codeDigest: string }
 type SessionRecord = Record<string, unknown> & {
   credentialDigest: string
+  expiresAt: number
   revokedAt: number | null
   sessionId: string
+  updatedAt?: number
 }
 
 const codes = new Map<string, CodeRecord>()
@@ -120,12 +122,25 @@ mock.module('@adea-ai/db', () => ({
       ? record
       : null
   },
+  inspectDesktopSessionRecord: async (_db: unknown, sessionId: string) => {
+    if (storeOutage) throw storeOutage
+    const record = sessions.get(sessionId)
+    return record
+      ? {
+          credentialDigest: record.credentialDigest,
+          expiresAt: record.expiresAt,
+          revokedAt: record.revokedAt,
+          updatedAt: record.updatedAt ?? 0,
+        }
+      : null
+  },
   rotateDesktopSessionRecord: async (
     _db: unknown,
     input: {
       credentialDigest: string
       expiresAt: number
       nextCredentialDigest: string
+      now: number
       sessionId: string
     }
   ) => {
@@ -138,6 +153,7 @@ mock.module('@adea-ai/db', () => ({
       ...record,
       credentialDigest: input.nextCredentialDigest,
       expiresAt: input.expiresAt,
+      updatedAt: input.now,
     }
     sessions.set(input.sessionId, next)
     return next
@@ -168,16 +184,20 @@ const saved = {
   allowed: process.env.ADEA_ALLOWED_EMAILS,
   base: process.env.AUTH_BASE_URL,
   desktop: process.env.DESKTOP_AUTH_TRUSTED_ORIGINS,
+  secret: process.env.AUTH_SECRET,
 }
 
 beforeAll(() => {
   delete process.env.ADEA_ALLOWED_EMAILS
   delete process.env.DESKTOP_AUTH_TRUSTED_ORIGINS
+  // This legacy route fixture covers the direct refusal path without lost-response recovery.
+  delete process.env.AUTH_SECRET
 })
 afterAll(() => {
   for (const [key, value] of [
     ['ADEA_ALLOWED_EMAILS', saved.allowed],
     ['AUTH_BASE_URL', saved.base],
+    ['AUTH_SECRET', saved.secret],
     ['DESKTOP_AUTH_TRUSTED_ORIGINS', saved.desktop],
   ] as const) {
     if (value === undefined) delete process.env[key]
@@ -341,6 +361,10 @@ describe('desktop session lane for an old build on the legacy origin', () => {
       await handler('refresh', 'POST')
     )({ request: post('refresh', { headers: sessionHeaders(session) }) })
     expect(stale.status).toBe(401)
+    expect(await stale.json()).toEqual({
+      error: 'Desktop session is unavailable',
+      reason: 'superseded',
+    })
 
     const logout = await (
       await handler('logout', 'POST')
@@ -352,6 +376,10 @@ describe('desktop session lane for an old build on the legacy origin', () => {
       await handler('refresh', 'POST')
     )({ request: post('refresh', { headers: sessionHeaders(rotated) }) })
     expect(afterLogout.status).toBe(401)
+    expect(await afterLogout.json()).toEqual({
+      error: 'Desktop session is unavailable',
+      reason: 'revoked',
+    })
   })
 
   test('refuses every origin that is not the shell page, including both web origins', async () => {
