@@ -1228,11 +1228,17 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // `bun apps/desktop/scripts/client.ts` over main 85b694a: 9,197,542 / 3,126,254 / 748 (+1,342 raw
   // / +497 gzip / +0 files; startup +0 raw / +6 gzip; Chat within its caps). The total's raw is set
   // to the measured build; its gzip adds the 459-byte macOS gap and rounds up to 256 bytes.
-  total: { rawBytes: 9_197_542, gzipBytes: 3_126_784, fileCount: 748 },
+  // Presence cadence for unattended windows (Dec 21, octy-web CPU): a window shown without focus
+  // reads its machines every 5 minutes instead of every 30 seconds, and reads at once on focus.
+  // Measured on Linux with `bun apps/desktop/scripts/client.ts` over main de346b2: 9,197,550 /
+  // 3,126,242 / 748 (main is 8 raw bytes over the cap above; Chat 356,159 / 134,777); this change
+  // 9,198,014 / 3,126,385 / 748 (+464 raw / +143 gzip / +0 files; startup unchanged; Chat +464 raw /
+  // +210 gzip). The total's raw and Chat's raw are set to the measured build; both gzip caps hold.
+  total: { rawBytes: 9_198_014, gzipBytes: 3_126_784, fileCount: 748 },
   startup: { rawBytes: 1_427_886, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 356_159, gzipBytes: 135_035 },
+    chat: { rawBytes: 356_623, gzipBytes: 135_035 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

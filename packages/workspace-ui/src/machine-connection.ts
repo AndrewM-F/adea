@@ -83,6 +83,37 @@ export function autoPickedCopy(name: string): string {
 const MACHINE_PRESENCE_MS = 30_000
 
 /**
+ * How often presence is read while the window is shown but nobody is using it (it does not have
+ * focus): a desktop window left open on a second screen, or a browser tab behind another window.
+ * Each read is four requests to octy.ink (keyring, machines, presence, Octy host), and a window
+ * left open all day at the 30 second cadence was most of octy-web's traffic and of its CPU time
+ * on Workers Free (adea#292, Dec 21). Coming back to the window reads again at once.
+ */
+export const UNATTENDED_PRESENCE_MS = 5 * 60_000
+
+/**
+ * Whether the presence timer should read now: never while the window is hidden, every tick while
+ * the person is using it, and once per {@link UNATTENDED_PRESENCE_MS} while it is shown but does
+ * not have focus.
+ */
+export function presenceReadDue(input: {
+  hidden: boolean
+  focused: boolean
+  sinceLastReadMs: number
+  unattendedMs?: number
+}): boolean {
+  if (input.hidden) return false
+  if (input.focused) return true
+  return input.sinceLastReadMs >= (input.unattendedMs ?? UNATTENDED_PRESENCE_MS)
+}
+
+/** Whether this window has the person's focus; true where a document cannot say. */
+function windowFocused(): boolean {
+  const document = globalThis.document as { hasFocus?: () => boolean } | undefined
+  return typeof document?.hasFocus === 'function' ? document.hasFocus() : true
+}
+
+/**
  * Connects this browser to the machine that runs a workspace, for every surface that shows or
  * drives it (Agent view and Virtual view): once this browser's relay is approved, the workspace
  * runs on the machine chosen in Settings › Octy, or its first machine by default, and its model connections
@@ -90,7 +121,8 @@ const MACHINE_PRESENCE_MS = 30_000
  * arrived are read again, so their sealed bodies open. Choosing another machine connects again;
  * nothing moves on its own. The result is published to `machineSelection`.
  *
- * Presence is read again every 30 seconds. Only a change to which machine can serve the choice (it
+ * Presence is read again every 30 seconds while the window has focus, and every 5 minutes while it
+ * is shown without focus. Only a change to which machine can serve the choice (it
  * was removed, or became able to run turns) connects again.
  */
 export function createMachineConnection(options: {
@@ -110,6 +142,10 @@ export function createMachineConnection(options: {
     connectMachine: typeof connectMachine
     readMachineSelection: typeof readMachineSelection
     presenceMs: number
+    /** Whether the window has focus; defaults to `document.hasFocus()`. */
+    focused?: () => boolean
+    /** The presence interval while the window does not have focus. */
+    unattendedPresenceMs?: number
   }
 }): void {
   // The relay code loads on first use: the surfaces that mount this keep it out of their first load.
@@ -125,6 +161,8 @@ export function createMachineConnection(options: {
       (await import('./machine-relay')).approveOwnRelaySession
     )(input)
   const presenceMs = options.deps?.presenceMs ?? MACHINE_PRESENCE_MS
+  const unattendedPresenceMs = options.deps?.unattendedPresenceMs ?? UNATTENDED_PRESENCE_MS
+  const focused = options.deps?.focused ?? windowFocused
   // Whether the person holds `runtime.invoke` (an owner or admin), read once per connect and
   // reused by the presence reads; a member without it runs group turns on their own machine.
   let invoker: { workspaceId: string; userId: string; read: Promise<boolean | undefined> } | null =
@@ -255,13 +293,9 @@ export function createMachineConnection(options: {
     ([workspaceId, userId]) => {
       if (!workspaceId || !userId) return
       if (options.client.hasLocalAgent(workspaceId)) return
-      const timer = setInterval(() => {
-        // A hidden window shows no picker; the next read after it is shown again catches up.
-        if (globalThis.document?.visibilityState === 'hidden') return
-        if (options.selfRelaySession && awaitingApproval?.workspaceId === workspaceId) {
-          if (!awaitingApproval.inFlight) setRoute((count) => count + 1)
-          return
-        }
+      let lastReadAt = Date.now()
+      const readPresence = () => {
+        lastReadAt = Date.now()
         void readSelection({
           client: options.client,
           workspaceId,
@@ -286,8 +320,40 @@ export function createMachineConnection(options: {
               void refetchModels(workspaceId)
           })
           .catch(() => undefined)
+      }
+      const timer = setInterval(() => {
+        // A hidden window shows no picker; the next read after it is shown again catches up.
+        const hidden = globalThis.document?.visibilityState === 'hidden'
+        if (hidden) return
+        if (options.selfRelaySession && awaitingApproval?.workspaceId === workspaceId) {
+          if (!awaitingApproval.inFlight) setRoute((count) => count + 1)
+          return
+        }
+        if (
+          !presenceReadDue({
+            hidden,
+            focused: focused(),
+            sinceLastReadMs: Date.now() - lastReadAt,
+            unattendedMs: unattendedPresenceMs,
+          })
+        )
+          return
+        readPresence()
       }, presenceMs)
-      return () => clearInterval(timer)
+      // Coming back to a window that sat unattended reads presence at once, so the picker never
+      // shows a state older than one interval while the person is looking at it.
+      const onFocus = () => {
+        if (Date.now() - lastReadAt >= presenceMs) readPresence()
+      }
+      const target = globalThis as {
+        addEventListener?: (type: string, listener: () => void) => void
+        removeEventListener?: (type: string, listener: () => void) => void
+      }
+      target.addEventListener?.('focus', onFocus)
+      return () => {
+        clearInterval(timer)
+        target.removeEventListener?.('focus', onFocus)
+      }
     }
   )
 
