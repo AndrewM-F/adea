@@ -165,7 +165,7 @@ test.skipIf(process.env.FRESH_AUTH_ACCEPTANCE !== '1' && !process.env.FRESH_AUTH
     assert.notEqual(rotated.credential, session.credential)
     assert.equal(await service.resolve(session), null)
     for (requestOrigin of [null, 'https://hostile.example.test']) {
-      await assert.rejects(client.logout(rotated), /request failed/)
+      await assert.rejects(client.logout(rotated), /Desktop session service is unavailable/)
       assert.equal(revocations, 0)
       assert.equal((await service.resolve(rotated))?.userId, 'synthetic-user')
     }
