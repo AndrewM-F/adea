@@ -769,9 +769,10 @@ function AgentCustomizationForm(props: {
           // A choice the catalog no longer offers is never swapped for another profile: the
           // select says so and nothing is saved until a current profile is chosen.
           if (!chosen) return
-          // Keeping the built-in profile keeps the Agent's own pin, whatever version it names.
+          // Named model profiles leave the runtime pin intact. The Octy option may clear that
+          // model override (null) and still switch away from a non-device runtime pin.
           const keep =
-            chosen.modelProfileId !== undefined ||
+            typeof chosen.modelProfileId === 'string' ||
             chosen.value === selectedAgentProfileOption(props.profiles, props.agent.profile).value
           const picked = image()
           if (picked !== null) setAgentAvatar(props.agent.id, picked)
