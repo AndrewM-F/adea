@@ -1,9 +1,7 @@
 import type { JSX } from '@solidjs/web'
-import { MachineNotConnectedError, type ApiLeadTurnStatus } from '@adea-ai/api-client'
-import type { LeadQuestionAnswerErrorCode } from '@adea-ai/api-client/relay-lead'
+import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { TaskFollowUp, TaskFollowUpCommand } from '@adea-ai/types'
-import type { RuntimeQuestionAnswer, RuntimeQuestionRequest } from '@adea-ai/types/dev-runtime'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -46,7 +44,11 @@ import { leadChildJobRows } from './lead-child-jobs-state'
 import { useLeadChildren } from './lead-children'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { leadTurnCanCancel } from './lead-turn-state'
-import { LeadTurnTranscript } from './lead-turn-transcript'
+import {
+  answerLeadTurnQuestion,
+  LeadTurnTranscript,
+  type LeadTurnTranscriptProps,
+} from './lead-turn-transcript'
 import {
   TASK_OVERVIEW_STATUS_LABELS,
   taskTurnSignal,
@@ -66,26 +68,6 @@ import {
 } from './task-steps-model'
 import { useViewActive } from './view-active'
 import { visibleInterval } from './visible-interval'
-
-const QUESTION_ANSWER_ERRORS: Partial<Record<LeadQuestionAnswerErrorCode, string>> = {
-  PI_QUESTION_NOT_PENDING: 'This question was already answered or closed.',
-  PI_LEAD_DEADLINE_EXPIRED: 'This turn ran out of time before it could take your answer.',
-  PI_LEAD_COMMAND_CONFLICT: 'This question already has a different answer.',
-  PI_QUESTION_ANSWER_INVALID: 'Check your answer and try again.',
-}
-
-/**
- * A failed answer in plain words. The relay client's refusal is matched by name, not class, so
- * Agent view's static graph stays clear of it (the relay lead client loads with the machine).
- */
-function questionAnswerErrorMessage(error: unknown): string {
-  if (error instanceof MachineNotConnectedError) return 'Connect one of your machines to answer.'
-  if (error instanceof Error && error.name === 'LeadQuestionAnswerError') {
-    const message = QUESTION_ANSWER_ERRORS[(error as { code?: unknown }).code as never]
-    if (message) return message
-  }
-  return 'Your answer could not be sent. Try again.'
-}
 
 const DISPATCH_ID = /^dispatch_[a-f0-9]{32}$/
 const PROJECT_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -272,26 +254,8 @@ export function TaskOverviewDetail(props: {
       steps().find((s) => s.status === 'current')
     )?.id
 
-  const answerQuestion = async (
-    requestId: string,
-    answers: readonly RuntimeQuestionAnswer[],
-    question: RuntimeQuestionRequest
-  ) => {
-    const current = turn()
-    try {
-      if (!current?.dispatchId || !current.messageId)
-        throw new Error('The lead turn is not dispatched.')
-      await props.client.answerLeadQuestion(props.workspaceId, {
-        dispatchId: current.dispatchId,
-        messageId: current.messageId,
-        requestId,
-        answers,
-        question,
-      })
-    } catch (error) {
-      throw new Error(questionAnswerErrorMessage(error), { cause: error })
-    }
-  }
+  const answerQuestion: NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']> = (...input) =>
+    answerLeadTurnQuestion(props.client, props.workspaceId, turn(), ...input)
 
   const [subtask, setSubtask] = createSignal<string | undefined>(undefined)
   type SubtaskEntry = ReturnType<typeof childRows>[number]

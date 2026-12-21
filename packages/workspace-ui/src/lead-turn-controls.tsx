@@ -10,6 +10,7 @@ import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import {
   createLeadTurnViewController,
+  emptyLeadTurnView,
   leadChildAllowanceChip,
   leadPreparationCurrent,
   leadTurnCanCancel,
@@ -33,7 +34,11 @@ import { refreshLocalMachine } from './machine-connection'
 import { LeadTurnSpendCapToast } from './lead-turn-spend-toast'
 import { leadTurnRoute, publishLeadTurnDiagnostics, sentPrepareSkip } from './lead-turn-diagnostics'
 import { useLeadTurnEvents } from './lead-turn-events'
-import { LeadTurnTranscript } from './lead-turn-transcript'
+import {
+  answerLeadTurnQuestion,
+  LeadTurnTranscript,
+  type LeadTurnTranscriptProps,
+} from './lead-turn-transcript'
 import { useViewActive } from './view-active'
 
 const toneDot: Readonly<Record<LeadTurnTone, string>> = {
@@ -114,16 +119,8 @@ export function LeadTurnControls(props: {
    */
   onTurnChange?: (turn: ApiLeadTurnStatus | null) => void
 }) {
-  const [view, setView] = createSignal<LeadTurnView>({
-    turn: null,
-    funding: null,
-    cursor: 0,
-    loading: false,
-    busy: false,
-    notice: null,
-    requiresNewAdmission: false,
-    lastRefusal: null,
-  })
+  const [view, setView] = createSignal<LeadTurnView>(emptyLeadTurnView())
+  const currentTurn = () => view().turn
   const [confirmed, setConfirmed] = createSignal(false)
   const [sendingAgain, setSendingAgain] = createSignal(false)
   const [now, setNow] = createSignal(Date.now())
@@ -158,7 +155,7 @@ export function LeadTurnControls(props: {
     }
   )
   createEffect(
-    () => view().turn,
+    () => currentTurn(),
     (turn) => {
       props.onTurnChange?.(turn)
     }
@@ -177,7 +174,7 @@ export function LeadTurnControls(props: {
         console.info(`ADEA lead turn: sent turn not prepared ${skip}`, {
           workspaceId: props.workspaceId,
           intentId,
-          shownIntentId: view().turn?.intentId ?? null,
+          shownIntentId: currentTurn()?.intentId ?? null,
           ...leadTurnRoute(props.client, props.workspaceId),
         })
       sentSkip = skip
@@ -217,7 +214,7 @@ export function LeadTurnControls(props: {
   )
   createEffect(
     () => {
-      const turn = view().turn
+      const turn = currentTurn()
       return props.sent &&
         props.receipt &&
         turn?.intentId === props.receipt.intentId &&
@@ -233,7 +230,7 @@ export function LeadTurnControls(props: {
   const funding = createMemo(() =>
     leadTurnFunding({
       workspaceId: props.workspaceId,
-      turn: view().turn,
+      turn: currentTurn(),
       funding: view().funding,
       loading: view().loading,
       busy: view().busy,
@@ -245,14 +242,14 @@ export function LeadTurnControls(props: {
     return value?.state === 'ready' ? value : undefined
   }
   const preparationCurrent = () => {
-    return leadPreparationCurrent(view().turn, now())
+    return leadPreparationCurrent(currentTurn(), now())
   }
   // A turn saved moments ago may still be preparing on its machine: it is re-read for a short while
   // and reads as preparing, not as blocked setup, until a refusal or that time says otherwise.
   const [settleUntil, setSettleUntil] = createSignal(0)
   let settlingIntent: string | undefined
   createEffect(
-    () => view().turn,
+    () => currentTurn(),
     (turn) => {
       if (!turn || turn.intentId === settlingIntent) return
       settlingIntent = turn.intentId
@@ -263,15 +260,15 @@ export function LeadTurnControls(props: {
   )
   // A refusal or failure already said why the turn did not prepare: it no longer reads as preparing.
   const settling = () =>
-    view().turn?.state === 'blocked' &&
-    !view().turn?.dispatchId &&
+    currentTurn()?.state === 'blocked' &&
+    !currentTurn()?.dispatchId &&
     now() < settleUntil() &&
     !view().hostUnreachable &&
     !view().setupFailure &&
     !(view().notice && !view().machineQueuedUntil)
   const presentation = createMemo(() =>
     leadTurnPresentation(
-      view().turn,
+      currentTurn(),
       preparationCurrent(),
       view().lastRefusal,
       settling(),
@@ -282,7 +279,7 @@ export function LeadTurnControls(props: {
   )
   // The shown turn's message, and whether this computer's host refused its turn before it ran.
   const sendRefusal = createMemo(() => {
-    const turn = view().turn
+    const turn = currentTurn()
     if (!turn?.messageId) return null
     const refused = Boolean(view().hostUnreachable) && turn.state === 'blocked' && !turn.dispatchId
     return `${refused ? 'refused' : 'ok'}\u0000${turn.messageId}`
@@ -311,8 +308,8 @@ export function LeadTurnControls(props: {
   createEffect(
     () => {
       const disclosure = readyFunding()
-      const end = Date.parse(payerWindowEnd(view().turn, disclosure) ?? '')
-      const reread = fundingRefreshAt(view().turn, disclosure)
+      const end = Date.parse(payerWindowEnd(currentTurn(), disclosure) ?? '')
+      const reread = fundingRefreshAt(currentTurn(), disclosure)
       const current = now()
       return [
         Number.isFinite(end) && end > current ? end : undefined,
@@ -357,7 +354,7 @@ export function LeadTurnControls(props: {
   )
   let lastPublished: string | undefined
   createEffect(
-    () => view().turn?.publishedMessageId,
+    () => currentTurn()?.publishedMessageId,
     (published) => {
       if (!published || published === lastPublished) return
       lastPublished = published
@@ -368,7 +365,7 @@ export function LeadTurnControls(props: {
   // started or ended) re-reads the child jobs at once. The lead's progress does not move while it
   // waits on a child, so without these a running child waited for the next poll (adea#4, row 1d).
   const turnEventsSource = () => {
-    const turn = view().turn
+    const turn = currentTurn()
     if (!turn?.dispatchId || !turn.messageId || typeof props.client.leadTurnEvents !== 'function')
       return undefined
     return props.client.leadTurnEvents(props.workspaceId, {
@@ -377,7 +374,7 @@ export function LeadTurnControls(props: {
     })
   }
   const turnEventsDispatch = createMemo(() =>
-    turnEventsSource() ? (view().turn?.dispatchId ?? undefined) : undefined
+    turnEventsSource() ? (currentTurn()?.dispatchId ?? undefined) : undefined
   )
   const turnEvents = useLeadTurnEvents({ dispatchId: turnEventsDispatch, source: turnEventsSource })
   // The turn is followed only while it is on screen: a hidden view or window
@@ -387,7 +384,7 @@ export function LeadTurnControls(props: {
     if (!active() || document.visibilityState === 'hidden') return
     setNow(Date.now())
     if (
-      leadTurnFollowed(view().turn?.state) ||
+      leadTurnFollowed(currentTurn()?.state) ||
       settling() ||
       // A prepare queued for an offline machine is collected as soon as the machine answers.
       view().machineQueuedUntil
@@ -411,8 +408,8 @@ export function LeadTurnControls(props: {
   )
   onCleanup(controller.dispose)
   const canStart = () =>
-    view().turn?.state === 'prepared' &&
-    view().turn?.availability === 'available' &&
+    currentTurn()?.state === 'prepared' &&
+    currentTurn()?.availability === 'available' &&
     preparationCurrent() &&
     funding()?.state === 'ready' &&
     confirmed() &&
@@ -426,10 +423,10 @@ export function LeadTurnControls(props: {
     await controller.start(current as Extract<ApiModelFundingView, { state: 'ready' }>)
   }
   const reviewable = () =>
-    !view().turn?.dispatchId &&
+    !currentTurn()?.dispatchId &&
     !view().requiresNewAdmission &&
-    (view().turn?.state !== 'prepared' || preparationCurrent()) &&
-    (view().turn?.state === 'blocked' || view().turn?.state === 'prepared')
+    (currentTurn()?.state !== 'prepared' || preparationCurrent()) &&
+    (currentTurn()?.state === 'blocked' || currentTurn()?.state === 'prepared')
   // Review always answers: a prepare that runs ends in the turn's state or a named failure (toasted
   // below), and one that cannot run now says why. It used to be disabled, or do nothing, while a
   // read that never answered held the view (adea#454).
@@ -487,11 +484,19 @@ export function LeadTurnControls(props: {
     if (notice?.kind === 'spend') return undefined
     if (notice) return notice.text
     if (funding() && !readyFunding()) return blockedFundingMessage(funding())
-    if (presentation().detail) return presentation().detail
-    return undefined
+    return presentation().detail || undefined
   }
-  const shown = () => Boolean(view().turn || view().notice || view().requiresNewAdmission)
-  const live = () => LIVE_STATES.has(view().turn?.state ?? '')
+  const localQuestionTurn = () => {
+    const turn = currentTurn()
+    return turn?.state === 'awaiting_input' && props.client.hasLocalAgent(props.workspaceId)
+      ? turn
+      : undefined
+  }
+  const answerLocalQuestion: NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']> = (
+    ...input
+  ) => answerLeadTurnQuestion(props.client, props.workspaceId, localQuestionTurn(), ...input)
+  const shown = () => Boolean(currentTurn() || view().notice || view().requiresNewAdmission)
+  const live = () => LIVE_STATES.has(currentTurn()?.state ?? '')
   return (
     <section
       aria-label="Workspace lead turn"
@@ -534,8 +539,8 @@ export function LeadTurnControls(props: {
             when={
               props.onSendAgain &&
               presentation().notice?.kind === 'readiness' &&
-              !view().turn?.dispatchId
-                ? view().turn?.messageId
+              !currentTurn()?.dispatchId
+                ? currentTurn()?.messageId
                 : undefined
             }
           >
@@ -607,7 +612,7 @@ export function LeadTurnControls(props: {
       <Show when={readyFunding()}>
         {(value) => (
           <Show
-            when={view().turn?.state === 'prepared' && !view().requiresNewAdmission}
+            when={currentTurn()?.state === 'prepared' && !view().requiresNewAdmission}
             fallback={
               <Show when={live()}>
                 <div
@@ -635,9 +640,9 @@ export function LeadTurnControls(props: {
               </div>
               <div class="flex shrink-0 gap-1.5">
                 <span class="inline-flex h-5.5 items-center rounded-full border border-border px-2 text-xs font-medium whitespace-nowrap">
-                  {leadChildAllowanceChip(view().turn?.childAllowance)}
+                  {leadChildAllowanceChip(currentTurn()?.childAllowance)}
                 </span>
-                <Show when={timeLeft(now(), payerWindowEnd(view().turn, value()))}>
+                <Show when={timeLeft(now(), payerWindowEnd(currentTurn(), value()))}>
                   {(left) => (
                     <span class="inline-flex h-5.5 items-center rounded-full border border-border px-2 text-xs font-medium whitespace-nowrap text-muted-foreground">
                       {left()}
@@ -668,20 +673,29 @@ export function LeadTurnControls(props: {
       </Show>
       {/* The turn's work under its message, at the Agent view's output detail. The answer it
           posts is the conversation's next message, so the transcript leaves it out. */}
-      <Show when={view().turn?.dispatchId && turnEvents.events().length > 0}>
+      <Show when={currentTurn()?.dispatchId && turnEvents.events().length > 0}>
         <div data-lead-turn-work="" class="min-w-0">
-          <LeadTurnTranscript events={turnEvents.events()} state={turnEvents.state()} inline />
+          <LeadTurnTranscript
+            events={turnEvents.events()}
+            state={turnEvents.state()}
+            onAnswerQuestion={localQuestionTurn() ? answerLocalQuestion : undefined}
+            inline
+          />
         </div>
       </Show>
-      <Show when={view().turn?.dispatchId ? view().turn?.intentId : undefined}>
+      <Show when={currentTurn()?.dispatchId ? currentTurn()?.intentId : undefined}>
         {(intentId) => (
           <LeadChildJobs
             client={props.client}
             workspaceId={props.workspaceId}
             intentId={intentId()}
-            live={leadTurnCanCancel({ turn: view().turn, busy: false })}
-            ended={leadTurnEnded(view().turn)}
-            observed={leadChildJobsObserved(view().turn?.state, view().cursor, turnEvents.events())}
+            live={leadTurnCanCancel({ turn: currentTurn(), busy: false })}
+            ended={leadTurnEnded(currentTurn())}
+            observed={leadChildJobsObserved(
+              currentTurn()?.state,
+              view().cursor,
+              turnEvents.events()
+            )}
           />
         )}
       </Show>

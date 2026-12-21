@@ -82,8 +82,8 @@ export type LeadTurnPort = Readonly<{
   cancel: (scope: LeadTurnScope, intentId: string) => Promise<ApiLeadTurnResponse>
 }>
 
-const empty = (): LeadTurnView => ({
-  turn: null,
+export const emptyLeadTurnView = (turn: ApiLeadTurnStatus | null = null): LeadTurnView => ({
+  turn,
   funding: null,
   loading: false,
   busy: false,
@@ -229,7 +229,7 @@ const followed = new Set([
 
 /** Whether a turn in `state` is still re-read on the view's poll. */
 export function leadTurnFollowed(state: ApiLeadTurnStatus['state'] | undefined): boolean {
-  return state !== undefined && followed.has(state)
+  return followed.has(state ?? '')
 }
 
 const cancellable = new Set(['starting', 'running', 'awaiting_input', 'cancelling'])
@@ -237,7 +237,7 @@ const terminal = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 
 /** Whether a turn has ended: completed, failed, cancelled or timed out. */
 export function leadTurnEnded(turn: Pick<ApiLeadTurnStatus, 'state'> | null | undefined): boolean {
-  return Boolean(turn && terminal.has(turn.state))
+  return terminal.has(turn?.state ?? '')
 }
 
 /** The turn runs on this computer, whose agent host is the one that did not answer. */
@@ -249,7 +249,7 @@ const chosenMachineName = (workspaceId: string) =>
   machineSelection(workspaceId)?.choice?.machine?.name ?? 'Your machine'
 
 export function leadTurnCanCancel(view: Pick<LeadTurnView, 'turn' | 'busy'>): boolean {
-  return Boolean(view.turn && cancellable.has(view.turn.state) && !view.busy)
+  return !view.busy && cancellable.has(view.turn?.state ?? '')
 }
 
 export function leadPreparationCurrent(turn: ApiLeadTurnStatus | null, now: number): boolean {
@@ -417,7 +417,7 @@ export function createLeadTurnViewController(options: {
   describe?: () => Readonly<Record<string, unknown>>
 }) {
   let generation = 0
-  let view = empty()
+  let view = emptyLeadTurnView()
   let lastPrepare: LeadTurnPrepareRecord | null = null
   /** The last read of the turn that failed: which step, and its bounded code. */
   let lastReadFailure: Readonly<{ at: string; step: string; code: string }> | null = null
@@ -865,7 +865,7 @@ export function createLeadTurnViewController(options: {
     canCancel: () => leadTurnCanCancel(view),
     reset: (turn: ApiLeadTurnStatus | null = null) => {
       generation += 1
-      view = { ...empty(), turn }
+      view = emptyLeadTurnView(turn)
       options.changed(view)
     },
     dispose: () => {
