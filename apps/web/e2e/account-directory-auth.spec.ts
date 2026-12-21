@@ -445,8 +445,10 @@ test.describe('account directory routes behind real sign-in', () => {
       why: 'the test takes the browser offline before revoking the session',
       offline: true,
     })
+    const previousWorkspaceCount = workspaceIds.length
     const owner = await signIn(context)
     const workspaceId = await seedWorkspace(owner, 'Browser Fencing HQ')
+    const fencedWorkspaceIds = workspaceIds.slice(previousWorkspaceCount).join('|')
     const agent = await seedAgent(workspaceId, owner, 'Browser Fencing Agent')
     const conversation = await seedConversation(workspaceId, owner, 'Browser Fencing Lane')
 
@@ -466,6 +468,12 @@ test.describe('account directory routes behind real sign-in', () => {
       status: 401,
       url: /\/api\/v1\/workspaces\/[^/]+\/(?:tasks|lead-turns\?state=awaiting_input)$/,
     })
+    consoleGuard.expect({
+      why: 'the open app’s Agent Memory read on reconnect also rejects the revoked session',
+      method: 'GET',
+      status: 401,
+      url: new RegExp(`/api/v1/workspaces/(?:${fencedWorkspaceIds})/agents/[^/]+/memory$`),
+    })
     await context.setOffline(false)
 
     // The stale cookie's requests are fenced with exactly the unauthenticated
@@ -484,7 +492,7 @@ test.describe('account directory routes behind real sign-in', () => {
     )
     expect(fencedConversation.body).toEqual(UNAUTHENTICATED_BODY)
 
-    for (const path of ['tasks', 'lead-turns?state=awaiting_input']) {
+    for (const path of ['tasks', 'lead-turns?state=awaiting_input', `agents/${agent.id}/memory`]) {
       const fencedWorkspaceRead = await fetchFromPage(
         page,
         `/api/v1/workspaces/${workspaceId}/${path}`
