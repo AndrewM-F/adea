@@ -448,41 +448,7 @@ describe('desktop application sessions', () => {
     expect(await reasonOf(service.refresh({ credential: 'short', sessionId: 'x' }))).toBe('invalid')
   })
 
-  test('answers a refresh asked again after its answer was lost, briefly', async () => {
-    // 06:16:41Z: the Worker went over its CPU limit after the rotation was stored, so the desktop
-    // never got the new credential, retried 3 s later with the retired one and was signed out.
-    let now = Date.parse('2026-12-21T06:16:41.000Z')
-    const store = memorySessionStore(() => now)
-    const service = createDesktopSessionService({
-      now: () => now,
-      rotationKey: 'server-secret-for-tests-only',
-      store,
-    })
-    const session = await service.issue({
-      email: null,
-      providerExpiresAt: now + 3_600_000,
-      providerSessionId: 'provider-session-1',
-      userId: 'user-1',
-    })
-    const lost = await service.refresh(session)
-    now += 3_000
-    const again = await service.refresh(session)
-    expect(again).toEqual(lost)
-    await expect(service.resolve(again)).resolves.toMatchObject({ userId: 'user-1' })
-
-    // The answer moves on once the desktop uses it; the retired credential then gets nothing.
-    const next = await service.refresh(again)
-    expect(next.credential).not.toBe(again.credential)
-    await expect(service.refresh(session)).rejects.toMatchObject({ reason: 'superseded' })
-
-    // Too late to ask again: the retired credential is refused for good.
-    const late = await service.refresh(next)
-    now += 5 * 60_000 + 1
-    await expect(service.refresh(next)).rejects.toMatchObject({ reason: 'superseded' })
-    await expect(service.resolve(late)).resolves.toMatchObject({ userId: 'user-1' })
-  })
-
-  test('without a rotation key every credential is random and a lost answer is not replayed', async () => {
+  test('a successful refresh retires the previous credential immediately', async () => {
     const now = Date.parse('2026-12-21T06:16:41.000Z')
     const service = createDesktopSessionService({ now: () => now, store: memorySessionStore() })
     const session = await service.issue({
@@ -491,7 +457,11 @@ describe('desktop application sessions', () => {
       providerSessionId: 'provider-session-1',
       userId: 'user-1',
     })
-    await service.refresh(session)
+    const current = await service.refresh(session)
+
+    expect(current.credential).not.toBe(session.credential)
     await expect(service.refresh(session)).rejects.toMatchObject({ reason: 'superseded' })
+    await expect(service.resolve(session)).resolves.toBeNull()
+    await expect(service.resolve(current)).resolves.toMatchObject({ userId: 'user-1' })
   })
 })

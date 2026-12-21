@@ -102,15 +102,8 @@ function sessionStore(database: AgentHqDatabase, read?: DesktopSessionRead): Des
 }
 
 /** The desktop session service over `database`, the request's client. */
-export function desktopSessionService(
-  database: AgentHqDatabase,
-  read?: DesktopSessionRead,
-  rotationKey?: string
-) {
-  return createDesktopSessionService({
-    store: sessionStore(database, read),
-    ...(rotationKey ? { rotationKey } : {}),
-  })
+export function desktopSessionService(database: AgentHqDatabase, read?: DesktopSessionRead) {
+  return createDesktopSessionService({ store: sessionStore(database, read) })
 }
 
 export async function resolveDesktopSessionPrincipal(
@@ -213,9 +206,8 @@ export function desktopExchangeResponse(
  * Answers 401 only when the session itself is refused (malformed, unknown, revoked, expired,
  * superseded or from an untrusted origin), with the refusal's `reason`: the desktop signs out on a
  * definitive one and says why. Any other failure, such as a database outage, answers 503, which the
- * desktop keeps its session through and retries. A refresh asked again after its answer was lost
- * (the Worker stopped after the rotation was stored) gets the same credential again, keyed on the
- * auth secret.
+ * desktop keeps its session through and retries. A successful rotation retires the previous
+ * credential, including when the client did not receive the response.
  */
 export async function desktopSessionResponse(
   request: Request,
@@ -226,11 +218,7 @@ export async function desktopSessionResponse(
   const trustedOrigins = desktopTrustedOrigins(ports.environment)
   try {
     const credential = parseDesktopSessionRequest(request, trustedOrigins)
-    const service = desktopSessionService(
-      ports.database(),
-      undefined,
-      ports.environment.AUTH_SECRET || undefined
-    )
+    const service = desktopSessionService(ports.database())
     if (action === 'refresh') {
       const session = await service.refresh(credential)
       return Response.json(session, { headers: desktopCorsHeaders(origin, trustedOrigins) })
