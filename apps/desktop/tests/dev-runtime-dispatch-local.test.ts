@@ -214,6 +214,8 @@ describe('dispatchLocal terminal steps (marker satisfied)', () => {
       await runtime.dispatchLocal(INTERNAL_DISPATCH_MARKER, mismatched)
     )
     expect(mismatchReply.error.code).toBe('invalid_state')
+    // It says which field was wrong (adea#448), never the value it held.
+    expect(mismatchReply.error.message).toMatch(/^command was malformed: command\.capabilities/)
     // A non-command object is refused typed, never thrown, never dispatched.
     const garbageReply = expectRefused(
       await runtime.dispatchLocal(INTERNAL_DISPATCH_MARKER, {

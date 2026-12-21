@@ -12,7 +12,12 @@ import { Dynamic } from '@solidjs/web'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import type { ArtifactSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
+import {
+  externalAgentConversationRef,
+  type ArtifactSummary,
+  type ProjectSummary,
+  type TaskSummary,
+} from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
@@ -241,6 +246,25 @@ export function AgentResults(props: {
     }
   )
 
+  // The shown conversation's reference, which Octy's published results name (adea#447).
+  const [conversationRef, setConversationRef] = createSignal<string>()
+  createEffect(
+    () => [props.workspaceId, props.channelId] as const,
+    ([workspaceId, channelId]) => {
+      setConversationRef(undefined)
+      if (!workspaceId || !channelId) return
+      let live = true
+      void externalAgentConversationRef(workspaceId, channelId)
+        .then((ref) => {
+          if (live) setConversationRef(ref)
+        })
+        .catch(() => undefined)
+      return () => {
+        live = false
+      }
+    }
+  )
+
   const results = createMemo(() => {
     const shown = read()
     const workspaceId = props.workspaceId
@@ -250,6 +274,7 @@ export function AgentResults(props: {
       workspaceId,
       agent,
       channelId: props.channelId,
+      conversationRef: conversationRef(),
       artifacts: [...shown.first, ...shown.older],
       tasks: shown.tasks,
     })

@@ -1212,7 +1212,11 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // (+8,280 raw / +2,728 gzip / +0 files; startup +177 raw / +82 gzip; Chat +3,320 raw / +1,007
   // gzip). The total's gzip adds the 459-byte macOS gap and rounds up to 256 bytes; Chat's gzip
   // keeps its 256 bytes over the measured build; the rest are set to the measured build.
-  total: { rawBytes: 9_171_979, gzipBytes: 3_116_288, fileCount: 741 },
+  // Results from Octy (adea#447): the shelf reads the conversation's reference to show what Octy
+  // published there. Measured on Linux with `bun apps/desktop/scripts/client.ts` over main 6064a80:
+  // 9,172,725 / 3,116,000 / 741 (+746 raw / +348 gzip / +0 files on the caps above; startup and
+  // Chat within theirs). The total's raw is set to the measured build; its gzip cap still holds.
+  total: { rawBytes: 9_172_725, gzipBytes: 3_116_288, fileCount: 741 },
   startup: { rawBytes: 1_423_873, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

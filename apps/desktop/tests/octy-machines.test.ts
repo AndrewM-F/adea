@@ -38,7 +38,9 @@ import {
   createOctyMachines,
   OCTY_MACHINES_LIST_PATH,
   OCTY_MACHINES_RUN_PATH,
+  OCTY_RESULTS_PUBLISH_PATH,
   octyAccessFromAnswer,
+  octyRunRequest,
   startOctyMachinesBridge,
   type OctyMachines,
 } from '../shell/src/pi-device/octy-machines'
@@ -76,7 +78,12 @@ async function machine(fill: number, deviceId: string) {
   return { identity, signing, encryption, entry }
 }
 
-async function setup(options: { host?: () => OctyHost } = {}) {
+async function setup(
+  options: {
+    host?: () => OctyHost
+    createArtifact?: (artifact: Record<string, unknown>) => Promise<Response>
+  } = {}
+) {
   const runner = await machine(51, 'rnr_host')
   const target = await machine(52, 'rnr_target')
   const keyring = {
@@ -95,6 +102,7 @@ async function setup(options: { host?: () => OctyHost } = {}) {
   const host = options.host ?? (() => ({ deviceId: 'rnr_host' }))
   const prompts: OctyAccessPrompt[] = []
   const callers: PeerDevCaller[] = []
+  const requests: unknown[] = []
   const handler = createDirectDevHandler({
     keyring: async () => keyring,
     workspaceId: RELAY_WORKSPACE,
@@ -117,11 +125,20 @@ async function setup(options: { host?: () => OctyHost } = {}) {
         },
       }),
     },
-    // The target's Dev Runtime, reduced to the two answers these tests read.
+    // The target's Dev Runtime, reduced to the answers these tests read.
     host: async (request, caller) => {
       callers.push(caller)
+      requests.push(request)
       if (request.operation === 'dev.machine.octyGet')
         return { status: 200, body: { ok: true, value: octyAccess(grants, WORKSPACE) } }
+      if (request.operation === 'dev.worktree.create')
+        return {
+          status: 200,
+          body: {
+            ok: false,
+            error: { code: 'invalid_state', message: 'command was malformed: command.body.repoId' },
+          },
+        }
       return { status: 200, body: { ok: true, value: { ran: request.operation } } }
     },
   })
@@ -161,6 +178,7 @@ async function setup(options: { host?: () => OctyHost } = {}) {
       return Response.json(answer.body, { status: answer.status })
     },
     octyHere: () => octyAccess(hereGrants, WORKSPACE).access,
+    ...(options.createArtifact ? { createArtifact: options.createArtifact } : {}),
   })
   const grantOcty = (access: 'view' | 'full') =>
     grants.grant({
@@ -172,7 +190,7 @@ async function setup(options: { host?: () => OctyHost } = {}) {
       direction: 'it-controls-this',
       via: 'account',
     })
-  return { machines, grants, hereGrants, grantOcty, prompts, callers, posted, runner }
+  return { machines, grants, hereGrants, grantOcty, prompts, callers, requests, posted, runner }
 }
 
 describe('Octy’s machines tool', () => {
@@ -227,7 +245,10 @@ describe('Octy’s machines tool', () => {
       { machineId: 'rnr_target', operation: 'dev.session.list', body: {}, extra: 1 },
       { operation: 'dev.session.list', body: {} },
     ])
-      expect(await machines.run(call)).toEqual({ status: 400, body: { code: 'PEER_DEV_INVALID' } })
+      expect(await machines.run(call)).toMatchObject({
+        status: 400,
+        body: { code: 'PEER_DEV_INVALID', message: expect.any(String) },
+      })
     expect(
       await machines.run({ machineId: 'rnr_gone', operation: 'dev.session.list', body: {} })
     ).toEqual({ status: 404, body: { code: 'OCTY_MACHINE_UNKNOWN' } })
@@ -252,6 +273,120 @@ describe('Octy’s machines tool', () => {
       ).toEqual({ status: 403, body: { code: 'OCTY_NOT_HOST' } })
       expect(moved.posted).toHaveLength(0)
     }
+  })
+
+  test('Octy types text, binds a resource from the body, and reads what a body takes', async () => {
+    const { machines, grantOcty, requests } = await setup()
+    grantOcty('full')
+    // Plain text reaches the machine as the base64 bytes a terminal write takes (adea#448).
+    expect(
+      (
+        await machines.run({
+          machineId: 'rnr_target',
+          operation: 'peer.terminal.write',
+          body: { terminalId: 'ter_1', generation: 2, text: 'echo hi\n' },
+        })
+      ).status
+    ).toBe(200)
+    expect(requests.at(-1)).toEqual({
+      v: 1,
+      operation: 'peer.terminal.write',
+      body: {
+        terminalId: 'ter_1',
+        generation: 2,
+        data: Buffer.from('echo hi\n').toString('base64'),
+      },
+    })
+    // A session's operation is bound to the session its body names, at its generation.
+    await machines.run({
+      machineId: 'rnr_target',
+      operation: 'dev.session.followUps',
+      body: { runtimeSessionId: 'rs_1', expectedGeneration: 3, action: 'list' },
+    })
+    expect(requests.at(-1)).toMatchObject({
+      resource: { kind: 'runtime_session', id: 'rs_1', generation: 3 },
+    })
+    // A refusal of the call's shape says what the body is.
+    expect(
+      await machines.run({ machineId: 'rnr_target', operation: 'dev.worktree.create', body: {} })
+    ).toMatchObject({
+      status: 200,
+      body: { ok: false, expected: expect.stringContaining('repoId: string') },
+    })
+    expect(
+      await machines.run({
+        machineId: 'rnr_target',
+        operation: 'peer.terminal.write',
+        body: { terminalId: 'ter_1', generation: 2, text: 'a', data: 'YQ==' },
+      })
+    ).toMatchObject({
+      status: 400,
+      body: {
+        code: 'PEER_DEV_INVALID',
+        message: 'body: give text or data, not both',
+        expected: expect.stringContaining('text: string'),
+      },
+    })
+    expect(octyRunRequest({ machineId: 'm', operation: 'dev.session.list', body: [] })).toEqual({
+      message: 'body: expected a JSON object',
+    })
+  })
+
+  test('publishes a result as an artifact on the machine that holds it', async () => {
+    const created: Record<string, unknown>[] = []
+    const { machines } = await setup({
+      createArtifact: async (artifact) => {
+        created.push(artifact)
+        return Response.json({ artifact: { id: 'art-1' } }, { status: 201 })
+      },
+    })
+    const conversationRef = `conv_${'b'.repeat(64)}`
+    expect(
+      await machines.publish({
+        title: 'Q3 pricing brief',
+        summary: 'Prices by plan',
+        machineId: 'rnr_target',
+        path: '/home/me/brief.md',
+        conversationRef,
+      })
+    ).toEqual({ status: 201, body: { resultId: 'art-1' } })
+    expect(created[0]).toMatchObject({
+      filename: 'Q3 pricing brief',
+      mediaType: 'text/markdown',
+      availability: 'available',
+      sizeBytes: 0,
+      sourcePrincipal: { kind: 'runtime_node', runtimeNodeId: 'node-host' },
+      location: { type: 'runtime_node', runtimeNodeId: 'node-target' },
+      provenance: {
+        kind: 'octy_result',
+        conversationRef,
+        summary: 'Prices by plan',
+        machineId: 'rnr_target',
+        path: 'home/me/brief.md',
+        name: 'brief.md',
+      },
+    })
+    expect(String(created[0]!.sourceArtifactRef)).toMatch(/^octy-result:[0-9a-f]{64}$/)
+    // A link is recorded on the machine that runs Octy; the same result is the same record.
+    await machines.publish({ title: 'MR', url: 'https://gitlab.com/a/b/-/merge_requests/1' })
+    await machines.publish({ title: 'MR', url: 'https://gitlab.com/a/b/-/merge_requests/1' })
+    expect(created[1]).toMatchObject({
+      location: { type: 'runtime_node', runtimeNodeId: 'node-host' },
+      provenance: { kind: 'octy_result', url: 'https://gitlab.com/a/b/-/merge_requests/1' },
+    })
+    expect(created[2]!.sourceArtifactRef).toBe(created[1]!.sourceArtifactRef)
+    for (const bad of [
+      { title: 'x', url: 'http://example.com' },
+      { title: 'x', machineId: 'rnr_target', path: 'relative.md' },
+      { title: 'x', machineId: 'rnr_target', path: '/a/../b' },
+      { title: 'two\nlines', url: 'https://example.com' },
+      { title: 'x', url: 'https://example.com', machineId: 'rnr_target' },
+    ])
+      expect((await machines.publish(bad)).status).toBe(400)
+    expect(
+      (await machines.publish({ title: 'x', machineId: 'rnr_gone', path: '/a.md' })).body
+    ).toEqual({ code: 'OCTY_MACHINE_UNKNOWN' })
+    expect(created).toHaveLength(3)
   })
 
   test('reads a refusal in the clear as Octy’s access', () => {
@@ -291,6 +426,10 @@ describe('the bridge the Pi host calls', () => {
         runs.push(input)
         return { status: 403, body: { code: 'CONTROL_GRANT_REQUIRED' } }
       },
+      publish: async (input) => {
+        runs.push(input)
+        return { status: 201, body: { resultId: 'r1' } }
+      },
     }
     expect((await call(OCTY_MACHINES_LIST_PATH, {})).status).toBe(401)
     expect((await call(OCTY_MACHINES_LIST_PATH, { authorization: 'Bearer nope' })).status).toBe(401)
@@ -305,6 +444,9 @@ describe('the bridge the Pi host calls', () => {
     const ran = await call(OCTY_MACHINES_RUN_PATH, auth, run)
     expect(await ran.json()).toEqual({ status: 403, body: { code: 'CONTROL_GRANT_REQUIRED' } })
     expect(runs).toEqual([run])
+    const published = await call(OCTY_RESULTS_PUBLISH_PATH, auth, { title: 'x' })
+    expect(await published.json()).toEqual({ status: 201, body: { resultId: 'r1' } })
+    expect(runs.at(-1)).toEqual({ title: 'x' })
     const bad = await fetch(`${bridge.url}${OCTY_MACHINES_RUN_PATH}`, {
       method: 'POST',
       headers: auth,

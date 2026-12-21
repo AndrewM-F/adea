@@ -9,7 +9,7 @@
 // stdin secrets (host.ts `piHostSecrets`). A request without that token, or one a web page sent
 // (it carries an Origin), is refused. The bridge only forwards: what Octy may do on a machine is
 // that machine's grant, and the operation list is PEER_DEV_OPERATIONS, checked here and there.
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
   generateRelayEncryptionKeyPair,
@@ -20,12 +20,17 @@ import {
   type RelaySigningKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
+import { devOperationDefinitions } from '../../../../../packages/types/src/dev-runtime-registry'
 import {
   PEER_DEV_COMMAND_LIFETIME_MS,
   PEER_DEV_MAX_BODY_BYTES,
   PEER_DEV_OCTY_RELAY_SCHEMA_VERSION,
   PEER_DEV_REQUEST_PATH,
+  PEER_TERMINAL_MAX_WRITE_BYTES,
+  isPeerDevOperation,
   parsePeerDevRequest,
+  parsePeerResource,
+  peerJsonBytes,
   type PeerDevRequest,
 } from '../../../../../packages/types/src/peer-dev'
 import type { ControlAccess } from './control-grants'
@@ -58,9 +63,22 @@ export type OctyRuntimeNode = Readonly<{
 export type OctyMachines = Readonly<{
   list(): Promise<OctyMachinesAnswer>
   run(input: unknown): Promise<OctyMachinesAnswer>
+  /** Records one of Octy's finished deliverables for the Results shelf (adea#447). */
+  publish(input: unknown): Promise<OctyMachinesAnswer>
 }>
 
-const refused = (status: number, code: string): OctyMachinesAnswer => ({ status, body: { code } })
+const refused = (
+  status: number,
+  code: string,
+  words?: Readonly<{ message?: string; expected?: string }>
+): OctyMachinesAnswer => ({
+  status,
+  body: {
+    code,
+    ...(words?.message ? { message: words.message } : {}),
+    ...(words?.expected ? { expected: words.expected } : {}),
+  },
+})
 const CODE = /^[A-Z_]{1,64}$/
 const PROBE = 'dev.machine.octyGet'
 
@@ -77,6 +95,198 @@ export function octyAccessFromAnswer(answer: OctyMachinesAnswer): OctyMachineAcc
   if (body.code === 'CONTROL_GRANT_REQUIRED' || body.code === 'CONTROL_GRANT_REVOKED') return 'off'
   if (body.code === 'CONTROL_GRANT_PENDING') return 'pending'
   return 'unknown'
+}
+
+/** The bodies of the peer operations the Dev Runtime registry does not describe. */
+const PEER_BODIES: Readonly<Record<string, string>> = {
+  'peer.terminal.write':
+    '{ terminalId: string; generation: integer; text: string } (or data: base64 instead of text)',
+  'peer.terminal.read':
+    '{ terminalId: string; generation: integer; fromSequence: string (uint64, "0" first); waitMs?: number }',
+  'peer.hello': '{}',
+}
+
+/** The body an operation takes, as the Dev Runtime registry writes it, so Octy can fix a call. */
+export function octyExpectedBody(operation: unknown): string | undefined {
+  if (typeof operation !== 'string') return undefined
+  const peer = PEER_BODIES[operation]
+  if (peer) return peer
+  const definition = (devOperationDefinitions as Record<string, { body?: unknown } | undefined>)[
+    operation
+  ]
+  return typeof definition?.body === 'string' ? definition.body : undefined
+}
+
+/**
+ * One of Octy's calls as the Dev request a machine reads, or why it is not one (adea#448).
+ *
+ * Octy writes plain text to a terminal (`text`); the machine takes it as base64 `data`. A Dev
+ * operation bound to a resource names it in its body, so the binding is filled in from the body
+ * when Octy left it out: the registry's resource kind, the body's id, and its expectedGeneration.
+ */
+export function octyRunRequest(
+  value: unknown
+): Readonly<{ request: PeerDevRequest; machineId: string }> | Readonly<{ message: string }> {
+  const call = isRecord(value) ? value : {}
+  const unknownKey = Object.keys(call).find((key) => !RUN_KEYS.has(key))
+  if (unknownKey) return { message: `${unknownKey}: not a field of a machine call` }
+  if (typeof call.machineId !== 'string' || call.machineId.length === 0)
+    return { message: 'machineId: expected the machineId list_machines gives' }
+  if (!isPeerDevOperation(call.operation))
+    return { message: 'operation: not a Dev operation another machine can be asked for' }
+  const operation = call.operation
+  if (call.body !== undefined && !isRecord(call.body))
+    return { message: 'body: expected a JSON object' }
+  let body: Record<string, unknown> = { ...(call.body as Record<string, unknown> | undefined) }
+  if (operation === 'peer.terminal.write' && typeof body.text === 'string') {
+    if (body.data !== undefined) return { message: 'body: give text or data, not both' }
+    const bytes = Buffer.from(body.text, 'utf8')
+    if (bytes.byteLength === 0) return { message: 'body.text: expected text to type' }
+    if (bytes.byteLength > PEER_TERMINAL_MAX_WRITE_BYTES)
+      return { message: `body.text: at most ${PEER_TERMINAL_MAX_WRITE_BYTES} bytes at a time` }
+    const { text: _text, ...rest } = body
+    body = { ...rest, data: bytes.toString('base64') }
+  }
+  if (peerJsonBytes(body) > PEER_DEV_MAX_BODY_BYTES) return { message: 'body: too large' }
+  let resource = call.resource
+  if (resource !== undefined && !parsePeerResource(resource))
+    return { message: 'resource: expected { kind, id, generation }' }
+  const definition = (
+    devOperationDefinitions as Record<
+      string,
+      { resource?: { kind: string; idField: string } | null } | undefined
+    >
+  )[operation]
+  const bound = definition?.resource
+  if (resource === undefined && bound) {
+    const id = body[bound.idField]
+    const generation = body.expectedGeneration
+    if (
+      typeof id === 'string' &&
+      typeof generation === 'number' &&
+      Number.isSafeInteger(generation) &&
+      generation >= 0
+    )
+      resource = { kind: bound.kind, id, generation }
+  }
+  const request = parsePeerDevRequest({
+    v: 1,
+    operation,
+    body,
+    ...(resource === undefined ? {} : { resource }),
+  })
+  if (!request) return { message: 'the call is not a Dev request this machine can send' }
+  return { request, machineId: call.machineId }
+}
+
+const CONVERSATION_REF = /^conv_[0-9a-f]{64}$/
+const RESULT_TITLE_MAX = 120
+const RESULT_SUMMARY_MAX = 500
+const RESULT_REFERENCE_MAX = 1024
+
+/** One of Octy's results as the Pi host hands it over. */
+type OctyResult = Readonly<{
+  title: string
+  summary?: string
+  url?: string
+  machineId?: string
+  path?: string
+  conversationRef?: string
+}>
+
+/** A result, strictly, or undefined: a one-line title, and a link or a file on a machine. */
+export function parseOctyResult(value: unknown): OctyResult | undefined {
+  if (!isRecord(value)) return undefined
+  const allowed = new Set(['title', 'summary', 'url', 'machineId', 'path', 'conversationRef'])
+  if (Object.keys(value).some((key) => !allowed.has(key))) return undefined
+  const { title, summary, url, machineId, path, conversationRef } = value
+  if (typeof title !== 'string') return undefined
+  const line = title.trim()
+  if (!line || line.length > RESULT_TITLE_MAX || /[\r\n]/.test(line)) return undefined
+  if (summary !== undefined && (typeof summary !== 'string' || summary.length > RESULT_SUMMARY_MAX))
+    return undefined
+  if (
+    conversationRef !== undefined &&
+    (typeof conversationRef !== 'string' || !CONVERSATION_REF.test(conversationRef))
+  )
+    return undefined
+  const base = {
+    title: line,
+    ...(typeof summary === 'string' && summary.trim() ? { summary: summary.trim() } : {}),
+    ...(typeof conversationRef === 'string' ? { conversationRef } : {}),
+  }
+  if (url !== undefined) {
+    if (machineId !== undefined || path !== undefined) return undefined
+    if (typeof url !== 'string' || url.length > RESULT_REFERENCE_MAX) return undefined
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return undefined
+      return { ...base, url: parsed.toString() }
+    } catch {
+      return undefined
+    }
+  }
+  if (
+    typeof machineId !== 'string' ||
+    machineId.length === 0 ||
+    machineId.length > 128 ||
+    typeof path !== 'string' ||
+    !path.startsWith('/') ||
+    path.length > RESULT_REFERENCE_MAX ||
+    path.split('/').some((part) => part === '..') ||
+    [...path].some((character) => character.charCodeAt(0) < 32)
+  )
+    return undefined
+  return { ...base, machineId, path }
+}
+
+const MEDIA_TYPES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\.md$/i, 'text/markdown'],
+  [/\.txt$/i, 'text/plain'],
+  [/\.html?$/i, 'text/html'],
+  [/\.pdf$/i, 'application/pdf'],
+  [/\.csv$/i, 'text/csv'],
+  [/\.json$/i, 'application/json'],
+  [/\.png$/i, 'image/png'],
+  [/\.jpe?g$/i, 'image/jpeg'],
+  [/\.svg$/i, 'image/svg+xml'],
+]
+
+/**
+ * The Adea artifact a result is recorded as. Nothing is copied: the file stays on its machine and
+ * the record names it (`location` on that machine's runtime node, `provenance` with its path), or
+ * names the link. Publishing the same result again is the same record (`sourceArtifactRef`).
+ */
+export function octyResultArtifact(
+  result: OctyResult,
+  runtimeNodeId: string,
+  sourceRuntimeNodeId: string
+): Record<string, unknown> {
+  const digest = createHash('sha256').update(JSON.stringify(result)).digest('hex')
+  const name = result.path?.split('/').filter(Boolean).at(-1)
+  const filename = result.title.replace(/[/\\]/g, '-').slice(0, 255)
+  return {
+    filename,
+    mediaType:
+      (name && MEDIA_TYPES.find(([pattern]) => pattern.test(name))?.[1]) ??
+      (result.url ? 'text/uri-list' : 'application/octet-stream'),
+    sourceArtifactRef: `octy-result:${digest}`,
+    checksumSha256: digest,
+    sizeBytes: 0,
+    sourcePrincipal: { kind: 'runtime_node', runtimeNodeId: sourceRuntimeNodeId },
+    location: { type: 'runtime_node', runtimeNodeId, reference: `octy-result/${digest}` },
+    availability: 'available',
+    provenance: {
+      kind: 'octy_result',
+      ...(result.conversationRef ? { conversationRef: result.conversationRef } : {}),
+      ...(result.summary ? { summary: result.summary } : {}),
+      ...(result.url ? { url: result.url } : {}),
+      ...(result.machineId ? { machineId: result.machineId } : {}),
+      // A stored path never starts with `/`: Adea keeps no absolute paths.
+      ...(result.path ? { path: result.path.replace(/^\/+/, '') } : {}),
+      ...(name ? { name } : {}),
+    },
+  }
 }
 
 export function createOctyMachines(
@@ -99,6 +309,8 @@ export function createOctyMachines(
     post: (runtimeNodeId: string, envelope: string) => Promise<Response>
     /** Octy's grant on this machine. */
     octyHere: () => OctyMachineAccess
+    /** Records an artifact in the Adea workspace (`POST .../artifacts`), for Results. */
+    createArtifact?: (artifact: Record<string, unknown>) => Promise<Response>
     now?: () => Date
   }>
 ): OctyMachines {
@@ -267,35 +479,91 @@ export function createOctyMachines(
       return { status: 200, body: { machines: listed } }
     },
     async run(value) {
-      const call = isRecord(value) ? value : {}
-      const request = parsePeerDevRequest({
-        v: 1,
-        operation: call.operation,
-        body: call.body ?? {},
-        ...(call.resource === undefined ? {} : { resource: call.resource }),
-      })
-      if (
-        !request ||
-        typeof call.machineId !== 'string' ||
-        Object.keys(call).some((key) => !RUN_KEYS.has(key))
-      )
-        return refused(400, 'PEER_DEV_INVALID')
+      const parsed = octyRunRequest(value)
+      const operation = isRecord(value) ? value.operation : undefined
+      if ('message' in parsed) {
+        const expected = octyExpectedBody(operation)
+        return refused(400, 'PEER_DEV_INVALID', {
+          message: parsed.message,
+          ...(expected ? { expected } : {}),
+        })
+      }
       if (!(await isHost())) return refused(403, 'OCTY_NOT_HOST')
       const keyring = await input.keyring().catch(() => undefined)
       if (!keyring) return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
       const target = (await machines(keyring)).find(
-        (candidate) => candidate.entry.deviceId === call.machineId
+        (candidate) => candidate.entry.deviceId === parsed.machineId
       )
       if (!target) return refused(404, 'OCTY_MACHINE_UNKNOWN')
-      return send(keyring, target, request).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
+      const answer = await send(keyring, target, parsed.request).catch(() =>
+        refused(502, 'RELAY_UNAVAILABLE')
+      )
+      return withExpectedBody(answer, parsed.request.operation)
+    },
+    async publish(value) {
+      const result = parseOctyResult(value)
+      if (!result)
+        return refused(400, 'OCTY_RESULT_INVALID', {
+          message: 'Give a one-line title, and an https url or a machineId with an absolute path.',
+        })
+      if (!input.createArtifact) return refused(503, 'OCTY_RESULTS_UNAVAILABLE')
+      if (!(await isHost())) return refused(403, 'OCTY_NOT_HOST')
+      const keyring = await input.keyring().catch(() => undefined)
+      if (!keyring) return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
+      const known = await machines(keyring)
+      const here = known.find((candidate) => candidate.entry.deviceId === input.deviceId)
+      const holder = result.machineId
+        ? known.find((candidate) => candidate.entry.deviceId === result.machineId)
+        : here
+      if (!holder) return refused(404, 'OCTY_MACHINE_UNKNOWN')
+      if (!here) return refused(503, 'OCTY_RESULTS_UNAVAILABLE')
+      let response: Response
+      try {
+        response = await input.createArtifact(
+          octyResultArtifact(result, holder.runtimeNodeId, here.runtimeNodeId)
+        )
+      } catch {
+        return refused(502, 'OCTY_RESULTS_UNAVAILABLE')
+      }
+      const answered: unknown = await response.json().catch(() => null)
+      if (response.status === 200 || response.status === 201) {
+        const artifact = isRecord(answered) && isRecord(answered.artifact) ? answered.artifact : {}
+        return {
+          status: 201,
+          body: typeof artifact.id === 'string' ? { resultId: artifact.id } : {},
+        }
+      }
+      const code = isRecord(answered) && typeof answered.code === 'string' ? answered.code : ''
+      return refused(
+        response.status >= 400 && response.status <= 599 ? response.status : 502,
+        CODE.test(code.toUpperCase()) ? code.toUpperCase() : 'OCTY_RESULTS_REFUSED'
+      )
     },
   }
 }
 
 const RUN_KEYS = new Set(['machineId', 'operation', 'body', 'resource'])
 
+/**
+ * A refusal of a call's shape, from this machine or the one asked, says what the operation's body
+ * is, so Octy can fix the call rather than guess (adea#448).
+ */
+function withExpectedBody(answer: OctyMachinesAnswer, operation: string): OctyMachinesAnswer {
+  const body = isRecord(answer.body) ? answer.body : undefined
+  if (!body || body.expected !== undefined) return answer
+  const shapeRefused =
+    (answer.status === 400 && body.code === 'PEER_DEV_INVALID') ||
+    (body.ok === false &&
+      isRecord(body.error) &&
+      (body.error.code === 'invalid_state' || body.error.code === 'invalid_request'))
+  const expected = shapeRefused ? octyExpectedBody(operation) : undefined
+  return expected ? { status: answer.status, body: { ...body, expected } } : answer
+}
+
 export const OCTY_MACHINES_LIST_PATH = '/v1/octy/machines/list'
 export const OCTY_MACHINES_RUN_PATH = '/v1/octy/machines/run'
+/** The same bridge records Octy's finished deliverables for Results (adea#447). */
+export const OCTY_RESULTS_PUBLISH_PATH = '/v1/octy/results/publish'
 /** A request body: one Dev request and a machine id, with room for the JSON around the body. */
 const BRIDGE_MAX_BODY_BYTES = PEER_DEV_MAX_BODY_BYTES + 4_096
 
@@ -329,7 +597,11 @@ export function startOctyMachinesBridge(
     idleTimeout: 60,
     fetch: async (request) => {
       const { pathname } = new URL(request.url)
-      if (pathname !== OCTY_MACHINES_LIST_PATH && pathname !== OCTY_MACHINES_RUN_PATH)
+      if (
+        pathname !== OCTY_MACHINES_LIST_PATH &&
+        pathname !== OCTY_MACHINES_RUN_PATH &&
+        pathname !== OCTY_RESULTS_PUBLISH_PATH
+      )
         return reply(404, { code: 'NOT_FOUND' })
       if (request.method !== 'POST') return reply(405, { code: 'METHOD_NOT_ALLOWED' })
       // The Pi host never sends an Origin; a web page always does.
@@ -348,7 +620,11 @@ export function startOctyMachinesBridge(
       }
       try {
         const outcome =
-          pathname === OCTY_MACHINES_LIST_PATH ? await machines.list() : await machines.run(body)
+          pathname === OCTY_MACHINES_LIST_PATH
+            ? await machines.list()
+            : pathname === OCTY_RESULTS_PUBLISH_PATH
+              ? await machines.publish(body)
+              : await machines.run(body)
         return reply(200, outcome)
       } catch {
         return reply(503, { code: 'OCTY_MACHINES_UNAVAILABLE' })

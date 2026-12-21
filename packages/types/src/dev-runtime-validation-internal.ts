@@ -8,8 +8,15 @@ export const uuidPattern =
 export const sha256Pattern = /^[0-9a-f]{64}$/
 export const gitShaPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
+/**
+ * A value that is not the shape its contract names: its message is the path and what was
+ * expected there (`command.body.repoId: expected string`), never the value itself, so a refusal
+ * may repeat it to the caller that sent the value.
+ */
+export class DevShapeError extends TypeError {}
+
 export function fail(path: string, message: string): never {
-  throw new TypeError(`${path}: ${message}`)
+  throw new DevShapeError(`${path}: ${message}`)
 }
 
 export function record(value: unknown, path: string): Record<string, unknown> {
