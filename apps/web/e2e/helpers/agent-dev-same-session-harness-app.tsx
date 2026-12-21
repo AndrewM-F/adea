@@ -197,7 +197,8 @@ const runtime: DevRuntimeService = {
  */
 const agentPort = new Proxy({} as AgentTasksPort, {
   get(_target, name) {
-    if (name === 'then') return undefined
+    // This read-only fixture has no device-local agent capability.
+    if (name === 'then' || name === 'hasLocalAgent') return undefined
     if (name === 'leadTurnEvents')
       return (workspaceId: string, request: { dispatchId: string }) => {
         agentCalls.push('leadTurnEvents')
