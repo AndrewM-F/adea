@@ -142,7 +142,7 @@ test('a finished lead whose machine refuses child reads shows nothing and no err
       <LeadChildJobs
         client={counted as never}
         workspaceId="w"
-        intentId="i-ended"
+        intentId="i-retired-without-jobs"
         live={false}
         ended
       />
