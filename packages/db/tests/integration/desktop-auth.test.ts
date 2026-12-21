@@ -81,12 +81,10 @@ describe.skipIf(!connectionUrl)('desktop auth persistence', () => {
         sessionId: session.sessionId,
       })
     ).toBeNull()
-    // After a refused refresh: the stored state says why, and when the last rotation was.
+    // Refusal classification needs only expiry and revocation state, never other session fields.
     expect(await inspectDesktopSessionRecord(connection.db, session.sessionId)).toEqual({
-      credentialDigest: nextDigest,
       expiresAt: now + 1_000_000,
       revokedAt: null,
-      updatedAt: now,
     })
     expect(await inspectDesktopSessionRecord(connection.db, crypto.randomUUID())).toBeNull()
     expect(
@@ -95,9 +93,10 @@ describe.skipIf(!connectionUrl)('desktop auth persistence', () => {
         sessionId: session.sessionId,
       })
     ).toBe(true)
-    expect(
-      (await inspectDesktopSessionRecord(connection.db, session.sessionId))?.revokedAt
-    ).toBeNumber()
+    expect(await inspectDesktopSessionRecord(connection.db, session.sessionId)).toEqual({
+      expiresAt: now + 1_000_000,
+      revokedAt: expect.any(Number),
+    })
     expect(
       await rotateDesktopSessionRecord(connection.db, {
         credentialDigest: nextDigest,
