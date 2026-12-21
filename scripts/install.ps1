@@ -160,7 +160,8 @@ if ($version) {
   }
 }
 $tag = $release.tag
-if (-not ($tag -is [string]) -or $tag -notmatch '^v\d+\.\d+\.\d+(-dev\.\d+)?$') { Fail "the release lookup returned no tag" }
+if (-not ($tag -is [string]) -or $tag -notmatch '^v\d+\.\d+\.\d+(-dev\.\d+)?$') { Fail "the release lookup returned no tag; check the release manifest or set ADEA_VERSION to an exact published release" }
+if ($version -and $tag -cne $version) { Fail "release manifest for $version names $tag; refusing to install a different release" }
 if ($product -eq "server") {
   # The Adea Server archive holds one directory named after it: <root>\bin\adea.cmd runs it.
   $build = "windows-x64 Adea Server"
