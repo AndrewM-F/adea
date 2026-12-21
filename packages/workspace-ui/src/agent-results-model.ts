@@ -7,6 +7,10 @@
  * Each result shows once, however many references name it: an artifact by its id (the newest
  * version wins), a link by its normalized address, and a link that is an artifact's own address
  * is that artifact.
+ *
+ * Octy's lead publishes what it finished (`publish_result`): the machine that runs it records an
+ * artifact whose provenance names the conversation (`octy_result`, its `conversationRef`), and it
+ * shows here for that conversation.
  */
 import type { ArtifactSummary, TaskSummary } from '@adea-ai/types'
 
@@ -173,6 +177,24 @@ export function isAgentTask(
 
 const newer = (a: string, b: string) => (Date.parse(a) || 0) > (Date.parse(b) || 0)
 
+/** What an artifact Octy published says of itself, when it is one (adea#447). */
+export function octyResultOf(
+  artifact: Readonly<Pick<ArtifactSummary, 'provenance'>>
+): Readonly<{ conversationRef?: string; url?: string; name?: string }> | undefined {
+  const provenance = artifact.provenance
+  if (provenance?.['kind'] !== 'octy_result') return undefined
+  const text = (key: string) =>
+    typeof provenance[key] === 'string' ? (provenance[key] as string) : undefined
+  const conversationRef = text('conversationRef')
+  const url = httpsAddress(text('url'))
+  const name = text('name')
+  return {
+    ...(conversationRef ? { conversationRef } : {}),
+    ...(url ? { url } : {}),
+    ...(name ? { name } : {}),
+  }
+}
+
 /**
  * The shown agent's results, newest first, each once.
  *
@@ -186,6 +208,8 @@ export function buildAgentResults(
     agent: ResultsAgent
     /** The conversation Agent view shows: results with no Task point here. */
     channelId: string | null | undefined
+    /** That conversation's reference (`externalAgentConversationRef`): what Octy published in it. */
+    conversationRef?: string | undefined
     artifacts: readonly ArtifactSummary[]
     tasks: readonly TaskSummary[]
   }>
@@ -236,22 +260,30 @@ export function buildAgentResults(
       isAgentTask(linked, agent, channelId) &&
       artifact.sourcePrincipal.kind !== 'user' &&
       !byOtherAgent
-    if (!listing && !byAgent && !fromAgentTask) continue
+    const octy = octyResultOf(artifact)
+    const fromConversation =
+      octy !== undefined &&
+      input.conversationRef !== undefined &&
+      octy.conversationRef === input.conversationRef
+    if (!listing && !byAgent && !fromAgentTask && !fromConversation) continue
     const task = listing ?? linked
     let source: ResultSource
     if (task) source = { kind: 'task', taskId: task.id, title: task.title }
     else if (channelId) source = { kind: 'conversation', channelId, title: agent.name }
     else continue
-    const href = httpsAddress(artifact.location.reference)
+    // A published link opens itself; a file on a machine has no address here.
+    const href = octy ? octy.url : httpsAddress(artifact.location.reference)
     if (href) claimedLinks.add(href)
     results.set(`artifact:${artifact.id}`, {
       key: `artifact:${artifact.id}`,
       title: artifact.filename,
-      kind: artifactKind(artifact),
+      kind: octy?.url
+        ? linkResult(octy.url).kind
+        : artifactKind(octy?.name ? { ...artifact, filename: octy.name } : artifact),
       source,
       ...(task?.projectId ? { projectId: task.projectId } : {}),
       at: artifact.createdAt,
-      ...(href ? { href, download: artifact.filename } : {}),
+      ...(href ? (octy ? { href } : { href, download: artifact.filename }) : {}),
     })
   }
 

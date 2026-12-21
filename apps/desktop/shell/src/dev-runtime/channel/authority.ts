@@ -32,6 +32,7 @@ import {
 import { createChannelProofVerifier } from '@adea-ai/app-framework/channel-proof'
 import { matchesLoopbackOrigin, type LoopbackPolicy } from '@adea-ai/app-framework/loopback-policy'
 
+import { DevShapeError } from '../../../../../../packages/types/src/dev-runtime-validation-internal'
 import { ChannelRejection } from './rejection'
 import { MAX_APP_WINDOWS } from '../../app-windows'
 
@@ -863,7 +864,24 @@ export function createChannelAuthority(options?: {
       // The same structural validation (shape, schema, size, scope, registry
       // capability equality, body/resource binding) the authorized frame path
       // reaches through `decodeAuthorizedDevFrame`.
-      const decoded = decodeDevCommand(command)
+      let decoded: DevCommand
+      try {
+        decoded = decodeDevCommand(command)
+      } catch (error) {
+        // A command of the wrong shape says which field was wrong (adea#448): another machine's
+        // request, Octy's included, is fixed from this rather than guessed.
+        if (error instanceof DevShapeError)
+          return refusal(
+            {
+              code: 'invalid_state',
+              retryable: false,
+              message: `command was malformed: ${error.message}`.slice(0, 512),
+              observedAt: iso(now()),
+            },
+            localOperation(command)
+          )
+        throw error
+      }
       const issuedAt = Date.parse(decoded.issuedAt)
       const expiresAt = Date.parse(decoded.expiresAt)
       if (issuedAt > at + CLOCK_SKEW_MS) {

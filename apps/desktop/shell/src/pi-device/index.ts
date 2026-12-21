@@ -972,6 +972,18 @@ export function createPiDeviceManager(
             return 'unknown'
           }
         },
+        // Octy's finished deliverables become workspace artifacts for Results (adea#447).
+        createArtifact: (artifact) =>
+          cloudFetch(options.fetchImpl)(
+            `${options.cloudOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`,
+            {
+              method: 'POST',
+              headers: desktopHeaders(keyringInput),
+              body: JSON.stringify(artifact),
+              redirect: 'manual',
+              signal: AbortSignal.timeout(OCTY_MACHINES_RELAY_TIMEOUT_MS),
+            }
+          ),
       })
     // Every machine keeps the content key wraps the managers made for it where its host reads
     // them, now and every membership round, so a rotation reaches the host without a restart.

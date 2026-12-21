@@ -402,7 +402,11 @@ export function createPeerDevRuntimeHost(input: {
       !Number.isSafeInteger(generation) ||
       generation < 0
     )
-      return refused(400, 'PEER_DEV_INVALID')
+      return refused(
+        400,
+        'PEER_DEV_INVALID',
+        'body needs terminalId (string) and generation (integer) from dev.terminal.list'
+      )
     // Only a Dev session's terminal, never a shell of this machine's own person (round-2 N2).
     if (!terminalsSeam.peerMaySee(terminalId)) return refused(404, 'not_found')
     const hosts = hostsOf([{ kind: 'terminal', id: terminalId }])
@@ -414,9 +418,10 @@ export function createPeerDevRuntimeHost(input: {
       if (request.operation === 'peer.terminal.read') {
         const from = body.fromSequence
         const waitMs = body.waitMs
-        if (typeof from !== 'string' || !UINT64.test(from)) return refused(400, 'PEER_DEV_INVALID')
+        if (typeof from !== 'string' || !UINT64.test(from))
+          return refused(400, 'PEER_DEV_INVALID', 'body.fromSequence: expected a uint64 string')
         if (waitMs !== undefined && (typeof waitMs !== 'number' || !Number.isFinite(waitMs)))
-          return refused(400, 'PEER_DEV_INVALID')
+          return refused(400, 'PEER_DEV_INVALID', 'body.waitMs: expected a number')
         const chunk = await pump.read({
           peerId: caller.peerId,
           terminalId,
@@ -427,7 +432,8 @@ export function createPeerDevRuntimeHost(input: {
         return { status: 200, body: chunk }
       }
       const data = body.data
-      if (typeof data !== 'string' || !BASE64.test(data)) return refused(400, 'PEER_DEV_INVALID')
+      if (typeof data !== 'string' || !BASE64.test(data))
+        return refused(400, 'PEER_DEV_INVALID', 'body.data: expected base64 bytes to write')
       const bytes = Buffer.from(data, 'base64')
       if (bytes.byteLength === 0 || bytes.byteLength > PEER_TERMINAL_MAX_WRITE_BYTES)
         return refused(413, 'PEER_DEV_TOO_LARGE')

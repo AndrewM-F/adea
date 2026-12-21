@@ -498,3 +498,91 @@ test('an equal agent record re-reads nothing; a new conversation reads again', a
   await settle()
   expect(calls.length).toBe(4)
 })
+
+// ---- What Octy published (adea#447) -------------------------------------------------------------
+
+const octyResult = (
+  provenance: Record<string, unknown>,
+  overrides: Partial<ArtifactSummary> = {}
+): ArtifactSummary => {
+  const { agentId: _agentId, ...rest } = artifact({
+    sourcePrincipal: { kind: 'runtime_node', runtimeNodeId: 'node-host' },
+    location: { type: 'runtime_node', runtimeNodeId: 'node-box', reference: 'octy-result/x' },
+    mediaType: 'application/octet-stream',
+    sizeBytes: 0,
+    provenance: { kind: 'octy_result', ...provenance },
+    ...overrides,
+  })
+  return rest
+}
+
+test('what Octy published in the shown conversation is a result there, and nowhere else', async () => {
+  const ref = await (
+    await import('@adea-ai/types')
+  ).externalAgentConversationRef(WORKSPACE, CHANNEL)
+  const file = octyResult(
+    { conversationRef: ref, machineId: 'rnr_box', path: 'home/me/brief.md', name: 'brief.md' },
+    { filename: 'Q3 pricing brief' }
+  )
+  const link = octyResult(
+    { conversationRef: ref, url: 'https://gitlab.com/acme/app/-/merge_requests/12' },
+    { filename: 'Pricing MR', mediaType: 'text/uri-list' }
+  )
+  const elsewhere = octyResult({ conversationRef: `conv_${'0'.repeat(64)}`, url: 'https://x.io' })
+  const unpublished = octyResult({ url: 'https://y.io' }, { provenance: {} })
+  const results = model.buildAgentResults({
+    workspaceId: WORKSPACE,
+    agent: OCTY,
+    channelId: CHANNEL,
+    conversationRef: ref,
+    artifacts: [file, link, elsewhere, unpublished],
+    tasks: [],
+  })
+  expect(
+    results
+      .map((result) => [result.title, result.kind.label, result.href])
+      .toSorted((a, b) => String(a[0]).localeCompare(String(b[0])))
+  ).toEqual([
+    ['Pricing MR', 'Merge request', 'https://gitlab.com/acme/app/-/merge_requests/12'],
+    ['Q3 pricing brief', 'Document', undefined],
+  ])
+  expect(results.every((result) => result.source.kind === 'conversation')).toBe(true)
+  // Without the conversation's reference nothing Octy published shows.
+  expect(build([file, link], [])).toEqual([])
+})
+
+test('the shelf shows what Octy published in the open conversation', async () => {
+  const ref = await (
+    await import('@adea-ai/types')
+  ).externalAgentConversationRef(WORKSPACE, CHANNEL)
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentResults
+        port={port({
+          artifacts: [
+            octyResult(
+              {
+                conversationRef: ref,
+                machineId: 'rnr_box',
+                path: 'home/me/notes.md',
+                name: 'notes.md',
+              },
+              { filename: 'Meeting notes' }
+            ),
+          ],
+        })}
+        workspaceId={WORKSPACE}
+        agent={OCTY}
+        channelId={CHANNEL}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(titles()).toEqual(['Meeting notes'])
+  expect(text()).toContain('Document · from your conversation with Octy')
+  // A file on a machine has no address to open or download here.
+  expect(document.querySelector('[data-result-download]')).toBeNull()
+})
