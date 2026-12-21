@@ -306,7 +306,23 @@ export async function readMachineSelection(input: {
   session?: MachineRelaySession
 }): Promise<Omit<MachineConnection, 'historyOpens' | 'synced' | 'autoPicked'> | null> {
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
-  const approval = (await session.pinned()) ? await session.approval() : null
+  if (!(await session.pinned())) return null
+  // One request for the keyring, the machines, presence and the Octy host (adea#292); a server
+  // without that route, or a client double without the call, reads the four routes as before.
+  const batch = await input.client.readRelayMachines?.(input.workspaceId)
+  if (batch) {
+    const approval = await session.approvalOf(batch.keyring)
+    if (approval.state !== 'approved') return null
+    if (!batch.nodes) throw new Error('RUNTIME_NODES_UNAVAILABLE')
+    const [{ relayMachinesRead }, canInvoke] = await Promise.all([
+      import('@adea-ai/api-client/relay-machines'),
+      addresserCanInvoke(input.canInvoke),
+    ])
+    const { machines, host } = relayMachinesRead({ ...batch, nodes: batch.nodes }, approval.keyring)
+    const chosen = host ? host.host : input.chosenDeviceId
+    return { machines, choice: await addresserChoice(machines, chosen, canInvoke) }
+  }
+  const approval = await session.approval()
   if (approval?.state !== 'approved') return null
   const [machines, host, canInvoke] = await Promise.all([
     loadMachines({

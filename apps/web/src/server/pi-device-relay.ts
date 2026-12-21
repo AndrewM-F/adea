@@ -1200,6 +1200,17 @@ export function handleRelayObjectRequestEffect<Socket extends RelaySocket>(
     }
     if (url.pathname === '/presence' && request.method === 'GET')
       return Response.json({ machines: yield* hub.presenceEffect() })
+    // The machine picker's three relay reads in one call (`relay/machines`, adea#292): the stored
+    // keyring as its text (null before the first), presence and the Octy host, each as its own
+    // path answers it.
+    if (url.pathname === '/machines' && request.method === 'GET') {
+      const [keyring, machines, octyHost] = yield* Effect.all([
+        hub.storedKeyringEffect(),
+        hub.presenceEffect(),
+        hub.octyHostEffect(),
+      ])
+      return Response.json({ keyring: keyring ?? null, presence: { machines }, octyHost })
+    }
     if (url.pathname === '/octy-host' && request.method === 'GET')
       return Response.json(yield* hub.octyHostEffect())
     if (url.pathname === '/octy-host' && request.method === 'PUT') {

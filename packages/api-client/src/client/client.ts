@@ -271,6 +271,8 @@ export class AgentHqApiClient {
   private readonly getTemporaryCredential?: () => string | undefined
   private readonly localAgents = new Map<string, LocalAgentPort>()
   private signedInExternalAgents: SignedInExternalAgentPort | undefined
+  /** The server answered `relay/machines` as a route it does not have; see `readRelayMachines`. */
+  private relayMachinesUnsupported = false
   private readonly localAgentListeners = new Set<(workspaceId: string) => void>()
   private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
   private readonly thisMachineModels = new Map<
@@ -506,42 +508,45 @@ export class AgentHqApiClient {
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/runtime-nodes`,
       { signal }
     )
-    // Public keys and trust metadata from the identity API do not enter the inventory cache.
+    return { nodes: projectRuntimeNodes(result.nodes) }
+  }
+
+  /**
+   * The four reads the machine picker polls, in one request (`relay/machines`, adea#292): the
+   * stored keyring, the machines (projected as {@link listRuntimeNodes} projects them), the relay's
+   * presence and the Octy host choice, each as its own route answers it, unparsed. Null when the
+   * server predates the route (404 or 405); the caller then reads the four routes. `nodes` is null
+   * where `runtime-nodes` would refuse this member.
+   */
+  async readRelayMachines(workspaceId: string): Promise<RelayMachinesRead | null> {
+    if (this.relayMachinesUnsupported) return null
+    const response = await this.send(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/relay/machines`,
+      { method: 'GET' }
+    )
+    // An older server has no such route and answers with something other than JSON (its 404 page,
+    // or the app shell): it is not asked again. A JSON 404 is this server refusing the workspace,
+    // which the four routes then refuse the same way.
+    if (!response.headers.get('content-type')?.includes('json')) {
+      if (response.status === 404 || response.status === 405 || response.ok)
+        this.relayMachinesUnsupported = true
+      if (this.relayMachinesUnsupported) return null
+    }
+    if (response.status === 404 || response.status === 405) return null
+    if (!response.ok) throw await this.failure(response)
+    const body = (await response.json()) as {
+      keyring?: unknown
+      nodes?: unknown
+      presence?: unknown
+      octyHost?: unknown
+    }
     return {
-      nodes: result.nodes.map(
-        ({
-          id,
-          controlPlaneRuntimeNodeRefId,
-          kind,
-          displayName,
-          health,
-          pairingState,
-          lastProofAt,
-          lastSeenAt,
-          platform,
-          softwareVersion,
-          trustMetadata,
-          machine: reportedMachine,
-        }: ApiRuntimeNode & { trustMetadata?: unknown; machine?: unknown }) => {
-          const install = runtimeNodeInstall(trustMetadata)
-          const machine = runtimeNodeMachine(reportedMachine)
-          return {
-            id,
-            controlPlaneRuntimeNodeRefId,
-            kind,
-            deviceOnline: runtimeNodeDeviceOnline(),
-            displayName,
-            health,
-            pairingState,
-            lastProofAt,
-            lastSeenAt,
-            platform,
-            softwareVersion,
-            ...(install ? { install } : {}),
-            ...(machine ? { machine } : {}),
-          }
-        }
-      ),
+      keyring: body.keyring ?? null,
+      nodes: Array.isArray(body.nodes)
+        ? projectRuntimeNodes(body.nodes as ApiRuntimeNodesResponse['nodes'])
+        : null,
+      presence: body.presence ?? null,
+      octyHost: body.octyHost ?? null,
     }
   }
 
@@ -2862,6 +2867,57 @@ export class AgentHqApiClient {
     return (await response.json()) as T
   }
 }
+
+/**
+ * The display/proof projection of runtime nodes as Adea lists them. Public keys and trust metadata
+ * from the identity API do not enter the inventory cache.
+ */
+function projectRuntimeNodes(
+  nodes: readonly ApiRuntimeNodesResponse['nodes'][number][]
+): ApiRuntimeNodesResponse['nodes'] {
+  return nodes.map(
+    ({
+      id,
+      controlPlaneRuntimeNodeRefId,
+      kind,
+      displayName,
+      health,
+      pairingState,
+      lastProofAt,
+      lastSeenAt,
+      platform,
+      softwareVersion,
+      trustMetadata,
+      machine: reportedMachine,
+    }: ApiRuntimeNode & { trustMetadata?: unknown; machine?: unknown }) => {
+      const install = runtimeNodeInstall(trustMetadata)
+      const machine = runtimeNodeMachine(reportedMachine)
+      return {
+        id,
+        controlPlaneRuntimeNodeRefId,
+        kind,
+        deviceOnline: runtimeNodeDeviceOnline(),
+        displayName,
+        health,
+        pairingState,
+        lastProofAt,
+        lastSeenAt,
+        platform,
+        softwareVersion,
+        ...(install ? { install } : {}),
+        ...(machine ? { machine } : {}),
+      }
+    }
+  )
+}
+
+/** The machine picker's batched read (`relay/machines`); see `readRelayMachines`. */
+type RelayMachinesRead = Readonly<{
+  keyring: unknown
+  nodes: ApiRuntimeNodesResponse['nodes'] | null
+  presence: unknown
+  octyHost: unknown
+}>
 
 function throwIfAborted(signal: AbortSignal | null | undefined): void {
   if (signal?.aborted)

@@ -85,9 +85,10 @@ const MACHINE_PRESENCE_MS = 30_000
 /**
  * How often presence is read while the window is shown but nobody is using it (it does not have
  * focus): a desktop window left open on a second screen, or a browser tab behind another window.
- * Each read is four requests to octy.ink (keyring, machines, presence, Octy host), and a window
- * left open all day at the 30 second cadence was most of octy-web's traffic and of its CPU time
- * on Workers Free (adea#292, Dec 21). Coming back to the window reads again at once.
+ * Each read was four requests to octy.ink (keyring, machines, presence, Octy host) and is now one
+ * (`relay/machines`); a window left open all day at the 30 second cadence was most of octy-web's
+ * traffic and of its CPU time on Workers Free (adea#292, Dec 21). Coming back to the window reads
+ * again at once.
  */
 export const UNATTENDED_PRESENCE_MS = 5 * 60_000
 

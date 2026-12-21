@@ -267,8 +267,16 @@ export function createRelaySession(options: {
 
     /** Where this session's approval stands in the newest keyring. */
     async approval(): Promise<RelaySessionApprovalState> {
+      return session.approvalOf(await storedKeyring())
+    },
+
+    /**
+     * {@link approval} for a stored keyring the caller already read from Adea, as the keyring
+     * route answers it (`keyring`): the machine picker reads it in one batch with the machines.
+     * It is verified exactly as {@link approval} verifies the one it reads itself.
+     */
+    async approvalOf(keyring: unknown): Promise<RelaySessionApprovalState> {
       const current = await record()
-      const keyring = await storedKeyring()
       if (keyring === null || keyring === undefined) return { state: 'pending' }
       if (!current.primary) {
         const claimed = primaryEntry(keyring)

@@ -800,10 +800,13 @@ export function runtimeNodeMachines(
 /**
  * Every node of the workspace, forgotten ones included (the relay keyring's anchor is proved
  * against them), each with the machine it belongs to. The product list leaves forgotten nodes out.
+ * `withKeys: false` leaves each node's keys empty and skips their query: the machine picker's
+ * polled read (`relay/machines`, adea#292) shows no key.
  */
 export async function listRuntimeNodesForUser(
   database: AgentHqDatabase,
-  workspaceId: string
+  workspaceId: string,
+  options: Readonly<{ withKeys?: boolean }> = {}
 ): Promise<RuntimeNodeListView[]> {
   // Two queries for the whole list. This used to select only ids and then
   // re-read each node and its keys, so it cost 2N+1 round trips to assemble a
@@ -814,16 +817,13 @@ export async function listRuntimeNodesForUser(
     .where(eq(runtimeNodes.workspaceId, workspaceId))
     .orderBy(asc(runtimeNodes.pairedAt))
   if (rows.length === 0) return []
-  const keys = await database
-    .select()
-    .from(runtimeNodeKeys)
-    .where(
-      inArray(
-        runtimeNodeKeys.runtimeNodeId,
-        rows.map((row) => row.id)
-      )
-    )
-    .orderBy(asc(runtimeNodeKeys.role), desc(runtimeNodeKeys.keyVersion))
+  const keys =
+    options.withKeys === false
+      ? []
+      : await listRuntimeNodeKeys(
+          database,
+          rows.map((row) => row.id)
+        )
   const keysByNode = new Map<string, RuntimeNodeKeyRow[]>()
   for (const row of rows) keysByNode.set(row.id, [])
   for (const key of keys) keysByNode.get(key.runtimeNodeId)?.push(key)
@@ -833,6 +833,14 @@ export async function listRuntimeNodesForUser(
     ...runtimeNodeView(row, keysByNode.get(row.id) ?? [], now),
     machine: machines.get(row.id) ?? { key: row.id, matchedBy: 'single' },
   }))
+}
+
+function listRuntimeNodeKeys(database: AgentHqDatabase, nodeIds: readonly string[]) {
+  return database
+    .select()
+    .from(runtimeNodeKeys)
+    .where(inArray(runtimeNodeKeys.runtimeNodeId, [...nodeIds]))
+    .orderBy(asc(runtimeNodeKeys.role), desc(runtimeNodeKeys.keyVersion))
 }
 
 /**

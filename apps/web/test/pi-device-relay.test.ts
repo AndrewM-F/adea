@@ -758,6 +758,43 @@ test('the relay keeps one Octy host per workspace, and only a machine id, off or
   expect((await (await ask('GET')).json()).host).toBe('off')
 })
 
+test("the picker's three relay reads come back in one call, each as its own path answers it", async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-12-21T15:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  const get = async (path: string) => {
+    const response = await handleRelayObjectRequest(
+      hub,
+      new Request(`https://pi-device-relay.invalid${path}`),
+      accept
+    )
+    return { status: response.status, text: await response.text() }
+  }
+  // Before a keyring is published the batch says null, where `/keyring` answers 404.
+  const empty = JSON.parse((await get('/machines')).text)
+  expect(empty).toEqual({
+    keyring: null,
+    presence: JSON.parse((await get('/presence')).text),
+    octyHost: JSON.parse((await get('/octy-host')).text),
+  })
+  expect((await get('/keyring')).status).toBe(404)
+  hub.connect(new FakeSocket(), runtimeNodeRefId, at + 3_600_000)
+  await Bun.sleep(0)
+  await handleRelayObjectRequest(
+    hub,
+    new Request('https://pi-device-relay.invalid/octy-host', {
+      method: 'PUT',
+      body: JSON.stringify({ host: runtimeNodeRefId }),
+    }),
+    accept
+  )
+  const batch = JSON.parse((await get('/machines')).text)
+  expect(batch.presence).toEqual(JSON.parse((await get('/presence')).text))
+  expect(parsePiDeviceRelayPresence(batch.presence)).toHaveLength(1)
+  expect(batch.octyHost).toEqual(JSON.parse((await get('/octy-host')).text))
+  expect(batch.octyHost.host).toBe(runtimeNodeRefId)
+})
+
 test('a queued command and its answer never hold the plaintext: a canary prompt stays sealed', async () => {
   const stored = new Map<string, unknown>()
   const at = Date.parse('2026-10-31T12:00:00.000Z')

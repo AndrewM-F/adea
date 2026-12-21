@@ -459,3 +459,38 @@ test('first calls that race make one session key, not one each', async () => {
   expect(saves).toBe(1)
   expect(store.record?.key.keyId).toBe(first.keyId)
 })
+
+test('a keyring read in a batch is verified exactly as the keyring route read is, without a request', async () => {
+  const primary = await primaryDevice()
+  const server = adea()
+  let keyringReads = 0
+  const session = createRelaySession({
+    request: async <T>(path: string, init: RequestInit) => {
+      if (path.endsWith('/relay/keyring')) keyringReads += 1
+      return server.request<T>(path, init)
+    },
+    workspaceId: adeaWorkspaceId,
+    store: memoryStore(),
+    now,
+  })
+  const identity = await session.identity()
+  const entry = sessionEntry(identity.keyId, identity.publicKey)
+  expect(await session.approvalOf(null)).toEqual({ state: 'pending' })
+  const first = await primary.keyring(3, [entry])
+  const asked = await session.approvalOf(first)
+  if (asked.state !== 'confirm_primary') throw new Error('unreachable')
+  await session.trustPrimary(asked.keyring)
+  expect((await session.approvalOf(await primary.keyring(4, [entry]))).state).toBe('approved')
+  // An impostor's keyring is refused from a batch as from the route.
+  const impostor = await primaryDevice()
+  await expect(session.approvalOf(await impostor.keyring(5, [entry]))).rejects.toThrow(
+    'RELAY_PRIMARY_CHANGED'
+  )
+  expect(
+    await session.approvalOf(await primary.keyring(6, [{ ...entry, revokedAt: approvedAt }]))
+  ).toEqual({ state: 'revoked' })
+  expect(keyringReads).toBe(0)
+  server.state.keyring = await primary.keyring(7, [entry])
+  expect((await session.approval()).state).toBe('approved')
+  expect(keyringReads).toBe(1)
+})
