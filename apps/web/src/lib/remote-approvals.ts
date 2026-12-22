@@ -7,6 +7,7 @@ import {
   type MachineNames,
 } from '@adea-ai/workspace-ui/approval-machine-name'
 import { pendingLeadApprovals } from '@adea-ai/workspace-ui/lead-approval-decision'
+import { reportUnreadableLeadTurn } from '@adea-ai/workspace-ui/lead-turn-unreadable'
 
 import { remoteClient } from './remote-client'
 import { connectRemoteWorkspace, type RemoteWorkspaceAccess } from './remote-relay'
@@ -143,7 +144,13 @@ async function workspaceTurns(
             messageId: turn.messageId,
           })
           // A turn whose machine cannot be read right now shows nothing rather than failing the page.
-          const events = source ? await readTurnEvents(source).catch(() => []) : []
+          // One that answered with something this page cannot read is toasted: it may wait on them.
+          const events = source
+            ? await readTurnEvents(source).catch((error: unknown) => {
+                reportUnreadableLeadTurn(error, turn.dispatchId)
+                return []
+              })
+            : []
           return {
             workspace,
             channel: { id: channel.id, title: channel.title },

@@ -15,11 +15,15 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { toast } from '@adea-ai/ui/components/ui/toast'
-import { ConversationSurface } from '@adea-ai/workspace-ui/conversation-surface'
+import {
+  ConversationSurface,
+  LeadApprovalAuthorityProvider,
+} from '@adea-ai/workspace-ui/conversation-surface'
 import { chosenMachine } from '@adea-ai/workspace-ui/machine-selection'
 
 import { remoteClient, remoteUserId } from '../../lib/remote-client'
 import { connectRemoteWorkspace } from '../../lib/remote-relay'
+import { useViewerOwnsWorkspace } from '../../lib/workspace-owner'
 
 type ConversationProps = Readonly<{ workspaceId: string; channelId: string }>
 
@@ -32,12 +36,27 @@ type ConversationProps = Readonly<{ workspaceId: string; channelId: string }>
 export function ConversationPage(props: ConversationProps) {
   return (
     <AgentHqQueryProvider>
-      <Conversation workspaceId={props.workspaceId} channelId={props.channelId} />
+      <OwnerDecides workspaceId={props.workspaceId} channelId={props.channelId} />
     </AgentHqQueryProvider>
   )
 }
 
-function Conversation(props: ConversationProps) {
+/** Octy's approvals in the conversation: its workspace's owner decides them here too. */
+function OwnerDecides(props: ConversationProps) {
+  const [userId] = createAsyncResource(remoteUserId)
+  const ownsWorkspace = useViewerOwnsWorkspace({
+    client: remoteClient(),
+    workspaceId: () => props.workspaceId,
+    userId,
+  })
+  return (
+    <LeadApprovalAuthorityProvider value={() => ({ canDecide: ownsWorkspace() })}>
+      <Conversation workspaceId={props.workspaceId} channelId={props.channelId} userId={userId()} />
+    </LeadApprovalAuthorityProvider>
+  )
+}
+
+function Conversation(props: ConversationProps & Readonly<{ userId: string | undefined }>) {
   const client = remoteClient()
   const [workspace] = createAsyncResource(
     () => props.workspaceId,
@@ -50,7 +69,6 @@ function Conversation(props: ConversationProps) {
     },
     ({ entry }) => connectRemoteWorkspace(entry).catch(() => 'no_machine' as const)
   )
-  const [userId] = createAsyncResource(remoteUserId)
   const workspaceId = () => props.workspaceId
   const channels = useChannelListQuery(client, workspaceId)
   const agents = useAgentListQuery(client, workspaceId)
@@ -135,7 +153,7 @@ function Conversation(props: ConversationProps) {
                   artifacts={artifacts.data ?? []}
                   channel={current()}
                   client={client}
-                  currentUserId={userId()}
+                  currentUserId={props.userId}
                   draft={draft()}
                   onDraftChange={(value) => workspaceStore.getState().setDraft(current().id, value)}
                   headerLeading={

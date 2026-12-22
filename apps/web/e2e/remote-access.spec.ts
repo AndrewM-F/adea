@@ -95,6 +95,8 @@ async function mockWorkspace(page: Page) {
   )
   for (const part of ['agents', 'tasks'])
     await page.route(`${base}/${part}`, (route) => route.fulfill(json([])))
+  // A conversation asks who owns the workspace, since only they decide Octy's approvals.
+  await page.route(`${base}/members`, (route) => route.fulfill(json({ members: [] })))
   await page.route(`${base}/artifacts**`, (route) => {
     const request = route.request()
     if (request.method() !== 'GET') return route.fallback()

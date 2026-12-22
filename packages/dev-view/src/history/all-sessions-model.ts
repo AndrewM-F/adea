@@ -3,7 +3,7 @@
 // matches (or the most recent prompts when nothing is typed), with the counts
 // and caps the pane states honestly. Search itself stays in
 // `searchConversationHistory`; nothing here is stored or indexed.
-import type { HarnessRun, RuntimeEvent } from '@adea-ai/types/dev-runtime'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 import {
   searchConversationHistory,
@@ -51,10 +51,6 @@ export type ResumeTarget = Readonly<{
   projectId: string
   title: string
   harnessRunId: string
-  /** Position of the run in the session's run history, oldest first. */
-  runNumber: number
-  /** The generation a resume starts. */
-  nextGeneration: number
 }>
 
 type SessionResume =
@@ -99,8 +95,8 @@ function sessionResume(
     return { kind: 'blocked', reason: RESUME_UNSUPPORTED_COPY }
   if (lacksConversation(run)) return { kind: 'blocked', reason: RESUME_UNRECORDED_COPY }
   const session = scan.sessions.find((candidate) => candidate.id === runtimeSessionId)
-  if (!session) return undefined
-  const history = runs.toSorted((left, right) => left.generation - right.generation)
+  // A sleeping session wakes on its own when it is opened.
+  if (!session || session.sleep) return undefined
   return {
     kind: 'available',
     target: {
@@ -108,8 +104,6 @@ function sessionResume(
       projectId: session.projectId,
       title,
       harnessRunId: run.id,
-      runNumber: history.findIndex((candidate) => candidate.id === run.id) + 1,
-      nextGeneration: Math.max(...runs.map((candidate: HarnessRun) => candidate.generation)) + 1,
     },
   }
 }

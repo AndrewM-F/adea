@@ -225,6 +225,8 @@ const dayFormatter = new Intl.DateTimeFormat(undefined, {
 /** How long voice mode waits for an Agent's reply before it stops waiting. */
 const VOICE_REPLY_TIMEOUT_MS = 5 * 60_000
 
+export { LeadApprovalAuthorityProvider } from './lead-approval-authority'
+
 export function ConversationSurface(props: {
   agents: readonly AgentSummary[]
   artifacts: readonly ArtifactSummary[]

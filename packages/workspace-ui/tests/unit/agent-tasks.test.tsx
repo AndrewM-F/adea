@@ -515,6 +515,47 @@ test.each([
   ])
 })
 
+test('a request whose turn ran out of time is not asked any more', async () => {
+  const { tasks } = source([task({ id: 'a', conversation: { channelId: 'c' } })])
+  const ended = {
+    getChannelLeadTurns: async () => ({
+      leadTurns: [
+        {
+          intentId: 'i1',
+          state: 'timed_out',
+          runtimeSessionId: 's1',
+          dispatchId: `dispatch_${'b'.repeat(32)}`,
+          messageId: 'm1',
+        },
+      ],
+    }),
+  }
+  let reads = 0
+  const client = approvalClient([], {}, {}) as unknown as {
+    leadTurnEvents: () => { events: () => Promise<unknown> }
+  }
+  const events = client.leadTurnEvents()
+  mount({
+    client: {
+      ...client,
+      ...ended,
+      leadTurnEvents: () => ({
+        events: () => {
+          reads += 1
+          return events.events()
+        },
+      }),
+    } as never,
+    tasks,
+    isOwner: true,
+  })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  await until(() => reads > 0, 'the events')
+  await promisesSettled()
+  expect(document.querySelector('[aria-label="Waiting for approval"]')).toBeNull()
+})
+
 test('a machine change names its machine from the workspace’s machines', async () => {
   const answered: unknown[] = []
   const reads: string[] = []

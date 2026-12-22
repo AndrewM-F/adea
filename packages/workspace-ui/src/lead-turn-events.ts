@@ -1,6 +1,8 @@
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
 import { createEffect, createSignal, untrack, type Accessor } from 'solid-js'
 
+import { leadTurnUnreadable, logUnreadableLeadTurn } from './lead-turn-unreadable'
+
 /** The part of an events page the hook reads; `leadTurnEvents` from the relay lead client fits. */
 export type LeadTurnEventsPageLike = Readonly<{
   events: readonly RuntimeEvent[]
@@ -13,6 +15,23 @@ export type LeadTurnEventsPageLike = Readonly<{
 export type LeadTurnEventsSource = Readonly<{
   events(afterSeq: number, waitMs: number): Promise<LeadTurnEventsPageLike>
 }>
+
+/**
+ * The turn's events for its transcript, without the requests the cards above it ask: a transcript
+ * can only draw them with their controls closed.
+ */
+export function eventsBesideApprovals(
+  events: readonly RuntimeEvent[],
+  approvals: readonly Readonly<{ approvalId: string }>[]
+): readonly RuntimeEvent[] {
+  if (approvals.length === 0) return events
+  const asked = new Set<unknown>(approvals.map((approval) => approval.approvalId))
+  return events.filter(
+    (event) =>
+      event.kind !== 'approval.requested' ||
+      !asked.has((event.payload as { requestId?: unknown } | null)?.requestId)
+  )
+}
 
 export type LeadTurnEventsState = 'loading' | 'live' | 'complete' | 'unavailable'
 
@@ -105,6 +124,11 @@ export function useLeadTurnEvents(input: {
 }): {
   events: Accessor<readonly RuntimeEvent[]>
   state: Accessor<LeadTurnEventsState>
+  /**
+   * The last read answered with a page this build could not read (named on the console). A turn that
+   * is still going says so to the person: an approval may be in it.
+   */
+  unreadable: Accessor<boolean>
 } {
   const read = <T>(value: MaybeAccessor<T>): T =>
     typeof value === 'function' ? (value as Accessor<T>)() : value
@@ -117,6 +141,7 @@ export function useLeadTurnEvents(input: {
   const now = input.now ?? Date.now
   const [events, setEvents] = createSignal<readonly RuntimeEvent[]>([])
   const [state, setState] = createSignal<LeadTurnEventsState>('loading')
+  const [unreadable, setUnreadable] = createSignal(false)
 
   // A new dispatch starts a new read; the source in hand is taken as it starts (a source that
   // changes later does not restart the read).
@@ -124,6 +149,7 @@ export function useLeadTurnEvents(input: {
     () => ({ dispatchId: read(input.dispatchId), source: untrack(() => read(input.source)) }),
     ({ dispatchId, source }) => {
       setEvents([])
+      setUnreadable(false)
       if (!dispatchId || !source) {
         setState('unavailable')
         return
@@ -144,6 +170,7 @@ export function useLeadTurnEvents(input: {
           const page = await source.events(cursor, LEAD_TURN_EVENTS_WAIT_MS)
           if (!active) return
           failures = 0
+          setUnreadable(false)
           const fresh: SeqEvent[] = []
           for (const event of page.events) {
             const seq = Number(event.seq)
@@ -171,10 +198,13 @@ export function useLeadTurnEvents(input: {
               ? 0
               : Math.max(0, LEAD_TURN_EVENTS_MIN_INTERVAL_MS - elapsed)
           cancelTimer = schedule(() => void poll(), delay)
-        } catch {
+        } catch (error) {
           if (!active) return
           // Keep what arrived; try again later from the same seq.
           setState('unavailable')
+          const undecoded = leadTurnUnreadable(error)
+          setUnreadable(undecoded)
+          if (undecoded) logUnreadableLeadTurn(error, dispatchId)
           const delay = Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** failures)
           failures += 1
           cancelTimer = schedule(() => void poll(), delay)
@@ -188,5 +218,5 @@ export function useLeadTurnEvents(input: {
     }
   )
 
-  return { events, state }
+  return { events, state, unreadable }
 }

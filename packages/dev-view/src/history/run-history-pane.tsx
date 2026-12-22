@@ -18,7 +18,9 @@ export function RunHistoryPane(props: {
   runs: readonly HarnessRun[]
   limit?: number
   nowMs?: number
-  onResume?: (row: RunHistoryRow) => void
+  onResume?: ((row: RunHistoryRow) => void) | undefined
+  /** A resume is starting: no other starts beside it. */
+  resuming?: boolean | undefined
   onJumpToSession?: (row: RunHistoryRow) => void
   onJumpToTerminal?: (row: RunHistoryRow) => void
 }) {
@@ -50,6 +52,7 @@ export function RunHistoryPane(props: {
             <Show when={row.resumable && row.note === undefined && props.onResume}>
               <Button
                 type="button"
+                disabled={props.resuming === true}
                 onClick={() => props.onResume?.(row)}
                 aria-label={`Resume harness run generation ${row.generation}`}
               >

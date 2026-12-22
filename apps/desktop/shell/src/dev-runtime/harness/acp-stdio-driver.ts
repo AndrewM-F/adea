@@ -32,6 +32,7 @@ import {
   type AcpPermissionDecision,
   type ResolvedHarnessInstallation,
 } from './acp-lane'
+import { stopHarnessProcess } from './process-tree'
 import { acpMcpServers } from './mcp-servers'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import { acpErrorFailure, HARNESS_PROCESS_ENDED_ERROR } from './provider-failure'
@@ -533,14 +534,9 @@ export function createStdioAcpDriver(
       // ACP: a client that stops a session answers its open permission requests as cancelled.
       for (const requestId of connection.permissions.keys())
         settlePermission(connection, requestId, 'cancel')
-      try {
-        connection.process.kill()
-      } catch {
-        // Already gone.
-      }
       ended(connection)
-      // The stop is confirmed only once the process has exited.
-      await awaitHarnessExit(connection.process.exited)
+      // The stop is confirmed only once the process, and every command it still ran, has exited.
+      await stopHarnessProcess(connection.process, awaitHarnessExit)
     },
     async deliverPrompt(input) {
       const connection = connections.get(input.connectionId)

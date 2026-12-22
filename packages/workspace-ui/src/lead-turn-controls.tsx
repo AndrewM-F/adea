@@ -9,6 +9,12 @@ import { providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { useMachineNamedEvents } from './approval-machine-name'
+import { useLeadApprovalAuthority } from './lead-approval-authority'
+import {
+  LeadApprovalDecision,
+  pendingLeadApprovals,
+  type PendingLeadApproval,
+} from './lead-approval-decision'
 import {
   createLeadTurnViewController,
   emptyLeadTurnView,
@@ -34,12 +40,14 @@ import { LeadChildJobs, leadChildJobsObserved } from './lead-child-jobs'
 import { refreshLocalMachine } from './machine-connection'
 import { LeadTurnSpendCapToast } from './lead-turn-spend-toast'
 import { leadTurnRoute, publishLeadTurnDiagnostics, sentPrepareSkip } from './lead-turn-diagnostics'
-import { useLeadTurnEvents } from './lead-turn-events'
+import { eventsBesideApprovals, useLeadTurnEvents } from './lead-turn-events'
+import { LEAD_TURN_UNREADABLE_COPY, LEAD_TURN_UNREADABLE_KEY } from './lead-turn-unreadable'
 import {
   answerLeadTurnQuestion,
   LeadTurnTranscript,
   type LeadTurnTranscriptProps,
 } from './lead-turn-transcript'
+import type { OctyRuleProposal } from './octy-rules-model'
 import { useViewActive } from './view-active'
 
 const toneDot: Readonly<Record<LeadTurnTone, string>> = {
@@ -503,6 +511,34 @@ export function LeadTurnControls(props: {
   ) => answerLeadTurnQuestion(props.client, props.workspaceId, localQuestionTurn(), ...input)
   const shown = () => Boolean(currentTurn() || view().notice || view().requiresNewAdmission)
   const live = () => LIVE_STATES.has(currentTurn()?.state ?? '')
+  // The governed effects the turn waits on (#448), asked here where the person is talking to Octy.
+  // A turn that ended (its time ran out, say) waits on nothing, whatever its events still say.
+  const authority = useLeadApprovalAuthority()
+  const approvals = createMemo(() =>
+    live() && currentTurn()?.state !== 'cancelling' ? pendingLeadApprovals(namedTurnEvents()) : []
+  )
+  const transcriptEvents = createMemo(() => eventsBesideApprovals(namedTurnEvents(), approvals()))
+  const decideApproval = async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
+    const dispatchId = currentTurn()?.dispatchId
+    if (!dispatchId) throw new Error('The lead turn is not dispatched.')
+    await props.client.answerLeadApproval(props.workspaceId, {
+      dispatchId,
+      approvalId: approval.approvalId,
+      effectDigest: approval.effectDigest,
+      decision,
+    })
+    void controller.refresh()
+  }
+  const alwaysAllow = createMemo(() => {
+    const allow = authority()?.alwaysAllow
+    return allow
+      ? (approval: PendingLeadApproval, proposal: OctyRuleProposal) =>
+          allow(proposal, approval.approvalId)
+      : undefined
+  })
+  createNoticeToast(() => live() && turnEvents.unreadable() && LEAD_TURN_UNREADABLE_COPY, {
+    key: LEAD_TURN_UNREADABLE_KEY,
+  })
   return (
     <section
       aria-label="Workspace lead turn"
@@ -679,10 +715,16 @@ export function LeadTurnControls(props: {
       </Show>
       {/* The turn's work under its message, at the Agent view's output detail. The answer it
           posts is the conversation's next message, so the transcript leaves it out. */}
+      <LeadApprovalDecision
+        approvals={approvals()}
+        canDecide={authority()?.canDecide === true}
+        onDecide={decideApproval}
+        onAlwaysAllow={alwaysAllow()}
+      />
       <Show when={currentTurn()?.dispatchId && turnEvents.events().length > 0}>
         <div data-lead-turn-work="" class="min-w-0">
           <LeadTurnTranscript
-            events={namedTurnEvents()}
+            events={transcriptEvents()}
             state={turnEvents.state()}
             onAnswerQuestion={localQuestionTurn() ? answerLocalQuestion : undefined}
             inline

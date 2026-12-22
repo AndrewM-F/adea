@@ -1106,7 +1106,13 @@ function AgentProfileSelect(props: {
       : undefined
   }
   // The catalog can drop or supersede the chosen version after it was picked.
-  const missing = () => !props.options.some((option) => option.value === selected().value)
+  const offered = () => props.options.find((option) => option.value === selected().value)
+  const missing = () => !offered()
+  // A profile picked while the list was still unread has no name of its own: once the list says it
+  // is gone, "Loading…" would say otherwise.
+  const shown = createMemo(
+    () => offered() ?? (selected().unread ? { ...selected(), label: 'Unavailable' } : selected())
+  )
   return (
     <FormField
       label="Profile"
@@ -1119,7 +1125,7 @@ function AgentProfileSelect(props: {
       <Input type="hidden" name="profile" value={selected().value} />
       <Select<AgentProfileOption>
         options={[...props.options]}
-        value={props.options.find((option) => option.value === selected().value) ?? selected()}
+        value={shown()}
         onChange={(option) => option && setSelected(option)}
         optionValue="value"
         optionTextValue="label"

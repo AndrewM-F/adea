@@ -104,7 +104,12 @@ export function deriveHarnessStatus(
 }
 
 /** Run states a resume can start a new generation from. */
-const RESUMABLE_STATES: readonly HarnessRunState[] = ['disconnected', 'completed', 'failed']
+const RESUMABLE_STATES: readonly HarnessRunState[] = [
+  'disconnected',
+  'completed',
+  'failed',
+  'cancelled',
+]
 
 export const RESUME_UNSUPPORTED_COPY = 'This harness cannot resume a run'
 export const RESUME_UNRECORDED_COPY = 'This run recorded no conversation to resume'
@@ -125,6 +130,8 @@ export function harnessResume(
   inventoryRows: readonly Pick<HarnessInventoryRow, 'installationId' | 'capabilities'>[] = []
 ): Readonly<{ kind: 'available' }> | Readonly<{ kind: 'unavailable'; reason: string }> | undefined {
   if (!run || !RESUMABLE_STATES.includes(run.state)) return undefined
+  // A stopped run reopens when it holds a conversation; without one there is nothing to explain.
+  if (run.state === 'cancelled' && lacksConversation(run)) return undefined
   const row = inventoryRows.find((candidate) => candidate.installationId === run.installationId)
   if (row && !row.capabilities.includes('resume'))
     return { kind: 'unavailable', reason: RESUME_UNSUPPORTED_COPY }

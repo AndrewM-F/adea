@@ -68,11 +68,19 @@ function harness(
     runs?: (AutomationRunEvidence | Error)[]
     /** What cancelling the run answers with: undefined accepts it. */
     cancelError?: Error
+    /** The run the session works for when the worker stops its agent; its own when absent. */
+    activeRun?: string
+    /** How often the session moves on just before a stop lands. */
+    moves?: number
     /** What each report answers with: undefined accepts it. */
     reportErrors?: (Error | undefined)[]
   } = {}
 ) {
   let clock = T0
+  // As the Dev Runtime does it: a launch moves the session's generation on, and a stop naming an
+  // older one is refused.
+  let generation = 3
+  let moves = options.moves ?? 0
   const claims = [...(options.claims ?? [claim()])]
   const states = [...(options.states ?? ['starting', 'working', 'awaiting_input'])]
   const reports: AutomationStepReport[] = []
@@ -159,12 +167,33 @@ function harness(
             return reply(command, { id: 'ses_1', generation: 3 })
           case 'dev.session.launchDefault':
           case 'dev.session.launchHarness':
+            generation += 1
             options.onLaunch?.(command)
             return reply(command, { id: 'run_1', state: 'starting' })
           case 'dev.harness.inventory':
             return reply(command, options.inventory ?? { items: [], freshness: [] })
           case 'dev.harness.inventoryRefresh':
             return reply(command, options.refreshedInventory ?? { items: [], freshness: [] })
+          case 'dev.session.list':
+            return reply(command, {
+              items: [
+                { id: 'ses_1', generation, activeHarnessRunId: options.activeRun ?? 'run_1' },
+              ],
+            })
+          case 'dev.session.cancelHarness':
+            if (moves-- > 0) generation += 1
+            if (
+              command.body.expectedGeneration !== generation ||
+              command.resource?.generation !== generation
+            )
+              return {
+                schemaVersion: 1,
+                operation: command.operation,
+                requestId: command.requestId,
+                ok: false,
+                error: { code: 'stale_generation', retryable: false, message: 'moved on' },
+              } as DevReply
+            return reply(command, { id: 'run_1', state: 'cancelled' })
           case 'dev.harness.runs':
             return reply(command, { items: [{ id: 'run_1', state: states.shift() ?? 'working' }] })
           default:
@@ -797,7 +826,7 @@ describe('a stopped run starts no other agent (adea#446)', () => {
 
   test('a run cancelled on the host stops its agent, and one cancelled before it starts none', async () => {
     const active = { state: 'running', steps: [] }
-    const { worker, reports, commands } = harness({
+    const { worker, reports, commands, logs } = harness({
       chosen: 'wt_1',
       states: ['working', 'working', 'working', 'working', 'working'],
       runs: [active, active, { state: 'cancelled', steps: [] }],
@@ -805,13 +834,78 @@ describe('a stopped run starts no other agent (adea#446)', () => {
     await worker.tick()
     expect(commands.at(-1)).toMatchObject({
       operation: 'dev.session.cancelHarness',
-      body: { runtimeSessionId: 'ses_1', expectedGeneration: 3, harnessRunId: 'run_1' },
+      body: { runtimeSessionId: 'ses_1', expectedGeneration: 4, harnessRunId: 'run_1' },
+      resource: { kind: 'runtime_session', id: 'ses_1', generation: 4 },
     })
+    expect(logs.filter((line) => line.includes('did not stop'))).toEqual([])
     expect(reports).toEqual([])
     const before = harness({ chosen: 'wt_1', runs: [active, { state: 'cancelled', steps: [] }] })
     await before.worker.tick()
     expect(launches(before.commands)).toEqual([])
     expect(before.reports).toEqual([])
+  })
+
+  const stops = (commands: readonly DevCommand[]) =>
+    commands.filter((command) => command.operation === 'dev.session.cancelHarness')
+  const cancelledRun = [
+    { state: 'running', steps: [] },
+    { state: 'running', steps: [] },
+    { state: 'cancelled', steps: [] },
+  ]
+
+  test('a session that moves on while it is stopped is read again and stopped', async () => {
+    const h = harness({ chosen: 'wt_1', states: ['working'], runs: cancelledRun, moves: 2 })
+    await h.worker.tick()
+    expect(stops(h.commands).map((command) => command.body.expectedGeneration)).toEqual([4, 5, 6])
+    expect(h.logs.filter((line) => line.includes('did not stop'))).toEqual([])
+  })
+
+  test('a session the person gave to another agent, or whose agent ended, is left alone', async () => {
+    const taken = harness({
+      chosen: 'wt_1',
+      states: ['working'],
+      runs: cancelledRun,
+      activeRun: 'run_the_person_started',
+    })
+    await taken.worker.tick()
+    expect(stops(taken.commands)).toEqual([])
+    const ended = harness({
+      chosen: 'wt_1',
+      states: ['working', 'completed'],
+      runs: cancelledRun,
+    })
+    await ended.worker.tick()
+    expect(stops(ended.commands)).toEqual([])
+  })
+
+  test('a step out of time stops its agent before a retry can start another', async () => {
+    const lapsing = { ...claim(), leaseExpiresAt: new Date(T0 + 70_000).toISOString() }
+    const h = harness({ chosen: 'wt_1', states: [], claims: [lapsing] })
+    await h.worker.tick()
+    expect(stops(h.commands)).toHaveLength(1)
+    expect(h.reports).toEqual([expect.objectContaining({ failureCode: 'STEP_TIMED_OUT' })])
+    // One that may still work ends the retries instead.
+    const stuck = harness({ chosen: 'wt_1', states: [], claims: [lapsing], moves: 100 })
+    await stuck.worker.tick()
+    expect(stuck.reports).toEqual([
+      expect.objectContaining({ failureCode: 'STEP_AGENT_DISCONNECTED' }),
+    ])
+  })
+
+  test('a step is never handed back while its agent may still work', async () => {
+    const quit: { worker?: { stop(): void } } = {}
+    const h = harness({
+      chosen: 'wt_1',
+      states: [],
+      moves: 100,
+      onLaunch: () => quit.worker!.stop(),
+    })
+    quit.worker = h.worker
+    await h.worker.tick()
+    expect(h.reports).toEqual([])
+    expect(h.saved.at(-1)).toMatchObject({
+      held: { runId: RUN, agent: { runtimeSessionId: 'ses_1', harnessRunId: 'run_1' } },
+    })
   })
 
   test('the app quitting hands the step back; it does not cancel the run', async () => {

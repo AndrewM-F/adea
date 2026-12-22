@@ -140,6 +140,21 @@ test('a list still loading keeps the Agent’s profile, then names it', async ()
   expect(button('Edit profile')).toBeDefined()
 })
 
+test('a profile that turns out to be gone is not shown as still loading or failed', async () => {
+  let answer!: (profiles: readonly ApiAgentModelProfile[]) => void
+  mount(() => new Promise((resolve) => (answer = resolve)))
+  await openCustomize()
+  expect(picker()!.textContent).toContain('Loading…')
+  answer([{ ...fast, id: 'mp_2', name: 'Deep' }])
+  await waitFor(() =>
+    document.body.textContent?.includes(
+      'This profile is no longer available. Choose another profile.'
+    )
+  )
+  expect(picker()!.textContent).toContain('Unavailable')
+  expect(picker()!.textContent).not.toContain('Loading…')
+})
+
 test('each opening reads the profiles again', async () => {
   let reads = 0
   mount(async () => {

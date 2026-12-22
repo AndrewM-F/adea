@@ -678,6 +678,9 @@ async function mockWorkspace(page: Page, empty = false) {
         contentType: 'application/json',
         json: workspaceArtifactFixture(url, empty ? [] : artifacts),
       })
+    // The Profile picker reads the named model profiles when Customize opens; none exist here.
+    if (url.pathname.endsWith('/model-profiles'))
+      return route.fulfill({ contentType: 'application/json', json: { profiles: [] } })
     if (url.pathname.endsWith('/channels'))
       return route.fulfill({ contentType: 'application/json', json: empty ? [] : channels })
     // A task's detail reads its conversation's recent lead turns; none exist in this fixture.
@@ -894,6 +897,9 @@ async function mockConnectedWorkspace(page: Page) {
       })
     if (url.pathname.endsWith('/projects'))
       return route.fulfill({ contentType: 'application/json', json: mutableProjects })
+    // The Profile picker reads the named model profiles when Customize opens; none exist here.
+    if (url.pathname.endsWith('/model-profiles'))
+      return route.fulfill({ contentType: 'application/json', json: { profiles: [] } })
     if (url.pathname.endsWith('/channels'))
       return route.fulfill({ contentType: 'application/json', json: mutableChannels })
     if (url.pathname.endsWith('/agents'))

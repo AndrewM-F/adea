@@ -111,7 +111,8 @@ function ResumeConfirm(props: {
     >
       <Text variant="strong">{heading}</Text>
       <Note>
-        {`Starts generation ${target.nextGeneration} of run ${target.runNumber} in this session. Nothing already recorded is changed.`}
+        Starts the agent again in a new terminal, in the same conversation. Nothing already recorded
+        is changed.
       </Note>
       <div class="flex justify-end gap-2">
         <Button

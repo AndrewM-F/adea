@@ -308,6 +308,7 @@
         "./cortana-add-on": "client",
         "./approval-machine-name": "client",
         "./lead-approval-decision": "client",
+        "./lead-turn-unreadable": "client",
         "./workspace-breadcrumbs": "client",
         "./agent-automations-model": "client",
         "./agent-automations-agent": "client",

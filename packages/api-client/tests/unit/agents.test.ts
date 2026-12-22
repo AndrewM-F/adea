@@ -13,7 +13,18 @@ const agent = {
   workspaceId: 'workspace-1',
 }
 
+const listProfilesAnswering = (body: unknown) =>
+  createApiClient({
+    baseUrl: 'https://hq.example/api',
+    fetchImpl: async () => Response.json(body),
+  }).listAgentModelProfiles('workspace-1')
+
 describe('Agent API client', () => {
+  test('a model profile answer without its list is a failed read, not an empty one', async () => {
+    expect(await listProfilesAnswering({ profiles: [] })).toEqual([])
+    await expect(listProfilesAnswering({})).rejects.toThrow('could not be read')
+  })
+
   test('reads and provisions a structural lead through its workspace-scoped endpoint', async () => {
     const requests: Request[] = []
     const client = createApiClient({

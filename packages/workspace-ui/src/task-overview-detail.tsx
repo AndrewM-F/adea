@@ -43,7 +43,8 @@ import {
 import type { OctyRuleProposal } from './octy-rules-model'
 import { leadChildJobRows } from './lead-child-jobs-state'
 import { useLeadChildren } from './lead-children'
-import { useLeadTurnEvents } from './lead-turn-events'
+import { eventsBesideApprovals, useLeadTurnEvents } from './lead-turn-events'
+import { LEAD_TURN_UNREADABLE_COPY, LEAD_TURN_UNREADABLE_KEY } from './lead-turn-unreadable'
 import { leadTurnCanCancel } from './lead-turn-state'
 import {
   answerLeadTurnQuestion,
@@ -230,7 +231,14 @@ export function TaskOverviewDetail(props: {
         }))
       : []
   }
-  const approvals = () => pendingLeadApprovals(events())
+  // A turn that ended (its time ran out, say) waits on nothing, whatever its events still say.
+  const approvals = createMemo(() =>
+    live() && turn()?.state !== 'cancelling' ? pendingLeadApprovals(events()) : []
+  )
+  const transcriptEvents = createMemo(() => eventsBesideApprovals(events(), approvals()))
+  createNoticeToast(() => live() && progress.unreadable() && LEAD_TURN_UNREADABLE_COPY, {
+    key: LEAD_TURN_UNREADABLE_KEY,
+  })
   const waitingOnYou = () =>
     props.item.status === 'needs_input' ||
     taskTurnSignal(turn()?.state) === 'awaiting_input' ||
@@ -596,7 +604,7 @@ export function TaskOverviewDetail(props: {
                                   }}
                                 />
                                 <LeadTurnTranscript
-                                  events={events()}
+                                  events={transcriptEvents()}
                                   state={progress.state()}
                                   onAnswerQuestion={answerQuestion}
                                   clampProse
@@ -611,7 +619,7 @@ export function TaskOverviewDetail(props: {
                   {/* No step to hang the work under: the turn's work follows the checklist. */}
                   <Show when={!focusStepId() && turn()?.dispatchId}>
                     <LeadTurnTranscript
-                      events={events()}
+                      events={transcriptEvents()}
                       state={progress.state()}
                       onAnswerQuestion={answerQuestion}
                       clampProse

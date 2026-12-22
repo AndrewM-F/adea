@@ -77,14 +77,18 @@ export function buildRunHistoryRows(
 
 export function isResumable(run: HarnessRun): boolean {
   return (
-    (run.state === 'completed' || run.state === 'disconnected' || run.state === 'failed') &&
+    (run.state === 'completed' ||
+      run.state === 'disconnected' ||
+      run.state === 'failed' ||
+      // A run the person stopped reopens too, when it recorded a conversation to reopen.
+      (run.state === 'cancelled' && !lacksConversation(run))) &&
     run.startedAt !== undefined
   )
 }
 
 export function resumeReason(run: HarnessRun): RunHistoryRow['resumeReason'] {
   if (isResumable(run)) return 'available'
-  if (run.state === 'cancelled') return 'cancelled'
+  if (run.state === 'cancelled' && lacksConversation(run)) return 'cancelled'
   if (run.state === 'unknown') return 'unknown_state'
   if (run.startedAt === undefined) return 'missing_start'
   return 'non_terminal'

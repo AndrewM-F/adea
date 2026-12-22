@@ -14,8 +14,9 @@
 // checkout. The worker reads that file once the turn ends (a plain file inside the checkout, no
 // link, at most 64 KB), checks it against the declaration, reports only the declared fields, and
 // deletes it. A missing or wrong file fails the step (STEP_OUTPUT_MISSING, STEP_OUTPUT_INVALID).
-// A run still working when the lease is about to lapse is reported failed (STEP_TIMED_OUT), so the
-// Control Plane can retry it within the step's maxAttempts; the session itself is left running.
+// A run still working when the lease is about to lapse has its agent stopped and is reported failed
+// (STEP_TIMED_OUT), so the Control Plane can retry it within the step's maxAttempts without two
+// agents working at once; the session itself stays.
 //
 // Which harness runs the step: the machine's launch default (`dev.session.launchDefault`) when the
 // person set one, as a project or global default, a device default, or their own Pi. Without any,
@@ -32,12 +33,16 @@
 //
 // Stopping: an agent that was stopped ends its run, and a step whose agent was stopped or lost
 // never starts another one, whatever attempts it has left. A run cancelled on the host while its
-// agent works stops that agent.
+// agent works stops that agent. Every stop reads the session as it is now (`stopStepAgent`): a
+// launch alone moves its generation on, and a session the person has since given another agent is
+// left alone.
 //
 // Quitting mid-step: `stop()` reports the attempt as STEP_WORKER_STOPPED, which the Control Plane
 // takes as the attempt handed back (it waits for a worker again without using up an attempt). The
 // claim is also written to the settings file while it runs, so when the app was killed before that
 // report went out, the next start hands it back the same way instead of leaving it to its lease.
+// An agent outlives the app in its terminal, so handing a step back stops its agent first: the
+// next attempt would work in the same checkout beside it.
 import {
   closeSync,
   constants,
@@ -82,7 +87,19 @@ const CLAIM_EVERY_MS = 15_000
 /** How often a running step's harness run is read. */
 const WATCH_EVERY_MS = 5_000
 /** How often the host is asked whether a running step's run was cancelled. */
-const RUN_CHECK_EVERY_MS = 10_000
+const RUN_CHECK_EVERY_MS = 5_000
+/** A stop refused because the session moved on meanwhile is tried again on what it is now. */
+const STOP_TRIES = 10
+const STOP_RETRY_MS = 1_000
+const ENDED_STATES: ReadonlySet<unknown> = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+  'disconnected',
+])
+/** One item of a listed page, by its id. */
+const itemOf = (page: Record<string, unknown>, id: string) =>
+  (Array.isArray(page.items) ? page.items.filter(isRecord) : []).find((item) => item.id === id)
 /** How an attempt ended when its agent was stopped or lost: no later attempt starts another. */
 const NO_SECOND_AGENT: ReadonlySet<string> = new Set([
   'STEP_AGENT_CANCELLED',
@@ -117,7 +134,12 @@ type Held = Readonly<{
   stepId: string
   attempt: number
   leaseExpiresAt: number
+  /** The agent it started, once it has: an agent outlives the app, so the next start stops it. */
+  agent?: StepAgent
 }>
+
+/** One attempt's agent: its Dev session and its run there. */
+type StepAgent = Readonly<{ runtimeSessionId: string; harnessRunId: string }>
 
 type Settings = Readonly<{
   v: 1
@@ -177,6 +199,9 @@ class StepFailure extends Error {
     super(code)
   }
 }
+
+/** The app is quitting and the step's agent may still run: the next start stops it (`Held.agent`). */
+class AgentStillRunning extends Error {}
 
 /** One line of a Dev refusal for the log: its code and message, nothing the agent wrote. */
 function refusalText(operation: DevOperation, error: DevError | undefined): string {
@@ -258,12 +283,18 @@ function decodeHeld(value: unknown): Held | undefined {
     !Number.isFinite(value.leaseExpiresAt)
   )
     return undefined
+  const agent = isRecord(value.agent) ? value.agent : {}
   return {
     workspaceId: value.workspaceId,
     runId: value.runId,
     stepId: value.stepId,
     attempt: value.attempt,
     leaseExpiresAt: value.leaseExpiresAt,
+    ...(typeof agent.runtimeSessionId === 'string' && typeof agent.harnessRunId === 'string'
+      ? {
+          agent: { runtimeSessionId: agent.runtimeSessionId, harnessRunId: agent.harnessRunId },
+        }
+      : {}),
   }
 }
 
@@ -653,6 +684,59 @@ export function createAutomationStepWorker(options: {
     }
   }
 
+  /**
+   * Stops one attempt's agent, and only that one: the session is read as it is now, since its
+   * generation moved on when the agent started (and may again), and it is left alone once the run
+   * ended or the session works for another run (the person took it over). Answers why the agent may
+   * still be running, or undefined when it is not.
+   */
+  const stopStepAgent = async (scope: Scope, agent: StepAgent): Promise<string | undefined> => {
+    const { runtimeSessionId, harnessRunId } = agent
+    let refused = 'it could not be read'
+    for (let attempt = 0; attempt < STOP_TRIES; attempt += 1) {
+      if (attempt > 0) await sleep(STOP_RETRY_MS)
+      try {
+        const [sessions, runs] = await Promise.all([
+          dev(scope, 'dev.session.list', { runtimeSessionId, limit: 1 }),
+          dev(scope, 'dev.harness.runs', { runtimeSessionId, limit: 20 }),
+        ])
+        const session = itemOf(sessions, runtimeSessionId)
+        const agentRun = itemOf(runs, harnessRunId)
+        if (!agentRun || ENDED_STATES.has(agentRun.state)) return undefined
+        // An archived or deleted session took its agent with it.
+        if (!session || typeof session.generation !== 'number') return undefined
+        if (session.activeHarnessRunId !== undefined && session.activeHarnessRunId !== harnessRunId)
+          return undefined
+        const generation = session.generation
+        const stoppedRun = await dev(
+          scope,
+          'dev.session.cancelHarness',
+          { runtimeSessionId, expectedGeneration: generation, harnessRunId },
+          { resource: { kind: 'runtime_session', id: runtimeSessionId, generation } }
+        )
+        return stoppedRun.state === 'disconnected'
+          ? 'the stop was sent, but nothing confirmed that it ended'
+          : undefined
+      } catch (error) {
+        refused = error instanceof StepFailure ? (error.detail ?? error.code) : String(error)
+      }
+    }
+    return refused
+  }
+
+  /** `stopStepAgent`, with a line in the log when the agent may still be running. */
+  const stopAgentOf = async (
+    scope: Scope,
+    step: Readonly<{ runId: string; stepId: string }>,
+    agent: StepAgent,
+    why: string
+  ): Promise<boolean> => {
+    const running = await stopStepAgent(scope, agent)
+    if (running !== undefined)
+      log(`run ${step.runId} step ${step.stepId}: ${why}, but its agent did not stop (${running})`)
+    return running === undefined
+  }
+
   /** Runs one step of the person's own automation as a Dev session, to its outcome. */
   const runAgent = async (
     workspaceId: string,
@@ -704,33 +788,39 @@ export function createAutomationStepWorker(options: {
     const harnessRunId = launched.id
     if (typeof harnessRunId !== 'string')
       throw new StepFailure('STEP_LAUNCH_REFUSED', 'the launch answered without a harness run')
+    const agent: StepAgent = { runtimeSessionId, harnessRunId }
+    if (settings.held) hold({ ...settings.held, agent })
     const outputReference = `dev-session:${runtimeSessionId}`
     const started = now()
     let seenWorking = false
     let checkedRunAt = started
     for (;;) {
       // `stop()` may run while this step waits between reads.
-      if (isStopped()) throw new StepFailure('STEP_WORKER_STOPPED')
-      if (now() >= claim.leaseExpiresAt - LEASE_MARGIN_MS)
+      if (isStopped()) {
+        if (!(await stopAgentOf(scope, claim, agent, 'the step was handed back')))
+          throw new AgentStillRunning()
+        throw new StepFailure('STEP_WORKER_STOPPED')
+      }
+      if (now() >= claim.leaseExpiresAt - LEASE_MARGIN_MS) {
+        // An agent that may still work is one that was lost: no later attempt works beside it.
+        if (!(await stopAgentOf(scope, claim, agent, 'the step ran out of time')))
+          return {
+            outcome: 'failed',
+            failureCode: 'STEP_AGENT_DISCONNECTED',
+            summary: 'The step ran out of time and its agent could not be stopped.',
+            outputReference,
+          }
         return {
           outcome: 'failed',
           failureCode: 'STEP_TIMED_OUT',
           summary: 'The agent was still working when the step ran out of time.',
           outputReference,
         }
+      }
       if (now() - checkedRunAt >= RUN_CHECK_EVERY_MS) {
         checkedRunAt = now()
         if (await runSettled(workspaceId, claim)) {
-          await dev(
-            scope,
-            'dev.session.cancelHarness',
-            { runtimeSessionId, expectedGeneration: generation, harnessRunId },
-            { resource }
-          ).catch((error: unknown) =>
-            log(
-              `run ${claim.runId} step ${claim.stepId}: the run was cancelled, but its agent did not stop (${error instanceof StepFailure ? (error.detail ?? error.code) : String(error)})`
-            )
-          )
+          await stopAgentOf(scope, claim, agent, 'the run was cancelled')
           return undefined
         }
       }
@@ -803,9 +893,17 @@ export function createAutomationStepWorker(options: {
    * An attempt a previous run of the app held and never reported (it was killed mid-step): hand
    * it back so the step waits for a worker again. Answers whether the worker may claim now.
    */
-  const releaseLeftover = async (workspaceId: string): Promise<boolean> => {
+  const releaseLeftover = async (workspaceId: string, scope: Scope): Promise<boolean> => {
     const held = settings.held
     if (!held) return true
+    // Its agent may have outlived the app: the attempt that follows would work beside it.
+    if (held.agent && held.workspaceId === workspaceId) {
+      const ended = await stopAgentOf(scope, held, held.agent, 'the app quit during the step')
+      // Tried again on the next pass, for as long as the attempt is this machine's.
+      if (!ended && held.leaseExpiresAt > now()) return false
+      const { agent: _stopped, ...rest } = held
+      hold(rest)
+    }
     // A lapsed lease, or another workspace's attempt, is the Control Plane's to settle.
     if (held.leaseExpiresAt <= now() || held.workspaceId !== workspaceId) {
       hold(undefined)
@@ -829,12 +927,23 @@ export function createAutomationStepWorker(options: {
     return true
   }
 
-  /** One pass: when idle and serving, claim a step and run it to its report. */
+  /** One pass at a time: stopping a leftover agent can outlast the wait for the next one. */
+  let passing = false
   const tick = async (): Promise<void> => {
-    if (current || stopped) return
+    if (passing || stopped) return
+    passing = true
+    try {
+      await pass()
+    } finally {
+      passing = false
+    }
+  }
+
+  /** One pass: when idle and serving, claim a step and run it to its report. */
+  const pass = async (): Promise<void> => {
     const serve = serving()
     if (!serve) return
-    if (!(await releaseLeftover(serve.workspaceId))) return
+    if (!(await releaseLeftover(serve.workspaceId, serve.scope))) return
     let raw: Record<string, unknown> | undefined
     try {
       raw = await options.lane.claim(serve.workspaceId)
@@ -866,11 +975,21 @@ export function createAutomationStepWorker(options: {
         return
       }
       result = settled
+      // The step is over: what its session does from here on is the person's.
+      if (settings.held?.agent) {
+        const { agent: _done, ...held } = settings.held
+        hold(held)
+      }
       if (result.outcome === 'failed')
         log(
           `run ${claim.runId} step ${claim.stepId} attempt ${claim.attempt} failed: ${result.failureCode ?? 'STEP_FAILED'} (${result.summary})`
         )
     } catch (error) {
+      if (error instanceof AgentStillRunning) {
+        // Not handed back yet: another attempt would start beside this agent.
+        current = undefined
+        return
+      }
       const code = error instanceof StepFailure ? error.code : 'STEP_WORKER_FAILED'
       const detail =
         error instanceof StepFailure

@@ -1777,6 +1777,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               terminalCensus: terminal.census,
               // Session sleep (adea#394): only the agent's own terminal ends; shells stay.
               endHarnessTerminals: terminal.endTerminals,
+              // A person's Stop, and a cancelled automation (adea#446): the agent really ends.
+              stopHarnessTerminal: terminal.stopHarnessTerminal,
               lastSessionInputAt: (runtimeSessionId: string) =>
                 sessionInputAt.get(runtimeSessionId),
               externalSessionViewers: terminal.peerViewers,

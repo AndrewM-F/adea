@@ -821,6 +821,9 @@ async function collected(
 const exactlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(value).toSorted().join() === keys.toSorted().join()
 
+/** An event kind, safe to name in a diagnostic. */
+const KIND = /^[a-z][a-z_.]{0,63}$/
+
 const refuse = (reason: string): never => {
   throw new LeadTurnEventsError(reason)
 }
@@ -888,7 +891,9 @@ async function openSealedEventsPage(
       const source = (isRecord(value) ? value.source : undefined) as RuntimeEvent['source']
       event = decodeRuntimeEvent(value, { source })
     } catch (error) {
-      return refuse(`event ${index}: ${error instanceof Error ? error.message : 'invalid'}`)
+      // The kind says whether an approval is what could not be read.
+      const kind = isRecord(value) && KIND.test(String(value.kind)) ? ` (${value.kind})` : ''
+      return refuse(`event ${index}${kind}: ${error instanceof Error ? error.message : 'invalid'}`)
     }
     if (event.runtimeSessionId !== scope.runtimeSessionId)
       refuse(`event ${index}: runtimeSessionId`)

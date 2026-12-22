@@ -296,7 +296,7 @@ test.describe('all sessions', () => {
     await expect(dialog).toBeVisible()
     await expect(
       dialog.getByText(
-        'Starts generation 7 of run 1 in this session. Nothing already recorded is changed.'
+        'Starts the agent again in a new terminal, in the same conversation. Nothing already recorded is changed.'
       )
     ).toBeVisible()
 

@@ -36,7 +36,6 @@ import {
   useReorderWorkspacesMutation,
   useUpdateWorkspaceMutation,
   useWorkspaceListQuery,
-  useWorkspaceMembersQuery,
 } from '@adea-ai/data'
 import { useWorkspaceEventStream, WorkspacePrincipalQueryProvider } from '@adea-ai/data/provider'
 import { useAgentTasksSource } from '@adea-ai/workspace-ui/agent-tasks-source'
@@ -270,6 +269,8 @@ import {
 } from '../lib/home-data'
 import { readHomeLeadApprovals, type HomeLeadApproval } from '../lib/home-lead'
 import { leadApprovalChannelSignature } from '../lib/home-lead-channels'
+import { leadApprovalErrorMessage } from '@adea-ai/workspace-ui/lead-approval-decision'
+import { useViewerOwnsWorkspace } from '../lib/workspace-owner'
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
 import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
@@ -1473,26 +1474,19 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       : undefined
   })
   const relayAccess = useRelayAccess(relayAccessRead)
-  // The workspace owner decides a lead's governed effects from Tasks; the machine checks again.
+  // The workspace owner decides a lead's governed effects, wherever they show; the machine checks again.
   // A workspace this machine serves itself (no account) has one person, its owner: there is no
   // member list to ask Adea for, and the machine's own host checks every decision again.
   const servedByThisMachine = () => {
     const workspaceId = props.activeWorkspace?.id
     return !!workspaceId && props.client.hasLocalAgent(workspaceId)
   }
-  const tasksMembers = useWorkspaceMembersQuery(props.client, () =>
-    tasksOpen() && !servedByThisMachine() ? props.activeWorkspace?.id : undefined
-  )
-  const viewerOwnsWorkspace = () => {
-    if (servedByThisMachine()) return true
-    const userId = props.accountPrincipalId?.()
-    return (
-      !!userId &&
-      tasksMembers.data?.members?.some(
-        (member) => member.userId === userId && member.role === 'owner'
-      ) === true
-    )
-  }
+  const viewerOwnsWorkspace = useViewerOwnsWorkspace({
+    client: props.client,
+    workspaceId: () => props.activeWorkspace?.id,
+    userId: () => props.accountPrincipalId?.(),
+    servedHere: servedByThisMachine,
+  })
   const waitingApprovals = () => (view() !== 'dev' && !tasksOpen() ? taskRequests().length : 0)
   const rightSidebarLabel = () =>
     view() === 'dev'
@@ -2292,6 +2286,24 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       openDevSession,
     })
   }
+  // Always allow on the lead's approvals (#448): a rule for the Octy lead, kept by this
+  // machine's Pi host. Absent where no host keeps rules; approvals then offer Allow once.
+  const leadAlwaysAllow = () => {
+    const rules = props.services.standingRules
+    const workspaceId = props.activeWorkspace?.id
+    if (!rules || !workspaceId) return undefined
+    return (proposal: OctyRuleDraft, approvalId: string) =>
+      rules.grant(
+        { workspaceId, profileId: DEVICE_LEAD_PROFILE_PIN.profileId },
+        {
+          tool: proposal.tool,
+          action: proposal.action,
+          scope: proposal.scope,
+          label: proposal.label,
+        },
+        approvalId
+      )
+  }
   // The Agent app's frame wiring (`@adea-ai/apps/services`), for Agent and Kanban, its board mode.
   const agentWorkspace: AppServices['agentWorkspace'] = {
     entry: {
@@ -2312,6 +2324,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       },
       onBootstrapFallbackChange: setAgentShellBootstrapFallback,
       onViewChange: (nextView) => changeView(nextView),
+      get leadApprovals() {
+        return { canDecide: viewerOwnsWorkspace(), alwaysAllow: leadAlwaysAllow() }
+      },
       get services() {
         return { ...props.services, client: props.client }
       },
@@ -2378,23 +2393,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get isOwner() {
       return viewerOwnsWorkspace()
     },
-    // Always allow on the lead's approvals (#448): a rule for the Octy lead, kept by this
-    // machine's Pi host. Absent where no host keeps rules; approvals then offer Allow once.
     get alwaysAllow() {
-      const rules = props.services.standingRules
-      const workspaceId = props.activeWorkspace?.id
-      if (!rules || !workspaceId) return undefined
-      return (proposal: OctyRuleDraft, approvalId: string) =>
-        rules.grant(
-          { workspaceId, profileId: DEVICE_LEAD_PROFILE_PIN.profileId },
-          {
-            tool: proposal.tool,
-            action: proposal.action,
-            scope: proposal.scope,
-            label: proposal.label,
-          },
-          approvalId
-        )
+      return leadAlwaysAllow()
     },
     get access() {
       return { state: relayAccess(), onReview: () => openSettings('machines') }
@@ -2787,7 +2787,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           effectDigest: approval.effectDigest,
           decision,
         })
-        .catch(() => setHomeLead((list) => [...list, approval]))
+        .catch((error: unknown) => {
+          setHomeLead((list) => [...list, approval])
+          notify('error', leadApprovalErrorMessage(error), { key: 'lead-approval-home' })
+        })
     } else if (answer?.kind === 'relay')
       void (answer.approve ? relayApprovals.approve : relayApprovals.deny)(answer.requestId)
     else if (answer?.kind === 'agent-memory') {

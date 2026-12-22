@@ -108,6 +108,12 @@ const ACTIVE_RUN_STATES: ReadonlySet<string> = new Set([
 export function newestRun(runs: readonly HarnessRun[]): HarnessRun | undefined {
   let newest: HarnessRun | undefined
   for (const run of runs) {
+    // Starting an agent again is a new run at generation 1, so when each started says which is
+    // newest; the generation decides between runs that share a start or recorded none.
+    if (newest?.startedAt && run.startedAt && run.startedAt !== newest.startedAt) {
+      if (Date.parse(run.startedAt) > Date.parse(newest.startedAt)) newest = run
+      continue
+    }
     if (
       !newest ||
       run.generation > newest.generation ||

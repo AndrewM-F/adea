@@ -1638,6 +1638,8 @@ export class AgentHqApiClient {
     const { profiles } = await this.request<ApiAgentModelProfilesResponse>(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/model-profiles`
     )
+    // An answer without the list is a failed read: the Profile picker says so and keeps Octy.
+    if (!Array.isArray(profiles)) throw new Error('The model profile list could not be read')
     return profiles
   }
 

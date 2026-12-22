@@ -285,14 +285,13 @@ describe('buildAllSessionsView', () => {
         target: {
           runtimeSessionId: 'a',
           harnessRunId: 'run-1',
-          nextGeneration: 7,
           title: 'Shell switcher',
         },
       })
     })
 
     test.each([
-      ['cancelled', {}, RESUME_BLOCKED_COPY.cancelled],
+      ['cancelled', { nativeConversationId: undefined }, RESUME_BLOCKED_COPY.cancelled],
       ['working', {}, RESUME_BLOCKED_COPY.non_terminal],
       ['unknown', {}, RESUME_BLOCKED_COPY.unknown_state],
       ['completed', { startedAt: undefined }, RESUME_BLOCKED_COPY.missing_start],
@@ -312,7 +311,7 @@ describe('buildAllSessionsView', () => {
       const resume = view.groups.find((group) => group.runtimeSessionId === 'a')!.resume
       expect(resume).toMatchObject({
         kind: 'available',
-        target: { harnessRunId: 'new', runNumber: 2 },
+        target: { harnessRunId: 'new' },
       })
     })
 

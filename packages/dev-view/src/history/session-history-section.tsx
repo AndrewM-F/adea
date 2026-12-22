@@ -16,8 +16,10 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 
+import { reopenRun } from '../agents/reopen-run'
 import { openRuntimeEventStream } from '../chat/model/event-stream-core'
 import type { ConversationSearchJump } from '../chat/search'
 import { ResumeRefusedError, type ResumeTarget } from './all-sessions-model'
@@ -292,23 +294,50 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
     // that run is still the session's newest and still resumable.
     if (!run || newestRun(runs)?.id !== run.id || !isResumable(run))
       throw new ResumeRefusedError('the run has changed since this list was read.')
-    const started = await executeDevUtilityCommand<HarnessRun>(
-      fence,
-      'dev.session.resumeHarness',
-      {
-        runtimeSessionId: record.id,
-        expectedGeneration: record.generation,
-        harnessRunId: run.id,
-      },
-      { kind: 'runtime_session', id: record.id, generation: record.generation }
-    )
-    props.onOpenSession?.({ projectId: record.projectId, runtimeSessionId: record.id })
-    say({
-      title: `Resumed “${target.title}”`,
-      detail: `Generation ${started.generation} started in this session.`,
-    })
-    // What the list showed is now out of date; read it again in place.
+    await startAgain(fence, run, record.projectId)
+    say({ title: `Resumed “${target.title}”` })
+  }
+
+  /** Starts an ended run's agent again in a terminal and shows it, as the Agents pane does. */
+  const startAgain = async (fence: DevUtilityFence, run: HarnessRun, projectId: string) => {
+    const reopened = await reopenRun(fence.context.runtime, fence.context.scope!, run)
+    if (!reopened.ok) throw new ResumeRefusedError(reopened.message)
+    // What the lists showed is now out of date; read them again in place.
     setScanAttempt((count) => count + 1)
+    setAttempt((count) => count + 1)
+    if (!fence.isCurrent()) return
+    props.onOpenSession?.({
+      projectId,
+      runtimeSessionId: run.runtimeSessionId,
+      terminalId: reopened.value.terminalId,
+      agent: true,
+    })
+  }
+
+  const [resumingRun, setResumingRun] = createSignal(false)
+  const [resumeError, setResumeError] = createSignal<string>()
+  createNoticeToast(() => resumeError() && `The run could not be resumed: ${resumeError()}`, {
+    key: 'history-run-resume-error',
+  })
+  const resumeRun = async (harnessRunId: string) => {
+    const fence = workspaceFence()
+    const shown = untrack(current)
+    const run = shown?.runs.find((candidate) => candidate.id === harnessRunId)
+    if (!fence || !shown?.session || !run || untrack(resumingRun)) return
+    setResumingRun(true)
+    setResumeError(undefined)
+    try {
+      await startAgain(fence, run, shown.session.projectId)
+    } catch (error) {
+      if (!disposed && !isDevUtilityContextChanged(error))
+        setResumeError(
+          error instanceof ResumeRefusedError
+            ? error.message
+            : 'the runtime did not accept the request.'
+        )
+    } finally {
+      if (!disposed) setResumingRun(false)
+    }
   }
 
   createEffect(
@@ -437,6 +466,15 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
         boundSessionId={context().runtimeSessionId}
         onRetryAll={() => void setScanAttempt((count) => count + 1)}
         onResume={resume}
+        // One agent at a time works in the session; a sleeping one wakes when it is opened.
+        onResumeRun={
+          current()?.session &&
+          !current()?.session?.sleep &&
+          !newestRunActive(current()?.runs ?? [])
+            ? (harnessRunId) => void resumeRun(harnessRunId)
+            : undefined
+        }
+        resumingRun={resumingRun()}
         notice={notice()}
         focusEventId={
           focus()?.sessionId === context().runtimeSessionId ? focus()?.eventId : undefined
