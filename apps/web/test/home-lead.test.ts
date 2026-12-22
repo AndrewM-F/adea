@@ -20,6 +20,21 @@ const resolved = (requestId: string) => ({
   payload: { requestId },
 })
 
+const machineChange = {
+  ...requested('m1'),
+  payload: {
+    ...requested('m1').payload,
+    prompt: 'Save a file on a machine: /srv/app.env',
+    standingRule: {
+      tool: 'octy-machines',
+      action: 'dev.files.write',
+      scope: 'machine:node_ab12',
+      label: 'Save a file on this machine',
+      short: 'save a file here',
+    },
+  },
+}
+
 const channel = (id: string, lifecycleState = 'active') =>
   ({ id, title: `Chat ${id}`, lifecycleState }) as unknown as ChannelSummary
 
@@ -52,6 +67,13 @@ function fakeClient(
   } as never
 }
 
+const readWith = (listRuntimeNodes: () => Promise<unknown>) =>
+  readHomeLeadApprovals(
+    { ...(fakeClient(['c1'], { c1: [machineChange] }) as object), listRuntimeNodes } as never,
+    'w1',
+    [channel('c1')]
+  )
+
 describe('lead approvals across the workspace', () => {
   test('one workspace read names the waiting turns; only those turns are read', async () => {
     const calls: string[] = []
@@ -83,6 +105,20 @@ describe('lead approvals across the workspace', () => {
     // No per-conversation turn reads: the archived conversation is not asked, and a failed
     // machine read drops only its own turn.
     expect(calls.toSorted()).toEqual(['awaiting:w1', 'events:c1', 'events:c5'])
+  })
+
+  test('a machine change names its machine; a failed machine read keeps the generic words', async () => {
+    const node = {
+      controlPlaneRuntimeNodeRefId: 'node_ab12',
+      displayName: 'Studio Mac',
+      pairingState: 'paired',
+    }
+    const [named] = await readWith(async () => ({ nodes: [node] }))
+    expect(named!.prompt).toBe('Save a file on Studio Mac: /srv/app.env')
+    const [generic] = await readWith(async () => {
+      throw new Error('offline')
+    })
+    expect(generic!.prompt).toBe('Save a file on a machine: /srv/app.env')
   })
 
   test('nothing waiting costs the one workspace read', async () => {

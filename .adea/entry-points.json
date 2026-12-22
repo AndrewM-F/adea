@@ -306,6 +306,7 @@
         "./approval-requests": "client",
         "./app-packages": "client",
         "./cortana-add-on": "client",
+        "./approval-machine-name": "client",
         "./lead-approval-decision": "client",
         "./workspace-breadcrumbs": "client",
         "./agent-automations-model": "client",

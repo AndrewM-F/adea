@@ -110,8 +110,13 @@ export function modelProfileErrorCopy(error: unknown): string {
   return 'Profile could not be saved. Try again.'
 }
 
-const usedBy = (profile: ApiAgentModelProfile) =>
-  profile.agentCount === 1 ? '1 agent uses it' : `${profile.agentCount} agents use it`
+/** What deleting a profile does, for the number of Agents that run with it now. */
+export function modelProfileDeleteCopy(agentCount: number): string {
+  if (agentCount <= 0) return 'No agents use it.'
+  if (agentCount === 1)
+    return '1 agent uses it. It goes back to the default model from its next turn.'
+  return `${agentCount} agents use it. They go back to the default model from their next turn.`
+}
 
 export function AgentModelProfileDialog(props: {
   service: AgentModelProfilesService
@@ -228,7 +233,7 @@ export function AgentModelProfileDialog(props: {
                   <AlertDialogHeader>
                     <AlertDialogTitle>{`Delete ${profile().name}?`}</AlertDialogTitle>
                     <AlertDialogDescription>
-                      {`${usedBy(profile())}. Its agents go back to the default model from their next turn.`}
+                      {modelProfileDeleteCopy(profile().agentCount)}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>

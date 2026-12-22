@@ -8,6 +8,7 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import { providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
+import { useMachineNamedEvents } from './approval-machine-name'
 import {
   createLeadTurnViewController,
   emptyLeadTurnView,
@@ -377,6 +378,11 @@ export function LeadTurnControls(props: {
     turnEventsSource() ? (currentTurn()?.dispatchId ?? undefined) : undefined
   )
   const turnEvents = useLeadTurnEvents({ dispatchId: turnEventsDispatch, source: turnEventsSource })
+  const namedTurnEvents = useMachineNamedEvents({
+    client: () => props.client,
+    workspaceId: () => props.workspaceId,
+    events: turnEvents.events,
+  })
   // The turn is followed only while it is on screen: a hidden view or window
   // skips its ticks and catches up once when it is shown again.
   const active = useViewActive()
@@ -676,7 +682,7 @@ export function LeadTurnControls(props: {
       <Show when={currentTurn()?.dispatchId && turnEvents.events().length > 0}>
         <div data-lead-turn-work="" class="min-w-0">
           <LeadTurnTranscript
-            events={turnEvents.events()}
+            events={namedTurnEvents()}
             state={turnEvents.state()}
             onAnswerQuestion={localQuestionTurn() ? answerLocalQuestion : undefined}
             inline

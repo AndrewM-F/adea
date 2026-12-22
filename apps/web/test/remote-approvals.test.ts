@@ -54,6 +54,26 @@ describe('remoteApprovals', () => {
     ])
   })
 
+  it('names the machine a machine change is for', () => {
+    const event = requested('apr_1', 'Commit changes on a machine: "fix"')
+    Object.assign(event.payload as object, {
+      standingRule: {
+        tool: 'octy-machines',
+        action: 'dev.git.commit',
+        scope: 'machine:node_ab12',
+        label: 'Commit changes on this machine',
+        short: 'commit changes here',
+      },
+    })
+    const turn = { workspace, channel, dispatchId: 'dsp_1', events: [event] }
+    const machineNames = new Map([['node_ab12', 'Studio Mac']])
+    assert.equal(
+      remoteApprovals([{ ...turn, machineNames }])[0]!.prompt,
+      'Commit changes on Studio Mac: "fix"'
+    )
+    assert.equal(remoteApprovals([turn])[0]!.prompt, 'Commit changes on a machine: "fix"')
+  })
+
   it('leaves out settled effects and repeats of the same turn', () => {
     const turn = { workspace, channel, dispatchId: 'dsp_1' }
     const approvals = remoteApprovals([

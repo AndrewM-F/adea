@@ -1241,11 +1241,18 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 3,126,835 / 748 (+1,307 raw / +450 gzip / +0 files; startup +612 raw / +162 gzip; Chat +0 raw /
   // +7 gzip). The total's raw and the startup raw are set to the measured build; the total's gzip
   // adds the 459-byte macOS gap and rounds up to 256 bytes; Chat's caps hold.
-  total: { rawBytes: 9_199_321, gzipBytes: 3_127_296, fileCount: 748 },
-  startup: { rawBytes: 1_428_498, gzipBytes: 514_000 },
+  // Machine names in approvals (adea#448): Home, the Tasks sidebar and the conversation read the
+  // workspace's machines when a machine change waits, and name its machine. Home loads that code only
+  // then. Measured on Linux with `bun apps/desktop/scripts/client.ts` over main 3344158: 9,199,310 /
+  // 3,127,001 / 748 (startup 1,428,498 / 508,317, Chat 356,606 / 134,987); this change 9,202,447 /
+  // 3,128,695 / 750 (+3,137 raw / +1,694 gzip / +2 files; startup +584 raw / +229 gzip; Chat +175
+  // raw / +78 gzip). The total's gzip adds the 459-byte macOS gap and rounds up to 256 bytes; Chat's
+  // gzip keeps 256 bytes over the measured build; the rest are set to the measured build.
+  total: { rawBytes: 9_202_447, gzipBytes: 3_129_344, fileCount: 750 },
+  startup: { rawBytes: 1_429_082, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 356_623, gzipBytes: 135_035 },
+    chat: { rawBytes: 356_781, gzipBytes: 135_321 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },

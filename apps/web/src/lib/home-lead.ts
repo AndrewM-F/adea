@@ -7,7 +7,10 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import type { ChannelSummary } from '@adea-ai/types'
-import { pendingLeadApprovals } from '@adea-ai/workspace-ui/lead-approval-decision'
+import {
+  pendingLeadApprovals,
+  type PendingLeadApproval,
+} from '@adea-ai/workspace-ui/lead-approval-decision'
 import type { HomeApproval } from '@adea-ai/workspace-ui/home-view'
 
 export type HomeLeadApproval = Readonly<{
@@ -18,12 +21,14 @@ export type HomeLeadApproval = Readonly<{
   approvalId: string
   prompt: string
   effectDigest: string
+  proposal?: PendingLeadApproval['proposal']
 }>
 
 const LEAD = 'lead:'
 const MAX_EVENT_PAGES = 10
 
-type LeadClient = Pick<AgentHqApiClient, 'getAwaitingLeadTurns' | 'leadTurnEvents'>
+type LeadClient = Pick<AgentHqApiClient, 'getAwaitingLeadTurns' | 'leadTurnEvents'> &
+  Partial<Pick<AgentHqApiClient, 'listRuntimeNodes'>>
 
 /**
  * The waiting lead approvals across the workspace's active conversations: one read of the turns
@@ -71,7 +76,18 @@ export async function readHomeLeadApprovals(
       }
     })
   )
-  return found.flat()
+  const approvals = found.flat()
+  // A machine change names its machine; nothing else costs the read, or loads its code at startup.
+  if (!approvals.some((approval) => approval.proposal?.scope.startsWith('machine:')))
+    return approvals
+  try {
+    const { nameApprovalMachines, readMachineNames } =
+      await import('@adea-ai/workspace-ui/approval-machine-name')
+    return nameApprovalMachines(approvals, await readMachineNames(client, workspaceId))
+  } catch {
+    // The approvals keep their generic words.
+    return approvals
+  }
 }
 
 export const leadApprovalId = (approval: Pick<HomeLeadApproval, 'dispatchId' | 'approvalId'>) =>
