@@ -954,6 +954,8 @@ function registerRig(
     alreadyReported?: StatusNotice
     /** Whether the bound terminal still runs, as the terminal runtime answers it. */
     terminalAlive?: () => boolean | undefined
+    /** Ends a run's terminal on Stop, answering whether its processes are gone. */
+    stopTerminal?: (terminalId: string) => Promise<boolean>
     /** The live terminals at start; absent, no start-up reconcile runs. */
     terminalCensus?: () => Promise<readonly { terminalId: string; generation: number }[]>
     /** An earlier rig's data, as a restarted app finds it. */
@@ -1024,6 +1026,7 @@ function registerRig(
     },
     readTerminalStatus: () => options.alreadyReported,
     ...(options.terminalAlive ? { terminalAlive: options.terminalAlive } : {}),
+    ...(options.stopTerminal ? { stopHarnessTerminal: options.stopTerminal } : {}),
     ...(options.terminalCensus ? { terminalCensus: options.terminalCensus } : {}),
     observeTerminalStatus: (cb) => {
       statusObservers.add(cb)
@@ -1476,6 +1479,37 @@ describe('a second agent alongside the session’s own run (another pane of the 
             (event.harnessRunId === second.id || event.harnessRunId === third.id)
         )
       expect(sessionFacts).toHaveLength(0)
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  test('a stop reads cancelled once the terminal ended, and disconnected when it did not', async () => {
+    const stopped: string[] = []
+    const rig = registerRig({
+      stopTerminal: async (terminalId) => {
+        stopped.push(terminalId)
+        // The exit is seen while the stop still waits; it must not settle the run itself.
+        rig.emitExit({ terminalId, generation: 1, exitCode: 0 })
+        return terminalId !== 'term-rig-3'
+      },
+    })
+    try {
+      const own = (await rig.launch(true)) as { id: string }
+      const second = (await launchAlongside(rig)) as { id: string }
+      const third = (await launchAlongside(rig)) as { id: string }
+      const stop = async (harnessRunId: string) => {
+        await rig.call('dev.session.cancelHarness', {
+          runtimeSessionId: rig.session.id,
+          expectedGeneration: rig.currentSession().generation,
+          harnessRunId,
+        })
+        return rig.registration.history.get(harnessRunId)!.state
+      }
+      expect(await stop(second.id)).toBe('cancelled')
+      expect(await stop(third.id)).toBe('disconnected')
+      expect(await stop(own.id)).toBe('cancelled')
+      expect(stopped).toEqual(['term-rig-2', 'term-rig-3', 'term-rig-1'])
     } finally {
       rig.cleanup()
     }

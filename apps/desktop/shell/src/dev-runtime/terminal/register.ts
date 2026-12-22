@@ -33,6 +33,7 @@ import {
   type TerminalViewer,
 } from './core-terminals'
 import { GUEST_HARNESS_ENV_KEYS } from '../harness/launch-options'
+import { endProcessTree, processTree } from '../harness/process-tree'
 import { createInputAuthority, fencedWrite, type InputFence } from './input-authority'
 import { prepareCredentialLaunch } from './launch-credential'
 import {
@@ -281,6 +282,13 @@ export type TerminalRuntimeRegistration = {
    * every one was tried; one that cannot be ended never stops the others.
    */
   endTerminals(terminalIds: readonly string[], reason: string): Promise<void>
+  /**
+   * Stops the agent in one terminal (adea#446): ends the terminal as `endTerminals` does, and with
+   * it every process the agent started, also one in a session of its own that Core's hangup does
+   * not reach. Answers whether all of it was seen to end. Only the terminal at `generation` is
+   * touched: a later process in it is not this agent's.
+   */
+  stopHarnessTerminal(terminalId: string, generation: number, reason: string): Promise<boolean>
   /**
    * How many terminals Core keeps running for another workspace or account on this device. They
    * stay up across a workspace switch; Resources shows the count so they are not invisible.
@@ -2338,6 +2346,40 @@ export function registerTerminalRuntime(
     )
   }
 
+  /** How long a stop waits for Core to answer. */
+  const CORE_WAIT_MS = 5_000
+
+  async function stopHarnessTerminal(
+    terminalId: string,
+    generation: number,
+    reason: string
+  ): Promise<boolean> {
+    // Just after a start Core may still be connecting; without it nothing can be ended.
+    if (input.core.state().status !== 'ready')
+      await Promise.race([
+        input.core.ready.catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, CORE_WAIT_MS)),
+      ])
+    if (input.core.state().status !== 'ready') return false
+    const entry = backend.get(terminalId)
+    if (!entry || entry.generation !== generation) return true
+    // Read before the kill: once the agent ends, nothing links its commands to it. A terminal on
+    // another machine (its address names the machine) has no process here to read.
+    const local = /^t\d+$/.test(entry.core.address)
+    const tree = local
+      ? await processTree(entry.core.pid).catch(() => undefined)
+      : new Map<number, number>()
+    releaseTerminal(terminalId, reason)
+    const [ended, gone] = await Promise.all([
+      backend.end(terminalId, generation).then(
+        () => true,
+        () => false
+      ),
+      tree === undefined ? false : endProcessTree(tree),
+    ])
+    return ended && gone
+  }
+
   let disposed = false
   // Once Core answers at start, wrapper keys of terminals Core no longer holds (in any scope) are
   // removed. Terminals themselves are never ended here: a quit, a restart or a workspace switch
@@ -2355,6 +2397,7 @@ export function registerTerminalRuntime(
     sendText,
     terminals,
     endTerminals,
+    stopHarnessTerminal,
     otherScopeTerminals: () => backend.otherScopeLiveCount(),
     spawnHarnessTerminal,
     onTerminalExited,

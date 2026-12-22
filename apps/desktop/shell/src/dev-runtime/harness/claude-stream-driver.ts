@@ -35,6 +35,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { ACP_PROMPT_IMAGE, awaitHarnessExit, watchHarnessEnd, type AcpLaneDriver } from './acp-lane'
+import { stopHarnessProcess } from './process-tree'
 import { claudeWorkspaceTrusted } from './claude-workspace-trust'
 import { harnessConversationArgs, harnessLaunchArgs } from './launch-options'
 import { claudeMcpConfig, type HarnessMcpServer } from './mcp-servers'
@@ -504,14 +505,9 @@ export function createClaudeStreamDriver(
       if (!connection) return
       connection.closing = true
       connection.subscribers.clear()
-      try {
-        connection.process.kill()
-      } catch {
-        // Already gone.
-      }
       ended(connection)
-      // The stop is confirmed only once the process has exited.
-      await awaitHarnessExit(connection.process.exited)
+      // The stop is confirmed only once the process, and every command it still ran, has exited.
+      await stopHarnessProcess(connection.process, awaitHarnessExit)
     },
     async deliverPrompt(input) {
       const connection = connections.get(input.connectionId)

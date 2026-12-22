@@ -144,6 +144,13 @@
       "import": "./dist/lead-approval-decision.js",
       "default": "./dist/lead-approval-decision.js"
     },
+    "./lead-turn-unreadable": {
+      "types": "./dist/lead-turn-unreadable.d.ts",
+      "solid": "./src/lead-turn-unreadable.ts",
+      "development": "./src/lead-turn-unreadable.ts",
+      "import": "./dist/lead-turn-unreadable.js",
+      "default": "./dist/lead-turn-unreadable.js"
+    },
     "./workspace-breadcrumbs": {
       "types": "./dist/workspace-breadcrumbs.d.ts",
       "solid": "./src/workspace-breadcrumbs.tsx",

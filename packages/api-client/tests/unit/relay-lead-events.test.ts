@@ -6,6 +6,12 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 import type { RelayDeviceAnswer } from '../../src/relay-device-fetch'
 import { createRelayContent } from '../../src/relay-content'
+import {
+  approvalClient,
+  HOST_DISPATCH,
+  HOST_MESSAGE,
+  hostApprovalEvents,
+} from '../support/pi-host-approval'
 import { createRelayLeadClient, LeadTurnEventsError, RelayLeadError } from '../../src/relay-lead'
 
 const workspaceId = `wsp_${'0'.repeat(26)}`
@@ -242,4 +248,38 @@ test('a request outside the contract never leaves the session, nor does one with
   await expect(
     keyless.leadTurnEvents({ dispatchId, messageId, afterSeq: 0, waitMs: 0 })
   ).rejects.toMatchObject({ code: 'RELAY_CONTENT_KEY_UNAVAILABLE' })
+})
+
+test.each(['signed-in', 'local'] as const)(
+  'an approval the pinned Pi host sends opens in a %s workspace',
+  async (mode) => {
+    const { client } = await approvalClient({
+      workspaceId: 'w',
+      mode,
+      events: () => hostApprovalEvents,
+    })
+    const source = client.leadTurnEvents('w', {
+      dispatchId: HOST_DISPATCH,
+      messageId: HOST_MESSAGE,
+    })
+    const page = await source!.events(0, 0)
+    expect(page.events).toEqual(hostApprovalEvents as never)
+  }
+)
+
+test('an unreadable event is named by its kind and part, never its content', async () => {
+  const [asked] = hostApprovalEvents
+  const { client } = await approvalClient({
+    workspaceId: 'w',
+    mode: 'signed-in',
+    events: () => [{ ...asked, payload: { ...asked!.payload, newField: 'private text' } }],
+  })
+  const error = await client
+    .leadTurnEvents('w', { dispatchId: HOST_DISPATCH, messageId: HOST_MESSAGE })!
+    .events(0, 0)
+    .catch((value: unknown) => value)
+  expect(error).toBeInstanceOf(LeadTurnEventsError)
+  expect((error as LeadTurnEventsError).reason).toBe(
+    'event 0 (approval.requested): interaction.newField: unknown key'
+  )
 })

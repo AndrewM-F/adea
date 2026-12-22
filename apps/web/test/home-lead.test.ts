@@ -1,4 +1,16 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { LEAD_TURN_UNREADABLE_COPY } from '@adea-ai/workspace-ui/lead-turn-unreadable'
+import {
+  approvalClient,
+  HOST_DISPATCH,
+  HOST_MESSAGE,
+  hostApproval,
+  hostApprovalEvents,
+} from '../../../packages/api-client/tests/support/pi-host-approval'
+import {
+  clearRecordedToasts,
+  recordedTitles,
+} from '../../../packages/workspace-ui/tests/unit/toast-recorder'
 import type { ChannelSummary } from '@adea-ai/types'
 import { leadApprovalItems, readHomeLeadApprovals } from '../src/lib/home-lead'
 import { homeAnswer, homeApprovalOpen, homeData } from '../src/lib/home-data'
@@ -39,15 +51,24 @@ const channel = (id: string, lifecycleState = 'active') =>
   ({ id, title: `Chat ${id}`, lifecycleState }) as unknown as ChannelSummary
 
 function fakeClient(
-  awaiting: readonly string[],
+  live: readonly string[],
   events: Record<string, unknown[] | 'offline'>,
-  calls: string[] = []
+  calls: string[] = [],
+  /** Conversations whose machine says their turn still runs. */
+  running: readonly string[] = []
 ) {
   return {
-    getAwaitingLeadTurns: async (workspaceId: string) => {
-      calls.push(`awaiting:${workspaceId}`)
+    getLeadTurnStatus: async (_workspace: string, intentId: string) => {
+      const channelId = intentId.slice(2)
+      calls.push(`status:${channelId}`)
       return {
-        leadTurns: awaiting.map((channelId) => ({
+        leadTurn: { state: running.includes(channelId) ? 'running' : 'awaiting_input' },
+      }
+    },
+    getActiveLeadTurns: async (workspaceId: string) => {
+      calls.push(`live:${workspaceId}`)
+      return {
+        leadTurns: live.map((channelId) => ({
           channelId,
           intentId: `i-${channelId}`,
           dispatchId: `d-${channelId}`,
@@ -74,19 +95,47 @@ const readWith = (listRuntimeNodes: () => Promise<unknown>) =>
     [channel('c1')]
   )
 
+// adea#448: what the pinned Pi host sends, opened by the app's own client.
+const hosted = async (mode: 'signed-in' | 'local', events: () => readonly unknown[]) => {
+  const { client } = await approvalClient({ workspaceId: 'w1', mode, events })
+  const turn = {
+    channelId: 'c1',
+    intentId: 'i-c1',
+    dispatchId: HOST_DISPATCH,
+    messageId: HOST_MESSAGE,
+  }
+  return Object.assign(client, {
+    // Adea still records the turn as running: no window has the conversation open.
+    getAwaitingLeadTurns: async () => ({ leadTurns: [] }),
+    getActiveLeadTurns: async () => ({ leadTurns: [turn] }),
+    getLeadTurnStatus: async () => ({ leadTurn: { ...turn, state: 'awaiting_input' } }),
+    listRuntimeNodes: async () => ({
+      nodes: [
+        {
+          controlPlaneRuntimeNodeRefId: 'RNR_Box',
+          displayName: 'omarchy',
+          pairingState: 'paired',
+        },
+      ],
+    }),
+  }) as never
+}
+
 describe('lead approvals across the workspace', () => {
-  test('one workspace read names the waiting turns; only those turns are read', async () => {
+  test('one workspace read names the live turns; only the waiting ones are read for events', async () => {
     const calls: string[] = []
     const found = await readHomeLeadApprovals(
       fakeClient(
-        ['c1', 'c3', 'c5'],
+        ['c1', 'c3', 'c4', 'c5'],
         {
           c1: [requested('a1'), requested('a2'), resolved('a2')],
           c2: [requested('b1')],
           c3: [requested('x1')],
+          c4: [requested('y1')],
           c5: 'offline',
         },
-        calls
+        calls,
+        ['c4']
       ),
       'w1',
       [channel('c1'), channel('c2'), channel('c3', 'archived'), channel('c4'), channel('c5')]
@@ -104,7 +153,14 @@ describe('lead approvals across the workspace', () => {
     ])
     // No per-conversation turn reads: the archived conversation is not asked, and a failed
     // machine read drops only its own turn.
-    expect(calls.toSorted()).toEqual(['awaiting:w1', 'events:c1', 'events:c5'])
+    expect(calls.toSorted()).toEqual([
+      'events:c1',
+      'events:c5',
+      'live:w1',
+      'status:c1',
+      'status:c4',
+      'status:c5',
+    ])
   })
 
   test('a machine change names its machine; a failed machine read keeps the generic words', async () => {
@@ -126,7 +182,46 @@ describe('lead approvals across the workspace', () => {
     expect(
       await readHomeLeadApprovals(fakeClient([], {}, calls), 'w1', [channel('c1'), channel('c2')])
     ).toEqual([])
-    expect(calls).toEqual(['awaiting:w1'])
+    expect(calls).toEqual(['live:w1'])
+  })
+
+  test.each(['signed-in', 'local'] as const)(
+    '%s: an approval the Pi host asks reaches Home with its conversation closed',
+    async (mode) => {
+      const client = await hosted(mode, () => hostApprovalEvents.slice(0, 1))
+      const [found] = await readHomeLeadApprovals(client, 'w1', [channel('c1')])
+      expect(found).toMatchObject({
+        approvalId: hostApproval.requestId,
+        effectDigest: hostApproval.effectDigest,
+        prompt: 'Type into a terminal on omarchy: "echo hi\\n"',
+      })
+      expect(homeData({ lead: [found!] }).approvals![0]!.title).toBe(found!.prompt)
+    }
+  )
+
+  test('a waiting turn that cannot be read is logged and toasted once, however often it is read', async () => {
+    const log = spyOn(console, 'error').mockImplementation(() => undefined)
+    clearRecordedToasts()
+    try {
+      const [asked] = hostApprovalEvents
+      const client = await hosted('signed-in', () => [
+        { ...asked, payload: { ...asked!.payload, newField: 1 } },
+      ])
+      expect(await readHomeLeadApprovals(client, 'w1', [channel('c1')])).toEqual([])
+      expect(await readHomeLeadApprovals(client, 'w1', [channel('c1')])).toEqual([])
+      expect(log.mock.calls).toEqual([
+        [
+          'ADEA lead turn: events could not be read',
+          {
+            dispatchId: HOST_DISPATCH,
+            reason: 'event 0 (approval.requested): interaction.newField: unknown key',
+          },
+        ],
+      ])
+      expect(recordedTitles()).toEqual([LEAD_TURN_UNREADABLE_COPY])
+    } finally {
+      log.mockRestore()
+    }
   })
 
   test('answers inline with the turn, the approval and its digest; clicking opens the chat', () => {

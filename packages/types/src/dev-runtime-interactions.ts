@@ -56,6 +56,25 @@ export type RuntimeQuestionAnswer = Readonly<{ questionId: string }> &
     | Readonly<{ optionIds: readonly string[] }>
     | Readonly<{ skipped: true }>
   )
+/**
+ * What an approval may always ask about, whatever the standing rules say: the Control Plane's own
+ * list. An unknown class is refused, never read as an action a rule may cover.
+ */
+const alwaysAskClasses = ['payments', 'credentials', 'production', 'messages_to_others'] as const
+/** The standing rule Always allow would make for this approval (adea#448), as the host proposes it. */
+type RuntimeStandingRuleProposal = Readonly<{
+  tool: string
+  action: string
+  scope: string
+  label: string
+  short: string
+  alwaysAsk?: (typeof alwaysAskClasses)[number]
+}>
+/** The lead's own advice on its approval. */
+type RuntimeApprovalRecommendation = Readonly<{
+  decision: 'allow' | 'deny'
+  reason?: string
+}>
 type Request = Readonly<{
   schemaVersion: 1
   requestId: string
@@ -67,6 +86,9 @@ export type RuntimeApprovalRequest = Request &
     prompt: string
     /** Present exactly when the approval is answerable: the effect a decision must name. */
     effectDigest?: string
+    /** Only on a lead approval the owner can answer; so is `recommendation`. */
+    standingRule?: RuntimeStandingRuleProposal
+    recommendation?: RuntimeApprovalRecommendation
   }>
 type Outcome = Readonly<{
   schemaVersion: 1
@@ -137,6 +159,28 @@ function validateQuestion(value: unknown, path: string): void {
     if (option.description !== undefined)
       stringValue(option.description, `${optionPath}.description`, 1, 2048)
   })
+}
+
+/** What a lead approval may offer beside Allow once and Deny, as the Pi host words it. */
+function validateApprovalOffer(item: Record<string, unknown>): void {
+  if (item.standingRule !== undefined) {
+    const path = 'interaction.standingRule'
+    const rule = record(item.standingRule, path)
+    exactKeys(rule, ['tool', 'action', 'scope', 'label', 'short'], ['alwaysAsk'], path)
+    stringValue(rule.tool, `${path}.tool`, 1, 128)
+    stringValue(rule.action, `${path}.action`, 1, 128)
+    stringValue(rule.scope, `${path}.scope`, 1, 256)
+    stringValue(rule.label, `${path}.label`, 1, 160)
+    stringValue(rule.short, `${path}.short`, 1, 80)
+    if (rule.alwaysAsk !== undefined) literal(rule.alwaysAsk, alwaysAskClasses, `${path}.alwaysAsk`)
+  }
+  if (item.recommendation !== undefined) {
+    const path = 'interaction.recommendation'
+    const advice = record(item.recommendation, path)
+    exactKeys(advice, ['decision'], ['reason'], path)
+    literal(advice.decision, ['allow', 'deny'], `${path}.decision`)
+    if (advice.reason !== undefined) stringValue(advice.reason, `${path}.reason`, 1, 200)
+  }
 }
 
 /** Copy bounded data descriptors before validation; getters/toJSON never execute. */
@@ -240,6 +284,8 @@ export function decodeRuntimeInteractionPayload(
     const eligibility = record(item.eligibility, 'interaction.eligibility')
     // An answerable approval names the effect its decision must carry.
     const answerableApproval = !question && eligibility.eligible === true
+    const leadApproval =
+      answerableApproval && eligibility.command === 'pi-durable.lead.approval-answer'
     exactKeys(
       item,
       [
@@ -249,7 +295,7 @@ export function decodeRuntimeInteractionPayload(
         question ? 'questions' : 'prompt',
         ...(answerableApproval ? ['effectDigest'] : []),
       ],
-      [],
+      leadApproval ? ['standingRule', 'recommendation'] : [],
       'interaction'
     )
     if (eligibility.eligible === true) {
@@ -274,7 +320,10 @@ export function decodeRuntimeInteractionPayload(
         validateQuestion(entry, path)
         unique((entry as RuntimeQuestion).id, questionIds, path)
       })
-    } else stringValue(item.prompt, 'interaction.prompt', 1, 4096)
+    } else {
+      stringValue(item.prompt, 'interaction.prompt', 1, 4096)
+      validateApprovalOffer(item)
+    }
   } else {
     const answered = kind === 'question.resolved'
     exactKeys(

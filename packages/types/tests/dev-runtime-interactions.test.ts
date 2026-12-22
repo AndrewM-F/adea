@@ -99,6 +99,31 @@ describe('versioned runtime interaction payloads', () => {
       { ...approval, eligibility },
     ])
       expect(() => decodeRuntimeInteractionPayload('approval.requested', forged)).toThrow()
+    // What a Pi host sends since workspace-v10.19.0 for a machine change (adea#448).
+    const offer = {
+      ...approval,
+      standingRule: {
+        tool: 'octy-machines',
+        action: 'peer.terminal.write',
+        scope: 'machine:rnr_box',
+        label: 'Type into a terminal on this machine',
+        short: 'type into a terminal here',
+      },
+      recommendation: { decision: 'allow', reason: 'It only prints a line.' },
+    }
+    expect(decodeRuntimeInteractionPayload('approval.requested', offer)).toEqual(offer)
+    for (const forged of [
+      { ...offer, standingRule: { ...offer.standingRule, scope: undefined } },
+      { ...offer, standingRule: { ...offer.standingRule, extra: 'x' } },
+      // An always-ask class this build does not know is never read as a rule that may be kept.
+      { ...offer, standingRule: { ...offer.standingRule, alwaysAsk: 'made_up' } },
+      { ...offer, recommendation: { decision: 'maybe' } },
+      { ...offer, somethingNew: true },
+      // Only a lead approval the owner can answer offers a rule.
+      { ...offer, eligibility: { eligible: true, command: 'dev.harness.approval-answer' } },
+      { ...withoutDigest, eligibility, standingRule: offer.standingRule },
+    ])
+      expect(() => decodeRuntimeInteractionPayload('approval.requested', forged)).toThrow()
     // A question cannot name the approval command.
     expect(() =>
       decodeRuntimeInteractionPayload('question.requested', {

@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { RelayLeadError } from '@adea-ai/api-client/relay-lead'
+import { LeadTurnEventsError, RelayLeadError } from '@adea-ai/api-client/relay-lead'
 
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../packages/types/src/device-lead-profile'
 import { recordLeadStep } from '../shell/src/local-agent/lead-record'
@@ -56,7 +56,11 @@ function setup() {
     answerQuestion: async (_request: unknown): Promise<never> => {
       throw new Error('not set')
     },
+    leadTurnEvents: async (): Promise<never> => {
+      throw new Error('not set')
+    },
   }
+  const logged: string[] = []
   const delivered: string[] = []
   const lead = {
     device: async () => ({ features: { leadIntentConversationSession: true } }),
@@ -70,11 +74,13 @@ function setup() {
     },
     status: (dispatchId: string) => host.status(dispatchId),
     answerQuestion: (request: unknown) => host.answerQuestion(request),
+    leadTurnEvents: () => host.leadTurnEvents(),
   }
   const local = createLocalAgent({
     store,
     scope: () => ({ identity, pairing }),
     host: () => undefined,
+    log: (line) => logged.push(line),
     direct: {
       chosen: () => ({ kind: 'direct', id: 'this-mac' }),
       open: async () =>
@@ -95,7 +101,7 @@ function setup() {
     if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
     return result as { handled: true; status: number; body: any }
   }
-  return { local, store, call, host, delivered }
+  return { local, store, call, host, delivered, logged }
 }
 
 /**
@@ -322,4 +328,23 @@ describe('recording the host answer for a turn prepared under another lead profi
     ) as any
     expect(other.state).toBe('awaiting_input')
   })
+})
+
+// adea#448: the bridge hands the window only the code, so the shell log is where the part that
+// could not be read is named.
+test('an events page that cannot be read is named in the log once, and still refused', async () => {
+  const context = setup()
+  const { first } = await heldBehindQuestion(context)
+  const reason = 'event 0 (approval.requested): interaction.standingRule: unknown key'
+  context.host.leadTurnEvents = async () => {
+    throw new LeadTurnEventsError(reason)
+  }
+  const request = { dispatchId: 'dsp-1', messageId: 'msg-1', afterSeq: 0, waitMs: 0 }
+  for (let read = 0; read < 2; read += 1)
+    await expect(context.local.invoke('events', 'leadTurnEvents', [request])).rejects.toThrow(
+      'LEAD_TURN_EVENTS_INVALID'
+    )
+  expect(context.logged.filter((line) => line.includes('could not be read'))).toEqual([
+    `local agent: turn ${first.intentId} events could not be read (${reason})`,
+  ])
 })

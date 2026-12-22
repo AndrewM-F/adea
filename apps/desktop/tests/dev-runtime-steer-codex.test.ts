@@ -66,6 +66,11 @@ function fakeCodex(options: { steer?: 'ok' | 'silent' | 'close' } = {}) {
               },
             },
           })
+        if (message.method === 'turn/interrupt') {
+          if (options.steer === 'silent') return
+          if (!active) return reply({ error: { code: -32600, message: 'no active turn' } })
+          reply({ result: {} })
+        }
         if (message.method === 'turn/steer') {
           if (options.steer === 'silent') return
           if (options.steer === 'close') return ws.close()
@@ -132,6 +137,26 @@ const run: HarnessRun = {
   generation: 1,
   version: 3,
 }
+
+describe('Codex turn/interrupt (adea#446)', () => {
+  test('a stop interrupts exactly the running turn, and says when Codex did not take it', async () => {
+    const codex = fakeCodex()
+    await until(() => codex.follower.activeTurnId() === 't1')
+    expect(await codex.follower.interrupt()).toBe(true)
+    expect(codex.requests.find((request) => request.method === 'turn/interrupt')!.params).toEqual({
+      threadId: 'main',
+      turnId: 't1',
+    })
+    codex.end('t1')
+    await until(() => codex.follower.activeTurnId() === undefined)
+    // Between turns there is nothing to stop, and nothing is asked.
+    expect(await codex.follower.interrupt()).toBe(true)
+    expect(codex.requests.filter((request) => request.method === 'turn/interrupt')).toHaveLength(1)
+    const silent = fakeCodex({ steer: 'silent' })
+    await until(() => silent.follower.activeTurnId() === 't1')
+    expect(await silent.follower.interrupt(50)).toBe(false)
+  })
+})
 
 describe('Codex turn/steer', () => {
   test('tracks the running turn from resume and turn notifications', async () => {

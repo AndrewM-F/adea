@@ -27,6 +27,7 @@ import { createRelayLeadTurn } from '@adea-ai/api-client/relay-lead-turn'
 import { createRelayModelConnections } from '@adea-ai/api-client/relay-model-connections'
 import {
   LeadQuestionAnswerError,
+  LeadTurnEventsError,
   type RelayLeadAnswer,
   type RelayLeadIntent,
 } from '@adea-ai/api-client/relay-lead'
@@ -3555,6 +3556,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return undefined
   }
 
+  /** Names a turn's unreadable events page once per part: which field, never its content. */
+  const unreadableEvents = new Set<string>()
+  function logUnreadableEvents(turn: string, reason: string) {
+    const key = `${turn}\u0000${reason}`
+    if (unreadableEvents.has(key) || unreadableEvents.size >= 256) return
+    unreadableEvents.add(key)
+    options.log?.(`local agent: turn ${turn} events could not be read (${reason.slice(0, 200)})`)
+  }
+
   /** Calls one method of a machine driver by name, for the bridge. */
   async function invoke(area: 'turns' | 'events' | 'models', method: string, args: unknown[]) {
     if (area === 'turns') {
@@ -3634,6 +3644,9 @@ export function createLocalAgent(options: LocalAgentOptions) {
       try {
         return await lead[method]!(...args)
       } catch (error) {
+        // The bridge carries only the code on; the part that could not be read is named here.
+        if (error instanceof LeadTurnEventsError)
+          logUnreadableEvents(turn?.intentId ?? 'child', error.reason)
         if (failIfUnservable(turn, error) && method === 'answerQuestion')
           throw new LeadQuestionAnswerError('PI_QUESTION_NOT_PENDING', 409)
         throw error

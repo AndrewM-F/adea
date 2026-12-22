@@ -105,7 +105,15 @@ function otherEvent(sessionId: string, seq: number, overrides: Partial<RuntimeEv
   })
 }
 function otherRun(sessionId: string, state: HarnessRun['state'], extra: Partial<HarnessRun> = {}) {
-  return { ...run, id: `run-${sessionId}`, runtimeSessionId: sessionId, state, ...extra }
+  return {
+    ...run,
+    id: `run-${sessionId}`,
+    runtimeSessionId: sessionId,
+    // What the harness calls its conversation: without one there is nothing to resume.
+    nativeConversationId: `conversation-${sessionId}`,
+    state,
+    ...extra,
+  }
 }
 
 function buildScan(): AllSessionsScan {
@@ -136,7 +144,7 @@ function buildScan(): AllSessionsScan {
     sessions: [shell, resize, review],
     runs: [
       otherRun('shell', 'failed', { generation: 6 }),
-      otherRun('resize', 'cancelled'),
+      otherRun('resize', 'cancelled', { nativeConversationId: undefined }),
       otherRun('review', 'working'),
     ],
     events: new Map([

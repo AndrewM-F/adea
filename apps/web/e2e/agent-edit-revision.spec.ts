@@ -178,6 +178,9 @@ async function mountAgentEdits(page: Page, fixture: Partial<Fixture> = {}): Prom
     if (method !== 'GET') return route.fulfill({ contentType: 'application/json', json: {} })
     if (url.pathname.endsWith('/agents'))
       return route.fulfill({ contentType: 'application/json', json: [state.server.agent] })
+    // The Profile picker reads the named model profiles when Customize opens; none exist here.
+    if (url.pathname.endsWith('/model-profiles'))
+      return route.fulfill({ contentType: 'application/json', json: { profiles: [] } })
     if (url.pathname.endsWith('/projects'))
       return route.fulfill({ contentType: 'application/json', json: projects })
     if (url.pathname.includes('/read-state'))

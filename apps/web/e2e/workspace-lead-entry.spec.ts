@@ -219,6 +219,9 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
         contentType: 'application/json',
         json: [researchAgent, ...(state.lead ? [state.lead] : [])],
       })
+    // The Profile picker reads the named model profiles when Customize opens; none exist here.
+    if (url.pathname.endsWith('/model-profiles'))
+      return route.fulfill({ contentType: 'application/json', json: { profiles: [] } })
     if (url.pathname.endsWith('/projects') || url.pathname.endsWith('/tasks'))
       return route.fulfill({ contentType: 'application/json', json: [] })
     if (url.pathname.includes('/read-state'))

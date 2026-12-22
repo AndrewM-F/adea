@@ -105,6 +105,10 @@ const WorkspaceSearchDialog = lazy(() =>
 type DialogId = 'conversation-search' | 'details' | 'search' | null
 
 export type { WorkspaceNavHost } from './agent-sidebar'
+export {
+  LeadApprovalAuthorityProvider,
+  type LeadApprovalAuthority,
+} from './lead-approval-authority'
 export { ViewActiveProvider } from './view-active'
 
 export type WorkspaceDeepLink = Readonly<{

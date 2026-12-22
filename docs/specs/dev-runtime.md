@@ -8954,7 +8954,17 @@ changes the canonical session generation before awaiting queue cleanup. It
 then cancels/discards that old generation's remaining queue before returning;
 an in-flight item has an ambiguous receipt and late completion cannot report
 accepted or deliver a second item. An unreadable cleanup journal produces a
-degraded recovery fact; the old generation is still inert. Steer is its own
+degraded recovery fact; the old generation is still inert.
+
+Stop also ends the agent itself. For a run in a terminal the host ends that
+terminal and every process the agent started under it (SIGTERM, then SIGKILL
+after 2 s; a shared Codex `app-server` is spared and its turn interrupted). The
+run reads `cancelled` only when the end is confirmed, else `disconnected`. The
+request names the session's current generation, which every launch moves: a
+caller that holds a run re-reads the session, and stops it only while
+`activeHarnessRunId` still names that run.
+
+Steer is its own
 separately authorized operation (`dev.session.steer`, below): enqueue never
 invokes it and it never drains this queue. Queue delivery refuses
 working/approval/unknown, archived and disconnected states.

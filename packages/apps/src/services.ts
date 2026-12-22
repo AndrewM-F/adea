@@ -14,6 +14,7 @@ import type { AgentTasks } from '@adea-ai/workspace-ui/agent-tasks'
 import type { AppLibraryPageProps } from '@adea-ai/workspace-ui/app-library-page'
 import type {
   ConventionalWorkspaceShell,
+  LeadApprovalAuthority,
   WorkspaceNavHost,
 } from '@adea-ai/workspace-ui/conventional-workspace-shell'
 import type { HomeData, HomeDestination } from '@adea-ai/workspace-ui/home-view'
@@ -77,7 +78,11 @@ export type AgentWorkspaceService = Readonly<{
     | 'onViewChange'
     | 'services'
     | 'workspaceHost'
-  >
+  > &
+    Readonly<{
+      /** Who decides the approvals lead turns wait on, for the conversations (#448). */
+      leadApprovals?: LeadApprovalAuthority
+    }>
 }>
 
 /** The Virtual view's props: the route's (scene, character, camera) and the frame's. */

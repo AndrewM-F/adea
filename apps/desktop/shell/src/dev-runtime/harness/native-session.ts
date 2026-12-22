@@ -18,8 +18,9 @@
 // Only the person's own harness on their own machine is asked, over its local socket or loopback,
 // with no credential of the harness's: the server is the one the harness's own UI uses. Nothing is
 // sent anywhere else, and Adea only reads: it never starts or answers a turn here (chat types
-// into the TUI). The one exception is a steer the person sends (adea#451): Codex's own
-// `turn/steer`, bound to the turn id this follower saw running, never keystrokes in the TUI. What the servers say becomes the same ACP-shaped updates the log readers
+// into the TUI). The exceptions are a steer the person sends (adea#451), Codex's own
+// `turn/steer`, and a stop (adea#446), Codex's own `turn/interrupt`: both are bound to the turn id
+// this follower saw running, never keystrokes in the TUI. What the servers say becomes the same ACP-shaped updates the log readers
 // produce (native-transcript.ts), recorded as canonical events with `source: 'native'`.
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -61,6 +62,12 @@ export type CodexAppServerFollower = NativeSessionFollower &
       text: string
       signal?: AbortSignal
     }): Promise<CodexSteerResult>
+    /**
+     * Stops the followed thread's running turn (`turn/interrupt`): the turn works in Codex's shared
+     * app-server, so ending the TUI alone would leave it running. False when Codex did not take it;
+     * true too when no turn runs.
+     */
+    interrupt(timeoutMs?: number): Promise<boolean>
   }>
 
 /** How Codex words a steer for a turn that is not running (any more). */
@@ -557,6 +564,19 @@ export function followCodexAppServer(
             params: { threadId: thread, input: [{ type: 'text', text: said }], expectedTurnId },
           })
         )
+      })
+    },
+    interrupt(timeoutMs = 2_000) {
+      const turnId = subscribed ? activeTurn : undefined
+      const thread = threadId
+      if (turnId === undefined || !thread) return Promise.resolve(true)
+      return new Promise<boolean>((resolve) => {
+        const giveUp = setTimeout(() => resolve(false), timeoutMs)
+        request('turn/interrupt', { threadId: thread, turnId }, (message) => {
+          clearTimeout(giveUp)
+          const error = isRecord(message['error']) ? String(message['error']['message'] ?? '') : ''
+          resolve(isRecord(message['result']) || CODEX_NO_TURN.test(error))
+        })
       })
     },
     async stop() {

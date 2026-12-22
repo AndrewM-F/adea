@@ -1,8 +1,10 @@
 /*
  * Lead approvals across the workspace for Home. One workspace-scoped read names the conversations
- * whose latest lead turn waits on the owner (`getAwaitingLeadTurns`); each such turn's events are
- * then read from the machine, the way the Threads panel reads them, and the same
- * `pendingLeadApprovals` selector picks what still waits.
+ * whose latest lead turn is live (`getActiveLeadTurns`), and each such turn's status is read from
+ * its machine: Adea's own record says a turn waits only once a window has read it there, so with
+ * the conversation closed it stayed "running" (adea#448). A waiting turn's events are then read
+ * the way the Tasks panel reads them, and the same `pendingLeadApprovals` selector picks what still
+ * waits.
  */
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
@@ -27,13 +29,17 @@ export type HomeLeadApproval = Readonly<{
 const LEAD = 'lead:'
 const MAX_EVENT_PAGES = 10
 
-type LeadClient = Pick<AgentHqApiClient, 'getAwaitingLeadTurns' | 'leadTurnEvents'> &
+type LeadClient = Pick<
+  AgentHqApiClient,
+  'getActiveLeadTurns' | 'getLeadTurnStatus' | 'leadTurnEvents'
+> &
   Partial<Pick<AgentHqApiClient, 'listRuntimeNodes'>>
 
 /**
  * The waiting lead approvals across the workspace's active conversations: one read of the turns
- * that await the owner, then each waiting turn's events. A turn whose events fail is skipped; a
- * failed workspace read throws, so the caller keeps what it showed.
+ * that are live, each one's status, then the events of those that await the owner. A turn whose
+ * machine is out of reach is skipped; one whose events cannot be read is also toasted, because it
+ * waits on the person. A failed workspace read throws, so the caller keeps what it showed.
  */
 export async function readHomeLeadApprovals(
   client: LeadClient,
@@ -45,12 +51,14 @@ export async function readHomeLeadApprovals(
       .filter((channel) => channel.lifecycleState === 'active')
       .map((channel) => [channel.id, channel.title] as const)
   )
-  const { leadTurns } = await client.getAwaitingLeadTurns(workspaceId)
+  const { leadTurns } = await client.getActiveLeadTurns(workspaceId)
   const found = await Promise.all(
     leadTurns.map(async (turn) => {
       const channelTitle = titles.get(turn.channelId)
       if (channelTitle === undefined) return []
       try {
+        const { leadTurn } = await client.getLeadTurnStatus(workspaceId, turn.intentId)
+        if (leadTurn?.state !== 'awaiting_input') return []
         const source = client.leadTurnEvents(workspaceId, {
           dispatchId: turn.dispatchId,
           messageId: turn.messageId,
@@ -71,7 +79,11 @@ export async function readHomeLeadApprovals(
           messageId: turn.messageId,
           ...approval,
         }))
-      } catch {
+      } catch (error) {
+        // Loaded only once a read fails: Home is on the startup path.
+        const { reportUnreadableLeadTurn } =
+          await import('@adea-ai/workspace-ui/lead-turn-unreadable')
+        reportUnreadableLeadTurn(error, turn.dispatchId)
         return []
       }
     })

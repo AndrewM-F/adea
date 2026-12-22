@@ -151,6 +151,9 @@ import { forgetAcpModelListings } from '../discovery/models'
 import { createHostFirstReplyRecorder } from './first-reply'
 import type { FirstReplyRecorder } from '../../../../../../packages/types/src/first-reply-latency'
 
+/** The reason a stopped terminal run carries once its agent was seen to end. */
+const AGENT_STOPPED = 'stopped; the agent and its processes ended'
+
 export type HarnessRuntimeInput = {
   /** The app log: each launch's lane, model and argv flags, for a device run to read. */
   log?: (line: string) => void
@@ -320,6 +323,12 @@ export type HarnessRuntimeInput = {
    * terminal runtime (the register never signals a process itself). Absent, sleep is unavailable.
    */
   endHarnessTerminals?: (terminalIds: readonly string[], reason: string) => Promise<void>
+  /**
+   * Ends the terminal a stopped run's agent works in, with every process the agent started, through
+   * the terminal runtime. Answers whether all of it was seen to end. Absent, a stop of a terminal
+   * run cannot end its process, so the run is let go of as `disconnected`.
+   */
+  stopHarnessTerminal?: (terminalId: string, generation: number, reason: string) => Promise<boolean>
   /** When a person last typed a line into one of the session's terminals (epoch ms). */
   lastSessionInputAt?: (runtimeSessionId: string) => number | undefined
   /** How many viewers on other machines have the session's terminals open now. */
@@ -1333,9 +1342,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
 
   /**
    * Stops a run. The stop is recorded as requested (`run.cancel_requested`) at once, and the run is
-   * `cancelled` only when the harness confirms it: its installation declares `cancel_confirmed`
-   * and closing its live lane saw the harness process exit. Otherwise Adea lets go of the run
-   * without claiming it stopped, so it ends `disconnected`.
+   * `cancelled` only when its agent was seen to stop: a terminal run's terminal and processes
+   * ended, or the installation declares `cancel_confirmed` and closing its live lane saw the
+   * harness process exit. Otherwise Adea lets go of the run without claiming it stopped, so it ends
+   * `disconnected`.
    */
   async function stopRun(
     session: RuntimeSession,
@@ -1383,7 +1393,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           () => false
         )
       : false
-    const confirmed = confirmable && closed
+    const confirmed = (await stopRunTerminal(run)) || (confirmable && closed)
     // Something else may have settled the run while the stop was awaited; that state stands.
     const current = runs.get(run.id)
     if (current && RUN_TERMINAL_STATES.includes(current.state)) return current
@@ -1394,7 +1404,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       observedAt: iso(),
       detail: [
         confirmed
-          ? 'stop confirmed by the harness'
+          ? run.terminalId !== undefined
+            ? AGENT_STOPPED
+            : 'stop confirmed by the harness'
           : 'stop requested; the harness did not confirm it',
         ...(typeof body.confirmationId === 'string' ? [`confirmation ${body.confirmationId}`] : []),
       ].join('; '),
@@ -1425,13 +1437,26 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     return next
   }
 
+  /** Ends a terminal run's agent and its processes; whether all of it was seen to end. */
+  async function stopRunTerminal(run: HarnessRun): Promise<boolean> {
+    if (run.terminalId === undefined || run.terminalGeneration === undefined) return false
+    if (!input.stopHarnessTerminal) return false
+    // Codex's turn works in its shared app-server, not under its TUI.
+    const interrupted = (await codexFollowers.get(run.id)?.interrupt()) ?? true
+    stopNativeTranscript(run.id)
+    const ended = await input
+      .stopHarnessTerminal(run.terminalId, run.terminalGeneration, AGENT_STOPPED)
+      .catch(() => false)
+    return ended && interrupted
+  }
+
   /**
    * Stops a run that runs alongside the session's own: it lives in its own terminal and holds no
-   * structured connection, so nothing confirms the stop and the run ends `disconnected`. The
+   * structured connection, so it is `cancelled` once that terminal's agent ended. The
    * session, its generation, its connection and its queued messages belong to the session's own run
    * and stay as they are.
    */
-  function stopAlongsideRun(session: RuntimeSession, run: HarnessRun): HarnessRun {
+  async function stopAlongsideRun(session: RuntimeSession, run: HarnessRun): Promise<HarnessRun> {
     appendEventFact({
       session,
       harnessRunId: run.id,
@@ -1439,25 +1464,33 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       payload: { harnessRunId: run.id },
       sourceEventId: `host:run-cancel-requested:${run.id}:${run.version}`,
     })
+    const stopped = await stopRunTerminal(run)
     stopNativeTranscript(run.id)
+    const settled = runs.get(run.id)
+    if (settled && RUN_TERMINAL_STATES.includes(settled.state)) return settled
+    // The session's own run may have moved the session on while this one ended.
+    const live = input.resolveSession(session.id) ?? session
+    const outcome = stopped ? 'cancelled' : 'disconnected'
     const next = runs.observe({
       runId: run.id,
-      to: 'disconnected',
+      to: outcome,
       source: 'host',
       observedAt: iso(),
-      detail: 'stop requested; the harness did not confirm it',
+      detail: stopped ? AGENT_STOPPED : 'stop requested; the harness did not confirm it',
     })
     appendEventFact({
-      session,
+      session: live,
       harnessRunId: next.id,
-      kind: 'run.disconnected',
-      payload: { harnessRunId: next.id, reason: 'stop requested; not confirmed by the harness' },
-      sourceEventId: `host:run-disconnected:${next.id}:${next.version}`,
+      kind: stopped ? 'run.cancelled' : 'run.disconnected',
+      payload: stopped
+        ? { harnessRunId: next.id }
+        : { harnessRunId: next.id, reason: 'stop requested; not confirmed by the harness' },
+      sourceEventId: `host:run-${outcome}:${next.id}:${next.version}`,
     })
-    publish('run.disconnected', {
+    publish(`run.${outcome}`, {
       harnessRunId: next.id,
       runtimeSessionId: session.id,
-      generation: session.generation,
+      generation: live.generation,
       cancelRequested: true,
     })
     return next
@@ -2285,6 +2318,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       stopNativeTranscript(run.id)
       if (notice.generation !== run.terminalGeneration) return
       endedInTerminal.add(run.id)
+      // The person's stop ended it, and `stopRun` says how.
+      if (stopping.has(run.id)) return
       const current = runs.get(run.id)
       if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
       const desired: HarnessRunState =
@@ -2663,8 +2698,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         'invalid_state',
         'the earlier run is still active; end it before reopening its conversation'
       )
-    // Cancelling a terminal run signals nothing: its harness may still be running there. One the
-    // host saw end left only its shell, so its conversation is free.
+    // A stop that could not be confirmed leaves the harness running there. One the host saw end left
+    // only its shell, so its conversation is free.
     if (
       prior.terminalId !== undefined &&
       !harnessEndedInTerminal(prior) &&

@@ -1,0 +1,59 @@
+{
+  "release": "workspace-v10.19.0",
+  "events": [
+    {
+      "schemaVersion": 1,
+      "eventId": "pte:ce193b2772c5c008d44d0fef82949f7010db84d3",
+      "runtimeSessionId": "pi-lead:dispatch_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "harnessRunId": "pi-durable:14e5a79f851dbaab13e4891603f96e8c",
+      "generation": 1,
+      "occurredAt": "2026-10-08T00:00:00.000Z",
+      "receivedAt": "2026-10-08T00:00:00.000Z",
+      "source": "native",
+      "sourceEventId": "approval:int_9TJPSYFWBDS8Y62KDCJW66Y8E7:requested",
+      "confidence": "authoritative",
+      "classification": "workspace_private",
+      "kind": "approval.requested",
+      "payload": {
+        "schemaVersion": 1,
+        "requestId": "int_9TJPSYFWBDS8Y62KDCJW66Y8E7",
+        "eligibility": {
+          "eligible": true,
+          "command": "pi-durable.lead.approval-answer"
+        },
+        "effectDigest": "sha256:1fd4a0f5c5ffbd8a2f08ebfca17596d01f7d57bdafaa16f73fbc1945be1ecde9",
+        "prompt": "Type into a terminal on a machine: \"echo hi\\n\"",
+        "standingRule": {
+          "tool": "octy-machines",
+          "action": "peer.terminal.write",
+          "scope": "machine:rnr_box",
+          "label": "Type into a terminal on this machine",
+          "short": "type into a terminal here"
+        }
+      },
+      "seq": "1"
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "pte:aff65f4d44dc5718ddd91204276ef4e0d0343876",
+      "runtimeSessionId": "pi-lead:dispatch_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "harnessRunId": "pi-durable:14e5a79f851dbaab13e4891603f96e8c",
+      "generation": 1,
+      "occurredAt": "2026-10-08T00:00:00.000Z",
+      "receivedAt": "2026-10-08T00:00:00.000Z",
+      "source": "native",
+      "sourceEventId": "approval:int_9TJPSYFWBDS8Y62KDCJW66Y8E7:resolved",
+      "confidence": "authoritative",
+      "classification": "workspace_private",
+      "kind": "approval.resolved",
+      "payload": {
+        "schemaVersion": 1,
+        "requestId": "int_9TJPSYFWBDS8Y62KDCJW66Y8E7",
+        "requestEventId": "pte:ce193b2772c5c008d44d0fef82949f7010db84d3",
+        "decision": "approved",
+        "decidedAt": "2026-10-08T00:00:00.000Z"
+      },
+      "seq": "2"
+    }
+  ]
+}
