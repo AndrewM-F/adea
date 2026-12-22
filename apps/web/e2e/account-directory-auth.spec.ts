@@ -463,10 +463,11 @@ test.describe('account directory routes behind real sign-in', () => {
       .delete(temporaryUserSessions)
       .where(eq(temporaryUserSessions.userId, owner.userId))
     consoleGuard.expect({
-      why: 'the open Tasks sidebar reads its tasks and awaiting-input lead turns after reconnect, and both reject the revoked session',
+      // Home reads the live turns for the workspace owner whatever is on screen (adea#448).
+      why: 'the open app reads its tasks and its waiting and live lead turns after reconnect, and all reject the revoked session',
       method: 'GET',
       status: 401,
-      url: /\/api\/v1\/workspaces\/[^/]+\/(?:tasks|lead-turns\?state=awaiting_input)$/,
+      url: /\/api\/v1\/workspaces\/[^/]+\/(?:tasks|lead-turns\?state=(?:awaiting_input|active))$/,
     })
     consoleGuard.expect({
       why: 'the open app’s Agent Memory read on reconnect also rejects the revoked session',
@@ -492,7 +493,12 @@ test.describe('account directory routes behind real sign-in', () => {
     )
     expect(fencedConversation.body).toEqual(UNAUTHENTICATED_BODY)
 
-    for (const path of ['tasks', 'lead-turns?state=awaiting_input', `agents/${agent.id}/memory`]) {
+    for (const path of [
+      'tasks',
+      'lead-turns?state=awaiting_input',
+      'lead-turns?state=active',
+      `agents/${agent.id}/memory`,
+    ]) {
       const fencedWorkspaceRead = await fetchFromPage(
         page,
         `/api/v1/workspaces/${workspaceId}/${path}`
