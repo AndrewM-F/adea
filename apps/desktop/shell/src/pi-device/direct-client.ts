@@ -630,7 +630,7 @@ export async function openDirectMachineSession(
   })
   const call = createRelayDeviceCall({
     session,
-    keyring,
+    keyring: () => keyring(),
     post: (_path, envelope) => postOnce(PI_DEVICE_RELAY_HOST_ENVELOPES_PATH, envelope),
     singleAttempt: true,
     workspaceId: record.workspaceId,
@@ -642,7 +642,7 @@ export async function openDirectMachineSession(
   const devCall = (timeoutMs: number) =>
     createRelayDeviceCall({
       session,
-      keyring,
+      keyring: () => keyring(),
       post: (_path, envelope) => postOnce(PEER_DEV_PATH, envelope, timeoutMs),
       singleAttempt: true,
       lifetimeMs: PEER_DEV_COMMAND_LIFETIME_MS,

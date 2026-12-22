@@ -203,9 +203,11 @@ async function machineCall(input: {
   let keyringRevision: number | undefined
   const options = {
     session: input.session,
-    // Each call uses the newest keyring this browser trusts, so a revocation applies at once.
-    keyring: async () => {
-      const current = await input.session.approval()
+    // Each call uses the newest keyring this browser trusts, so a revocation applies at once: it
+    // reads the keyring, or reuses the one it has and the relay refuses the call if that is not
+    // the newest.
+    keyring: async (urgent?: boolean) => {
+      const current = await input.session.approval(urgent)
       if (current.state !== 'approved') throw new Error('RELAY_SESSION_NOT_APPROVED')
       keyringRevision = current.keyring.revision
       return current.keyring
@@ -216,7 +218,14 @@ async function machineCall(input: {
     deviceId: input.machine.deviceId,
   }
   return {
-    call: createRelayDeviceCall(options),
+    call: createRelayDeviceCall({
+      ...options,
+      keptKeyring: async () => {
+        const kept = await input.session.keptKeyring()
+        if (kept) keyringRevision = kept.revision
+        return kept
+      },
+    }),
     queued: createRelayQueuedDeviceCall({
       ...options,
       respond: (path, init) => input.client.relayResponse(path, init),

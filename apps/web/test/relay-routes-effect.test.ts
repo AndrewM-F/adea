@@ -263,9 +263,14 @@ mock.module(
       const [, workspaceId, input] = args as [
         unknown,
         string,
-        { queue: boolean; targetDeviceId: string },
+        { queue: boolean; targetDeviceId: string; keyringRevision?: number },
       ]
-      record('relayEnvelope', [workspaceId, input.targetDeviceId, input.queue])
+      record('relayEnvelope', [
+        workspaceId,
+        input.targetDeviceId,
+        input.queue,
+        ...(input.keyringRevision === undefined ? [] : [input.keyringRevision]),
+      ])
       return envelopeReply(input)
     }),
     relayObject: through(realRelay, 'relayObject', (...args: unknown[]) => {
@@ -773,6 +778,17 @@ describe('relay queued', () => {
 
 describe('relay keyring', () => {
   const path = `${relayPath}/keyring`
+
+  test('says a keyring may be reused only when the relay object itself says it guards it', async () => {
+    const keyring = { revision: 3, workspaceId: CP_WORKSPACE }
+    const read = async (headers: Record<string, string>) => {
+      objectReply = () => Response.json(keyring, { headers })
+      return (await snapshot(await keyringRoute.GET!({ request: send('GET', path), params }))).body
+    }
+    // An object that still runs the code from before a deploy says nothing.
+    expect(await read({})).toEqual({ keyring })
+    expect(await read({ 'x-pi-relay-keyring-guard': '1' })).toEqual({ keyring, guarded: true })
+  })
 
   test('answers the stored keyring with private no-store caching, checking workspace.read', async () => {
     objectReply = () => json(200, { revision: 3, workspaceId: CP_WORKSPACE })
@@ -1542,6 +1558,33 @@ describe('runtime-node envelope relay', () => {
       'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
       true,
     ])
+  })
+
+  test('names the keyring revision a session reused to the relay, and answers 409 when it is not the newest', async () => {
+    envelopeReply = () => ({ kind: 'keyring_stale' })
+    const stale = await envelopeRoute.POST!({
+      request: send('POST', path, { body: envelope, search: '?keyring=7' }),
+      params: nodeParams,
+    })
+    expect(await snapshot(stale)).toMatchObject({
+      body: { code: 'RELAY_KEYRING_STALE' },
+      status: 409,
+    })
+    expect(callsNamed('relayEnvelope')[0]!.args).toEqual([
+      CP_WORKSPACE,
+      'rnr_01HZX7Q0T6V8M2N4P6R8S0T2WA',
+      false,
+      7,
+    ])
+    // A revision that is not one is refused, never sent on as if none was named.
+    for (const search of ['?keyring=', '?keyring=0', '?keyring=x']) {
+      const bad = await envelopeRoute.POST!({
+        request: send('POST', path, { body: envelope, search }),
+        params: nodeParams,
+      })
+      expect(await snapshot(bad)).toMatchObject({ body: invalid, status: 400 })
+    }
+    expect(callsNamed('relayEnvelope')).toHaveLength(1)
   })
 
   test('answers 202 when the envelope is queued, 409 when it is not queued or the machine is offline', async () => {

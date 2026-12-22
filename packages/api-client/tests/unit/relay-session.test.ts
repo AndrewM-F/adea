@@ -15,6 +15,7 @@ import {
 import { createRelayDeviceFetch, RelayDeviceError } from '../../src/relay-device-fetch'
 import {
   createRelaySession,
+  KEPT_KEYRING_MS,
   RelaySessionError,
   type RelaySessionRecord,
   type RelaySessionStore,
@@ -493,4 +494,105 @@ test('a keyring read in a batch is verified exactly as the keyring route read is
   server.state.keyring = await primary.keyring(7, [entry])
   expect((await session.approval()).state).toBe('approved')
   expect(keyringReads).toBe(1)
+})
+
+test('a session reuses the keyring it read for a minute, only from a server that guards it', async () => {
+  const primary = await primaryDevice()
+  const server = adea()
+  let guarded: boolean | undefined
+  let at = now().getTime()
+  const session = createRelaySession({
+    request: async <T>(path: string, init: RequestInit) =>
+      ({
+        ...(await server.request<Record<string, unknown>>(path, init)),
+        ...(guarded ? { guarded } : {}),
+      }) as T,
+    workspaceId: adeaWorkspaceId,
+    store: memoryStore(),
+    now: () => new Date(at),
+  })
+  const identity = await session.identity()
+  const entry = sessionEntry(identity.keyId, identity.publicKey)
+  const revokedAt = new Date(at + 30_000).toISOString()
+  server.state.keyring = await primary.keyring(3, [entry])
+  expect(await session.keptKeyring()).toBeNull()
+  const asked = await session.approval()
+  if (asked.state !== 'confirm_primary') throw new Error('unreachable')
+  await session.trustPrimary(asked.keyring)
+  // An older server does not say it checks the revision, so nothing is reused.
+  await session.approval()
+  expect(await session.keptKeyring()).toBeNull()
+  guarded = true
+  await session.approval()
+  expect((await session.keptKeyring())?.revision).toBe(3)
+  at += KEPT_KEYRING_MS - 1
+  expect((await session.keptKeyring())?.revision).toBe(3)
+  at += 1
+  expect(await session.keptKeyring()).toBeNull()
+  // A session whose own approval ends while the keyring is kept stops using it at that moment.
+  at = now().getTime()
+  server.state.keyring = await primary.keyring(4, [{ ...entry, revokedAt }])
+  await session.approval()
+  expect((await session.keptKeyring())?.revision).toBe(4)
+  at += 30_000
+  expect(await session.keptKeyring()).toBeNull()
+})
+
+/** A guarding server's session that trusts `primary` at revision 3 and keeps that keyring. */
+async function keepingRevisionThree() {
+  const primary = await primaryDevice()
+  const server = adea()
+  const store = memoryStore()
+  const open = () =>
+    createRelaySession({
+      request: async <T>(path: string, init: RequestInit) =>
+        ({ ...(await server.request<Record<string, unknown>>(path, init)), guarded: true }) as T,
+      workspaceId: adeaWorkspaceId,
+      store,
+      now,
+    })
+  const session = open()
+  const identity = await session.identity()
+  const entry = sessionEntry(identity.keyId, identity.publicKey)
+  const publish = async (revision: number, by = primary) => {
+    server.state.keyring = await by.keyring(revision, [entry])
+    return server.state.keyring
+  }
+  await publish(3)
+  const asked = await session.approval()
+  if (asked.state !== 'confirm_primary') throw new Error('unreachable')
+  await session.trustPrimary(asked.keyring)
+  await session.approval()
+  expect((await session.keptKeyring())?.revision).toBe(3)
+  return { session, otherWindow: open(), publish }
+}
+
+for (const [who, advance] of [
+  ['another window', (kept) => kept.otherWindow.approval()],
+  // The machine picker reads the keyring in its own batch and hands it over.
+  ['this window’s machine picker', async (kept, keyring) => kept.session.approvalOf(keyring)],
+] as [
+  string,
+  (kept: Awaited<ReturnType<typeof keepingRevisionThree>>, keyring: unknown) => Promise<unknown>,
+][])
+  test(`a kept keyring older than the one ${who} has seen is dropped, and read again`, async () => {
+    const kept = await keepingRevisionThree()
+    await advance(kept, await kept.publish(4))
+    expect(await kept.session.keptKeyring()).toBeNull()
+    const read = await kept.session.approval()
+    expect(read.state === 'approved' && read.keyring.revision).toBe(4)
+    expect((await kept.session.keptKeyring())?.revision).toBe(4)
+  })
+
+test('dropping a kept keyring never lets a rolled back or foreign one in', async () => {
+  const kept = await keepingRevisionThree()
+  await kept.publish(4)
+  await kept.otherWindow.approval()
+  for (const serve of [() => kept.publish(3), async () => kept.publish(5, await primaryDevice())]) {
+    await serve()
+    expect(await kept.session.keptKeyring()).toBeNull()
+    await expect(kept.session.approval()).rejects.toThrow('RELAY_PRIMARY_CHANGED')
+    // The refused answer was the last one read; it is not kept either.
+    expect(await kept.session.keptKeyring()).toBeNull()
+  }
 })

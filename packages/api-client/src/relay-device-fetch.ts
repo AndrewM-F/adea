@@ -35,8 +35,15 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 /** Where a session's sealed calls go: its approved session, the trusted keyring and the machine. */
 export type RelayDeviceOptions = Readonly<{
   session: Pick<ReturnType<typeof createRelaySession>, 'sealCommand'>
-  /** The trusted keyring, from the session's `approval()`. */
-  keyring: () => AuthorizedSenderKeyring | Promise<AuthorizedSenderKeyring>
+  /** The trusted keyring, from the session's `approval()`; `urgent` as the request says. */
+  keyring: (urgent?: boolean) => AuthorizedSenderKeyring | Promise<AuthorizedSenderKeyring>
+  /**
+   * The keyring the session already has (its `keptKeyring()`), or null to read it with `keyring`.
+   * A call sealed under it names its revision, and the relay refuses it, unsent, unless that is
+   * still the newest keyring. A first post refused so reads the keyring and seals once more; an
+   * envelope posted again names the same revision, and is never sealed anew.
+   */
+  keptKeyring?: () => Promise<AuthorizedSenderKeyring | null>
   /** Posts one envelope to Adea and returns its raw answer. */
   post: (path: string, envelope: unknown) => Promise<Response>
   /** The Adea workspace and runtime node that route the envelope. */
@@ -64,7 +71,13 @@ export type RelayDeviceAnswer = Readonly<{
   attestation: Readonly<{ result: unknown; plaintext: string }>
 }>
 
-type DeviceRequest = Readonly<{ method: string; path: string; body?: unknown }>
+type DeviceRequest = Readonly<{
+  method: string
+  path: string
+  body?: unknown
+  /** Something a person did waits for this call, so the reads it needs are never held back. */
+  urgent?: boolean
+}>
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -80,6 +93,9 @@ function relayCode(answered: unknown): string {
     ? answered.error.code
     : 'RELAY_UNAVAILABLE'
 }
+
+/** The relay's code for a call sealed under a keyring that is no longer the newest; it was not sent. */
+const RELAY_KEYRING_STALE = 'RELAY_KEYRING_STALE'
 
 /** The relay's code for a call refused by its rate limit (HTTP 429). */
 const RELAY_RATE_LIMITED_CODE = 'RATE_LIMITED'
@@ -146,7 +162,7 @@ async function sealRequest(
     throw new RelayDeviceError('RELAY_REQUEST_INVALID', 0)
   const commandId = `cmd_${crypto.randomUUID().replaceAll('-', '')}`
   const sealed = await options.session.sealCommand({
-    keyring: await options.keyring(),
+    keyring: await options.keyring(request.urgent),
     targetDeviceId: options.deviceId,
     commandId,
     payloadType: 'device_request',
@@ -206,14 +222,22 @@ function envelopeRoute(options: RelayDeviceOptions) {
 export function createRelayDeviceCall(options: RelayDeviceOptions) {
   const route = envelopeRoute(options)
   const sleep = options.sleep ?? delay
+  // An envelope sealed under the kept keyring names its revision on every post, so none goes out
+  // after a revocation. Only its first post, which reached no machine, may be sealed anew: a
+  // machine may already have run one posted again, so that refusal is the caller's to reconcile.
   const send = async (
     sealed: Awaited<ReturnType<typeof sealRequest>>,
-    attempt = 0
+    keyringRevision?: number,
+    attempt = 0,
+    onStale?: () => Promise<RelayDeviceAnswer>
   ): Promise<RelayDeviceAnswer> => {
-    const resend = () => send(sealed)
+    const resend = () => send(sealed, keyringRevision)
     let answer: Response
     try {
-      answer = await options.post(route, sealed.envelope)
+      answer = await options.post(
+        keyringRevision === undefined ? route : `${route}?keyring=${keyringRevision}`,
+        sealed.envelope
+      )
     } catch (error) {
       if (options.singleAttempt) throw error
       throw new RelayDeviceError('RELAY_UNAVAILABLE', 0, resend)
@@ -221,6 +245,7 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
     const answered: unknown = await answer.json().catch(() => null)
     if (answer.status !== 200) {
       const code = relayCode(answered)
+      if (onStale && code === RELAY_KEYRING_STALE) return onStale()
       if (options.singleAttempt)
         throw new RelayDeviceError(
           code,
@@ -236,7 +261,7 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
         const waitMs = relayRateLimitWaitMs(answer.headers, answered, attempt)
         if (attempt < RELAY_RATE_LIMIT_RETRIES && waitMs <= RELAY_RATE_LIMIT_MAX_WAIT_MS) {
           await sleep(waitMs)
-          return send(sealed, attempt + 1)
+          return send(sealed, keyringRevision, attempt + 1)
         }
         // Timers clamp overflowing delays to a few milliseconds. For those waits the caller
         // must handle the refusal rather than accidentally retrying before the limit.
@@ -257,8 +282,15 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
       throw error
     }
   }
-  return async (request: DeviceRequest): Promise<RelayDeviceAnswer> =>
-    send(await sealRequest(options, request, options.lifetimeMs))
+  return async (request: DeviceRequest): Promise<RelayDeviceAnswer> => {
+    const fresh = async () => send(await sealRequest(options, request, options.lifetimeMs))
+    const kept = await options.keptKeyring?.()
+    if (!kept) return fresh()
+    // Another window may have seen a newer keyring since: then this one no longer seals.
+    const underKept = { ...options, keyring: () => kept }
+    const sealed = await sealRequest(underKept, request, options.lifetimeMs).catch(() => null)
+    return sealed ? send(sealed, kept.revision, 0, fresh) : fresh()
+  }
 }
 
 /** The longest a queued command waits for its machine; the relay refuses anything longer. */
