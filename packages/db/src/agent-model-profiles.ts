@@ -2,23 +2,28 @@
 // profile names a model on the workspace's machine and an optional effort; it never holds a key,
 // a permission, memory or history. An Agent picks one (`agents.model_profile_id`).
 import type { AgentSummary, UserPrincipalRef } from '@adea-ai/types'
-import { and, asc, eq, ne, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
+import {
+  AgentModelProfileConflictError,
+  listAgentModelProfiles,
+  requireAgentModelProfileMember,
+  type AgentModelProfileRecord,
+  type AgentModelProfileThinkingLevel,
+} from './agent-model-profile-list'
 import { getAgentForUser } from './agents'
 import type { AgentHqDatabase } from './connection'
-import { agentModelProfiles, agents, workspaceMemberships } from './schema'
+import { agentModelProfiles, agents } from './schema'
+
+export {
+  AGENT_MODEL_PROFILE_THINKING_LEVELS,
+  AgentModelProfileConflictError,
+  listAgentModelProfiles,
+  type AgentModelProfileRecord,
+  type AgentModelProfileThinkingLevel,
+} from './agent-model-profile-list'
 
 const AGENT_MODEL_PROFILES_MAX = 50
-export const AGENT_MODEL_PROFILE_THINKING_LEVELS = [
-  'off',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-] as const
-export type AgentModelProfileThinkingLevel = (typeof AGENT_MODEL_PROFILE_THINKING_LEVELS)[number]
 
 export type AgentModelProfileInput = Readonly<{
   name: string
@@ -27,46 +32,12 @@ export type AgentModelProfileInput = Readonly<{
   thinkingLevel: AgentModelProfileThinkingLevel | null
 }>
 
-export type AgentModelProfileRecord = Readonly<{
-  id: string
-  name: string
-  connectionRef: string
-  providerModel: string
-  thinkingLevel: AgentModelProfileThinkingLevel | null
-  revision: number
-  /** How many of the workspace's Agents run with it. */
-  agentCount: number
-  updatedAt: string
-}>
-
 /** Another profile in the workspace has this name. */
 export class AgentModelProfileNameTakenError extends Error {
   override readonly name = 'AgentModelProfileNameTakenError'
 }
-/** The profile is gone or changed since the person opened it. */
-export class AgentModelProfileConflictError extends Error {
-  override readonly name = 'AgentModelProfileConflictError'
-}
 export class AgentModelProfileLimitError extends Error {
   override readonly name = 'AgentModelProfileLimitError'
-}
-
-async function requireMember(
-  database: AgentHqDatabase,
-  workspaceId: string,
-  principal: UserPrincipalRef
-) {
-  const [row] = await database
-    .select({ id: workspaceMemberships.id })
-    .from(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        eq(workspaceMemberships.userId, principal.userId)
-      )
-    )
-    .limit(1)
-  if (!row) throw new AgentModelProfileConflictError('Workspace unavailable')
 }
 
 const uniqueViolation = (error: unknown) =>
@@ -75,46 +46,13 @@ const uniqueViolation = (error: unknown) =>
   ((error as { code?: unknown }).code === '23505' ||
     (error as { cause?: { code?: unknown } }).cause?.code === '23505')
 
-/** The workspace's profiles by name, with how many Agents use each. */
-export async function listAgentModelProfiles(
-  database: AgentHqDatabase,
-  workspaceId: string,
-  principal: UserPrincipalRef
-): Promise<readonly AgentModelProfileRecord[]> {
-  await requireMember(database, workspaceId, principal)
-  // A join, not a subquery: Drizzle leaves the table off columns inside a one-table select's `sql`,
-  // so a subquery compared `model_profile_id` with the Agent's own id and always counted none.
-  const rows = await database
-    .select({ profile: agentModelProfiles, agentCount: sql<number>`count(${agents.id})::int` })
-    .from(agentModelProfiles)
-    .leftJoin(
-      agents,
-      and(eq(agents.modelProfileId, agentModelProfiles.id), ne(agents.lifecycleState, 'archived'))
-    )
-    .where(eq(agentModelProfiles.workspaceId, workspaceId))
-    .groupBy(agentModelProfiles.id)
-    .orderBy(asc(sql`lower(${agentModelProfiles.name})`), asc(agentModelProfiles.id))
-  return rows.map(({ profile, agentCount }) =>
-    Object.freeze({
-      id: profile.id,
-      name: profile.name,
-      connectionRef: profile.connectionRef,
-      providerModel: profile.providerModel,
-      thinkingLevel: (profile.thinkingLevel as AgentModelProfileThinkingLevel | null) ?? null,
-      revision: profile.revision,
-      agentCount,
-      updatedAt: profile.updatedAt.toISOString(),
-    })
-  )
-}
-
 export async function createAgentModelProfile(
   database: AgentHqDatabase,
   workspaceId: string,
   principal: UserPrincipalRef,
   input: AgentModelProfileInput
 ): Promise<readonly AgentModelProfileRecord[]> {
-  await requireMember(database, workspaceId, principal)
+  await requireAgentModelProfileMember(database, workspaceId, principal)
   const [count] = await database
     .select({ count: sql<number>`count(*)::int` })
     .from(agentModelProfiles)
@@ -145,7 +83,7 @@ export async function updateAgentModelProfile(
   profileId: string,
   input: AgentModelProfileInput & Readonly<{ expectedRevision: number }>
 ): Promise<readonly AgentModelProfileRecord[]> {
-  await requireMember(database, workspaceId, principal)
+  await requireAgentModelProfileMember(database, workspaceId, principal)
   let row: { id: string } | undefined
   try {
     ;[row] = await database
@@ -181,7 +119,7 @@ export async function deleteAgentModelProfile(
   principal: UserPrincipalRef,
   profileId: string
 ): Promise<readonly AgentModelProfileRecord[]> {
-  await requireMember(database, workspaceId, principal)
+  await requireAgentModelProfileMember(database, workspaceId, principal)
   await database
     .delete(agentModelProfiles)
     .where(
