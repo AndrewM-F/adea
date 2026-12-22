@@ -10,7 +10,11 @@ import {
   type ConversationSearchRow,
 } from '../chat/search/conversation-search-model'
 import type { AllSessionsScan } from './all-sessions-scan'
-import { RESUME_UNSUPPORTED_COPY } from '../agents/harness-status-model'
+import {
+  lacksConversation,
+  RESUME_UNRECORDED_COPY,
+  RESUME_UNSUPPORTED_COPY,
+} from '../agents/harness-status-model'
 import { isResumable, resumeReason, type RunHistoryRow } from './run-history-model'
 import { newestRun } from './turns-model'
 
@@ -93,6 +97,8 @@ function sessionResume(
   const capabilities = scan.installationCapabilities?.get(run.installationId)
   if (capabilities && !capabilities.includes('resume'))
     return { kind: 'blocked', reason: RESUME_UNSUPPORTED_COPY }
+  if (lacksConversation(run, scan.installationFamilies?.get(run.installationId)))
+    return { kind: 'blocked', reason: RESUME_UNRECORDED_COPY }
   const session = scan.sessions.find((candidate) => candidate.id === runtimeSessionId)
   if (!session) return undefined
   const history = runs.toSorted((left, right) => left.generation - right.generation)

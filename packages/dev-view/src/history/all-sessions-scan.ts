@@ -55,6 +55,8 @@ export type AllSessionsScan = Readonly<{
    * runtime, which refuses the resume itself.
    */
   installationCapabilities?: ReadonlyMap<string, readonly string[]>
+  /** The harness family of each installation, by id. */
+  installationFamilies?: ReadonlyMap<string, string>
 }>
 
 /**

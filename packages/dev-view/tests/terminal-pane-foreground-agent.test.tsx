@@ -14,11 +14,12 @@ import type { CliAgent } from '../src/terminal/agents'
 import type { TerminalStreamHandlers, TerminalStreamSocket } from '../src/terminal/transport'
 
 GlobalRegistrator.register()
-// happy-dom has no font loading; the terminal waits on it before measuring glyphs.
+// happy-dom has no font loading; the terminal waits on it before measuring glyphs, and an open menu
+// listens to it.
 if (!('fonts' in document))
   Object.defineProperty(document, 'fonts', {
     configurable: true,
-    value: { check: () => true, load: async () => [] },
+    value: Object.assign(new EventTarget(), { check: () => true, load: async () => [] }),
   })
 
 const { render } = await import('@solidjs/web')
@@ -39,6 +40,8 @@ async function until(check: () => boolean, what: string): Promise<void> {
   }
   throw new Error(`timed out waiting for ${what}`)
 }
+
+const menuOpen = () => document.querySelector('[role="menu"]') !== null
 
 function mount(agentProgram?: CliAgent) {
   let handlers: TerminalStreamHandlers | undefined
@@ -84,6 +87,23 @@ function mount(agentProgram?: CliAgent) {
     buttonAgent: () =>
       container.querySelector('[data-terminal-launch-menu]')?.getAttribute('data-agent') ??
       undefined,
+    /** Opens the button's menu, reads the item with this label, and closes it. */
+    menuItem: async (label: string) => {
+      const trigger = container.querySelector<HTMLElement>('[data-terminal-launch-menu]')!
+      const press = () => {
+        trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+        trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
+        trigger.click()
+      }
+      press()
+      await until(menuOpen, 'the menu')
+      const item = document.querySelector(`[role="menuitem"][aria-label="${label}"]`)
+      document
+        .querySelector('[role="menu"]')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await until(() => !menuOpen(), 'the menu closed')
+      return item
+    },
     lastAgent: () => agents.at(-1)?.id,
     lastForeground: () => foregrounds.at(-1),
     done: () => {
@@ -146,5 +166,24 @@ test("the host's harness is named at the prompt it was typed at, whatever Core p
   // The harness quit: the shell's next prompt, and nothing in front.
   pane.output(event('F', '') + event('A', ''))
   await until(() => pane.lastAgent() === undefined, 'a shell again')
+  pane.done()
+})
+
+// adea#450 device run on Arch: just after Antigravity's first launch the toolbar named it, but its
+// menu had no End. A start mark that never arrives does that: the block stays at its prompt, and End
+// was offered only for a block that ran or a harness the host launched.
+test('an agent the shell never reported starting can still be ended from the menu', async () => {
+  const pane = mount()
+  await pane.ready()
+  pane.output(event('S', 'bash;adea') + event('P', '/repo') + event('A', ''))
+  await until(() => pane.lastAgent() === undefined, 'a shell')
+  expect(await pane.menuItem('End Antigravity')).toBeNull()
+  pane.output(event('F', 'agy'))
+  await until(() => pane.buttonAgent() === 'antigravity', 'the Antigravity button')
+  expect(await pane.menuItem('End Antigravity')).not.toBeNull()
+  // Back at the shell, there is nothing to end.
+  pane.output(event('F', ''))
+  await until(() => pane.buttonAgent() === undefined, 'the terminal icon again')
+  expect(await pane.menuItem('End Antigravity')).toBeNull()
   pane.done()
 })

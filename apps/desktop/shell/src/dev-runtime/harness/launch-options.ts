@@ -85,12 +85,16 @@ export function harnessLaunchArgs(
 //   no structured lane here, so it has no handoff.
 // - Gemini CLI 0.73: `--session-id <uuid>` starts a new session with that id (older CLIs have no
 //   such flag, so only 0.73 and later are given one), `--resume <id>` reopens one.
+// - Antigravity 1.6: `--conversation <id>` reopens one; nothing chooses a new one's id, so the
+//   host reads it from agy's own status report (antigravity-conversation.ts). Its `--continue`
+//   means the folder's latest conversation and is never used.
 const CONVERSATION_FLAGS: Readonly<Record<string, Readonly<{ assign?: string; resume: string }>>> =
   {
     'claude-code': { assign: '--session-id', resume: '--resume' },
     pi: { assign: '--session-id', resume: '--session-id' },
     opencode: { resume: '--session' },
     gemini: { assign: '--session-id', resume: '--resume' },
+    antigravity: { resume: '--conversation' },
   }
 
 /** The first version of a CLI that takes `assign`, where earlier ones refuse the flag. */

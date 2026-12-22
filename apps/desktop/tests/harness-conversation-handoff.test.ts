@@ -3,6 +3,7 @@
 // run (`resumeFromHarnessRunId`) reopens that conversation over either transport. The register
 // runs with its process seams replaced; the stdio driver runs against a stand-in ACP harness.
 import { afterEach, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,7 +34,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-type Family = 'claude-code' | 'pi' | 'opencode' | 'codex'
+type Family = 'claude-code' | 'pi' | 'opencode' | 'codex' | 'antigravity'
 
 function fixture(family: Family, options: { acp?: boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-handoff-'))
@@ -185,7 +186,12 @@ function fixture(family: Family, options: { acp?: boolean } = {}) {
       observer({ terminalId: run.terminalId!, generation: 1, exitCode: 0 })
   }
   const cancel = (run: HarnessRun) => execute('dev.session.cancelHarness', { harnessRunId: run.id })
-  return { launch, quit, cancel, terminals, structured, running, execute }
+  /** The harness quits back to its shell, whose terminal lives on. */
+  const quitToShell = (run: HarnessRun) => {
+    for (const observer of exitObservers)
+      observer({ terminalId: run.terminalId!, generation: 1, exitCode: 0 })
+  }
+  return { dataDir, launch, quit, quitToShell, cancel, terminals, structured, running, execute }
 }
 
 async function refusal(promise: Promise<unknown>): Promise<{ code: string; message: string }> {
@@ -230,6 +236,12 @@ describe('conversation flags per harness', () => {
     expect(assignsHarnessConversationId('gemini')).toBe(false)
     expect(harnessConversationArgs('gemini', { kind: 'resume', id: 'abc' })).toEqual([
       '--resume',
+      'abc',
+    ])
+    // Antigravity names its own new conversation; `--continue` (the folder's latest) is never used.
+    expect(assignsHarnessConversationId('antigravity', '1.6.1')).toBe(false)
+    expect(harnessConversationArgs('antigravity', { kind: 'resume', id: 'abc' })).toEqual([
+      '--conversation',
       'abc',
     ])
     // An id that could be read as a flag never reaches a CLI.
@@ -444,6 +456,84 @@ describe('a launch reopens an earlier run of the session', () => {
     )
     expect(refused).toMatchObject({ code: 'capability_unavailable' })
     expect(refused.message).toContain('cannot reopen an earlier conversation')
+  })
+
+  test('a harness that quit back to its shell frees its conversation; one still running does not', async () => {
+    const rig = fixture('claude-code')
+    const first = await rig.launch({ attachTerminal: true })
+    // Cancelled, but its process was never seen to end.
+    await rig.cancel(first)
+    const refused = await refusal(
+      rig.launch({ attachTerminal: true, resumeFromHarnessRunId: first.id })
+    )
+    expect(refused).toMatchObject({ code: 'invalid_state' })
+    rig.quitToShell(first)
+    expect(rig.running.has(first.terminalId!)).toBe(true)
+    await rig.launch({ attachTerminal: true, resumeFromHarnessRunId: first.id })
+    expect(rig.terminals[1]!.args).toEqual(['--resume', first.nativeConversationId!])
+  })
+
+  describe('Antigravity (adea#450)', () => {
+    const ID = '0f3b7c52-9d1e-4a6b-8c21-5e7f90ab12cd'
+    const home = process.env['HOME']
+    afterEach(() => {
+      if (home === undefined) delete process.env['HOME']
+      else process.env['HOME'] = home
+    })
+    const antigravity = () => {
+      const rig = fixture('antigravity')
+      process.env['HOME'] = rig.dataDir
+      /** agy in terminal `index` reports its state through the status command it was given. */
+      const report = (index: number, conversation: string, cwd = rig.dataDir) => {
+        const args = rig.terminals[index]!.args
+        const settings = JSON.parse(readFileSync(args[args.indexOf('--settings') + 1]!, 'utf8'))
+        spawnSync('sh', ['-c', settings.statusLine.command], {
+          input: JSON.stringify({ cwd, conversation_id: conversation }),
+        })
+      }
+      return { ...rig, report }
+    }
+
+    test('the conversation its own terminal reported reopens with --conversation, never another', async () => {
+      const rig = antigravity()
+      const first = await rig.launch({ attachTerminal: true })
+      const second = await rig.launch({ attachTerminal: true, alongside: true })
+      expect(first.nativeConversationId).toBeUndefined()
+      rig.report(0, ID)
+      rig.report(1, '7a1c2d3e-4f50-4617-8899-aabbccddeeff')
+      rig.quitToShell(first)
+      rig.quit(second)
+      const back = await rig.launch({ attachTerminal: true, resumeFromHarnessRunId: first.id })
+      expect(rig.terminals[2]!.args.slice(-2)).toEqual(['--conversation', ID])
+      expect(back).toMatchObject({ nativeConversationId: ID, resumedFrom: first.id })
+      // Another account never opens it.
+      rig.quit(back)
+      const refused = await refusal(
+        rig.launch({
+          attachTerminal: true,
+          resumeFromHarnessRunId: back.id,
+          providerProfileId: randomUUID(),
+        })
+      )
+      expect(refused.code).toBe('invalid_state')
+    })
+
+    test('without a report of its own folder nothing is resumed, on either control', async () => {
+      const rig = antigravity()
+      const run = await rig.launch({ attachTerminal: true })
+      rig.report(0, ID, '/another/project')
+      rig.quit(run)
+      const refused = await refusal(
+        rig.launch({ attachTerminal: true, resumeFromHarnessRunId: run.id })
+      )
+      expect(refused.code).toBe('capability_unavailable')
+      expect(refused.message).toContain('did not record its conversation')
+      const again = await refusal(
+        rig.execute('dev.session.resumeHarness', { harnessRunId: run.id })
+      )
+      expect(again.code).toBe('capability_unavailable')
+      expect(rig.terminals).toHaveLength(1)
+    })
   })
 
   test('an unknown run, or a run still active, is refused before anything starts', async () => {

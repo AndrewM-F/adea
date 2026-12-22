@@ -1920,7 +1920,12 @@ export function TerminalPane(props: TerminalPaneProps) {
         ? { runningCommand: currentBlock()!.command! }
         : {})}
       onOpenLink={(url) => void openWithConsent(url)}
-      {...((gridBlocks() && currentBlock()?.state === 'running') || props.agentProgram
+      {...((gridBlocks() && currentBlock()?.state === 'running') ||
+      props.agentProgram ||
+      // A shell that never reported the agent's start still runs it: Core names it in front, or
+      // the prompt it was started at is still the last one.
+      runningAgent() ||
+      (gridBlocks() && launchStillRunning())
         ? { onEndAgent: endAgent }
         : {})}
       onCompose={sendToAgent}

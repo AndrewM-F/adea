@@ -176,7 +176,8 @@ export type HarnessShellWatcher = Readonly<{
 /**
  * Types `command` once the wrapper reports the shell's first prompt (or after the ready timeout,
  * for a shell whose wrapper said nothing), then reports the exit status of that command when the
- * wrapper says it finished. `onEnded` runs at most once; null is a status the wrapper did not say.
+ * wrapper says it finished, or shows its next prompt when it reported neither start nor finish.
+ * `onEnded` runs at most once; null is a status the wrapper did not say.
  */
 export function createHarnessShellWatcher(input: {
   /** The terminal's wrapper key (`ShellIntegration.keyFor`). */
@@ -201,29 +202,46 @@ export function createHarnessShellWatcher(input: {
       return () => clearTimeout(timer)
     })
   let stage: 'waiting' | 'typed' | 'running' | 'done' = 'waiting'
-  const type = () => {
+  /** Typed at a prompt the wrapper reported, so what the shell says next is about this command. */
+  let atPrompt = false
+  /** The shell has begun drawing another prompt since. */
+  let nextPrompt = false
+  const type = (prompted = false) => {
     if (stage !== 'waiting') return
     stage = 'typed'
+    atPrompt = prompted
     cancelReady()
     input.write(`${input.command}\r`)
   }
-  let cancelReady = setTimer(type, input.readyTimeoutMs ?? HARNESS_SHELL_READY_TIMEOUT_MS)
+  let cancelReady = setTimer(() => type(), input.readyTimeoutMs ?? HARNESS_SHELL_READY_TIMEOUT_MS)
   let wrapped = false
   const filter = createShellEventFilter(input.key, (event) => {
     input.onEvent?.(event)
     if (stage === 'done') return
-    if (event.kind === 'A' && stage === 'waiting') type()
+    if (event.kind === 'A' && stage === 'waiting') type(true)
     else if (stage === 'waiting' && !wrapped) {
       // The wrapper is running, so its prompt report will come: wait for it rather than type into
       // start-up files still running.
       wrapped = true
       cancelReady()
-      cancelReady = setTimer(type, input.wrappedReadyTimeoutMs ?? HARNESS_WRAPPED_READY_TIMEOUT_MS)
+      cancelReady = setTimer(
+        () => type(),
+        input.wrappedReadyTimeoutMs ?? HARNESS_WRAPPED_READY_TIMEOUT_MS
+      )
     } else if (event.kind === 'C' && stage === 'typed') stage = 'running'
-    else if (event.kind === 'D' && stage === 'running') {
+    else if (event.kind === 'D' && (stage === 'running' || (stage === 'typed' && atPrompt))) {
       stage = 'done'
       const status = /^\d{1,3}$/.test(event.payload.trim()) ? Number(event.payload.trim()) : null
       input.onEnded(status)
+    } else if (stage === 'typed' && atPrompt) {
+      // A shell whose own hooks swallow the start mark (seen on Arch) reports no finish either. It
+      // draws its next prompt, from the folder (P) to ready (A), only once the typed command is
+      // over; a prompt merely drawn again repeats A alone.
+      if (event.kind === 'P') nextPrompt = true
+      else if (event.kind === 'A' && nextPrompt) {
+        stage = 'done'
+        input.onEnded(null)
+      }
     }
   })
   return {

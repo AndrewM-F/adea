@@ -1252,7 +1252,12 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // the way back. Measured on Linux with `bun apps/desktop/scripts/client.ts` over main 8798abe:
   // 9,202,462 / 3,128,507 / 750 (+15 raw; startup and Chat unchanged). The total's raw is set to the
   // measured build; its gzip cap holds.
-  total: { rawBytes: 9_202_462, gzipBytes: 3_129_344, fileCount: 750 },
+  // Antigravity resume (Dec 22, adea#450): why a run cannot be resumed and the controls a harness
+  // lacks, in the harness list and session history. Measured on Linux with
+  // `bun apps/desktop/scripts/client.ts` over main 5fcfd9d: 9,203,208 / 3,128,881 / 750 (+746 raw /
+  // +374 gzip / +0 files; startup and Chat within their caps). The total's raw is set to the measured
+  // build; its gzip cap already holds the 459-byte macOS gap.
+  total: { rawBytes: 9_203_208, gzipBytes: 3_129_344, fileCount: 750 },
   startup: { rawBytes: 1_429_082, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },

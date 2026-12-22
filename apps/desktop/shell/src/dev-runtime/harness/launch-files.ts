@@ -11,6 +11,16 @@ function sessionLaunchDir(dataDir: string, runtimeSessionId: string): string | u
   return join(dataDir, 'dev-runtime', 'harness', 'launch', runtimeSessionId)
 }
 
+/** A new path among the session's launch files, for a file the launched harness writes. */
+export function sessionLaunchFilePath(
+  dataDir: string,
+  runtimeSessionId: string,
+  suffix: string
+): string | undefined {
+  const dir = sessionLaunchDir(dataDir, runtimeSessionId)
+  return dir ? join(dir, `${randomUUID()}${suffix}`) : undefined
+}
+
 /** Writes `content` to a new 0600 file of the session's and returns its path. */
 export function writeSessionLaunchFile(
   dataDir: string,

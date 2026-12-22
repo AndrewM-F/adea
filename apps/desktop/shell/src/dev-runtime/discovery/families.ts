@@ -360,6 +360,13 @@ function acpHarness(options: {
   }
 }
 
+/** Controls Adea offers on neither route of a harness (terminal, ACP), named where it is listed. */
+const UNSUPPORTED_CONTROLS = [
+  'steer_unsupported',
+  'timed_wake_unsupported',
+  'locked_read_only_unsupported',
+] as const
+
 /**
  * Harnesses with their own ACP server, after the four above. Cursor, Kiro, Devin and Hermes name
  * `acp` in their `--help`; Kilo is an OpenCode fork with the same `acp` command; Gemini CLI, Qwen
@@ -368,13 +375,7 @@ function acpHarness(options: {
 const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
   // Antigravity speaks ACP natively (`agy acp`) and manages its own Google sign-in; Adea never
   // reads its tokens or proxies its endpoints.
-  acpHarness({
-    family: 'antigravity',
-    displayName: 'Antigravity',
-    executableNames: ['agy'],
-    acpArgv: ['acp'],
-    selfUpdateArgv: ['update'],
-  }),
+  antigravityHarness(),
   acpHarness({
     family: 'cursor',
     displayName: 'Cursor',
@@ -480,6 +481,7 @@ function geminiHarness(): HarnessFamilySpec {
     capabilities: [...base.capabilities, 'resume'],
     laneCapabilities: ['usage', 'cancel_confirmed'],
     sessionOperations: ['session.new', 'session.resume'],
+    limitations: [...base.limitations, ...UNSUPPORTED_CONTROLS],
     minimumVersion: '0.36.0',
     authAnyOf: {
       homeEnv: 'GEMINI_CLI_HOME',
@@ -487,6 +489,31 @@ function geminiHarness(): HarnessFamilySpec {
       env: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI'],
     },
     authKeychainServices: ['gemini-cli-oauth', 'gemini-cli-api-key'],
+  }
+}
+
+/**
+ * Antigravity CLI (`agy`, adea#450), from Google's documentation of 1.6:
+ * - `agy acp` is its ACP server, with `session/load`, `session/resume` and `session/close`; it
+ *   signs in and keeps its conversations as the CLI does.
+ * - A terminal reopens a conversation with `--conversation <id>`; the id comes from agy's own
+ *   status report (antigravity-conversation.ts).
+ * Adea offers none of these on either route: steering a running turn (`agy acp` takes a second
+ * prompt as a steer, and Adea sends none), a timed wake, or a locked read-only mode.
+ */
+function antigravityHarness(): HarnessFamilySpec {
+  const base = acpHarness({
+    family: 'antigravity',
+    displayName: 'Antigravity',
+    executableNames: ['agy'],
+    acpArgv: ['acp'],
+    selfUpdateArgv: ['update'],
+  })
+  return {
+    ...base,
+    capabilities: [...base.capabilities, 'resume'],
+    sessionOperations: ['session.new', 'session.resume'],
+    limitations: [...base.limitations, ...UNSUPPORTED_CONTROLS],
   }
 }
 

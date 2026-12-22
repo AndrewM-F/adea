@@ -100,6 +100,30 @@ describe('harness shell watcher', () => {
     expect(ended).toEqual([0])
   })
 
+  test('a shell that swallows the start mark still ends the run at its next prompt', () => {
+    // The finish alone may arrive, with its status.
+    const finish = rig()
+    finish.watcher.onData(event('A'))
+    finish.watcher.onData(event('D', '3'))
+    expect(finish.ended).toEqual([3])
+    // Or neither mark: the whole next prompt says the command is over, with no status.
+    const neither = rig()
+    neither.watcher.onData(event('P', '/repo'))
+    neither.watcher.onData(event('A'))
+    neither.watcher.onData(event('A'))
+    expect(neither.ended).toEqual([])
+    neither.watcher.onData(event('P', '/repo'))
+    expect(neither.ended).toEqual([])
+    neither.watcher.onData(event('A'))
+    expect(neither.ended).toEqual([null])
+    // Typed before the shell ever said it was ready, the first prompt ends nothing.
+    const early = rig()
+    early.fireTimeout()
+    early.watcher.onData(event('P', '/repo'))
+    early.watcher.onData(event('A'))
+    expect(early.ended).toEqual([])
+  })
+
   test('a shell whose wrapper says nothing still gets the command after the ready timeout', () => {
     const { watcher, written, fireTimeout } = rig()
     fireTimeout()

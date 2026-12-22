@@ -44,6 +44,8 @@ type DevControlTerminalSummary = Readonly<{
 type DevControlTerminalPort = Readonly<{
   list: () => readonly DevControlTerminalSummary[]
   read: (terminalAddressOrId: string, lines?: number) => Promise<string>
+  /** Types text into a terminal as given; resolves with the bytes written. */
+  send: (terminalAddressOrId: string, text: string) => Promise<number>
 }>
 
 export type DevControlDeps = Readonly<{
@@ -343,20 +345,16 @@ export function createDevControlHandlers(deps: DevControlDeps): DevControlHandle
         return { terminalId, lines, text }
       },
 
+      // `dev.terminal.input` only hands out a stream to write on, so the text goes through the
+      // terminal port.
       'terminal.send': async (params) => {
+        if (!deps.terminals) throw new Error('Herdr terminal port is unavailable.')
         const terminalId = typeof params.terminalId === 'string' ? params.terminalId.trim() : ''
         const text = typeof params.text === 'string' ? params.text : ''
         const enter = params.enter === true
         if (!terminalId) throw new Error('terminal.send requires a "terminalId".')
-        const scope = deps.runtimeScope()
-        if (!scope) throw new Error('Dev Runtime is not bound to an active workspace yet.')
-        const data = enter ? `${text}\r` : text
-        return await deps.dispatchRuntime(
-          buildRuntimeCommand(scope, 'dev.terminal.input', { terminalId, data }, {
-            kind: 'terminal',
-            id: terminalId,
-          } as DevCommand['resource'])
-        )
+        const bytes = await deps.terminals.send(terminalId, enter ? `${text}\r` : text)
+        return { terminalId, bytes }
       },
     }
 

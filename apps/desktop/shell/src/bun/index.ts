@@ -2281,6 +2281,18 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
               : {}),
             ...(record.status?.state ? { agentStatus: record.status.state } : {}),
           })),
+        send: async (terminalAddressOrId, text) => {
+          const terminal = host?.terminal
+          if (!terminal) throw new Error('Dev Runtime is not bound to an active workspace yet.')
+          const record = [...(coreHost?.terminals().values() ?? [])].find(
+            (candidate) =>
+              candidate.address === terminalAddressOrId || candidate.name === terminalAddressOrId
+          )
+          const terminalId = (record?.name ?? terminalAddressOrId).replace(/^adea-/, '')
+          const sent = await terminal.sendText({ terminalId, text })
+          if (!sent.ok) throw new Error(sent.message)
+          return sent.bytes
+        },
         read: async (terminalAddressOrId, lines = 120) => {
           if (!coreHost) throw new Error('Local terminals are disabled in client-only mode.')
           const match = [...coreHost.terminals().values()].find(

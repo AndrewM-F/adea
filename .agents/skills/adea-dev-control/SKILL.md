@@ -45,7 +45,6 @@ Adea (Dev) exposes an owner-only local control socket (`$ADEA_DEV_CONTROL_SOCKET
   ```bash
   adea-dev runtime list dev.git.
   adea-dev runtime dev.project.list '{}'
-  adea-dev runtime dev.terminal.input '{"terminalId":"...","data":"ls\r"}' --resource '{"kind":"terminal","id":"..."}'
   ```
 - **Direct Herdr terminal I/O:**
   ```bash

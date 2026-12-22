@@ -1158,6 +1158,17 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
           })
         ).toMatchObject({ ok: false, code: 'stale_generation' })
 
+        // `adea-dev terminal send`: the text as given, no paste around it and no Enter added.
+        const beforeSend = stdin().toString('utf8')
+        expect(await registration.sendText({ terminalId: terminal.id, text: 'ls\r' })).toEqual({
+          ok: true,
+          bytes: 3,
+        })
+        await waitFor(() => stdin().toString('utf8') === `${beforeSend}ls\r`)
+        expect(
+          await registration.sendText({ terminalId: 'no-such-terminal', text: 'x' })
+        ).toMatchObject({ ok: false, code: 'not_found' })
+
         // Delivery into a session without a terminal is a typed non-delivery.
         const missing = await registration.deliverPrompt({
           runtimeSessionId: '00000000-0000-4000-8000-0000000000c9',

@@ -96,6 +96,17 @@ describe('harness run journal', () => {
     expect(fresh.transitions('run-a')).toHaveLength(1)
   })
 
+  test('replacing a run keeps the transitions it has', () => {
+    const directory = dataDir()
+    const store = createRunHistoryStore({ dataDir: directory, scope: SCOPE })
+    store.append(run('run-a'))
+    observe(store, 'run-a', 'working')
+    store.replace({ ...store.get('run-a')!, nativeConversationId: 'c-1' })
+    const fresh = createRunHistoryStore({ dataDir: directory, scope: SCOPE })
+    expect(fresh.get('run-a')?.nativeConversationId).toBe('c-1')
+    expect(fresh.transitions('run-a')).toHaveLength(1)
+  })
+
   test('a torn last line is ignored after a restart, and the next change cuts it off', () => {
     const directory = dataDir()
     const store = createRunHistoryStore({ dataDir: directory, scope: SCOPE })
