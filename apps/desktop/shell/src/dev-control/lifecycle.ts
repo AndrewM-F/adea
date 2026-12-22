@@ -13,6 +13,7 @@ import {
   type DevPullResult,
   type DevPullRun,
 } from '../dev-pull'
+import { createPiHostPrefetch, withPiHostNote, type DevPullPiHost } from '../dev-pull-pi-host'
 
 export type DevRestartKind = 'none' | 'reload' | 'shell' | 'full'
 
@@ -26,6 +27,8 @@ export type SmartDevPullResult = DevPullResult &
     changedFiles: readonly string[]
     rebuiltDeps: boolean
     restartKind: DevRestartKind
+    /** The Pi host the pulled commit pins, once its bundle was verified. */
+    piHost?: DevPullPiHost
   }>
 
 export type DevCheckoutSummary = Readonly<{
@@ -38,6 +41,18 @@ export type DevCheckoutSummary = Readonly<{
   behind?: number
   statusMessage?: string
 }>
+
+/**
+ * What the running live runner loaded once at its start: only a new runner picks a change up.
+ * apps/desktop/scripts holds the entries, these the modules behind them.
+ */
+const RUNNER_MODULES: ReadonlySet<string> = new Set([
+  'scripts/desktop/live.ts',
+  'scripts/desktop/live-pi-host.ts',
+  'scripts/desktop/live-preflight.ts',
+  'scripts/desktop/live-workspace.ts',
+  'scripts/desktop/stage-shell.ts',
+])
 
 /**
  * Classifies changed files between `from..to` to determine the lightest safe refresh:
@@ -55,6 +70,7 @@ export function classifyPullChanges(changedFiles: readonly string[]): DevPullCla
       file === 'bun.lock' ||
       file === 'package.json' ||
       file.startsWith('apps/desktop/scripts/') ||
+      RUNNER_MODULES.has(file) ||
       file === 'apps/desktop/shell/package.json'
   )
   if (hasFullTrigger) {
@@ -79,7 +95,8 @@ export function classifyPullChanges(changedFiles: readonly string[]): DevPullCla
 
 /**
  * Fast-forwards the managed `Adea (Dev)` worktree to `origin/main`, classifies what changed,
- * and rebuilds workspace client dependencies when needed.
+ * and rebuilds workspace client dependencies when needed. The Pi host `origin/main` pins is fetched
+ * and verified first; when it cannot be, the pull stops and the running app keeps its own.
  */
 export function pullAndPrepareDevWorktree(input: {
   run: DevPullRun
@@ -87,10 +104,13 @@ export function pullAndPrepareDevWorktree(input: {
   env: DevPullEnv
   noRestart?: boolean
 }): SmartDevPullResult {
-  const pulled = pullLatestMain(input)
+  const prefetch = createPiHostPrefetch(input)
+  const pulled = pullLatestMain({ ...input, beforeMove: prefetch.beforeMove })
+  const piHost = prefetch.piHost()
   if (!pulled.ok || !pulled.from || !pulled.to || !pulled.commits) {
     return {
-      ...pulled,
+      ...withPiHostNote(pulled, piHost, false),
+      ...(piHost ? { piHost } : {}),
       changedFiles: [],
       rebuiltDeps: false,
       restartKind: 'none',
@@ -128,8 +148,12 @@ export function pullAndPrepareDevWorktree(input: {
     rebuiltDeps = true
   }
 
+  const restarts =
+    input.noRestart !== true &&
+    (classification.restartKind === 'shell' || classification.restartKind === 'full')
   return {
-    ...pulled,
+    ...withPiHostNote(pulled, piHost, restarts),
+    ...(piHost ? { piHost } : {}),
     changedFiles,
     rebuiltDeps,
     restartKind: classification.restartKind,

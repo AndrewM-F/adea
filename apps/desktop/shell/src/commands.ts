@@ -57,6 +57,7 @@ import { readNotificationPreferences } from './notifications/notification-prefer
 import type { CompletionSoundPlayer } from './notifications/completion-sound'
 import { isCompletionSound } from '@adea-ai/types/notification-preferences'
 import { defaultRun, defaultRunAsync, devPullStatusAsync, pullLatestMain } from './dev-pull'
+import { createPiHostPrefetch } from './dev-pull-pi-host'
 import type { UiBridgeReply } from './dev-control/ui-bridge'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
 import {
@@ -1478,12 +1479,15 @@ export function createCommandSurface(
     // Adea (Dev) only: the managed worktree pulls origin/main without a relaunch
     // (dev-pull.ts). The launcher's ADEA_DEV_WORKTREE=1 is the guard, so a build from
     // the GitButler workspace can never reset a checkout, and local changes refuse.
-    desktop_dev_pull: () =>
-      pullLatestMain({
+    // The Pi host origin/main pins is fetched first (dev-pull-pi-host.ts): without it, nothing moves.
+    desktop_dev_pull: () => {
+      const pull = {
         run: defaultRun,
         checkout: process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd(),
         env: process.env,
-      }),
+      }
+      return pullLatestMain({ ...pull, beforeMove: createPiHostPrefetch(pull).beforeMove })
+    },
     // Read-only: how many commits origin/main is ahead, so Pull is offered only when it would move.
     desktop_dev_pull_status: () =>
       devPullStatusAsync({
