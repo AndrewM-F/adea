@@ -60,6 +60,7 @@ import {
   type ApiRuntimeNodeConnectionsResponse,
   type ApiRuntimeNodesResponse,
 } from '../runtime-connections'
+import { createBusyBackoff, waitUnlessAborted } from './busy-backoff'
 import { ApiClientError, MachineNotConnectedError, groupGrantRejections } from './errors'
 import type {
   ApiAccountProfileResponse,
@@ -233,6 +234,13 @@ function machineObserves(turn: ApiLeadTurnStatus) {
 
 /** Unacknowledged sends whose seal a retry reuses; the oldest is forgotten first. */
 const MAX_PENDING_SEALS = 256
+/** How long one read of a live turn's record serves the machine reads that follow it. */
+const LEAD_TURN_RECORD_MS = 15_000
+/** How many live turns' records are kept; the oldest is forgotten first, and only read again. */
+const MAX_LEAD_TURN_RECORDS = 32
+
+/** A read that something a person did waits for (stop, start, answer): never held back. */
+const URGENT = { priority: 'high' } as const
 
 export class AgentHqApiClient {
   /** Optional hosted Sim configuration. This uses the same identity as workspace REST calls. */
@@ -280,6 +288,12 @@ export class AgentHqApiClient {
     Readonly<{ models: AgentHqModelConnectionsClient }>
   >()
   private readonly machineLeadTurns = new Map<string, RelayLeadTurn>()
+  /** Adea's record of each turn as last read, by workspace and intent; see `readLeadTurnMachine`. */
+  private readonly leadTurnRecords = new Map<
+    string,
+    Readonly<{ leadTurn: ApiLeadTurnStatus; readAt: number }>
+  >()
+  private readonly busy = createBusyBackoff()
   private readonly machineContent = new Map<string, RelayContent>()
   private readonly machineLeadEvents = new Map<string, MachineLeadEvents>()
   /**
@@ -898,16 +912,63 @@ export class AgentHqApiClient {
   }
 
   /** The machine driver for a turn, with Adea's record of it. */
-  private async machineLeadTurn(workspaceId: string, intentId: string) {
+  private async machineLeadTurn(workspaceId: string, intentId: string, init?: RequestInit) {
     const turns = this.leadTurns(workspaceId)
-    const { leadTurn } = await this.recordedLeadTurn(workspaceId, intentId)
+    const { leadTurn } = await this.recordedLeadTurn(workspaceId, intentId, init)
     return { turns, leadTurn }
   }
 
-  private recordedLeadTurn(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`
+  private async recordedLeadTurn(
+    workspaceId: string,
+    intentId: string,
+    init?: RequestInit
+  ): Promise<ApiLeadTurnResponse> {
+    const answer = await this.request<ApiLeadTurnResponse>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`,
+      init
     )
+    const key = `${workspaceId}:${intentId}`
+    const { leadTurn } = answer
+    const records = this.leadTurnRecords
+    const readAt = Date.now()
+    // Only a live turn is read again and again; an ended one keeps nothing here.
+    records.delete(key)
+    if (leadTurn.dispatchId && !SETTLED_LEAD_STATES.has(leadTurn.state))
+      records.set(key, { leadTurn, readAt })
+    // Oldest first: what no longer serves a read goes, and so does any past the limit.
+    for (const [old, record] of records) {
+      if (records.size <= MAX_LEAD_TURN_RECORDS && readAt - record.readAt < LEAD_TURN_RECORD_MS)
+        break
+      records.delete(old)
+    }
+    return answer
+  }
+
+  /**
+   * One read of a dispatched turn on its machine. It needs only the turn's dispatch, which never
+   * changes once recorded, so a record read moments ago (a live turn's status is, every few
+   * seconds) serves it without another read. Adea authorizes the read itself either way: when it
+   * carries the sealed call to the machine, and when it records the answer. A failed read drops
+   * the record, so the next one starts from Adea's.
+   */
+  private async readLeadTurnMachine<T>(
+    workspaceId: string,
+    intentId: string,
+    read: (turns: RelayLeadTurn, leadTurn: ApiLeadTurnStatus) => Promise<T>
+  ): Promise<T> {
+    const key = `${workspaceId}:${intentId}`
+    const turns = this.leadTurns(workspaceId)
+    const known = this.leadTurnRecords.get(key)
+    const recent =
+      known && Date.now() - known.readAt < LEAD_TURN_RECORD_MS
+        ? known.leadTurn
+        : (await this.recordedLeadTurn(workspaceId, intentId)).leadTurn
+    try {
+      return await read(turns, recent)
+    } catch (error) {
+      this.leadTurnRecords.delete(key)
+      throw error
+    }
   }
 
   /** Model connections live on the workspace's machine, beside its provider keys. */
@@ -2456,7 +2517,7 @@ export class AgentHqApiClient {
   }
 
   async dispatchLeadTurn(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
-    const machine = await this.machineLeadTurn(workspaceId, intentId)
+    const machine = await this.machineLeadTurn(workspaceId, intentId, URGENT)
     return machine.turns.start(intentId, machine.leadTurn)
   }
 
@@ -2526,8 +2587,9 @@ export class AgentHqApiClient {
   ): Promise<ApiLeadTurnProgressResponse> {
     if (!Number.isSafeInteger(afterSequence) || afterSequence < 0)
       throw new Error('Invalid lead progress cursor')
-    const machine = await this.machineLeadTurn(workspaceId, intentId)
-    return machine.turns.progress(intentId, machine.leadTurn, afterSequence)
+    return this.readLeadTurnMachine(workspaceId, intentId, (turns, leadTurn) =>
+      turns.progress(intentId, leadTurn, afterSequence)
+    )
   }
 
   async getLeadTurnChildren(
@@ -2535,8 +2597,9 @@ export class AgentHqApiClient {
     intentId: string,
     page: ApiLeadTurnChildrenQuery = {}
   ): Promise<ApiLeadTurnChildrenResponse> {
-    const machine = await this.machineLeadTurn(workspaceId, intentId)
-    return machine.turns.children(intentId, machine.leadTurn, page)
+    return this.readLeadTurnMachine(workspaceId, intentId, (turns, leadTurn) =>
+      turns.children(intentId, leadTurn, page)
+    )
   }
 
   /** Read one selected child's sampled native metadata. This grants no native controls. */
@@ -2568,12 +2631,12 @@ export class AgentHqApiClient {
   ): Promise<ApiLeadTurnChildCancelResponse> {
     if (!/^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(delegationId))
       throw new Error('Invalid child delegation')
-    const machine = await this.machineLeadTurn(workspaceId, intentId)
+    const machine = await this.machineLeadTurn(workspaceId, intentId, URGENT)
     return machine.turns.childCancel(intentId, machine.leadTurn, delegationId)
   }
 
   async cancelLeadTurn(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
-    const machine = await this.machineLeadTurn(workspaceId, intentId)
+    const machine = await this.machineLeadTurn(workspaceId, intentId, URGENT)
     return machine.turns.cancel(intentId, machine.leadTurn)
   }
 
@@ -2793,12 +2856,18 @@ export class AgentHqApiClient {
     if (local) return local
     const headers = this.authHeaders(new Headers(init.headers))
     headers.set('Accept', accept)
+    const held = init.priority !== 'high' && /^(?:GET|HEAD)$/i.test(init.method ?? 'GET')
+    const wait = held ? this.busy.delay() : 0
+    if (wait > 0) await waitUnlessAborted(wait, init.signal)
 
-    return this.fetchImpl(this.url(path), {
+    const sentAt = this.busy.now()
+    const response = await this.fetchImpl(this.url(path), {
       ...init,
       credentials: init.credentials ?? (this.client === 'desktop' ? 'omit' : 'include'),
       headers,
     })
+    this.busy.answered(sentAt, response)
+    return response
   }
 
   /**

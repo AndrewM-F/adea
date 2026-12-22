@@ -42,7 +42,7 @@ test('an approved relay drives one workspace’s lead turns on its machine, from
     'machine:prepare',
     `adea:GET ${intentId}`,
     'machine:status:running',
-    `adea:GET ${intentId}`,
+    // The record the status step just read names the dispatch; the next read needs no other.
     'machine:children:running',
     `adea:GET ${intentId}`,
     'machine:childCancel:running',
@@ -117,4 +117,55 @@ test('an unprepared turn whose prepare waits queued for its machine is read ther
   client.useMachineLeadTurns('one', turns)
   await client.getLeadTurnStatus('one', intentId)
   expect(calls).toEqual([`adea:GET ${intentId}`])
+})
+
+test('a live turn’s machine reads share the record its status read, until one fails', async () => {
+  const { calls, client } = adea({ intentId, state: 'running', dispatchId: 'dsp' })
+  let fail = false
+  client.useMachineLeadTurns(
+    'one',
+    new Proxy(machine(calls), {
+      get: (target, step: string) =>
+        fail && step === 'progress'
+          ? async () => {
+              throw new Error('refused')
+            }
+          : Reflect.get(target, step),
+    })
+  )
+  await client.getLeadTurnStatus('one', intentId)
+  await client.getLeadTurnProgress('one', intentId, 0)
+  await client.getLeadTurnChildren('one', intentId)
+  expect(calls.filter((call) => call.startsWith('adea:'))).toHaveLength(1)
+  // A refused read drops the record: the next one starts from Adea's.
+  fail = true
+  await expect(client.getLeadTurnProgress('one', intentId, 0)).rejects.toThrow('refused')
+  await client.getLeadTurnChildren('one', intentId)
+  expect(calls.filter((call) => call.startsWith('adea:'))).toHaveLength(2)
+  // What changes the turn always reads its record first.
+  await client.cancelLeadTurn('one', intentId)
+  expect(calls.filter((call) => call.startsWith('adea:'))).toHaveLength(3)
+})
+
+test('an ended turn’s record is not reused', async () => {
+  const { calls, client } = adea({ intentId, state: 'completed', dispatchId: 'dsp' })
+  client.useMachineLeadTurns('one', machine(calls))
+  await client.getLeadTurnProgress('one', intentId, 0)
+  await client.getLeadTurnChildren('one', intentId)
+  expect(calls.filter((call) => call.startsWith('adea:'))).toHaveLength(2)
+})
+
+test('only so many live turns’ records are kept, the most recently read ones', async () => {
+  const { calls, client } = adea({ intentId, state: 'running', dispatchId: 'dsp' })
+  client.useMachineLeadTurns('one', machine(calls))
+  const read = async (turn: number) => {
+    calls.length = 0
+    await client.getLeadTurnChildren('one', `turn-${turn}`)
+    return calls.filter((call) => call.startsWith('adea:')).length
+  }
+  for (let turn = 0; turn < 40; turn += 1) expect(await read(turn)).toBe(1)
+  expect(await read(39)).toBe(0)
+  expect(await read(8)).toBe(0)
+  // Turn 7 was forgotten to make room, so its record is read again.
+  expect(await read(7)).toBe(1)
 })

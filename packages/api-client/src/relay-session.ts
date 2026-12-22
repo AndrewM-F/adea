@@ -89,6 +89,12 @@ export type RelayKeptAnswer = Readonly<{
 
 const KEPT_KEY_INFO = new TextEncoder().encode('adea-relay-kept-command/v1')
 
+/** How long sealed calls reuse one read of the keyring. */
+export const KEPT_KEYRING_MS = 60_000
+
+/** A read that something a person did waits for: the client never holds it back (`busy-backoff`). */
+const URGENT_READ = { method: 'GET', priority: 'high' } as const
+
 export class RelaySessionError extends Error {
   constructor(readonly code: 'RELAY_PRIMARY_CHANGED' | 'RELAY_SESSION_NOT_APPROVED') {
     super(code)
@@ -166,8 +172,16 @@ export function createRelaySession(options: {
     return creating
   }
 
-  async function storedKeyring(): Promise<unknown> {
-    const answer = await options.request<{ keyring: unknown }>(`${base}/keyring`, { method: 'GET' })
+  /** The last stored keyring read from a server that guards its reuse; see `keptKeyring`. */
+  let lastRead: Readonly<{ keyring: unknown; readAt: number }> | undefined
+
+  async function storedKeyring(urgent?: boolean): Promise<unknown> {
+    const readAt = now().getTime()
+    const answer = await options.request<{ keyring: unknown; guarded?: unknown }>(
+      `${base}/keyring`,
+      urgent ? URGENT_READ : { method: 'GET' }
+    )
+    lastRead = answer.guarded === true ? { keyring: answer.keyring, readAt } : undefined
     return answer.keyring
   }
 
@@ -265,9 +279,29 @@ export function createRelaySession(options: {
       })
     },
 
-    /** Where this session's approval stands in the newest keyring. */
-    async approval(): Promise<RelaySessionApprovalState> {
-      return session.approvalOf(await storedKeyring())
+    /** Where this session's approval stands in the newest keyring; `urgent` for a person's action. */
+    async approval(urgent?: boolean): Promise<RelaySessionApprovalState> {
+      return session.approvalOf(await storedKeyring(urgent))
+    },
+
+    /**
+     * The keyring {@link approval} last read, for a sealed call that names its revision to the
+     * relay, or null when the call must read it first: there is none, it is a minute old, this
+     * server does not check the revision, or it no longer verifies or approves this session. That
+     * includes a copy older than the revision this browser has seen since, in another window or in
+     * the machine picker: it is dropped, and the keyring read in its place is verified in full, so
+     * a rolled back or foreign one is still refused. The relay refuses a call sealed under any but
+     * the newest keyring (`RELAY_KEYRING_STALE`) before a machine sees it, so a revocation applies
+     * as soon as it does to a call that reads first.
+     */
+    async keptKeyring(): Promise<AuthorizedSenderKeyring | null> {
+      const kept = lastRead
+      const age = kept ? now().getTime() - kept.readAt : Number.NaN
+      if (!kept || !(age >= 0 && age < KEPT_KEYRING_MS)) return null
+      const state = await session.approvalOf(kept.keyring).catch(() => null)
+      if (state?.state === 'approved') return state.keyring
+      if (lastRead === kept) lastRead = undefined
+      return null
     },
 
     /**
@@ -354,13 +388,13 @@ export function createRelaySession(options: {
       const current = await record()
       if (!current.primary) throw new RelaySessionError('RELAY_SESSION_NOT_APPROVED')
       const pinned = current.primary
-      const keyring = await storedKeyring()
+      const keyring = await storedKeyring(true)
         .then((stored) => (stored ? trusted(current, stored) : undefined))
         .catch(() => undefined)
       const signers = keyring ? contentKeyWrapSigners(keyring, pinned) : [pinned]
       const { wraps } = await options.request<{ wraps: readonly unknown[] }>(
         `${base}/content-keys/${encodeURIComponent(current.key.keyId)}`,
-        { method: 'GET' }
+        URGENT_READ
       )
       // One key per version, a current manager's wrap over a former's, each with the revision by
       // which it existed (`unwrapSyncContentKeys`).

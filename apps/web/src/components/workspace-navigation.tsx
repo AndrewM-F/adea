@@ -282,6 +282,11 @@ import { WorkspaceEntryLoading } from './workspace-entry-loading'
  * the window is hidden or unused.
  */
 const HOME_LEAD_APPROVALS_POLL_MS = 60_000
+/**
+ * How often the memories Agents proposed are read again: one request for each Agent that keeps
+ * memory. They also read whenever a conversation or an Agent is added, and none holds up a turn.
+ */
+const HOME_MEMORY_POLL_MS = 5 * 60_000
 
 /**
  * A greeting name: the label's first word, unless the label is an email address. Only a signed-in
@@ -2509,7 +2514,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     ].join('\u0001')
   }
   // What the person's Agents proposed to remember about them (adea#440), from the Agents that keep
-  // memory: read with the conversations, and on the same poll as the waiting turns.
+  // memory: read with the conversations, and every five minutes.
   const [homeMemory, setHomeMemory] = createSignal<readonly HomeAgentMemoryProposal[]>([])
   const homeMemoryWatch = () => {
     const workspaceId = props.activeWorkspace?.id
@@ -2555,7 +2560,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       if (!cancelled) setHomeMemory(found.flat())
     }
     void read()
-    const stop = visibleInterval(() => void read(), HOME_LEAD_APPROVALS_POLL_MS)
+    const stop = visibleInterval(() => void read(), HOME_MEMORY_POLL_MS)
     return () => {
       cancelled = true
       stop()

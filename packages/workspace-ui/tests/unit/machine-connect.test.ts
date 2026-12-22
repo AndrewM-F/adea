@@ -55,6 +55,8 @@ const session = (state: 'pending' | 'approved', scope?: 'content') =>
   ({
     pinned: async () => state === 'approved',
     identity: async () => ({ keyId: 'key-1' }),
+    // This server does not guard a kept keyring, so each call reads it.
+    keptKeyring: async () => null,
     approval: async () =>
       state === 'approved'
         ? {
@@ -585,4 +587,39 @@ test('a superseded connection cannot publish model or lead drivers after the ros
   finishRoleRead(true)
   await opening
   expect(host.routed).toEqual(['content:workspace'])
+})
+
+test('the keyring a person’s answer needs is read at once; one a background read needs may wait', async () => {
+  const host = client([paired])
+  type Lead = NonNullable<Parameters<AgentHqApiClient['useMachineLeadEvents']>[1]>
+  let lead: Lead | undefined
+  host.client.useMachineLeadEvents = (_workspaceId, driver) => void (lead = driver ?? undefined)
+  const approved = session('approved')
+  const asked: unknown[] = []
+  await connectMachine({
+    client: host.client,
+    workspaceId: 'workspace',
+    canManage: async () => true,
+    session: {
+      ...approved,
+      approval: (urgent) => {
+        asked.push(urgent)
+        return approved.approval()
+      },
+    },
+  })
+  asked.length = 0
+  const dispatchId = `dispatch_${'0'.repeat(32)}`
+  const answer = {
+    dispatchId,
+    approvalId: `int_${'0'.repeat(26)}`,
+    effectDigest: `sha256:${'a'.repeat(64)}`,
+    decision: 'approve',
+  } as const
+  // This session cannot seal, so each call ends right after it read the keyring.
+  await expect(lead!.answerApproval(answer)).rejects.toThrow()
+  await expect(
+    lead!.leadTurnEvents({ dispatchId, messageId: 'm', afterSeq: 0, waitMs: 0 })
+  ).rejects.toThrow()
+  expect(asked).toEqual([true, undefined])
 })

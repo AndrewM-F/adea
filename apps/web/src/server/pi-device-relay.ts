@@ -1170,6 +1170,15 @@ export function handleRelayObjectRequestEffect<Socket extends RelaySocket>(
       // An envelope goes to the machine it names, or nowhere: never to another machine. It waits
       // for the commands kept for that machine to go out first, so it cannot overtake them.
       yield* hub.drainedEffect(device)
+      // A session that reused the keyring it last read names its revision. Unless that is still the
+      // newest one, nothing is sent or kept: the session reads the new keyring and seals again, so
+      // a revocation applies to its next command exactly as if it had read the keyring first.
+      const sealedUnder = request.headers.get('x-pi-relay-keyring-revision')
+      if (sealedUnder !== null) {
+        const newest = yield* hub.storedKeyringEffect()
+        if (newest === undefined || String(keyringRevision(newest)) !== sealedUnder)
+          return Response.json({ code: RELAY_KEYRING_STALE }, { status: 409 })
+      }
       const answer = yield* hub.forwardEffect(frame, device)
       if (answer !== undefined || request.headers.get('x-pi-relay-queue') !== '1')
         return answered(frame.id, answer)
@@ -1271,7 +1280,10 @@ export function handleRelayObjectRequestEffect<Socket extends RelaySocket>(
       const keyring = yield* hub.storedKeyringEffect()
       return keyring === undefined
         ? new Response(null, { status: 404 })
-        : new Response(keyring, { status: 200, headers: { 'content-type': 'application/json' } })
+        : new Response(keyring, {
+            status: 200,
+            headers: { 'content-type': 'application/json', [RELAY_KEYRING_GUARD_HEADER]: '1' },
+          })
     }
     if (url.pathname === '/content-keys' && request.method === 'POST') {
       const wraps = parsePiRelayContentKeyWraps(
@@ -1402,6 +1414,14 @@ export function keyringRevision(text: string): number {
     return 0
   }
 }
+/** The refusal of a command sealed under a keyring that is no longer the newest one. */
+export const RELAY_KEYRING_STALE = 'RELAY_KEYRING_STALE'
+/**
+ * On the relay object's own answer to a keyring read: this object checks the revision a sealed
+ * command names. An object can run older code than the worker for minutes after a deploy, so only
+ * its own word lets a session reuse a keyring.
+ */
+export const RELAY_KEYRING_GUARD_HEADER = 'x-pi-relay-keyring-guard'
 /** What became of one sealed envelope the worker handed to the relay. */
 export type RelayEnvelopeOutcome =
   | Readonly<{
@@ -1420,6 +1440,10 @@ export type RelayEnvelopeOutcome =
       kind: 'not_queued'
       code: string
     }>
+  /** The session sealed it under an older keyring; it went nowhere. */
+  | Readonly<{
+      kind: 'keyring_stale'
+    }>
 /**
  * Hands one sealed envelope to the machine it names and returns that machine's answer: the sealed
  * result, or the Pi host's rejection code. When that machine is offline the envelope is not
@@ -1433,6 +1457,8 @@ export function relayEnvelopeEffect(
     principalId: string
     envelope: string
     queue: boolean
+    /** Send it only while this is still the newest keyring's revision. */
+    keyringRevision?: number
   }>
 ): Effect.Effect<RelayEnvelopeOutcome> {
   return Effect.scoped(
@@ -1449,6 +1475,9 @@ export function relayEnvelopeEffect(
           'x-pi-relay-device': input.targetDeviceId,
           'x-pi-relay-principal': input.principalId,
           ...(input.queue ? { 'x-pi-relay-queue': '1' } : {}),
+          ...(input.keyringRevision === undefined
+            ? {}
+            : { 'x-pi-relay-keyring-revision': String(input.keyringRevision) }),
         },
         body: JSON.stringify(frame),
       })
@@ -1462,6 +1491,7 @@ export function relayEnvelopeEffect(
         const refused = (yield* settledStep(async () => response.json().catch(() => null))) as {
           code?: unknown
         } | null
+        if (refused?.code === RELAY_KEYRING_STALE) return { kind: 'keyring_stale' }
         return typeof refused?.code === 'string'
           ? { kind: 'not_queued', code: refused.code }
           : { kind: 'offline' }

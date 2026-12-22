@@ -677,13 +677,15 @@ export function relayControlCalls(options: RelayControlOptions) {
   const now = options.now ?? Date.now
   const traceId = opaqueId('trc', now())
 
-  async function send(request: ControlRequest) {
-    const reply = await options.call({ method: 'POST', path: request.path, body: request.body })
+  // `urgent`: something a person did waits for it, so no read it needs is held back.
+  async function send(request: ControlRequest, urgent?: boolean) {
+    const { path, body } = request
+    const reply = await options.call({ method: 'POST', path, body, ...(urgent ? { urgent } : {}) })
     return controlAnswer(request, reply)
   }
 
   const post = (path: string, operation: string, body: Record<string, unknown>) =>
-    send({ path, operation, body, traceId })
+    send({ path, operation, body, traceId }, true)
 
   function readRequest(
     path: string,
@@ -745,10 +747,11 @@ export function relayControlCalls(options: RelayControlOptions) {
   }
 
   const read = (...input: Parameters<typeof readRequest>) => send(readRequest(...input))
+  const urgentRead = (...input: Parameters<typeof readRequest>) => send(readRequest(...input), true)
   const command = async (...input: Parameters<typeof commandRequest>) =>
-    send(await commandRequest(...input))
+    send(await commandRequest(...input), true)
 
-  return { post, read, command, commandRequest }
+  return { post, read, urgentRead, command, commandRequest }
 }
 
 /** A prepare that waits for its offline machine, or that the machine already answered. */
@@ -1217,7 +1220,7 @@ export function createRelayLeadClient(
       content?: RelayLeadContent
     }>
 ) {
-  const { post, read, command, commandRequest } = relayControlCalls(options)
+  const { post, read, urgentRead, command, commandRequest } = relayControlCalls(options)
   const now = options.now ?? Date.now
   /** Each approval's unsettled decision, so a retry repeats the same command and decision id. */
   const approvalAttempts = new Map<
@@ -1262,7 +1265,7 @@ export function createRelayLeadClient(
     const revision = options.keyringRevision?.()
     if (deviceRead && deviceRead.revision === revision) return deviceRead.info
     const readDevice = async () => {
-      const reply = await options.call({ method: 'GET', path: '/v1/device' })
+      const reply = await options.call({ method: 'GET', path: '/v1/device', urgent: true })
       const { data } = controlAnswer(
         { path: '/v1/device', operation: 'relay.device', body: {}, traceId: '' },
         reply
@@ -1419,7 +1422,7 @@ export function createRelayLeadClient(
         },
       }
       const delivered = await options.queued.call(
-        { method: 'POST', path: INTENT_PATH, body: handover.body },
+        { method: 'POST', path: INTENT_PATH, body: handover.body, urgent: true },
         { tag: intentTag(intent.intentId), context: keptContext(handover), lifetimeMs }
       )
       if (delivered.state === 'answered') {
@@ -1442,7 +1445,7 @@ export function createRelayLeadClient(
         issuedAt
       )
       const prepared = await options.queued.call(
-        { method: 'POST', path: request.path, body: request.body },
+        { method: 'POST', path: request.path, body: request.body, urgent: true },
         { tag: prepareTag(intent.intentId), context: keptContext(request), lifetimeMs }
       )
       if (prepared.state === 'answered') {
@@ -1494,7 +1497,11 @@ export function createRelayLeadClient(
       selectionRef: string
       selectionRevision: number
     }) =>
-      read('/v1/model-connections/selection/funding/get', 'model-selection.funding.get', selection),
+      urgentRead(
+        '/v1/model-connections/selection/funding/get',
+        'model-selection.funding.get',
+        selection
+      ),
     /** Starts the prepared turn; a turn with a hand-off target asks for it (`requestedTarget`). */
     dispatch: (
       intentId: string,

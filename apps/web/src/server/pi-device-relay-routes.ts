@@ -65,6 +65,8 @@ import {
 import {
   keyringRevision,
   publishRelayKeyringEffect,
+  RELAY_KEYRING_GUARD_HEADER,
+  RELAY_KEYRING_STALE,
   relayEnvelopeEffect,
   relayObjectResponseEffect,
   type RelayNamespace,
@@ -218,12 +220,19 @@ export const handlePiDeviceRelayEnvelopeProgram = (
       )
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       // The session chooses whether a command waits for an offline machine; nothing is ever moved.
-      const queue = yield* Effect.sync(() => new URL(request.url).searchParams.get('queue') === '1')
+      const query = yield* Effect.sync(() => new URL(request.url).searchParams)
+      const queue = query.get('queue') === '1'
+      // `?keyring=<revision>`: the session sealed under the keyring it already had, so the relay
+      // sends the command only while that is still the newest one.
+      const sealedUnder = query.get('keyring')
+      if (sealedUnder !== null && !/^[1-9]\d{0,11}$/.test(sealedUnder))
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const outcome = yield* relayEnvelopeEffect(namespace, scope.workspaceId, {
         targetDeviceId,
         principalId: `user:${resolution.principal.userId}`,
         envelope,
         queue,
+        ...(sealedUnder === null ? {} : { keyringRevision: Number(sealedUnder) }),
       }).pipe(
         Effect.map((value) => ({ value })),
         Effect.catchDefect((error) => {
@@ -241,6 +250,10 @@ export const handlePiDeviceRelayEnvelopeProgram = (
         })
       const answer = outcome.value
       if (answer.kind === 'answered') return relayAnswer(answer, resolution, request)
+      if (answer.kind === 'keyring_stale')
+        return workspaceJsonResponse({ code: RELAY_KEYRING_STALE }, resolution, request, {
+          status: 409,
+        })
       if (answer.kind === 'queued')
         return workspaceJsonResponse(
           { code: 'RELAY_DEVICE_OFFLINE', queued: true, expiresAt: answer.expiresAt },
@@ -1057,6 +1070,9 @@ export const handlePiDeviceRelayKeyringReadProgram = (
       return workspaceJsonResponse(
         {
           keyring,
+          // The relay object says it checks `?keyring=<revision>` on a sealed command, so a session
+          // may reuse this keyring for its next calls instead of reading it before each one.
+          ...(stored.headers.get(RELAY_KEYRING_GUARD_HEADER) === '1' ? { guarded: true } : {}),
           ...(revisions ? { revisions } : {}),
           ...(denial ? { denial } : {}),
           ...approvers,

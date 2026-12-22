@@ -298,7 +298,11 @@ export function createRelayLeadTurn(options: {
 
   const relayIntent = (intentId: string) =>
     within('RELAY_INTENT_READ_TIMEOUT', limit.adea, () =>
-      options.request<RelayLeadHandover>(`${turn(intentId)}/relay-intent`, { method: 'GET' })
+      // A person's send or start waits for it, so the client never holds it back.
+      options.request<RelayLeadHandover>(`${turn(intentId)}/relay-intent`, {
+        method: 'GET',
+        priority: 'high',
+      })
     )
 
   /** Adea's record of the turn, with where its prepare waits on the machine. */

@@ -1257,8 +1257,14 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // `bun apps/desktop/scripts/client.ts` over main 5fcfd9d: 9,203,208 / 3,128,881 / 750 (+746 raw /
   // +374 gzip / +0 files; startup and Chat within their caps). The total's raw is set to the measured
   // build; its gzip cap already holds the 459-byte macOS gap.
-  total: { rawBytes: 9_203_208, gzipBytes: 3_129_344, fileCount: 750 },
-  startup: { rawBytes: 1_429_082, gzipBytes: 514_000 },
+  // Fewer requests while a turn runs (Dec 22, adea#292): sealed calls reuse the keyring, a live
+  // turn's machine reads share its record, and reads back off from an overloaded server. Measured on
+  // Linux with `bun apps/desktop/scripts/client.ts` over main 067bd67: 9,205,251 / 3,129,853 / 750
+  // (+2,043 raw / +972 gzip / +0 files; startup +1,195 raw / +578 gzip; Chat within its caps). The
+  // total's raw and the startup raw are set to the measured build; the total's gzip adds the 459-byte
+  // macOS gap and rounds up to 256 bytes.
+  total: { rawBytes: 9_205_251, gzipBytes: 3_130_368, fileCount: 750 },
+  startup: { rawBytes: 1_430_277, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 356_781, gzipBytes: 135_321 },

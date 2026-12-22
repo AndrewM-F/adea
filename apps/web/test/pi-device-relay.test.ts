@@ -349,6 +349,70 @@ test('an end-to-end envelope reaches only the machine it names, and is answered 
   })
 })
 
+test('a command sealed under a keyring that is no longer the newest is neither sent nor kept', async () => {
+  const hub = new PiDeviceRelayHub(
+    { ...state(), storage: memoryStorage(new Map()) },
+    1_000,
+    () => 0
+  )
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request(`https://pi-device-relay.invalid${path}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      }),
+      accept
+    )
+  const publish = (revision: number) =>
+    post('/keyring', {
+      type: 'keyring',
+      id: `${revision}`.repeat(32),
+      keyring: JSON.stringify({ workspaceId, revision }),
+    })
+  const envelope = { type: 'envelope', id: 'e'.repeat(32), envelope: '{"opaque":"sealed"}' }
+  const under = (revision: number) =>
+    post('/envelope', envelope, {
+      ...to(runtimeNodeRefId),
+      'x-pi-relay-keyring-revision': String(revision),
+      'x-pi-relay-queue': '1',
+    })
+  const stale = { code: 'RELAY_KEYRING_STALE' }
+  // Nothing is stored yet, so no revision is the newest.
+  expect(await (await under(1)).json()).toEqual(stale)
+  await publish(1)
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, 60_000)
+  const sent = () => socket.sent.filter((text) => JSON.parse(text).type === 'envelope')
+  // The object that refuses also says so on every keyring read, whichever worker asks.
+  const read = await handleRelayObjectRequest(
+    hub,
+    new Request('https://pi-device-relay.invalid/keyring'),
+    accept
+  )
+  expect(read.headers.get('x-pi-relay-keyring-guard')).toBe('1')
+  const answered = under(1)
+  await Bun.sleep(0)
+  expect(sent()).toHaveLength(1)
+  hub.message(
+    socket,
+    JSON.stringify({ type: 'response', id: envelope.id, status: 200, body: '{}' })
+  )
+  expect((await answered).status).toBe(200)
+  // A revocation is a new keyring: the very next command under the old one goes nowhere.
+  const published = publish(2)
+  await Bun.sleep(0)
+  hub.message(
+    socket,
+    JSON.stringify({ type: 'response', id: '2'.repeat(32), status: 200, body: '{}' })
+  )
+  await published
+  const refused = await under(1)
+  expect(refused.status).toBe(409)
+  expect(await refused.json()).toEqual(stale)
+  expect(sent()).toHaveLength(1)
+})
 test('the relay keeps the newest keyring and hands it to a machine when it connects', async () => {
   const stored = new Map<string, unknown>()
   const relayState = {
