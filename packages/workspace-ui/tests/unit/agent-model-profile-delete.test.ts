@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
-const { modelProfileDeleteCopy } = await import('../../src/agent-model-profile-dialog')
+const { modelProfileDeleteCopy, modelProfileErrorCopy } =
+  await import('../../src/agent-model-profile-dialog')
 await GlobalRegistrator.unregister()
 
 test.each([
@@ -12,4 +13,13 @@ test.each([
   [12, '12 agents use it. They go back to the default model from their next turn.'],
 ])('deleting a profile %i agents use says what happens to them', (count, copy) => {
   expect(modelProfileDeleteCopy(count)).toBe(copy)
+})
+
+test('a refused delete says it could not be deleted', () => {
+  expect(modelProfileErrorCopy(new Error('503'), 'deleted')).toBe(
+    'Profile could not be deleted. Try again.'
+  )
+  expect(modelProfileErrorCopy(new Error('503'), 'saved')).toBe(
+    'Profile could not be saved. Try again.'
+  )
 })

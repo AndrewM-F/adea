@@ -7,7 +7,7 @@
  * A run links somewhere only when the host says so in a step's output reference; a quiet check
  * (a skipped run, or one that reported nothing) never gets a link of its own.
  */
-import { automationTrust, failureText, runIsActive } from './automations-model'
+import { automationTrust, runFailureText, runIsActive } from './automations-model'
 import type { AutomationsAgent } from './agent-automations-agent'
 import type { Automation, AutomationRun, AutomationSchedule } from './platform'
 
@@ -114,7 +114,9 @@ export function runOutcome(run: AutomationRun): Readonly<{ tone: RunTone; text: 
         tone: 'quiet',
         text:
           run.skipReason === 'precheck'
-            ? 'Quiet · nothing changed'
+            ? run.steps?.some((step) => step.stepId === 'brief' && step.output?.connected === false)
+              ? 'Skipped · no apps are connected'
+              : 'Quiet · nothing changed'
             : run.skipReason === 'expired'
               ? 'Skipped · the computer was off'
               : 'Skipped · it was already running',
@@ -122,7 +124,7 @@ export function runOutcome(run: AutomationRun): Readonly<{ tone: RunTone; text: 
     case 'failed':
       return {
         tone: 'failed',
-        text: run.failure ? `Failed · ${failureText(run.failure.code)}` : 'Failed',
+        text: `Failed · ${runFailureText(run)}`,
       }
     default:
       return { tone: 'stopped', text: 'Cancelled' }

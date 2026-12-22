@@ -109,15 +109,9 @@ const RESUMABLE_STATES: readonly HarnessRunState[] = ['disconnected', 'completed
 export const RESUME_UNSUPPORTED_COPY = 'This harness cannot resume a run'
 export const RESUME_UNRECORDED_COPY = 'This run recorded no conversation to resume'
 
-/**
- * Whether a run of this family recorded nothing to resume. Antigravity names its conversation only
- * once it has one (adea#450), so a run ended before that has none, and the runtime refuses it.
- */
-export function lacksConversation(
-  run: Pick<HarnessRun, 'nativeConversationId'>,
-  family: string | undefined
-): boolean {
-  return family === 'antigravity' && run.nativeConversationId === undefined
+/** Whether a run recorded no conversation, so nothing can reopen it: the runtime refuses it. */
+export function lacksConversation(run: Pick<HarnessRun, 'nativeConversationId'>): boolean {
+  return run.nativeConversationId === undefined
 }
 
 /**
@@ -128,15 +122,13 @@ export function lacksConversation(
  */
 export function harnessResume(
   run: HarnessRun | undefined,
-  inventoryRows: readonly (Pick<HarnessInventoryRow, 'installationId' | 'capabilities'> &
-    Partial<Pick<HarnessInventoryRow, 'family'>>)[] = []
+  inventoryRows: readonly Pick<HarnessInventoryRow, 'installationId' | 'capabilities'>[] = []
 ): Readonly<{ kind: 'available' }> | Readonly<{ kind: 'unavailable'; reason: string }> | undefined {
   if (!run || !RESUMABLE_STATES.includes(run.state)) return undefined
   const row = inventoryRows.find((candidate) => candidate.installationId === run.installationId)
   if (row && !row.capabilities.includes('resume'))
     return { kind: 'unavailable', reason: RESUME_UNSUPPORTED_COPY }
-  if (lacksConversation(run, row?.family))
-    return { kind: 'unavailable', reason: RESUME_UNRECORDED_COPY }
+  if (lacksConversation(run)) return { kind: 'unavailable', reason: RESUME_UNRECORDED_COPY }
   return { kind: 'available' }
 }
 

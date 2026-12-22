@@ -4,14 +4,17 @@
 // terminal, so a pane that missed the launch's reply had nothing to show. The live run names it.
 import { describe, expect, test } from 'bun:test'
 
-import type { DevCommand, PaneLeaf } from '@adea-ai/types/dev-runtime'
+import type { DevCommand, HarnessRun, PaneLeaf } from '@adea-ai/types/dev-runtime'
 
 import {
   afterTerminalEnded,
+  endedRunOfPane,
   harnessAgentOfTerminal,
   liveAlongsideTerminals,
   liveRunTerminalId,
   paneToShowRunTerminal,
+  readEndedAgent,
+  readSessionAlongsideTerminals,
   readSessionRunTerminal,
   readTerminalHarnessAgent,
 } from '../src/terminal/session-run-terminal'
@@ -246,5 +249,92 @@ describe('liveAlongsideTerminals', () => {
         's1'
       )
     ).toEqual(['t-pi'])
+  })
+})
+
+const agyRun = (id: string, fields: Partial<HarnessRun>) =>
+  ({ id, runtimeSessionId: 'session-a', installationId: 'inst-agy', ...fields }) as HarnessRun
+const startedAtMinute = (minute: number) => `2026-12-22T08:0${minute}:00.000Z`
+const executeRuns = (runs: readonly HarnessRun[]) => async (command: DevCommand) =>
+  ({
+    ok: true,
+    value: {
+      items:
+        command.operation === 'dev.harness.runs'
+          ? runs
+          : [
+              { id: 'inst-agy', family: 'antigravity', displayName: 'Antigravity' },
+              { id: 'inst-claude', family: 'claude-code', displayName: 'Claude Code' },
+            ],
+    },
+  }) as never
+
+const liveBeside = (terminalId: string, installationId: string) =>
+  agyRun(terminalId, { state: 'working', terminalId, installationId, alongside: true })
+
+describe('the ended agent a pane can start again (adea#450)', () => {
+  const ended = agyRun('own', {
+    state: 'completed',
+    terminalId: 'term-a',
+    startedAt: startedAtMinute(1),
+  })
+  const pane = { runtimeSessionId: 'session-a', terminalId: 'term-a', agentPane: false }
+
+  test('is the last run in its terminal, once that has ended', () => {
+    expect(endedRunOfPane([ended], pane)?.id).toBe('own')
+    const again = agyRun('again', {
+      state: 'working',
+      terminalId: 'term-a',
+      startedAt: startedAtMinute(2),
+    })
+    expect(endedRunOfPane([again, ended], pane)).toBeUndefined()
+    expect(endedRunOfPane([ended], { ...pane, terminalId: 'term-b' })).toBeUndefined()
+  })
+
+  test('is the session’s own last run where a shell took the agent pane', () => {
+    const beside = agyRun('beside', {
+      state: 'completed',
+      terminalId: 'term-c',
+      startedAt: startedAtMinute(3),
+      alongside: true,
+    })
+    const agentPane = { ...pane, terminalId: 'term-shell', agentPane: true }
+    expect(endedRunOfPane([beside, ended], agentPane)?.id).toBe('own')
+    const live = agyRun('live', {
+      state: 'working',
+      terminalId: 'term-d',
+      startedAt: startedAtMinute(4),
+    })
+    expect(endedRunOfPane([live, ended], agentPane)).toBeUndefined()
+  })
+
+  test('is not offered while another run holds its conversation', () => {
+    const held = { ...ended, nativeConversationId: 'c-1' }
+    const live = agyRun('live', {
+      state: 'working',
+      terminalId: 'term-b',
+      startedAt: startedAtMinute(2),
+      nativeConversationId: 'c-1',
+    })
+    expect(endedRunOfPane([live, held], pane)).toBeUndefined()
+  })
+
+  test('is named by its harness', async () => {
+    const found = await readEndedAgent({ execute: executeRuns([ended]), scope, ...pane })
+    expect(found?.agent).toEqual({ id: 'antigravity', name: 'Antigravity' })
+    expect(found?.run.id).toBe('own')
+  })
+
+  test('a pane running an agent Chat UI cannot show is not restored to chat', async () => {
+    expect(
+      await readSessionAlongsideTerminals({
+        execute: executeRuns([
+          liveBeside('term-agy', 'inst-agy'),
+          liveBeside('term-cc', 'inst-claude'),
+        ]),
+        scope,
+        runtimeSessionId: 'session-a',
+      })
+    ).toEqual(['term-cc'])
   })
 })

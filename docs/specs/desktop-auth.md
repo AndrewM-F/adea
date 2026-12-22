@@ -463,10 +463,15 @@ therefore seen within 30 seconds.
 Bun.secrets is asynchronous, so on Linux and Windows the three entries are read
 once at boot and kept in memory for that process. Saves and clears are queued in
 order, and each operation is read back from the keyring before the in-memory
-value changes. Reads fail closed while an operation is pending. A write, delete,
-or read-back failure makes the port unavailable until it is reinitialized; a
-keyring that cannot be read at boot also fails closed. A legacy credential file
-is retired only after its replacement has been verified in the keyring.
+value changes. Reads fail closed while an operation is pending; a flush waits for
+every operation queued by then, so a caller that waits first reads the settled
+value. A read-back that throws or disagrees, and a boot read that fails for an
+unknown reason, is read again three times within a second; no write or delete is
+repeated. A write or delete failure, or a read-back that still disagrees, makes
+the port unavailable until it is reinitialized; a keyring that cannot be read at
+boot also fails closed. An uncertain read never clears a credential. A legacy
+credential file is retired only after its replacement has been verified in the
+keyring.
 
 ## Session lifecycle
 

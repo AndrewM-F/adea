@@ -97,6 +97,12 @@ describe('the shell-log line for a sign-in write', () => {
     ).toBe('desktop shell: the sign-in was cleared again (signed_out)')
   })
 
+  test('a store that could not be read is not logged as a lost sign-in', () => {
+    expect(userSessionWriteLine({ change: 'saved' }, 'abc', undefined, 'user')).toBe(
+      'desktop shell: a sign-in was saved, but the credential store could not be read back'
+    )
+  })
+
   test('a save that reads back nothing is not logged as a clear', () => {
     expect(userSessionWriteLine({ change: 'saved' }, 'abc', null, 'user')).toBe(
       'desktop shell: a sign-in was saved, but reading it back found none'

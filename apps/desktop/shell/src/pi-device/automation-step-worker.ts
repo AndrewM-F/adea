@@ -26,6 +26,14 @@
 // Every failed attempt is written to the shell log with the Dev operation and its refusal, since
 // the report itself carries only the code.
 //
+// Built-in automations (adea#446) never become a Dev session: after each claim the worker asks the
+// host whose automation it is, and a built-in's step is settled from its declared inputs alone
+// (built-in-steps.ts). When the host does not answer that, nothing starts.
+//
+// Stopping: an agent that was stopped ends its run, and a step whose agent was stopped or lost
+// never starts another one, whatever attempts it has left. A run cancelled on the host while its
+// agent works stops that agent.
+//
 // Quitting mid-step: `stop()` reports the attempt as STEP_WORKER_STOPPED, which the Control Plane
 // takes as the attempt handed back (it waits for a worker again without using up an attempt). The
 // claim is also written to the settings file while it runs, so when the app was killed before that
@@ -55,21 +63,31 @@ import {
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../../../packages/types/src/device-lead-profile'
 import { HARNESS_FAMILY_ORDER } from '../../../../../packages/types/src/harness-catalog'
 import { writeFileDurably } from '../durable-file'
+import { BRIEF_SOURCES, runBuiltInStep } from './built-in-steps'
 import { isRecord, type PiDeviceLocalHost } from './local-credentials'
 import {
   AutomationRefusal,
   isHostRefusal,
+  type AutomationRunEvidence,
   type AutomationStepLane,
   type AutomationStepReport,
   type AutomationWorkerControl,
 } from './local-automations'
 
 const RUN_ID = /^uwr_[0-9A-HJKMNP-TV-Z]{26}$/
+const AUTOMATION_ID = /^uwf_[0-9A-HJKMNP-TV-Z]{26}$/
 const STEP_ID = /^[a-z][a-z0-9-]{0,63}$/
 /** How often an idle worker asks for a step. */
 const CLAIM_EVERY_MS = 15_000
 /** How often a running step's harness run is read. */
 const WATCH_EVERY_MS = 5_000
+/** How often the host is asked whether a running step's run was cancelled. */
+const RUN_CHECK_EVERY_MS = 10_000
+/** How an attempt ended when its agent was stopped or lost: no later attempt starts another. */
+const NO_SECOND_AGENT: ReadonlySet<string> = new Set([
+  'STEP_AGENT_CANCELLED',
+  'STEP_AGENT_DISCONNECTED',
+])
 /** A step is reported this long before its lease lapses, so the report still counts. */
 const LEASE_MARGIN_MS = 60_000
 /**
@@ -107,7 +125,13 @@ type Settings = Readonly<{
   held?: Held
 }>
 
+type StepResult = Omit<AutomationStepReport, 'runId' | 'stepId' | 'attempt'>
+
+const runIsActive = (run: AutomationRunEvidence) =>
+  run.state === 'queued' || run.state === 'running'
+
 type Claim = Readonly<{
+  workflowId: string
   runId: string
   stepId: string
   title: string
@@ -315,6 +339,8 @@ function decodeClaim(value: Record<string, unknown>): Claim | undefined {
   if (
     typeof value.runId !== 'string' ||
     !RUN_ID.test(value.runId) ||
+    typeof value.workflowId !== 'string' ||
+    !AUTOMATION_ID.test(value.workflowId) ||
     typeof value.stepId !== 'string' ||
     !STEP_ID.test(value.stepId) ||
     typeof value.title !== 'string' ||
@@ -327,6 +353,7 @@ function decodeClaim(value: Record<string, unknown>): Claim | undefined {
   )
     return undefined
   return {
+    workflowId: value.workflowId,
     runId: value.runId,
     stepId: value.stepId,
     title: value.title,
@@ -584,12 +611,55 @@ export function createAutomationStepWorker(options: {
     return (Array.isArray(page.items) ? page.items : []).filter(isRecord)
   }
 
-  /** Runs one claimed step to its outcome. */
+  /**
+   * Settles one claimed step. Whose automation it is and how the step ended before are read first,
+   * and an agent starts only once both are known; undefined when the run has settled meanwhile.
+   */
   const run = async (
+    workspaceId: string,
     scope: Scope,
     worktreeId: string,
     claim: Claim
-  ): Promise<Omit<AutomationStepReport, 'runId' | 'stepId' | 'attempt'>> => {
+  ): Promise<StepResult | undefined> => {
+    let builtIn: string | undefined
+    let evidence: AutomationRunEvidence
+    try {
+      builtIn = await options.lane.builtIn(workspaceId, claim.workflowId)
+      evidence = await options.lane.readRun(workspaceId, claim.workflowId, claim.runId)
+    } catch (error) {
+      log(
+        `run ${claim.runId} step ${claim.stepId}: the host did not say whose automation this is (${error instanceof Error ? error.message : String(error)}); handing the step back`
+      )
+      throw new StepFailure('STEP_WORKER_STOPPED')
+    }
+    if (!runIsActive(evidence)) return undefined
+    if (builtIn !== undefined) return runBuiltInStep(builtIn, claim, evidence.steps)
+    const before = evidence.steps.find((step) => step.stepId === claim.stepId)?.failureCode
+    if (before !== undefined && NO_SECOND_AGENT.has(before))
+      return {
+        outcome: 'failed',
+        failureCode: before,
+        summary: 'The agent was stopped or lost before, so no other agent was started.',
+      }
+    return runAgent(workspaceId, scope, worktreeId, claim)
+  }
+
+  /** Whether the host has settled the run; a host that does not answer has not said so. */
+  const runSettled = async (workspaceId: string, claim: Claim): Promise<boolean> => {
+    try {
+      return !runIsActive(await options.lane.readRun(workspaceId, claim.workflowId, claim.runId))
+    } catch {
+      return false
+    }
+  }
+
+  /** Runs one step of the person's own automation as a Dev session, to its outcome. */
+  const runAgent = async (
+    workspaceId: string,
+    scope: Scope,
+    worktreeId: string,
+    claim: Claim
+  ): Promise<StepResult | undefined> => {
     const checkout = (await checkoutsIn(scope)).find((item) => item.id === worktreeId)
     if (!checkout || typeof checkout.projectId !== 'string' || typeof checkout.repoId !== 'string')
       throw new StepFailure(
@@ -628,6 +698,8 @@ export function createAutomationStepWorker(options: {
       },
       { resource }
     ).catch(() => undefined)
+    // Cancelled while the session was being made: its agent never starts.
+    if (await runSettled(workspaceId, claim)) return undefined
     const launched = await launch(scope, { runtimeSessionId, generation }, resource, claim, key)
     const harnessRunId = launched.id
     if (typeof harnessRunId !== 'string')
@@ -635,6 +707,7 @@ export function createAutomationStepWorker(options: {
     const outputReference = `dev-session:${runtimeSessionId}`
     const started = now()
     let seenWorking = false
+    let checkedRunAt = started
     for (;;) {
       // `stop()` may run while this step waits between reads.
       if (isStopped()) throw new StepFailure('STEP_WORKER_STOPPED')
@@ -645,6 +718,22 @@ export function createAutomationStepWorker(options: {
           summary: 'The agent was still working when the step ran out of time.',
           outputReference,
         }
+      if (now() - checkedRunAt >= RUN_CHECK_EVERY_MS) {
+        checkedRunAt = now()
+        if (await runSettled(workspaceId, claim)) {
+          await dev(
+            scope,
+            'dev.session.cancelHarness',
+            { runtimeSessionId, expectedGeneration: generation, harnessRunId },
+            { resource }
+          ).catch((error: unknown) =>
+            log(
+              `run ${claim.runId} step ${claim.stepId}: the run was cancelled, but its agent did not stop (${error instanceof StepFailure ? (error.detail ?? error.code) : String(error)})`
+            )
+          )
+          return undefined
+        }
+      }
       let state: unknown
       try {
         const page = await dev(scope, 'dev.harness.runs', { runtimeSessionId, limit: 20 })
@@ -677,13 +766,24 @@ export function createAutomationStepWorker(options: {
           ...(taken ? { output: taken.output } : {}),
         }
       }
-      if (state === 'failed' || state === 'cancelled' || state === 'disconnected')
+      if (state === 'failed' || state === 'cancelled' || state === 'disconnected') {
+        // The app quitting ends its agents too: that hands the step back, it does not stop the run.
+        if (isStopped()) throw new StepFailure('STEP_WORKER_STOPPED')
+        if (state === 'cancelled')
+          try {
+            await options.lane.cancelRun(workspaceId, claim.runId)
+            return undefined
+          } catch {
+            // The report below still names the stop, and `NO_SECOND_AGENT` keeps a later attempt
+            // from starting an agent.
+          }
         return {
           outcome: 'failed',
           failureCode: `STEP_AGENT_${state.toUpperCase()}`,
           summary: `The agent's run ended ${state}.`,
           outputReference,
         }
+      }
       await sleep(watchEvery)
     }
   }
@@ -756,9 +856,16 @@ export function createAutomationStepWorker(options: {
       attempt: claim.attempt,
       leaseExpiresAt: claim.leaseExpiresAt,
     })
-    let result: Omit<AutomationStepReport, 'runId' | 'stepId' | 'attempt'>
+    let result: StepResult
     try {
-      result = await run(serve.scope, serve.worktreeId, claim)
+      const settled = await run(serve.workspaceId, serve.scope, serve.worktreeId, claim)
+      if (!settled) {
+        // The run was cancelled or ended: the host takes no report for it, and nothing is retried.
+        hold(undefined)
+        current = undefined
+        return
+      }
+      result = settled
       if (result.outcome === 'failed')
         log(
           `run ${claim.runId} step ${claim.stepId} attempt ${claim.attempt} failed: ${result.failureCode ?? 'STEP_FAILED'} (${result.summary})`
@@ -809,6 +916,9 @@ export function createAutomationStepWorker(options: {
         ...(chosen ? { worktreeId: chosen.worktreeId } : {}),
         ...(current ? { current } : {}),
         ...(last ? { last } : {}),
+        // Built-in automations start no agent here, and what the brief has to read.
+        builtInsContained: true,
+        briefSources: BRIEF_SOURCES.length,
       }
     },
     async configure(workspaceId, input) {

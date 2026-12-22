@@ -60,7 +60,8 @@ export function observeUserSessionWrites(
 /**
  * The shell-log line for one write, or undefined when nothing changed worth a line. A clear always
  * names its reason (adea: unexpected sign-outs left no trace of why). A save whose read-back found
- * nothing is said as such, never as a clear: the store was written, not emptied.
+ * nothing (`null`) is said as such, never as a clear: the store was written, not emptied. A store
+ * that could not be read (`undefined`) says nothing about the sign-in, so it is not called missing.
  */
 export function userSessionWriteLine(
   write: UserSessionWrite,
@@ -72,7 +73,10 @@ export function userSessionWriteLine(
     return loggedSessionId === null
       ? `desktop shell: the sign-in was cleared again (${write.reason})`
       : `desktop shell: the sign-in was cleared (${write.reason})`
-  if (!savedSessionId) return 'desktop shell: a sign-in was saved, but reading it back found none'
+  if (savedSessionId === undefined)
+    return 'desktop shell: a sign-in was saved, but the credential store could not be read back'
+  if (savedSessionId === null)
+    return 'desktop shell: a sign-in was saved, but reading it back found none'
   return savedSessionId === loggedSessionId
     ? undefined
     : `desktop shell: a new sign-in was saved (the shell's identity is the ${identityKind} one)`

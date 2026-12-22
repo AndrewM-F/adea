@@ -20,6 +20,7 @@ import type {
   AutomationStepWorker,
   AutomationsService,
 } from './platform'
+import { runFailureText } from './automations-model'
 
 /** How often a started run is read while it is followed. */
 export const AUTOMATION_RUN_POLL_MS = 5_000
@@ -42,9 +43,12 @@ export function automationHasAgentSteps(automation: Pick<Automation, 'spec'>): b
 
 /** Why Run now starts nothing here, in words for its toast; undefined when it may start. */
 export function automationRunBlockedCopy(
-  automation: Pick<Automation, 'spec'>,
+  automation: Pick<Automation, 'spec' | 'builtInKind'>,
   worker: AutomationStepWorker | undefined
 ): string | undefined {
+  // The brief is written from connected apps only: with none, no run and no agent starts.
+  if (automation.builtInKind === 'morning-brief' && !worker?.briefSources)
+    return 'Nothing ran. No apps are connected for the brief to read.'
   if (!automationHasAgentSteps(automation) || worker?.enabled) return undefined
   return 'Nothing ran. Agent steps need a checkout on this computer. Pick one in Settings › Octy › Automations.'
 }
@@ -94,8 +98,11 @@ export async function runAutomationNow(options: {
     const worker = await service.stepWorker(workspaceId).catch(() => undefined)
     const blocked = automationRunBlockedCopy(automation, worker)
     if (blocked || !worker) return { kind: 'blocked', text: blocked ?? '' }
-    const confirmed = await options.confirmPayer({ automation, worker }).catch(() => false)
-    if (!confirmed) return { kind: 'declined' }
+    // A built-in that starts no agent spends nothing, so there is no payer to confirm.
+    if (!(automation.builtInKind && worker.builtInsContained)) {
+      const confirmed = await options.confirmPayer({ automation, worker }).catch(() => false)
+      if (!confirmed) return { kind: 'declined' }
+    }
   }
   let run = await service.run(
     workspaceId,
@@ -148,7 +155,10 @@ export function automationRunToast(
         case 'cancelled':
           return { tone: 'info', title: `${name} was cancelled.` }
         default:
-          return { tone: 'error', title: `${name} failed. Nothing was posted.` }
+          return {
+            tone: 'error',
+            title: `${name} failed. ${runFailureText(outcome.run)}. Nothing was posted.`,
+          }
       }
   }
 }

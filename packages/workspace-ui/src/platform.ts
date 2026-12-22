@@ -1197,6 +1197,10 @@ export type AutomationCheckout = Readonly<{ worktreeId: string; label: string }>
 export type AutomationStepWorker = Readonly<{
   enabled: boolean
   worktreeId?: string
+  /** Built-in automations start no agent on this computer. Absent from a shell before that. */
+  builtInsContained?: boolean
+  /** How many connected apps the morning brief can read; absent means none. */
+  briefSources?: number
   current?: Readonly<{ runId: string; stepId: string; title: string; startedAt: string }>
   last?: Readonly<{
     runId: string

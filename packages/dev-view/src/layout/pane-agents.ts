@@ -4,7 +4,7 @@
  * pane shows Chat UI over its own agent (its own transcript, composer and model pills), as the
  * session's agent pane does, and flips between Chat UI and the agent's TUI on its own.
  */
-import type { SessionSurface } from '../session-surface'
+import { chatUiShowsAgent, type SessionSurface } from '../session-surface'
 
 /** The pane agents Dev view started: each one's terminal, with the session it runs in. */
 export type PaneAgents = ReadonlyMap<string, string>
@@ -41,4 +41,22 @@ export function paneAgentSurface(
   defaultSurface: SessionSurface
 ): SessionSurface {
   return moves.get(terminalId) ?? defaultSurface
+}
+
+/**
+ * What a terminal the host started an agent in is noted as. No `harness`: the session's default
+ * one, in its first pane. `own`: a named agent in the session's agent pane, which stays that pane.
+ * An agent Chat UI cannot show (Antigravity) is never noted for chat, so its pane keeps its TUI.
+ */
+export function agentTerminalMarks(
+  input: Readonly<{ harness: string | undefined; own: boolean }>
+): Readonly<{ agentPane: boolean; harnessSession: boolean; paneAgent: boolean }> {
+  if (input.harness === undefined)
+    return { agentPane: false, harnessSession: true, paneAgent: false }
+  const chat = chatUiShowsAgent(input.harness)
+  return {
+    agentPane: input.own,
+    harnessSession: input.own && chat,
+    paneAgent: !input.own && chat,
+  }
 }

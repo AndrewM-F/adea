@@ -254,7 +254,8 @@ test('a harness picked by name that is not installed starts nothing else', async
     harness: 'codex',
     alongside: true,
   })
-  expect(result.ok).toBe(false)
+  // Told apart from a refused launch, so the terminal menu types the command instead.
+  expect(result).toMatchObject({ ok: false, notLaunchable: true })
   expect(dispatches(seen)).toBe(0)
 })
 

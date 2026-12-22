@@ -13,7 +13,8 @@ const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
 const { ChatView } = await import('../src/chat/chat-view')
 const { AgentPaneSurface } = await import('../src/layout/agent-pane-surface')
-const { paneAgentSurface, paneAgentTerminal } = await import('../src/layout/pane-agents')
+const { agentTerminalMarks, paneAgentSurface, paneAgentTerminal } =
+  await import('../src/layout/pane-agents')
 const { transcriptWindow } = await import('../src/chat/model/transcript')
 const { registerTuiBridge } = await import('../src/terminal/tui-bridge')
 const { resetTuiTurns } = await import('../src/chat/tui-conversation')
@@ -283,4 +284,27 @@ test('a second agent pane renders Chat UI over its own agent, beside the first',
   await until(() => second.written.includes('\r'))
   expect(second.written).toEqual(['hello second', '\r'])
   expect(first.written).toEqual([])
+})
+
+test('a menu launch marks its pane for chat only where Chat UI shows the agent (adea#450)', () => {
+  const none = { agentPane: false, harnessSession: false, paneAgent: false }
+  expect(agentTerminalMarks({ harness: undefined, own: false })).toEqual({
+    ...none,
+    harnessSession: true,
+  })
+  expect(agentTerminalMarks({ harness: 'claude-code', own: true })).toEqual({
+    ...none,
+    agentPane: true,
+    harnessSession: true,
+  })
+  expect(agentTerminalMarks({ harness: 'claude-code', own: false })).toEqual({
+    ...none,
+    paneAgent: true,
+  })
+  // Antigravity runs as the pane's agent and keeps its TUI.
+  expect(agentTerminalMarks({ harness: 'antigravity', own: true })).toEqual({
+    ...none,
+    agentPane: true,
+  })
+  expect(agentTerminalMarks({ harness: 'antigravity', own: false })).toEqual(none)
 })

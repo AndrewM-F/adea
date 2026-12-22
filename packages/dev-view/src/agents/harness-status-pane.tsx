@@ -192,12 +192,13 @@ export function HarnessStatusPane(props: {
           </Show>
         </p>
       </Show>
-      <Show when={resume()?.kind === 'available'}>
+      <Show when={props.onResume && resume()?.kind === 'available'}>
         <p>
           <Button
             type="button"
             variant="outline"
             size="sm"
+            disabled={props.busy}
             onClick={() => props.onResume?.(status().run!)}
           >
             Resume as new generation

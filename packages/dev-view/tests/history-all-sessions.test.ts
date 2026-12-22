@@ -54,6 +54,7 @@ function runOf(
     state: 'completed',
     generation: 1,
     startedAt: '2026-09-22T10:00:00.000Z',
+    nativeConversationId: 'c-1',
     version: 1,
     ...overrides,
   }
@@ -341,8 +342,8 @@ describe('buildAllSessionsView', () => {
       expect(resumeWith({ other: ['native'] })).toMatchObject({ kind: 'available' })
     })
 
-    test('an Antigravity run that named no conversation says so (adea#450)', () => {
-      const resumes = [{}, { nativeConversationId: 'c-1' }].map(
+    test('a run that recorded no conversation says so (adea#450)', () => {
+      const resumes = [{ nativeConversationId: undefined }, {}].map(
         (extra: Partial<HarnessRun>) =>
           buildAllSessionsView(
             {
@@ -352,7 +353,6 @@ describe('buildAllSessionsView', () => {
                 events: { a: events.a! },
               }),
               installationCapabilities: new Map([['installation-1', ['acp', 'resume']]]),
-              installationFamilies: new Map([['installation-1', 'antigravity']]),
             },
             'terminal',
             RESULT_PAGE

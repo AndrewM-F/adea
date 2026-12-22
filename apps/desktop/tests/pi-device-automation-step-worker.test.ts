@@ -18,6 +18,7 @@ import type { PiDeviceLocalHost } from '../shell/src/pi-device/local-credentials
 import {
   AutomationRefusal,
   isHostRefusal,
+  type AutomationRunEvidence,
   type AutomationStepReport,
 } from '../shell/src/pi-device/local-automations'
 import {
@@ -61,6 +62,12 @@ function harness(
     onLaunch?: (command: DevCommand) => void
     /** An attempt a previous run of the app held, as the settings file kept it. */
     held?: unknown
+    /** Which built-in the host says the automation is; an Error when it does not answer. */
+    builtIn?: string | Error
+    /** The run as the host has it on each read (the last one repeats); running when absent. */
+    runs?: (AutomationRunEvidence | Error)[]
+    /** What cancelling the run answers with: undefined accepts it. */
+    cancelError?: Error
     /** What each report answers with: undefined accepts it. */
     reportErrors?: (Error | undefined)[]
   } = {}
@@ -71,6 +78,8 @@ function harness(
   const reports: AutomationStepReport[] = []
   const commands: DevCommand[] = []
   const saved: unknown[] = []
+  const cancelled: string[] = []
+  const runs = [...(options.runs ?? [{ state: 'running', steps: [] }])]
   const reportErrors = [...(options.reportErrors ?? [])]
   const logs: string[] = []
   const host = {
@@ -101,6 +110,19 @@ function harness(
     },
     lane: {
       claim: async () => claims.shift() as Record<string, unknown> | undefined,
+      builtIn: async () => {
+        if (options.builtIn instanceof Error) throw options.builtIn
+        return options.builtIn
+      },
+      readRun: async () => {
+        const next = runs.length > 1 ? runs.shift()! : runs[0]!
+        if (next instanceof Error) throw next
+        return next
+      },
+      cancelRun: async (_workspaceId, runId) => {
+        if (options.cancelError) throw options.cancelError
+        cancelled.push(runId)
+      },
       report: async (_workspaceId, report) => {
         const error = reportErrors.shift()
         if (error) throw error
@@ -153,7 +175,15 @@ function harness(
     now: () => clock,
     sleep: async (ms) => void (clock += ms),
   })
-  return { worker, reports, commands, saved, logs, advance: (ms: number) => void (clock += ms) }
+  return {
+    worker,
+    reports,
+    commands,
+    cancelled,
+    saved,
+    logs,
+    advance: (ms: number) => void (clock += ms),
+  }
 }
 
 describe('the automation step worker', () => {
@@ -443,7 +473,7 @@ describe('the automation step worker', () => {
       enabled: true,
       worktreeId: 'wt_2',
     })
-    expect(await worker.control.configure(WORKSPACE, { worktreeId: null })).toEqual({
+    expect(await worker.control.configure(WORKSPACE, { worktreeId: null })).toMatchObject({
       enabled: false,
     })
     expect(saved).toEqual([
@@ -583,5 +613,217 @@ describe('the step worker file across the rename (adea#445)', () => {
     expect(isHostRefusal(new AutomationRefusal('AUTOMATION_RUN_SETTLED'))).toBe(true)
     expect(isHostRefusal(new AutomationRefusal('pi_device_unavailable'))).toBe(false)
     expect(isHostRefusal(new Error('USER_WORKFLOW_RUN_SETTLED'))).toBe(false)
+  })
+})
+
+describe('a built-in automation’s step (adea#446)', () => {
+  const field = (name: string, type: string, required: boolean) => ({ name, type, required })
+  const brief = (patch: Record<string, unknown> = {}) => ({
+    ...claim(),
+    stepId: 'brief',
+    title: 'Write the morning brief',
+    prompt: 'Write the brief from the connected apps.',
+    output: { fields: [field('connected', 'boolean', true), field('brief', 'string', false)] },
+    ...patch,
+  })
+  const checkIn = (patch: Record<string, unknown> = {}) => ({
+    ...claim(),
+    stepId: 'check-in',
+    title: 'Check in',
+    output: {
+      fields: [
+        field('message', 'string', true),
+        field('suggestionTitle', 'string', false),
+        field('suggestionWhy', 'string', false),
+        field('suggestionFirstStep', 'string', false),
+        field('suggestionSource', 'string', false),
+      ],
+    },
+    ...patch,
+  })
+  const answered = (output: Record<string, unknown>): AutomationRunEvidence[] => [
+    {
+      state: 'running',
+      steps: [{ stepId: 'attention', kind: 'check', state: 'succeeded', output }],
+    },
+  ]
+
+  test('the brief with no connected app says so and starts nothing', async () => {
+    const { worker, reports, commands } = harness({
+      chosen: 'wt_1',
+      builtIn: 'morning-brief',
+      claims: [brief()],
+    })
+    await worker.tick()
+    // Not one Dev operation: no session, no harness, no look at the checkouts.
+    expect(commands).toEqual([])
+    expect(reports).toEqual([
+      {
+        runId: RUN,
+        stepId: 'brief',
+        attempt: 1,
+        outcome: 'succeeded',
+        summary: 'No apps are connected, so there was nothing to read. No agent was started.',
+        output: { connected: false },
+      },
+    ])
+    expect(await worker.control.status(WORKSPACE)).toMatchObject({
+      builtInsContained: true,
+      briefSources: 0,
+    })
+  })
+
+  test('a stored definition cannot widen it: an edited step or prompt starts nothing either', async () => {
+    for (const [builtIn, step, failureCode] of [
+      ['morning-brief', brief({ output: undefined }), 'STEP_NO_SOURCES'],
+      ['morning-brief', brief({ stepId: 'extra' }), 'STEP_NOT_ALLOWED'],
+      ['check-ins', claim(), 'STEP_NOT_ALLOWED'],
+      ['check-ins', brief(), 'STEP_NOT_ALLOWED'],
+      ['unknown', brief(), 'STEP_NOT_ALLOWED'],
+      ['a-later-built-in', checkIn(), 'STEP_NOT_ALLOWED'],
+    ] as const) {
+      const { worker, reports, commands } = harness({ chosen: 'wt_1', builtIn, claims: [step] })
+      await worker.tick()
+      expect(commands).toEqual([])
+      expect(reports).toEqual([expect.objectContaining({ outcome: 'failed', failureCode })])
+    }
+  })
+
+  test('a check-in is written from the check’s answer, with no agent', async () => {
+    const failed = harness({
+      chosen: 'wt_1',
+      builtIn: 'check-ins',
+      claims: [checkIn()],
+      runs: answered({ automation: 'Nightly build', needs: 'failed', count: 3 }),
+    })
+    await failed.worker.tick()
+    expect(failed.commands).toEqual([])
+    expect(failed.reports[0]).toMatchObject({
+      outcome: 'succeeded',
+      output: {
+        message:
+          '“Nightly build” failed. Open it in Automations to see why. 2 other automation runs need you too.',
+        suggestionTitle: 'Fix “Nightly build”',
+        suggestionSource: `automation-run:${RUN}`,
+      },
+    })
+    const approval = harness({
+      chosen: 'wt_1',
+      builtIn: 'check-ins',
+      claims: [checkIn()],
+      runs: answered({ automation: 'Release', needs: 'approval', count: 1 }),
+    })
+    await approval.worker.tick()
+    expect(approval.reports[0]!.output).toEqual({
+      message: '“Release” is waiting for your approval. Decide in Automations.',
+    })
+    // A check that answered nothing it declares is a failure, never a reason to go and look.
+    for (const output of [{}, { automation: 'X', needs: 'other' }, { needs: 'failed' }]) {
+      const empty = harness({
+        chosen: 'wt_1',
+        builtIn: 'check-ins',
+        claims: [checkIn()],
+        runs: answered(output),
+      })
+      await empty.worker.tick()
+      expect(empty.commands).toEqual([])
+      expect(empty.reports[0]).toMatchObject({ failureCode: 'STEP_INPUT_MISSING' })
+    }
+  })
+
+  test('when the host does not say whose automation it is, nothing starts and the step is handed back', async () => {
+    for (const unknown of [
+      { builtIn: new AutomationRefusal('pi_device_unavailable') },
+      { runs: [new AutomationRefusal('corrupt_state')] },
+    ]) {
+      const { worker, reports, commands } = harness({ chosen: 'wt_1', ...unknown })
+      await worker.tick()
+      expect(commands).toEqual([])
+      expect(reports).toEqual([
+        expect.objectContaining({ outcome: 'failed', failureCode: 'STEP_WORKER_STOPPED' }),
+      ])
+    }
+  })
+})
+
+describe('a stopped run starts no other agent (adea#446)', () => {
+  const launches = (commands: readonly DevCommand[]) =>
+    commands.filter((command) => command.operation.startsWith('dev.session.launch'))
+
+  test('stopping the agent cancels its run instead of failing an attempt', async () => {
+    const { worker, reports, commands, cancelled } = harness({
+      chosen: 'wt_1',
+      states: ['working', 'cancelled'],
+    })
+    await worker.tick()
+    expect(cancelled).toEqual([RUN])
+    expect(reports).toEqual([])
+    expect(launches(commands)).toHaveLength(1)
+  })
+
+  test('when the run cannot be cancelled the stop is reported, and the next attempt starts nothing', async () => {
+    const first = harness({
+      chosen: 'wt_1',
+      states: ['working', 'cancelled'],
+      cancelError: new AutomationRefusal('pi_device_unavailable'),
+    })
+    await first.worker.tick()
+    expect(first.reports).toEqual([
+      expect.objectContaining({ failureCode: 'STEP_AGENT_CANCELLED' }),
+    ])
+    for (const failureCode of ['STEP_AGENT_CANCELLED', 'STEP_AGENT_DISCONNECTED']) {
+      const next = harness({
+        chosen: 'wt_1',
+        claims: [claim(2)],
+        runs: [{ state: 'running', steps: [{ stepId: 'build', failureCode }] }],
+      })
+      await next.worker.tick()
+      expect(next.commands).toEqual([])
+      expect(next.reports).toEqual([
+        expect.objectContaining({ attempt: 2, outcome: 'failed', failureCode }),
+      ])
+    }
+  })
+
+  test('an agent that failed by itself is still retried', async () => {
+    const { worker, commands } = harness({
+      chosen: 'wt_1',
+      claims: [claim(2)],
+      runs: [{ state: 'running', steps: [{ stepId: 'build', failureCode: 'STEP_AGENT_FAILED' }] }],
+    })
+    await worker.tick()
+    expect(launches(commands)).toHaveLength(1)
+  })
+
+  test('a run cancelled on the host stops its agent, and one cancelled before it starts none', async () => {
+    const active = { state: 'running', steps: [] }
+    const { worker, reports, commands } = harness({
+      chosen: 'wt_1',
+      states: ['working', 'working', 'working', 'working', 'working'],
+      runs: [active, active, { state: 'cancelled', steps: [] }],
+    })
+    await worker.tick()
+    expect(commands.at(-1)).toMatchObject({
+      operation: 'dev.session.cancelHarness',
+      body: { runtimeSessionId: 'ses_1', expectedGeneration: 3, harnessRunId: 'run_1' },
+    })
+    expect(reports).toEqual([])
+    const before = harness({ chosen: 'wt_1', runs: [active, { state: 'cancelled', steps: [] }] })
+    await before.worker.tick()
+    expect(launches(before.commands)).toEqual([])
+    expect(before.reports).toEqual([])
+  })
+
+  test('the app quitting hands the step back; it does not cancel the run', async () => {
+    const quit: { worker?: { stop(): void } } = {}
+    const h = harness({
+      chosen: 'wt_1',
+      states: ['cancelled'],
+      onLaunch: () => quit.worker!.stop(),
+    })
+    quit.worker = h.worker
+    await h.worker.tick()
+    expect(h.cancelled).toEqual([])
+    expect(h.reports).toEqual([expect.objectContaining({ failureCode: 'STEP_WORKER_STOPPED' })])
   })
 })

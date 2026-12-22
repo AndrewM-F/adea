@@ -8,18 +8,23 @@
 import '@adea-ai/app-ui/dev-view.css'
 import { Show } from 'solid-js'
 
+import type { DevOpenRequest } from '../layout/open-request'
 import { hasDevUtilitySession, type DevUtilityContextReader } from '../utility-context'
 import { createHarnessStatusController } from './harness-status-controller'
 import { HarnessStatusPane } from './harness-status-pane'
 
 export type HarnessStatusSectionProps = {
   context: DevUtilityContextReader
+  /** Shows a session's terminal in the Dev view: where a resumed run's agent now runs. */
+  onOpenSession?: (target: Omit<DevOpenRequest, 'at'> & { projectId: string }) => void
 }
 
 export function HarnessStatusSection(props: HarnessStatusSectionProps) {
   const context = () => props.context()
   const runtime = () => context().runtime
-  const harness = createHarnessStatusController(() => props.context())
+  const harness = createHarnessStatusController(() => props.context(), {
+    onReopened: (target) => props.onOpenSession?.({ ...target, agent: true }),
+  })
 
   return (
     <Show
@@ -49,6 +54,7 @@ export function HarnessStatusSection(props: HarnessStatusSectionProps) {
           onSetNativeSettings={(row, on) => void harness.setNativeSettings(row, on)}
           onUseDeviceDefault={() => void harness.useDeviceDefault()}
           onRescan={() => void harness.rescan()}
+          onResume={(run) => void harness.resume(run)}
         />
       </Show>
     </Show>

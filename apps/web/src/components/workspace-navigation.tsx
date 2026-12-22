@@ -2073,6 +2073,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     runtimeSessionId: string
     projectId?: string
     terminalId?: string
+    agent?: true
   }) => {
     const destination = resolveWorkspaceApp(railPreferences(), 'dev')
     if (destination?.id !== 'dev') return
@@ -2083,6 +2084,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         runtimeSessionId: target.runtimeSessionId,
         ...(target.projectId !== undefined ? { projectId: target.projectId } : {}),
         ...(target.terminalId !== undefined ? { terminalId: target.terminalId } : {}),
+        ...(target.agent ? { agent: true as const } : {}),
       })
     )
     // Already in the Dev view: no navigation, so nothing but the session on show changes.

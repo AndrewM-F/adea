@@ -1263,17 +1263,31 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // (+2,043 raw / +972 gzip / +0 files; startup +1,195 raw / +578 gzip; Chat within its caps). The
   // total's raw and the startup raw are set to the measured build; the total's gzip adds the 459-byte
   // macOS gap and rounds up to 256 bytes.
-  total: { rawBytes: 9_205_251, gzipBytes: 3_130_368, fileCount: 750 },
-  startup: { rawBytes: 1_430_277, gzipBytes: 514_000 },
+  // Contained built-in automations (Dec 22, adea#446): Cancel run and plain failure reasons in the
+  // Automations tab, and Run now's no-source message. Measured on Linux with
+  // `bun apps/desktop/scripts/client.ts` over main 067bd67: 9,203,208 / 3,128,881 / 750; this change
+  // 9,204,148 / 3,129,192 / 750 (+940 raw / +311 gzip / +0 files; startup unchanged). The total's raw
+  // is set to the measured build; its gzip adds the 459-byte macOS gap and rounds up to 256 bytes.
+  // Both together over main 201f95f: 9,206,161 / 3,129,869 / 750. The total's raw is set to it.
+  // Device-walk fixes (Dec 22, adea#437, adea#450): an ended run reopens from the Agents panel and
+  // the terminal menu, menu launches are recorded runs, and a profile list that cannot load says so.
+  // Measured on Linux with `bun apps/desktop/scripts/client.ts` over main 067bd67: 9,210,990 /
+  // 3,131,494 / 752 (+7,782 raw / +2,613 gzip / +2 files, the shared reopen flow). Startup takes +25
+  // raw, the agent flag of an open request; the Dev shell, terminal and editor carry the menu. Raw
+  // caps are the measured build; gzip caps add the 459-byte macOS gap on the total.
+  // All three together over main 201f95f: 9,213,943 / 3,132,678 / 752; startup 1,430,302 raw. Raw
+  // caps are set to it; the total's gzip adds the 459-byte macOS gap and rounds up to 256 bytes.
+  total: { rawBytes: 9_213_943, gzipBytes: 3_133_184, fileCount: 752 },
+  startup: { rawBytes: 1_430_302, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 356_781, gzipBytes: 135_321 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
-    devShell: { rawBytes: 515_550, gzipBytes: 189_575 },
+    devShell: { rawBytes: 516_890, gzipBytes: 189_850 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_135_226, gzipBytes: 359_856 },
-    devEditor: { rawBytes: 898_998, gzipBytes: 315_750 },
+    devTerminal: { rawBytes: 1_138_562, gzipBytes: 360_700 },
+    devEditor: { rawBytes: 900_338, gzipBytes: 316_050 },
     devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
   },
 }

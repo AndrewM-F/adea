@@ -16,6 +16,14 @@ export type AgentProfileOption = Readonly<{
    * picks, or null for the workspace default. Absent where none are kept.
    */
   modelProfileId?: string | null
+  /** The Agent's named profile before its name is known; saving it changes nothing. */
+  unread?: true
+}>
+
+/** The workspace's named profiles as last read, and whether that read is current. */
+export type ModelProfileList = Readonly<{
+  profiles: readonly ApiAgentModelProfile[]
+  state: 'loading' | 'failed' | 'ready'
 }>
 
 const optionValue = (profileId: string, profileVersion: string) => `${profileId}|${profileVersion}`
@@ -31,15 +39,31 @@ export const OCTY_PROFILE_OPTION: AgentProfileOption = Object.freeze({
 
 /**
  * The profiles a new or customized Agent can pin: the built-in Octy profile. An Agent's current pin
- * on another profile stays selectable, so opening Customize never silently changes it.
+ * on another profile stays selectable, so opening Customize never silently changes it. The named
+ * profile it runs with (`modelProfileId`) stays selected while the list has not been read.
  */
 export function agentProfileOptions(
   current?: AgentSummary['profile'],
-  modelProfiles?: readonly ApiAgentModelProfile[]
+  modelProfiles?: ModelProfileList,
+  modelProfileId?: string
 ): readonly AgentProfileOption[] {
   const named = modelProfiles
-    ? modelProfiles.map((profile) => modelProfileOption(profile, current))
+    ? modelProfiles.profiles.map((profile) => modelProfileOption(profile, current))
     : []
+  if (
+    modelProfiles &&
+    modelProfiles.state !== 'ready' &&
+    modelProfileId &&
+    !named.some((option) => option.modelProfileId === modelProfileId)
+  )
+    named.push({
+      ...pinOf(current),
+      value: `model:${modelProfileId}`,
+      label: modelProfiles.state === 'failed' ? 'Couldn’t load' : 'Loading…',
+      detail: '',
+      modelProfileId,
+      unread: true,
+    })
   const octy = modelProfiles
     ? { ...OCTY_PROFILE_OPTION, modelProfileId: null }
     : OCTY_PROFILE_OPTION
@@ -67,17 +91,22 @@ export function modelProfileDetail(profile: ApiAgentModelProfile): string {
   return profile.thinkingLevel ? `${model} · ${effortLabel(profile.thinkingLevel)}` : model
 }
 
-/** A named model profile as a choice; it keeps the Agent's own pin (or Octy's, for a new Agent). */
+/** The Agent's own pin, or Octy's for a new Agent. */
+const pinOf = (current: AgentSummary['profile'] | undefined) => ({
+  profileId: current?.id ?? DEVICE_LEAD_PROFILE_PIN.profileId,
+  profileVersion: current?.version ?? DEVICE_LEAD_PROFILE_PIN.profileVersion,
+})
+
+/** A named model profile as a choice; it keeps the Agent's own pin. */
 function modelProfileOption(
   profile: ApiAgentModelProfile,
   current: AgentSummary['profile'] | undefined
 ): AgentProfileOption {
   return {
+    ...pinOf(current),
     value: `model:${profile.id}`,
     label: profile.name,
     detail: modelProfileDetail(profile),
-    profileId: current?.id ?? DEVICE_LEAD_PROFILE_PIN.profileId,
-    profileVersion: current?.version ?? DEVICE_LEAD_PROFILE_PIN.profileVersion,
     modelProfileId: profile.id,
   }
 }

@@ -74,6 +74,28 @@ export class CredentialStorePendingError extends Error {
   }
 }
 
+/** How often a read that found a write pending is tried again once that write settled. */
+const SETTLED_READ_ATTEMPTS = 5
+
+/**
+ * Reads the store once nothing is pending. A read that still meets a new write waits for that one
+ * too, a bounded number of times; a store that failed throws at once.
+ */
+export async function readSettledCredential<T>(
+  flushed: (() => Promise<void>) | undefined,
+  read: () => T
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    await flushed?.()
+    try {
+      return read()
+    } catch (error) {
+      if (!(error instanceof CredentialStorePendingError) || attempt >= SETTLED_READ_ATTEMPTS)
+        throw error
+    }
+  }
+}
+
 export interface DesktopAuthKeychainPort {
   get(account: string): string | undefined
   set(account: string, value: string): void
@@ -189,14 +211,21 @@ function unavailableSecretsPort(problem: KeyringProblem): SecretsKeychainPort {
 }
 
 /**
+ * The waits before an uncertain keyring read is tried again. Only reads are: a value that never
+ * reads back still fails closed, and no write or delete is ever repeated.
+ */
+const KEYRING_READ_RETRY_DELAYS_MS = [50, 200, 500] as const
+
+/**
  * The Linux and Windows adapter: the Secret Service (Linux) or Credential Manager (Windows),
  * reached through Bun.secrets, under the same service and account names as the macOS Keychain.
  *
  * Bun.secrets is asynchronous and the port is synchronous, so the three entries are read once
  * here, at boot, and kept in memory. Writes and deletes reach the keyring in order; reads fail
- * closed while they are pending, and memory reflects only confirmed operations. A keyring failure
- * is reported and makes this port unavailable until it is reinitialized, rather than exposing
- * an unconfirmed credential as durable.
+ * closed while they are pending, and memory reflects only confirmed operations. A keyring that is
+ * busy for a moment is read again (`KEYRING_READ_RETRY_DELAYS_MS`); a failure that lasts is
+ * reported and makes this port unavailable until it is reinitialized, rather than exposing an
+ * unconfirmed credential as durable.
  */
 export async function createSecretsKeychainPort(options: {
   secrets: BunSecretsApi | undefined
@@ -204,16 +233,48 @@ export async function createSecretsKeychainPort(options: {
   /** The accounts this port may hold, read at boot; the sign-in entries by default. */
   accounts?: readonly string[]
   onWriteFailure?: (problem: KeyringProblem) => void
+  /** Waits before a read is tried again; injected in tests. */
+  wait?: (ms: number) => Promise<void>
 }): Promise<SecretsKeychainPort> {
   const service = options.service ?? DESKTOP_AUTH_SERVICE
   const { secrets } = options
   const accounts = options.accounts ?? Object.values(DESKTOP_AUTH_ACCOUNTS)
   if (!secrets) return unavailableSecretsPort('keyring_unknown')
 
+  const wait =
+    options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  const read = async (
+    account: string,
+    settled: (value: string | null) => boolean,
+    retries: (error: unknown) => boolean
+  ): Promise<string | null> => {
+    for (const delay of KEYRING_READ_RETRY_DELAYS_MS) {
+      try {
+        const value = await secrets.get({ service, name: account })
+        if (settled(value)) return value
+      } catch (error) {
+        if (!retries(error)) throw error
+      }
+      await wait(delay)
+    }
+    return secrets.get({ service, name: account })
+  }
+  /** Confirms what the keyring now holds for an entry; a mismatch that lasts throws. */
+  const confirm = async (account: string, expected: string | null): Promise<void> => {
+    const matches = (value: string | null) => value === expected
+    if (!matches(await read(account, matches, () => true)))
+      throw new Error('credential store read-back mismatch')
+  }
+
   const values = new Map<string, string>()
   try {
     for (const account of accounts) {
-      const value = await secrets.get({ service, name: account })
+      // A keyring that is missing or locked says so and is not asked again; it cannot heal here.
+      const value = await read(
+        account,
+        () => true,
+        (error) => classifyKeyringFailure(error) === 'keyring_unknown'
+      )
       if (value !== null && value.length > 0) values.set(account, value)
     }
   } catch (error) {
@@ -249,15 +310,19 @@ export async function createSecretsKeychainPort(options: {
   return {
     problem: null,
     flushed: async () => {
-      await pending
+      // A write queued while this waited is waited for too: a refresh saves the session twice in a
+      // row, and a read between the two would find an operation pending.
+      let settled: Promise<void>
+      do {
+        settled = pending
+        await settled
+      } while (settled !== pending)
       assertAvailable()
     },
     assertAvailable,
     afterDurable(account, expected, retire) {
       persist(async () => {
-        const actual = await secrets.get({ service, name: account })
-        if ((actual ?? undefined) !== expected)
-          throw new Error('credential store read-back mismatch')
+        await confirm(account, expected ?? null)
         retire()
       })
     },
@@ -273,8 +338,7 @@ export async function createSecretsKeychainPort(options: {
       if (value.length === 0) throw new Error('credential store refuses an empty value')
       persist(async () => {
         await secrets.set({ service, name: account, value })
-        if ((await secrets.get({ service, name: account })) !== value)
-          throw new Error('credential store read-back mismatch')
+        await confirm(account, value)
         values.set(account, value)
       })
     },
@@ -286,8 +350,7 @@ export async function createSecretsKeychainPort(options: {
       persist(async () => {
         if (!secrets.delete) throw new Error('keyring delete is unavailable')
         await secrets.delete({ service, name: account })
-        if ((await secrets.get({ service, name: account })) !== null)
-          throw new Error('credential store read-back mismatch')
+        await confirm(account, null)
         values.delete(account)
       })
     },

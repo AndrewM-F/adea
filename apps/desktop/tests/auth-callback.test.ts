@@ -704,6 +704,10 @@ describe('sign-in log lines', () => {
     expect(desktopSignInFailureLine({ reason: 'server_unavailable', status: 502 })).toBe(
       'desktop shell: sign-in did not finish (server_unavailable, HTTP 502)'
     )
+    // The sign-in was saved; only its workspace did not open.
+    expect(desktopSignInFailureLine({ reason: 'workspace_not_opened' })).toBe(
+      'desktop shell: signed in, but the workspace did not open'
+    )
     expect(desktopSignInFailureLine({ reason: 'link_used' })).toBe(
       'desktop shell: sign-in did not finish (link_used)'
     )

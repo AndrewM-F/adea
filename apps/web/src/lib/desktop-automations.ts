@@ -308,6 +308,10 @@ function decodeStepWorker(value: Fields): AutomationStepWorker {
   return {
     enabled: value.enabled === true,
     ...texts(value, ['worktreeId'] as const),
+    ...(value.builtInsContained === true ? { builtInsContained: true } : {}),
+    ...(typeof value.briefSources === 'number' && value.briefSources >= 0
+      ? { briefSources: value.briefSources }
+      : {}),
     ...(current
       ? {
           current: {

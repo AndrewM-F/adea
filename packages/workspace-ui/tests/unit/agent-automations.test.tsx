@@ -614,3 +614,63 @@ test('onAutomations hears each read, so a header can use the list', async () => 
   await settle()
   expect(heard.at(-1)?.map((entry) => entry.automationId)).toEqual([ID])
 })
+
+test('a running run can be cancelled; a finished one cannot, and a failure names its step’s reason', async () => {
+  const calls: string[] = []
+  let state: Run['state'] = 'running'
+  const active = () =>
+    run({ runId: 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2C2', state, finishedAt: undefined })
+  const failed = run({
+    state: 'failed',
+    failure: { stepId: 'list', code: 'STEP_FAILED' },
+    steps: [
+      {
+        stepId: 'list',
+        kind: 'agent',
+        state: 'failed',
+        attempts: 1,
+        failureCode: 'STEP_AGENT_DISCONNECTED',
+      },
+    ],
+  })
+  const view = mount(
+    service({
+      runs: async () => [active(), failed],
+      cancel: async (_workspace, runId) => {
+        calls.push(`cancel:${runId}`)
+        state = 'cancelled'
+        return active()
+      },
+    })
+  )
+  await settle()
+  view.container.querySelector<HTMLButtonElement>('[data-automation-row]')!.click()
+  await settle()
+  const cancels = () =>
+    [...view.container.querySelectorAll('button')].filter(
+      (entry) => entry.textContent?.trim() === 'Cancel run'
+    )
+  expect(cancels()).toHaveLength(1)
+  expect(view.container.textContent).toContain('Failed · The agent disconnected')
+  cancels()[0]!.click()
+  await settle()
+  expect(calls).toEqual(['cancel:uwr_01K9Z4M2Q8W6T3N5R7V1X0B2C2'])
+  expect(cancels()).toHaveLength(0)
+  expect(view.container.textContent).toContain('Cancelled')
+})
+
+const skippedBrief = (connected: boolean) =>
+  model.runOutcome(
+    run({
+      state: 'skipped',
+      skipReason: 'precheck',
+      steps: [
+        { stepId: 'brief', kind: 'agent', state: 'succeeded', attempts: 1, output: { connected } },
+      ],
+    })
+  ).text
+
+test('a brief skipped for want of a connected app says so', () => {
+  expect(skippedBrief(false)).toBe('Skipped · no apps are connected')
+  expect(skippedBrief(true)).toBe('Quiet · nothing changed')
+})

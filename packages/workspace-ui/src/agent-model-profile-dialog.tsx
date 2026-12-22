@@ -98,8 +98,8 @@ export function effortChoices(levels: readonly ApiModelThinkingLevel[]): EffortC
   ]
 }
 
-/** Which toast a refused save shows. */
-export function modelProfileErrorCopy(error: unknown): string {
+/** Which toast a refused save or delete shows. */
+export function modelProfileErrorCopy(error: unknown, action: 'saved' | 'deleted'): string {
   const code =
     typeof error === 'object' && error !== null
       ? ((error as { code?: unknown }).code ?? (error as { body?: { code?: unknown } }).body?.code)
@@ -107,7 +107,7 @@ export function modelProfileErrorCopy(error: unknown): string {
   if (code === 'AGENT_MODEL_PROFILE_NAME_TAKEN') return 'Another profile has this name.'
   if (code === 'AGENT_MODEL_PROFILE_CONFLICT') return 'This profile changed. Open it again.'
   if (code === 'AGENT_MODEL_PROFILE_LIMIT') return 'You have the most profiles allowed.'
-  return 'Profile could not be saved. Try again.'
+  return `Profile could not be ${action}. Try again.`
 }
 
 /** What deleting a profile does, for the number of Agents that run with it now. */
@@ -156,23 +156,29 @@ export function AgentModelProfileDialog(props: {
   })
   const choices = createMemo(() => modelProfileChoices(models() ?? [], props.profile))
   const chosenModel = () => choices().find((choice) => choice.value === modelValue())
-  const efforts = createMemo(() => effortChoices(chosenModel()?.levels ?? []))
+  const efforts = createMemo(() => {
+    // A saved effort the machine doesn't list for the model stays, rather than saving as Auto.
+    const level = effort()
+    const levels = chosenModel()?.levels ?? []
+    return effortChoices(level && !levels.includes(level) ? [...levels, level] : levels)
+  })
   const chosenEffort = () => efforts().find((choice) => choice.value === effort()) ?? efforts()[0]!
   const ready = () => Boolean(name().trim() && chosenModel())
   const run = async (
     work: () => Promise<readonly ApiAgentModelProfile[]>,
     savedId: (profiles: readonly ApiAgentModelProfile[]) => string | null,
-    done: string
+    profileName: string,
+    action: 'saved' | 'deleted'
   ) => {
     if (busy()) return
     setBusy(true)
     setFailure(undefined)
     try {
       const profiles = await work()
-      notifySuccess(done, { key: 'agent-model-profile-saved' })
+      notifySuccess(`${profileName} was ${action}`, { key: 'agent-model-profile-saved' })
       props.onSaved(profiles, savedId(profiles))
     } catch (error) {
-      if (alive) setFailure(modelProfileErrorCopy(error))
+      if (alive) setFailure(modelProfileErrorCopy(error, action))
     } finally {
       if (alive) setBusy(false)
     }
@@ -196,7 +202,8 @@ export function AgentModelProfileDialog(props: {
           ? props.service.update(current.id, { ...input, expectedRevision: current.revision })
           : props.service.create(input),
       byName,
-      `${input.name} was saved`
+      input.name,
+      'saved'
     )
   }
   const remove = () => {
@@ -205,7 +212,8 @@ export function AgentModelProfileDialog(props: {
       void run(
         () => props.service.remove(current.id),
         () => null,
-        `${current.name} was deleted`
+        current.name,
+        'deleted'
       )
   }
   return (

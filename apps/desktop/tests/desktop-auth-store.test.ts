@@ -19,6 +19,7 @@ import {
   createSystemKeychainPort,
   DESKTOP_AUTH_ACCOUNTS,
   DESKTOP_AUTH_SERVICE,
+  readSettledCredential,
   type DesktopAuthKeychainPort,
 } from '../shell/src/desktop-auth-store'
 import { createCommandSurface } from '../shell/src/commands'
@@ -732,4 +733,107 @@ test('a queued clear followed by a write persists the newer session', async () =
   } finally {
     rmSync(dataDir, { recursive: true, force: true })
   }
+})
+
+describe('a keyring that is busy for a moment', () => {
+  const account = DESKTOP_AUTH_ACCOUNTS.userSession
+  const saved = { [`${DESKTOP_AUTH_SERVICE}/${account}`]: 'kept' }
+  const wait = async () => undefined
+
+  test('a flush also waits for a write queued meanwhile, so the read after it never meets one', async () => {
+    const { api } = fakeSecrets()
+    const port = await createSecretsKeychainPort({ secrets: api, wait })
+    // A refresh saves the session twice in a row: the shell first, then the window.
+    port.set(account, 'first')
+    const announced = port.flushed().then(() => port.get(account))
+    port.set(account, 'second')
+    expect(await announced).toBe('second')
+  })
+
+  test('a read that still meets a write waits for it, and a failed store is not tried again', async () => {
+    const { api } = fakeSecrets()
+    const port = await createSecretsKeychainPort({ secrets: api, wait })
+    let reads = 0
+    const value = await readSettledCredential(port.flushed, () => {
+      if (++reads === 1) port.set(account, 'late')
+      return port.get(account)
+    })
+    expect(value).toBe('late')
+    expect(reads).toBe(2)
+
+    let failed = 0
+    await expect(
+      readSettledCredential(port.flushed, () => {
+        failed++
+        throw new Error('credential store unavailable (locked)')
+      })
+    ).rejects.toThrow(/unavailable/)
+    expect(failed).toBe(1)
+  })
+
+  for (const transient of ['throws', 'answers nothing'] as const)
+    test(`a read-back that ${transient} once is read again and the write is not repeated`, async () => {
+      const { api, calls } = fakeSecrets()
+      let busy = false
+      const port = await createSecretsKeychainPort({
+        wait,
+        secrets: {
+          ...api,
+          set: async (args) => {
+            await api.set(args)
+            busy = true
+          },
+          get: async (args) => {
+            if (!busy) return api.get(args)
+            busy = false
+            if (transient === 'throws') throw new Error('timed out')
+            return null
+          },
+        },
+      })
+      port.set(account, 'value')
+      await port.flushed()
+      expect(port.get(account)).toBe('value')
+      expect(calls.filter((call) => call.startsWith('set'))).toHaveLength(1)
+    })
+
+  test('a boot read that fails once finds the saved sign-in', async () => {
+    const { api } = fakeSecrets(saved)
+    let first = true
+    const port = await createSecretsKeychainPort({
+      wait,
+      secrets: {
+        ...api,
+        get: async (args) => {
+          if (first) {
+            first = false
+            throw new Error('timed out')
+          }
+          return api.get(args)
+        },
+      },
+    })
+    expect(port.problem).toBeNull()
+    expect(port.get(account)).toBe('kept')
+  })
+
+  test('a read that never settles fails closed after a bounded number of tries and clears nothing', async () => {
+    const { api, items, calls } = fakeSecrets(saved)
+    let reads = 0
+    const port = await createSecretsKeychainPort({
+      wait,
+      secrets: {
+        ...api,
+        get: async () => {
+          reads++
+          throw new Error('timed out')
+        },
+      },
+    })
+    expect(port.problem).toBe('keyring_unknown')
+    expect(reads).toBe(4)
+    expect(() => port.get(account)).toThrow(/credential store unavailable/)
+    expect(calls.filter((call) => call.startsWith('delete'))).toEqual([])
+    expect(items.size).toBe(1)
+  })
 })

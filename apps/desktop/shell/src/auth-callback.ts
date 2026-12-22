@@ -269,6 +269,9 @@ export function desktopSignInFailureLine(args: unknown): string {
     record.status <= 599
       ? `, HTTP ${record.status}`
       : ''
+  // The sign-in itself was saved; only its workspace did not open.
+  if (reason === 'workspace_not_opened')
+    return 'desktop shell: signed in, but the workspace did not open'
   return `desktop shell: sign-in did not finish (${reason}${status})`
 }
 

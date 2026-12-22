@@ -71,7 +71,7 @@ function scopeKey(context: ReturnType<DevUtilityContextReader>): string | undefi
 export function SharedDevUtilityHost(props: {
   owner: SharedDevUtilityOwner
   restoreFocusRef?: () => HTMLElement | undefined
-  /** Select a session in the surrounding view; History's "Go to" and Resume use it. */
+  /** Select a session in the surrounding view; History's "Go to" and Resume, and Agents' Resume, use it. */
   onOpenSession?: (target: HistorySessionTarget) => void
 }) {
   const context: DevUtilityContextReader = props.owner.context
@@ -180,7 +180,10 @@ export function SharedDevUtilityHost(props: {
           {/* One scroller for the three sections: the panel content area clips, so without it the
               Add machine form and the activity list run past the pane with no way to reach them. */}
           <div class="dev-agents-pane">
-            <HarnessStatusSection context={context} />
+            <HarnessStatusSection
+              context={context}
+              {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
+            />
             <MachinesSection context={context} />
             <ActivityPane context={context} />
           </div>

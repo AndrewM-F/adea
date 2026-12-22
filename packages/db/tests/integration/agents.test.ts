@@ -15,6 +15,11 @@ import {
   listAgentsForUser,
   updateAgentPresentation,
 } from '../../src/agents'
+import {
+  createAgentModelProfile,
+  listAgentModelProfiles,
+  setAgentModelProfile,
+} from '../../src/agent-model-profiles'
 import { createProject } from '../../src/projects'
 import {
   agents,
@@ -37,6 +42,46 @@ describe.skipIf(!connectionUrl)('persistent Agent identity', () => {
     connection = createDatabase(connectionUrl!)
   })
   afterAll(async () => connection.close())
+
+  test('counts every Agent that runs with a model profile, the lead included', async () => {
+    const owner = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `profile-owner-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: 'model-profiles',
+      name: 'Adea',
+      owner: owner.principal,
+    })
+    const model = { connectionRef: 'conn_1', providerModel: 'model-a', thinkingLevel: null }
+    await createAgentModelProfile(connection.db, workspace.id, owner.principal, {
+      name: 'Unused',
+      ...model,
+    })
+    const profiles = await createAgentModelProfile(connection.db, workspace.id, owner.principal, {
+      name: 'Fast',
+      ...model,
+    })
+    const fast = profiles.find((profile) => profile.name === 'Fast')!
+    const members = []
+    for (const name of ['Octy', 'Ada', 'Retired'])
+      members.push(
+        await createAgent(connection.db, workspace.id, owner.principal, {
+          name,
+          profileId: 'software-engineer',
+          profileVersion: '1.0.0',
+          roleSummary: null,
+        })
+      )
+    for (const agent of members)
+      await setAgentModelProfile(connection.db, workspace.id, agent.id, owner.principal, fast.id)
+    await archiveAgent(connection.db, workspace.id, members[2]!.id, owner.principal)
+    const counted = await listAgentModelProfiles(connection.db, workspace.id, owner.principal)
+    expect(counted.map(({ name, agentCount }) => [name, agentCount])).toEqual([
+      ['Fast', 2],
+      ['Unused', 0],
+    ])
+  })
 
   test('preserves identity while project, presentation, and explicit profile version change', async () => {
     const owner = await createTemporaryUserSession(connection.db, {

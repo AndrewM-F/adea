@@ -504,6 +504,16 @@ export function stepDetail(step: AutomationStepRun, format: (iso: string) => str
   return parts.join(' · ')
 }
 
+/** Why a failed run failed: the failed step's own reason, else the run's. */
+export function runFailureText(run: AutomationRun): string {
+  const at = run.failure?.stepId
+  const step = run.steps?.find((entry) =>
+    at === undefined ? entry.state === 'failed' : entry.stepId === at
+  )
+  const code = step?.failureCode ?? run.failure?.code
+  return code ? failureText(code, step?.kind) : 'The run failed'
+}
+
 /** Plain words for a step or run failure code; an unknown code is shown as it is. */
 export function failureText(code: string, kind?: AutomationStep['kind']): string {
   if (code === 'STEP_TIMED_OUT' && kind === 'approval') return 'No one decided in time'
@@ -531,6 +541,12 @@ export function failureText(code: string, kind?: AutomationStep['kind']): string
       return 'The agent was stopped'
     case 'STEP_AGENT_DISCONNECTED':
       return 'The agent disconnected'
+    case 'STEP_NO_SOURCES':
+      return 'No apps are connected'
+    case 'STEP_NOT_ALLOWED':
+      return 'Built-in automations cannot start an agent'
+    case 'STEP_INPUT_MISSING':
+      return 'The check gave it nothing to report'
     case 'STEP_OUTPUT_MISSING':
       return "The agent did not write the step's output"
     case 'STEP_OUTPUT_INVALID':

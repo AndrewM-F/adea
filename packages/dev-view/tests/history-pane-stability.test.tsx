@@ -125,6 +125,7 @@ test('a streamed event in a session keeps its open resume confirmation', () => {
     state: 'completed',
     generation: 1,
     startedAt: '2026-09-22T10:00:00.000Z',
+    nativeConversationId: 'conversation-1',
     version: 1,
   } as HarnessRun
   const scanned = [eventOf(1, 'turn.user_input', 'scanned prompt')]

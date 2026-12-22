@@ -6173,10 +6173,15 @@ toolbar stays in place. The wrapper clears the shell's prompt
   Enter. Each shows only where the host has it.
 - **Launch menu.** The terminal icon opens a menu that lists this machine's CLI
   agents (`dev.harness.inventory`, one row per eligible family with a known
-  command) and starts the chosen one in this terminal by typing its command at
-  the prompt, so it runs like any command and the toolbar picks it up from the
-  command line. Below them, "New terminal with" lists each advertised shell (see
-  the shell choice below).
+  command) and starts the chosen one through the host (`dev.session.launchHarness`
+  with `attachTerminal`), so the launch is a recorded run whose conversation can
+  be resumed. It takes this pane when its shell is idle at the prompt, otherwise a
+  new pane, and starts at the worktree's root. Where the host cannot launch it (a
+  sandbox guest, or an agent it does not have installed) its command is typed at
+  the prompt instead and records no run. When the pane's agent has ended, "Start
+  <agent> again" is on top: it reopens that run's conversation, or starts a fresh
+  one when the host cannot. Below them, "New terminal with" lists each advertised
+  shell (see the shell choice below).
 
 Shell (PS1) is a plain terminal with the user's own prompt and line editor:
 no command input, no toolbar, no top bar. In the Adea view, the command input
@@ -8438,6 +8443,12 @@ there (else the terminal opens beside it), and flips the pane to the CLI.
 Either way, when the host refuses the resume with `capability_unavailable` or
 `not_found`, the handoff launches once more without it and the harness starts
 a fresh conversation. Any other refusal stands.
+
+Resume in the Agents panel and "Start <agent> again" in the terminal menu reopen
+an ended run the same way, in a terminal, for every harness (`reopenRun`). Resume
+never starts a fresh conversation in place of the one it names; a run that
+recorded none shows "This run recorded no conversation to resume" instead, in the
+Agents panel, the Runs list and All sessions.
 
 ### Switch agent, Fork from turn and Compare agents (adea#399, adea#402)
 

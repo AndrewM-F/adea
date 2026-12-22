@@ -25,6 +25,7 @@ import {
 } from '../utility-context'
 import { createShownResource, sameKey } from '../shown-resource'
 import { executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
+import { reopenRun } from './reopen-run'
 import {
   buildHarnessInventoryRows,
   storedWorkspaceDefault,
@@ -82,7 +83,15 @@ async function guarded<T extends object>(
   }
 }
 
-export function createHarnessStatusController(readContext: DevUtilityContextReader) {
+export function createHarnessStatusController(
+  readContext: DevUtilityContextReader,
+  options: Readonly<{
+    /** Told the terminal an ended run's agent reopened in. */
+    onReopened?: (
+      target: Readonly<{ projectId: string; runtimeSessionId: string; terminalId: string }>
+    ) => void
+  }> = {}
+) {
   const context = () => readContext()
   const fences = createDevUtilityFenceSource(context)
   onCleanup(() => fences.dispose())
@@ -339,6 +348,21 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
       )
     })
 
+  /** Reopens an ended run's conversation: its harness starts again in a new terminal. */
+  const resume = (run: HarnessRun) =>
+    perform(async (fence) => {
+      const { runtime, scope, projectId } = fence.context
+      const reopened = await reopenRun(runtime, scope!, run)
+      if (!reopened.ok) throw { error: { message: reopened.message } }
+      setRetryTick((value) => value + 1)
+      if (projectId && context().runtimeSessionId === run.runtimeSessionId)
+        options.onReopened?.({
+          projectId,
+          runtimeSessionId: run.runtimeSessionId,
+          terminalId: reopened.value.terminalId,
+        })
+    })
+
   return {
     contextKey,
     runs: () =>
@@ -362,5 +386,6 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
     useInWorkspace,
     useDeviceDefault,
     setNativeSettings,
+    resume,
   }
 }

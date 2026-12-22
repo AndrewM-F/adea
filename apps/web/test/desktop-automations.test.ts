@@ -503,3 +503,26 @@ test('built-ins and check steps (adea#446): the marker, the check and its verdic
   expect(created.builtInKind).toBe('morning-brief')
   expect(sent).toEqual([{ spec: stored.spec, builtIn: 'morning-brief' }])
 })
+
+const stepWorkerFrom = async (answer: Record<string, unknown>) => {
+  ;(globalThis as { window?: unknown }).window = {
+    __adeaDesktop: {
+      invoke: async () => ({ enabled: true, worktreeId: 'wt_1', ...answer }),
+      listen: async () => () => undefined,
+    },
+  }
+  return desktopAutomationsService.stepWorker('w')
+}
+
+test('the step worker says whether built-ins start no agent; anything malformed reads as unsaid', async () => {
+  expect(await stepWorkerFrom({ builtInsContained: true, briefSources: 0 })).toEqual({
+    enabled: true,
+    worktreeId: 'wt_1',
+    builtInsContained: true,
+    briefSources: 0,
+  })
+  expect(await stepWorkerFrom({ builtInsContained: 'yes', briefSources: '2' })).toEqual({
+    enabled: true,
+    worktreeId: 'wt_1',
+  })
+})
