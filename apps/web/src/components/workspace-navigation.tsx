@@ -2689,13 +2689,17 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   )
   // When each Needs you item was first seen here, for the notifications' "how long ago".
   const needsYouFirstSeen = new Map<string, string>()
+  // Session requests answered here: off the list while the answer is on its way, back if it fails.
+  const [homeRelayAnswering, setHomeRelayAnswering] = createSignal<readonly string[]>([])
   const homeLiveData = createMemo(() => {
     const seen = devWaitSeen()
     const data = homeData({
       ...(seen ? { seen } : {}),
       limits: homeLimits(),
       dev: homeDev(),
-      relay: relayApprovals.approvals(),
+      relay: relayApprovals
+        .approvals()
+        .filter((request) => !homeRelayAnswering().includes(request.requestId)),
       memories: memoryProposals.proposals(),
       agentMemories: homeMemory(),
       tasks: settledData(homeTasks),
@@ -2791,9 +2795,17 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           setHomeLead((list) => [...list, approval])
           notify('error', leadApprovalErrorMessage(error), { key: 'lead-approval-home' })
         })
-    } else if (answer?.kind === 'relay')
-      void (answer.approve ? relayApprovals.approve : relayApprovals.deny)(answer.requestId)
-    else if (answer?.kind === 'agent-memory') {
+    } else if (answer?.kind === 'relay') {
+      const { requestId, approve } = answer
+      setHomeRelayAnswering((ids) => [...ids, requestId])
+      void (approve ? relayApprovals.approve : relayApprovals.deny)(requestId)
+        .catch(() =>
+          notify('error', 'The request could not be answered. Try again.', {
+            key: 'relay-approval-home',
+          })
+        )
+        .finally(() => setHomeRelayAnswering((ids) => ids.filter((id) => id !== requestId)))
+    } else if (answer?.kind === 'agent-memory') {
       const workspaceId = props.activeWorkspace?.id
       if (!workspaceId) return
       const { agentId, entryId, expectedRevision, decision } = answer

@@ -74,7 +74,7 @@ const prompt = {
   payload: { text: 'fix the build' },
 } as RuntimeEvent
 
-function mount(options: { runs?: HarnessRun[]; refuse?: boolean } = {}) {
+function mount(options: { runs?: HarnessRun[]; refuse?: boolean; capabilities?: string[] } = {}) {
   const commands: DevCommand[] = []
   const runtime = {
     state: () => ({ status: 'ready' }),
@@ -106,7 +106,13 @@ function mount(options: { runs?: HarnessRun[]; refuse?: boolean } = {}) {
                       fromSequence: '0',
                       runtimeSessionId: 'session-1',
                     }
-                  : { items: [], scope: SCOPE, freshness: [] }
+                  : {
+                      items: options.capabilities
+                        ? [{ id: 'inst-1', capabilities: options.capabilities }]
+                        : [],
+                      scope: SCOPE,
+                      freshness: [],
+                    }
       return { ...reply, ok: true, value } as unknown as DevReply
     },
     streams: () => ({
@@ -184,6 +190,18 @@ test('the Runs list resumes an ended run in a terminal', async () => {
       resumeFromHarnessRunId: 'run-1',
     }),
   ])
+  pane.dispose()
+})
+
+test('the Runs list says why when the harness cannot resume', async () => {
+  const pane = mount({ capabilities: ['launch'] })
+  await until(() => pane.find('Runs') !== undefined, 'the Runs tab')
+  pane.find('Runs')!.click()
+  await until(
+    () => pane.container.textContent!.includes('This harness cannot resume a run'),
+    'the reason'
+  )
+  expect(pane.find('Resume harness run generation 1')).toBeUndefined()
   pane.dispose()
 })
 

@@ -23,7 +23,7 @@ import {
 } from '@adea-ai/ui/components/ui/sheet'
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import { CircleCheck } from '@lucide/solid'
-import { createSignal, For, Match, Show, Switch } from 'solid-js'
+import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { HarnessTile } from './harness-mark'
 import type { HomeApproval } from './home-view'
 
@@ -95,6 +95,16 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
   // Answered items leave the list at once; the next read drops them for good.
   const [answered, setAnswered] = createSignal<ReadonlySet<string>>(new Set())
   const pending = () => props.items.filter((item) => !answered().has(item.id))
+  // The host drops an answered item, and puts it back when the answer failed: show it again then.
+  createEffect(
+    () => props.items.map((item) => item.id),
+    (ids) => {
+      setAnswered((all) => {
+        const kept = [...all].filter((id) => ids.includes(id))
+        return kept.length === all.size ? all : new Set(kept)
+      })
+    }
+  )
   const answer = (item: HomeApproval, choiceId: string) => {
     setAnswered((all) => new Set([...all, item.id]))
     props.onAnswer?.(item.id, choiceId)

@@ -80,9 +80,19 @@ function useHome() {
 export function NeedsYouWidget() {
   const home = useHome()
   const frame = useWidgetFrame()
-  const [answered, setAnswered] = createSignal<Record<string, string>>({})
-  const pending = () =>
-    (home.data?.approvals ?? []).filter((approval) => !(approval.id in answered()))
+  const [answered, setAnswered] = createSignal<ReadonlySet<string>>(new Set())
+  const approvals = () => home.data?.approvals ?? []
+  const pending = () => approvals().filter((approval) => !answered().has(approval.id))
+  // The host drops an answered item, and puts it back when the answer failed: show it again then.
+  createEffect(
+    () => approvals().map((approval) => approval.id),
+    (ids) => {
+      setAnswered((all) => {
+        const kept = [...all].filter((id) => ids.includes(id))
+        return kept.length === all.size ? all : new Set(kept)
+      })
+    }
+  )
   frame.header(() => ({
     count: pending().length,
     urgent: true,
@@ -101,7 +111,7 @@ export function NeedsYouWidget() {
       <RowList items={pending()} visible={frame.rows()}>
         {(approval) => {
           const answer = (choiceId: string) => {
-            setAnswered((all) => ({ ...all, [approval.id]: choiceId }))
+            setAnswered((all) => new Set([...all, approval.id]))
             home.answer(approval.id, choiceId)
           }
           const yes = () => approval.choices.find((choice) => choice.primary)

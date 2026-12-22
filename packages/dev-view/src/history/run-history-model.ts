@@ -12,6 +12,7 @@ import {
   harnessStatusLabel,
   lacksConversation,
   RESUME_UNRECORDED_COPY,
+  RESUME_UNSUPPORTED_COPY,
 } from '../agents/harness-status-model'
 
 export type RunHistoryRow = Readonly<{
@@ -33,14 +34,19 @@ export type RunHistoryRow = Readonly<{
   /** True when this run is resumable (a terminal, non-cancelled ending). */
   resumable: boolean
   resumeReason: 'available' | 'cancelled' | 'missing_start' | 'non_terminal' | 'unknown_state'
-  /** Why nothing can reopen an ended run that recorded no conversation, as the Agents pane says. */
+  /** Why nothing can reopen an ended run (its harness, or no conversation), as the Agents pane says. */
   note?: string
 }>
 
 /** Bounded newest-first history rows; `nowMs` is injected for pure tests. */
 export function buildRunHistoryRows(
   runs: readonly HarnessRun[],
-  options: { nowMs?: number; limit?: number } = {}
+  options: {
+    nowMs?: number
+    limit?: number
+    /** Each installed harness's capabilities by installation id; one not listed is left to the runtime. */
+    capabilities?: ReadonlyMap<string, readonly string[]>
+  } = {}
 ): readonly RunHistoryRow[] {
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 500)
   const nowMs = options.nowMs
@@ -71,8 +77,18 @@ export function buildRunHistoryRows(
       generation: run.generation,
       resumable: isResumable(run),
       resumeReason: resumeReason(run),
-      ...(isResumable(run) && lacksConversation(run) ? { note: RESUME_UNRECORDED_COPY } : {}),
+      ...resumeNote(run, options.capabilities),
     }))
+}
+
+function resumeNote(
+  run: HarnessRun,
+  capabilities: ReadonlyMap<string, readonly string[]> | undefined
+): Pick<RunHistoryRow, 'note'> {
+  if (!isResumable(run)) return {}
+  if (capabilities?.get(run.installationId)?.includes('resume') === false)
+    return { note: RESUME_UNSUPPORTED_COPY }
+  return lacksConversation(run) ? { note: RESUME_UNRECORDED_COPY } : {}
 }
 
 export function isResumable(run: HarnessRun): boolean {

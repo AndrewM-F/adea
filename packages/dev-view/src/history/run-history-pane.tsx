@@ -18,6 +18,7 @@ export function RunHistoryPane(props: {
   runs: readonly HarnessRun[]
   limit?: number
   nowMs?: number
+  capabilities?: ReadonlyMap<string, readonly string[]> | undefined
   onResume?: ((row: RunHistoryRow) => void) | undefined
   /** A resume is starting: no other starts beside it. */
   resuming?: boolean | undefined
@@ -28,6 +29,7 @@ export function RunHistoryPane(props: {
     buildRunHistoryRows(props.runs, {
       limit: props.limit,
       ...(props.nowMs !== undefined ? { nowMs: props.nowMs } : {}),
+      ...(props.capabilities ? { capabilities: props.capabilities } : {}),
     })
 
   const body = (): JSX.Element => (

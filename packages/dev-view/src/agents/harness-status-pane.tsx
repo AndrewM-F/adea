@@ -201,7 +201,7 @@ export function HarnessStatusPane(props: {
             disabled={props.busy}
             onClick={() => props.onResume?.(status().run!)}
           >
-            Resume as new generation
+            Resume
           </Button>
         </p>
       </Show>

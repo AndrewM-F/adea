@@ -1,4 +1,4 @@
-// "Resume as new generation" in the Agents panel did nothing (adea#450): the section never passed
+// Resume in the Agents panel did nothing (adea#450): the section never passed
 // the pane an action. It now starts the run's agent again and shows the terminal it runs in.
 import { afterAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'

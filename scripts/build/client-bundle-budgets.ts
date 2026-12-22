@@ -1281,9 +1281,10 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // adea#450): the chat now draws the card the task page had, in chunks both share. Measured on Linux
   // with `bun apps/desktop/scripts/client.ts` over main bf0216b: 9,219,122 / 3,135,355 / 756 (+5,179
   // raw / +2,677 gzip / +4 files; startup +20 raw). Raw caps are the measured build; the total's gzip
-  // adds the 459-byte macOS gap and rounds up to 256 bytes.
-  total: { rawBytes: 9_219_122, gzipBytes: 3_136_000, fileCount: 756 },
-  startup: { rawBytes: 1_430_322, gzipBytes: 514_000 },
+  // adds the 459-byte macOS gap and rounds up to 256 bytes. A failed answer that comes back in Home
+  // and Notifications, and the Runs list's reason for no Resume, add 891 raw / 307 gzip (startup +216).
+  total: { rawBytes: 9_220_013, gzipBytes: 3_136_256, fileCount: 756 },
+  startup: { rawBytes: 1_430_538, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 357_058, gzipBytes: 135_321 },
