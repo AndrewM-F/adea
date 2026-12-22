@@ -187,3 +187,37 @@ test('each item shows who asks: its harness logo, Octy for the lead, else an ini
   expect(relay?.querySelector('[data-harness-tile], [data-notification-octy]')).toBeNull()
   expect(relay?.querySelector('[aria-hidden="true"]')?.textContent).toBe('S')
 })
+
+test('an answer that failed brings its item back', async () => {
+  const { createSignal } = await import('solid-js')
+  const item = {
+    id: 'lead:d1:a1',
+    who: 'Lead',
+    title: 'Run the migration',
+    detail: 'Release prep',
+    need: 'Approval' as const,
+    choices: [
+      { id: 'approve', label: 'Approve', primary: true },
+      { id: 'deny', label: 'Deny' },
+    ],
+  }
+  const [items, setItems] = createSignal([item])
+  dispose = render(
+    () => (
+      <NotificationsSheet
+        open
+        onOpenChange={() => undefined}
+        items={items()}
+        onAnswer={() => setItems([])}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  button('Approve: Run the migration')!.click()
+  await settle()
+  expect(button('Approve: Run the migration')).toBeUndefined()
+  setItems([item])
+  await settle()
+  expect(button('Approve: Run the migration')).toBeDefined()
+})

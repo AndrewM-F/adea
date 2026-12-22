@@ -71,6 +71,8 @@ export type HistoryPaneProps = Readonly<{
   /** Starts one ended run of the open session again (the Runs tab); absent, it offers none. */
   onResumeRun?: ((harnessRunId: string) => void) | undefined
   resumingRun?: boolean | undefined
+  /** Installed harnesses' capabilities by installation id, so Resume shows only where it works. */
+  installationCapabilities?: ReadonlyMap<string, readonly string[]> | undefined
   /** A one-line outcome shown above the list, e.g. a finished resume. */
   notice?: Readonly<{ title: string; detail?: string }> | undefined
   /** Show this event's turn here once the feed is ready; the host has no transcript to scroll. */
@@ -519,6 +521,7 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
               runs={props.runs}
               onResume={props.onResumeRun && ((row) => props.onResumeRun?.(row.runId))}
               resuming={props.resumingRun}
+              capabilities={props.installationCapabilities}
             />
           }
         >

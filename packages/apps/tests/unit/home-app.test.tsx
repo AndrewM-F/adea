@@ -453,3 +453,28 @@ test('a refresh that changes one row leaves the other rows drawn as they were', 
   expect(kept?.querySelector('button')).toBe(keptButton)
   expect(rowOf('Relay pin, reviewed')).toBeDefined()
 })
+
+test('Needs you shows an item again when its answer failed', async () => {
+  const { createSignal } = await import('solid-js')
+  const item = {
+    id: 'a1',
+    who: 'Octy',
+    title: 'Merge the theme fix?',
+    choices: [
+      { id: 'yes', label: 'Merge', primary: true },
+      { id: 'no', label: 'Not yet' },
+    ],
+  }
+  const [approvals, setApprovals] = createSignal([item])
+  dispose = render(
+    () => <Home data={{ approvals: approvals() }} onAnswer={() => setApprovals([])} />,
+    document.body
+  )
+  await settle()
+  button('Merge')!.click()
+  await settle()
+  expect(text()).not.toContain('Merge the theme fix?')
+  setApprovals([item])
+  await settle()
+  expect(text()).toContain('Merge the theme fix?')
+})

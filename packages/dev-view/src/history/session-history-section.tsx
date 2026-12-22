@@ -112,7 +112,22 @@ type HistoryFeed = Readonly<{
   confirmed: boolean
   session?: RuntimeSession
   runs: readonly HarnessRun[]
+  installationCapabilities?: ReadonlyMap<string, readonly string[]>
 }>
+
+/** Each installed harness's capabilities by installation id; undefined when they cannot be read. */
+async function readCapabilities(
+  fence: DevUtilityFence
+): Promise<ReadonlyMap<string, readonly string[]> | undefined> {
+  const inventory = await readDevUtilityCommand<RuntimeConnectionInventorySnapshot>(
+    fence,
+    'dev.harness.inventory',
+    {}
+  ).catch(() => undefined)
+  return inventory && sameDevUtilityScope(inventory.scope, fence.context.scope)
+    ? new Map(inventory.items.map((item) => [item.id, item.capabilities] as const))
+    : undefined
+}
 
 function sessionKey(context: ReturnType<DevUtilityContextReader>): string | undefined {
   if (context.runtime.state().status !== 'ready' || !hasDevUtilitySession(context)) return undefined
@@ -204,21 +219,9 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
       if (!newest()) return
       // Which harnesses can resume, so Resume is offered only where it can work. A failed read
       // leaves it to the runtime, which refuses a harness without `resume` itself.
-      const installations = await readDevUtilityCommand<RuntimeConnectionInventorySnapshot>(
-        fence,
-        'dev.harness.inventory',
-        {}
-      ).catch(() => undefined)
+      const installationCapabilities = await readCapabilities(fence)
       if (!newest()) return
-      const scanned =
-        installations && sameDevUtilityScope(installations.scope, workspace)
-          ? {
-              ...result,
-              installationCapabilities: new Map(
-                installations.items.map((item) => [item.id, item.capabilities] as const)
-              ),
-            }
-          : result
+      const scanned = installationCapabilities ? { ...result, installationCapabilities } : result
       scannedFor = { key: fence.key, attempt: scanAttempt(), scan: scanned }
       setAll({ status: 'ready', scan: scanned })
     } catch (error) {
@@ -353,8 +356,11 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
       let unsubscribe: (() => void) | undefined
       let session: RuntimeSession | undefined
       let runs: readonly HarnessRun[] = []
+      let installationCapabilities: HistoryFeed['installationCapabilities']
+      let shown: HistoryPaneStatus | undefined
       const publish = (status: HistoryPaneStatus) => {
         if (closed || !fence.isCurrent()) return
+        shown = status
         const state = stream?.state()
         setFeed({
           key: current,
@@ -364,8 +370,14 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
           confirmed: stream ? replayProven(stream) : false,
           ...(session ? { session } : {}),
           runs,
+          ...(installationCapabilities ? { installationCapabilities } : {}),
         })
       }
+      // Beside the history, never ahead of it: the inventory can take a while to read.
+      void readCapabilities(fence).then((capabilities) => {
+        installationCapabilities = capabilities
+        if (capabilities && shown) publish(shown)
+      })
       void (async () => {
         try {
           const [record, page] = await Promise.all([
@@ -475,6 +487,7 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
             : undefined
         }
         resumingRun={resumingRun()}
+        installationCapabilities={current()?.installationCapabilities}
         notice={notice()}
         focusEventId={
           focus()?.sessionId === context().runtimeSessionId ? focus()?.eventId : undefined
