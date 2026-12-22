@@ -438,9 +438,10 @@ test('the answer is sent once while it is sending', async () => {
 })
 
 const digest = `sha256:${'a'.repeat(64)}`
-const approvalClient = (answered: unknown[]) =>
+const approvalClient = (answered: unknown[], payload: object = {}, client: object = {}) =>
   ({
     ...quietClient,
+    ...client,
     getChannelLeadTurns: async () => ({
       leadTurns: [
         {
@@ -464,6 +465,7 @@ const approvalClient = (answered: unknown[]) =>
               prompt: 'Push the release tag',
               effectDigest: digest,
               eligibility: { eligible: true, command: 'pi-durable.lead.approval-answer' },
+              ...payload,
             },
           },
         ],
@@ -511,6 +513,48 @@ test.each([
       },
     ],
   ])
+})
+
+test('a machine change names its machine from the workspace’s machines', async () => {
+  const answered: unknown[] = []
+  const reads: string[] = []
+  const { tasks } = source([task({ id: 'a', conversation: { channelId: 'c' } })])
+  const client = approvalClient(
+    answered,
+    {
+      prompt: 'Type into a terminal on a machine: "ls"',
+      standingRule: {
+        tool: 'octy-machines',
+        action: 'peer.terminal.write',
+        scope: 'machine:node_ab12',
+        label: 'Type into a terminal on this machine',
+        short: 'type into a terminal here',
+      },
+    },
+    {
+      listRuntimeNodes: async (workspaceId: string) => {
+        reads.push(workspaceId)
+        return {
+          nodes: [
+            {
+              controlPlaneRuntimeNodeRefId: 'node_ab12',
+              displayName: 'Studio Mac',
+              pairingState: 'paired',
+            },
+          ],
+        }
+      },
+    }
+  )
+  mount({ client, tasks, isOwner: true })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  await shows('Type into a terminal on Studio Mac: "ls"')
+  expect(text()).not.toContain('on a machine')
+  expect(reads).toEqual(['w'])
+  buttonNamed('Allow once: Type into a terminal on Studio Mac: "ls"')!.click()
+  await until(() => answered.length === 1, 'the approval')
+  expect(answered[0]).toMatchObject(['w', { approvalId: 'ap1', effectDigest: digest }])
 })
 
 const memoryProposal = (state: 'pending_approval' | 'reconciliation_required') =>

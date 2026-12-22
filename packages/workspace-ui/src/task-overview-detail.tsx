@@ -34,6 +34,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import { AgentSubtask } from './agent-subtask'
 import { childHandoff, subagentProgress } from './agent-subtask-handoff'
 import type { AgentTasksPort } from './agent-tasks-port'
+import { useMachineNamedEvents } from './approval-machine-name'
 import {
   LeadApprovalDecision,
   pendingLeadApprovals,
@@ -206,6 +207,12 @@ export function TaskOverviewDetail(props: {
     progressSource() ? (turn()?.dispatchId ?? undefined) : undefined
   )
   const progress = useLeadTurnEvents({ dispatchId: progressDispatch, source: progressSource })
+  // The turn's events, with each machine change naming its machine.
+  const events = useMachineNamedEvents({
+    client: () => props.client,
+    workspaceId: () => props.workspaceId,
+    events: progress.events,
+  })
   const childIntent = createMemo(() => (turn()?.dispatchId ? turn()!.intentId : undefined))
   const children = useLeadChildren({
     client: props.client,
@@ -223,7 +230,7 @@ export function TaskOverviewDetail(props: {
         }))
       : []
   }
-  const approvals = () => pendingLeadApprovals(progress.events())
+  const approvals = () => pendingLeadApprovals(events())
   const waitingOnYou = () =>
     props.item.status === 'needs_input' ||
     taskTurnSignal(turn()?.state) === 'awaiting_input' ||
@@ -589,7 +596,7 @@ export function TaskOverviewDetail(props: {
                                   }}
                                 />
                                 <LeadTurnTranscript
-                                  events={progress.events()}
+                                  events={events()}
                                   state={progress.state()}
                                   onAnswerQuestion={answerQuestion}
                                   clampProse
@@ -604,7 +611,7 @@ export function TaskOverviewDetail(props: {
                   {/* No step to hang the work under: the turn's work follows the checklist. */}
                   <Show when={!focusStepId() && turn()?.dispatchId}>
                     <LeadTurnTranscript
-                      events={progress.events()}
+                      events={events()}
                       state={progress.state()}
                       onAnswerQuestion={answerQuestion}
                       clampProse

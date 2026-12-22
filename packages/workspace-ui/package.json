@@ -130,6 +130,13 @@
       "import": "./dist/cortana-add-on.js",
       "default": "./dist/cortana-add-on.js"
     },
+    "./approval-machine-name": {
+      "types": "./dist/approval-machine-name.d.ts",
+      "solid": "./src/approval-machine-name.ts",
+      "development": "./src/approval-machine-name.ts",
+      "import": "./dist/approval-machine-name.js",
+      "default": "./dist/approval-machine-name.js"
+    },
     "./lead-approval-decision": {
       "types": "./dist/lead-approval-decision.d.ts",
       "solid": "./src/lead-approval-decision.tsx",

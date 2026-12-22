@@ -1,5 +1,11 @@
 import { ApiClientError } from '@adea-ai/api-client'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+import {
+  approvalMachineId,
+  nameApprovalMachines,
+  readMachineNames,
+  type MachineNames,
+} from '@adea-ai/workspace-ui/approval-machine-name'
 import { pendingLeadApprovals } from '@adea-ai/workspace-ui/lead-approval-decision'
 
 import { remoteClient } from './remote-client'
@@ -55,6 +61,8 @@ type TurnEvents = Readonly<{
   channel: Readonly<{ id: string; title: string }>
   dispatchId: string
   events: readonly RuntimeEvent[]
+  /** The workspace's machines by name, read when a machine change waits. */
+  machineNames?: MachineNames
 }>
 
 /** Every pending approval across the turns read, oldest turn first as listed, without repeats. */
@@ -62,7 +70,10 @@ export function remoteApprovals(turns: readonly TurnEvents[]): RemoteApproval[] 
   const approvals: RemoteApproval[] = []
   const seen = new Set<string>()
   for (const turn of turns)
-    for (const approval of pendingLeadApprovals(turn.events)) {
+    for (const approval of nameApprovalMachines(
+      pendingLeadApprovals(turn.events),
+      turn.machineNames ?? new Map()
+    )) {
       const key = `${turn.workspace.id}:${turn.dispatchId}:${approval.approvalId}`
       if (seen.has(key)) continue
       seen.add(key)
@@ -143,7 +154,10 @@ async function workspaceTurns(
       )
     })
   )
-  return perChannel.flat()
+  const turns = perChannel.flat()
+  if (!turns.some((turn) => pendingLeadApprovals(turn.events).some(approvalMachineId))) return turns
+  const machineNames = await readMachineNames(client, workspace.id)
+  return turns.map((turn) => ({ ...turn, machineNames }))
 }
 
 /** Loads every pending approval across the account's workspaces, and each workspace's access. */
