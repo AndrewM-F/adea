@@ -1,5 +1,6 @@
 import { readDatabaseUrl, type DatabaseEnvironment } from '@adea-ai/db/config'
 
+import { servedByRunner } from './request-runner'
 import { workerBindings } from './worker-bindings'
 import { runtimeEnvironment } from './effect/runtime-config'
 
@@ -54,8 +55,10 @@ export function shouldRegisterDatabaseShutdownHooks(): boolean {
  * Workers-to-Hyperdrive connections are automatically cleaned up when the request or invocation
  * ends", hyperdrive/concepts/connection-lifecycle). Closing it ourselves cost every request a
  * Terminate write and Postgres.js's teardown, inside the CPU limit. Everywhere else (Bun tests,
- * scripts, a Node server) nothing closes the socket for us, so the scope closes it as before.
+ * scripts, a Node server) nothing closes the socket for us, so the scope closes it as before. A
+ * runner object (`request-runner.ts`) is such a place too: its context lives across requests, so a
+ * client left open would hold its connection until the database refused new ones.
  */
 export function shouldCloseDatabaseWithRequest(): boolean {
-  return !isWorkersRuntime()
+  return !isWorkersRuntime() || servedByRunner()
 }

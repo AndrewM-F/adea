@@ -220,9 +220,14 @@ describe('cloudflare.config.ts preview isolation', () => {
       worker: 'octy-web',
       exportName: 'PasswordHasher',
     })
+    expect(production.worker.env.REQUEST_RUNNER).toMatchObject({
+      worker: 'octy-web',
+      exportName: 'RequestRunner',
+    })
     expect(Object.keys(production.worker.exports ?? {})).toEqual([
       'PiDeviceRelay',
       'PasswordHasher',
+      'RequestRunner',
     ])
     const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
     const wrangler = JSON.parse(
@@ -235,11 +240,13 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(wrangler.durable_objects.bindings).toEqual([
       { name: 'PI_DEVICE_RELAY', class_name: 'PiDeviceRelay' },
       { name: 'PASSWORD_HASHER', class_name: 'PasswordHasher' },
+      { name: 'REQUEST_RUNNER', class_name: 'RequestRunner' },
     ])
     expect(wrangler.exports).toEqual(production.worker.exports)
     expect(wrangler.exports).toEqual({
       PiDeviceRelay: { type: 'durable-object', storage: 'sqlite' },
       PasswordHasher: { type: 'durable-object', storage: 'sqlite' },
+      RequestRunner: { type: 'durable-object', storage: 'sqlite' },
     })
     expect(wrangler.migrations).toBeUndefined()
   })
@@ -326,6 +333,7 @@ describe('cloudflare.config.ts preview isolation', () => {
       'AUTH_RESEND_API_KEY',
       'AUTH_SECRET',
       'AUTH_TRUSTED_ORIGINS',
+      'CF_VERSION_METADATA',
       'CONTROL_PLANE_API',
       'CONTROL_PLANE_ORIGIN',
       'CONTROL_PLANE_SIGNING_ISSUER',
@@ -336,6 +344,7 @@ describe('cloudflare.config.ts preview isolation', () => {
       'HYPERDRIVE',
       'PASSWORD_HASHER',
       'PI_DEVICE_RELAY',
+      'REQUEST_RUNNER',
     ])
     expect(production.AUTH_HYPERDRIVE).toEqual({
       type: 'hyperdrive',

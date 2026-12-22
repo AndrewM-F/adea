@@ -11,6 +11,7 @@
  */
 import type { PasswordHasherNamespace } from './password-hasher'
 import type { RelayNamespace } from './pi-device-relay'
+import type { RequestRunnerNamespace } from './request-runner'
 import { Data, Effect } from 'effect'
 import { runEffectPromise } from './effect/promise-boundary'
 
@@ -25,6 +26,10 @@ export interface WorkerBindings {
   PI_DEVICE_RELAY?: RelayNamespace
   /** Better Auth's scrypt, off the request's CPU budget (`server/password-hasher`). */
   PASSWORD_HASHER?: PasswordHasherNamespace
+  /** The objects that serve requests, off the Worker's CPU budget (`server/request-runner`). */
+  REQUEST_RUNNER?: RequestRunnerNamespace
+  /** The deployed version, which names its runner object. */
+  CF_VERSION_METADATA?: { id?: string }
   AUTH_EMAIL?: SendEmail
   HYPERDRIVE?: { connectionString?: string | undefined }
   /** The per-address budget of the guest link routes (`server/effect/guest-shares`, #409). */

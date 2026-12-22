@@ -291,6 +291,44 @@ refresh. These changes reduce client/store work in local fixtures; production
 CPU, subrequests and Hyperdrive changes require post-rollout observations. The
 `exceededResources` status alone does not identify a CPU-only failure.
 
+### Requests run in a Durable Object
+
+Workers Free allows a Worker invocation 10 ms of CPU. An authenticated request needs about that much
+for the database driver alone, so sustained use was refused with empty 503s (`exceededResources`).
+The Worker therefore hands each request to a `RequestRunner` Durable Object
+(`src/server/request-runner.ts`), whose invocations have their own 30 s budget, and which runs the
+same handler with the same authentication. The Worker serves these itself: preflights, WebSocket
+upgrades, the workspace event stream, the simulator's routes and every guest link path, however its
+letters are encoded.
+
+- **Deploys.** Each deployed version has an object of its own, named after `CF_VERSION_METADATA`. An
+  active object keeps its old code for up to 300 s after a deploy, so a shared one would go on
+  rendering the old asset names. `code_update_strategy` is not used: it applies to the whole Worker
+  and would reset the machines' `PiDeviceRelay` sockets. An object that finds itself on another
+  version's code runs nothing and says so, and the Worker serves the request.
+- **When the object fails.** The Worker serves a read itself. It serves a write itself only if the
+  object certainly did not start it (Cloudflare turned it away, or the object was on another
+  version) and the body was at most 64 KiB with a declared length, because handing a request over
+  uses up its body and the Worker keeps a copy of small ones only. Any other write answers 503 and is
+  never run twice.
+- **Object requests.** The account's free allowance is 100,000 a day, shared with `PiDeviceRelay` and
+  `PasswordHasher`. The runners stop at 60,000 together (UTC day) and the Worker takes over until the
+  next day. Each stores its count within 5 s of a request, before it can go idle; a reset loses those
+  seconds at most. A registry object lists the day's versions so that their counts add up.
+- **Object duration.** The free allowance is 13,000 GB-s a day for the whole account, not for each
+  object. A runner that is awake all day uses 11,059 of it, which leaves 1,941 for `PiDeviceRelay`,
+  `PasswordHasher` and the overlap of two versions after a deploy. The whole account used 16 to 36 a
+  day on Dec 20 and 21, before the runner. If the allowance is spent, every object call fails until
+  00:00 UTC, the relay's included, so watch it after each change that adds object time.
+
+Unlike a Worker invocation, an object does not close sockets when a request ends, so the request
+scope closes the database client there (`shouldCloseDatabaseWithRequest`).
+
+**Rolling back.** Once a deploy has created the `RequestRunner` class, Cloudflare refuses a rollback
+to any version from before it. To turn the runner off, roll forward: remove the `REQUEST_RUNNER`
+binding from `cloudflare.config.ts` and `wrangler.jsonc`, keep the class and its `exports` entry, and
+deploy. The Worker then serves every request itself.
+
 ## Octy at octy.ink
 
 `octy.ink` serves Octy only. Every page needs a signed-in account (and the

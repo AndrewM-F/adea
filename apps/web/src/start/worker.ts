@@ -1,4 +1,4 @@
-import { env, waitUntil } from 'cloudflare:workers'
+import { DurableObject, env, waitUntil } from 'cloudflare:workers'
 import handler, { createServerEntry } from '@tanstack/solid-start/server-entry'
 import { Effect } from 'effect'
 
@@ -9,11 +9,19 @@ import { WORKSPACE_LANE } from '../lib/workspace-lane'
 import { captureWaitUntil } from '../server/background-task'
 import { provideRequestDatabase } from '../server/database'
 import {
+  registerRunner,
+  RunnerCount,
+  runInRunner,
+  servedByOthers,
+  serveOnRunner,
+} from '../server/request-runner'
+import {
   readRemoteEntryAccessEffect,
   readWorkspaceEntryAccessEffect,
 } from '../server/workspace-entry-access'
 import { productionEntryAccessDependencies } from '../server/workspace-principal-edge'
 import {
+  type WorkerBindings,
   captureWorkerBindings,
   hydrateSecretStoreBindings,
   workerBindings,
@@ -189,8 +197,64 @@ async function handleRequest(request: Request, opts: ServerEntryOptions): Promis
   }
 }
 
+/**
+ * Serves requests with the same handler as the Worker, on a Durable Object's own CPU budget
+ * (`src/server/request-runner.ts`). It is reached only through the Worker's binding, and it stores
+ * nothing but the day's request count and version names: every request is authenticated, authorized
+ * and answered as the Worker would.
+ */
+export class RequestRunner extends DurableObject {
+  readonly #count = new RunnerCount(this.ctx.storage, (day) => {
+    const { runners, name } = this.#runner()
+    return runners && name ? servedByOthers(runners, name, day) : Promise.resolve(0)
+  })
+
+  constructor(ctx: DurableObjectState, workerEnv: Cloudflare.Env) {
+    super(ctx, workerEnv)
+    void ctx.blockConcurrencyWhile(() => this.#count.load())
+  }
+
+  #runner() {
+    const { REQUEST_RUNNER: runners, CF_VERSION_METADATA: version } = runnerBindings(this.env)
+    return { runners, version, name: this.ctx.id.name }
+  }
+
+  override fetch(request: Request): Promise<Response> {
+    const { name, version } = this.#runner()
+    return runInRunner({ name, version, count: this.#count }, () => serverEntry.fetch(request))
+  }
+
+  registerToday(day: number, name: string): Promise<readonly string[]> {
+    return registerRunner(this.ctx.storage, day, name)
+  }
+
+  servedOn(day: number): number {
+    return this.#count.on(day)
+  }
+}
+
+const runnerBindings = (bindings: unknown) =>
+  bindings as Pick<WorkerBindings, 'REQUEST_RUNNER' | 'CF_VERSION_METADATA'>
+
+/** Hands the request to a runner object, or serves it here when no runner does. */
+async function fetchOnRunner(request: Request): Promise<Response> {
+  // The guest origin never touches a Durable Object (docs/specs/guest-access-threat-model.md).
+  const guestOrigin = guestLinkOrigin(runtimeEnvironment())
+  if (guestOrigin && new URL(request.url).host === new URL(guestOrigin).host)
+    return serverEntry.fetch(request)
+  const { REQUEST_RUNNER: runners, CF_VERSION_METADATA: version } = runnerBindings(env)
+  let served: Response | Request
+  try {
+    served = await serveOnRunner(request, runners, version)
+  } catch {
+    // The runner may have run this write, or its body is gone; it is never sent twice.
+    return failure(503, 'Workspace entry is temporarily unavailable')
+  }
+  return served instanceof Response ? served : serverEntry.fetch(served)
+}
+
 export default {
-  fetch: serverEntry.fetch,
+  fetch: fetchOnRunner,
   /**
    * The hourly cron (`triggers` in wrangler.jsonc and cloudflare.config.ts): sweeps ended guest
    * links so their ciphertext does not outlive expiry on an idle relay (adea#409, F1). Loaded on

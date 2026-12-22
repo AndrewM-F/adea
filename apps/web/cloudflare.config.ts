@@ -190,6 +190,12 @@ export function productionEnv() {
     // Better Auth's scrypt (src/server/password-hasher.ts), production only: on Workers Free a
     // password hash exceeds the request's 10 ms CPU limit. Stores nothing. Mirrored in wrangler.jsonc.
     PASSWORD_HASHER: bindings.durableObject({ worker: 'octy-web', exportName: 'PasswordHasher' }),
+    // Serves requests off the Worker's 10 ms CPU limit (src/server/request-runner.ts), production
+    // only. Stores only its daily request count. Mirrored in wrangler.jsonc.
+    REQUEST_RUNNER: bindings.durableObject({ worker: 'octy-web', exportName: 'RequestRunner' }),
+    // The deployed version's id, which names its RequestRunner object, so a deploy serves from new
+    // code at once. Mirrored in wrangler.jsonc.
+    CF_VERSION_METADATA: bindings.versionMetadata(),
     // The per-address budget of the guest link routes (#409, src/server/effect/guest-shares.ts):
     // counts only, keyed by a digest of the address, nothing stored. Mirrored in wrangler.jsonc.
     GUEST_SHARE_LIMITER: bindings.rateLimit(GUEST_SHARE_LIMIT),
@@ -207,6 +213,7 @@ const PRODUCTION_DATABASE_REGION = 'gcp:us-east4'
 export const productionExports = {
   PiDeviceRelay: exports.durableObject({ storage: 'sqlite' }),
   PasswordHasher: exports.durableObject({ storage: 'sqlite' }),
+  RequestRunner: exports.durableObject({ storage: 'sqlite' }),
 }
 
 export default defineConfig(({ isPreview, mode }) => {

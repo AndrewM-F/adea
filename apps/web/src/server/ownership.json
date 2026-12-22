@@ -116,6 +116,7 @@
   "read-state-input.ts": "promise-legacy",
   "read-state-request.ts": "boundary-route-helper",
   "relay-access-cache.ts": "promise-legacy",
+  "request-runner.ts": "promise-legacy",
   "request-scope.ts": "effect-core",
   "retention-receipt-request.ts": "boundary-route-helper",
   "retention-status-request.ts": "boundary-route-helper",

@@ -3,8 +3,10 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import {
   resolveDatabaseConnection,
   resolveDatabaseConnectionString,
+  shouldCloseDatabaseWithRequest,
   shouldRegisterDatabaseShutdownHooks,
 } from '../src/server/database-connection'
+import { runInRunner } from '../src/server/request-runner'
 import { captureWorkerBindings } from '../src/server/worker-bindings'
 
 const VALID_URL = 'postgresql://app:secret@db.example.com:5432/agent_hq?sslmode=require'
@@ -57,5 +59,25 @@ describe('database connection resolution', () => {
 
   test('registers shutdown hooks outside the Workers runtime', () => {
     expect(shouldRegisterDatabaseShutdownHooks()).toBe(true)
+  })
+
+  // A runner object outlives its requests: a client nothing closes would hold its connection until
+  // PostgreSQL refuses new ones.
+  test('on Workers the invocation closes the client, and in a runner object the request does', async () => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { userAgent: 'Cloudflare-Workers' },
+    })
+    try {
+      expect(shouldCloseDatabaseWithRequest()).toBe(false)
+      const answer = await runInRunner({ version: undefined, count: { add: () => null } }, () =>
+        Response.json(shouldCloseDatabaseWithRequest())
+      )
+      expect(await answer.json()).toBe(true)
+    } finally {
+      if (real) Object.defineProperty(globalThis, 'navigator', real)
+      else Reflect.deleteProperty(globalThis, 'navigator')
+    }
   })
 })
