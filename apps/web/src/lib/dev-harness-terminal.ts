@@ -148,11 +148,21 @@ export async function launchDefaultHarnessTerminal(
         ? { harnessId: wanted }
         : {}
   )
+  if (!choice && input.harness !== undefined)
+    return {
+      ok: false,
+      message: `${input.harness} cannot start on this machine`,
+      notLaunchable: true,
+    }
   if (!choice)
     return { ok: false, message: 'no harness is installed on this machine', noHarness: true }
   // A harness asked for by name starts as itself or not at all, never as another one.
   if (input.harness !== undefined && choice.installation.family !== input.harness)
-    return { ok: false, message: `${input.harness} is not installed on this machine` }
+    return {
+      ok: false,
+      message: `${input.harness} is not installed on this machine`,
+      notLaunchable: true,
+    }
 
   // The launch is fenced on the session's generation, read fresh: it was just created.
   const listed = await beforeAbort(

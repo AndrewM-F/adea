@@ -12,6 +12,8 @@ export type DevOpenRequest = Readonly<{
   projectId?: string
   /** The terminal the waiting program runs in; its pane takes focus. */
   terminalId?: string
+  /** `terminalId` is where the session's agent now runs: a pane opens for it when none shows it. */
+  agent?: true
   at: number
 }>
 

@@ -52,7 +52,13 @@ import {
 import { executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
 
 /** Where a "Go to" or a finished resume sends the host: open this session. */
-export type HistorySessionTarget = Readonly<{ projectId: string; runtimeSessionId: string }>
+export type HistorySessionTarget = Readonly<{
+  projectId: string
+  runtimeSessionId: string
+  /** The terminal to show there; with `agent`, the one the session's agent now runs in. */
+  terminalId?: string
+  agent?: true
+}>
 
 export type SessionHistorySectionProps = {
   context: DevUtilityContextReader
@@ -208,9 +214,6 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
               ...result,
               installationCapabilities: new Map(
                 installations.items.map((item) => [item.id, item.capabilities] as const)
-              ),
-              installationFamilies: new Map(
-                installations.items.map((item) => [item.id, item.family] as const)
               ),
             }
           : result

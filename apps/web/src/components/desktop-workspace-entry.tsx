@@ -109,6 +109,7 @@ import {
   createWorkspaceRequestGuard,
   createStartupRestoreHandoff,
   openRestoredWithRetry,
+  openSignedInWorkspace,
   watchStartupWorkspaceActivity,
   transitionDesktopWorkspaceIdentity,
   loadTemporaryWorkspaceCredential,
@@ -552,7 +553,26 @@ export function DesktopWorkspaceEntry(props: {
         if (sessionState.status !== 'authenticated') throw new Error('Authentication failed')
         setAccountGoneNotice(false)
         setSignInIssue(undefined)
-        await openWorkspace(sessionState.session)
+        const signedIn = sessionState.session
+        // The sign-in is saved from here on. A workspace that does not open is reported as that,
+        // never as a sign-in to repeat.
+        let epoch = identityEpoch
+        const unopened = await openSignedInWorkspace({
+          open: () => {
+            const opened = openWorkspace(signedIn)
+            epoch = identityEpoch
+            return opened
+          },
+          isCurrent: () => !disposed && identityEpoch === epoch,
+        })
+        if (unopened) {
+          void invoke('desktop_auth_note_failure', { reason: 'workspace_not_opened' }).catch(
+            () => undefined
+          )
+          setSession(signedIn)
+          setStatus('offline')
+          setMessage(desktopWorkspaceFailureMessage(unopened.error))
+        }
       } catch (error) {
         const failure = desktopSignInFailure(error)
         // The reason code (and HTTP status) only, never the callback or the server's answer, goes

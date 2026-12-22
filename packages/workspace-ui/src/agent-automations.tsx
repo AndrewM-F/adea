@@ -382,6 +382,13 @@ export function AgentAutomations(props: {
       values[input.name] = input.type === 'boolean' ? false : ''
     setInputs(values)
   }
+  /** Ends a run: its agent, if one is working, is stopped, and no other starts. */
+  const cancelRun = async (run: AutomationRun) => {
+    const workspaceId = props.workspaceId
+    if (!workspaceId) return
+    await act(`cancel:${run.runId}`, () => props.service.cancel(workspaceId, run.runId))
+    await readRuns(run.automationId)
+  }
   const submitInputs = (automation: Automation) => {
     const typed = inputs() ?? {}
     const values: Record<string, string | number | boolean> = {}
@@ -574,6 +581,7 @@ export function AgentAutomations(props: {
         link.kind === 'task' ? props.onOpenTask?.(link.taskId) : props.onOpenSession?.(link.id)
       }
       onRunNow={() => runNow(automation())}
+      onCancelRun={(run) => void cancelRun(run)}
       onInput={(name, value) => setInputs((typed) => ({ ...typed, [name]: value }))}
       onSubmitInputs={() => submitInputs(automation())}
       onCancelInputs={() => setInputs(undefined)}
@@ -807,6 +815,7 @@ function AutomationDetail(props: {
   linkable: (link: RunLink) => boolean
   onOpenLink: (link: RunLink) => void
   onRunNow: () => void
+  onCancelRun: (run: AutomationRun) => void
   onInput: (name: string, value: string | boolean) => void
   onSubmitInputs: () => void
   onCancelInputs: () => void
@@ -1112,18 +1121,22 @@ function AutomationDetail(props: {
                       </span>
                     )
                     return (
-                      <li data-run-id={run().runId} data-run-tone={outcome().tone}>
+                      <li
+                        class="flex min-w-0 items-center gap-1"
+                        data-run-id={run().runId}
+                        data-run-tone={outcome().tone}
+                      >
                         <Show
                           when={link()}
                           fallback={
-                            <div class="flex min-w-0 items-center px-2 py-1.5">{line()}</div>
+                            <div class="flex min-w-0 flex-1 items-center px-2 py-1.5">{line()}</div>
                           }
                         >
                           {(target) => (
                             <Button
                               type="button"
                               variant="ghost"
-                              class="h-auto w-full min-w-0 justify-start"
+                              class="h-auto min-w-0 flex-1 justify-start"
                               data-run-link={target().kind}
                               aria-label={`${outcome().text}, ${target().kind === 'task' ? 'open task' : 'open in Dev'}`}
                               onClick={() => props.onOpenLink(target())}
@@ -1132,6 +1145,18 @@ function AutomationDetail(props: {
                               <ChevronRight aria-hidden="true" />
                             </Button>
                           )}
+                        </Show>
+                        <Show when={outcome().tone === 'active'}>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            class="shrink-0"
+                            disabled={busy()}
+                            onClick={() => props.onCancelRun(run())}
+                          >
+                            Cancel run
+                          </Button>
                         </Show>
                       </li>
                     )

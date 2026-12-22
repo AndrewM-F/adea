@@ -119,7 +119,7 @@ const fast: ApiAgentModelProfile = {
 
 describe('named model profiles (adea#437)', () => {
   test('the pickers list each named profile after Octy and select the Agent’s own', () => {
-    const options = agentProfileOptions(undefined, [fast])
+    const options = agentProfileOptions(undefined, { profiles: [fast], state: 'ready' })
     expect(options.map((option) => option.label)).toEqual(['Octy', 'Fast'])
     expect(options[0]!.modelProfileId).toBeNull()
     expect(options[1]).toMatchObject({

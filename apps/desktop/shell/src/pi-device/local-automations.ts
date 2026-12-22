@@ -81,8 +81,32 @@ export type AutomationStepReport = Readonly<{
   output?: Readonly<Record<string, string | number | boolean>>
 }>
 
+/** One step's evidence, as far as the step worker reads it. */
+export type AutomationStepEvidence = Readonly<{
+  stepId: string
+  kind?: string
+  state?: string
+  failureCode?: string
+  output?: unknown
+}>
+
+/** A run as the host has it now: its state and its steps' evidence. */
+export type AutomationRunEvidence = Readonly<{
+  state: string
+  steps: readonly AutomationStepEvidence[]
+}>
+
 /** The step worker's own lane to the host: never reachable from the window. */
 export type AutomationStepLane = Readonly<{
+  /**
+   * Which built-in automation this is, or undefined for one of the person's own. Rejects when the
+   * host does not say, so a caller never takes an unknown automation for the person's own.
+   */
+  builtIn(workspaceId: string, workflowId: string): Promise<string | undefined>
+  /** One run as it is now. Rejects when the host does not have it or does not answer. */
+  readRun(workspaceId: string, workflowId: string, runId: string): Promise<AutomationRunEvidence>
+  /** Cancels a run, so none of its steps is handed out again. */
+  cancelRun(workspaceId: string, runId: string): Promise<void>
   /** The next agent step for this machine to run, or undefined when none waits. */
   claim(workspaceId: string): Promise<Record<string, unknown> | undefined>
   report(workspaceId: string, report: AutomationStepReport): Promise<void>
@@ -526,6 +550,37 @@ export function createAutomationsHost(options: {
     async claim(workspaceId) {
       const data = await send(runningHost(workspaceId), CLAIM, {})
       return isRecord(data.claim) ? data.claim : undefined
+    },
+    async builtIn(workspaceId, workflowId) {
+      const route = ROUTES.get!
+      const fields = route.shape({ workflowId })
+      if (!fields) throw new AutomationRefusal('invalid_request')
+      const { workflow } = await send(runningHost(workspaceId), route, fields)
+      if (!isRecord(workflow) || workflow.workflowId !== workflowId)
+        throw new AutomationRefusal('corrupt_state')
+      if (workflow.origin === undefined && workflow.builtIn === undefined) return undefined
+      return typeof workflow.builtIn === 'string' ? workflow.builtIn : 'unknown'
+    },
+    async readRun(workspaceId, workflowId, runId) {
+      const route = ROUTES.runs!
+      const fields = route.shape({ workflowId })
+      if (!fields) throw new AutomationRefusal('invalid_request')
+      const { runs } = await send(runningHost(workspaceId), route, fields)
+      const run = (Array.isArray(runs) ? runs : []).find(
+        (entry) => isRecord(entry) && entry.runId === runId
+      )
+      if (!isRecord(run) || typeof run.state !== 'string')
+        throw new AutomationRefusal('corrupt_state')
+      const steps = (Array.isArray(run.steps) ? run.steps : []).filter(
+        (step): step is AutomationStepEvidence => isRecord(step) && typeof step.stepId === 'string'
+      )
+      return { state: run.state, steps }
+    },
+    async cancelRun(workspaceId, runId) {
+      const route = ROUTES.cancel!
+      const fields = route.shape({ runId })
+      if (!fields) throw new AutomationRefusal('invalid_request')
+      await send(runningHost(workspaceId), route, fields)
     },
     async report(workspaceId, report) {
       await send(runningHost(workspaceId), REPORT, { ...report })

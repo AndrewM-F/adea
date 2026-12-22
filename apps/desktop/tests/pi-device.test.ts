@@ -25,6 +25,7 @@ import {
   type VaultKeyStore,
 } from '../shell/src/dev-runtime/vault'
 import { resolveBootCredentialStore } from '../shell/src/bun/boot-credential-store'
+import { CredentialStorePendingError } from '../shell/src/desktop-auth-store'
 import { signPiDeviceAssertion } from '../shell/src/pi-device/assertion'
 import {
   PI_HOST_READY_RECHECK_MS,
@@ -1459,6 +1460,32 @@ describe('Pi device manager', () => {
     // A different session is a different scope, and that one does restart.
     state.session = { ...session, sessionId: 'session-2' }
     expect(await instance.reconcile()).toBe('running')
+    expect(stopped).toContain('host')
+    await instance.stop()
+  })
+
+  test('a sign-in still being saved keeps the host; a store that failed stops it', async () => {
+    let read: 'ok' | 'pending' | 'failed' = 'ok'
+    const { instance, stopped, started } = manager({
+      readSession: () => {
+        if (read === 'pending') throw new CredentialStorePendingError()
+        if (read === 'failed') throw new Error('credential store unavailable')
+        return session
+      },
+      sessionSettled: async () => {
+        await Promise.resolve()
+        if (read === 'pending') read = 'ok'
+      },
+    })
+    expect(await instance.reconcile()).toBe('running')
+    const before = started.length
+    read = 'pending'
+    expect(await instance.reconcile()).toBe('running')
+    expect(stopped).toEqual([])
+    expect(started).toHaveLength(before)
+
+    read = 'failed'
+    expect(await instance.reconcile()).toBe('credential_store_unavailable')
     expect(stopped).toContain('host')
     await instance.stop()
   })

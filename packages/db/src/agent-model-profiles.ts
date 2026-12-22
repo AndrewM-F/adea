@@ -2,7 +2,7 @@
 // profile names a model on the workspace's machine and an optional effort; it never holds a key,
 // a permission, memory or history. An Agent picks one (`agents.model_profile_id`).
 import type { AgentSummary, UserPrincipalRef } from '@adea-ai/types'
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, ne, sql } from 'drizzle-orm'
 
 import { getAgentForUser } from './agents'
 import type { AgentHqDatabase } from './connection'
@@ -82,13 +82,17 @@ export async function listAgentModelProfiles(
   principal: UserPrincipalRef
 ): Promise<readonly AgentModelProfileRecord[]> {
   await requireMember(database, workspaceId, principal)
+  // A join, not a subquery: Drizzle leaves the table off columns inside a one-table select's `sql`,
+  // so a subquery compared `model_profile_id` with the Agent's own id and always counted none.
   const rows = await database
-    .select({
-      profile: agentModelProfiles,
-      agentCount: sql<number>`(select count(*)::int from ${agents} where ${agents.modelProfileId} = ${agentModelProfiles.id} and ${agents.lifecycleState} <> 'archived')`,
-    })
+    .select({ profile: agentModelProfiles, agentCount: sql<number>`count(${agents.id})::int` })
     .from(agentModelProfiles)
+    .leftJoin(
+      agents,
+      and(eq(agents.modelProfileId, agentModelProfiles.id), ne(agents.lifecycleState, 'archived'))
+    )
     .where(eq(agentModelProfiles.workspaceId, workspaceId))
+    .groupBy(agentModelProfiles.id)
     .orderBy(asc(sql`lower(${agentModelProfiles.name})`), asc(agentModelProfiles.id))
   return rows.map(({ profile, agentCount }) =>
     Object.freeze({

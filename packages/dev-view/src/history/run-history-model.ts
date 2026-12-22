@@ -8,7 +8,11 @@
 // DTO). Resume lineage is shown as generation counts, matching the
 // resume-as-new-generation substrate.
 import type { HarnessRun } from '@adea-ai/types/dev-runtime'
-import { harnessStatusLabel } from '../agents/harness-status-model'
+import {
+  harnessStatusLabel,
+  lacksConversation,
+  RESUME_UNRECORDED_COPY,
+} from '../agents/harness-status-model'
 
 export type RunHistoryRow = Readonly<{
   runId: string
@@ -29,6 +33,8 @@ export type RunHistoryRow = Readonly<{
   /** True when this run is resumable (a terminal, non-cancelled ending). */
   resumable: boolean
   resumeReason: 'available' | 'cancelled' | 'missing_start' | 'non_terminal' | 'unknown_state'
+  /** Why nothing can reopen an ended run that recorded no conversation, as the Agents pane says. */
+  note?: string
 }>
 
 /** Bounded newest-first history rows; `nowMs` is injected for pure tests. */
@@ -65,6 +71,7 @@ export function buildRunHistoryRows(
       generation: run.generation,
       resumable: isResumable(run),
       resumeReason: resumeReason(run),
+      ...(isResumable(run) && lacksConversation(run) ? { note: RESUME_UNRECORDED_COPY } : {}),
     }))
 }
 

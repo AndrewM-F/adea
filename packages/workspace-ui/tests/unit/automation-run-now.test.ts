@@ -176,7 +176,25 @@ describe('Run now on an automation with agent steps (Dec 21 walk: Morning brief 
   test('a failed run fails with a toast', () => {
     expect(
       automationRunToast('Morning brief', { kind: 'ended', run: run({ state: 'failed' }) })
-    ).toEqual({ tone: 'error', title: 'Morning brief failed. Nothing was posted.' })
+    ).toEqual({ tone: 'error', title: 'Morning brief failed. The run failed. Nothing was posted.' })
+    expect(
+      automationRunToast('Nightly', {
+        kind: 'ended',
+        run: run({
+          state: 'failed',
+          failure: { stepId: 'a', code: 'STEP_FAILED' },
+          steps: [
+            {
+              stepId: 'a',
+              kind: 'agent',
+              state: 'failed',
+              attempts: 1,
+              failureCode: 'STEP_AGENT_CANCELLED',
+            },
+          ],
+        }),
+      })?.title
+    ).toBe('Nightly failed. The agent was stopped. Nothing was posted.')
   })
 
   test('an automation with no agent step needs no worker and no payer', async () => {
@@ -192,5 +210,58 @@ describe('Run now on an automation with agent steps (Dec 21 walk: Morning brief 
     })
     expect(outcome.kind).toBe('ended')
     expect(s.calls).toEqual(['run', 'runs'])
+  })
+
+  test('the brief with no connected app starts nothing: no run, no payer, no agent (adea#446)', async () => {
+    const builtIn = { ...brief, builtInKind: 'morning-brief' } as Automation
+    for (const enabled of [true, false]) {
+      const s = service({ enabled })
+      const outcome = await runAutomationNow({
+        service: s.service,
+        workspaceId: 'w',
+        automation: builtIn,
+        inputs: {},
+        confirmPayer: async () => {
+          throw new Error('nobody pays for a run that does not start')
+        },
+      })
+      expect(s.calls).toEqual(['worker'])
+      expect(automationRunToast('Morning brief', outcome)).toEqual({
+        tone: 'error',
+        title: 'Nothing ran. No apps are connected for the brief to read.',
+      })
+    }
+    expect(automationRunBlockedCopy(builtIn, { enabled: true, briefSources: 0 })).toBeDefined()
+    expect(automationRunBlockedCopy(builtIn, { enabled: true, briefSources: 1 })).toBeUndefined()
+  })
+
+  test('check-ins skip the payer only where the shell says built-ins start no agent', async () => {
+    const checkIns = { ...brief, builtInKind: 'check-ins' } as Automation
+    for (const [contained, asked] of [
+      [true, 0],
+      [undefined, 1],
+    ] as const) {
+      const s = service()
+      let count = 0
+      await runAutomationNow({
+        service: {
+          ...s.service,
+          stepWorker: async () => ({
+            enabled: true,
+            worktreeId: 'wt',
+            ...(contained ? { builtInsContained: true } : {}),
+          }),
+        },
+        workspaceId: 'w',
+        automation: checkIns,
+        inputs: {},
+        confirmPayer: async () => {
+          count += 1
+          return true
+        },
+        sleep: async () => {},
+      })
+      expect(count).toBe(asked)
+    }
   })
 })

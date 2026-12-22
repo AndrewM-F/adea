@@ -2094,6 +2094,7 @@ const piDevice = createPiDeviceManager({
     isReleaseDesktopBuild(CLIENT_ROOT)
   ),
   readSession: loadDesktopSession,
+  sessionSettled: () => authStore.flushed?.() ?? Promise.resolve(),
   onHostedPairingFailed: (code) => {
     piRoute = undefined
     shellLog(
@@ -2327,6 +2328,8 @@ installShellExit({
     // Pop-outs are remembered for the next start; the capture shortcut is released.
     appWindows.closeAllForQuit()
     windowCapture.dispose()
+    // An agent this quit ends is not an agent the person stopped: its step is handed back.
+    automationStepWorker.stop()
     // A quitting shell stops answering later launches first, so an update's relaunch waits for
     // the port instead of exiting on this window.
     devControlServer?.close()

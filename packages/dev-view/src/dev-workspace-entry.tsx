@@ -101,7 +101,8 @@ import {
 import { chooseSplitPlacement } from './layout/placement'
 import type { DevPaneActionHandlers } from './layout/layout-view'
 import { AgentPaneSurface } from './layout/agent-pane-surface'
-import { paneAgentSurface, paneAgentTerminal } from './layout/pane-agents'
+import { agentTerminalMarks, paneAgentSurface, paneAgentTerminal } from './layout/pane-agents'
+import type { EndedPaneAgent } from './terminal/toolbar-menus'
 import type { LayoutStorage } from './layout/storage'
 import { devSessionTabsOn } from './layout/session-layout'
 import type { DevProjectNames, DevRuntimeService, DevWorkspaceProjection } from './platform'
@@ -216,7 +217,7 @@ import {
 import { HarnessMark } from './harness-mark'
 import type { CliAgent } from './terminal/agents'
 import { markNeedsYouSeen, needsYouUnseen } from './layout/needs-you'
-import { pendingDevOpen, settleDevOpen } from './layout/open-request'
+import { pendingDevOpen, requestDevSessionOpen, settleDevOpen } from './layout/open-request'
 import { layoutOwnerAfterEdit, reportSessionPanes, type SessionPane } from './layout/session-panes'
 import { terminalShellName } from './terminal/terminal-shells'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -427,6 +428,8 @@ export type DevHarnessTerminalLaunch =
       noHarness?: true
       /** The session's folder was refused (replaced, access removed, missing): no shell opens. */
       folderRefused?: true
+      /** The harness asked for is not one the host starts (its sign-in unverified): it is typed. */
+      notLaunchable?: true
     }>
 
 /** The session a chat surface renders. */
@@ -1915,6 +1918,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       return
     }
     const stillHere = () => selectedSession() === target.runtimeSessionId && hasRoom()
+    const ownPane = leafId !== undefined && leafId === agentLeafId()
     const showHarnessTerminal = (terminalId: string) => {
       // The launch can answer with the run already going; its pane is focused, not doubled. A
       // pane with no resourceId shows the session's primary terminal, which the launch may reuse.
@@ -1929,26 +1933,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         setAnnouncement('The default harness is already running')
         return
       }
-      // Its pane stays blank until the harness starts drawing, not the shell's prompt before it.
-      launchingHarness.add(terminalId)
-      if (!agent) markHarnessSession(target.runtimeSessionId)
-      if (agent) notePaneAgent(target.runtimeSessionId, terminalId)
-      const leaf: PaneLeaf = {
-        kind: 'leaf',
-        id: `dev-terminal-${++nextPaneId}`,
-        pane: 'terminal',
-        resourceId: terminalId,
-      }
-      updateLayout((state) =>
-        leafId
-          ? { ...state, center: replaceLeaf(state.center, leafId, leaf) }
-          : splitPaneFitting(
-              state,
-              state.focusedLeafId,
-              { placement: 'after', leaf, splitId: `dev-split-${++nextPaneId}` },
-              centerWidth()
-            )
-      )
+      placeAgentTerminal({
+        runtimeSessionId: target.runtimeSessionId,
+        terminalId,
+        leafId,
+        ...(agent ? { harness: agent.harness, own: ownPane } : {}),
+      })
       setAnnouncement('Default harness started in a new terminal')
     }
     if (harnessLaunchInFlight.has(target.runtimeSessionId)) {
@@ -2005,6 +1995,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               // A shell would be refused for the same folder: say why once, and open nothing.
               reportTerminalFailure(`The session could not start: ${result.message}.`)
               return
+            } else if (agent && result.notLaunchable) {
+              // The menu lists every installed agent; one the host does not start runs as typed.
+              setAnnouncement('Opening a shell.')
             } else
               reportTerminalFailure(
                 `The default harness did not start (${result.message}); opening a shell.`
@@ -2206,9 +2199,115 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     void startTerminal('device-default', leafId, leafId ? undefined : direction, initialCommand)
   }
   /**
-   * The launch menu's agent for a new pane. An agent Chat UI can follow starts through the host,
-   * bound to its new terminal and its own conversation, so its pane shows Chat UI like the
-   * session's first agent; any other agent's command is typed into a new shell.
+   * Puts a terminal the host started an agent in on screen: in `leafId`'s place, or split beside
+   * the focused pane. With `harness` (a named agent), `own` says the pane is the session's agent
+   * pane; any other pane follows its agent in Chat UI when Chat UI can show that agent.
+   */
+  const placeAgentTerminal = (
+    started: Readonly<{
+      runtimeSessionId: string
+      terminalId: string
+      leafId?: string
+      harness?: string
+      own?: boolean
+    }>
+  ) => {
+    const { runtimeSessionId, terminalId, leafId, harness } = started
+    // Its pane stays blank until the harness starts drawing, not the shell's prompt before it.
+    launchingHarness.add(terminalId)
+    const marks = agentTerminalMarks({ harness, own: started.own === true })
+    if (marks.agentPane)
+      setAgentTerminals(new Map([...agentTerminals(), [runtimeSessionId, terminalId]]))
+    if (marks.harnessSession) markHarnessSession(runtimeSessionId)
+    if (marks.paneAgent) notePaneAgent(runtimeSessionId, terminalId)
+    const leaf: PaneLeaf = {
+      kind: 'leaf',
+      id: `dev-terminal-${++nextPaneId}`,
+      pane: 'terminal',
+      resourceId: terminalId,
+    }
+    updateLayout((state) =>
+      leafId
+        ? { ...state, center: replaceLeaf(state.center, leafId, leaf) }
+        : splitPaneFitting(
+            state,
+            state.focusedLeafId,
+            { placement: 'after', leaf, splitId: `dev-split-${++nextPaneId}` },
+            centerWidth()
+          )
+    )
+  }
+  /**
+   * The ended agent a pane's launch menu offers to start again, read as the menu opens: the last
+   * run in that terminal, or in the session's agent pane the session's last own run. Starting it
+   * reopens its conversation in a new terminal, in this pane's place at an idle prompt.
+   */
+  const readEndedPaneAgent = async (
+    leafId: string,
+    runtimeSessionId: string,
+    terminalId: string | undefined
+  ): Promise<EndedPaneAgent | undefined> => {
+    const scope = activeScope()
+    if (!scope || fixtureMode() || !canManageTerminal()) return undefined
+    const { readEndedAgent } = await loadSessionRunTerminal()
+    const ended = await readEndedAgent({
+      execute: (command) => props.runtime.execute(command),
+      scope,
+      runtimeSessionId,
+      terminalId: terminalId ?? selectedSessionRecord()?.terminalId,
+      agentPane: leafId === agentLeafId(),
+    })
+    if (!ended) return undefined
+    const start = async (here: boolean) => {
+      const own = ended.run.alongside !== true
+      const target = here ? leafId : emptyTerminalLeafId()
+      const hasRoom = () =>
+        target
+          ? listLeaves(layout().center).some((leaf) => leaf.id === target)
+          : !splitPaneDisabled(countLeaves(layout().center), selectedProject())
+      if (!hasRoom()) {
+        setAnnouncement('Close a pane to open another terminal.')
+        return
+      }
+      const { reopenRun } = await import('./agents/reopen-run')
+      const reopened = await reopenRun(props.runtime, scope, ended.run, {
+        freshFallback: true,
+        alongside: true,
+      })
+      if (!reopened.ok) {
+        reportTerminalFailure(`${ended.agent.name} did not start: ${reopened.message}`)
+        return
+      }
+      if (selectedSession() !== runtimeSessionId || !hasRoom()) {
+        setAnnouncement(`${ended.agent.name} started. Close a pane to show its terminal.`)
+        return
+      }
+      placeAgentTerminal({
+        runtimeSessionId,
+        terminalId: reopened.value.terminalId,
+        leafId: target,
+        harness: ended.agent.id,
+        own,
+      })
+      setAnnouncement(`${ended.agent.name} started`)
+    }
+    return {
+      agent: ended.agent,
+      start: (here) =>
+        void newTerminalWith.run(async () => {
+          setNewTerminalPending(true)
+          try {
+            await start(here)
+          } finally {
+            setNewTerminalPending(false)
+          }
+        }),
+    }
+  }
+  /**
+   * The launch menu's agent for a new pane. It starts through the host, bound to its new terminal
+   * as a run of its own, so its conversation can be reopened and Chat UI can follow it where Chat
+   * UI shows that agent. Without a harness launch its command is typed into a new shell.
    */
   const newAgentTerminal = (command: string, harness?: string) => {
     const scope = activeScope()
@@ -2216,7 +2315,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const runtimeSessionId = selectedSession()
     if (
       harness === undefined ||
-      !chatUiShowsAgent(harness) ||
       !props.launchHarnessTerminal ||
       !scope ||
       !projectId ||
@@ -2232,11 +2330,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     })
   }
   /**
-   * The launch menu's agent picked at an idle shell in a pane beside the session's agent pane (a
-   * split). Typed into that shell, it ran with no run of its own, so no Chat UI could follow it and
-   * Agent view did not reach it: the pane showed its TUI. An agent Chat UI can follow starts
-   * through the host instead, as the menu's pick for a new pane does, in this pane's place (the
-   * idle shell it replaces ends with it). True when it was taken; otherwise the shell types it.
+   * The launch menu's agent picked at a pane's idle shell. Typed into that shell it ran with no
+   * run, so its conversation could not be reopened and no Chat UI could follow it. It starts
+   * through the host instead, as the menu's pick for a new pane does, in this pane's place (a
+   * split's idle shell ends with it). In the session's agent pane it is the session's own agent.
+   * True when it was taken; otherwise the shell types it.
    */
   const launchAgentInPane = (
     leafId: string,
@@ -2248,8 +2346,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const runtimeSessionId = selectedSession()
     if (
       harness === undefined ||
-      !chatUiShowsAgent(harness) ||
-      !props.renderSessionChat ||
       !props.launchHarnessTerminal ||
       !scope ||
       !projectId ||
@@ -2260,8 +2356,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       sandboxGuestFor(runtimeSessionId)
     )
       return false
-    // The session's own agent pane: its agent is the session's, and its own launch says which.
-    if (leafId === agentLeafId()) return false
     if (!listLeaves(layout().center).some((leaf) => leaf.id === leafId)) return false
     void openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId, { harness, command })
     return true
@@ -2966,6 +3060,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       onLaunchAgentHere={(command, harness) =>
                         shown() && launchAgentInPane(leaf.id, command, harness)
                       }
+                      readEndedAgent={() =>
+                        readEndedPaneAgent(leaf.id, current.runtimeSessionId, current.terminalId)
+                      }
                       onEnded={noteTerminalEnded}
                       onReplace={() => replaceEndedTerminal(leaf.id, current.runtimeSessionId)}
                       onWorktreeCwd={(relativePath) =>
@@ -3368,6 +3465,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         layoutSessionId() !== request.runtimeSessionId
       )
         return undefined
+      if (request.agent && request.terminalId !== undefined) return { request }
       const leaves = listLeaves(layout().center)
       const waiting =
         (request.terminalId !== undefined
@@ -3380,6 +3478,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     (found) => {
       if (!found) return
       settleDevOpen(found.request)
+      // Its agent moved to a new terminal (Agents' Resume): that one takes the agent's pane.
+      if (found.request.agent) {
+        showAgentTerminal(found.request.runtimeSessionId, found.request.terminalId)
+        return
+      }
       if (!found.leafId) return
       const leafId = found.leafId
       updateLayout((state) => focusPane(state, leafId))
@@ -4346,8 +4449,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             <SharedDevUtilityHost
               owner={utilityOwner}
               restoreFocusRef={() => rightUtilityOpener}
-              onOpenSession={({ projectId, runtimeSessionId }) =>
-                selectSession(projectId, runtimeSessionId)
+              onOpenSession={(target) =>
+                target.agent
+                  ? requestDevSessionOpen(target)
+                  : selectSession(target.projectId, target.runtimeSessionId)
               }
             />
           </Loading>

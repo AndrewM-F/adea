@@ -1,0 +1,111 @@
+// What a built-in automation's agent step does (adea#446). The morning brief and the check-ins run
+// on their own, on content the person never looked at first, so no harness, shell, browser or Dev
+// session is ever started for them, whatever their stored definition says. Each result is composed
+// here from the inputs the step declares: the brief's connected sources, and the check's own typed
+// answer for a check-in. The person's own automations are not handled here.
+import { isRecord } from './local-credentials'
+import type { AutomationRunEvidence } from './local-automations'
+
+type OutputField = Readonly<{
+  name: string
+  type: 'string' | 'number' | 'boolean'
+  required: boolean
+}>
+
+/**
+ * The connected apps the morning brief may read. Adea has no connector that serves one yet, so the
+ * brief has nothing to read and ends before any work. A source added here must be a reader the
+ * shell calls itself: never a tool handed to an agent.
+ */
+export const BRIEF_SOURCES: readonly string[] = Object.freeze([])
+
+export type BuiltInStepResult =
+  | Readonly<{
+      outcome: 'succeeded'
+      summary: string
+      output?: Readonly<Record<string, string | number | boolean>>
+    }>
+  | Readonly<{ outcome: 'failed'; failureCode: string; summary: string }>
+
+const refused = (failureCode: string, summary: string): BuiltInStepResult => ({
+  outcome: 'failed',
+  failureCode,
+  summary,
+})
+
+/** The declared fields of `values`, or undefined when a required one has no value of its type. */
+function declaredOnly(
+  fields: readonly OutputField[],
+  values: Readonly<Record<string, string | number | boolean>>
+) {
+  const output: Record<string, string | number | boolean> = {}
+  for (const field of fields) {
+    const value = Object.hasOwn(values, field.name) ? values[field.name] : undefined
+    if (value !== undefined && typeof value === field.type) output[field.name] = value
+    else if (field.required) return undefined
+  }
+  return output
+}
+
+function brief(fields: readonly OutputField[] | undefined): BuiltInStepResult {
+  const nothing = 'No apps are connected, so there was nothing to read. No agent was started.'
+  const output = fields && declaredOnly(fields, { connected: false })
+  return output && 'connected' in output
+    ? { outcome: 'succeeded', summary: nothing, output }
+    : refused('STEP_NO_SOURCES', nothing)
+}
+
+function checkIn(
+  runId: string,
+  fields: readonly OutputField[] | undefined,
+  steps: AutomationRunEvidence['steps']
+): BuiltInStepResult {
+  const answer = steps.find((step) => step.kind === 'check' && step.state === 'succeeded')?.output
+  const name = isRecord(answer) ? answer.automation : undefined
+  const needs = isRecord(answer) ? answer.needs : undefined
+  const count = isRecord(answer) ? answer.count : undefined
+  if (
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name.length > 500 ||
+    (needs !== 'failed' && needs !== 'approval')
+  )
+    return refused('STEP_INPUT_MISSING', 'The check gave this check-in nothing to report.')
+  const others = typeof count === 'number' && Number.isInteger(count) && count > 1 ? count - 1 : 0
+  const more =
+    others === 0
+      ? ''
+      : others === 1
+        ? ' One other automation run needs you too.'
+        : ` ${others} other automation runs need you too.`
+  const values: Readonly<Record<string, string>> =
+    needs === 'approval'
+      ? { message: `“${name}” is waiting for your approval. Decide in Automations.${more}` }
+      : {
+          message: `“${name}” failed. Open it in Automations to see why.${more}`,
+          suggestionTitle: `Fix “${name}”`,
+          suggestionWhy: 'Its last run failed.',
+          suggestionFirstStep: 'Read the failed run and find the cause.',
+          suggestionSource: `automation-run:${runId}`,
+        }
+  const output = fields && declaredOnly(fields, values)
+  return output
+    ? {
+        outcome: 'succeeded',
+        summary: 'Written from the check’s answer. No agent was started.',
+        output,
+      }
+    : refused('STEP_OUTPUT_INVALID', 'This check-in declares an output ADEA does not write.')
+}
+
+/** Settles one agent step of a built-in automation. It never starts anything. */
+export function runBuiltInStep(
+  builtIn: string,
+  claim: Readonly<{ runId: string; stepId: string; output?: readonly OutputField[] }>,
+  steps: AutomationRunEvidence['steps']
+): BuiltInStepResult {
+  if (builtIn === 'morning-brief' && claim.stepId === 'brief') return brief(claim.output)
+  if (builtIn === 'check-ins' && claim.stepId === 'check-in')
+    return checkIn(claim.runId, claim.output, steps)
+  return refused('STEP_NOT_ALLOWED', 'A built-in automation cannot start an agent.')
+}

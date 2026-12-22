@@ -55,6 +55,7 @@ import {
   newStep,
   outputLines,
   precheckFields,
+  runFailureText,
   runIsActive,
   runSkipDetail,
   runSummary,
@@ -815,8 +816,6 @@ function RunEntry(props: {
   const declared = (stepId: string) =>
     props.automation.spec.steps.find((step) => step.id === stepId)
   const title = (stepId: string) => declared(stepId)?.title ?? stepId
-  const kindOf = (stepId: string | undefined) =>
-    props.run.steps?.find((step) => step.stepId === stepId)?.kind
   const [reason, setReason] = createSignal('')
   const needsReason = (stepId: string) =>
     declared(stepId)?.reasonRequiredOn?.includes('reject') === true
@@ -866,8 +865,8 @@ function RunEntry(props: {
         {(failure) => (
           <span class="text-destructive">
             {failure().stepId
-              ? `${title(failure().stepId!)}: ${failureText(failure().code, kindOf(failure().stepId))}`
-              : failureText(failure().code)}
+              ? `${title(failure().stepId!)}: ${runFailureText(props.run)}`
+              : runFailureText(props.run)}
           </span>
         )}
       </Show>

@@ -6,8 +6,9 @@
  * The host keeps one of each per workspace. The brief runs once a morning in the person's time zone
  * (the host's cron is DST-safe) and skips itself when nothing is connected. Check-ins open with the
  * model-free `automations.attention` check (control-plane#220): a quiet one ends with history only
- * and wakes no one; an actionable one wakes Octy for one check-in message and, if it needs one,
- * one suggested task.
+ * and wakes no one; an actionable one makes one check-in message and, for a failed run, one
+ * suggested task. Neither built-in ever starts an agent: the desktop shell writes both from the
+ * inputs the step declares (built-in-steps.ts), whatever the stored definition says.
  *
  * What a finished run says is posted in Octy's own conversation by the person's client, as an
  * `octy.*` product message keyed by its occurrence, only while the agent's background work is on
@@ -34,19 +35,16 @@ export const BUILT_IN_KINDS: readonly AutomationBuiltInKind[] = ['morning-brief'
 export const DELIVERY_WINDOW_MS = 12 * 60 * 60 * 1000
 
 const BRIEF_PROMPT = [
-  "Write the person's morning brief from the apps and services connected to this workspace.",
-  'Lead with what needs them today, at most five short items, most important first. Name the',
-  'first step you would take for each where there is one. Follow the standing instructions the',
-  'person gave about the brief. Leave out anything they asked you to leave out.',
-  'If nothing is connected, set connected to false and write nothing else.',
+  "The morning brief from this workspace's connected apps. ADEA writes it from those apps itself,",
+  'so an agent has nothing to do here: read no files, run no commands and open no apps.',
+  'Set connected to false and write nothing else.',
 ].join(' ')
 
 const CHECK_IN_PROMPT = [
   '{{steps.attention.count}} automation run(s) need the person. The newest:',
   '{{steps.attention.automation}} ({{steps.attention.needs}}).',
-  'Look into it and write one short check-in message that says what happened and what the person',
-  'should do. Only if it needs a piece of work, suggest one task: a short title, why, and the',
-  'first step you would take, plus the source it came from. Do not start that work.',
+  'ADEA writes this check-in from that answer itself. Read no files, run no commands and open no',
+  'apps: the message is one sentence that says only what this prompt says.',
 ].join(' ')
 
 /** The built-in automations' definitions, in the person's time zone. */
@@ -62,7 +60,7 @@ export function builtInSpec(kind: AutomationBuiltInKind, timeZone: string): Auto
           title: 'Write the morning brief',
           kind: 'agent',
           prompt: BRIEF_PROMPT,
-          maxAttempts: 2,
+          maxAttempts: 1,
           output: {
             fields: [
               { name: 'connected', type: 'boolean', required: true },

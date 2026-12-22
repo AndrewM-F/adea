@@ -9,8 +9,8 @@
 //
 // The menu stays mounted whichever icon the trigger shows, so an open install picker (and an
 // install it follows) survives the agent starting, reporting or ending.
-import { Terminal, X } from '@lucide/solid'
-import { createSignal, For, Show } from 'solid-js'
+import { RotateCcw, Terminal, X } from '@lucide/solid'
+import { createEffect, createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { HarnessMark } from '../harness-mark'
@@ -38,7 +38,16 @@ import { Text } from '@adea-ai/ui/components/ui/typography'
 
 import { commandProgramName, type CliAgent } from './agents'
 
+/** The agent whose run ended in this pane, and how to start it again. */
+export type EndedPaneAgent = Readonly<{
+  agent: CliAgent
+  /** `here`: at this pane's idle prompt, in its place; otherwise in a new terminal. */
+  start: (here: boolean) => void
+}>
+
 export type TerminalLaunchOptions = Readonly<{
+  /** The ended agent to offer again; read each time the menu opens with no agent running. */
+  readEndedAgent?: () => Promise<EndedPaneAgent | undefined>
   /** This machine's CLI agents; read each time the menu opens. */
   listHarnesses?: () => Promise<readonly LaunchableHarness[]>
   /** Runs the agent in this terminal. Absent while nothing can type at a prompt. */
@@ -145,6 +154,24 @@ export function LaunchMenu(
     return props.shell ? `${props.shell}. Launch an agent` : 'Launch an agent'
   }
   const launch = () => harnessLaunchTarget(props)
+  const [ended, setEnded] = createSignal<EndedPaneAgent>()
+  createEffect(
+    () => (open() && !props.running ? props.readEndedAgent : undefined),
+    (read) => {
+      setEnded(undefined)
+      if (!read) return undefined
+      let current = true
+      void read().then(
+        (agent) => {
+          if (current) setEnded(() => agent)
+        },
+        () => undefined
+      )
+      return () => {
+        current = false
+      }
+    }
+  )
   return (
     <>
       <DropdownMenu open={open()} onOpenChange={setOpen} placement="top-start">
@@ -187,6 +214,22 @@ export function LaunchMenu(
                   >
                     <X aria-hidden="true" />
                     <span class="min-w-0 flex-1 truncate">End {running().agent.name}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+              </>
+            )}
+          </Show>
+          <Show when={props.running ? undefined : ended()}>
+            {(last) => (
+              <>
+                <DropdownMenuGroup>
+                  <DropdownMenuItem
+                    onSelect={() => last().start(props.onLaunchHarness !== undefined)}
+                    aria-label={`Start ${last().agent.name} again`}
+                  >
+                    <RotateCcw aria-hidden="true" />
+                    <span class="min-w-0 flex-1 truncate">Start {last().agent.name} again</span>
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />

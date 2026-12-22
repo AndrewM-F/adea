@@ -13,7 +13,6 @@ import {
   lazy,
   Loading,
   onCleanup,
-  onSettled,
   Show,
   untrack,
   type Accessor,
@@ -40,6 +39,7 @@ import {
   OCTY_PROFILE_OPTION,
   selectedAgentProfileOption,
   type AgentProfileOption,
+  type ModelProfileList,
 } from './agent-profile-options'
 import { agentProfileStateNotice } from './agent-profile-state'
 import type { ExternalAgentService } from './external-agent-connect'
@@ -152,7 +152,7 @@ type Props = Readonly<{
   onExternalAgentsChanged?: () => void
   /** Export setup in Customize, and Import setup where drafts are kept (#443). */
   setup?: AgentSetupDeps
-  /** A draft was imported or enabled: the roster reads the agents again. */
+  /** A draft was imported or enabled, or a model profile was deleted: the roster reads the agents again. */
   onSetupChanged?: () => void
 }>
 
@@ -518,25 +518,47 @@ export function AgentRoster(props: Props) {
     )
   })
   const openConnect = (provider: ExternalProvider) => setConnectProvider(provider)
-  // The workspace's named model profiles, read once and after each change made here.
-  const [modelProfileList, setModelProfileList] = createSignal<readonly ApiAgentModelProfile[]>()
-  onSettled(() => {
+  // The workspace's named model profiles, read each time a form that picks one opens: what was
+  // read before may miss a change, or say no Agent uses a profile that was just picked.
+  const [modelProfileList, setModelProfileList] = createSignal<ModelProfileList>({
+    profiles: [],
+    state: 'loading',
+  })
+  let modelProfileRead = 0
+  const readModelProfiles = () => {
     const service = props.modelProfiles
     if (!service) return
-    void service
-      .list()
-      .then(setModelProfileList)
-      .catch(() => setModelProfileList([]))
-  })
+    const read = ++modelProfileRead
+    const settle = (next: (last: ModelProfileList) => ModelProfileList) => {
+      if (read === modelProfileRead) setModelProfileList(next)
+    }
+    settle((last) => ({ ...last, state: 'loading' }))
+    void service.list().then(
+      (profiles) => settle(() => ({ profiles, state: 'ready' })),
+      () => settle((last) => ({ ...last, state: 'failed' }))
+    )
+  }
+  createNoticeToast(
+    () =>
+      (creating() || editingAgent()) &&
+      modelProfileList().state === 'failed' &&
+      'Couldn’t load profiles. Reopen to try again.',
+    { key: 'agent-model-profiles-read' }
+  )
   const profileManager = () =>
     props.modelProfiles
       ? {
           service: props.modelProfiles,
-          profiles: modelProfileList() ?? [],
-          onSaved: setModelProfileList,
+          list: modelProfileList(),
+          onSaved: (profiles: readonly ApiAgentModelProfile[], savedId: string | null) => {
+            modelProfileRead++
+            setModelProfileList({ profiles, state: 'ready' })
+            // Deleting one moved its Agents to the default.
+            if (savedId === null) props.onSetupChanged?.()
+          },
         }
       : undefined
-  const profileList = () => (props.modelProfiles ? (modelProfileList() ?? []) : undefined)
+  const profileList = () => (props.modelProfiles ? modelProfileList() : undefined)
   const agentRows = keyedRows(
     () => orderedAgents(),
     (agent) => agent.id,
@@ -549,6 +571,7 @@ export function AgentRoster(props: Props) {
       onNewConversation={(current, topic) => props.onNewConversation(current.id, topic)}
       onCustomize={(current) => {
         setError(null)
+        readModelProfiles()
         setEditingAgent(current)
       }}
     />
@@ -570,6 +593,7 @@ export function AgentRoster(props: Props) {
             type="button"
             onClick={() => {
               setError(null)
+              readModelProfiles()
               setCreating(true)
             }}
           >
@@ -629,7 +653,7 @@ export function AgentRoster(props: Props) {
             agent={agent}
             busy={props.busy}
             error={error()}
-            profiles={agentProfileOptions(agent.profile, profileList())}
+            profiles={agentProfileOptions(agent.profile, profileList(), agent.modelProfileId)}
             manage={profileManager()}
             onArchive={async (target) => {
               setError(null)
@@ -1039,8 +1063,8 @@ function AgentCreateDialog(props: {
 /** Where the Profile picker creates and edits the workspace's named model profiles (#437). */
 type ModelProfileManager = Readonly<{
   service: AgentModelProfilesService
-  profiles: readonly ApiAgentModelProfile[]
-  onSaved: (profiles: readonly ApiAgentModelProfile[]) => void
+  list: ModelProfileList
+  onSaved: (profiles: readonly ApiAgentModelProfile[], savedId: string | null) => void
 }>
 
 const AgentModelProfileDialog = lazy(() =>
@@ -1073,9 +1097,13 @@ function AgentProfileSelect(props: {
       setPendingPick(undefined)
     }
   )
+  // Edited only as just read, so Delete never counts its Agents from an older list.
   const editable = () => {
+    const list = props.manage?.list
     const id = selected().modelProfileId
-    return id ? props.manage && id : undefined
+    return list?.state === 'ready' && id
+      ? list.profiles.find((profile) => profile.id === id)
+      : undefined
   }
   // The catalog can drop or supersede the chosen version after it was picked.
   const missing = () => !props.options.some((option) => option.value === selected().value)
@@ -1084,7 +1112,7 @@ function AgentProfileSelect(props: {
       label="Profile"
       error={
         missing()
-          ? `${selected().label} is no longer available. Choose another profile.`
+          ? `${selected().unread ? 'This profile' : selected().label} is no longer available. Choose another profile.`
           : undefined
       }
     >
@@ -1133,18 +1161,7 @@ function AgentProfileSelect(props: {
               New profile
             </Button>
             <Show when={editable()}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => {
-                  const id = editable()
-                  const profile = id
-                    ? manage().profiles.find((candidate) => candidate.id === id)
-                    : undefined
-                  if (profile) setDialog(profile)
-                }}
-              >
+              <Button type="button" variant="ghost" size="xs" onClick={() => setDialog(editable())}>
                 <Pencil aria-hidden="true" />
                 Edit profile
               </Button>
@@ -1157,7 +1174,7 @@ function AgentProfileSelect(props: {
                     {...(open() === 'new' ? {} : { profile: open() as ApiAgentModelProfile })}
                     onClose={() => setDialog(undefined)}
                     onSaved={(profiles, savedId) => {
-                      manage().onSaved(profiles)
+                      manage().onSaved(profiles, savedId)
                       setPendingPick(savedId)
                       setDialog(undefined)
                     }}

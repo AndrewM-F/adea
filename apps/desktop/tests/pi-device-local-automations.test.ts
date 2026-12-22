@@ -423,3 +423,46 @@ describe('background work on this machine’s Pi host (adea#442)', () => {
     )
   })
 })
+
+describe('what the step worker asks the host (adea#446)', () => {
+  const answering = (data: unknown) =>
+    harness({
+      answer: (call) => ({ status: 200, body: { requestId: call.body.requestId, data } }),
+    }).host
+
+  test('whose automation it is: a built-in’s name, undefined for the person’s own, else a refusal', async () => {
+    const named = (extra: Record<string, unknown>) =>
+      answering({ workflow: { workflowId: WORKFLOW, ...extra } }).builtIn(WORKSPACE, WORKFLOW)
+    expect(await named({ origin: 'built-in', builtIn: 'morning-brief' })).toBe('morning-brief')
+    expect(await named({ origin: 'built-in' })).toBe('unknown')
+    expect(await named({ builtIn: 7 })).toBe('unknown')
+    expect(await named({})).toBeUndefined()
+    expect(await refusal(named({ workflowId: 'uwf_other' }))).toBe('corrupt_state')
+    expect(await refusal(answering({}).builtIn(WORKSPACE, WORKFLOW))).toBe('corrupt_state')
+    expect(await refusal(answering({}).builtIn(WORKSPACE, 'nope'))).toBe('invalid_request')
+  })
+
+  test('a run’s state and steps; a run the host does not list is a refusal, never an empty run', async () => {
+    const steps = [{ stepId: 'brief', failureCode: 'STEP_AGENT_CANCELLED' }]
+    expect(
+      await answering({ runs: [{ runId: RUN, state: 'running', steps }] }).readRun(
+        WORKSPACE,
+        WORKFLOW,
+        RUN
+      )
+    ).toEqual({ state: 'running', steps })
+    expect(await refusal(answering({ runs: [] }).readRun(WORKSPACE, WORKFLOW, RUN))).toBe(
+      'corrupt_state'
+    )
+  })
+
+  test('cancelling takes only the run scope', async () => {
+    const { host, calls } = harness()
+    await host.cancelRun(WORKSPACE, RUN)
+    expect(calls.at(-1)).toMatchObject({
+      path: '/v1/user-workflows/runs/cancel',
+      scopes: ['user-workflow:run'],
+      body: { payload: { runId: RUN } },
+    })
+  })
+})

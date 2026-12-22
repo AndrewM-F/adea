@@ -50,6 +50,7 @@ import type {
   DesktopSessionLoader,
 } from '../dev-runtime/channel/identity'
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
+import { readSettledCredential } from '../desktop-auth-store'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import {
   startPiHost,
@@ -280,6 +281,11 @@ export function createPiDeviceManager(
     /** The canonical Keychain-backed session; a throw means the store failed and the manager fails
      *  closed rather than falling back to device-local mode. */
     readSession: DesktopSessionLoader
+    /**
+     * Resolves once no write of the session is on its way to the store. A read meanwhile throws,
+     * and that is neither a failed store nor a sign-out, so the running host is kept for it.
+     */
+    sessionSettled?: () => Promise<void>
     currentWorkspaceId: () => string | undefined
     /**
      * The workspace id the Dev Runtime scope holds, which a device-local host answers for when no
@@ -646,6 +652,10 @@ export function createPiDeviceManager(
     }
   }
 
+  /** The target once the session's pending writes settled; a store that failed still throws. */
+  const readSettledTarget = (settled: () => Promise<void>) =>
+    readSettledCredential(settled, readTarget)
+
   const targetIsCurrent = (expected: ReturnType<typeof readTarget>, capturedGeneration: number) => {
     if (managerStopped || capturedGeneration !== generation) return false
     try {
@@ -669,7 +679,9 @@ export function createPiDeviceManager(
     }
     let target
     try {
-      target = readTarget()
+      target = options.sessionSettled
+        ? await readSettledTarget(options.sessionSettled)
+        : readTarget()
     } catch {
       relayUpdateRequiredFor = undefined
       relayRevokedFor = undefined
@@ -688,6 +700,10 @@ export function createPiDeviceManager(
       if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
     }
     const isCurrent = async () => {
+      // A refresh may be saving the same session right now. Wait for it, so that a pending write is
+      // not taken for another scope; a failed store or another session still stops the host below.
+      if (options.sessionSettled)
+        await readSettledTarget(options.sessionSettled).catch(() => undefined)
       if (targetIsCurrent(target, capturedGeneration)) return true
       // The old scope must no longer serve while its replacement waits in the queue.
       await stopRunning()

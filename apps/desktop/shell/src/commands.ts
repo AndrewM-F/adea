@@ -17,8 +17,8 @@ import { basename, isAbsolute, join } from 'node:path'
 import { version as packagedVersion } from '../../package.json'
 import {
   createDesktopAuthStore,
-  CredentialStorePendingError,
   createSystemKeychainPort,
+  readSettledCredential,
   type DesktopAuthKeychainPort,
   type DesktopAuthStore,
 } from './desktop-auth-store'
@@ -1022,17 +1022,7 @@ export function createCommandSurface(
   const finishAuth = (value: unknown) =>
     authStore.flushed ? authStore.flushed().then(() => value) : value
   const readAuth = (read: () => unknown) =>
-    authStore.flushed
-      ? authStore.flushed().then(async () => {
-          try {
-            return await finishAuth(read())
-          } catch (error) {
-            if (!(error instanceof CredentialStorePendingError)) throw error
-            await authStore.flushed!()
-            return read()
-          }
-        })
-      : read()
+    authStore.flushed ? readSettledCredential(authStore.flushed, read).then(finishAuth) : read()
   const handlers: Record<string, (args?: Record<string, unknown>) => unknown> = {
     // The renderer's own startup milestones; written only when the opt-in startup trace is on.
     desktop_startup_marks: (args) => {

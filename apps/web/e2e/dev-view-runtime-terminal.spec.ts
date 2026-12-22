@@ -34,8 +34,10 @@ declare global {
           generation: number
           fromSequence: string
         }>
+        agentLaunches: Array<Record<string, unknown>>
         primaryListHeld: boolean
       }>
+      endAgents(): void
       releasePrimaryList(): Promise<void>
       selectSession(runtimeSessionId: string): void
     }
@@ -163,6 +165,36 @@ test('split pane opens a new terminal beside the focused one, never an empty pan
   expect(
     state.attachments.filter((item) => item.terminalId === '33333333-3333-4333-8333-333333333333')
   ).toHaveLength(2)
+})
+
+test('an agent picked in the session’s own pane is recorded, and starts again once it ended', async ({
+  page,
+}) => {
+  await openHarness(page, 'agent-menu')
+  const trigger = page.locator('[data-terminal-launch-menu]')
+  await expect(trigger).toBeVisible({ timeout: 30_000 })
+  // The command input shows once the shell reported its prompt: the pane is idle.
+  await expect(page.getByRole('textbox', { name: 'Command input' })).toBeVisible()
+  await trigger.click()
+  await page.getByRole('menuitem', { name: 'Launch Antigravity' }).click()
+  // Through the host, so it has a run; typed into the shell it recorded none (adea#450).
+  await expect
+    .poll(async () => (await report(page)).agentLaunches)
+    .toEqual([{ harness: 'antigravity', alongside: true }])
+  const attached = async () => (await report(page)).attachments.map((item) => item.terminalId)
+  await expect.poll(attached).toContain('99999999-9995-4999-8999-000000000001')
+  await expect(page.locator('[data-pane-id]')).toHaveCount(1)
+  // Chat UI cannot show Antigravity: its pane keeps the TUI.
+  await expect(page.getByText('Session chat')).toHaveCount(0)
+
+  await page.evaluate(() => window.devWorkspaceRuntimeTerminalHarness.endAgents())
+  await trigger.click()
+  await page.getByRole('menuitem', { name: 'Start Antigravity again' }).click()
+  await expect
+    .poll(async () => (await report(page)).agentLaunches[1])
+    .toMatchObject({ resumeFromHarnessRunId: 'run-1', attachTerminal: true, alongside: true })
+  await expect.poll(attached).toContain('99999999-9995-4999-8999-000000000002')
+  await expect(page.locator('[data-pane-id]')).toHaveCount(1)
 })
 
 test('restoring a split-node focus repairs it before the next user split', async ({ page }) => {

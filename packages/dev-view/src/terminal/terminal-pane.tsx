@@ -83,6 +83,7 @@ import {
 } from './transport'
 import { terminalConnectionErrorMessage } from './connection-errors'
 import type { LaunchableHarness } from './harness-launch'
+import type { TerminalLaunchOptions } from './toolbar-menus'
 import { TerminalSessionTips, sessionTipsHidden } from './session-tips'
 import { agentToolbarSide, toolbarPreferences } from './toolbar-preferences'
 import { agentExitPlan, detectCliAgent, runningCliAgent, type CliAgent } from './agents'
@@ -203,6 +204,8 @@ export type TerminalPaneProps = {
    * true when the owner started it another way (through the host, in this pane's place).
    */
   onLaunchAgentHere?: (command: string, harness?: string) => boolean
+  /** The agent whose run ended in this pane, for the launch menu's "Start … again". */
+  readEndedAgent?: TerminalLaunchOptions['readEndedAgent']
   /**
    * Told whenever the CLI agent the toolbar shows changes (undefined: a plain shell again). Not
    * told on unmount: the terminal keeps running.
@@ -1934,6 +1937,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       {...(props.agentTools ? { tools: props.agentTools } : {})}
       launch={{
         ...(props.listHarnesses ? { listHarnesses: props.listHarnesses } : {}),
+        ...(props.readEndedAgent ? { readEndedAgent: props.readEndedAgent } : {}),
         ...(showCommandInput() && !inputBusy() ? { onLaunchHarness: launchHarness } : {}),
         // Busy here (an agent or a command runs): a pick starts in a new terminal instead.
         ...(props.onNewAgentTerminal

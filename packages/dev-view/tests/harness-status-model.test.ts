@@ -467,9 +467,14 @@ describe('capabilityLabel', () => {
 /** Inventory rows for one installation reporting these capabilities. */
 const resumeRows = (capabilities: string[]) => [{ installationId: 'inst-1', capabilities }]
 
+/** What a run whose conversation can be reopened recorded. */
+const held = { nativeConversationId: 'c-1' }
+
 describe('harnessResume (adea-ai/adea#261)', () => {
   test('offers Resume only for a resumable run whose harness declares resume', () => {
-    expect(harnessResume(run({ state: 'completed' }), resumeRows(['native', 'resume']))).toEqual({
+    expect(
+      harnessResume(run({ state: 'completed', ...held }), resumeRows(['native', 'resume']))
+    ).toEqual({
       kind: 'available',
     })
     expect(harnessResume(run({ state: 'disconnected' }), resumeRows(['native']))).toEqual({
@@ -483,21 +488,17 @@ describe('harnessResume (adea-ai/adea#261)', () => {
     expect(harnessResume(undefined, resumeRows(['resume']))).toBeUndefined()
     expect(harnessResume(run({ state: 'working' }), resumeRows(['resume']))).toBeUndefined()
     expect(harnessResume(run({ state: 'cancelled' }), resumeRows(['resume']))).toBeUndefined()
-    expect(harnessResume(run({ state: 'failed' }), [])).toEqual({ kind: 'available' })
+    expect(harnessResume(run({ state: 'failed', ...held }), [])).toEqual({ kind: 'available' })
   })
 
-  test('an Antigravity run that named no conversation has nothing to resume (adea#450)', () => {
-    const rows = [{ installationId: 'inst-1', capabilities: ['resume'], family: 'antigravity' }]
+  test('a run that recorded no conversation has nothing to resume (adea#450)', () => {
+    const rows = resumeRows(['resume'])
     const ended = run({ state: 'completed' })
     expect(harnessResume(ended, rows)).toEqual({
       kind: 'unavailable',
       reason: 'This run recorded no conversation to resume',
     })
-    expect(harnessResume({ ...ended, nativeConversationId: 'c-1' }, rows)).toEqual({
-      kind: 'available',
-    })
-    // Other harnesses are as they were.
-    expect(harnessResume(ended, [{ ...rows[0]!, family: 'codex' }])).toEqual({ kind: 'available' })
+    expect(harnessResume({ ...ended, ...held }, rows)).toEqual({ kind: 'available' })
   })
 
   test('controls no route of a harness has are named in one line (adea#450)', () => {

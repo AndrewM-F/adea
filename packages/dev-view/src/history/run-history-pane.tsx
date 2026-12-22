@@ -43,7 +43,11 @@ export function RunHistoryPane(props: {
               <span aria-hidden="true"> · </span>
               <span>{formatElapsed(row.elapsedMs!)}</span>
             </Show>
-            <Show when={row.resumable && props.onResume}>
+            <Show when={row.note}>
+              <span aria-hidden="true"> · </span>
+              <span>{row.note}</span>
+            </Show>
+            <Show when={row.resumable && row.note === undefined && props.onResume}>
               <Button
                 type="button"
                 onClick={() => props.onResume?.(row)}

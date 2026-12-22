@@ -111,6 +111,33 @@ export async function openRestoredWithRetry(options: {
   }
 }
 
+/**
+ * Opens the workspace of a sign-in that is already saved, trying once more when the open throws.
+ * What it throws is about the view, not the sign-in, so it is returned rather than thrown: the
+ * caller must not ask for another sign-in. A newer request ends it quietly.
+ */
+export async function openSignedInWorkspace(options: {
+  open(): Promise<void>
+  isCurrent(): boolean
+  delayMs?: number
+  wait?(ms: number): Promise<void>
+}): Promise<{ error: unknown } | undefined> {
+  const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
+  try {
+    await options.open()
+    return undefined
+  } catch {
+    await wait(options.delayMs ?? 500)
+  }
+  if (!options.isCurrent()) return undefined
+  try {
+    await options.open()
+    return undefined
+  } catch (error) {
+    return options.isCurrent() ? { error } : undefined
+  }
+}
+
 /** Observe edits before target handlers can consume paste, drop, or other input events. */
 export function watchStartupWorkspaceActivity(target: EventTarget, record: () => void): () => void {
   const events = [

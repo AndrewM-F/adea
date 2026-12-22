@@ -13,6 +13,7 @@ const { LaunchMenu } = await import('../src/terminal/toolbar-menus')
 const { DevSessionTabs } = await import('../src/sidebar/session-tabs')
 const { ToolbarActionButton } = await import('../src/toolbar-action-button')
 const { Toolbar } = await import('@adea-ai/ui/components/ui/toolbar')
+const { until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -29,6 +30,9 @@ const mount = (view: () => unknown) => {
     },
   }
 }
+
+const startAgainRow = () =>
+  document.querySelector<HTMLElement>('[aria-label="Start Antigravity again"]') ?? undefined
 
 test('with no agent the trigger is the outlined terminal icon', () => {
   const { host, done } = mount(() => (
@@ -111,4 +115,33 @@ test('a session tab shows the mark of the agent running in that session', () => 
   const plain = host.querySelector('[data-dev-session-tab="leaf-b"]')!
   expect(plain.querySelector('[data-dev-session-tab-agent]')).toBeNull()
   done()
+})
+
+test('an ended agent leads the menu with Start again, at this prompt or in a new terminal (adea#450)', async () => {
+  for (const here of [true, false]) {
+    const started: boolean[] = []
+    const { host, done } = mount(() => (
+      <Toolbar aria-label="Terminal toolbar">
+        <LaunchMenu
+          shell="zsh"
+          readEndedAgent={async () => ({
+            agent: { id: 'antigravity', name: 'Antigravity' },
+            start: (inPlace) => started.push(inPlace),
+          })}
+          {...(here ? { onLaunchHarness: () => undefined } : {})}
+        />
+      </Toolbar>
+    ))
+    const trigger = host.querySelector<HTMLElement>('[data-terminal-launch-menu]')!
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))
+    trigger.click()
+    await until(() => startAgainRow() !== undefined, 'Start again')
+    expect(document.querySelector('[role="menuitem"]')).toBe(startAgainRow()!)
+    startAgainRow()!.focus()
+    startAgainRow()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await until(() => started.length > 0, 'the start')
+    expect(started).toEqual([here])
+    done()
+  }
 })

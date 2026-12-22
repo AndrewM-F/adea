@@ -11,6 +11,7 @@ import {
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
+import { chatUiShowsAgent } from '../session-surface'
 import { cliAgentForHarness, type CliAgent } from './agents'
 import { isTerminalPlaceholderLeaf } from './terminal-close'
 
@@ -112,11 +113,101 @@ export async function readSessionAlongsideTerminals(options: {
     )
     if (!reply.ok) return []
     const items = (reply.value as { items?: unknown }).items
-    return Array.isArray(items)
-      ? liveAlongsideTerminals(items as RunRow[], options.runtimeSessionId)
-      : []
+    if (!Array.isArray(items)) return []
+    const terminals = liveAlongsideTerminals(items as RunRow[], options.runtimeSessionId)
+    if (terminals.length === 0) return []
+    // Chat UI shows over these panes: one running an agent it cannot follow keeps its TUI.
+    const inventory = await readInventory(options)
+    return terminals.filter((terminalId) => {
+      const agent = harnessAgentOfTerminal(items as RunRow[], inventory, terminalId)
+      return agent === undefined || chatUiShowsAgent(agent.id)
+    })
   } catch {
     return []
+  }
+}
+
+async function readInventory(options: {
+  execute: (command: DevCommand) => Promise<DevReply>
+  scope: Scope
+}): Promise<readonly InventoryRow[]> {
+  const reply = await options.execute(
+    buildDevCommandFromMetadata(devOperationMetadataFor_dev_harness_inventory, {
+      scope: options.scope,
+      body: {},
+    })
+  )
+  const items = reply.ok ? (reply.value as { items?: unknown }).items : undefined
+  return Array.isArray(items) ? (items as InventoryRow[]) : []
+}
+
+/** Run states a launch can start the agent again from. */
+const ENDED_RUN_STATES: ReadonlySet<string> = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+  'disconnected',
+])
+
+/**
+ * The ended run a pane can start again: the newest run in its terminal, or in the session's agent
+ * pane (a shell takes that pane when the agent was the terminal's program) the session's newest
+ * own run. None while that run is live, or while a live run holds the same conversation.
+ */
+export function endedRunOfPane(
+  runs: readonly HarnessRun[],
+  pane: Readonly<{ runtimeSessionId: string; terminalId: string | undefined; agentPane: boolean }>
+): HarnessRun | undefined {
+  // `startedAt` is ISO time: newest first.
+  const own = runs
+    .filter((run) => run.runtimeSessionId === pane.runtimeSessionId)
+    .toSorted((left, right) => (right.startedAt ?? '').localeCompare(left.startedAt ?? ''))
+  const last =
+    (pane.terminalId === undefined
+      ? undefined
+      : own.find((run) => run.terminalId === pane.terminalId)) ??
+    (pane.agentPane ? own.find((run) => run.alongside !== true) : undefined)
+  if (!last || !ENDED_RUN_STATES.has(last.state)) return undefined
+  const reopened = own.some(
+    (run) =>
+      LIVE_RUN_STATES.has(run.state) &&
+      last.nativeConversationId !== undefined &&
+      run.nativeConversationId === last.nativeConversationId
+  )
+  return reopened ? undefined : last
+}
+
+/** Reads the pane's ended run and its agent; a refused or failed read names none. */
+export async function readEndedAgent(options: {
+  execute: (command: DevCommand) => Promise<DevReply>
+  scope: Scope
+  runtimeSessionId: string
+  terminalId: string | undefined
+  agentPane: boolean
+}): Promise<Readonly<{ run: HarnessRun; agent: CliAgent }> | undefined> {
+  try {
+    const reply = await options.execute(
+      buildDevCommandFromMetadata(devOperationMetadataFor_dev_harness_runs, {
+        scope: options.scope,
+        body: { runtimeSessionId: options.runtimeSessionId, limit: 20 },
+      })
+    )
+    const items = reply.ok ? (reply.value as { items?: unknown }).items : undefined
+    const run = Array.isArray(items) ? endedRunOfPane(items as HarnessRun[], options) : undefined
+    if (!run) return undefined
+    const installation = (await readInventory(options)).find(
+      (item) => item.id === run.installationId
+    )
+    if (typeof installation?.family !== 'string') return undefined
+    return {
+      run,
+      agent: cliAgentForHarness(
+        installation.family,
+        typeof installation.displayName === 'string' ? installation.displayName : undefined
+      ),
+    }
+  } catch {
+    return undefined
   }
 }
 

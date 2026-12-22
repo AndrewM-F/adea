@@ -135,3 +135,15 @@ describe('buildRunHistoryRows', () => {
     ])
   })
 })
+
+test('an ended run that recorded no conversation says so, as the Agents pane does (adea#450)', () => {
+  const startedAt = '2026-12-22T08:00:00.000Z'
+  const [without, held, live] = [
+    run({ state: 'completed', startedAt }),
+    run({ state: 'completed', startedAt, nativeConversationId: 'c-1' }),
+    run({ state: 'working', startedAt }),
+  ].map((item) => buildRunHistoryRows([item])[0]!)
+  expect(without!.note).toBe('This run recorded no conversation to resume')
+  expect(held!.note).toBeUndefined()
+  expect(live!.note).toBeUndefined()
+})

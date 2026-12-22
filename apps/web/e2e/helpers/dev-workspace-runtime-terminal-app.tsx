@@ -52,6 +52,8 @@ const state = {
     generation: number
     fromSequence: string
   }>,
+  /** What each agent launch asked the host for (the agent-menu scenario). */
+  agentLaunches: [] as Array<Record<string, unknown>>,
   primaryListHeld: false,
   releasePrimaryList: undefined as (() => void) | undefined,
   nextGrant: 0,
@@ -79,6 +81,33 @@ const terminals = [
   terminal(otherTerminalId, otherSessionId, 9),
 ]
 let createdTerminalCount = 0
+
+/** The agent-menu scenario's host: Antigravity is installed, and each launch records its run. */
+let agentRuns: Array<Record<string, unknown>> = []
+function launchAgent(request: Record<string, unknown>): string {
+  state.agentLaunches.push(request)
+  const count = state.agentLaunches.length
+  const terminalId = `99999999-9995-4999-8999-${String(count).padStart(12, '0')}`
+  terminals.push(terminal(terminalId, primarySessionId, 40 + count))
+  agentRuns = [
+    {
+      id: `run-${count}`,
+      scope,
+      runtimeSessionId: primarySessionId,
+      installationId: 'inst-agy',
+      agentProfile: { id: 'profile-1', version: 1, displayName: 'Agent' },
+      nativeConversationId: 'conversation-1',
+      terminalId,
+      terminalGeneration: 40 + count,
+      state: 'working',
+      startedAt: new Date().toISOString(),
+      generation: count,
+      version: 1,
+    },
+    ...agentRuns,
+  ]
+  return terminalId
+}
 
 function success(command: DevCommand, value: unknown): DevReply {
   return {
@@ -203,6 +232,30 @@ const runtime: DevRuntimeService = {
       fromSequence: typeof body.fromSequence === 'string' ? body.fromSequence : undefined,
     })
 
+    if (scenario === 'agent-menu') {
+      if (command.operation === 'dev.harness.inventory')
+        return success(command, {
+          scope,
+          items: [
+            {
+              id: 'inst-agy',
+              scope,
+              family: 'antigravity',
+              displayName: 'Antigravity',
+              capabilities: ['resume'],
+              eligibility: { eligible: true, blockers: [] },
+            },
+          ],
+          freshness: ['fresh'],
+        })
+      if (command.operation === 'dev.harness.runs') return success(command, { items: agentRuns })
+      if (command.operation === 'dev.session.list')
+        return success(command, { items: [{ id: primarySessionId, generation: 5 }] })
+      if (command.operation === 'dev.session.launchHarness') {
+        launchAgent(body)
+        return success(command, agentRuns[0])
+      }
+    }
     if (command.operation === 'dev.session.list') return success(command, pageForSession(''))
     if (command.operation === 'dev.worktree.list') {
       // Session routing requires the exact live resource. The fake host reports
@@ -323,7 +376,12 @@ const runtime: DevRuntimeService = {
           handlers.onFrame({
             type: 'data',
             sequence: grant.fromSequence,
-            bytes: new TextEncoder().encode(`selected terminal ${grant.resource.id}`),
+            bytes: new TextEncoder().encode(
+              // An idle ADEA shell prompt, so the launch menu starts an agent in this pane.
+              scenario === 'agent-menu'
+                ? '\u001b]6974;S;zsh;shell\u0007\u001b]6974;A;\u0007'
+                : `selected terminal ${grant.resource.id}`
+            ),
           })
         }
       })
@@ -424,8 +482,13 @@ const harness = {
     return {
       commands: state.commands,
       attachments: state.attachments,
+      agentLaunches: state.agentLaunches,
       primaryListHeld: state.primaryListHeld,
     }
+  },
+  /** Every agent quits: its run ends and its terminal is a shell again. */
+  endAgents() {
+    agentRuns = agentRuns.map((run) => ({ ...run, state: 'completed' }))
   },
   async releasePrimaryList() {
     state.releasePrimaryList?.()
@@ -458,6 +521,21 @@ function mount() {
               // A host that offers a first run still shows the one placeholder when the
               // workspace has no project at all.
               renderFirstRun: () => <section data-testid="first-run-onboarding">First run</section>,
+            }
+          : {})}
+        {...(scenario === 'agent-menu'
+          ? {
+              renderSessionChat: () => <p>Session chat</p>,
+              launchHarnessTerminal: async (
+                _target: unknown,
+                options?: { harness?: string; alongside?: true }
+              ) => ({
+                ok: true as const,
+                terminalId: launchAgent({
+                  harness: options?.harness,
+                  alongside: options?.alongside,
+                }),
+              }),
             }
           : {})}
         {...(scenario === 'explicit' || scenario === 'restore-split-focus'

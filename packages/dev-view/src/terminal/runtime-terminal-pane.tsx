@@ -18,6 +18,7 @@ import { TerminalSquare } from '@lucide/solid'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
+import type { TerminalLaunchOptions } from './toolbar-menus'
 import type { DevRuntimeService } from '../platform'
 import type { ClipboardOutcome } from './clipboard'
 import { createTerminalRuntimeConnection } from './runtime-connection'
@@ -108,6 +109,8 @@ export type RuntimeTerminalPaneProps = Readonly<{
   onNewAgentTerminal?: (command: string, harness?: string) => void
   /** See `TerminalPaneProps.onLaunchAgentHere`. */
   onLaunchAgentHere?: (command: string, harness?: string) => boolean
+  /** See `TerminalPaneProps.readEndedAgent`. */
+  readEndedAgent?: TerminalLaunchOptions['readEndedAgent']
   /** Told when this pane's terminal turns out to have exited, so a new one can take the pane. */
   onEnded?: (terminalId: string) => void
   /**
@@ -712,6 +715,9 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                     : {})}
                   {...(props.canManage === true && props.onLaunchAgentHere
                     ? { onLaunchAgentHere: props.onLaunchAgentHere }
+                    : {})}
+                  {...(props.canManage === true && props.readEndedAgent
+                    ? { readEndedAgent: props.readEndedAgent }
                     : {})}
                   // The connection also closes while this pane is torn down, after the terminal it showed
                   // is gone or another took its place: there is nothing left to check then.
