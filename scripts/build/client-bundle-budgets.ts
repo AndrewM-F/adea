@@ -1248,7 +1248,11 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // 3,128,695 / 750 (+3,137 raw / +1,694 gzip / +2 files; startup +584 raw / +229 gzip; Chat +175
   // raw / +78 gzip). The total's gzip adds the 459-byte macOS gap and rounds up to 256 bytes; Chat's
   // gzip keeps 256 bytes over the measured build; the rest are set to the measured build.
-  total: { rawBytes: 9_202_447, gzipBytes: 3_129_344, fileCount: 750 },
+  // Phone page feedback below the header row (Dec 22, !2044): the remote shell's toasts start under
+  // the way back. Measured on Linux with `bun apps/desktop/scripts/client.ts` over main 8798abe:
+  // 9,202,462 / 3,128,507 / 750 (+15 raw; startup and Chat unchanged). The total's raw is set to the
+  // measured build; its gzip cap holds.
+  total: { rawBytes: 9_202_462, gzipBytes: 3_129_344, fileCount: 750 },
   startup: { rawBytes: 1_429_082, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
