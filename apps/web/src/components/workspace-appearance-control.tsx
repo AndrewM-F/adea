@@ -13,25 +13,22 @@ const AppearanceControl = lazyComponent(
 
 // The Global, Terminal and Code rows load with the panel, not with the top bar. Global's rows come
 // in two parts with the UI and Content fonts between them, right under Agent view.
+const loadAppearanceRows = () => import('@adea-ai/workspace-ui/appearance-rows')
+
 const GlobalAppearanceRows = lazyComponent<Record<never, never>>(
-  () =>
-    import('@adea-ai/workspace-ui/appearance-rows').then((module) => module.GlobalAppearanceRows),
+  () => loadAppearanceRows().then((module) => module.GlobalAppearanceRows),
   { ssr: false }
 )
 const GlobalAppearanceRowsAfterFonts = lazyComponent<Record<never, never>>(
-  () =>
-    import('@adea-ai/workspace-ui/appearance-rows').then(
-      (module) => module.GlobalAppearanceRowsAfterFonts
-    ),
+  () => loadAppearanceRows().then((module) => module.GlobalAppearanceRowsAfterFonts),
   { ssr: false }
 )
 const TerminalAppearanceRows = lazyComponent<{ runtime?: DevRuntimeService }>(
-  () =>
-    import('@adea-ai/workspace-ui/appearance-rows').then((module) => module.TerminalAppearanceRows),
+  () => loadAppearanceRows().then((module) => module.TerminalAppearanceRows),
   { ssr: false }
 )
 const CodeAppearanceRows = lazyComponent<Record<never, never>>(
-  () => import('@adea-ai/workspace-ui/appearance-rows').then((module) => module.CodeAppearanceRows),
+  () => loadAppearanceRows().then((module) => module.CodeAppearanceRows),
   { ssr: false }
 )
 
@@ -74,7 +71,7 @@ export function requestAppearancePanel(tab: AppearancePanelTab = 'global') {
  */
 export function prefetchAppearancePanel() {
   void import('@adea-ai/app-framework/appearance-surface').catch(() => undefined)
-  void import('@adea-ai/workspace-ui/appearance-rows').catch(() => undefined)
+  void loadAppearanceRows().catch(() => undefined)
 }
 
 /** The runtime the Terminal tab lists shells from. The workspace frame supplies it. */
