@@ -5435,8 +5435,11 @@ then every peer but this machine's own keys is refused.
   an `octy` assertion beside the request; the machine skips the sender's own grant, checks the
   assertion, that the sender is the workspace's Octy host now, and Octy's grant
   (`pi-device/octy-gate.ts`): none asks its person (`Octy wants to control this machine.`),
-  `view` refuses work. `dev.machine.octyGet` (`{ workspaceId }`, also a peer read) answers Octy's
-  access here as `off`, `view` or `full` with the grant id; `dev.machine.octySet` (`{ workspaceId,
+  `view` refuses work. A change (an `operate` operation) also carries `octyAsked: 1` beside the
+  assertion, set only where the running agent host asks the person or matches a standing rule first
+  (workspace-v10.19.0 or later); without it the machine that runs Octy sends nothing and the machine
+  asked refuses with `OCTY_APPROVAL_REQUIRED`. `dev.machine.octyGet` (`{ workspaceId }`, also a
+  peer read) answers Octy's access here as `off`, `view` or `full` with the grant id; `dev.machine.octySet` (`{ workspaceId,
   access }`) sets it here, carrying Octy's grants on SSH machines onto the new grant (never wider)
   and revoking them with `off`. Octy reaches an SSH machine only through a target grant made from
   its grant here (`dev.machine.grantSet`).

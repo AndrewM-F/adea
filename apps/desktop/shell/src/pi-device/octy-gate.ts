@@ -16,6 +16,7 @@ import type { AuthorizedSenderKey } from '@adea-ai/runtime-gateway-protocol/devi
 
 import { piRelayKeyFingerprint } from '../../../../../packages/types/src/pi-device-relay'
 import {
+  PEER_DEV_OCTY_ASKED,
   parsePeerDevOctyAssertion,
   peerAccessAllows,
   type PeerAccess,
@@ -42,6 +43,7 @@ export type OctyRefusal = Readonly<{
     | 'OCTY_ASSERTION_INVALID'
     | 'OCTY_NOT_HOST'
     | 'OCTY_OFF'
+    | 'OCTY_APPROVAL_REQUIRED'
     | 'OCTY_HOST_UNKNOWN'
     | 'CONTROL_GRANT_REQUIRED'
     | 'CONTROL_GRANT_PENDING'
@@ -80,6 +82,8 @@ export type OctyGate = (
     /** The request as it was sealed (the plaintext's `body`), unparsed. */
     request: unknown
     tier: PeerAccessTier
+    /** The plaintext's `octyAsked`, unparsed: whether the sending machine's host asked first. */
+    asked: unknown
     /**
      * The operation asked for. Octy reading its own grant here (`dev.machine.octyGet`, how its
      * machines tool lists machines) never asks this machine's person: without a grant it is refused.
@@ -143,6 +147,9 @@ export function createOctyGate(
     if (host === undefined) return refuse(503, 'OCTY_HOST_UNKNOWN')
     if (host === 'off') return refuse(403, 'OCTY_OFF')
     if (host.deviceId !== request.sender.deviceId) return refuse(403, 'OCTY_NOT_HOST')
+    // A change its host never asked about is refused before this machine's person is asked.
+    if (request.tier !== 'read' && request.asked !== PEER_DEV_OCTY_ASKED)
+      return refuse(403, 'OCTY_APPROVAL_REQUIRED')
     const code = await piRelayKeyFingerprint(assertion.key)
     let grant: ControlGrant | undefined
     try {

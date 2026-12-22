@@ -90,6 +90,11 @@ export type PiHostBundle = Readonly<{
    * and its token on stdin. A bundle without it refuses an unknown stdin secret, so it is sent none.
    */
   octyMachines?: 1
+  /**
+   * The bundle asks the person before Octy changes anything on a machine (or matches a standing
+   * rule). Without it this machine sends none of Octy's changes, only its reads.
+   */
+  octyApprovals?: 1
   /** The Pi durable runtime the bundle embeds (pi-runtime.ts), recorded before it opens a store. */
   piRuntime?: string
 }>

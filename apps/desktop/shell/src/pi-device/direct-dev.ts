@@ -196,13 +196,14 @@ export function createDirectDevHandler(
       return refused(400, 'PEER_DEV_INVALID')
 
     let request: PeerDevRequest | undefined
-    let sealed: { body?: unknown; octy?: unknown } | null = null
+    let sealed: { body?: unknown; octy?: unknown; octyAsked?: unknown } | null = null
     try {
       const value = JSON.parse(new TextDecoder().decode(opened.plaintext)) as {
         method?: unknown
         path?: unknown
         body?: unknown
         octy?: unknown
+        octyAsked?: unknown
       } | null
       if (value?.method === 'POST' && value.path === PEER_DEV_REQUEST_PATH) {
         request = parsePeerDevRequest(value.body)
@@ -219,6 +220,7 @@ export function createDirectDevHandler(
     if (fromOcty && input.octy) {
       const admission = await input.octy.gate({
         assertion: sealed.octy,
+        asked: sealed.octyAsked,
         commandId: opened.header.commandId,
         request: sealed.body,
         tier: peerDevTier(request.operation)!,

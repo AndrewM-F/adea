@@ -159,6 +159,21 @@ export function readPiHostBundlePin(value: unknown): Readonly<{
   })
 }
 
+/** The first Control Plane release whose host asks before Octy changes a machine (adea#448). */
+const OCTY_APPROVALS_SINCE = [10, 19, 0] as const
+
+/** Whether a workspace release asks before Octy changes a machine; an unreadable one does not. */
+export function releaseAsksForOcty(release: string | undefined): boolean {
+  const parts = /^workspace-v(\d+)\.(\d+)\.(\d+)$/
+    .exec(release ?? '')
+    ?.slice(1)
+    .map(Number)
+  if (!parts) return false
+  for (const [index, least] of OCTY_APPROVALS_SINCE.entries())
+    if (parts[index] !== least) return parts[index]! > least
+  return true
+}
+
 export const PI_HOST_DEFAULT_PORT = 3210
 
 /** Where this machine keeps the relay keyring it accepted for a pairing's workspace. */
@@ -947,6 +962,8 @@ export function createPiDeviceManager(
         relayWorkspaceId: pairing.controlPlaneWorkspaceId,
         deviceId: pairing.runtimeNodeRefId,
         relaySecrets: identity.relaySecrets,
+        // The bundle's digest is verified before each start, so its release is what is running.
+        asksBeforeChanges: options.bundle.octyApprovals === 1,
         octyKeys: createOctyIdentityStore({
           path: octyIdentityPath(options.dataDir),
           key: () => deriveOctyIdentityKey(loadPiDeviceSeed(options.credentialStore)),
@@ -1519,6 +1536,11 @@ export function resolvePiHostBundle(
       path,
       sha256,
       ...(environment.ADEA_PI_HOST_BUNDLE_OCTY_MACHINES === '1' ? { octyMachines: 1 } : {}),
+      // The pinned file named by hand asks as the pin does; any other build has to say that it does.
+      ...(environment.ADEA_PI_HOST_BUNDLE_OCTY_APPROVALS === '1' ||
+      (sha256 === PI_HOST_BUNDLE_PIN?.sha256 && releaseAsksForOcty(PI_HOST_BUNDLE_PIN.release))
+        ? { octyApprovals: 1 }
+        : {}),
     }
   if (packagedPath && PI_HOST_BUNDLE_PIN)
     return {
@@ -1527,6 +1549,7 @@ export function resolvePiHostBundle(
       release: PI_HOST_BUNDLE_PIN.release,
       ...(PI_HOST_BUNDLE_PIN.storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 } : {}),
       ...(PI_HOST_BUNDLE_PIN.octyMachines === 1 ? { octyMachines: 1 } : {}),
+      ...(releaseAsksForOcty(PI_HOST_BUNDLE_PIN.release) ? { octyApprovals: 1 } : {}),
       ...(PI_HOST_BUNDLE_PIN.piRuntime ? { piRuntime: PI_HOST_BUNDLE_PIN.piRuntime } : {}),
     }
   return undefined
