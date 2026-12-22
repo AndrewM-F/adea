@@ -111,8 +111,8 @@ export function RemoteShell(props: { children: JSX.Element }) {
           </nav>
         </Show>
       </div>
-      {/* Page feedback floats here, so a message never moves the page under the reader. */}
-      <Toaster position="top-right" />
+      {/* Page feedback floats here, below the page header so it never blocks the header's way back. */}
+      <Toaster position="top-right" class="top-16" />
     </div>
   )
 }
