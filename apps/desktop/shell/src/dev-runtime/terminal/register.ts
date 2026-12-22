@@ -207,6 +207,11 @@ export type TerminalRuntimeRegistration = {
     terminalGeneration: number
     text: string
   }): Promise<{ ok: true; bytes: number } | { ok: false; code: DevError['code']; message: string }>
+  /** Writes text to a terminal exactly as given, no paste and no Enter (`adea-dev terminal send`). */
+  sendText(input: {
+    terminalId: string
+    text: string
+  }): Promise<{ ok: true; bytes: number } | { ok: false; code: DevError['code']; message: string }>
   /** Detaches every stream; terminals and their processes live on in Core. */
   dispose(): void
   /**
@@ -1848,11 +1853,32 @@ export function registerTerminalRuntime(
       return { ok: false, code: 'stale_generation', message: 'the agent terminal was replaced' }
     if (stateOf(target) !== 'running')
       return { ok: false, code: 'invalid_state', message: 'the agent terminal is not live' }
+    const { body, submit } = agentMessageInput(request.text)
+    return await writeOwned(target, body, submit)
+  }
+
+  /** Types text into a terminal as given, under the same single ownership of its input. */
+  async function sendText(request: {
+    terminalId: string
+    text: string
+  }): ReturnType<TerminalRuntimeRegistration['sendText']> {
+    const target = backend.get(request.terminalId)
+    if (!target) return { ok: false, code: 'not_found', message: 'terminal not found' }
+    if (stateOf(target) !== 'running')
+      return { ok: false, code: 'invalid_state', message: 'the terminal is not live' }
+    return await writeOwned(target, request.text)
+  }
+
+  /** Writes `body`, then `submit` apart from it, as one `prompt_delivery` owner of the input. */
+  async function writeOwned(
+    target: NonNullable<ReturnType<typeof backend.get>>,
+    body: string,
+    submit?: string
+  ): Promise<{ ok: true; bytes: number } | { ok: false; code: DevError['code']; message: string }> {
     const authority = inputAuthorityFor(target.terminalId)
     const admitted = authority.admit('prompt_delivery', target.generation)
     if (!admitted.ok) return { ok: false, code: admitted.code, message: admitted.message }
     const fence = admitted.fence
-    const { body, submit } = agentMessageInput(request.text)
     const encoded = new TextEncoder().encode(body)
     const chunks: Uint8Array[] = []
     for (let offset = 0; offset < encoded.byteLength; offset += PROMPT_CHUNK_BYTES)
@@ -1864,7 +1890,7 @@ export function registerTerminalRuntime(
         const writes: Promise<unknown>[] = []
         let failed: DevError | undefined
         const fenced = fencedWrite(authority, fence, parts, (chunk) => {
-          assertInputAvailable(request.runtimeSessionId)
+          assertInputAvailable(target.runtimeSessionId)
           writes.push(
             backend.write(target.terminalId, chunk).catch((error: unknown) => {
               failed ??= coreFailure(error)
@@ -1877,9 +1903,11 @@ export function registerTerminalRuntime(
           throw devError('stale_generation', 'typed delivery lost the terminal input ownership')
       }
       await writeAll(chunks)
-      // The TUI takes the pasted body before the Enter that submits it.
-      await new Promise((resolve) => setTimeout(resolve, TYPED_SUBMIT_DELAY_MS))
-      await writeAll([new TextEncoder().encode(submit)])
+      if (submit !== undefined) {
+        // The TUI takes the pasted body before the Enter that submits it.
+        await new Promise((resolve) => setTimeout(resolve, TYPED_SUBMIT_DELAY_MS))
+        await writeAll([new TextEncoder().encode(submit)])
+      }
       return { ok: true, bytes: encoded.byteLength }
     } catch (error) {
       const failure = error as Partial<DevError>
@@ -2324,6 +2352,7 @@ export function registerTerminalRuntime(
     commands: Object.keys(handlers) as DevOperation[],
     deliverPrompt,
     deliverTyped,
+    sendText,
     terminals,
     endTerminals,
     otherScopeTerminals: () => backend.otherScopeLiveCount(),

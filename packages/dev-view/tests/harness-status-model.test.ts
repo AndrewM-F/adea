@@ -16,6 +16,7 @@ import {
   harnessStatusLabel,
   installationDisplayState,
   RESUME_UNSUPPORTED_COPY,
+  unsupportedControlsLabel,
   INSTALLATION_STATE_LABELS,
   isGlobalDefault,
   selectActiveRun,
@@ -483,6 +484,38 @@ describe('harnessResume (adea-ai/adea#261)', () => {
     expect(harnessResume(run({ state: 'working' }), resumeRows(['resume']))).toBeUndefined()
     expect(harnessResume(run({ state: 'cancelled' }), resumeRows(['resume']))).toBeUndefined()
     expect(harnessResume(run({ state: 'failed' }), [])).toEqual({ kind: 'available' })
+  })
+
+  test('an Antigravity run that named no conversation has nothing to resume (adea#450)', () => {
+    const rows = [{ installationId: 'inst-1', capabilities: ['resume'], family: 'antigravity' }]
+    const ended = run({ state: 'completed' })
+    expect(harnessResume(ended, rows)).toEqual({
+      kind: 'unavailable',
+      reason: 'This run recorded no conversation to resume',
+    })
+    expect(harnessResume({ ...ended, nativeConversationId: 'c-1' }, rows)).toEqual({
+      kind: 'available',
+    })
+    // Other harnesses are as they were.
+    expect(harnessResume(ended, [{ ...rows[0]!, family: 'codex' }])).toEqual({ kind: 'available' })
+  })
+
+  test('controls no route of a harness has are named in one line (adea#450)', () => {
+    const [row] = buildHarnessInventoryRows(
+      base([
+        entry({
+          limitations: [
+            'history_is_native_not_adea',
+            'steer_unsupported',
+            'timed_wake_unsupported',
+            'locked_read_only_unsupported',
+          ],
+        }),
+      ])
+    )
+    expect(row!.unsupported).toBe('No mid-turn steering, timed wake or locked read-only')
+    expect(unsupportedControlsLabel(['timed_wake_unsupported'])).toBe('No timed wake')
+    expect(unsupportedControlsLabel(['history_is_native_not_adea'])).toBeUndefined()
   })
 
   test('labels the usage and confirmed-stop capabilities plainly', () => {

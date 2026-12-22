@@ -280,7 +280,12 @@ export function createRunHistoryStore(input: {
       const stored = from.runs.get(run.id)
       // Replacing a run this scope does not hold changes nothing.
       if (!stored || !sameScope(stored.scope, input.scope)) return
-      write(from, run, [])
+      // Callers hold the run without its journal, which stays.
+      write(
+        from,
+        { ...(stored.transitions ? { transitions: stored.transitions } : {}), ...run },
+        []
+      )
     },
     transitions: (runId) => {
       const found = current().runs.get(runId)

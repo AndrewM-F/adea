@@ -341,6 +341,30 @@ describe('buildAllSessionsView', () => {
       expect(resumeWith({ other: ['native'] })).toMatchObject({ kind: 'available' })
     })
 
+    test('an Antigravity run that named no conversation says so (adea#450)', () => {
+      const resumes = [{}, { nativeConversationId: 'c-1' }].map(
+        (extra: Partial<HarnessRun>) =>
+          buildAllSessionsView(
+            {
+              ...scanOf({
+                sessions,
+                runs: [runOf('a', { id: 'run-1', state: 'completed', ...extra })],
+                events: { a: events.a! },
+              }),
+              installationCapabilities: new Map([['installation-1', ['acp', 'resume']]]),
+              installationFamilies: new Map([['installation-1', 'antigravity']]),
+            },
+            'terminal',
+            RESULT_PAGE
+          ).groups.find((group) => group.runtimeSessionId === 'a')!.resume
+      )
+      expect(resumes[0]).toEqual({
+        kind: 'blocked',
+        reason: 'This run recorded no conversation to resume',
+      })
+      expect(resumes[1]).toMatchObject({ kind: 'available' })
+    })
+
     test('the verbatim reasons the design shows', () => {
       expect(RESUME_BLOCKED_COPY).toEqual({
         cancelled: 'This run was cancelled and cannot be resumed',

@@ -226,6 +226,7 @@ export function HarnessStatusPane(props: {
                   row.version ? `v${row.version}` : undefined,
                   row.stale ? `${row.stateLabel} (last scan is stale)` : row.stateLabel,
                   ...row.blockers,
+                  row.unsupported,
                 ]
                   .filter(Boolean)
                   .join(' · ')}

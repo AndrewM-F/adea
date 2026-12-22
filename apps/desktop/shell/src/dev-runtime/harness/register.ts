@@ -107,6 +107,7 @@ import {
   type HarnessMcpServer,
 } from './mcp-servers'
 import { removeSessionLaunchFiles, writeSessionLaunchFile } from './launch-files'
+import { followAntigravityConversation, prepareAntigravityReport } from './antigravity-conversation'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import {
   createNativeTranscriptMapper,
@@ -1864,6 +1865,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   const nativeTranscripts = new Map<string, Readonly<{ stop(): Promise<void> }>>()
   /** The followed Codex threads among them, which also take a steer (adea#451). */
   const codexFollowers = new Map<string, CodexAppServerFollower>()
+  /** Terminal runs whose own process the host saw end, its shell possibly living on. */
+  const endedInTerminal = new Set<string>()
 
   /**
    * The host's own notes on a terminal run's native session, kept across app restarts: the port and
@@ -1875,6 +1878,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     port?: number
     password?: string
     conversationId?: string
+    /** The file an Antigravity terminal's launch reports its conversation in. */
+    report?: string
   }>
   const nativeSessionStore = createDurableJsonStore<NativeSessionRecord>({
     file: join(input.dataDir, 'dev-runtime', 'harness', 'native-sessions.json'),
@@ -1911,6 +1916,34 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
 
   /**
+   * Records the conversation an Antigravity terminal reports as its run's own, so a later launch
+   * can reopen it (antigravity-conversation.ts). Chat reads that terminal's screen, as before.
+   */
+  function followReportedConversation(run: HarnessRun, session: RuntimeSession): void {
+    const report = nativeSessionRecord(run.id)?.report
+    const cwd = input.resolveWorktreeRoot?.(session.worktreeId)
+    if (report === undefined || !cwd) return
+    const cwds = [cwd]
+    try {
+      cwds.push(realpathSync(cwd))
+    } catch {
+      /* the folder as given is the only candidate */
+    }
+    nativeTranscripts.set(
+      run.id,
+      followAntigravityConversation({
+        report,
+        cwds,
+        onConversation: (id) => {
+          const current = runs.get(run.id)
+          if (!current || current.nativeConversationId === id) return
+          runs.replace({ ...current, nativeConversationId: id, version: current.version + 1 })
+        },
+      })
+    )
+  }
+
+  /**
    * Chat UI over a harness running in its terminal: follows the harness's own session (its log, or
    * the local server its TUI is a client of) and records what it says as the run's transcript
    * (`source: 'native'`), so chat draws the session the TUI runs, live, without a second process.
@@ -1931,6 +1964,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     if (run.terminalId === undefined) return
     if (nativeTranscripts.has(run.id)) return
     const family = resolveInstallation(run.installationId)?.installation.family
+    if (family === 'antigravity') return followReportedConversation(run, session)
     const format = nativeTranscriptFormat(family)
     // A Sandbox session's harness runs in its guest: chat follows Claude Code there through the
     // shared folder the sandbox mounts as its `~/.claude`, named by the guest's own folder. Any
@@ -2250,6 +2284,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       unsubscribe()
       stopNativeTranscript(run.id)
       if (notice.generation !== run.terminalGeneration) return
+      endedInTerminal.add(run.id)
       const current = runs.get(run.id)
       if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
       const desired: HarnessRunState =
@@ -2589,6 +2624,16 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     return root
   }
 
+  /** Whether the host observed a terminal run's own harness exit; its shell may still be running. */
+  function harnessEndedInTerminal(run: HarnessRun): boolean {
+    if (endedInTerminal.has(run.id)) return true
+    // An earlier app process saw it: only an observed exit status completes or fails such a run.
+    return (
+      (run.state === 'completed' || run.state === 'failed') &&
+      runs.transitions(run.id).at(-1)?.source === 'host'
+    )
+  }
+
   /**
    * The conversation a launch reopens (`resumeFromHarnessRunId`): an ENDED run of this session, on
    * the same harness family, that recorded the harness's own conversation id, on a harness that can
@@ -2618,9 +2663,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         'invalid_state',
         'the earlier run is still active; end it before reopening its conversation'
       )
-    // Cancelling a terminal run signals nothing: its harness may still be running there.
+    // Cancelling a terminal run signals nothing: its harness may still be running there. One the
+    // host saw end left only its shell, so its conversation is free.
     if (
       prior.terminalId !== undefined &&
+      !harnessEndedInTerminal(prior) &&
       input.terminalAlive?.(prior.terminalId, prior.terminalGeneration) === true
     )
       throw devError(
@@ -2923,6 +2970,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     // An OpenCode TUI serves its session on a port the host names, behind a password only the host
     // and that TUI know, so chat can follow the session (native-session.ts).
     let openCodeServer: Readonly<{ port: number; password: string }> | undefined
+    let conversationReport: string | undefined
     if (attachTerminal) {
       if (!input.spawnHarnessTerminal) {
         throw devError(
@@ -2974,6 +3022,17 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...(openCodeServer ? { OPENCODE_SERVER_PASSWORD: openCodeServer.password } : {}),
       }
       spawnedEnv = terminalEnv
+      const reporting =
+        installation.family === 'antigravity' &&
+        input.sandboxHarnessView?.(params.session.id) === undefined
+          ? prepareAntigravityReport({
+              dataDir: input.dataDir,
+              runtimeSessionId: params.session.id,
+              args: fullscreen.args,
+              env: { ...process.env, ...terminalEnv },
+            })
+          : undefined
+      conversationReport = reporting?.report
       const spawn = await input.spawnHarnessTerminal({
         runtimeSessionId: params.session.id,
         worktreeId: params.session.worktreeId,
@@ -2982,7 +3041,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         args: [
           ...mergeCodexMcpOverrides([
             ...isolation.args,
-            ...fullscreen.args,
+            ...(reporting?.args ?? fullscreen.args),
             ...harnessLaunchArgs(installation.family, options),
             // The design and app MCP servers are programs on this host: a sandbox has none of them.
             ...(input.sandboxHarnessView?.(params.session.id) === undefined
@@ -3112,6 +3171,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     })
     if (spawned) {
       if (openCodeServer) saveNativeSession({ runId: run.id, ...openCodeServer })
+      if (conversationReport) saveNativeSession({ runId: run.id, report: conversationReport })
       observeNativeTranscript(run, nextSession, {
         ...(resume ? { fromEnd: true } : {}),
         ...(spawnedEnv ? { env: spawnedEnv } : {}),
@@ -3946,6 +4006,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       if (!installation.capabilities.includes('resume')) {
         throw devError('capability_unavailable', 'this harness cannot resume a run')
       }
+      if (installation.family === 'antigravity' && prior.nativeConversationId === undefined)
+        throw devError(
+          'capability_unavailable',
+          'the earlier Antigravity run did not record its conversation, so it cannot be resumed'
+        )
       requireSessionWorkspace(session.worktreeId)
       // Explicit resume is a recovery path for incompatible retained usage.
       // Decide before changing the old run; its quarantined log stays intact.
@@ -3986,6 +4051,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         ...harnessNameOf(installation.family),
         ...(prior.modelId !== undefined ? { modelId: prior.modelId } : {}),
         ...(prior.effort !== undefined ? { effort: prior.effort } : {}),
+        ...(prior.nativeConversationId !== undefined
+          ? { nativeConversationId: prior.nativeConversationId }
+          : {}),
         // A resumed run keeps the account it launched under: never a quiet change of payer.
         ...(prior.providerProfileId !== undefined
           ? { providerProfileId: prior.providerProfileId }

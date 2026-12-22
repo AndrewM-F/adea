@@ -104,6 +104,16 @@ describe('ACP harness families', () => {
     expect(harnessFamilySpec('cursor')?.executableNames).toEqual(['cursor-agent'])
     expect(harnessFamilySpec('kiro')?.envOverride).toBe('ADEA_HARNESS_KIRO_EXECUTABLE')
   })
+
+  test('Antigravity resumes, and names the controls no route of it has (adea#450)', () => {
+    const spec = harnessFamilySpec('antigravity')!
+    expect(spec.capabilities).toContain('resume')
+    expect(spec.sessionOperations).toContain('session.resume')
+    const controls = ['steer_unsupported', 'timed_wake_unsupported', 'locked_read_only_unsupported']
+    expect(spec.limitations).toEqual(expect.arrayContaining(controls))
+    expect(harnessFamilySpec('gemini')!.limitations).toEqual(expect.arrayContaining(controls))
+    expect(harnessFamilySpec('claude-code')!.limitations).not.toContain('steer_unsupported')
+  })
 })
 
 describe('install folders outside a GUI PATH', () => {

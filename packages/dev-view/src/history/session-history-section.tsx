@@ -209,6 +209,9 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
               installationCapabilities: new Map(
                 installations.items.map((item) => [item.id, item.capabilities] as const)
               ),
+              installationFamilies: new Map(
+                installations.items.map((item) => [item.id, item.family] as const)
+              ),
             }
           : result
       scannedFor = { key: fence.key, attempt: scanAttempt(), scan: scanned }

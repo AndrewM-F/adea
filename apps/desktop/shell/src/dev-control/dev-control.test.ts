@@ -175,6 +175,7 @@ describe('serveDevControl + CLI + MCP end-to-end over UDS', () => {
     writeFileSync(logPath, 'line 1\nline 2\nline 3\n', 'utf8')
 
     let focused = false
+    const sent: [string, string][] = []
     const uiBridge = createDevControlUiBridge({
       publish: (_event, payload) => {
         const req = payload as { requestId: string; method: string }
@@ -216,6 +217,10 @@ describe('serveDevControl + CLI + MCP end-to-end over UDS', () => {
       terminals: {
         list: () => [{ id: 'term-1', address: 'local/term-1', state: 'live', cwd: dir }],
         read: async (id, lines) => `screen(${id}, ${lines})`,
+        send: async (id, text) => {
+          sent.push([id, text])
+          return text.length
+        },
       },
       uiBridge,
     })
@@ -277,6 +282,21 @@ describe('serveDevControl + CLI + MCP end-to-end over UDS', () => {
       operation: 'dev.project.list',
       payload: { limit: 5 },
     })
+
+    // Text for a terminal goes through the terminal port as given, Enter only when asked. It used
+    // to go to `dev.terminal.input`, which hands out a stream and refuses text ("body.data").
+    out.length = 0
+    const send = ['terminal', 'send', 'term-1', 'ls -la']
+    expect(await runDevControlCli([...send, '--enter', '--socket', socketPath], io)).toBe(0)
+    expect(JSON.parse(out.join('\n'))).toEqual({ terminalId: 'term-1', bytes: 7 })
+    await dispatchDevMcpTool(socketPath, 'adea_dev_terminal_send', {
+      terminalId: 'term-1',
+      text: 'q',
+    })
+    expect(sent).toEqual([
+      ['term-1', 'ls -la\r'],
+      ['term-1', 'q'],
+    ])
 
     // MCP wrapper dispatch
     const uiState = await dispatchDevMcpTool(socketPath, 'adea_dev_ui_state', {})

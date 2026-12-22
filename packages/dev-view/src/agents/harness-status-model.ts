@@ -107,6 +107,18 @@ export function deriveHarnessStatus(
 const RESUMABLE_STATES: readonly HarnessRunState[] = ['disconnected', 'completed', 'failed']
 
 export const RESUME_UNSUPPORTED_COPY = 'This harness cannot resume a run'
+export const RESUME_UNRECORDED_COPY = 'This run recorded no conversation to resume'
+
+/**
+ * Whether a run of this family recorded nothing to resume. Antigravity names its conversation only
+ * once it has one (adea#450), so a run ended before that has none, and the runtime refuses it.
+ */
+export function lacksConversation(
+  run: Pick<HarnessRun, 'nativeConversationId'>,
+  family: string | undefined
+): boolean {
+  return family === 'antigravity' && run.nativeConversationId === undefined
+}
 
 /**
  * Whether the pane offers Resume for `run`: nothing for a run that cannot be resumed from its
@@ -116,12 +128,15 @@ export const RESUME_UNSUPPORTED_COPY = 'This harness cannot resume a run'
  */
 export function harnessResume(
   run: HarnessRun | undefined,
-  inventoryRows: readonly Pick<HarnessInventoryRow, 'installationId' | 'capabilities'>[] = []
+  inventoryRows: readonly (Pick<HarnessInventoryRow, 'installationId' | 'capabilities'> &
+    Partial<Pick<HarnessInventoryRow, 'family'>>)[] = []
 ): Readonly<{ kind: 'available' }> | Readonly<{ kind: 'unavailable'; reason: string }> | undefined {
   if (!run || !RESUMABLE_STATES.includes(run.state)) return undefined
   const row = inventoryRows.find((candidate) => candidate.installationId === run.installationId)
   if (row && !row.capabilities.includes('resume'))
     return { kind: 'unavailable', reason: RESUME_UNSUPPORTED_COPY }
+  if (lacksConversation(run, row?.family))
+    return { kind: 'unavailable', reason: RESUME_UNRECORDED_COPY }
   return { kind: 'available' }
 }
 
@@ -196,6 +211,20 @@ export function capabilityLabel(capability: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
+const UNSUPPORTED_CONTROL_LABELS: Readonly<Record<string, string>> = {
+  steer_unsupported: 'mid-turn steering',
+  timed_wake_unsupported: 'timed wake',
+  locked_read_only_unsupported: 'locked read-only',
+}
+
+/** The controls a harness says no route of it has, as one short line; undefined with none named. */
+export function unsupportedControlsLabel(limitations: readonly string[]): string | undefined {
+  const names = limitations.flatMap((id) => UNSUPPORTED_CONTROL_LABELS[id] ?? [])
+  if (names.length === 0) return undefined
+  const last = names.at(-1)!
+  return `No ${names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${last}` : last}`
+}
+
 export type HarnessInventoryRow = Readonly<{
   installationId: string
   /** The harness family (claude-code, codex, ...), the unit of a device default. */
@@ -206,6 +235,8 @@ export type HarnessInventoryRow = Readonly<{
   stateLabel: string
   /** Capability chips exactly as the backend reported them, no inference. */
   capabilities: readonly string[]
+  /** Controls no route of this harness has, as one line (`unsupportedControlsLabel`). */
+  unsupported?: string
   /** Typed eligibility blocker messages (why a launch would be refused). */
   blockers: readonly string[]
   /** The device-wide default: every workspace without its own uses this. */
@@ -262,6 +293,7 @@ export function buildHarnessInventoryRows(input: {
       checked: boolean
     }
     capabilities: readonly string[]
+    limitations: readonly string[]
     blockers: readonly string[]
     eligible: boolean
     stale: boolean
@@ -274,6 +306,7 @@ export function buildHarnessInventoryRows(input: {
     })
     const isDeviceDefault = input.deviceDefaultFamily === base.family
     const isWorkspaceDefault = isGlobalDefault(choice)
+    const unsupported = unsupportedControlsLabel(base.limitations)
     const usable = state === 'ready' && base.eligible
     return {
       installationId: base.installationId,
@@ -283,6 +316,7 @@ export function buildHarnessInventoryRows(input: {
       state,
       stateLabel: INSTALLATION_STATE_LABELS[state],
       capabilities: base.capabilities,
+      ...(unsupported !== undefined ? { unsupported } : {}),
       blockers: base.blockers,
       isDeviceDefault,
       isWorkspaceDefault,
@@ -303,6 +337,7 @@ export function buildHarnessInventoryRows(input: {
       ...(entry.version !== undefined ? { version: entry.version } : {}),
       discovered: { auth: entry.auth, health: entry.health, checked: harnessInstallChecked(entry) },
       capabilities: entry.capabilities,
+      limitations: entry.limitations ?? [],
       blockers: entry.eligibility.blockers.map((blocker) => blocker.message),
       eligible: entry.eligibility.eligible,
       stale: input.inventory?.freshness[index] === 'stale',

@@ -8308,6 +8308,38 @@ Capabilities by route (only what is listed as supported is declared):
 | Timed wake                              | unsupported                                         | unsupported                                |
 | Locked read-only                        | unsupported: `plan` mode is a rule, not enforcement | unsupported                                |
 
+### Antigravity CLI (adea#450)
+
+`agy` runs in a terminal or over its own ACP server, `agy acp`. Checked against
+Google's documentation of 1.6; `apps/desktop/tests/antigravity-conversation.test.ts`
+feeds the documented status report to the real status command.
+
+- **Which conversation.** `agy` takes no id for a new conversation. Its documented
+  `statusLine` setting runs a command on every state change and pipes it JSON with
+  `conversation_id` and `cwd`. Each terminal launch passes its own settings file
+  through `--settings` (that process only, never saved), whose status command writes
+  those two fields, nothing else, to that launch's 0600 report file. The host records
+  the id on the run only when the report holds one UUID and the folder is the
+  session's worktree. The person's own status line keeps running and drawing.
+- **No record.** Windows, a sandbox, a `--settings` the person passes, settings that
+  cannot be read, or a run ended before its first prompt record no conversation.
+  Resume is then refused (`capability_unavailable`) and shown as "This run recorded
+  no conversation to resume". `--continue` (the folder's latest) is never used.
+- **Reopen.** `--conversation <id>` in a terminal, `session/resume` over ACP, under the
+  account the run had. A harness the host saw exit back to its shell has let go of its
+  conversation, so its live shell does not refuse the reopen.
+
+| Capability            | Structured (ACP)                                                     | Terminal                          |
+| --------------------- | -------------------------------------------------------------------- | --------------------------------- |
+| Reopen a conversation | `session/resume`                                                     | `--conversation <id>`             |
+| Steer a running turn  | unsupported: `agy acp` takes a second prompt as one, ADEA sends none | unsupported: agy's own queue only |
+| Timed wake            | unsupported                                                          | unsupported                       |
+| Locked read-only      | unsupported: `plan` mode is a rule, not enforcement                  | unsupported                       |
+
+A harness names these three as limitations (`steer_unsupported`,
+`timed_wake_unsupported`, `locked_read_only_unsupported`); the harness list shows them
+on its line.
+
 Live support is claimed only after one consented, capped smoke on an eligible
 host (the device run script in the #450 notes).
 
@@ -8327,7 +8359,8 @@ the spawn and the process; the harness register only binds and observes:
   renderer-supplied argv, never mutating native config files): native-config
   isolation where applicable, per-family fullscreen TUI defaults (`CLAUDE_CODE_NO_FLICKER=1`
   for Claude Code, `-c tui.alternate_screen="always"` for Codex,
-  `--settings '{"altScreenMode":"always"}'` for Antigravity, `HERMES_TUI=1` for
+  `--settings '{"altScreenMode":"always"}'` for Antigravity (in a file with its
+  conversation report, "Antigravity CLI" above), `HERMES_TUI=1` for
   Hermes, `KIRO_CHAT_UI=tui` for Kiro; families that already default to
   fullscreen or lack a per-launch override take none), validated model/effort
   options, and conversation handoff flags. The spawned harness is
@@ -8366,12 +8399,14 @@ A run records the harness's own conversation id as `nativeConversationId`
 when the host knows it: Claude Code and Pi terminal launches take a
 host-assigned UUID (`--session-id`), the Claude stream driver does the same,
 and an ACP connection reports the id its `session/new` returned (OpenCode,
-Pi through pi-acp). A fresh OpenCode terminal and Codex record none.
+Pi through pi-acp, Antigravity). An Antigravity terminal names its own ("Antigravity
+CLI" above). A fresh OpenCode terminal and Codex record none.
 
 `dev.session.launchHarness` accepts an optional `resumeFromHarnessRunId`: an
 ended run of the same runtime session, on the same harness family, whose
 conversation the new run reopens, in a terminal (`attachTerminal`: Claude
-`--resume <id>`, Pi `--session-id <id>`, OpenCode `--session <id>`) or on the
+`--resume <id>`, Pi `--session-id <id>`, OpenCode `--session <id>`, Antigravity
+`--conversation <id>`) or on the
 structured lane (Claude stream `--resume <id>`; ACP `session/resume` where
 the harness offers it, else `session/load`). The new run records
 `resumedFrom`, and its `run.created` payload carries it. The launch refuses
