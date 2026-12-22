@@ -147,6 +147,105 @@ describe('classifyPullChanges & pullAndPrepareDevWorktree', () => {
   })
 })
 
+describe('dev.pull and the pinned Pi host', () => {
+  const pin = { release: 'workspace-v10.19.0', sha256: 'a'.repeat(64) }
+  /** A managed clone whose origin/main pins `pin`, `commits` ahead, and a scripted fetch answer. */
+  function pullWith(input: {
+    fetch: { status: number; output: string }
+    commits?: number
+    env?: Record<string, string>
+    noRestart?: boolean
+    pinOutput?: string
+  }) {
+    const calls: string[] = []
+    const commits = input.commits ?? 1
+    let moved = false
+    const run = (cmd: string, args: readonly string[]) => {
+      const key = `${cmd} ${args.join(' ')}`
+      calls.push(key)
+      if (key === 'git rev-parse --absolute-git-dir') return { status: 0, output: '/r/.git/w/dev' }
+      if (key.endsWith('--git-common-dir')) return { status: 0, output: '/r/.git' }
+      if (key.startsWith('git show origin/main:'))
+        return { status: 0, output: input.pinOutput ?? JSON.stringify(pin) }
+      if (key.startsWith('bun apps/desktop/scripts/prefetch-pi-host.ts')) return input.fetch
+      if (key.startsWith('git merge --ff-only')) moved = true
+      if (key === 'git rev-parse HEAD')
+        return { status: 0, output: moved && commits ? 'bbbbbbb2' : 'aaaaaaa1' }
+      if (key.startsWith('git rev-list --count')) return { status: 0, output: String(commits) }
+      if (key.includes('-- bun.lock')) return { status: 0, output: '' }
+      if (key.startsWith('git diff --name-only'))
+        return { status: 0, output: 'apps/desktop/shell/src/pi-device/pi-host-pin.json\n' }
+      return { status: 0, output: '' }
+    }
+    const result = pullAndPrepareDevWorktree({
+      run,
+      checkout: '/r/dev',
+      env: { ADEA_DEV_WORKTREE: '1', ...input.env },
+      ...(input.noRestart ? { noRestart: true } : {}),
+    })
+    return { calls, result, merged: moved }
+  }
+  const fetched = { status: 0, output: `{"release":"${pin.release}","state":"fetched"}\nwarn: x\n` }
+
+  test('fetches the newly pinned host before the checkout moves, then restarts the shell', () => {
+    const { calls, result } = pullWith({ fetch: fetched })
+    expect(result).toMatchObject({
+      ok: true,
+      restartKind: 'shell',
+      piHost: { release: pin.release, state: 'fetched' },
+    })
+    const fetchAt = calls.indexOf(
+      `bun apps/desktop/scripts/prefetch-pi-host.ts ${JSON.stringify(pin)}`
+    )
+    expect(fetchAt).toBeGreaterThan(calls.indexOf('git fetch origin main'))
+    expect(fetchAt).toBeLessThan(calls.indexOf('git merge --ff-only origin/main'))
+  })
+
+  test('a host that cannot be fetched stops the pull with nothing moved', () => {
+    const { result, merged } = pullWith({
+      fetch: { status: 1, output: 'The pi-host bundle download failed: 503\n' },
+    })
+    expect(merged).toBe(false)
+    expect(result).toMatchObject({ ok: false, restartKind: 'none', changedFiles: [] })
+    expect(result.message).toContain(pin.release)
+    expect(result.message).toContain('nothing was updated')
+    expect(result.message).toContain('download failed: 503')
+  })
+
+  test('already at main with the wrong host: fetches it and leaves the restart to the person', () => {
+    const { result } = pullWith({ fetch: fetched, commits: 0 })
+    expect(result).toMatchObject({ ok: true, restartKind: 'none' })
+    expect(result.message).toContain('adea-dev restart --shell')
+    const current = pullWith({ fetch: { status: 0, output: '{"state":"staged"}' }, commits: 0 })
+    expect(current.result.message).not.toContain('restart')
+  })
+
+  test('--no-restart says the host waits for the next restart', () => {
+    expect(pullWith({ fetch: fetched, noRestart: true }).result.message).toContain(
+      'adea-dev restart --shell'
+    )
+  })
+
+  test("a developer's own host and an unpinned main fetch nothing", () => {
+    const refuse = { status: 1, output: 'not expected' }
+    const own = { ADEA_PI_HOST_BUNDLE: '/b.js', ADEA_PI_HOST_BUNDLE_SHA256: 'c'.repeat(64) }
+    for (const input of [
+      { fetch: refuse, env: own },
+      { fetch: refuse, pinOutput: '{"release":null,"sha256":null}' },
+    ]) {
+      const { calls, result } = pullWith(input)
+      expect(result.ok).toBe(true)
+      expect(calls.some((call) => call.startsWith('bun '))).toBe(false)
+    }
+  })
+
+  test('a changed live runner module needs a new runner', () => {
+    expect(classifyPullChanges(['scripts/desktop/stage-shell.ts']).restartKind).toBe('full')
+    expect(classifyPullChanges(['scripts/desktop/live-preflight.ts']).restartKind).toBe('full')
+    expect(classifyPullChanges(['scripts/desktop/doctor.ts']).restartKind).toBe('reload')
+  })
+})
+
 describe('createDevControlUiBridge', () => {
   test('publishes request events and resolves when renderer replies', async () => {
     const published: Array<{ event: string; payload: Record<string, unknown> }> = []

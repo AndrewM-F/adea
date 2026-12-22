@@ -1490,6 +1490,20 @@ export function packagedPiHostBundlePath(
   return exists(path) ? path : undefined
 }
 
+/**
+ * The pinned bundle the live runner staged for the developer app (scripts/desktop/live-pi-host.ts),
+ * for a developer build that is not laid out as a package (Linux). Its digest is checked against
+ * the pin like any other; a release build never looks at it.
+ */
+export function developerPiHostBundlePath(
+  environment: Record<string, string | undefined>,
+  developerApp: boolean,
+  exists: (path: string) => boolean = existsSync
+): string | undefined {
+  const path = environment.ADEA_LIVE_PI_HOST_BUNDLE
+  return developerApp && path && exists(path) ? path : undefined
+}
+
 /** The bundle this run uses: the pinned packaged component, or in a development build only, a
  *  bundle the developer names with its digest. A release build never takes the override. */
 export function resolvePiHostBundle(

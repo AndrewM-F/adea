@@ -22,6 +22,8 @@ Adea (Dev) exposes an owner-only local control socket (`$ADEA_DEV_CONTROL_SOCKET
    ```
    Fast-forwards the managed `Adea (Dev)` worktree, installs/rebuilds workspace deps if needed, triggers the lightest safe refresh (Vite reload, shell-only restart, or full runner restart), waits until the control socket is back online, and focuses the window.
 
+   When `main` pins a newer Octy (Pi) host, the pull fetches and verifies it before it moves the checkout, and the shell restart starts it. If the host cannot be fetched, the pull stops, says why, and the running app keeps the host it has. A restart ends any Octy turn still running on this machine, so wait for it first. A host you name yourself with `ADEA_PI_HOST_BUNDLE` and `ADEA_PI_HOST_BUNDLE_SHA256` is left alone, unless its digest is one this repository has pinned.
+
 3. **Verify live UI & logs:**
    ```bash
    adea-dev ui snapshot --max 40          # visible interactive elements with refs (e1, e2, ...)

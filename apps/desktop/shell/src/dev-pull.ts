@@ -100,6 +100,8 @@ export function pullLatestMain(input: {
   run: DevPullRun
   checkout: string
   env: DevPullEnv
+  /** Runs once a fast-forward is certain and before it happens; a sentence stops the pull there. */
+  beforeMove?: () => string | undefined
 }): DevPullResult {
   const { run, checkout, env } = input
   if (env.ADEA_DEV_WORKTREE !== '1')
@@ -158,6 +160,9 @@ export function pullLatestMain(input: {
       message:
         'The checkout has commits that are not on origin/main; nothing was moved. Reset it in the worktree if they are not wanted.',
     }
+
+  const stopped = input.beforeMove?.()
+  if (stopped) return { ok: false, message: stopped }
 
   const from = run('git', ['rev-parse', 'HEAD'], checkout).output.trim()
   const merged = run('git', ['merge', '--ff-only', 'origin/main'], checkout)

@@ -54,7 +54,17 @@ import {
   restartLiveShell,
 } from './live-workspace.ts'
 import { bundlePids, changedFileProblems, runPreflightEffect } from './live-preflight.ts'
-import { stageShellBuildInputs } from '../../apps/desktop/scripts/stage-shell.ts'
+import {
+  createPiHostRestart,
+  isPinnedPiHostOverride,
+  STAGED_PI_HOST_VARIABLE,
+  withoutPiHostOverride,
+} from './live-pi-host.ts'
+import {
+  prefetchPiHostBundle,
+  stagePiHostBundle,
+  stageShellBuildInputs,
+} from '../../apps/desktop/scripts/stage-shell.ts'
 import { createRestartPolicy, describeExit } from '../../apps/desktop/scripts/live-restart.ts'
 import {
   type HostOperationFailure,
@@ -68,6 +78,8 @@ const repositoryRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 const desktopRoot = join(repositoryRoot, 'apps', 'desktop')
 const shellRoot = join(desktopRoot, 'shell')
 const webRoot = join(repositoryRoot, 'apps', 'web')
+/** How long a shell restart waits for a newly pinned Pi host. */
+const PI_HOST_DOWNLOAD_TIMEOUT_MS = 90_000
 
 /** What the entry decides: the cloud, the checkout mode, and the shell variables only it sets. */
 export type LiveOptions = {
@@ -245,6 +257,22 @@ export const liveEffect = ({
     }
     yield* hostNative(() => stageShellBuildInputs())
     yield* stageLiveIconEffect
+    // The managed app follows main's pin, so a launcher's copy of a pinned host is not an override.
+    const dropPiHostOverride =
+      process.env.ADEA_DEV_WORKTREE === '1' &&
+      (yield* hostSync(() =>
+        isPinnedPiHostOverride({
+          environment: process.env,
+          run: runSync,
+          checkout: repositoryRoot,
+        })
+      ))
+    if (dropPiHostOverride)
+      yield* Effect.sync(() =>
+        console.log(
+          'desktop live: ADEA_PI_HOST_BUNDLE names a pinned Octy host; using the one this checkout pins'
+        )
+      )
 
     const { lifecycle, startShell } = yield* hostSync(() =>
       startSupervisor({
@@ -257,6 +285,7 @@ export const liveEffect = ({
         vitePort,
         viteHeapMb,
         shellPort,
+        dropPiHostOverride,
       })
     )
 
@@ -298,6 +327,7 @@ type SupervisorOptions = Required<Omit<LiveOptions, 'shellEnvironment'>> & {
   vitePort: number
   viteHeapMb: number
   shellPort: number
+  dropPiHostOverride: boolean
 }
 
 /**
@@ -314,6 +344,7 @@ function startSupervisor({
   vitePort,
   viteHeapMb,
   shellPort,
+  dropPiHostOverride,
 }: SupervisorOptions) {
   const groups = new Set<ChildProcess>()
   const drainGroup = createGroupDrainer(groups)
@@ -425,7 +456,8 @@ function startSupervisor({
   startVite()
 
   const shellEnv = {
-    ...process.env,
+    ...(dropPiHostOverride ? withoutPiHostOverride(process.env) : process.env),
+    [STAGED_PI_HOST_VARIABLE]: join(shellRoot, 'build', 'pi-host', 'pi-host.js'),
     // The framework's developer app: its build hook names the bundle "Adea (Dev).app".
     [DEVELOPER_APP_VARIABLE]: '1',
     [DEVELOPER_APP_NAME_VARIABLE]: developerAppIdentity({
@@ -444,16 +476,24 @@ function startSupervisor({
 
   let shell: ChildProcess | undefined
   let restarting = false
-  const restartShell = (running: ChildProcess): Promise<void> =>
-    restartLiveShell(running, {
-      drain: drainGroup,
-      isStopping: lifecycle.isStopping,
-      start: startShell,
-      setRestarting: (value) => {
-        restarting = value
-      },
-      fail: () => lifecycle.shutdown(1),
-    })
+  const restartShell = createPiHostRestart<ChildProcess>({
+    prefetch: () => prefetchPiHostBundle({ timeoutMs: PI_HOST_DOWNLOAD_TIMEOUT_MS }),
+    stage: () => stagePiHostBundle({ timeoutMs: PI_HOST_DOWNLOAD_TIMEOUT_MS }),
+    log: console.error,
+    restart: (running, afterDrain) =>
+      restartLiveShell(running, {
+        drain: async (child) => {
+          await drainGroup(child as ChildProcess)
+          await afterDrain()
+        },
+        isStopping: lifecycle.isStopping,
+        start: startShell,
+        setRestarting: (value) => {
+          restarting = value
+        },
+        fail: () => lifecycle.shutdown(1),
+      }),
+  })
   // Quitting the window ends the shell with exit 0, which stops the developer app. Any other end
   // (a crash, a kill from outside) starts the shell again, with the same backoff as Vite.
   const shellRestarts = createRestartPolicy()

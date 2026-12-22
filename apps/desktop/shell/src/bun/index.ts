@@ -245,7 +245,12 @@ import { cliDataDir } from '../cli/state'
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
 import { createProjectConversationAuthorization } from '../local-agent/project-conversations'
-import { createPiDeviceManager, packagedPiHostBundlePath, resolvePiHostBundle } from '../pi-device'
+import {
+  createPiDeviceManager,
+  developerPiHostBundlePath,
+  packagedPiHostBundlePath,
+  resolvePiHostBundle,
+} from '../pi-device'
 import { piHostWorkspaceFolders } from '../pi-device/workspace-folders'
 import { createDeviceSyncSettings } from '../device-sync-settings'
 import { createStdioAcpDriver } from '../dev-runtime/harness/acp-stdio-driver'
@@ -2081,7 +2086,11 @@ const piDevice = createPiDeviceManager({
     packagedPiHostBundlePath(
       process.execPath,
       packagedManifest.appBundle !== null || isReleaseDesktopBuild(CLIENT_ROOT)
-    ),
+    ) ??
+      developerPiHostBundlePath(
+        process.env,
+        isDeveloperApp() && !isReleaseDesktopBuild(CLIENT_ROOT)
+      ),
     isReleaseDesktopBuild(CLIENT_ROOT)
   ),
   readSession: loadDesktopSession,

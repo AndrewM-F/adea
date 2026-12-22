@@ -4,7 +4,15 @@
 // The host module for apps/desktop/scripts/stage-shell.ts, whose IO runs on Effect.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -179,16 +187,25 @@ export type PiHostBundlePin = {
 export type StagePiHostBundleOptions = {
   pin?: PiHostBundlePin | null
   directory?: string
+  /** Where `prefetchPiHostBundle` keeps a verified bundle until the next shell build takes it. */
+  prefetched?: string | undefined
   fetchImpl?: (url: string) => Promise<Response>
+  /** Gives up on a download after this long; without it the download may take as long as it needs. */
+  timeoutMs?: number | undefined
 }
 
-function stagePiHostBundleEffect({
-  pin,
-  directory = join(shellRoot, 'build', 'pi-host'),
-  fetchImpl = fetch,
-}: StagePiHostBundleOptions): Effect.Effect<string | undefined, HostOperationFailure> {
-  return Effect.gen(function* () {
-    const resolvedPin =
+const PI_HOST_DIRECTORY = join(shellRoot, 'build', 'pi-host')
+/** Beside build/pi-host, which is the only one of the two the app bundle copies. */
+const PI_HOST_PREFETCH_DIRECTORY = join(shellRoot, 'build', 'pi-host-next')
+
+type CheckedPin = { release: string; sha256: string }
+
+/** The given pin, or the checked-in one; undefined while unpinned, a failure when malformed. */
+const checkedPin = (
+  pin: PiHostBundlePin | null | undefined
+): Effect.Effect<CheckedPin | undefined, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const named =
       pin !== undefined
         ? pin
         : (JSON.parse(
@@ -196,25 +213,24 @@ function stagePiHostBundleEffect({
               readFileSync(join(shellRoot, 'src', 'pi-device', 'pi-host-pin.json'), 'utf8')
             )
           ) as PiHostBundlePin)
-    const target = join(directory, 'pi-host.js')
-    yield* hostSync(() => mkdirSync(directory, { recursive: true }))
-    if (!resolvedPin?.release || !resolvedPin.sha256) {
-      yield* hostSync(() => rmSync(target, { force: true }))
-      return undefined
-    }
-    if (
-      !/^workspace-v\d+\.\d+\.\d+$/.test(resolvedPin.release) ||
-      !/^[0-9a-f]{64}$/.test(resolvedPin.sha256)
-    )
+    if (!named?.release || !named.sha256) return undefined
+    if (!/^workspace-v\d+\.\d+\.\d+$/.test(named.release) || !/^[0-9a-f]{64}$/.test(named.sha256))
       return yield* fail('The pi-host pin is malformed')
-    if (
-      (yield* hostSync(() => existsSync(target))) &&
-      digest(yield* hostSync(() => readFileSync(target))) === resolvedPin.sha256
-    )
-      return target
-    yield* hostSync(() => rmSync(target, { force: true }))
-    const url = `${PI_HOST_RELEASES}/${resolvedPin.release}/pi-host.js`
-    const bytes = yield* Effect.scoped(
+    return { release: named.release, sha256: named.sha256 }
+  })
+
+const holdsBundle = (file: string, sha256: string): Effect.Effect<boolean, HostOperationFailure> =>
+  hostSync(() => existsSync(file) && digest(readFileSync(file)) === sha256)
+
+/** The pinned release asset's bytes, only when their sha256 is the pinned one. */
+const downloadPiHostBundle = (
+  pin: CheckedPin,
+  fetchImpl: (url: string) => Promise<Response>,
+  timeoutMs: number | undefined
+): Effect.Effect<Uint8Array, HostOperationFailure> =>
+  Effect.gen(function* () {
+    const url = `${PI_HOST_RELEASES}/${pin.release}/pi-host.js`
+    const download = Effect.scoped(
       Effect.gen(function* () {
         const { response } = yield* scopedHostResponse((signal) =>
           fetchImpl === fetch ? fetch(url, { signal }) : fetchImpl(url)
@@ -224,19 +240,93 @@ function stagePiHostBundleEffect({
         return Buffer.from(yield* hostNative(() => response.arrayBuffer()))
       })
     )
-    if (digest(bytes) !== resolvedPin.sha256)
-      return yield* fail(
-        `The pi-host bundle from ${resolvedPin.release} does not match its pinned sha256`
-      )
+    const bytes = yield* timeoutMs === undefined
+      ? download
+      : download.pipe(
+          Effect.timeoutOrElse({
+            duration: timeoutMs,
+            orElse: () =>
+              fail(`The pi-host bundle download took longer than ${Math.round(timeoutMs / 1000)}s`),
+          })
+        )
+    if (digest(bytes) !== pin.sha256)
+      return yield* fail(`The pi-host bundle from ${pin.release} does not match its pinned sha256`)
+    return bytes
+  })
+
+function stagePiHostBundleEffect({
+  pin,
+  directory = PI_HOST_DIRECTORY,
+  prefetched = directory === PI_HOST_DIRECTORY ? PI_HOST_PREFETCH_DIRECTORY : undefined,
+  fetchImpl = fetch,
+  timeoutMs,
+}: StagePiHostBundleOptions): Effect.Effect<string | undefined, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const target = join(directory, 'pi-host.js')
+    yield* hostSync(() => mkdirSync(directory, { recursive: true }))
+    const pinned = yield* checkedPin(pin)
+    if (!pinned) {
+      yield* hostSync(() => rmSync(target, { force: true }))
+      return undefined
+    }
+    if (yield* holdsBundle(target, pinned.sha256)) return target
+    // Never leave another release's bundle where a build would copy it.
+    yield* hostSync(() => rmSync(target, { force: true }))
+    const next = prefetched ? join(prefetched, 'pi-host.js') : undefined
+    if (next && (yield* holdsBundle(next, pinned.sha256))) {
+      yield* hostSync(() => renameSync(next, target))
+      return target
+    }
+    const bytes = yield* downloadPiHostBundle(pinned, fetchImpl, timeoutMs)
     yield* hostSync(() => writeFileSync(target, bytes))
     return target
   })
 }
 
+/** `staged`: the next build already has it. `ready`: fetched earlier. `fetched`: fetched now. */
+export type PrefetchedPiHost = { release: string; state: 'staged' | 'ready' | 'fetched' }
+
+function prefetchPiHostBundleEffect({
+  pin,
+  directory = PI_HOST_DIRECTORY,
+  prefetched = PI_HOST_PREFETCH_DIRECTORY,
+  fetchImpl = fetch,
+  timeoutMs,
+}: StagePiHostBundleOptions): Effect.Effect<PrefetchedPiHost | undefined, HostOperationFailure> {
+  return Effect.gen(function* () {
+    const pinned = yield* checkedPin(pin)
+    if (!pinned) return undefined
+    const { release, sha256 } = pinned
+    if (yield* holdsBundle(join(directory, 'pi-host.js'), sha256))
+      return { release, state: 'staged' as const }
+    const next = join(prefetched, 'pi-host.js')
+    if (yield* holdsBundle(next, sha256)) return { release, state: 'ready' as const }
+    const bytes = yield* downloadPiHostBundle(pinned, fetchImpl, timeoutMs)
+    yield* hostSync(() => {
+      mkdirSync(prefetched, { recursive: true })
+      const partial = `${next}.${process.pid}`
+      writeFileSync(partial, bytes)
+      renameSync(partial, next)
+    })
+    return { release, state: 'fetched' as const }
+  })
+}
+
+/**
+ * Fetches and verifies a pinned Pi host without touching the one the running app was built from:
+ * the next `stagePiHostBundle` takes it from build/pi-host-next. A failure changes nothing.
+ */
+export function prefetchPiHostBundle(
+  options: StagePiHostBundleOptions = {}
+): Promise<PrefetchedPiHost | undefined> {
+  return runHostEffect(prefetchPiHostBundleEffect(options))
+}
+
 /**
  * Stages the device Pi host the shell pins (shell/src/pi-device/pi-host-pin.json) into
  * build/pi-host: the release asset, kept only when its sha256 is the pinned one. Unpinned, the
- * directory is left empty and the app runs no Pi host. A cached file at the pin is reused.
+ * directory is left empty and the app runs no Pi host. A cached or prefetched file at the pin is
+ * reused.
  */
 export function stagePiHostBundle(
   options: StagePiHostBundleOptions = {}
