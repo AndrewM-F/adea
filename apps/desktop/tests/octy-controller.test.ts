@@ -190,7 +190,8 @@ describe('the controlled machine’s check of Octy', () => {
     const admit = async (
       check: ReturnType<typeof gate>,
       request: PeerDevRequest,
-      sender = runner.entry
+      sender = runner.entry,
+      asked: unknown = 1
     ) =>
       check({
         assertion: await signOctyDevRequest({
@@ -203,6 +204,7 @@ describe('the controlled machine’s check of Octy', () => {
         commandId: 'cmd_1',
         request,
         tier: request.operation === 'dev.session.create' ? 'operate' : 'read',
+        asked,
         sender,
       })
     return {
@@ -284,6 +286,33 @@ describe('the controlled machine’s check of Octy', () => {
     expect((await admit(asking, createRequest)).caller?.access).toBe('full')
   })
 
+  test('a change its host never asked about is refused before anyone here is asked (adea#448)', async () => {
+    const { gate, admit, prompts, grants, runner } = await setup()
+    const asking = gate(true)
+    // `null` stands for an older host: `undefined` would take the helper's default.
+    for (const asked of [null, 0, true, '1', {}])
+      expect((await admit(asking, createRequest, runner.entry, asked)).refusal).toEqual({
+        status: 403,
+        code: 'OCTY_APPROVAL_REQUIRED',
+      })
+    expect(prompts).toHaveLength(0)
+    grants.grant({
+      peerId: octyPeerId(WORKSPACE),
+      peerLabel: 'Octy',
+      peerKind: 'octy',
+      workspaceId: WORKSPACE,
+      access: 'full',
+      direction: 'it-controls-this',
+      via: 'account',
+    })
+    // Full access is not an approval, and a read needs none.
+    expect((await admit(asking, createRequest, runner.entry, null)).refusal?.code).toBe(
+      'OCTY_APPROVAL_REQUIRED'
+    )
+    expect((await admit(asking, listRequest, runner.entry, null)).caller?.access).toBe('full')
+    expect((await admit(asking, createRequest)).caller?.access).toBe('full')
+  })
+
   test('a denial is kept; a view grant reads but never runs work', async () => {
     const { gate, admit, decide, grants } = await setup()
     const asking = gate(true)
@@ -353,7 +382,7 @@ describe('Dev requests Octy sends through the relay', () => {
         startedAt: new Date('2026-12-02T10:00:00.000Z'),
         now: () => at,
       })
-    const seal = async (request: PeerDevRequest, withOcty = true) => {
+    const seal = async (request: PeerDevRequest, withOcty = true, asked = true) => {
       const commandId = `cmd_${crypto.randomUUID().replaceAll('-', '')}`
       const assertion = await signOctyDevRequest({
         workspaceId: RELAY_WORKSPACE,
@@ -378,6 +407,7 @@ describe('Dev requests Octy sends through the relay', () => {
               path: PEER_DEV_REQUEST_PATH,
               body: request,
               ...(withOcty ? { octy: assertion } : {}),
+              ...(asked ? { octyAsked: 1 } : {}),
             })
           ),
           returnKey: await generateRelayEncryptionKeyPair(),
@@ -424,6 +454,11 @@ describe('Dev requests Octy sends through the relay', () => {
     expect(await handler(true)(await seal(createRequest))).toEqual({
       status: 403,
       body: { code: 'CONTROL_GRANT_VIEW_ONLY' },
+    })
+    // A change from a host that did not ask is refused whatever the grant allows.
+    expect(await handler(true)(await seal(createRequest, true, false))).toEqual({
+      status: 403,
+      body: { code: 'OCTY_APPROVAL_REQUIRED' },
     })
     // Without its assertion the request is no one's; a machine without the Octy route refuses it.
     expect(await handler(true)(await seal(listRequest, false))).toEqual({

@@ -16,7 +16,9 @@ import {
 
 import {
   PEER_DEV_OCTY_RELAY_SCHEMA_VERSION,
+  PEER_DEV_OPERATIONS,
   PEER_DEV_RELAY_SCHEMA_VERSION,
+  peerDevTier,
 } from '../../../packages/types/src/peer-dev'
 import {
   controlGrantsPath,
@@ -32,7 +34,12 @@ import {
   type OctyHost,
 } from '../shell/src/pi-device/octy-gate'
 import { piHostEnvironment, piHostSecrets } from '../shell/src/pi-device/host'
-import { readPiHostBundlePin, resolvePiHostBundle } from '../shell/src/pi-device/index'
+import {
+  PI_HOST_BUNDLE_PIN,
+  readPiHostBundlePin,
+  releaseAsksForOcty,
+  resolvePiHostBundle,
+} from '../shell/src/pi-device/index'
 import { createOctyIdentityStore, octyIdentityPath } from '../shell/src/pi-device/octy-identity'
 import {
   createOctyMachines,
@@ -81,6 +88,8 @@ async function machine(fill: number, deviceId: string) {
 async function setup(
   options: {
     host?: () => OctyHost
+    /** Whether the running host asks before a change; the pinned one does. */
+    asksBeforeChanges?: boolean
     createArtifact?: (artifact: Record<string, unknown>) => Promise<Response>
   } = {}
 ) {
@@ -177,6 +186,7 @@ async function setup(
       const answer = await handler(envelope)
       return Response.json(answer.body, { status: answer.status })
     },
+    asksBeforeChanges: options.asksBeforeChanges ?? true,
     octyHere: () => octyAccess(hereGrants, WORKSPACE).access,
     ...(options.createArtifact ? { createArtifact: options.createArtifact } : {}),
   })
@@ -235,6 +245,61 @@ describe('Octy’s machines tool', () => {
         .status
     ).toBe(200)
     expect(callers.at(-1)).toMatchObject({ peerId: `octy:${WORKSPACE}`, access: 'full' })
+  })
+
+  test('a host that cannot ask sends none of Octy’s changes, only its reads (adea#448)', async () => {
+    const old = await setup({ asksBeforeChanges: false })
+    old.grantOcty('full')
+    const asks = await setup()
+    asks.grantOcty('full')
+    for (const [operation, tier] of Object.entries(PEER_DEV_OPERATIONS)) {
+      // Refused for its shape or not at all: what matters is that no change leaves this machine.
+      const call = { machineId: 'rnr_target', operation, body: {} }
+      const shaped = !('message' in octyRunRequest(call))
+      const sent = old.posted.length
+      const answer = await old.machines.run(call)
+      if (tier === 'operate') {
+        if (shaped)
+          expect(answer).toMatchObject({ status: 403, body: { code: 'OCTY_APPROVAL_REQUIRED' } })
+        expect(old.posted).toHaveLength(sent)
+      } else if (shaped) expect(old.posted.length).toBe(sent + 1)
+    }
+    const write = {
+      machineId: 'rnr_target',
+      operation: 'peer.terminal.write',
+      body: { terminalId: 'ter_1', generation: 2, text: 'echo hi' },
+    }
+    const posted = old.posted.length
+    expect(await old.machines.run(write)).toMatchObject({
+      status: 403,
+      body: { code: 'OCTY_APPROVAL_REQUIRED', message: expect.stringContaining('Update ADEA') },
+    })
+    expect(old.posted).toHaveLength(posted)
+    expect((await asks.machines.run(write)).status).toBe(200)
+  })
+
+  test('what the agent host runs without asking is a read here too (adea#448)', () => {
+    // The Control Plane's read list (PI_OCTY_MACHINES_READ_OPERATIONS, workspace-v10.19.0).
+    const unasked = [
+      'peer.hello',
+      'peer.terminal.read',
+      'peer.usage.limits',
+      'dev.project.list',
+      'dev.project.get',
+      'dev.project.folderList',
+      'dev.project.bookmarks',
+      'dev.worktree.list',
+      'dev.session.list',
+      'dev.session.get',
+      'dev.terminal.list',
+      'dev.harness.runs',
+      'dev.harness.inventory',
+      'dev.harness.installStatus',
+      'dev.prerequisites.status',
+      'dev.machine.octyGet',
+    ]
+    const reads = Object.keys(PEER_DEV_OPERATIONS).filter((each) => peerDevTier(each) === 'read')
+    expect(reads.toSorted()).toEqual(unasked.toSorted())
   })
 
   test('refuses operations no grant governs, unknown machines, and a machine not running Octy', async () => {
@@ -513,5 +578,23 @@ describe('the Pi host launch', () => {
         false
       )
     ).toEqual({ path: '/dev/pi-host.js', sha256, octyMachines: 1 })
+  })
+
+  test('only a host known to ask is trusted to have asked (adea#448)', () => {
+    for (const release of ['workspace-v10.19.0', 'workspace-v10.20.1', 'workspace-v11.0.0'])
+      expect(releaseAsksForOcty(release)).toBe(true)
+    for (const release of ['workspace-v10.18.4', 'workspace-v9.99.0', '10.19.0', '', undefined])
+      expect(releaseAsksForOcty(release)).toBe(false)
+    // The bundle this app ships is one that asks.
+    expect(resolvePiHostBundle({}, '/app/pi-host.js', true)?.octyApprovals).toBe(1)
+    const named = (extra: Record<string, string>) =>
+      resolvePiHostBundle(
+        { ADEA_PI_HOST_BUNDLE: '/dev/pi-host.js', ADEA_PI_HOST_BUNDLE_SHA256: sha256, ...extra },
+        undefined,
+        false
+      )?.octyApprovals
+    expect(named({ ADEA_PI_HOST_BUNDLE_OCTY_MACHINES: '1' })).toBeUndefined()
+    expect(named({ ADEA_PI_HOST_BUNDLE_OCTY_APPROVALS: '1' })).toBe(1)
+    expect(named({ ADEA_PI_HOST_BUNDLE_SHA256: PI_HOST_BUNDLE_PIN!.sha256 })).toBe(1)
   })
 })

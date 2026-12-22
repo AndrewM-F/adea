@@ -24,12 +24,14 @@ import { devOperationDefinitions } from '../../../../../packages/types/src/dev-r
 import {
   PEER_DEV_COMMAND_LIFETIME_MS,
   PEER_DEV_MAX_BODY_BYTES,
+  PEER_DEV_OCTY_ASKED,
   PEER_DEV_OCTY_RELAY_SCHEMA_VERSION,
   PEER_DEV_REQUEST_PATH,
   PEER_TERMINAL_MAX_WRITE_BYTES,
   isPeerDevOperation,
   parsePeerDevRequest,
   parsePeerResource,
+  peerDevTier,
   peerJsonBytes,
   type PeerDevRequest,
 } from '../../../../../packages/types/src/peer-dev'
@@ -307,6 +309,8 @@ export function createOctyMachines(
     nodes: () => Promise<readonly OctyRuntimeNode[]>
     /** Posts one sealed envelope to Adea's relay route for a runtime node. */
     post: (runtimeNodeId: string, envelope: string) => Promise<Response>
+    /** The running agent host asks the person, or matches a standing rule, before a change. */
+    asksBeforeChanges: boolean
     /** Octy's grant on this machine. */
     octyHere: () => OctyMachineAccess
     /** Records an artifact in the Adea workspace (`POST .../artifacts`), for Results. */
@@ -400,7 +404,15 @@ export function createOctyMachines(
       issuedAt: at.toISOString(),
       expiresAt: new Date(at.getTime() + PEER_DEV_COMMAND_LIFETIME_MS).toISOString(),
       plaintext: new TextEncoder().encode(
-        JSON.stringify({ method: 'POST', path: PEER_DEV_REQUEST_PATH, body, octy: assertion })
+        JSON.stringify({
+          method: 'POST',
+          path: PEER_DEV_REQUEST_PATH,
+          body,
+          octy: assertion,
+          ...(input.asksBeforeChanges && peerDevTier(request.operation) === 'operate'
+            ? { octyAsked: PEER_DEV_OCTY_ASKED }
+            : {}),
+        })
       ),
       returnKey,
       sender: {
@@ -488,6 +500,11 @@ export function createOctyMachines(
           ...(expected ? { expected } : {}),
         })
       }
+      // Only a read goes out from a host that cannot ask the person first (adea#448).
+      if (!input.asksBeforeChanges && peerDevTier(parsed.request.operation) !== 'read')
+        return refused(403, 'OCTY_APPROVAL_REQUIRED', {
+          message: 'The agent host on this machine cannot ask for approval. Update ADEA there.',
+        })
       if (!(await isHost())) return refused(403, 'OCTY_NOT_HOST')
       const keyring = await input.keyring().catch(() => undefined)
       if (!keyring) return refused(503, 'RELAY_KEYRING_UNAVAILABLE')

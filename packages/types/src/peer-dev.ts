@@ -199,6 +199,13 @@ export function peerDevTier(operation: unknown): PeerAccessTier | undefined {
   return isPeerDevOperation(operation) ? PEER_DEV_OPERATIONS[operation] : undefined
 }
 
+/**
+ * Set beside Octy's assertion on a change (an `operate` operation) by the machine that runs Octy,
+ * when its agent host asked the person or matched their standing rule first (adea#448). A machine
+ * asked for a change without it refuses, so an older host is never taken to have asked.
+ */
+export const PEER_DEV_OCTY_ASKED = 1
+
 /** Whether an access lets its holder make a request of that tier. */
 export function peerAccessAllows(access: PeerAccess, tier: PeerAccessTier): boolean {
   return tier === 'read' || access === 'full'
