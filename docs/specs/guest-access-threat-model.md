@@ -62,8 +62,9 @@ merge request. The remaining gaps are low or informational and are listed under
    ciphertext, the token digest, the binding digest, audit counters, the workspace switch and the
    audit trail (ids, people and times only).
 4. **Durable Objects.** Not on any guest path. The guest routes and the owner's share routes do
-   not touch `PiDeviceRelay`, `PasswordHasher` or any other object, and nothing about a share is
-   pushed through them. Revocation reaches the guest by polling, not by a relay socket.
+   not touch `PiDeviceRelay`, `PasswordHasher`, `RequestRunner` (`runnerServes` excludes them) or
+   any other object, and nothing about a share is pushed through them. Revocation reaches the
+   guest by polling, not by a relay socket.
 5. **Relay end-to-end boundary.** The workspace content key never leaves members' devices. A
    guest link does not hand out that key or any wrap of it; it carries its own one-off key, so the
    exception is exactly the messages the owner picked.
