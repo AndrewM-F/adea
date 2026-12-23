@@ -242,6 +242,11 @@ const MAX_LEAD_TURN_RECORDS = 32
 /** A read that something a person did waits for (stop, start, answer): never held back. */
 const URGENT = { priority: 'high' } as const
 
+const legacyArchiveUnavailable = () =>
+  localAgentResponse({ handled: true, status: 503, body: { code: 'archive_unavailable' } })
+const invalidLegacyArchiveRequest = () =>
+  localAgentResponse({ handled: true, status: 400, body: { code: 'invalid_request' } })
+
 export class AgentHqApiClient {
   /** Optional hosted Sim configuration. This uses the same identity as workspace REST calls. */
   simConfiguration(
@@ -699,6 +704,58 @@ export class AgentHqApiClient {
   /** The port to a workspace's own machine, for the drivers that live beside the routes. */
   localAgentPort(workspaceId: string): LocalAgentPort | undefined {
     return this.localAgents.get(workspaceId)
+  }
+
+  /** @public Explicit historical conversation read through this machine, never the live or hosted API. */
+  async readLegacyArchive(workspaceId: string, originalPath: string): Promise<Response> {
+    let path: string
+    try {
+      const base = `/v1/workspaces/${encodeURIComponent(workspaceId)}`
+      const pathname = originalPath.split('?')[0]!
+      const route = pathname.slice(base.length)
+      // Keep the original IDs and query bytes. The archive reader is still the authority for
+      // record scope, supported query parameters and snapshot integrity.
+      if (
+        !pathname.startsWith(base + '/') ||
+        !/^\/(?:channels(?:\/[^/]+(?:\/messages)?)?|messages\/[^/]+|read-state)$/.test(route) ||
+        /[\\#\t\r\n]/.test(originalPath) ||
+        new URL(originalPath, 'https://archive.invalid').pathname !== pathname
+      ) {
+        return invalidLegacyArchiveRequest()
+      }
+      path = `${base}/legacy-archive${originalPath.slice(base.length)}`
+      if (path.length > 4096) return invalidLegacyArchiveRequest()
+    } catch {
+      return invalidLegacyArchiveRequest()
+    }
+
+    const port = this.localAgentPort(workspaceId)
+    if (!port) return legacyArchiveUnavailable()
+    let changed = false
+    const unsubscribe = this.onLocalAgentChange((id) => {
+      if (id === workspaceId) changed = true
+    })
+    try {
+      const answer = await port.request({ method: 'GET', path })
+      if (changed || this.localAgentPort(workspaceId) !== port || !answer.handled)
+        return legacyArchiveUnavailable()
+      if (
+        answer.status < 400 &&
+        (answer.status !== 200 ||
+          typeof answer.body !== 'object' ||
+          answer.body === null ||
+          !('source' in answer.body) ||
+          answer.body.source !== 'legacy_archive' ||
+          !('value' in answer.body))
+      ) {
+        return legacyArchiveUnavailable()
+      }
+      return localAgentResponse(answer)
+    } catch {
+      return legacyArchiveUnavailable()
+    } finally {
+      unsubscribe()
+    }
   }
 
   /** Provider credentials travel through the authenticated local port. */
