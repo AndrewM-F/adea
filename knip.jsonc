@@ -66,6 +66,9 @@
         "shell/src/bun/index.ts",
         // Bundled as a standalone launcher helper by the desktop post-build hook.
         "shell/src/linux-instance-activation.ts",
+        // The standalone legacy archive reader is exercised by the external Test Suite; it is not
+        // wired into the live shell router before migration qualification.
+        "shell/src/local-agent/legacy-archive.ts",
         "shell/scripts/**/*.{ts,mjs}",
         "shell/*.config.ts",
         "scripts/**/*.{ts,mjs}",
