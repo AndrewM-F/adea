@@ -1,15 +1,17 @@
-// Opt-in, read-only probe of an already unpacked, verified upstream CLI release.
-// bun apps/desktop/scripts/probe-roam-release.ts <release-root> <manifest.json>
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync } from 'node:fs'
+// Opt-in qualification of an already unpacked, verified upstream CLI release.
+// Without --lifecycle this is read-only; --lifecycle starts only a newly made disposable Pi.
+// bun apps/desktop/scripts/probe-roam-release.ts <release-root> <manifest.json> [--lifecycle]
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { probeRoamRelease } from '../shell/src/pi-device/roam-release.ts'
+import { probeRoamRelease, roamReleaseCommand } from '../shell/src/pi-device/roam-release.ts'
 import { captureOutput } from '../shell/src/supervision/capture.ts'
 import { buildComponentEnv } from '../shell/src/supervision/process-adapter.ts'
 
 const [releaseArg, manifestArg, ...extra] = process.argv.slice(2)
-if (!releaseArg || !manifestArg || extra.length) {
-  throw new Error('usage: probe-roam-release <verified release root> <manifest.json>')
+const lifecycle = extra.length === 1 && extra[0] === '--lifecycle'
+if (!releaseArg || !manifestArg || (extra.length > 0 && !lifecycle)) {
+  throw new Error('usage: probe-roam-release <verified release root> <manifest.json> [--lifecycle]')
 }
 const platform = process.platform
 if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') {
@@ -20,7 +22,8 @@ const releaseRoot = resolve(releaseArg)
 const manifest: unknown = JSON.parse(readFileSync(manifestArg, 'utf8'))
 const packagePath = join(releaseRoot, 'node_modules', '@earendil-works', 'pi-roam', 'package.json')
 const packageMetadata: unknown = JSON.parse(readFileSync(packagePath, 'utf8'))
-const scratchRoot = mkdtempSync(join(tmpdir(), 'adea-roam-probe-'))
+const scratchRoot = realpathSync(mkdtempSync(join(tmpdir(), 'adea-roam-probe-')))
+let cleanupConfirmed = true
 try {
   // Node/Roam may prepare its home or temporary files even for a read-only query.
   // Keep those paths distinct so an empty Pi directory is an independent check.
@@ -44,16 +47,89 @@ try {
       ? { SystemRoot: process.env.SystemRoot }
       : {}),
   })
+  const run = (argv: readonly string[]) =>
+    captureOutput(argv, {
+      timeoutMs: lifecycle ? 180_000 : 30_000,
+      maxBytes: 64 * 1024,
+      env,
+      windowsHide: true,
+    })
   const receipt = await probeRoamRelease(
     { platform, releaseRoot, instanceRoot, manifest, packageMetadata },
-    (argv) =>
-      captureOutput(argv, { timeoutMs: 30_000, maxBytes: 64 * 1024, env, windowsHide: true })
+    run
   )
   // Require that the read-only probe left its Pi directory empty. Do this
   // before publishing a receipt, not in finally where it can mask failures.
   rmdirSync(instanceRoot)
-  console.log(JSON.stringify(receipt))
+  if (!lifecycle) {
+    console.log(JSON.stringify(receipt))
+  } else {
+    mkdirSync(instanceRoot, { mode: 0o700 })
+    const command = roamReleaseCommand(platform, releaseRoot)
+    const invoke = (...args: string[]) => run([...command, ...args, '--dir', instanceRoot])
+    // Status text is used only for this release qualification (not product IPC).
+    // Never emit start output: Roam may print a one-time owner sign-in link.
+    const running = async () => {
+      const result = await invoke('status')
+      const pid = /^  pid\s+(\d+)$/m.exec(result.stdout)?.[1]
+      const supervisor = /^  supervisor\s+(\d+)$/m.exec(result.stdout)?.[1]
+      const directory = /^  data directory\s+(.+)$/m.exec(result.stdout)?.[1]?.trim()
+      if (
+        result.exitCode !== 0 ||
+        !/^running\r?$/m.test(result.stdout) ||
+        !pid ||
+        !supervisor ||
+        directory !== instanceRoot ||
+        /^  failing\s+/m.test(result.stdout)
+      ) {
+        throw new Error('Disposable Roam instance was not healthy and supervised')
+      }
+      return { pid, supervisor }
+    }
+    const start = async () => {
+      const result = await invoke('start', '--port', '0')
+      if (result.exitCode !== 0) throw new Error('Disposable Roam start failed')
+      return running()
+    }
+    const stop = async () => {
+      const result = await invoke('stop', '--wait', '10')
+      const status = await invoke('status')
+      if (
+        result.exitCode !== 0 ||
+        status.exitCode !== 1 ||
+        !/^not running\r?$/m.test(status.stdout)
+      ) {
+        throw new Error('Disposable Roam stop was not confirmed; scratch retained')
+      }
+      cleanupConfirmed = true
+    }
+    cleanupConfirmed = false
+    try {
+      const first = await start()
+      const second = await start()
+      if (first.pid !== second.pid || first.supervisor !== second.supervisor) {
+        throw new Error('Roam duplicate start replaced its running instance')
+      }
+      const restart = await invoke('restart', '--port', '0')
+      if (restart.exitCode !== 0) throw new Error('Disposable Roam restart failed')
+      const restarted = await running()
+      if (restarted.pid === first.pid && restarted.supervisor === first.supervisor) {
+        throw new Error('Roam restart did not replace its instance')
+      }
+    } catch (error) {
+      try {
+        await stop()
+      } catch (cleanupError) {
+        const errors = [error, cleanupError]
+        throw new AggregateError(errors, 'Roam trial and cleanup failed', { cause: cleanupError })
+      }
+      throw error
+    }
+    await stop()
+    const lifecycleReceipt = { duplicateStart: true, restart: true, stopped: true }
+    console.log(JSON.stringify({ ...receipt, lifecycle: lifecycleReceipt }))
+  }
 } finally {
   // Only this process's freshly created disposable scratch root is removed.
-  rmSync(scratchRoot, { recursive: true, force: true })
+  if (cleanupConfirmed) rmSync(scratchRoot, { recursive: true, force: true })
 }
