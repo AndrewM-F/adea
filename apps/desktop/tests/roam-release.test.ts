@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { posix, win32 } from 'node:path'
 import { test } from 'bun:test'
-import { probeRoamRelease } from '../shell/src/pi-device/roam-release.ts'
+import { probeRoamRelease, roamReleaseCommand } from '../shell/src/pi-device/roam-release.ts'
 
 const manifest = { format: 2, build: '202612220000', sha: 'a'.repeat(40), node: 'v26.15.1' }
 const packageMetadata = { name: '@earendil-works/pi-roam', version: '1.11.0' }
@@ -110,5 +110,80 @@ test('refuses a shared or default Pi path', async () => {
   await assert.rejects(
     probeRoamRelease(input, async () => ({ exitCode: 0, stdout: answers.shift() ?? '' })),
     /did not resolve isolated instance paths/
+  )
+})
+
+test('reads the upstream embedded macOS payload using its shipped Node and Roam files', async () => {
+  const releaseRoot = '/Roam App/Contents/Resources/runtime'
+  const instanceRoot = '/isolated'
+  const payload = {
+    ...input,
+    platform: 'darwin',
+    releaseRoot,
+    instanceRoot,
+    layout: 'mac-payload',
+    payloadMetadata: { commit: manifest.sha, node: manifest.node },
+  } as const
+  const commands: (readonly string[])[] = []
+  const answers = [
+    manifest.node,
+    packageMetadata.version,
+    JSON.stringify({
+      config: instanceRoot,
+      data: instanceRoot,
+      state: instanceRoot,
+      plugins: [posix.join(instanceRoot, 'plugins')],
+      cache: posix.join(instanceRoot, 'cache'),
+      log: posix.join(instanceRoot, 'logs', 'server.log'),
+      sources: posix.join(instanceRoot, 'plugin-sources'),
+      copies: posix.join(instanceRoot, 'plugin-copies'),
+    }),
+  ]
+  const result = await probeRoamRelease(payload, async (argv) => {
+    commands.push(argv)
+    return { exitCode: 0, stdout: answers.shift() ?? '' }
+  })
+  const node = posix.join(releaseRoot, 'node/bin/node')
+  const cli = posix.join(
+    releaseRoot,
+    'pi-roam/node_modules/@earendil-works/pi-roam/dist/pi-roam.js'
+  )
+  assert.deepEqual(commands, [
+    [node, '--version'],
+    [node, cli, '--version'],
+    [node, cli, 'paths', '--dir', instanceRoot, '--json'],
+  ])
+  assert.equal(result.isolatedPaths, true)
+})
+
+test('refuses an embedded payload whose build identity does not match the manifest', async () => {
+  const payload = { ...input, platform: 'darwin', layout: 'mac-payload' } as const
+  for (const payloadMetadata of [
+    { commit: 'b'.repeat(40), node: manifest.node },
+    { commit: manifest.sha, node: 'v24.0.0' },
+  ]) {
+    await assert.rejects(
+      probeRoamRelease({ ...payload, payloadMetadata }, async () => {
+        assert.fail('unexpected command')
+      }),
+      /payload identity mismatch/
+    )
+  }
+  await assert.rejects(
+    probeRoamRelease(payload, async () => {
+      assert.fail('unexpected command')
+    }),
+    /invalid Roam release metadata/
+  )
+})
+
+test('embedded payload layout is explicit and macOS-only', () => {
+  assert.throws(
+    () => roamReleaseCommand('linux', '/release', 'mac-payload'),
+    /unsupported Roam release layout/
+  )
+  assert.throws(
+    () => roamReleaseCommand('win32', 'C:\\release', 'mac-payload'),
+    /unsupported Roam release layout/
   )
 })

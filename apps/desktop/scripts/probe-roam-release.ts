@@ -1,26 +1,43 @@
-// Opt-in qualification of an already unpacked, verified upstream CLI release.
+// Opt-in qualification of an already unpacked, verified upstream release.
 // Without --lifecycle this is read-only; --lifecycle starts only a newly made disposable Pi.
-// bun apps/desktop/scripts/probe-roam-release.ts <release-root> <manifest.json> [--lifecycle]
+// bun apps/desktop/scripts/probe-roam-release.ts <release-root> <manifest.json> [--lifecycle] [--mac-payload]
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { probeRoamRelease, roamReleaseCommand } from '../shell/src/pi-device/roam-release.ts'
 import { captureOutput } from '../shell/src/supervision/capture.ts'
 import { buildComponentEnv } from '../shell/src/supervision/process-adapter.ts'
 
 const [releaseArg, manifestArg, ...extra] = process.argv.slice(2)
-const lifecycle = extra.length === 1 && extra[0] === '--lifecycle'
-if (!releaseArg || !manifestArg || (extra.length > 0 && !lifecycle)) {
-  throw new Error('usage: probe-roam-release <verified release root> <manifest.json> [--lifecycle]')
+const lifecycle = extra.includes('--lifecycle')
+const layout = extra.includes('--mac-payload') ? 'mac-payload' : 'cli'
+if (
+  !releaseArg ||
+  !manifestArg ||
+  new Set(extra).size !== extra.length ||
+  extra.some((flag) => flag !== '--lifecycle' && flag !== '--mac-payload')
+) {
+  throw new Error(
+    'usage: probe-roam-release <verified release root> <manifest.json> [--lifecycle] [--mac-payload]'
+  )
 }
 const platform = process.platform
 if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') {
   throw new Error('unsupported Roam release platform')
 }
 
+if (layout === 'mac-payload' && (platform !== 'darwin' || process.arch !== 'arm64')) {
+  throw new Error('unsupported Roam macOS app payload platform')
+}
+
 const releaseRoot = resolve(releaseArg)
 const manifest: unknown = JSON.parse(readFileSync(manifestArg, 'utf8'))
-const packagePath = join(releaseRoot, 'node_modules', '@earendil-works', 'pi-roam', 'package.json')
+const command = roamReleaseCommand(platform, releaseRoot, layout)
+const packagePath = join(dirname(dirname(command[1])), 'package.json')
+const payloadMetadata: unknown =
+  layout === 'mac-payload'
+    ? JSON.parse(readFileSync(join(releaseRoot, 'build.json'), 'utf8'))
+    : undefined
 const packageMetadata: unknown = JSON.parse(readFileSync(packagePath, 'utf8'))
 const scratchRoot = realpathSync(mkdtempSync(join(tmpdir(), 'adea-roam-probe-')))
 let cleanupConfirmed = true
@@ -55,7 +72,7 @@ try {
       windowsHide: true,
     })
   const receipt = await probeRoamRelease(
-    { platform, releaseRoot, instanceRoot, manifest, packageMetadata },
+    { platform, releaseRoot, instanceRoot, manifest, packageMetadata, layout, payloadMetadata },
     run
   )
   // Require that the read-only probe left its Pi directory empty. Do this
@@ -65,7 +82,6 @@ try {
     console.log(JSON.stringify(receipt))
   } else {
     mkdirSync(instanceRoot, { mode: 0o700 })
-    const command = roamReleaseCommand(platform, releaseRoot)
     const invoke = (...args: string[]) => run([...command, ...args, '--dir', instanceRoot])
     // Status text is used only for this release qualification (not product IPC).
     // Never emit start output: Roam may print a one-time owner sign-in link.

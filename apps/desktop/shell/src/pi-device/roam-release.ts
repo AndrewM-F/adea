@@ -1,8 +1,9 @@
-// The unpacked upstream Roam CLI release layout. This is not an installer or
-// resolver: the caller supplies an independently verified release and manifest.
+// The upstream Roam CLI install and macOS app payload layouts. This is not an
+// installer or resolver: the caller supplies independently verified release metadata.
 import { posix, win32 } from 'node:path'
 
 type RoamReleasePlatform = 'darwin' | 'linux' | 'win32'
+type RoamReleaseLayout = 'cli' | 'mac-payload'
 
 export type RoamReleaseProbe = Readonly<{
   build: string
@@ -27,15 +28,20 @@ function object(value: unknown): Record<string, unknown> {
 /** @public Resolve only the Node and CLI shipped by a verified Roam release. */
 export function roamReleaseCommand(
   platform: RoamReleasePlatform,
-  releaseRoot: string
+  releaseRoot: string,
+  layout: RoamReleaseLayout = 'cli'
 ): readonly [string, string] {
   const path = platform === 'win32' ? win32 : posix
   if (!path.isAbsolute(releaseRoot)) throw new Error('Roam release root must be absolute')
   const root = path.resolve(releaseRoot)
+  if (layout !== 'cli' && (layout !== 'mac-payload' || platform !== 'darwin')) {
+    throw new Error('unsupported Roam release layout')
+  }
   const nodeBinary = platform === 'win32' ? 'node.exe' : 'node'
+  const packageRoot = layout === 'mac-payload' ? path.join(root, 'pi-roam') : root
   return [
     path.join(root, 'node', 'bin', nodeBinary),
-    path.join(root, 'node_modules', '@earendil-works', 'pi-roam', 'dist', 'pi-roam.js'),
+    path.join(packageRoot, 'node_modules', '@earendil-works', 'pi-roam', 'dist', 'pi-roam.js'),
   ]
 }
 
@@ -47,6 +53,8 @@ export async function probeRoamRelease(
     instanceRoot: string
     manifest: unknown
     packageMetadata: unknown
+    layout?: RoamReleaseLayout
+    payloadMetadata?: unknown
   }>,
   run: ProbeCommand
 ): Promise<RoamReleaseProbe> {
@@ -74,8 +82,21 @@ export async function probeRoamRelease(
     throw new Error('unsupported Roam release metadata')
   }
 
+  const layout = input.layout ?? 'cli'
+  if (layout === 'mac-payload') {
+    // The upstream payload assembler writes build.json from the same source
+    // checkout as the channel manifest. Refuse an embedded payload from a
+    // different release even when its reported package version is unchanged.
+    const payload = object(input.payloadMetadata)
+    if (payload.commit !== sha || payload.node !== node) {
+      throw new Error('Roam app payload identity mismatch')
+    }
+  } else if (input.payloadMetadata !== undefined) {
+    throw new Error('unexpected Roam app payload metadata')
+  }
+
   // Use the release's Node, not Bun, PATH, or an independent Durable package.
-  const [executable, cli] = roamReleaseCommand(input.platform, input.releaseRoot)
+  const [executable, cli] = roamReleaseCommand(input.platform, input.releaseRoot, layout)
   const query = async (argv: readonly string[]): Promise<string> => {
     const result = await run(argv)
     if (result.exitCode !== 0) throw new Error('Roam release probe failed')
