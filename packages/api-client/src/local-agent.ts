@@ -82,6 +82,22 @@ export async function readLocalRoamPilotPage(
     return localAgentResponse({ handled: true, status: 400, body: { code: 'invalid_request' } })
   }
   const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/roam-pilot?query=${encodeURIComponent(json)}`
+  return requestLocalRoamPilot(port, path)
+}
+
+/** @public Read the opt-in local Roam session list without any cloud fallback. */
+export async function readLocalRoamPilotSessions(
+  port: Pick<LocalAgentPort, 'request'>,
+  workspaceId: string
+): Promise<Response> {
+  const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/roam-pilot/sessions`
+  return requestLocalRoamPilot(port, path)
+}
+
+async function requestLocalRoamPilot(
+  port: Pick<LocalAgentPort, 'request'>,
+  path: string
+): Promise<Response> {
   const answer = await port
     .request({ method: 'GET', path })
     .catch(() => ({ handled: false as const }))
