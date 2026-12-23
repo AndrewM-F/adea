@@ -5,6 +5,17 @@ import { posix, win32 } from 'node:path'
 type RoamReleasePlatform = 'darwin' | 'linux' | 'win32'
 type RoamReleaseLayout = 'cli' | 'mac-payload'
 
+/** @public An independently verified staged release, supplied by its packaging owner.
+ * mac-payload means a verified staged copy, never a runtime inside a live app bundle.
+ * The caller supplies the matching vendor build.json as payloadMetadata. */
+export type StagedRoamRelease = Readonly<{
+  releaseRoot: string
+  manifest: unknown
+  packageMetadata: unknown
+  layout?: RoamReleaseLayout
+  payloadMetadata?: unknown
+}>
+
 export type RoamReleaseProbe = Readonly<{
   build: string
   sha: string
@@ -47,15 +58,11 @@ export function roamReleaseCommand(
 
 /** @public Read-only qualification through the actual desktop/Node process boundary. */
 export async function probeRoamRelease(
-  input: Readonly<{
-    platform: RoamReleasePlatform
-    releaseRoot: string
-    instanceRoot: string
-    manifest: unknown
-    packageMetadata: unknown
-    layout?: RoamReleaseLayout
-    payloadMetadata?: unknown
-  }>,
+  input: StagedRoamRelease &
+    Readonly<{
+      platform: RoamReleasePlatform
+      instanceRoot: string
+    }>,
   run: ProbeCommand
 ): Promise<RoamReleaseProbe> {
   const path = input.platform === 'win32' ? win32 : posix

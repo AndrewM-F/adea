@@ -1,5 +1,5 @@
 // Disposable accountless qualification only. No real home, sign-in or UI.
-// bun apps/desktop/scripts/probe-roam-selected-host.ts <verified-release> <manifest>
+// bun apps/desktop/scripts/probe-roam-selected-host.ts <verified-release> <manifest> [--mac-payload]
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { ACTIVE_DESKTOP_PROFILE, desktopDataDir } from '../shell/src/desktop-profile'
@@ -9,12 +9,17 @@ import type { LocalRoamHostBinding } from '../shell/src/pi-device/roam-identity-
 import { captureOutput } from '../shell/src/supervision/capture'
 import { buildComponentEnv } from '../shell/src/supervision/process-adapter'
 
-const [releaseArg, manifestArg, childAction, ...extra] = process.argv.slice(2)
+const [releaseArg, manifestArg, ...args] = process.argv.slice(2)
+const macPayload = args[0] === '--mac-payload'
+const [childAction, ...extra] = macPayload ? args.slice(1) : args
 if (!releaseArg || !manifestArg || extra.length) {
-  throw new Error('usage: probe-roam-selected-host <verified release> <manifest>')
+  throw new Error('usage: probe-roam-selected-host <verified release> <manifest> [--mac-payload]')
 }
 if (process.platform !== 'linux' && process.platform !== 'darwin') {
   throw new Error('selected-host qualification requires POSIX owner checks')
+}
+if (macPayload && (process.platform !== 'darwin' || process.arch !== 'arm64')) {
+  throw new Error('official staged Mac payload requires macOS arm64')
 }
 const releaseRoot = resolve(releaseArg)
 const manifestFile = resolve(manifestArg)
@@ -83,10 +88,24 @@ async function child(action: Action): Promise<Receipt> {
     manifest: JSON.parse(readFileSync(manifestFile, 'utf8')) as unknown,
     packageMetadata: JSON.parse(
       readFileSync(
-        join(releaseRoot, 'node_modules', '@earendil-works', 'pi-roam', 'package.json'),
+        join(
+          macPayload ? join(releaseRoot, 'pi-roam') : releaseRoot,
+          'node_modules',
+          '@earendil-works',
+          'pi-roam',
+          'package.json'
+        ),
         'utf8'
       )
     ) as unknown,
+    ...(macPayload
+      ? {
+          layout: 'mac-payload' as const,
+          payloadMetadata: JSON.parse(
+            readFileSync(join(releaseRoot, 'build.json'), 'utf8')
+          ) as unknown,
+        }
+      : {}),
   }
   check(identity.identityKind() === 'guest', 'real device-local identity')
   check(!createDesktopRoamHost({ identity, clientOnly: false }), 'missing stage is disabled')
@@ -161,7 +180,14 @@ if (childAction) {
 
   async function runProfile(profile: string | null, action: Action): Promise<Receipt> {
     const result = await captureOutput(
-      [process.execPath, import.meta.path, releaseRoot, manifestFile, action],
+      [
+        process.execPath,
+        import.meta.path,
+        releaseRoot,
+        manifestFile,
+        ...(macPayload ? ['--mac-payload'] : []),
+        action,
+      ],
       {
         timeoutMs: 180_000,
         maxBytes: 64 * 1024,
@@ -227,6 +253,7 @@ if (childAction) {
   check(cleanupConfirmed, 'cleanup confirmed')
   console.log(
     JSON.stringify({
+      ...(macPayload ? { layout: 'mac-payload' } : {}),
       profiles: 2,
       duplicateStart: true,
       restart: true,
