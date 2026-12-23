@@ -288,3 +288,63 @@ export function createLegacyArchiveReader(
     },
   }
 }
+
+/** An explicitly selected historical source is never a live or hosted request. */
+export const legacyArchiveUnavailable = () => error(503, 'archive_unavailable')
+
+const canonicalArchive = /^(\/v1\/workspaces\/[^/?#]+)\/legacy-archive(?:[/?#]|$)/
+
+// Preserve the reservation even when URL parsing would erase a dot segment or decode an alias.
+// Reject the alias rather than redirecting it to an archive, live or hosted operation.
+function reservedArchiveAlias(path: string): boolean {
+  const stack: string[] = []
+  const pathname = path
+    .replace(/[\t\n\r]/g, '')
+    .trim()
+    .split(/[?#]/, 1)[0]!
+    .replace(/^(?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\/[^/\\]*/, '')
+    .replaceAll('\\', '/')
+  for (const raw of pathname.split('/')) {
+    if (!raw) continue
+    let segment = raw
+    try {
+      segment = decodeURIComponent(raw)
+    } catch {
+      // A later malformed segment cannot unreserve an already recognized route.
+    }
+    if (
+      stack.length === 3 &&
+      stack[0] === 'v1' &&
+      stack[1] === 'workspaces' &&
+      /^legacy-archive(?:[/\\?#]|$)/.test(segment)
+    ) {
+      return true
+    }
+    if (segment === '..') stack.pop()
+    else if (segment !== '.') stack.push(segment)
+  }
+  return false
+}
+
+/**
+ * The host opts in with a previously bound reader, not renderer paths, grants or credentials.
+ * Only the explicit archive namespace selects it; the rest of the path is the original URL.
+ */
+export function routeLocalLegacyArchive(
+  request: LocalAgentRequest,
+  reader: ReturnType<typeof createLegacyArchiveReader> | undefined
+): Promise<LocalAgentResponse> | undefined {
+  const match = canonicalArchive.exec(request.path)
+  if (!match) {
+    if (reservedArchiveAlias(request.path)) return Promise.resolve(legacyArchiveUnavailable())
+    return undefined
+  }
+  if (!reader || request.path.length > 4096) return Promise.resolve(legacyArchiveUnavailable())
+  if (request.method !== 'GET') return Promise.resolve(error(405, 'archive_read_only'))
+  const base = match[1]!
+  const originalPath = base + request.path.slice(base.length + '/legacy-archive'.length)
+  return reader
+    .request({ method: 'GET', path: originalPath })
+    .then((result) => (result.handled ? result : legacyArchiveUnavailable()))
+    .catch(legacyArchiveUnavailable)
+}

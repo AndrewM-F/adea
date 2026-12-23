@@ -14,6 +14,11 @@ import type { GatewayMessage } from './messaging/gateway'
 import { TelegramError, type PrivateMessage } from './messaging/telegram'
 import { createDeliveryBackoff } from './delivery-backoff'
 import {
+  legacyArchiveUnavailable,
+  routeLocalLegacyArchive,
+  type createLegacyArchiveReader,
+} from './legacy-archive'
+import {
   routeLocalRoamPilot,
   roamPilotUnavailable,
   type createBoundRoamPilotPort,
@@ -190,6 +195,8 @@ export type LocalAgentOptions = Readonly<{
   now?: () => Date
   /** App workspace from the desktop identity authority, not the Pi host pairing or a request. */
   trustedTaskWorkspaceId?: () => string | undefined
+  /** Bound historical read source; absent during normal desktop startup. */
+  legacyArchive?: ReturnType<typeof createLegacyArchiveReader>
   /** Explicit local read-only trial; absent during normal desktop startup. */
   roamPilot?: ReturnType<typeof createBoundRoamPilotPort>
   authorizeMessaging?: (workspaceId: string) => boolean
@@ -2470,6 +2477,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     request: LocalAgentRequest,
     fromTurnDriver = false
   ): Promise<LocalAgentResponse> {
+    const archive = routeLocalLegacyArchive(request, options.legacyArchive)
+    if (archive) return archive
     const pilot = routeLocalRoamPilot(request, options.roamPilot)
     if (pilot) return pilot
     const url = new URL(request.path, LOCAL_PATH_BASE)
@@ -2484,7 +2493,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const method = request.method.toUpperCase()
     const body = request.body
     const [head, second, third, fourth] = segments
-    // Reject normalized or encoded aliases of the reserved pilot route too.
+    // Reject normalized or encoded aliases of the reserved source routes too.
+    if (head === 'legacy-archive') return legacyArchiveUnavailable()
     if (head === 'roam-pilot') return roamPilotUnavailable()
 
     try {
