@@ -162,3 +162,69 @@ test('cancelled durable handoff does not leave a reusable credential', async () 
   assert.equal(value, undefined)
   unavailable(await gate.read(signal(), async () => assert.fail('cancelled handoff reused')))
 })
+
+test('eligibility lost during durable write retires the unaccepted handoff', async () => {
+  let value: string | undefined
+  let eligible = true
+  const gate = createRoamIdentityBinding({
+    keychain: {
+      get: () => value,
+      set: (_, next) => {
+        value = next
+        eligible = false
+      },
+      delete: () => {
+        value = undefined
+      },
+    },
+    currentHost: () => host,
+    ensureEligible: async () => {
+      if (!eligible) throw new Error('scope unavailable')
+    },
+    verifyNative: async () => person,
+  })
+  unavailable(await gate.bind('synthetic-credential', signal()))
+  assert.equal(value, undefined)
+  eligible = true
+  unavailable(await gate.read(signal(), async () => assert.fail('unaccepted handoff reused')))
+})
+
+test('an uncertain abandoned write stays closed until the owner rebinds', async () => {
+  let value: string | undefined
+  let eligible = true
+  let abandon = true
+  const gate = createRoamIdentityBinding({
+    keychain: {
+      get: () => value,
+      set: (_, next) => {
+        value = next
+        if (abandon) eligible = false
+      },
+      delete: () => {
+        if (abandon) throw new Error('store unavailable')
+        value = undefined
+      },
+    },
+    currentHost: () => host,
+    ensureEligible: async () => {
+      if (!eligible) throw new Error('scope unavailable')
+    },
+    verifyNative: async () => person,
+  })
+  unavailable(await gate.bind('synthetic-credential', signal()))
+  assert.ok(value, 'fixture retains an abandoned value after failed removal')
+  eligible = true
+  unavailable(await gate.read(signal(), async () => assert.fail('uncertain handoff reused')))
+  assert.equal(await gate.clear(), false)
+  unavailable(await gate.read(signal(), async () => assert.fail('failed clear reopened binding')))
+  abandon = false
+  assert.equal((await gate.bind('fresh-synthetic-credential', signal())).kind, 'available')
+  assert.deepEqual(
+    await gate.read(signal(), async (_, proof) => ({
+      identity: person,
+      value: proof === 'fresh-synthetic-credential',
+    })),
+    { kind: 'available', value: true }
+  )
+  assert.equal(await gate.clear(), true)
+})

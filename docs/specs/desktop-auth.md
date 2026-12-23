@@ -95,6 +95,19 @@ This is not a migration of expired cloud-scoped data: existing membership expiry
 and paired-cloud binding rules remain enforced. A paired cloud scope stays on its
 existing flow. Hosted-only services are not made local by this startup change.
 
+The unactivated Roam read-only pilot composition reuses this same desktop
+scope authority. Only the verified local launch owner's exact scope passes
+`assertCommandScope` and `assertLocalNodeEligible`; a paired cloud binding
+is refused rather than falling through to a cloud request. The profile-isolated
+native sign-in slot binds the actual native person's sign-in to that scope and
+instance, with a launch-generation and identity-transition fence around
+in-flight reads and handoffs. This does not start a Roam host, expose a renderer
+sign-in command or grant Control Plane execution authority. If removal of an
+abandoned handoff cannot be confirmed, this composition refuses reads until
+an explicit clear or verified fresh handoff succeeds. Recovery after a failed
+OS store across process restart needs separate qualification; this is not a
+claim that interrupted writes are atomic.
+
 The signed-out desktop's project metadata routes are served locally by
 `local-agent/projects.ts`. Names, icons, source kind, ordering and lifecycle are
 stored in workspace-keyed SQLite rows. Existing Core-only bindings seed missing
