@@ -9,6 +9,7 @@ import { isolatedCredentialServiceName } from '../shell/src/desktop-profile'
 import type { BunSecretsApi } from '../shell/src/dev-runtime/vault'
 import { ROAM_NATIVE_SIGN_IN_ACCOUNT } from '../shell/src/pi-device/roam-identity-binding'
 import {
+  openOwnedLocalRoamIdentityBinding,
   openPlatformRoamIdentityBinding,
   openSelectedLocalRoamIdentityBinding,
   ROAM_NATIVE_SIGN_IN_SERVICE,
@@ -149,4 +150,100 @@ test('selected local composition uses desktop scope and invalidates ABA, includi
   assert.equal(listener, undefined)
   await denied()
   assert.equal(await binding.clear(), false)
+})
+
+test('owned local identity re-observes the selected host before and after native reads', async () => {
+  let selected: typeof host | undefined = host
+  let observed: typeof host | undefined = host
+  let unavailableOwner = false
+  let verified = 0
+  const keychain = { ...createMemoryKeychainPort(), problem: null }
+  const gate = await openOwnedLocalRoamIdentityBinding(
+    {
+      host: {
+        currentHost: () => selected,
+        refresh: async () => {
+          if (unavailableOwner) throw new Error('owner unavailable')
+          selected = observed
+          return observed
+        },
+      },
+      identity: {
+        assertCommandScope: (commandScope) => assert.deepEqual(commandScope, scope),
+        assertLocalNodeEligible: () => {},
+        onBindingChanged: () => () => {},
+      },
+      verifyNative: async () => {
+        verified++
+        return person
+      },
+    },
+    async () => keychain
+  )
+  assert.ok(gate)
+  const absent = { kind: 'unavailable' }
+  observed = undefined
+  assert.deepEqual(await gate.bind('synthetic-credential', signal()), absent)
+  assert.equal(verified, 0)
+  selected = host
+  observed = host
+  assert.equal((await gate.bind('synthetic-credential', signal())).kind, 'available')
+  assert.equal(verified, 1)
+  observed = { ...host, generation: '2' }
+  assert.deepEqual(
+    await gate.read(signal(), async () => assert.fail('stale cached selection dispatched')),
+    absent
+  )
+  // A running replacement of the same instance can reuse the mapping only
+  // through a fresh read and same-link verification. A further replacement
+  // while that native read is outstanding invalidates the result.
+  assert.deepEqual(
+    await gate.read(signal(), async (actual) => {
+      assert.equal(actual.generation, '2')
+      observed = { ...host, generation: '3' }
+      return { identity: person, value: 'superseded' }
+    }),
+    absent
+  )
+  assert.deepEqual(
+    await gate.read(signal(), async (actual) => ({ identity: person, value: actual.generation })),
+    { kind: 'available', value: '3' }
+  )
+  unavailableOwner = true
+  assert.deepEqual(await gate.read(signal(), async () => assert.fail('owner failed')), absent)
+  gate.dispose()
+})
+
+test('a local host lost during durable handoff never accepts the staged mapping', async () => {
+  const memory = createMemoryKeychainPort()
+  let observed: typeof host | undefined = host
+  const keychain = {
+    ...memory,
+    problem: null,
+    set: (account: string, value: string) => {
+      memory.set(account, value)
+      observed = undefined
+    },
+  }
+  const gate = await openOwnedLocalRoamIdentityBinding(
+    {
+      host: { currentHost: () => host, refresh: async () => observed },
+      identity: {
+        assertCommandScope: (commandScope) => assert.deepEqual(commandScope, scope),
+        assertLocalNodeEligible: () => {},
+        onBindingChanged: () => () => {},
+      },
+      verifyNative: async () => person,
+    },
+    async () => keychain
+  )
+  assert.ok(gate)
+  assert.deepEqual(await gate.bind('synthetic-credential', signal()), { kind: 'unavailable' })
+  assert.equal(memory.get(ROAM_NATIVE_SIGN_IN_ACCOUNT), undefined)
+  observed = host
+  assert.deepEqual(
+    await gate.read(signal(), async () => assert.fail('abandoned mapping dispatched')),
+    { kind: 'unavailable' }
+  )
+  gate.dispose()
 })
