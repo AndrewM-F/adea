@@ -733,3 +733,28 @@ guest/device membership-cache rules as `ensureNodeEligible` and rejects paired
 cloud bindings. The ordinary cloud verifier path is unchanged. This permits the
 final current-scope, expiry, cleanup and project checks to run adjacent to the
 plaintext return without an intervening await.
+
+## Managed local Roam host selection (backend only)
+
+The opt-in backend owner selects only the trusted active desktop profile's private
+`<dataDir>/roam/<profile-or-default>` directory, with POSIX ownership and directory
+identity checks. It reuses the independently verified upstream release's Node and
+CLI, proves isolated `--dir` paths, and delegates lifecycle to Roam's own
+supervisor. It does not read native stores, owner links, or raw process state, discover
+independent named installations, or start the legacy agent backend as a fallback.
+The available upstream `list --json` does not enumerate explicit directory
+instances or identify a running generation; the released CLI does not provide
+`status --json`. The adapter therefore admits only the confirmed release-specific
+status shape (directory, actual version, native supervisor/server IDs, launch time
+and port); unexpected status or version is unavailable, not authority. This is
+not independent executable byte attestation of an already-running process.
+
+An observation is bound to the current local identity scope and an opaque selected
+instance and launch generation. Identity changes, replacement, overlapping lifecycle
+operations or status ambiguity deny admission. Consumers refresh before and after
+native identity reads; a cached host is not a credential or authorization proof.
+Explicit background disposal releases selection without stopping Roam; an explicit
+stop succeeds only after native stopped status. Windows remains unavailable until
+owner ACL and released runtime qualification can establish the same guarantee. No
+production launch registration, renderer command, or independent-instance adoption is
+introduced by this owner.
