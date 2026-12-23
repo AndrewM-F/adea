@@ -1,0 +1,227 @@
+import { afterEach, expect, test } from 'bun:test'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { Scope } from '../shell/src/dev-runtime/channel/identity'
+import { createSelectedRoamHost } from '../shell/src/pi-device/roam-selected-host'
+
+const roots: string[] = []
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+const platform = process.platform
+const posix = platform === 'linux' || platform === 'darwin'
+
+function fixture(profile: string | null = null) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rsh-')))
+  roots.push(root)
+  const dir = join(root, 'roam', profile ?? 'default')
+  let scope: Scope = {
+    accountId: 'local-account',
+    workspaceId: 'local-home',
+    runtimeNodeId: 'local-node',
+  }
+  let eligible = true
+  const listeners = new Set<() => void>()
+  let launch = 0
+  let status = 'stopped'
+  let hold: Promise<void> | undefined
+  let mismatch = false
+  const verbs: string[] = []
+  const manifest = { format: 2, build: '202612211633', sha: 'a'.repeat(40), node: 'v26.15.1' }
+  const packageMetadata = { name: '@earendil-works/pi-roam', version: '1.10.0' }
+  const identity = {
+    currentScope: () => scope,
+    assertCommandScope(expected: Scope) {
+      if (JSON.stringify(expected) !== JSON.stringify(scope)) throw new Error('scope changed')
+    },
+    assertLocalNodeEligible() {
+      if (!eligible) throw new Error('not local')
+    },
+    onBindingChanged(listener: () => void) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+  }
+  const run = async (argv: readonly string[]) => {
+    const verb = argv[2] ?? '--node-version'
+    verbs.push(verb)
+    if (verb === '--node-version') return { exitCode: 0, stdout: manifest.node }
+    if (verb === '--version')
+      return { exitCode: 0, stdout: mismatch ? '0.0.0' : packageMetadata.version }
+    if (verb === 'paths')
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          config: dir,
+          data: dir,
+          state: dir,
+          cache: join(dir, 'cache'),
+          plugins: [join(dir, 'plugins')],
+          log: join(dir, 'logs', 'server.log'),
+          sources: join(dir, 'plugin-sources'),
+          copies: join(dir, 'plugin-copies'),
+        }),
+      }
+    if (hold) await hold
+    if (verb === 'start' || verb === 'restart') {
+      launch++
+      status = 'running'
+      return { exitCode: 0, stdout: 'private output intentionally ignored' }
+    }
+    if (verb === 'stop') {
+      status = 'stopped'
+      return { exitCode: 0, stdout: 'stopped' }
+    }
+    if (verb === 'status' && status === 'stopped') {
+      return { exitCode: 1, stdout: `not running\n  data directory  ${dir}\n` }
+    }
+    if (verb === 'status' && status === 'running') {
+      const rows = [
+        ['data directory', dir],
+        ['port', String(20000 + launch)],
+        ['pid', String(1000 + launch)],
+        ['supervisor', '900'],
+        ['workers', 'none'],
+        ['version', packageMetadata.version],
+        ['started', '2026-12-23T00:00:00.000Z'],
+      ]
+      return {
+        exitCode: 0,
+        stdout: ['running', ...rows.map(([key, value]) => `  ${key?.padEnd(16)}${value}`)].join(
+          '\n'
+        ),
+      }
+    }
+    return { exitCode: 1, stdout: 'unknown' }
+  }
+  const owner = createSelectedRoamHost({
+    profile,
+    dataDir: root,
+    releaseRoot: root,
+    manifest,
+    packageMetadata,
+    identity,
+    run,
+  })
+  return {
+    root,
+    dir,
+    owner,
+    verbs,
+    invalidate(next: Scope) {
+      scope = next
+      for (const listener of listeners) listener()
+    },
+    setEligible(next: boolean) {
+      eligible = next
+    },
+    setHold(next: Promise<void> | undefined) {
+      hold = next
+    },
+    setMismatch() {
+      mismatch = true
+    },
+    setUnexpectedStatus() {
+      status = 'unknown'
+    },
+    getScope: () => scope,
+    listenerCount: () => listeners.size,
+  }
+}
+
+test.skipIf(!posix)(
+  'profile-owned fresh discovery and native lifecycle retain one selected generation',
+  async () => {
+    const f = fixture('named')
+    expect(await f.owner.discover()).toEqual({ name: 'named', state: 'fresh' })
+    expect(f.verbs).not.toContain('start')
+    expect(f.owner.currentHost()).toBeUndefined()
+    const first = await f.owner.start()
+    expect(first).toBeDefined()
+    expect(first?.scope).toEqual(f.getScope())
+    expect(await f.owner.refresh()).toEqual(first)
+    expect(await f.owner.start()).toEqual(first)
+    expect(f.verbs.filter((verb) => verb === 'start')).toHaveLength(1)
+    const restarted = await f.owner.restart()
+    expect(restarted?.instanceId).toBe(first?.instanceId)
+    expect(restarted?.generation).not.toBe(first?.generation)
+    expect(await f.owner.stop()).toBe(true)
+    expect(f.owner.currentHost()).toBeUndefined()
+    expect(await f.owner.discover()).toEqual({ name: 'named', state: 'stopped' })
+    f.owner.dispose()
+    expect(f.listenerCount()).toBe(0)
+  }
+)
+
+test.skipIf(!posix)(
+  'foreign paths, incompatible release, and changed scope remain unavailable',
+  async () => {
+    const f = fixture()
+    const foreign = fixture('foreign')
+    mkdirSync(join(f.root, 'roam'), { mode: 0o700 })
+    symlinkSync(foreign.root, f.dir, 'dir')
+    expect(await f.owner.start()).toBeUndefined()
+    expect(f.verbs).not.toContain('start')
+    f.owner.dispose()
+    foreign.setMismatch()
+    expect(await foreign.owner.start()).toBeUndefined()
+    expect(foreign.verbs).not.toContain('start')
+    foreign.owner.dispose()
+    const owned = fixture()
+    await owned.owner.start()
+    const original = owned.getScope()
+    owned.invalidate({ ...original, workspaceId: 'another-home' })
+    owned.invalidate(original)
+    expect(owned.owner.currentHost()).toBeUndefined()
+    const rebound = await owned.owner.refresh()
+    expect(rebound).toBeDefined()
+    owned.setEligible(false)
+    expect(owned.owner.currentHost()).toBeUndefined()
+    expect(await owned.owner.stop()).toBe(false)
+    expect(owned.verbs).not.toContain('stop')
+    owned.owner.dispose()
+  }
+)
+
+test.skipIf(!posix)(
+  'overlapping lifecycle calls refuse, stale observations are fenced, background disposal does not stop',
+  async () => {
+    const f = fixture()
+    expect(await f.owner.start()).toBeDefined()
+    let release!: () => void
+    f.setHold(
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    )
+    const inFlight = f.owner.refresh()
+    expect(f.owner.currentHost()).toBeUndefined()
+    expect(await f.owner.restart()).toBeUndefined()
+    f.owner.dispose()
+    release()
+    expect(await inFlight).toBeUndefined()
+    expect(f.verbs).not.toContain('stop')
+    expect(f.verbs).not.toContain('restart')
+  }
+)
+
+test.skipIf(!posix)('unknown status or changed directory cannot be used for a stop', async () => {
+  const f = fixture()
+  expect(await f.owner.start()).toBeDefined()
+  f.setUnexpectedStatus()
+  expect(await f.owner.refresh()).toBeUndefined()
+  expect(await f.owner.stop()).toBe(false)
+  expect(f.verbs).not.toContain('stop')
+  f.owner.dispose()
+  const unprivate = fixture()
+  mkdirSync(join(unprivate.root, 'roam'), { mode: 0o700 })
+  mkdirSync(unprivate.dir, { mode: 0o700 })
+  chmodSync(unprivate.dir, 0o755)
+  expect(await unprivate.owner.start()).toBeUndefined()
+  expect(unprivate.verbs).not.toContain('start')
+  unprivate.owner.dispose()
+})

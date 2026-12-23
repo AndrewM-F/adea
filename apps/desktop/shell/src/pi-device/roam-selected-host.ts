@@ -1,0 +1,399 @@
+// Backend-only owner for the active desktop profile's managed Roam directory.
+// The verified release is supplied by its existing packaging owner. Roam's
+// CLI and supervisor own worker/process lifecycle; this adapter never signals
+// a PID, reads a store, discovers independent installs, or emits owner links.
+import { createHash, randomUUID } from 'node:crypto'
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+
+import { parseDesktopProfile } from '../desktop-profile'
+import type { DesktopIdentityAuthority, Scope } from '../dev-runtime/channel/identity'
+import { captureOutput, type Captured } from '../supervision/capture'
+import { buildComponentEnv } from '../supervision/process-adapter'
+import type { LocalRoamHostBinding } from './roam-identity-binding'
+import { probeRoamRelease, roamReleaseCommand } from './roam-release'
+
+type Run = (argv: readonly string[]) => Promise<Captured>
+type LocalIdentity = Pick<
+  DesktopIdentityAuthority,
+  'currentScope' | 'assertCommandScope' | 'assertLocalNodeEligible' | 'onBindingChanged'
+>
+
+type Options = Readonly<{
+  // The trusted shell profile and data-directory owner supplies these values,
+  // never renderer commands; no independent discovery/adoption or fallback.
+  profile: string | null
+  dataDir: string
+  releaseRoot: string
+  manifest: unknown
+  packageMetadata: unknown
+  identity: LocalIdentity
+  // A launch owner may supply its existing isolated process capture port.
+  run?: Run
+}>
+
+type InstanceDirectory = Readonly<{ path: string; identity: string }>
+type RunningStatus = Readonly<{ port: number; launch: string }>
+type Observation =
+  | { kind: 'fresh' }
+  | { kind: 'stopped'; instance: InstanceDirectory }
+  | { kind: 'running'; instance: InstanceDirectory; observed: RunningStatus }
+  | { kind: 'unavailable' }
+
+type Discovery = Readonly<{ name: string; state: Observation['kind'] }>
+const unavailable = { kind: 'unavailable' } as const
+
+function sameScope(a: Scope, b: Scope): boolean {
+  return (
+    a.accountId === b.accountId &&
+    a.workspaceId === b.workspaceId &&
+    a.runtimeNodeId === b.runtimeNodeId
+  )
+}
+
+function sameDirectory(path: string, mode: number, uid: number): string {
+  const stat = lstatSync(path, { bigint: true })
+  if (
+    !stat.isDirectory() ||
+    Number(stat.uid) !== uid ||
+    (Number(stat.mode) & mode) !== 0 ||
+    realpathSync(path) !== path
+  ) {
+    throw new Error('Roam directory is not privately owned')
+  }
+  return `${stat.dev}:${stat.ino}`
+}
+
+function missing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+}
+
+function positiveInteger(value: string | undefined, maximum: number): number | undefined {
+  if (!value || !/^[1-9][0-9]*$/.test(value)) return undefined
+  const n = Number(value)
+  return Number.isSafeInteger(n) && n <= maximum ? n : undefined
+}
+
+// Roam's released `list --json` is versioned but only lists standard named
+// installations, not explicit --dir instances, and omits launch/version identity.
+// `status --json` is unsupported. Accept only the precise status shape confirmed
+// by the resolved release and fail closed on change (no internal socket protocol).
+function parseStatus(
+  result: Captured,
+  directory: string,
+  version: string
+): RunningStatus | 'stopped' | undefined {
+  const lines = result.stdout.replace(/\r\n/g, '\n').trimEnd().split('\n')
+  if (
+    result.exitCode === 1 &&
+    lines.length === 2 &&
+    lines[0] === 'not running' &&
+    lines[1] === `  data directory  ${directory}`
+  )
+    return 'stopped'
+  if (result.exitCode !== 0 || lines[0] !== 'running' || lines.length !== 8) return undefined
+  const names = ['data directory', 'port', 'pid', 'supervisor', 'workers', 'version', 'started']
+  const values = names.map((name, i) => {
+    const prefix = `  ${name.padEnd(16)}`
+    return lines[i + 1]?.startsWith(prefix) ? lines[i + 1]?.slice(prefix.length) : undefined
+  })
+  const [dataDir, portText, pidText, supervisorText, workers, actualVersion, started] = values
+  const port = positiveInteger(portText, 65535)
+  const pid = positiveInteger(pidText, 0x7fff_ffff)
+  const supervisor = positiveInteger(supervisorText, 0x7fff_ffff)
+  if (
+    dataDir !== directory ||
+    port === undefined ||
+    pid === undefined ||
+    supervisor === undefined ||
+    pid === supervisor ||
+    !workers ||
+    !/^(?:none|[1-9][0-9]*(?: [1-9][0-9]*)*)$/.test(workers) ||
+    actualVersion !== version ||
+    !started ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(started) ||
+    !Number.isFinite(Date.parse(started))
+  )
+    return undefined
+  return { port, launch: `${pid}:${supervisor}:${started}` }
+}
+
+/** @public Selected, profile-owned local Roam lifecycle; opt-in backend only. */
+export function createSelectedRoamHost(options: Options) {
+  const name = parseDesktopProfile(options.profile ?? undefined) ?? 'default'
+  const platform = process.platform
+  // Existing Windows owner-ACL/native release qualification is still gated.
+  // Node modes are not ACL evidence. No Windows launch or read is admitted here.
+  const supported = (platform === 'darwin' || platform === 'linux') && !!process.getuid
+  const uid = process.getuid?.() ?? -1
+  const identity = options.identity
+  let root: string | undefined
+  let rootIdentity: string | undefined
+  let generation = 0
+  let busy = false
+  let disposed = false
+  let selected: { host: LocalRoamHostBinding; launch: string } | undefined
+  try {
+    if (supported && isAbsolute(options.dataDir) && isAbsolute(options.releaseRoot)) {
+      root = realpathSync(options.dataDir)
+      rootIdentity = sameDirectory(root, 0o022, uid)
+    }
+  } catch {
+    // An absent, uncertain, or foreign profile is unavailable; never recreate it here.
+  }
+  const managedRoot = root ? join(root, 'roam') : undefined
+  const directory = managedRoot ? join(managedRoot, name) : undefined
+  const invalidate = () => {
+    generation++
+    selected = undefined
+  }
+  const unsubscribe = identity.onBindingChanged(invalidate)
+  const scope = (): Scope => {
+    const current = identity.currentScope()
+    identity.assertCommandScope(current)
+    identity.assertLocalNodeEligible()
+    return { ...current }
+  }
+  const guard = (started: number, expected: Scope) => {
+    if (disposed || started !== generation || !sameScope(expected, scope())) {
+      throw new Error('Roam selection changed')
+    }
+  }
+  const command =
+    platform === 'linux' || platform === 'darwin'
+      ? isAbsolute(options.releaseRoot)
+        ? roamReleaseCommand(platform, options.releaseRoot)
+        : undefined
+      : undefined
+  const run: Run =
+    options.run ??
+    ((argv) => {
+      const runtime = process.env.XDG_RUNTIME_DIR
+      const env = buildComponentEnv(
+        process.env,
+        runtime && isAbsolute(runtime) ? { XDG_RUNTIME_DIR: runtime } : {}
+      )
+      return captureOutput(argv, {
+        timeoutMs: 180_000,
+        maxBytes: 64 * 1024,
+        env,
+        windowsHide: true,
+      })
+    })
+
+  function instance(): InstanceDirectory | undefined {
+    if (!root || !rootIdentity || !managedRoot || !directory || !command || !supported) {
+      throw new Error('Roam private profile unavailable')
+    }
+    if (sameDirectory(root, 0o022, uid) !== rootIdentity) throw new Error('Roam profile replaced')
+    for (const path of [managedRoot, directory]) {
+      try {
+        sameDirectory(path, 0o077, uid)
+      } catch (error) {
+        if (!missing(error)) throw error
+        return undefined
+      }
+    }
+    const id = sameDirectory(directory, 0o077, uid)
+    return {
+      path: directory,
+      identity: createHash('sha256').update(`${name}\0${directory}\0${id}`).digest('hex'),
+    }
+  }
+
+  function createFresh(): InstanceDirectory {
+    if (!root || !rootIdentity || !managedRoot || !directory || instance()) {
+      throw new Error('Roam instance is no longer fresh')
+    }
+    if (sameDirectory(root, 0o022, uid) !== rootIdentity) throw new Error('Roam profile replaced')
+    try {
+      sameDirectory(managedRoot, 0o077, uid)
+    } catch (error) {
+      if (!missing(error)) throw error
+      mkdirSync(managedRoot, { mode: 0o700 })
+      sameDirectory(managedRoot, 0o077, uid)
+    }
+    // Exclusive mkdir: a concurrent external adoption is not ours to start.
+    mkdirSync(directory, { mode: 0o700 })
+    const result = instance()
+    if (!result) throw new Error('Roam instance disappeared')
+    return result
+  }
+
+  const invoke = (target: string, ...args: string[]) => {
+    if (!command) throw new Error('Roam runtime unavailable')
+    return run([...command, ...args, '--dir', target])
+  }
+
+  async function observe(started: number, expected: Scope): Promise<Observation> {
+    if (!directory || !command || !supported || (platform !== 'linux' && platform !== 'darwin'))
+      return unavailable
+    const before = instance()
+    const verified = await probeRoamRelease(
+      {
+        platform,
+        releaseRoot: options.releaseRoot,
+        instanceRoot: directory,
+        manifest: options.manifest,
+        packageMetadata: options.packageMetadata,
+      },
+      run
+    )
+    guard(started, expected)
+    const after = instance()
+    if (before?.identity !== after?.identity) return unavailable
+    if (!after) return { kind: 'fresh' }
+    const result = await invoke(directory, 'status')
+    guard(started, expected)
+    if (instance()?.identity !== after.identity) return unavailable
+    const observed = parseStatus(result, directory, verified.roam)
+    if (observed === 'stopped') return { kind: 'stopped', instance: after }
+    if (!observed) return unavailable
+    return { kind: 'running', instance: after, observed }
+  }
+
+  function assign(observation: Observation, expected: Scope): LocalRoamHostBinding | undefined {
+    if (observation.kind !== 'running') {
+      selected = undefined
+      return undefined
+    }
+    const { instance: found, observed } = observation
+    if (
+      !selected ||
+      selected.host.instanceId !== found.identity ||
+      selected.launch !== observed.launch ||
+      selected.host.port !== observed.port ||
+      !sameScope(selected.host.scope, expected)
+    ) {
+      selected = {
+        host: {
+          instanceId: found.identity,
+          generation: randomUUID(),
+          port: observed.port,
+          scope: { ...expected },
+        },
+        launch: observed.launch,
+      }
+    }
+    return { ...selected.host, scope: { ...selected.host.scope } }
+  }
+
+  async function exclusive<T>(
+    fallback: T,
+    work: (started: number, expected: Scope) => Promise<T>
+  ): Promise<T> {
+    if (busy || disposed) return fallback
+    busy = true
+    const started = generation
+    try {
+      const expected = scope()
+      return await work(started, expected)
+    } catch {
+      selected = undefined
+      return fallback
+    } finally {
+      busy = false
+    }
+  }
+
+  const refresh = () =>
+    exclusive<LocalRoamHostBinding | undefined>(undefined, async (started, expected) => {
+      const observation = await observe(started, expected)
+      guard(started, expected)
+      return assign(observation, expected)
+    })
+  const discover = () =>
+    exclusive<Discovery>({ name, state: 'unavailable' }, async (started, expected) => {
+      const observation = await observe(started, expected)
+      guard(started, expected)
+      assign(observation, expected)
+      return { name, state: observation.kind }
+    })
+
+  const start = () =>
+    exclusive<LocalRoamHostBinding | undefined>(undefined, async (started, expected) => {
+      const previous = await observe(started, expected)
+      guard(started, expected)
+      if (previous.kind === 'running') return assign(previous, expected)
+      selected = undefined
+      if (previous.kind !== 'fresh' && previous.kind !== 'stopped') return undefined
+      const target = previous.kind === 'fresh' ? createFresh() : instance()
+      if (
+        !target ||
+        (previous.kind === 'stopped' && target.identity !== previous.instance.identity)
+      )
+        return undefined
+      // A native start may print a private owner link. Capture only the exit code;
+      // never return, parse, or log its output; the sign-in contract is separate.
+      const result = await invoke(target.path, 'start', '--port', '0')
+      guard(started, expected)
+      if (result.exitCode !== 0 || instance()?.identity !== target.identity) return undefined
+      const next = await observe(started, expected)
+      guard(started, expected)
+      return assign(next, expected)
+    })
+
+  const restart = () =>
+    exclusive<LocalRoamHostBinding | undefined>(undefined, async (started, expected) => {
+      const previous = await observe(started, expected)
+      guard(started, expected)
+      selected = undefined
+      if (previous.kind !== 'running') return undefined
+      const result = await invoke(previous.instance.path, 'restart', '--port', '0')
+      guard(started, expected)
+      if (result.exitCode !== 0 || instance()?.identity !== previous.instance.identity)
+        return undefined
+      const next = await observe(started, expected)
+      guard(started, expected)
+      if (next.kind !== 'running' || next.observed.launch === previous.observed.launch)
+        return undefined
+      return assign(next, expected)
+    })
+
+  const stop = () =>
+    exclusive(false, async (started, expected) => {
+      const previous = await observe(started, expected)
+      guard(started, expected)
+      selected = undefined
+      if (previous.kind === 'fresh' || previous.kind === 'stopped') return true
+      if (previous.kind !== 'running') return false
+      const result = await invoke(previous.instance.path, 'stop', '--wait', '10')
+      guard(started, expected)
+      if (result.exitCode !== 0 || instance()?.identity !== previous.instance.identity) return false
+      const next = await observe(started, expected)
+      guard(started, expected)
+      return next.kind === 'stopped'
+    })
+
+  return {
+    currentHost(): LocalRoamHostBinding | undefined {
+      if (disposed || busy || !selected) return undefined
+      try {
+        if (
+          !sameScope(selected.host.scope, scope()) ||
+          instance()?.identity !== selected.host.instanceId
+        ) {
+          invalidate()
+          return undefined
+        }
+        return { ...selected.host, scope: { ...selected.host.scope } }
+      } catch {
+        invalidate()
+        return undefined
+      }
+    },
+    refresh,
+    discover,
+    start,
+    restart,
+    stop,
+    // Background choice: release backend ownership and invalidate admission;
+    // supervisor remains running. Quit uses explicit successful stop first.
+    dispose() {
+      if (disposed) return
+      disposed = true
+      invalidate()
+      unsubscribe()
+    },
+  }
+}
