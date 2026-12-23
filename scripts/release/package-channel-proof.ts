@@ -41,7 +41,9 @@ export const PROOF_IMAGES = {
     'public.ecr.aws/docker/library/debian:bookworm',
     'public.ecr.aws/docker/library/ubuntu:24.04',
   ],
-  rpm: ['quay.io/fedora/fedora:41'],
+  rpm: [
+    'quay.io/fedora/fedora:44@sha256:ce6443be3796094b617f566ca7e94c1e11b29e9ebc9942c60b269d31d87fef5b',
+  ],
 } as const
 export type ProofChannel = keyof typeof PROOF_IMAGES
 
@@ -187,7 +189,12 @@ function fixtureReleasesEffect(
         assets.push({ name, size: bytes.length, sha256: sha256(bytes) })
       }
       // Downloads no Linux channel builds from: listed so the plan is complete, never fetched.
-      for (const format of ['macos-arm64.dmg', 'windows-x64-Setup.zip', 'linux-x64.AppImage']) {
+      for (const format of [
+        'macos-arm64.dmg',
+        'windows-x64-Setup.zip',
+        'windows-x64.tar.zst',
+        'linux-x64.AppImage',
+      ]) {
         const name = `Adea-${tag}-${format}`
         assets.push({ name, size: 42, sha256: sha256(Buffer.from(`fixture:${name}`)) })
       }
@@ -321,6 +328,7 @@ function inContainerEffect(
 ): Effect.Effect<{ ok: boolean; out: string }> {
   const args = ['run', '--rm', '-i', '--network', 'host']
   for (const [host, target] of Object.entries(mounts)) args.push('-v', `${host}:${target}:ro`)
+  args.push('--platform', 'linux/amd64')
   if (ca) args.push('-v', `${ca}:/proof-ca.crt:ro`)
   return shEffect('docker', [...args, image, 'bash', '-euo', 'pipefail', '-s'], {
     input: `${trustCa}${script}`,
@@ -522,8 +530,46 @@ build_one() { # <tag> <repo dir>
 step build-from; build_one ${releases[0]!.tag} /srv/from
 step build-to; build_one ${releases[1]!.tag} /srv/to
 cp /work/adea.repo /etc/yum.repos.d/adea.repo
-# dnf5 only warns about a repository without repomd.xml.asc, so the package signature is the
-# check that must hold: a correctly signed repository serving an unsigned package is refused.
+# Check metadata independently of the signed package, using only the rendered fixture repository.
+dnf --version
+rpm --import /work/rpm-key.asc
+rpm -Kv /srv/from/*.rpm
+expected=$(rpm -qp --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' /srv/from/*.rpm)
+repo_id=$(sed -n 's/^\\[\\(.*\\)\\]$/\\1/p' /work/adea.repo)
+test -n "$repo_id"
+metadata_case() {
+  local mode=$1 dir="/tmp/metadata-$1" rc=0
+  mkdir -p "$dir/root" "$dir/repos"
+  cp /work/adea.repo "$dir/repos/adea.repo"
+  ln -s "/srv/$mode" /repo
+  dnf -y --installroot="$dir/root" --use-host-config --releasever=44 \\
+    --setopt="reposdir=$dir/repos" --setopt="$repo_id.skip_if_unavailable=0" --refresh \\
+    repoquery --queryformat '%{name}-%{epoch}:%{version}-%{release}.%{arch}' adea \\
+    >"$dir/out" 2>"$dir/err" || rc=$?
+  cat "$dir/out" "$dir/err"
+  rm /repo
+  if [ "$mode" = from ]; then
+    test "$rc" = 0 && test "$(cat "$dir/out")" = "$expected"
+  else
+    test "$rc" != 0
+    test -z "$(cat "$dir/out")"
+    if [ "$mode" = missing ]; then
+      grep -q 'GPG signature is not available' "$dir/err"
+    else
+      grep -q 'Bad PGP signature' "$dir/err"
+    fi
+  fi
+}
+cp -a /srv/from /srv/missing
+rm /srv/missing/repodata/repomd.xml.asc
+cp -a /srv/from /srv/mismatch
+# Only the detached metadata signature changes; the RPM and metadata bytes stay identical.
+gpg --batch --yes --local-user '${key.fpr}' --armor --detach-sign \\
+  --output /srv/mismatch/repodata/repomd.xml.asc /srv/to/repodata/repomd.xml
+step metadata-valid; metadata_case from
+step metadata-missing; metadata_case missing
+step metadata-mismatch; metadata_case mismatch
+# Separately verify refusal of an unsigned RPM served by correctly signed metadata.
 step refuse-unsigned
 mkdir -p /srv/unsigned && cp /srv/from/*.rpm /srv/unsigned/ && rpmsign --delsign /srv/unsigned/*.rpm
 createrepo_c -q /srv/unsigned
