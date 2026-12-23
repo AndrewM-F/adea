@@ -164,7 +164,14 @@ export function createRoamIdentityBinding(
       if (!current(host, signal)) return unavailable
       keychain.set(account, value)
       await settled()
-      if (keychain.get(account) !== value || !current(host, signal)) return unavailable
+      if (keychain.get(account) !== value) return unavailable
+      // The explicit handoff is not accepted if the active host or attempt
+      // changes while the OS write settles. Retire only our exact new value.
+      if (!current(host, signal)) {
+        keychain.delete(account)
+        await settled()
+        return unavailable
+      }
       return { kind: 'available', value: native }
     } catch {
       return unavailable
