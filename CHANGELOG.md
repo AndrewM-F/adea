@@ -1,5 +1,113 @@
 # Changelog
 
+## [0.169.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.168.4...v0.169.0) (2026-12-22)
+
+
+### Features
+
+* **account:** sync the profile photo and name to the signed-in account ([03994b5](https://gitlab.com/adea-ai/ade/adea/commit/03994b52ac2907557ee424da680bcb6b935f1032))
+* **agents:** keep imported setups as drafts on Adea ([cbd17ac](https://gitlab.com/adea-ai/ade/adea/commit/cbd17ac925bc660327960988b756c9a7bd6fe614))
+* **agents:** review Octy memory and pick model profiles when signed in ([e10a184](https://gitlab.com/adea-ai/ade/adea/commit/e10a184eaa346ff97f3f409a5776c9b5b3a85bd7))
+* **desktop:** run Adea (Dev) from a base clone, not a worktree ([e8f0073](https://gitlab.com/adea-ai/ade/adea/commit/e8f00732e20b016d2067e60f3fe6a5c977489738))
+* **dev-view:** resume Antigravity conversations ([067bd67](https://gitlab.com/adea-ai/ade/adea/commit/067bd6734605a8c1115b1eb636c9e0d00c22ea75))
+* **machines:** list one row per machine with its connection paths ([6a1a542](https://gitlab.com/adea-ai/ade/adea/commit/6a1a542616c7414a9500841d7b500c30dc6020c1))
+* **octy:** set the workspace spend cap in Settings › Octy, $50 by default ([920d661](https://gitlab.com/adea-ai/ade/adea/commit/920d6612346c5d8c6d23289e8e91d068713d7cac))
+
+
+### Bug Fixes
+
+* **account:** scope local app state to the signed-in account ([b01c557](https://gitlab.com/adea-ai/ade/adea/commit/b01c557721227c465d094188265f87a8ef6904ca))
+* **agents:** restore the Octy runtime pin from Customize ([80262c8](https://gitlab.com/adea-ai/ade/adea/commit/80262c81c6c24f602a940b8c0e0517376cb42643))
+* **agents:** show delegated tasks in the owned local workspace ([0aaaace](https://gitlab.com/adea-ai/ade/adea/commit/0aaaacedf7778e82f3fb0d6a2cc69d5573df1084))
+* **auth:** keep rotated desktop credentials retired ([7f95f14](https://gitlab.com/adea-ai/ade/adea/commit/7f95f148ca36ee34248706a6ab8d08a8ba242d3d))
+* bring back an approval whose answer failed and explain a missing Resume ([2199321](https://gitlab.com/adea-ai/ade/adea/commit/2199321c4c11d81fe393083d075e7e21330d8c2f))
+* **build:** fit the desktop bundle cap to the phone toast position ([5fcfd9d](https://gitlab.com/adea-ai/ade/adea/commit/5fcfd9db4325132a1c4dcdb483697cdbc4c0c391))
+* **build:** share the lazy appearance rows import ([f370f8d](https://gitlab.com/adea-ai/ade/adea/commit/f370f8d87778b3c68d01e6969865ab4963585014))
+* **ci:** cover the route-contract pilot runner ([caca477](https://gitlab.com/adea-ai/ade/adea/commit/caca4777b4f4cdeb7f33a4ad46ae033c603ce418))
+* **desktop:** fetch the pinned Octy host when Adea (Dev) pulls ([201f95f](https://gitlab.com/adea-ai/ade/adea/commit/201f95f810e8d7261e30cb0018ee6b20190c3588))
+* **desktop:** keep the sign-in through transient refresh failures ([1368684](https://gitlab.com/adea-ai/ade/adea/commit/1368684fe5f73fb1276f0f39188ebb2d64ba174f))
+* **desktop:** recover edits in the isolated Dev clone ([2d1b96e](https://gitlab.com/adea-ai/ade/adea/commit/2d1b96ea3d2dab772177637304a904ea24a9bc8d))
+* **desktop:** trust the Dev base clone's mise config before installing ([b04e114](https://gitlab.com/adea-ai/ade/adea/commit/b04e11452a259c2296deac0d1e1fe7d647f3b156))
+* **dev-view:** reopen ended runs, count profile users and settle sign-in reads ([e045ecc](https://gitlab.com/adea-ai/ade/adea/commit/e045eccaa14880b728e65f857e0723da3ae585c7))
+* **machines:** keep forgotten audit timestamps off the list wire ([4ca8161](https://gitlab.com/adea-ai/ade/adea/commit/4ca8161be64a59be204cb6378e9a76eb67f46a20))
+* **messaging:** say chat apps are not in signed-in workspaces yet ([82ee727](https://gitlab.com/adea-ai/ade/adea/commit/82ee727432efa8b83d92d61da58bd1702175973d))
+* nightly repair of e2e 1/4 ([fae28d1](https://gitlab.com/adea-ai/ade/adea/commit/fae28d1c0da76f5d465f67cf708474e194a82b63))
+* **octy:** accept conversationRef in lead preparation answers ([ab9bfd2](https://gitlab.com/adea-ai/ade/adea/commit/ab9bfd270f96d8688c4eabd0e343d21778552471))
+* **octy:** ask before machine changes, clear refusals, and Results from Octy ([566f9e8](https://gitlab.com/adea-ai/ade/adea/commit/566f9e8b43d4eaf74270e94e74d4356d92adbe1f))
+* **octy:** name the machine in approvals and correct the profile delete text ([8798abe](https://gitlab.com/adea-ai/ade/adea/commit/8798abe0373c4f1c5c3b8d441a71e1d59df0387c))
+* **octy:** name the machine's refusal, and say a spend cap in a toast ([24b97a4](https://gitlab.com/adea-ai/ade/adea/commit/24b97a41ec1ddcf163367d4f143dec57d87ba540))
+* **octy:** quiet finished-turn child jobs and unchecked reply stats ([b0427b2](https://gitlab.com/adea-ai/ade/adea/commit/b0427b21c28150007c43f0fc141067c903f25817))
+* **octy:** refuse machine changes from a host that cannot ask ([a6fa85d](https://gitlab.com/adea-ai/ade/adea/commit/a6fa85da09af1c4a6a81dff9c719437404f584b5))
+* **octy:** show Octy's access request and pick the only machine that can run it ([f026579](https://gitlab.com/adea-ai/ade/adea/commit/f026579e2212c24e147a044eafcab84468e9dac1))
+* **octy:** start turns on the lead model with a payer, gate Run now, steady status ([6064a80](https://gitlab.com/adea-ai/ade/adea/commit/6064a80a18f1f35a91c2888a2cc668fbc160c7fa))
+* **perf:** account for measured desktop bundle bytes ([2ef95ce](https://gitlab.com/adea-ai/ade/adea/commit/2ef95ce871ab615349af875dfa7c10efbf39ce22))
+* **pi-device:** pin Pi host workspace-v10.18.4 (failed prepares release their spend hold) ([8ff7d1d](https://gitlab.com/adea-ai/ade/adea/commit/8ff7d1d0371e674bb09872e0cebe746dc101a366))
+* **release:** qualify protected browser and desktop client ([a7980a4](https://gitlab.com/adea-ai/ade/adea/commit/a7980a4b6153c76991794ac2cbe471c23a2eb319))
+* **release:** reject a mismatched explicit installer version ([3344158](https://gitlab.com/adea-ai/ade/adea/commit/33441580a3d96ac71cf78e2b9ddbbe14b85126f9))
+* **release:** validate Windows CLI R7 manifest identity ([29fc46c](https://gitlab.com/adea-ai/ade/adea/commit/29fc46c8fcd77df44cd8c45d603df5f79c41e4af))
+* show Octy's approval cards, stop cancelled agents and repair the release tests ([1a06157](https://gitlab.com/adea-ai/ade/adea/commit/1a061570dbc3b2e2a9921af353f2433d67c08aa0))
+* **tasks:** gate task runs on payer, settle run state, add Reopen ([356793d](https://gitlab.com/adea-ai/ade/adea/commit/356793dd647222e94f0f6c7554d0c61abc2eb1b4))
+* **tasks:** read tasks again when the workspace route changes ([7f1288a](https://gitlab.com/adea-ai/ade/adea/commit/7f1288a8e73fb58ef8266e654fbd66773d169fb8))
+* **test:** assert reduced desktop session inspection projection ([461f33b](https://gitlab.com/adea-ai/ade/adea/commit/461f33bd06c290d9e68b7476c70fe924652c0124))
+* **test:** cover Agent schema, spend-cap guard and machine grouping ([7fb2ccf](https://gitlab.com/adea-ai/ade/adea/commit/7fb2ccfe5a4fc0896f972bd49b0edc945f7a4b1d))
+* **test:** declare account storage inventory cache inputs ([12f3006](https://gitlab.com/adea-ai/ade/adea/commit/12f3006fd96ba7c78cde093ce11160775cf64200))
+* **test:** isolate real mise from runner autotrust settings ([ab4a3ca](https://gitlab.com/adea-ai/ade/adea/commit/ab4a3caff7ce63286f87d63a26b8bd6280a07316))
+* **test:** load only the model profile read in its unit test ([05be7bc](https://gitlab.com/adea-ai/ade/adea/commit/05be7bcfdf923d020971ebdfae45c3f9411a61d9))
+* **test:** preserve toast delivery across Workspace UI specs ([78e63e9](https://gitlab.com/adea-ai/ade/adea/commit/78e63e9fc0dfa25cb7ede22bf4f1a86475591cff))
+* **test:** run the Chat Canvas fixture on its dev server ([d7423b7](https://gitlab.com/adea-ai/ade/adea/commit/d7423b7f899be200f2b5cc77fea0d262e93052e1))
+* **test:** seed Agents with their historical migration schema ([4b3ec27](https://gitlab.com/adea-ai/ade/adea/commit/4b3ec270cb07542b6caad8fdcaa358ce8ece934c))
+* **test:** validate Agent detail memory and model profile ([85b694a](https://gitlab.com/adea-ai/ade/adea/commit/85b694a16b4eb2eabc9258fa03ca57990e25a903))
+* **test:** verify legacy desktop session refusal after store inspection ([aef054f](https://gitlab.com/adea-ai/ade/adea/commit/aef054fbc45f7b5d1c332d9a67254c082cbe3779))
+* **tooling:** regenerate the workspace entry-point map ([eb9953e](https://gitlab.com/adea-ai/ade/adea/commit/eb9953e6d31b51831d5c60d1bea2451942b14828))
+* **workspace:** answer local agent questions in the conversation ([8b88080](https://gitlab.com/adea-ai/ade/adea/commit/8b88080694850cbebacb8e21c2ab62cdb4ed3e99))
+
+
+### Performance
+
+* **client:** send fewer requests while a turn runs, and back off when Adea is overloaded ([ecb47da](https://gitlab.com/adea-ai/ade/adea/commit/ecb47da3841949accf1acded2cc8f7d431a25c79))
+* **desktop:** share one keyring read between the shell's two minute loops ([fb1316b](https://gitlab.com/adea-ai/ade/adea/commit/fb1316bbaa96cf7ebefba86760eceb15a15b2343))
+* **web:** keep a desktop session's relay read access in the isolate for 30 seconds ([86c8a99](https://gitlab.com/adea-ai/ade/adea/commit/86c8a9935fbde2e4a857b9cdfc075beac3a81afc))
+* **web:** read the machine picker's keyring, machines, presence and Octy host in one request ([5ac008e](https://gitlab.com/adea-ai/ade/adea/commit/5ac008eab042d28c8480d737173ef827943b7b25))
+* **web:** serve requests from a Durable Object, off the Worker's 10 ms CPU limit ([3de2613](https://gitlab.com/adea-ai/ade/adea/commit/3de2613725a502b1e153117f1b41b99c4768d989))
+* **workspace-ui:** read machine presence every 5 minutes in unattended windows ([79164ac](https://gitlab.com/adea-ai/ade/adea/commit/79164ac0223bb2cfd23935d168a2974b5775947b))
+
+
+### Documentation
+
+* **web:** drop the removed public Control Plane address ([bf0216b](https://gitlab.com/adea-ai/ade/adea/commit/bf0216b96fc2771b720e25ac12538c78f03cdbb4))
+
+
+### Tests
+
+* **agents:** model absent local capability in the Dev fixture ([ee5b353](https://gitlab.com/adea-ai/ade/adea/commit/ee5b353894b4844cada6b95891a5699a8776d8ae))
+* **auth:** assert typed desktop session refusals ([dcfc7d4](https://gitlab.com/adea-ai/ade/adea/commit/dcfc7d42c7d85b607e487ce277e5b9f748d390f1))
+* **auth:** expect a revoked session to fence the live lead-turn read ([1af5071](https://gitlab.com/adea-ai/ade/adea/commit/1af507191c9656a8ea5a01098adc79664eb455fc))
+* **auth:** expect the desktop session error on a refused logout ([8e2f2f8](https://gitlab.com/adea-ai/ade/adea/commit/8e2f2f8ca8351d42fccc9ef5096ca2f899a7058a))
+* **auth:** verify revoked sessions fence Agent Memory ([262dd63](https://gitlab.com/adea-ai/ade/adea/commit/262dd63c675c4b29ae8b1f5c61d3ac5532ead201))
+* **browser:** align Home and guest harness with current reads ([e220607](https://gitlab.com/adea-ai/ade/adea/commit/e220607744e01da74c9af836cdd09c3162be7bbe))
+* **desktop:** align the isolated mise trust probe ([0b566c2](https://gitlab.com/adea-ai/ade/adea/commit/0b566c2fa05f78b6a49ccf6c40c585981104ec4c))
+* **desktop:** isolate the real mise trust fixture ([97882e9](https://gitlab.com/adea-ai/ade/adea/commit/97882e982ce110adfe0c0fa4c72a343b4d8e5581))
+* **desktop:** stop the mise trust probe at its scratch folder ([0f0d954](https://gitlab.com/adea-ai/ade/adea/commit/0f0d95401ae3ee822be0559902e6b4544a38d304))
+* **desktop:** wait for paired terminal removal ([38771fe](https://gitlab.com/adea-ai/ade/adea/commit/38771fe2f0322f28c681df69988b1ddfa70bda36))
+* **dev-runtime:** retain CPU baseline on replacement coverage ([2b9cfd5](https://gitlab.com/adea-ai/ade/adea/commit/2b9cfd5903a890bf5d4353bc378a0ce3275ffb90))
+* **dev:** distinguish steer reads from session mutations ([02c3b40](https://gitlab.com/adea-ai/ade/adea/commit/02c3b400535cb95ee50ee2824dce2c0e63b46bb2))
+* **messaging:** scope the Telegram setup flow to its provider row ([926a335](https://gitlab.com/adea-ai/ade/adea/commit/926a335c19b2f9e611fba50f7c9cfb65964bb2bd))
+* **providers:** use the selected provider in recovery checks ([dba79c0](https://gitlab.com/adea-ai/ade/adea/commit/dba79c01808b748f7512499edb36a1601212fd46))
+* **sidebar:** align browser checks with the Tasks toolbar ([bb46465](https://gitlab.com/adea-ai/ade/adea/commit/bb464650ef36735a5b3ec495fad43a12971b3b63))
+* **workspace-ui:** isolate finished child job fixtures ([ef37bde](https://gitlab.com/adea-ai/ade/adea/commit/ef37bded8c3e2451f70c745cb3b816c9c26c9f61))
+* **workspace:** isolate Pi host start notifications ([f477f09](https://gitlab.com/adea-ai/ade/adea/commit/f477f09949a7b0169e9258402e78d13c75806540))
+* **workspace:** refresh conventional Linux visual baselines ([de346b2](https://gitlab.com/adea-ai/ade/adea/commit/de346b2f7654529e4c889ac8513decc3a7ae8754))
+
+
+### CI
+
+* **contracts:** pilot live Agent and Machines checks ([e785afc](https://gitlab.com/adea-ai/ade/adea/commit/e785afcbe9b55978e650e4a1644237250eec710b))
+
+
+### Maintenance
+
+* **deps:** update dependency adea-ai/ade/control-plane to v10.18.2 ([ac08065](https://gitlab.com/adea-ai/ade/adea/commit/ac080650c9675d70c5f060f0d0175cc682be26c6))
+
 ## [0.168.4](https://gitlab.com/adea-ai/ade/adea/compare/v0.168.3...v0.168.4) (2026-12-20)
 
 
