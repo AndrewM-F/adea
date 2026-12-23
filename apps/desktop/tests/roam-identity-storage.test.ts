@@ -10,6 +10,7 @@ import type { BunSecretsApi } from '../shell/src/dev-runtime/vault'
 import { ROAM_NATIVE_SIGN_IN_ACCOUNT } from '../shell/src/pi-device/roam-identity-binding'
 import {
   openPlatformRoamIdentityBinding,
+  openSelectedLocalRoamIdentityBinding,
   ROAM_NATIVE_SIGN_IN_SERVICE,
 } from '../shell/src/pi-device/roam-identity-storage'
 
@@ -72,4 +73,80 @@ test('locked store fails closed and profile/isolated data directory names cannot
     isolatedCredentialServiceName(base, null, { ADEA_DATA_DIR: '/tmp/roam-identity-test' }),
     base
   )
+})
+
+test('selected local composition uses desktop scope and invalidates ABA, including dispose', async () => {
+  let active = scope
+  let eligible = true
+  let selected: typeof host | undefined = host
+  let listener: (() => void) | undefined
+  const port = { ...createMemoryKeychainPort(), problem: null }
+  const binding = await openSelectedLocalRoamIdentityBinding(
+    {
+      currentHost: () => selected,
+      identity: {
+        assertCommandScope: (commandScope) => assert.deepEqual(commandScope, active),
+        assertLocalNodeEligible: () => {
+          if (!eligible) throw new Error('not a local eligible node')
+        },
+        onBindingChanged: (notify) => {
+          listener = () => notify('selected')
+          return () => {
+            listener = undefined
+          }
+        },
+      },
+      verifyNative: async (actual) => {
+        assert.equal(actual.generation, host.generation)
+        return person
+      },
+    },
+    async () => port
+  )
+  assert.ok(binding)
+  const gate = binding
+  const unavailable = { kind: 'unavailable' }
+  async function denied() {
+    assert.deepEqual(
+      await gate.read(signal(), async () => assert.fail('denied native read')),
+      unavailable
+    )
+  }
+  selected = { ...host, scope: { ...scope, runtimeNodeId: 'foreign-device' } }
+  assert.deepEqual(await binding.bind('synthetic-credential', signal()), unavailable)
+  selected = host
+  assert.equal((await binding.bind('synthetic-credential', signal())).kind, 'available')
+  eligible = false
+  await denied()
+  eligible = true
+  active = { ...scope, workspaceId: 'foreign-workspace' }
+  await denied()
+  active = scope
+  assert.deepEqual(
+    await binding.read(signal(), async () => {
+      active = { ...scope, workspaceId: 'other-workspace' }
+      listener?.()
+      active = scope
+      listener?.()
+      return { identity: person, value: 'stale' }
+    }),
+    unavailable
+  )
+  assert.deepEqual(
+    await binding.read(signal(), async () => ({ identity: person, value: 'current' })),
+    { kind: 'available', value: 'current' }
+  )
+  selected = undefined
+  await denied()
+  selected = host
+  assert.deepEqual(
+    await binding.read(signal(), async () => {
+      binding.dispose()
+      return { identity: person, value: 'disposed' }
+    }),
+    unavailable
+  )
+  assert.equal(listener, undefined)
+  await denied()
+  assert.equal(await binding.clear(), false)
 })

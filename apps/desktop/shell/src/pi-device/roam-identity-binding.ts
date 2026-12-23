@@ -129,13 +129,14 @@ export function createRoamIdentityBinding(
 ) {
   const { keychain, currentHost, ensureEligible, verifyNative } = options
   const account = ROAM_NATIVE_SIGN_IN_ACCOUNT
-  const current = (host: LocalRoamHostBinding, signal: AbortSignal) =>
-    !signal.aborted && sameHost(host, currentHost())
+  let changing = false
+  let epoch = 0
+  let uncertainHandoff = false
+  const current = (host: LocalRoamHostBinding, signal: AbortSignal, started: number) =>
+    !signal.aborted && sameHost(host, currentHost()) && epoch === started
   const settled = async () => {
     await keychain.flushed?.()
   }
-  let changing = false
-  let epoch = 0
 
   // Bind only through an explicit trusted native sign-in handoff. The token
   // must come from the selected host, never from renderer messages. Explicit
@@ -143,16 +144,18 @@ export function createRoamIdentityBinding(
   async function bind(credential: string, signal: AbortSignal): Promise<Result<NativeRoamPerson>> {
     if (changing || !nonempty(credential) || signal.aborted) return unavailable
     changing = true
-    epoch++
+    const started = ++epoch
+    let stagedValue: string | undefined
+    let accepted = false
     try {
       const host = currentHost()
       if (!validHost(host)) return unavailable
       await ensureEligible(host.scope)
-      if (!current(host, signal)) return unavailable
+      if (!current(host, signal, started)) return unavailable
       const native = await verifyNative(host, credential, signal)
-      if (!validIdentity(native) || !current(host, signal)) return unavailable
+      if (!validIdentity(native) || !current(host, signal, started)) return unavailable
       await ensureEligible(host.scope)
-      if (!current(host, signal)) return unavailable
+      if (!current(host, signal, started)) return unavailable
       const value = JSON.stringify({
         instanceId: host.instanceId,
         scope: host.scope,
@@ -161,27 +164,41 @@ export function createRoamIdentityBinding(
         credential,
       } satisfies Mapping)
       await settled()
-      if (!current(host, signal)) return unavailable
+      if (!current(host, signal, started)) return unavailable
+      stagedValue = value
       keychain.set(account, value)
       await settled()
-      if (keychain.get(account) !== value) return unavailable
-      // The explicit handoff is not accepted if the active host or attempt
-      // changes while the OS write settles. Retire only our exact new value.
-      if (!current(host, signal)) {
-        keychain.delete(account)
-        await settled()
-        return unavailable
-      }
+      if (keychain.get(account) !== value || !current(host, signal, started)) return unavailable
+      await ensureEligible(host.scope)
+      await settled()
+      if (!current(host, signal, started) || keychain.get(account) !== value) return unavailable
+      accepted = true
+      uncertainHandoff = false
       return { kind: 'available', value: native }
     } catch {
       return unavailable
     } finally {
+      // Retire only our exact abandoned value, never a credential another owner replaced.
+      // If cleanup cannot be confirmed, this composition stays closed until an explicit clear
+      // or a successful fresh handoff. Reopening a failed OS store needs owner qualification.
+      if (stagedValue !== undefined && !accepted) {
+        try {
+          await settled()
+          if (keychain.get(account) === stagedValue) {
+            keychain.delete(account)
+            await settled()
+            if (keychain.get(account) === stagedValue) uncertainHandoff = true
+          }
+        } catch {
+          uncertainHandoff = true
+        }
+      }
       changing = false
     }
   }
 
   async function read<A>(signal: AbortSignal, nativeRead: NativeRead<A>): Promise<Result<A>> {
-    if (changing || signal.aborted) return unavailable
+    if (changing || uncertainHandoff || signal.aborted) return unavailable
     const started = epoch
     try {
       const host = currentHost()
@@ -197,7 +214,7 @@ export function createRoamIdentityBinding(
         return unavailable
       }
       await ensureEligible(host.scope)
-      if (changing || epoch !== started || !current(host, signal)) return unavailable
+      if (changing || !current(host, signal, started)) return unavailable
       const response = await nativeRead(host, mapping.credential, signal)
       if (
         !response ||
@@ -205,19 +222,13 @@ export function createRoamIdentityBinding(
         response.identity.personId !== mapping.personId ||
         response.identity.signInId !== mapping.signInId ||
         changing ||
-        epoch !== started ||
-        !current(host, signal)
+        !current(host, signal, started)
       ) {
         return unavailable
       }
       await ensureEligible(host.scope)
       await settled()
-      if (
-        changing ||
-        epoch !== started ||
-        !current(host, signal) ||
-        keychain.get(account) !== raw
-      ) {
+      if (changing || !current(host, signal, started) || keychain.get(account) !== raw) {
         return unavailable
       }
       return { kind: 'available', value: response.value }
@@ -236,12 +247,23 @@ export function createRoamIdentityBinding(
       await settled()
       keychain.delete(account)
       await settled()
-      return keychain.get(account) === undefined
+      if (keychain.get(account) !== undefined) {
+        uncertainHandoff = true
+        return false
+      }
+      uncertainHandoff = false
+      return true
     } catch {
+      uncertainHandoff = true
       return false
     } finally {
       changing = false
     }
   }
-  return { bind, read, clear }
+  // The composing desktop owner invalidates in-flight operations on an identity
+  // transition, including A-to-B-to-A while the original scope is active again.
+  const invalidate = () => {
+    epoch++
+  }
+  return { bind, read, clear, invalidate }
 }
