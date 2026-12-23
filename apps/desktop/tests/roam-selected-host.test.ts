@@ -1,5 +1,13 @@
 import { afterEach, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -13,7 +21,10 @@ afterEach(() => {
 const platform = process.platform
 const posix = platform === 'linux' || platform === 'darwin'
 
-function fixture(profile: string | null = null) {
+function fixture(
+  profile: string | null = null,
+  release?: Pick<Parameters<typeof createSelectedRoamHost>[0], 'layout' | 'payloadMetadata'>
+) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rsh-')))
   roots.push(root)
   const dir = join(root, 'roam', profile ?? 'default')
@@ -29,6 +40,7 @@ function fixture(profile: string | null = null) {
   let hold: Promise<void> | undefined
   let mismatch = false
   const verbs: string[] = []
+  const commands: (readonly string[])[] = []
   const manifest = { format: 2, build: '202612211633', sha: 'a'.repeat(40), node: 'v26.15.1' }
   const packageMetadata = { name: '@earendil-works/pi-roam', version: '1.10.0' }
   const identity = {
@@ -47,6 +59,7 @@ function fixture(profile: string | null = null) {
     },
   }
   const run = async (argv: readonly string[]) => {
+    commands.push(argv)
     const verb = argv[2] ?? '--node-version'
     verbs.push(verb)
     if (verb === '--node-version') return { exitCode: 0, stdout: manifest.node }
@@ -104,6 +117,7 @@ function fixture(profile: string | null = null) {
     releaseRoot: root,
     manifest,
     packageMetadata,
+    ...release,
     identity,
     run,
   })
@@ -112,6 +126,7 @@ function fixture(profile: string | null = null) {
     dir,
     owner,
     verbs,
+    commands,
     invalidate(next: Scope) {
       scope = next
       for (const listener of listeners) listener()
@@ -224,4 +239,96 @@ test.skipIf(!posix)('unknown status or changed directory cannot be used for a st
   expect(await unprivate.owner.start()).toBeUndefined()
   expect(unprivate.verbs).not.toContain('start')
   unprivate.owner.dispose()
+})
+
+const payloadMetadata = { commit: 'a'.repeat(40), node: 'v26.15.1' }
+
+test('staged payload uses only the supported Mac lifecycle layout', async () => {
+  const f = fixture('payload', { layout: 'mac-payload', payloadMetadata })
+  try {
+    if (platform !== 'darwin' || process.arch !== 'arm64') {
+      expect(await f.owner.discover()).toEqual({ name: 'payload', state: 'unavailable' })
+      expect(await f.owner.start()).toBeUndefined()
+      expect(f.commands).toHaveLength(0)
+      expect(existsSync(f.dir)).toBe(false)
+      return
+    }
+    expect(await f.owner.discover()).toEqual({ name: 'payload', state: 'fresh' })
+    expect(f.owner.currentHost()).toBeUndefined()
+    const first = await f.owner.start()
+    expect(first).toBeDefined()
+    expect(await f.owner.start()).toEqual(first)
+    const restarted = await f.owner.restart()
+    expect(restarted).toBeDefined()
+    expect(restarted?.generation).not.toBe(first?.generation)
+    expect(await f.owner.quit()).toBe(true)
+    expect(f.owner.currentHost()).toBeUndefined()
+    const node = join(f.root, 'node', 'bin', 'node')
+    const cli = join(
+      f.root,
+      'pi-roam',
+      'node_modules',
+      '@earendil-works',
+      'pi-roam',
+      'dist',
+      'pi-roam.js'
+    )
+    expect(f.verbs).toContain('paths')
+    expect(f.verbs).toContain('start')
+    expect(f.verbs).toContain('restart')
+    expect(f.verbs).toContain('stop')
+    for (const argv of f.commands) {
+      expect(argv[0]).toBe(node)
+      if (argv[1] === '--version') continue
+      expect(argv[1]).toBe(cli)
+      if (argv[2] !== '--version') expect(argv[argv.indexOf('--dir') + 1]).toBe(f.dir)
+    }
+  } finally {
+    f.owner.dispose()
+  }
+})
+
+test('invalid staged layout or metadata refuses without launch or directory creation', async () => {
+  for (const release of [
+    { layout: 'mac-payload' as const },
+    {
+      layout: 'mac-payload' as const,
+      payloadMetadata: { ...payloadMetadata, commit: 'b'.repeat(40) },
+    },
+    { layout: 'mac-payload' as const, payloadMetadata: { ...payloadMetadata, node: 'v24.0.0' } },
+    { layout: 'cli' as const, payloadMetadata },
+    { layout: 'unexpected' as 'cli' },
+  ]) {
+    const f = fixture('invalid', release)
+    try {
+      expect(await f.owner.discover()).toEqual({ name: 'invalid', state: 'unavailable' })
+      expect(await f.owner.start()).toBeUndefined()
+      expect(await f.owner.restart()).toBeUndefined()
+      expect(await f.owner.stop()).toBe(false)
+      expect(f.owner.currentHost()).toBeUndefined()
+      expect(f.commands).toHaveLength(0)
+      expect(existsSync(f.dir)).toBe(false)
+    } finally {
+      f.owner.dispose()
+    }
+  }
+})
+
+test('CLI staged release stays default without inferring embedded payload', async () => {
+  if (!posix) return
+  const f = fixture('cli')
+  try {
+    expect(await f.owner.start()).toBeDefined()
+    expect(await f.owner.quit()).toBe(true)
+    const node = join(f.root, 'node', 'bin', 'node')
+    const cli = join(f.root, 'node_modules', '@earendil-works', 'pi-roam', 'dist', 'pi-roam.js')
+    expect(f.verbs).toContain('start')
+    expect(f.verbs).toContain('stop')
+    for (const argv of f.commands) {
+      expect(argv[0]).toBe(node)
+      if (argv[1] !== '--version') expect(argv[1]).toBe(cli)
+    }
+  } finally {
+    f.owner.dispose()
+  }
 })

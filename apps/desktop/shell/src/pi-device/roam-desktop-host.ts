@@ -5,16 +5,8 @@ import { isAbsolute } from 'node:path'
 
 import { ACTIVE_DESKTOP_PROFILE, assertProfileDataDir, desktopDataDir } from '../desktop-profile'
 import type { DesktopIdentityAuthority } from '../dev-runtime/channel/identity'
+import type { StagedRoamRelease } from './roam-release'
 import { createSelectedRoamHost } from './roam-selected-host'
-
-/** Supplied by the trusted packaging owner, not a renderer, arbitrary
- * environment-supplied executable, PATH discovery or independent install.
- * The caller must already have verified release provenance and layout. */
-type StagedRoamRelease = Readonly<{
-  releaseRoot: string
-  manifest: unknown
-  packageMetadata: unknown
-}>
 
 /** @public Compose the Roam lifecycle with the same device/profile boundary
  * that the shell uses for its existing canonical identity. Opening the
@@ -48,6 +40,8 @@ export function createDesktopRoamHost(options: {
       releaseRoot: release.releaseRoot,
       manifest: release.manifest,
       packageMetadata: release.packageMetadata,
+      layout: release.layout,
+      payloadMetadata: release.payloadMetadata,
       identity,
     })
   } catch {

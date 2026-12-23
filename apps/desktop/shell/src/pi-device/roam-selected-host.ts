@@ -11,7 +11,7 @@ import type { DesktopIdentityAuthority, Scope } from '../dev-runtime/channel/ide
 import { captureOutput, type Captured } from '../supervision/capture'
 import { buildComponentEnv } from '../supervision/process-adapter'
 import type { LocalRoamHostBinding } from './roam-identity-binding'
-import { probeRoamRelease, roamReleaseCommand } from './roam-release'
+import { probeRoamRelease, roamReleaseCommand, type StagedRoamRelease } from './roam-release'
 
 type Run = (argv: readonly string[]) => Promise<Captured>
 type LocalIdentity = Pick<
@@ -24,13 +24,11 @@ type Options = Readonly<{
   // never renderer commands; no independent discovery/adoption or fallback.
   profile: string | null
   dataDir: string
-  releaseRoot: string
-  manifest: unknown
-  packageMetadata: unknown
   identity: LocalIdentity
   // A launch owner may supply its existing isolated process capture port.
   run?: Run
-}>
+}> &
+  StagedRoamRelease
 
 type InstanceDirectory = Readonly<{ path: string; identity: string }>
 type RunningStatus = Readonly<{ port: number; launch: string }>
@@ -124,7 +122,12 @@ export function createSelectedRoamHost(options: Options) {
   const platform = process.platform
   // Existing Windows owner-ACL/native release qualification is still gated.
   // Node modes are not ACL evidence. No Windows launch or read is admitted here.
-  const supported = (platform === 'darwin' || platform === 'linux') && !!process.getuid
+  // The official Mac payload is darwin-arm64. Treat it only as the
+  // independently verified staged copy; never infer a layout or use PATH.
+  const supported =
+    (platform === 'darwin' || platform === 'linux') &&
+    !!process.getuid &&
+    (options.layout !== 'mac-payload' || (platform === 'darwin' && process.arch === 'arm64'))
   const uid = process.getuid?.() ?? -1
   const identity = options.identity
   let root: string | undefined
@@ -159,12 +162,14 @@ export function createSelectedRoamHost(options: Options) {
       throw new Error('Roam selection changed')
     }
   }
-  const command =
-    platform === 'linux' || platform === 'darwin'
-      ? isAbsolute(options.releaseRoot)
-        ? roamReleaseCommand(platform, options.releaseRoot)
-        : undefined
-      : undefined
+  const command = (() => {
+    if (!supported || (platform !== 'linux' && platform !== 'darwin')) return undefined
+    try {
+      return roamReleaseCommand(platform, options.releaseRoot, options.layout)
+    } catch {
+      return undefined
+    }
+  })()
   const run: Run =
     options.run ??
     ((argv) => {
@@ -236,6 +241,8 @@ export function createSelectedRoamHost(options: Options) {
         instanceRoot: directory,
         manifest: options.manifest,
         packageMetadata: options.packageMetadata,
+        layout: options.layout,
+        payloadMetadata: options.payloadMetadata,
       },
       run
     )
