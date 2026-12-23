@@ -105,12 +105,18 @@ in-flight reads and handoffs. The verified host-owner composition additionally
 re-observes the selected instance at eligibility boundaries before native reads
 and after native replies or durable handoff writes, failing closed when the
 owner is unavailable or the observation no longer matches the launch. This
-does not start a Roam host, expose a renderer
-sign-in command or grant Control Plane execution authority. If removal of an
-abandoned handoff cannot be confirmed, this composition refuses reads until
-an explicit clear or verified fresh handoff succeeds. Recovery after a failed
-OS store across process restart needs separate qualification; this is not a
-claim that interrupted writes are atomic.
+does not start a Roam host, expose a renderer sign-in command or grant Control
+Plane execution authority. The profile's owner-private `roam-identity/handoff-v1.json`
+contains only a non-secret attempt identifier and its pending/committed/cleared
+state. The pending marker precedes an OS slot write, and the committed marker
+follows live ownership, scope and durable credential readback checks. An
+unmarked, mismatched or pending credential is refused, even on a new process;
+clearing the marker precedes local credential removal. Marker loss or corruption
+requires explicit fresh sign-in. No credential, person, scope or host is stored
+in the file, and a committed marker never replaces same-link identity proof.
+The marker is a restart admission fence, not a transaction spanning the OS
+store and filesystem. Real OS keychain interruption/recovery qualification and
+Windows owner-ACL support remain separate gates; no production activation.
 
 The signed-out desktop's project metadata routes are served locally by
 `local-agent/projects.ts`. Names, icons, source kind, ordering and lifecycle are

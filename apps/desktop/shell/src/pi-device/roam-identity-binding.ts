@@ -2,8 +2,11 @@
 // The desktop's existing scope/device authority and OS keychain remain owners.
 // No renderer endpoint, startup registration, network fallback or write
 // admission is provided by this module.
+import { randomUUID } from 'node:crypto'
+
 import type { DesktopAuthKeychainPort } from '../desktop-auth-store'
 import type { Scope } from '../dev-runtime/channel/identity'
+import type { RoamHandoffFence } from './roam-identity-fence'
 
 /** Declare this account in a dedicated profile-scoped OS credential port. */
 export const ROAM_NATIVE_SIGN_IN_ACCOUNT = 'roam-native-sign-in-v1'
@@ -24,6 +27,7 @@ export type NativeRoamPerson = Readonly<{
 }>
 
 type Mapping = Readonly<{
+  attempt: string
   instanceId: string
   scope: Scope
   personId: string
@@ -41,6 +45,10 @@ type NativeRead<A> = (
 const unavailable = { kind: 'unavailable' } as const
 const nonempty = (x: unknown): x is string =>
   typeof x === 'string' && x.length > 0 && x.length <= 4096
+
+export const validRoamHandoffAttempt = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value)
 
 function sameScope(left: Scope, right: Scope): boolean {
   return (
@@ -92,6 +100,7 @@ function parseBinding(value: string | undefined): Mapping | undefined {
   const m: Partial<Mapping> | null = JSON.parse(value)
   if (
     !m ||
+    !validRoamHandoffAttempt(m.attempt) ||
     !nonempty(m.instanceId) ||
     !validScope(m.scope) ||
     !nonempty(m.personId) ||
@@ -101,6 +110,7 @@ function parseBinding(value: string | undefined): Mapping | undefined {
     return undefined
   }
   return {
+    attempt: m.attempt,
     instanceId: m.instanceId,
     scope: m.scope,
     personId: m.personId,
@@ -118,6 +128,7 @@ function parseBinding(value: string | undefined): Mapping | undefined {
 export function createRoamIdentityBinding(
   options: Readonly<{
     keychain: DesktopAuthKeychainPort
+    fence: RoamHandoffFence
     currentHost: () => LocalRoamHostBinding | undefined
     /** Re-observe the selected owner, not a renderer-provided listener. */
     refreshHost?: () => Promise<LocalRoamHostBinding | undefined>
@@ -129,7 +140,7 @@ export function createRoamIdentityBinding(
     ) => Promise<NativeRoamPerson | undefined>
   }>
 ) {
-  const { keychain, currentHost, refreshHost, ensureEligible, verifyNative } = options
+  const { keychain, fence, currentHost, refreshHost, ensureEligible, verifyNative } = options
   const account = ROAM_NATIVE_SIGN_IN_ACCOUNT
   let changing = false
   let epoch = 0
@@ -155,6 +166,10 @@ export function createRoamIdentityBinding(
   const settled = async () => {
     await keychain.flushed?.()
   }
+  const matchesFence = (kind: 'pending' | 'committed', attempt: string): boolean => {
+    const state = fence.read()
+    return state?.kind === kind && state.attempt === attempt
+  }
 
   // Bind only through an explicit trusted native sign-in handoff. The token
   // must come from the selected host, never from renderer messages. Explicit
@@ -164,6 +179,7 @@ export function createRoamIdentityBinding(
     changing = true
     const started = ++epoch
     let stagedValue: string | undefined
+    let attempt: string | undefined
     let accepted = false
     try {
       const host = currentHost()
@@ -172,7 +188,9 @@ export function createRoamIdentityBinding(
       const native = await verifyNative(host, credential, signal)
       if (!validIdentity(native) || !current(host, signal, started)) return unavailable
       if (!(await ownedAndEligible(host, signal, started))) return unavailable
+      attempt = randomUUID()
       const value = JSON.stringify({
+        attempt,
         instanceId: host.instanceId,
         scope: host.scope,
         personId: native.personId,
@@ -181,13 +199,27 @@ export function createRoamIdentityBinding(
       } satisfies Mapping)
       await settled()
       if (!current(host, signal, started)) return unavailable
+      // Invalidate the old accepted mapping before sending any credential write.
+      // A crash or failed cleanup after this point leaves an unadmitted attempt.
+      fence.write({ kind: 'pending', attempt })
+      if (!matchesFence('pending', attempt) || !current(host, signal, started)) return unavailable
       stagedValue = value
       keychain.set(account, value)
       await settled()
       if (keychain.get(account) !== value || !current(host, signal, started)) return unavailable
       if (!(await ownedAndEligible(host, signal, started))) return unavailable
       await settled()
-      if (!current(host, signal, started) || keychain.get(account) !== value) return unavailable
+      if (
+        !current(host, signal, started) ||
+        keychain.get(account) !== value ||
+        !matchesFence('pending', attempt)
+      ) {
+        return unavailable
+      }
+      // This synchronous atomic marker replace is the commit point. Do not
+      // await cancellation, refresh or another write after committing it.
+      fence.write({ kind: 'committed', attempt })
+      if (!matchesFence('committed', attempt)) return unavailable
       accepted = true
       uncertainHandoff = false
       return { kind: 'available', value: native }
@@ -195,9 +227,17 @@ export function createRoamIdentityBinding(
       return unavailable
     } finally {
       // Retire only our exact abandoned value, never a credential another owner replaced.
-      // If cleanup cannot be confirmed, this composition stays closed until an explicit clear
-      // or a successful fresh handoff. Reopening a failed OS store needs owner qualification.
+      // The pending marker refuses it even when an OS-store cleanup cannot be
+      // confirmed and another process reopens the store. If the commit write
+      // itself reported failure, retire only our own exact marker as well.
       if (stagedValue !== undefined && !accepted) {
+        try {
+          if (attempt !== undefined && matchesFence('committed', attempt)) {
+            fence.write({ kind: 'pending', attempt })
+          }
+        } catch {
+          uncertainHandoff = true
+        }
         try {
           await settled()
           if (keychain.get(account) === stagedValue) {
@@ -224,12 +264,19 @@ export function createRoamIdentityBinding(
       const mapping = parseBinding(raw)
       if (
         !mapping ||
+        !matchesFence('committed', mapping.attempt) ||
         mapping.instanceId !== host.instanceId ||
         !sameScope(mapping.scope, host.scope)
       ) {
         return unavailable
       }
-      if (!(await ownedAndEligible(host, signal, started)) || changing) return unavailable
+      if (
+        !(await ownedAndEligible(host, signal, started)) ||
+        changing ||
+        !matchesFence('committed', mapping.attempt)
+      ) {
+        return unavailable
+      }
       const response = await nativeRead(host, mapping.credential, signal)
       if (
         !response ||
@@ -243,7 +290,12 @@ export function createRoamIdentityBinding(
       }
       if (!(await ownedAndEligible(host, signal, started))) return unavailable
       await settled()
-      if (changing || !current(host, signal, started) || keychain.get(account) !== raw) {
+      if (
+        changing ||
+        !current(host, signal, started) ||
+        keychain.get(account) !== raw ||
+        !matchesFence('committed', mapping.attempt)
+      ) {
         return unavailable
       }
       return { kind: 'available', value: response.value }
@@ -259,6 +311,13 @@ export function createRoamIdentityBinding(
     changing = true
     epoch++
     try {
+      // Revocation is native and separate; the marker prevents a failed local
+      // credential delete from making the old value usable after a reopen.
+      fence.write({ kind: 'cleared' })
+      if (fence.read()?.kind !== 'cleared') {
+        uncertainHandoff = true
+        return false
+      }
       await settled()
       keychain.delete(account)
       await settled()
