@@ -24,6 +24,21 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+/** @public Resolve only the Node and CLI shipped by a verified Roam release. */
+export function roamReleaseCommand(
+  platform: RoamReleasePlatform,
+  releaseRoot: string
+): readonly [string, string] {
+  const path = platform === 'win32' ? win32 : posix
+  if (!path.isAbsolute(releaseRoot)) throw new Error('Roam release root must be absolute')
+  const root = path.resolve(releaseRoot)
+  const nodeBinary = platform === 'win32' ? 'node.exe' : 'node'
+  return [
+    path.join(root, 'node', 'bin', nodeBinary),
+    path.join(root, 'node_modules', '@earendil-works', 'pi-roam', 'dist', 'pi-roam.js'),
+  ]
+}
+
 /** @public Read-only qualification through the actual desktop/Node process boundary. */
 export async function probeRoamRelease(
   input: Readonly<{
@@ -39,7 +54,6 @@ export async function probeRoamRelease(
   if (!path.isAbsolute(input.releaseRoot) || !path.isAbsolute(input.instanceRoot)) {
     throw new Error('Roam release and instance roots must be absolute')
   }
-  const root = path.resolve(input.releaseRoot)
   const instance = path.resolve(input.instanceRoot)
   const manifest = object(input.manifest)
   const pkg = object(input.packageMetadata)
@@ -61,9 +75,7 @@ export async function probeRoamRelease(
   }
 
   // Use the release's Node, not Bun, PATH, or an independent Durable package.
-  const nodeBinary = input.platform === 'win32' ? 'node.exe' : 'node'
-  const executable = path.join(root, 'node', 'bin', nodeBinary)
-  const cli = path.join(root, 'node_modules', '@earendil-works', 'pi-roam', 'dist', 'pi-roam.js')
+  const [executable, cli] = roamReleaseCommand(input.platform, input.releaseRoot)
   const query = async (argv: readonly string[]): Promise<string> => {
     const result = await run(argv)
     if (result.exitCode !== 0) throw new Error('Roam release probe failed')
