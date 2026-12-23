@@ -7,7 +7,12 @@ export type Captured = Readonly<{ exitCode: number | null; stdout: string }>
 /** Runs `argv` with stdin and stderr closed; its stdout is bounded, its run time too. */
 export async function captureOutput(
   argv: readonly string[],
-  options: Readonly<{ timeoutMs: number; maxBytes: number; windowsHide?: boolean }>
+  options: Readonly<{
+    timeoutMs: number
+    maxBytes: number
+    windowsHide?: boolean
+    env?: Record<string, string>
+  }>
 ): Promise<Captured> {
   const child = Bun.spawn([...argv], {
     stdin: 'ignore',
@@ -16,6 +21,7 @@ export async function captureOutput(
     timeout: options.timeoutMs,
     killSignal: 'SIGKILL',
     ...(options.windowsHide ? { windowsHide: true } : {}),
+    ...(options.env ? { env: options.env } : {}),
   })
   const chunks: Uint8Array[] = []
   let total = 0
