@@ -35,9 +35,9 @@ describe('lucideIconAsData', () => {
     expect(lucideIconAsData(archiveArrowUp)).toBe(
       [
         'import Icon from "../Icon";',
+        'import { makeIcon } from "virtual:adea-lucide-icon-factory";',
         'var iconData = {\n  name: "archive-arrow-up",\n  size: 24,\n  aliases: ["archive-restore"], node: [["path",{"d":"M12 13v8"}],["rect",{"x":"2","y":"3","width":"20","height":"5","rx":"1"}]] };',
-        'var LucideIcon = (props) => <Icon {...props} icon={iconData} />;',
-        'export { LucideIcon as default };',
+        'export default /* @__PURE__ */ makeIcon(Icon, iconData);',
         '',
       ].join('\n')
     )
@@ -73,11 +73,58 @@ describe('lucideIconData', () => {
     expect(
       transform(archiveArrowUp, '/repo/node_modules/@lucide/solid/dist/source/icons/a.jsx?v=1')
     ).toMatchObject({
-      code: expect.stringContaining('<Icon {...props} icon={iconData} />'),
+      code: expect.stringContaining('makeIcon(Icon, iconData)'),
     })
     expect(
       transform(archiveArrowUp, '/repo/node_modules/@lucide/solid/dist/esm/icons/a.mjs')
     ).toBeNull()
     expect(transform(archiveArrowUp, '/repo/packages/ui/src/icons/a.jsx')).toBeNull()
   })
+})
+
+test('the shared icon factory preserves live forwarded props and keeps the glyph data fixed', async () => {
+  const plugin = lucideIconData()
+  const resolveId = plugin.resolveId as (id: string) => string | null
+  const load = plugin.load as (id: string) => string | null
+  const id = resolveId('virtual:adea-lucide-icon-factory')
+  expect(id).not.toBeNull()
+  expect(load('another-module')).toBeNull()
+  const source = load(id!)!.replace(
+    "'@solidjs/web'",
+    JSON.stringify(import.meta.resolve('@solidjs/web'))
+  )
+  const { makeIcon } = (await import(
+    `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
+  )) as {
+    makeIcon<T extends object>(
+      draw: (props: T & { icon: object }) => T & { icon: object },
+      icon: object
+    ): (props: T) => T & { icon: object }
+  }
+  const glyph = { name: 'archive-arrow-up', node: [['path', { d: 'M12 13v8' }]] }
+  let color = 'red'
+  const child = {}
+  const Icon = makeIcon<{
+    color: string
+    children: object
+    'aria-label': string
+    nonScalingStroke: boolean
+    icon: object
+  }>((props) => props, glyph)
+  const props = Icon({
+    get color() {
+      return color
+    },
+    children: child,
+    'aria-label': 'Archive',
+    nonScalingStroke: true,
+    icon: {},
+  })
+  expect(props.icon).toBe(glyph)
+  expect(props.children).toBe(child)
+  expect(props['aria-label']).toBe('Archive')
+  expect(props.nonScalingStroke).toBe(true)
+  expect(props.color).toBe('red')
+  color = 'blue'
+  expect(props.color).toBe('blue')
 })

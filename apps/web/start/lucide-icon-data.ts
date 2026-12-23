@@ -17,6 +17,9 @@
  */
 import type { Plugin } from 'vite'
 
+const ICON_FACTORY = 'virtual:adea-lucide-icon-factory'
+const RESOLVED_ICON_FACTORY = '\0' + ICON_FACTORY
+
 const ICON_MODULE = /\/@lucide\/solid\/dist\/source\/icons\/[^/]+\.jsx$/
 const ICON_DATA = /var iconData = (\{[^;]*\});\n/
 const ELEMENTS =
@@ -47,9 +50,9 @@ export function lucideIconAsData(source: string): string | undefined {
   const iconData = data[1]!.replace(/\s*\}$/, `, node: ${JSON.stringify(node)} }`)
   return [
     'import Icon from "../Icon";',
+    `import { makeIcon } from "${ICON_FACTORY}";`,
     `var iconData = ${iconData};`,
-    'var LucideIcon = (props) => <Icon {...props} icon={iconData} />;',
-    'export { LucideIcon as default };',
+    'export default /* @__PURE__ */ makeIcon(Icon, iconData);',
     '',
   ].join('\n')
 }
@@ -59,6 +62,17 @@ export function lucideIconData(): Plugin {
   return {
     name: 'adea-lucide-icon-data',
     enforce: 'pre',
+    resolveId(id) {
+      return id === ICON_FACTORY ? RESOLVED_ICON_FACTORY : null
+    },
+    load(id) {
+      if (id !== RESOLVED_ICON_FACTORY) return null
+      // Same component call and reactive prop merge the Solid compiler emitted
+      // for each wrapper, now shared once across the icon modules.
+      return `import { createComponent, mergeProps } from '@solidjs/web';
+export const makeIcon = (Icon, icon) =>
+  (props) => createComponent(Icon, mergeProps(props, { icon }));`
+    },
     transform(source, id) {
       if (!ICON_MODULE.test(id.replaceAll('\\', '/').replace(/\?.*$/, ''))) return null
       const code = lucideIconAsData(source)
