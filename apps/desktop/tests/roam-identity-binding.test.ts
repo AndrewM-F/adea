@@ -4,6 +4,17 @@ import {
   createRoamIdentityBinding,
   ROAM_NATIVE_SIGN_IN_ACCOUNT,
 } from '../shell/src/pi-device/roam-identity-binding'
+import type { RoamHandoffFence, RoamHandoffState } from '../shell/src/pi-device/roam-identity-fence'
+
+const memoryFence = (): RoamHandoffFence => {
+  let state: RoamHandoffState | undefined
+  return {
+    read: () => state,
+    write: (value) => {
+      state = value
+    },
+  }
+}
 
 const scope = {
   accountId: 'local-account',
@@ -19,6 +30,7 @@ const fixture = () => {
   let credential: string | undefined
   let eligible = true
   const gate = createRoamIdentityBinding({
+    fence: memoryFence(),
     keychain: {
       get: (account) => {
         assert.equal(account, ROAM_NATIVE_SIGN_IN_ACCOUNT)
@@ -130,6 +142,7 @@ test('unavailable keychain or failed durable readback never yields a binding', a
     },
   ]) {
     const gate = createRoamIdentityBinding({
+      fence: memoryFence(),
       keychain,
       currentHost: () => host,
       ensureEligible: async () => {},
@@ -144,6 +157,7 @@ test('cancelled durable handoff does not leave a reusable credential', async () 
   let value: string | undefined
   const abort = new AbortController()
   const gate = createRoamIdentityBinding({
+    fence: memoryFence(),
     keychain: {
       get: () => value,
       set: (_, next) => {
@@ -167,6 +181,7 @@ test('eligibility lost during durable write retires the unaccepted handoff', asy
   let value: string | undefined
   let eligible = true
   const gate = createRoamIdentityBinding({
+    fence: memoryFence(),
     keychain: {
       get: () => value,
       set: (_, next) => {
@@ -194,6 +209,7 @@ test('an uncertain abandoned write stays closed until the owner rebinds', async 
   let eligible = true
   let abandon = true
   const gate = createRoamIdentityBinding({
+    fence: memoryFence(),
     keychain: {
       get: () => value,
       set: (_, next) => {

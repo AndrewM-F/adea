@@ -1,5 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   createSecretsKeychainPort,
@@ -8,6 +20,10 @@ import {
 import { isolatedCredentialServiceName } from '../shell/src/desktop-profile'
 import type { BunSecretsApi } from '../shell/src/dev-runtime/vault'
 import { ROAM_NATIVE_SIGN_IN_ACCOUNT } from '../shell/src/pi-device/roam-identity-binding'
+import {
+  createRoamHandoffFence,
+  type RoamHandoffState,
+} from '../shell/src/pi-device/roam-identity-fence'
 import {
   openOwnedLocalRoamIdentityBinding,
   openPlatformRoamIdentityBinding,
@@ -24,6 +40,15 @@ const options = {
   verifyNative: async () => person,
 }
 const signal = () => new AbortController().signal
+const memoryFence = () => {
+  let state: RoamHandoffState | undefined
+  return {
+    read: () => state,
+    write: (next: RoamHandoffState) => {
+      state = next
+    },
+  }
+}
 
 test('platform opener declares only the native sign-in slot and reuses durable keychain reads', async () => {
   const records = new Map<string, string>()
@@ -41,11 +66,12 @@ test('platform opener declares only the native sign-in slot and reuses durable k
     return createSecretsKeychainPort({ ...config, secrets })
   }
 
-  const first = await openPlatformRoamIdentityBinding(options, open)
+  const fence = memoryFence()
+  const first = await openPlatformRoamIdentityBinding(options, open, () => fence)
   assert.ok(first)
   assert.equal((await first.bind('synthetic-credential', signal())).kind, 'available')
   assert.equal(records.size, 1)
-  const reopened = await openPlatformRoamIdentityBinding(options, open)
+  const reopened = await openPlatformRoamIdentityBinding(options, open, () => fence)
   assert.ok(reopened)
   assert.deepEqual(
     await reopened.read(signal(), async (_, token) => {
@@ -102,7 +128,8 @@ test('selected local composition uses desktop scope and invalidates ABA, includi
         return person
       },
     },
-    async () => port
+    async () => port,
+    memoryFence
   )
   assert.ok(binding)
   const gate = binding
@@ -178,7 +205,8 @@ test('owned local identity re-observes the selected host before and after native
         return person
       },
     },
-    async () => keychain
+    async () => keychain,
+    memoryFence
   )
   assert.ok(gate)
   const absent = { kind: 'unavailable' }
@@ -235,7 +263,8 @@ test('a local host lost during durable handoff never accepts the staged mapping'
       },
       verifyNative: async () => person,
     },
-    async () => keychain
+    async () => keychain,
+    memoryFence
   )
   assert.ok(gate)
   assert.deepEqual(await gate.bind('synthetic-credential', signal()), { kind: 'unavailable' })
@@ -246,4 +275,156 @@ test('a local host lost during durable handoff never accepts the staged mapping'
     { kind: 'unavailable' }
   )
   gate.dispose()
+})
+
+// The child receives only the fake keychain record through stdin. No real
+// OS store, credentials, sign-in links or installed profile are read.
+function readInFreshProcess(dataDir: string, syntheticRecord: string) {
+  const modules = join(import.meta.dir, '../shell/src/pi-device')
+  const script = `
+    import { readFileSync } from 'node:fs';
+    import { createRoamIdentityBinding } from ${JSON.stringify(join(modules, 'roam-identity-binding.ts'))};
+    import { createRoamHandoffFence } from ${JSON.stringify(join(modules, 'roam-identity-fence.ts'))};
+    const raw = readFileSync(0, 'utf8');
+    const gate = createRoamIdentityBinding({
+      keychain: { get: () => raw, set: () => {}, delete: () => {} },
+      fence: createRoamHandoffFence(${JSON.stringify(dataDir)}),
+      currentHost: () => (${JSON.stringify(host)}),
+      ensureEligible: async () => {},
+      verifyNative: async () => (${JSON.stringify(person)}),
+    });
+    let dispatched = false;
+    const result = await gate.read(AbortSignal.timeout(2000), async () => {
+      dispatched = true;
+      return { identity: ${JSON.stringify(person)}, value: true };
+    });
+    process.stdout.write(JSON.stringify({ kind: result.kind, dispatched }));
+  `
+  const result = spawnSync(process.execPath, ['-e', script], {
+    encoding: 'utf8',
+    input: syntheticRecord,
+    timeout: 5000,
+    env: { PATH: process.env.PATH ?? '' },
+  })
+  assert.equal(result.status, 0, 'isolated marker subprocess failed')
+  return JSON.parse(result.stdout) as { kind: string; dispatched: boolean }
+}
+
+test('interrupted fake-keychain writes and clears remain denied after actual process restart', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'roam-handoff-'))
+  try {
+    if (process.platform === 'win32') {
+      assert.throws(() => createRoamHandoffFence(dataDir), /unavailable/)
+      return
+    }
+    let eligible = true
+    let loseEligibilityAfterWrite = true
+    let denyDelete = true
+    let stored: string | null = null
+    const secrets: BunSecretsApi = {
+      get: async () => stored,
+      set: async ({ value }) => {
+        stored = value
+        if (loseEligibilityAfterWrite) eligible = false
+      },
+      delete: async () => {
+        if (denyDelete) throw new Error('fixture cleanup unavailable')
+        stored = null
+        return true
+      },
+    }
+    const open = () =>
+      openPlatformRoamIdentityBinding(
+        {
+          ...options,
+          ensureEligible: async () => {
+            if (!eligible) throw new Error('fixture authority unavailable')
+          },
+        },
+        (config) => createSecretsKeychainPort({ ...config, secrets }),
+        () => createRoamHandoffFence(dataDir)
+      )
+    const absent = { kind: 'unavailable', dispatched: false }
+    const initial = await open()
+    assert.ok(initial)
+    assert.equal((await initial.bind('synthetic-credential', signal())).kind, 'unavailable')
+    const rejected = String(stored)
+    assert.ok(stored, 'fixture retains the failed handoff in the fake OS slot')
+    const markerPath = join(dataDir, 'roam-identity', 'handoff-v1.json')
+    const marker = JSON.parse(readFileSync(markerPath, 'utf8'))
+    assert.equal(marker.kind, 'pending')
+    assert.deepEqual(Object.keys(marker).toSorted(), ['attempt', 'kind'])
+    assert.deepEqual(readInFreshProcess(dataDir, rejected), absent)
+
+    eligible = true
+    loseEligibilityAfterWrite = false
+    denyDelete = false
+    const reopened = await open()
+    assert.ok(reopened)
+    assert.deepEqual(
+      await reopened.read(signal(), async () => assert.fail('rejected handoff dispatched')),
+      { kind: 'unavailable' }
+    )
+    assert.equal((await reopened.bind('fresh-synthetic-credential', signal())).kind, 'available')
+    const committed = String(stored)
+    assert.deepEqual(readInFreshProcess(dataDir, committed), {
+      kind: 'available',
+      dispatched: true,
+    })
+    assert.deepEqual(readInFreshProcess(dataDir, rejected), absent)
+
+    denyDelete = true
+    assert.equal(await reopened.clear(), false)
+    assert.equal(String(stored), committed)
+    assert.deepEqual(readInFreshProcess(dataDir, committed), absent)
+    const recovered = await open()
+    assert.ok(recovered)
+    denyDelete = false
+    assert.equal(await recovered.clear(), true)
+    assert.equal(stored, null)
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('a missing, malformed or foreign marker never admits a fake slot and cannot write through a symlink', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'roam-handoff-'))
+  try {
+    if (process.platform === 'win32') {
+      assert.throws(() => createRoamHandoffFence(dataDir), /unavailable/)
+      return
+    }
+    const port = { ...createMemoryKeychainPort(), problem: null }
+    const fence = createRoamHandoffFence(dataDir)
+    const gate = await openPlatformRoamIdentityBinding(
+      options,
+      async () => port,
+      () => fence
+    )
+    assert.ok(gate)
+    assert.equal((await gate.bind('synthetic-credential', signal())).kind, 'available')
+    const absent = { kind: 'unavailable' }
+    const denied = () => gate.read(signal(), async () => assert.fail('marker must refuse'))
+    const markerPath = join(dataDir, 'roam-identity', 'handoff-v1.json')
+    const marker = readFileSync(markerPath, 'utf8')
+    rmSync(markerPath)
+    assert.deepEqual(await denied(), absent)
+    writeFileSync(markerPath, 'malformed', { mode: 0o600 })
+    assert.deepEqual(await denied(), absent)
+    writeFileSync(markerPath, marker)
+    chmodSync(markerPath, 0o644)
+    assert.deepEqual(await denied(), absent)
+    rmSync(markerPath)
+    const sibling = join(dataDir, 'untouched')
+    mkdirSync(sibling, { mode: 0o700 })
+    const foreignFence = createRoamHandoffFence(sibling)
+    foreignFence.write({ kind: 'cleared' })
+    const foreignMarker = join(sibling, 'roam-identity', 'handoff-v1.json')
+    symlinkSync(foreignMarker, markerPath)
+    assert.deepEqual(await denied(), absent)
+    assert.equal(await gate.clear(), false)
+    assert.equal(readFileSync(foreignMarker, 'utf8'), '{"kind":"cleared"}')
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
 })

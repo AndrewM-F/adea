@@ -2,25 +2,32 @@
 // This is a backend composition factory; the verified host owner supplies
 // currentHost, eligibility and the actual same-connection native verifier.
 import { createPlatformKeychainPort } from '../desktop-auth-store'
-import { ACTIVE_DESKTOP_PROFILE, isolatedCredentialServiceName } from '../desktop-profile'
+import {
+  ACTIVE_DESKTOP_PROFILE,
+  desktopDataDir,
+  isolatedCredentialServiceName,
+} from '../desktop-profile'
 import type { DesktopIdentityAuthority, Scope } from '../dev-runtime/channel/identity'
 import {
   createRoamIdentityBinding,
   ROAM_NATIVE_SIGN_IN_ACCOUNT,
   type LocalRoamHostBinding,
 } from './roam-identity-binding'
+import { createRoamHandoffFence } from './roam-identity-fence'
 
 export const ROAM_NATIVE_SIGN_IN_SERVICE = isolatedCredentialServiceName(
   'com.adea.desktop',
   ACTIVE_DESKTOP_PROFILE
 )
 
-type BindingOptions = Omit<Parameters<typeof createRoamIdentityBinding>[0], 'keychain'>
+type BindingOptions = Omit<Parameters<typeof createRoamIdentityBinding>[0], 'keychain' | 'fence'>
+const openProfileFence = () => createRoamHandoffFence(desktopDataDir())
 
 /** No file fallback or shared-auth-store cache; only the dedicated account is declared. */
 export async function openPlatformRoamIdentityBinding(
   options: BindingOptions,
-  openKeychain: typeof createPlatformKeychainPort = createPlatformKeychainPort
+  openKeychain: typeof createPlatformKeychainPort = createPlatformKeychainPort,
+  openFence: typeof openProfileFence = openProfileFence
 ): Promise<ReturnType<typeof createRoamIdentityBinding> | undefined> {
   try {
     const keychain = await openKeychain({
@@ -28,7 +35,7 @@ export async function openPlatformRoamIdentityBinding(
       accounts: [ROAM_NATIVE_SIGN_IN_ACCOUNT],
     })
     if (keychain.problem !== null) return undefined
-    return createRoamIdentityBinding({ ...options, keychain })
+    return createRoamIdentityBinding({ ...options, keychain, fence: openFence() })
   } catch {
     return undefined
   }
@@ -48,7 +55,8 @@ type LocalScopeAuthority = Pick<
  */
 export async function openSelectedLocalRoamIdentityBinding(
   options: Omit<BindingOptions, 'ensureEligible'> & { identity: LocalScopeAuthority },
-  openKeychain: typeof createPlatformKeychainPort = createPlatformKeychainPort
+  openKeychain: typeof createPlatformKeychainPort = createPlatformKeychainPort,
+  openFence: typeof openProfileFence = openProfileFence
 ) {
   const { identity, currentHost, refreshHost, verifyNative } = options
   let closed = false
@@ -86,7 +94,8 @@ export async function openSelectedLocalRoamIdentityBinding(
       ensureEligible: async (scope) => assertEligible(scope),
       verifyNative,
     },
-    openKeychain
+    openKeychain,
+    openFence
   )
   if (!binding) {
     dispose()
@@ -115,7 +124,8 @@ export function openOwnedLocalRoamIdentityBinding(
     identity: LocalScopeAuthority
     verifyNative: BindingOptions['verifyNative']
   }>,
-  openKeychain: typeof createPlatformKeychainPort = createPlatformKeychainPort
+  openKeychain: typeof createPlatformKeychainPort = createPlatformKeychainPort,
+  openFence: typeof openProfileFence = openProfileFence
 ) {
   return openSelectedLocalRoamIdentityBinding(
     {
@@ -124,6 +134,7 @@ export function openOwnedLocalRoamIdentityBinding(
       identity: options.identity,
       verifyNative: options.verifyNative,
     },
-    openKeychain
+    openKeychain,
+    openFence
   )
 }
