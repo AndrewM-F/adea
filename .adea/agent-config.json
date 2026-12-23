@@ -5,9 +5,9 @@
     "scripts/hooks/pre-push": "b41096ed16401b1be1bffecf2d83045fb5bd892088bb5e644d282cb247bdd607",
     "scripts/install-hooks": "432c0255f456fec629db125ef720623d264c58bbceae12cc748cef80e45840fd",
     "scripts/mr": "c3fd67815c7dd200f6a5dd1ed080ea007c6df94cb3ccf9a5f6d19e578fe34dd2",
-    "scripts/preflight": "5d50d7188f7428915a5e1cb631e8c845c847e46dfd16f228545ad0305835dbd9",
+    "scripts/preflight": "a4525803dbef5a715c1a3647c30f4c4d509b8344b78c5ddbf9091b0a1da536c6",
     "scripts/sync-repos": "c29324c0632abb30b860d10e02669baef51f9e436ec4e413104a62033e0f89df",
-    "scripts/tests/test_shared_scripts.py": "33626d90a20d89d46bb1db6c5121ba1cbdd4a65cc73a58209d32195b9679cc78"
+    "scripts/tests/test_shared_scripts.py": "e83af2b622560011fa83231ba11f7b6a2f5c924cd136c2048b6df6bb51b2a966"
   },
   "version": 1
 }
