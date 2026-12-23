@@ -36,11 +36,14 @@ export function createRoamPilotPort(
     currentWorkspaceId: () => string | undefined
     read: (query: unknown) => Promise<PageRead>
     discover?: () => Promise<SessionDiscovery>
+    readSelected?: (session: string, query: unknown) => Promise<PageRead>
   }>
 ): Pick<LocalAgentPort, 'request'> {
-  const { enabled, workspaceId, currentWorkspaceId, read, discover } = options
+  const { enabled, workspaceId, currentWorkspaceId, read, discover, readSelected } = options
   const expected = `/v1/workspaces/${encodeURIComponent(workspaceId)}/roam-pilot`
   const discoveryPath = `${expected}/sessions`
+  const selectedPath = `${expected}/session`
+  const paths = new Set([expected, discoveryPath, selectedPath])
   const current = () => enabled && currentWorkspaceId() === workspaceId
   return {
     async request(request: LocalAgentRequest): Promise<LocalAgentResponse> {
@@ -57,7 +60,7 @@ export function createRoamPilotPort(
         url.username ||
         url.password ||
         url.hash ||
-        (url.pathname !== expected && url.pathname !== discoveryPath)
+        !paths.has(url.pathname)
       )
         return unavailable()
 
@@ -68,16 +71,30 @@ export function createRoamPilotPort(
         return { handled: true, status: 200, body: result.value }
       }
 
+      const selected = url.pathname === selectedPath
+      const session = url.searchParams.get('session')
+      if (selected && !readSelected) return unavailable()
       const value = url.searchParams.get('query')
-      if (value === null || value.length > 512 || Array.from(url.searchParams).length !== 1)
+      if (
+        value === null ||
+        value.length > 512 ||
+        Array.from(url.searchParams).length !== (selected ? 2 : 1) ||
+        (selected && (!session || session.length > 256))
+      ) {
         return { handled: true, status: 400, body: { code: 'invalid_request' } }
+      }
       let query: unknown
       try {
         query = JSON.parse(value)
       } catch {
         return { handled: true, status: 400, body: { code: 'invalid_request' } }
       }
-      const result = await read(query).catch(() => ({ kind: 'failed' as const }))
+      let readPage = read
+      if (selected) {
+        if (!readSelected || !session) return unavailable()
+        readPage = (nextQuery) => readSelected(session, nextQuery)
+      }
+      const result = await readPage(query).catch(() => ({ kind: 'failed' as const }))
       if (!current()) return unavailable()
       if (result.kind === 'invalid_query')
         return { handled: true, status: 400, body: { code: 'invalid_request' } }

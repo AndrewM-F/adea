@@ -72,6 +72,28 @@ export async function readLocalRoamPilotPage(
   workspaceId: string,
   query: unknown
 ): Promise<Response> {
+  return requestLocalRoamPilotPage(port, workspaceId, query)
+}
+
+/** @public Read a discovered native session through the local-only pilot. */
+export async function readLocalRoamPilotSessionPage(
+  port: Pick<LocalAgentPort, 'request'>,
+  workspaceId: string,
+  session: string,
+  query: unknown
+): Promise<Response> {
+  if (!session || session.length > 256) {
+    return localAgentResponse({ handled: true, status: 400, body: { code: 'invalid_request' } })
+  }
+  return requestLocalRoamPilotPage(port, workspaceId, query, session)
+}
+
+async function requestLocalRoamPilotPage(
+  port: Pick<LocalAgentPort, 'request'>,
+  workspaceId: string,
+  query: unknown,
+  session?: string
+): Promise<Response> {
   let json: string | undefined
   try {
     json = JSON.stringify(query)
@@ -81,7 +103,12 @@ export async function readLocalRoamPilotPage(
   if (json === undefined || json.length > 512) {
     return localAgentResponse({ handled: true, status: 400, body: { code: 'invalid_request' } })
   }
-  const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/roam-pilot?query=${encodeURIComponent(json)}`
+  const prefix = `/v1/workspaces/${encodeURIComponent(workspaceId)}/roam-pilot`
+  const encoded = `query=${encodeURIComponent(json)}`
+  const path =
+    session === undefined
+      ? `${prefix}?${encoded}`
+      : `${prefix}/session?session=${encodeURIComponent(session)}&${encoded}`
   return requestLocalRoamPilot(port, path)
 }
 
