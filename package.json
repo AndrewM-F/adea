@@ -83,7 +83,7 @@
     "code-foundry": "1.54.1",
     "effect": "4.2.1",
     "knip": "6.56.2",
-    "oxfmt": "^0.82.0",
+    "oxfmt": "^0.83.0",
     "oxlint": "^1.93.0",
     "saxes": "6.0.0",
     "tailwindcss": "^4.3.5",
