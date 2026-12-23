@@ -104,6 +104,8 @@ export function createDeviceLocalAgent(
     credentialStore: VaultKeyStore
     messagingSecrets?: DesktopAuthKeychainPort
     trustedTaskWorkspaceId?: () => string | undefined
+    /** Explicit historical read source; normal startup does not install one. */
+    legacyArchive?: LocalAgentOptions['legacyArchive']
     /** Backend-only disposable Roam pilot; normal startup does not install one. */
     roamPilot?: LocalAgentOptions['roamPilot']
     authorizeMessaging?: (workspaceId: string) => boolean
@@ -143,6 +145,7 @@ export function createDeviceLocalAgent(
     messagingSecrets: options.messagingSecrets,
     trustedTaskWorkspaceId: options.trustedTaskWorkspaceId,
     roamPilot: options.roamPilot,
+    legacyArchive: options.legacyArchive,
     authorizeMessaging: options.authorizeMessaging,
     scope: () => {
       if (!scope) {

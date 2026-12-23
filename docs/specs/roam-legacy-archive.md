@@ -2,8 +2,8 @@
 
 F04 establishes the split: the legacy store is retained read-only; new conversations are created
 in Roam with native IDs. This module implements only the historic read side, independently of
-native identity or production routing. It does not open a live store, query Roam, deploy anything
-or authorize the current signed-in user to read an archive. Existing local Agent APIs are unchanged.
+native identity or production activation. It does not open a live store, query Roam, deploy anything
+or authorize the current signed-in user to read an archive. Existing live local Agent APIs are unchanged.
 
 ## Field-level map and deletion candidates
 
@@ -37,9 +37,13 @@ Adea responsibilities where no native equivalent is qualified.
   sidecars, shared links, or hash mismatch are accepted. The archive is preserved as-is; no
   retention expiry, deletion, repair, re-encryption or writer is introduced.
 - The reader accepts the original workspace-relative channel/message/read-state URLs. The caller
-  must explicitly select the archive source; the response is labelled legacy archive. It never
-  falls through to the network or presents history as native. The existing public API shape is
-  unchanged because this isolated reader is not wired into it.
+  selects the archive source using the local Agent dispatcher's reserved
+  `/v1/workspaces/<original-workspace>/legacy-archive/<original-route>` namespace; the
+  remainder of the historical URL, including query cursors, is unchanged. Only a host-injected
+  bound reader can serve it. Normal startup supplies no reader. The dispatcher rejects aliases,
+  mutations and unavailable sources locally; it never retries them through the live or native
+  service. No renderer, public hosted API, archive creation or custody is enabled by this seam.
+  A later consumer must not retry an unavailable local archive via the network.
 - The per-channel archive-export route returns bounded pages including replies and tombstones.
   Original seals retain AAD and IDs. Export never includes dispatch state or idempotency keys.
   Snapshot custody and original key retention remain an operational prerequisite; no key is
@@ -48,6 +52,6 @@ Adea responsibilities where no native equivalent is qualified.
   Larger or unsupported historical schemas fail closed; no automatic schema migration or
   compatibility claim is made.
 - Rollback is retention of the original verified copy and existing live code, not old-writer
-  reactivation or native session replay. Production routing, archive creation/custody, accountless
+  reactivation or native session replay. Production consumer routing, archive creation/custody, accountless
   identity wiring and native lifecycle/ordering/edit/delete/archive parity require separate
   qualification before #464 can close.
