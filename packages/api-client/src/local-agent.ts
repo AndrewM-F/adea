@@ -63,6 +63,35 @@ export function localAgentResponse(answer: Extract<LocalAgentResponse, { handled
   })
 }
 
+// The qualification pilot is local-only. It deliberately bypasses the general
+// network-fallback client so a disabled or disconnected pilot never sends the
+// workspace id or SDK query to Adea's hosted API.
+/** @public */
+export async function readLocalRoamPilotPage(
+  port: Pick<LocalAgentPort, 'request'>,
+  workspaceId: string,
+  query: unknown
+): Promise<Response> {
+  let json: string | undefined
+  try {
+    json = JSON.stringify(query)
+  } catch {
+    return localAgentResponse({ handled: true, status: 400, body: { code: 'invalid_request' } })
+  }
+  if (json === undefined || json.length > 512) {
+    return localAgentResponse({ handled: true, status: 400, body: { code: 'invalid_request' } })
+  }
+  const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/roam-pilot?query=${encodeURIComponent(json)}`
+  const answer = await port
+    .request({ method: 'GET', path })
+    .catch(() => ({ handled: false as const }))
+  return localAgentResponse(
+    answer.handled
+      ? answer
+      : { handled: true, status: 503, body: { code: 'workspace_unavailable' } }
+  )
+}
+
 type Content = ReturnType<typeof createRelayContent>
 type Turns = ReturnType<typeof createRelayLeadTurn>
 type Events = Readonly<{
