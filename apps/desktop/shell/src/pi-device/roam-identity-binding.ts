@@ -119,6 +119,8 @@ export function createRoamIdentityBinding(
   options: Readonly<{
     keychain: DesktopAuthKeychainPort
     currentHost: () => LocalRoamHostBinding | undefined
+    /** Re-observe the selected owner, not a renderer-provided listener. */
+    refreshHost?: () => Promise<LocalRoamHostBinding | undefined>
     ensureEligible: (scope: Scope) => Promise<void>
     verifyNative: (
       host: LocalRoamHostBinding,
@@ -127,13 +129,29 @@ export function createRoamIdentityBinding(
     ) => Promise<NativeRoamPerson | undefined>
   }>
 ) {
-  const { keychain, currentHost, ensureEligible, verifyNative } = options
+  const { keychain, currentHost, refreshHost, ensureEligible, verifyNative } = options
   const account = ROAM_NATIVE_SIGN_IN_ACCOUNT
   let changing = false
   let epoch = 0
   let uncertainHandoff = false
   const current = (host: LocalRoamHostBinding, signal: AbortSignal, started: number) =>
     !signal.aborted && sameHost(host, currentHost()) && epoch === started
+  // A cached selected-host observation does not prove that a supervisor
+  // is still serving that instance. In the owner composition, re-observe
+  // it at each eligibility boundary and recheck desktop authority afterwards.
+  const ownedAndEligible = async (
+    host: LocalRoamHostBinding,
+    signal: AbortSignal,
+    started: number
+  ) => {
+    await ensureEligible(host.scope)
+    if (!current(host, signal, started)) return false
+    if (refreshHost) {
+      if (!sameHost(host, await refreshHost()) || !current(host, signal, started)) return false
+      await ensureEligible(host.scope)
+    }
+    return current(host, signal, started)
+  }
   const settled = async () => {
     await keychain.flushed?.()
   }
@@ -150,12 +168,10 @@ export function createRoamIdentityBinding(
     try {
       const host = currentHost()
       if (!validHost(host)) return unavailable
-      await ensureEligible(host.scope)
-      if (!current(host, signal, started)) return unavailable
+      if (!(await ownedAndEligible(host, signal, started))) return unavailable
       const native = await verifyNative(host, credential, signal)
       if (!validIdentity(native) || !current(host, signal, started)) return unavailable
-      await ensureEligible(host.scope)
-      if (!current(host, signal, started)) return unavailable
+      if (!(await ownedAndEligible(host, signal, started))) return unavailable
       const value = JSON.stringify({
         instanceId: host.instanceId,
         scope: host.scope,
@@ -169,7 +185,7 @@ export function createRoamIdentityBinding(
       keychain.set(account, value)
       await settled()
       if (keychain.get(account) !== value || !current(host, signal, started)) return unavailable
-      await ensureEligible(host.scope)
+      if (!(await ownedAndEligible(host, signal, started))) return unavailable
       await settled()
       if (!current(host, signal, started) || keychain.get(account) !== value) return unavailable
       accepted = true
@@ -213,8 +229,7 @@ export function createRoamIdentityBinding(
       ) {
         return unavailable
       }
-      await ensureEligible(host.scope)
-      if (changing || !current(host, signal, started)) return unavailable
+      if (!(await ownedAndEligible(host, signal, started)) || changing) return unavailable
       const response = await nativeRead(host, mapping.credential, signal)
       if (
         !response ||
@@ -226,7 +241,7 @@ export function createRoamIdentityBinding(
       ) {
         return unavailable
       }
-      await ensureEligible(host.scope)
+      if (!(await ownedAndEligible(host, signal, started))) return unavailable
       await settled()
       if (changing || !current(host, signal, started) || keychain.get(account) !== raw) {
         return unavailable

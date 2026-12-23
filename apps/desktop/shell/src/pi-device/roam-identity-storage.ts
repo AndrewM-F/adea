@@ -4,7 +4,11 @@
 import { createPlatformKeychainPort } from '../desktop-auth-store'
 import { ACTIVE_DESKTOP_PROFILE, isolatedCredentialServiceName } from '../desktop-profile'
 import type { DesktopIdentityAuthority, Scope } from '../dev-runtime/channel/identity'
-import { createRoamIdentityBinding, ROAM_NATIVE_SIGN_IN_ACCOUNT } from './roam-identity-binding'
+import {
+  createRoamIdentityBinding,
+  ROAM_NATIVE_SIGN_IN_ACCOUNT,
+  type LocalRoamHostBinding,
+} from './roam-identity-binding'
 
 export const ROAM_NATIVE_SIGN_IN_SERVICE = isolatedCredentialServiceName(
   'com.adea.desktop',
@@ -46,7 +50,7 @@ export async function openSelectedLocalRoamIdentityBinding(
   options: Omit<BindingOptions, 'ensureEligible'> & { identity: LocalScopeAuthority },
   openKeychain: typeof createPlatformKeychainPort = createPlatformKeychainPort
 ) {
-  const { identity, currentHost, verifyNative } = options
+  const { identity, currentHost, refreshHost, verifyNative } = options
   let closed = false
   let binding: Awaited<ReturnType<typeof openPlatformRoamIdentityBinding>>
   const unsubscribe = identity.onBindingChanged(() => {
@@ -78,6 +82,7 @@ export async function openSelectedLocalRoamIdentityBinding(
           return undefined
         }
       },
+      ...(refreshHost ? { refreshHost } : {}),
       ensureEligible: async (scope) => assertEligible(scope),
       verifyNative,
     },
@@ -94,4 +99,31 @@ export async function openSelectedLocalRoamIdentityBinding(
     clear: async () => !closed && (await selected.clear()),
     dispose,
   }
+}
+
+/** @public Backend handoff for the verified local host owner. The owner must
+ * freshly observe its selected instance via the supported release contract.
+ * No instance discovery, process management, native transport or renderer
+ * credential handoff is supplied by this identity adapter.
+ */
+export function openOwnedLocalRoamIdentityBinding(
+  options: Readonly<{
+    host: Readonly<{
+      currentHost(): LocalRoamHostBinding | undefined
+      refresh(): Promise<LocalRoamHostBinding | undefined>
+    }>
+    identity: LocalScopeAuthority
+    verifyNative: BindingOptions['verifyNative']
+  }>,
+  openKeychain: typeof createPlatformKeychainPort = createPlatformKeychainPort
+) {
+  return openSelectedLocalRoamIdentityBinding(
+    {
+      currentHost: () => options.host.currentHost(),
+      refreshHost: () => options.host.refresh(),
+      identity: options.identity,
+      verifyNative: options.verifyNative,
+    },
+    openKeychain
+  )
 }

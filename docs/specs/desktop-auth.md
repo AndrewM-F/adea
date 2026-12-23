@@ -101,7 +101,11 @@ scope authority. Only the verified local launch owner's exact scope passes
 is refused rather than falling through to a cloud request. The profile-isolated
 native sign-in slot binds the actual native person's sign-in to that scope and
 instance, with a launch-generation and identity-transition fence around
-in-flight reads and handoffs. This does not start a Roam host, expose a renderer
+in-flight reads and handoffs. The verified host-owner composition additionally
+re-observes the selected instance at eligibility boundaries before native reads
+and after native replies or durable handoff writes, failing closed when the
+owner is unavailable or the observation no longer matches the launch. This
+does not start a Roam host, expose a renderer
 sign-in command or grant Control Plane execution authority. If removal of an
 abandoned handoff cannot be confirmed, this composition refuses reads until
 an explicit clear or verified fresh handoff succeeds. Recovery after a failed
