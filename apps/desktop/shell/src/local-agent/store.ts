@@ -4,8 +4,9 @@
 // sealed (under this machine's content key), exactly as the hosted store keeps them, so a signed-in
 // machine can later copy them to Adea without ever holding plaintext there.
 import { Database } from 'bun:sqlite'
-import { mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { createHash } from 'node:crypto'
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import type {
   ChannelBinding,
   ChannelDelivery,
@@ -781,43 +782,51 @@ function channelDeliveryFromRow(row: Row): ChannelDelivery {
   }
 }
 
+// Only the archive reader below can pass an already-open read-only database. Ordinary callers
+// still use the live initialization path and receive the same inferred store API.
+const ARCHIVE_OPEN = Symbol('legacy-archive-open')
+type ArchiveOpen = Readonly<{ key: typeof ARCHIVE_OPEN; db: Database }>
+
 /** Opens (and creates) the store at `path`; `:memory:` keeps it in memory for tests. */
-export function openLocalAgentStore(path: string) {
-  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const db = new Database(path)
-  // Another process (the CLI, a second window) may hold a write briefly: wait rather than fail.
-  db.exec('PRAGMA busy_timeout = 2000')
-  db.exec('PRAGMA journal_mode = WAL')
-  // With WAL, NORMAL syncs at checkpoints, not on every commit; a power loss can drop the last
-  // commits but never corrupts the file.
-  db.exec('PRAGMA synchronous = NORMAL')
-  db.exec('PRAGMA foreign_keys = ON')
-  db.exec(SCHEMA)
-  // Stores from before turns could run on a directly paired machine: their turns ran here.
-  const columns = db.query('PRAGMA table_info(lead_turns)').all() as Row[]
-  if (!columns.some((column) => column.name === 'host'))
-    db.exec('ALTER TABLE lead_turns ADD COLUMN host TEXT')
-  if (!columns.some((column) => column.name === 'restored'))
-    db.exec('ALTER TABLE lead_turns ADD COLUMN restored INTEGER NOT NULL DEFAULT 0')
-  if (!columns.some((column) => column.name === 'prompt_sealed'))
-    db.exec('ALTER TABLE lead_turns ADD COLUMN prompt_sealed TEXT')
-  if (!columns.some((column) => column.name === 'delivery'))
-    db.exec('ALTER TABLE lead_turns ADD COLUMN delivery TEXT')
-  // Stores from before group turns: every turn was its channel's agent's.
-  if (!columns.some((column) => column.name === 'agent_id'))
-    db.exec('ALTER TABLE lead_turns ADD COLUMN agent_id TEXT')
-  // Stores from before memory was reviewed: every fact was active and the person's own.
-  const memoryColumns = db.query('PRAGMA table_info(agent_memory)').all() as Row[]
-  const memoryColumn = (name: string, definition: string) => {
-    if (!memoryColumns.some((column) => column.name === name))
-      db.exec(`ALTER TABLE agent_memory ADD COLUMN ${name} ${definition}`)
+export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
+  const archiveDb = archive?.key === ARCHIVE_OPEN ? archive.db : undefined
+  if (!archiveDb && path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const db = archiveDb ?? new Database(path)
+  if (!archiveDb) {
+    // Another process (the CLI, a second window) may hold a write briefly: wait rather than fail.
+    db.exec('PRAGMA busy_timeout = 2000')
+    db.exec('PRAGMA journal_mode = WAL')
+    // With WAL, NORMAL syncs at checkpoints, not on every commit; a power loss can drop the last
+    // commits but never corrupts the file.
+    db.exec('PRAGMA synchronous = NORMAL')
+    db.exec('PRAGMA foreign_keys = ON')
+    db.exec(SCHEMA)
+    // Stores from before turns could run on a directly paired machine: their turns ran here.
+    const columns = db.query('PRAGMA table_info(lead_turns)').all() as Row[]
+    if (!columns.some((column) => column.name === 'host'))
+      db.exec('ALTER TABLE lead_turns ADD COLUMN host TEXT')
+    if (!columns.some((column) => column.name === 'restored'))
+      db.exec('ALTER TABLE lead_turns ADD COLUMN restored INTEGER NOT NULL DEFAULT 0')
+    if (!columns.some((column) => column.name === 'prompt_sealed'))
+      db.exec('ALTER TABLE lead_turns ADD COLUMN prompt_sealed TEXT')
+    if (!columns.some((column) => column.name === 'delivery'))
+      db.exec('ALTER TABLE lead_turns ADD COLUMN delivery TEXT')
+    // Stores from before group turns: every turn was its channel's agent's.
+    if (!columns.some((column) => column.name === 'agent_id'))
+      db.exec('ALTER TABLE lead_turns ADD COLUMN agent_id TEXT')
+    // Stores from before memory was reviewed: every fact was active and the person's own.
+    const memoryColumns = db.query('PRAGMA table_info(agent_memory)').all() as Row[]
+    const memoryColumn = (name: string, definition: string) => {
+      if (!memoryColumns.some((column) => column.name === name))
+        db.exec(`ALTER TABLE agent_memory ADD COLUMN ${name} ${definition}`)
+    }
+    memoryColumn('status', "TEXT NOT NULL DEFAULT 'active'")
+    memoryColumn('revision', 'INTEGER NOT NULL DEFAULT 1')
+    memoryColumn('source_kind', 'TEXT')
+    memoryColumn('source_channel_id', 'TEXT')
+    memoryColumn('source_task_id', 'TEXT')
+    memoryColumn('updated_at', 'TEXT')
   }
-  memoryColumn('status', "TEXT NOT NULL DEFAULT 'active'")
-  memoryColumn('revision', 'INTEGER NOT NULL DEFAULT 1')
-  memoryColumn('source_kind', 'TEXT')
-  memoryColumn('source_channel_id', 'TEXT')
-  memoryColumn('source_task_id', 'TEXT')
-  memoryColumn('updated_at', 'TEXT')
 
   const one = (sql: string, ...params: (string | number | null)[]) =>
     db.query(sql).get(...params) as Row | null
@@ -1759,3 +1768,89 @@ export function openLocalAgentStore(path: string) {
 }
 
 export type LocalAgentStore = ReturnType<typeof openLocalAgentStore>
+
+// An archive is a closed, owner-provided copy with a verified digest, not a
+// second local writer or a live database path. The projection is deliberately
+// bounded until large archives are qualified. None of the create/migrate/WAL
+// setup above runs here.
+const ARCHIVE_MAX_BYTES = 64 * 1024 * 1024
+function archiveDigest(path: string): string {
+  const stat = lstatSync(path)
+  if (
+    !stat.isFile() ||
+    stat.nlink !== 1 ||
+    realpathSync(path) !== path ||
+    stat.size > ARCHIVE_MAX_BYTES
+  )
+    throw new Error('legacy_archive_unavailable')
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    try {
+      lstatSync(path + suffix)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw error
+    }
+    throw new Error('legacy_archive_unavailable')
+  }
+  const bytes = readFileSync(path)
+  // A rollback-journal snapshot doesn't create or recover WAL sidecars on read.
+  if (
+    bytes.subarray(0, 16).toString('ascii') !== 'SQLite format 3\0' ||
+    bytes[18] !== 1 ||
+    bytes[19] !== 1
+  )
+    throw new Error('legacy_archive_unavailable')
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+export function openLocalAgentArchiveSnapshot(file: string, expectedSha256: string) {
+  const path = resolve(file)
+  const assertUnchanged = () => {
+    if (!/^[a-f0-9]{64}$/.test(expectedSha256) || archiveDigest(path) !== expectedSha256)
+      throw new Error('legacy_archive_unavailable')
+  }
+  assertUnchanged()
+  const db = new Database(path, { readonly: true })
+  try {
+    db.exec('PRAGMA query_only = ON; PRAGMA trusted_schema = OFF')
+    // Reuse the live store's decoders and read queries, exposing none of its
+    // writer, receipt, admission, or external credential APIs.
+    const store = openLocalAgentStore(path, { key: ARCHIVE_OPEN, db })
+    return {
+      close: () => db.close(),
+      assertUnchanged,
+      channel: store.channel,
+      message: store.message,
+      listMessages: store.listMessages,
+      readState: store.readState,
+      latestSequence: store.latestSequence,
+      channelAgents: store.channelAgents,
+      messageAddress: store.messageAddress,
+      project: store.project,
+      projectChannelBinding: store.projectChannelBinding,
+      projectChannelOwner: store.projectChannelOwner,
+      archiveChannels(limit: number): StoredChannel[] {
+        return (
+          db
+            .query('SELECT * FROM channels ORDER BY sort_order, created_at, id LIMIT ?')
+            .all(limit) as Row[]
+        ).map(channelOf)
+      },
+      // Export includes thread replies and tombstones, not just top-level rows.
+      archiveMessages(channelId: string, afterSequence: number, limit: number): StoredMessage[] {
+        return (
+          db
+            .query(
+              'SELECT * FROM messages WHERE channel_id = ? AND sequence > ? ORDER BY sequence LIMIT ?'
+            )
+            .all(channelId, afterSequence, limit) as Row[]
+        ).map(messageOf)
+      },
+    }
+  } catch (error) {
+    db.close()
+    throw error
+  }
+}
+
+export type LocalAgentArchiveSnapshot = ReturnType<typeof openLocalAgentArchiveSnapshot>

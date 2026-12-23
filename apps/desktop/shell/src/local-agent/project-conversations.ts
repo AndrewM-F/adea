@@ -27,7 +27,7 @@ export function createProjectConversationAuthorization(
   }
 }
 
-const sameScope = (a: Scope, b: Scope) =>
+export const sameScope = (a: Scope, b: Scope) =>
   a.accountId === b.accountId &&
   a.workspaceId === b.workspaceId &&
   a.runtimeNodeId === b.runtimeNodeId
@@ -38,31 +38,50 @@ export function projectChannelKey(scope: Scope, key: string): string {
     .digest('hex')}`
 }
 
+type ProjectConversationReadStore = Pick<
+  LocalAgentStore,
+  'project' | 'projectChannelBinding' | 'projectChannelOwner'
+>
+
+function activeProject(
+  store: ProjectConversationReadStore,
+  access: ProjectConversationAccess,
+  projectId: string
+) {
+  access.assertCurrent()
+  const owner = store.projectChannelOwner(access.scope.workspaceId, projectId)
+  if (owner && !sameScope(owner, access.scope)) return undefined
+  const project = store.project(access.scope.workspaceId, projectId)
+  return project && !project.deleted && project.summary.lifecycleState === 'active'
+    ? project.summary
+    : undefined
+}
+
+export function projectConversationVisible(
+  store: ProjectConversationReadStore,
+  channel: StoredChannel,
+  access?: ProjectConversationAccess
+): boolean {
+  if (channel.kind !== 'project') return true
+  if (!access) return false
+  access.assertCurrent()
+  const binding = store.projectChannelBinding(channel.id)
+  return Boolean(
+    binding &&
+    sameScope(binding.scope, access.scope) &&
+    activeProject(store, access, binding.projectId)
+  )
+}
+
 export function createProjectConversations(store: LocalAgentStore) {
-  function activeProject(access: ProjectConversationAccess, projectId: string) {
-    access.assertCurrent()
-    const owner = store.projectChannelOwner(access.scope.workspaceId, projectId)
-    if (owner && !sameScope(owner, access.scope)) return undefined
-    const project = store.project(access.scope.workspaceId, projectId)
-    return project && !project.deleted && project.summary.lifecycleState === 'active'
-      ? project.summary
-      : undefined
-  }
-  function visible(channel: StoredChannel, access?: ProjectConversationAccess): boolean {
-    if (channel.kind !== 'project') return true
-    if (!access) return false
-    access.assertCurrent()
-    const binding = store.projectChannelBinding(channel.id)
-    return Boolean(
-      binding && sameScope(binding.scope, access.scope) && activeProject(access, binding.projectId)
-    )
-  }
+  const visible = (channel: StoredChannel, access?: ProjectConversationAccess) =>
+    projectConversationVisible(store, channel, access)
   function create(
     access: ProjectConversationAccess,
     input: { projectId: string; title: string; key: string; primary?: boolean },
     stamp: string
   ): StoredChannel | undefined {
-    if (!activeProject(access, input.projectId)) return undefined
+    if (!activeProject(store, access, input.projectId)) return undefined
     const key = projectChannelKey(access.scope, input.key)
     const existing = store.channelByKey(key)
     if (existing) {
@@ -108,5 +127,11 @@ export function createProjectConversations(store: LocalAgentStore) {
         )
     }
   }
-  return { visible, create, ensurePrimary, activeProject }
+  return {
+    visible,
+    create,
+    ensurePrimary,
+    activeProject: (access: ProjectConversationAccess, projectId: string) =>
+      activeProject(store, access, projectId),
+  }
 }
