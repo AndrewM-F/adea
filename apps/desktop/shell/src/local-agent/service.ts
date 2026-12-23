@@ -13,6 +13,11 @@ import type { MessagingBinding } from './messaging/contract'
 import type { GatewayMessage } from './messaging/gateway'
 import { TelegramError, type PrivateMessage } from './messaging/telegram'
 import { createDeliveryBackoff } from './delivery-backoff'
+import {
+  routeLocalRoamPilot,
+  roamPilotUnavailable,
+  type createBoundRoamPilotPort,
+} from './roam-pilot'
 import { createHash } from 'node:crypto'
 
 import type { ActivityEvent, ActivityKind } from '@adea-ai/dev-view/chat/notifications'
@@ -185,6 +190,8 @@ export type LocalAgentOptions = Readonly<{
   now?: () => Date
   /** App workspace from the desktop identity authority, not the Pi host pairing or a request. */
   trustedTaskWorkspaceId?: () => string | undefined
+  /** Explicit local read-only trial; absent during normal desktop startup. */
+  roamPilot?: ReturnType<typeof createBoundRoamPilotPort>
   authorizeMessaging?: (workspaceId: string) => boolean
   messagingSecrets?: Parameters<typeof createMessagingConnector>[0]['secrets']
   fetchImpl?: typeof fetch
@@ -2463,6 +2470,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     request: LocalAgentRequest,
     fromTurnDriver = false
   ): Promise<LocalAgentResponse> {
+    const pilot = routeLocalRoamPilot(request, options.roamPilot)
+    if (pilot) return pilot
     const url = new URL(request.path, LOCAL_PATH_BASE)
     const match =
       WORKSPACE_PATH.exec(url.pathname) ??
@@ -2475,6 +2484,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const method = request.method.toUpperCase()
     const body = request.body
     const [head, second, third, fourth] = segments
+    // Reject normalized or encoded aliases of the reserved pilot route too.
+    if (head === 'roam-pilot') return roamPilotUnavailable()
 
     try {
       // Provider keys: the machine's owner manages the keys of the machine's own host, so this

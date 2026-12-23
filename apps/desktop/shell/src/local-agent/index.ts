@@ -17,7 +17,12 @@ import type { AgentSkillSource } from './agent-profile'
 import { directLeadHost } from './direct-host'
 import type { LocalHostTarget } from './host-session'
 import type { ExternalAgentCloud } from './external-agents'
-import { createLocalAgent, type AgentSkillsPort, type LocalContentScope } from './service'
+import {
+  createLocalAgent,
+  type AgentSkillsPort,
+  type LocalAgentOptions,
+  type LocalContentScope,
+} from './service'
 import type { LocalProjectAuthorization } from './projects'
 import type { ProjectConversationAuthorization } from './project-conversations'
 import { openLocalAgentStore, type LocalAgentStore } from './store'
@@ -99,6 +104,8 @@ export function createDeviceLocalAgent(
     credentialStore: VaultKeyStore
     messagingSecrets?: DesktopAuthKeychainPort
     trustedTaskWorkspaceId?: () => string | undefined
+    /** Backend-only disposable Roam pilot; normal startup does not install one. */
+    roamPilot?: LocalAgentOptions['roamPilot']
     authorizeMessaging?: (workspaceId: string) => boolean
     host: () => (PiDeviceLocalHost & LocalHostTarget) | undefined
     /** The host's manager: why it is not serving, and Settings › Providers' Start. */
@@ -135,6 +142,7 @@ export function createDeviceLocalAgent(
     store,
     messagingSecrets: options.messagingSecrets,
     trustedTaskWorkspaceId: options.trustedTaskWorkspaceId,
+    roamPilot: options.roamPilot,
     authorizeMessaging: options.authorizeMessaging,
     scope: () => {
       if (!scope) {
