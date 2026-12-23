@@ -1,13 +1,15 @@
 // Disposable accountless qualification only. No real home, sign-in or UI.
 // bun apps/desktop/scripts/probe-roam-selected-host.ts <verified-release> <manifest>
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import type { Scope } from '../shell/src/dev-runtime/channel/identity'
-import { createSelectedRoamHost } from '../shell/src/pi-device/roam-selected-host'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { ACTIVE_DESKTOP_PROFILE, desktopDataDir } from '../shell/src/desktop-profile'
+import { createDesktopIdentityAuthority } from '../shell/src/dev-runtime/channel/identity'
+import { createDesktopRoamHost } from '../shell/src/pi-device/roam-desktop-host'
+import type { LocalRoamHostBinding } from '../shell/src/pi-device/roam-identity-binding'
 import { captureOutput } from '../shell/src/supervision/capture'
 import { buildComponentEnv } from '../shell/src/supervision/process-adapter'
 
-const [releaseArg, manifestArg, ...extra] = process.argv.slice(2)
+const [releaseArg, manifestArg, childAction, ...extra] = process.argv.slice(2)
 if (!releaseArg || !manifestArg || extra.length) {
   throw new Error('usage: probe-roam-selected-host <verified release> <manifest>')
 }
@@ -15,110 +17,223 @@ if (process.platform !== 'linux' && process.platform !== 'darwin') {
   throw new Error('selected-host qualification requires POSIX owner checks')
 }
 const releaseRoot = resolve(releaseArg)
-const manifest: unknown = JSON.parse(readFileSync(manifestArg, 'utf8'))
-const packageMetadata: unknown = JSON.parse(
-  readFileSync(
-    join(releaseRoot, 'node_modules', '@earendil-works', 'pi-roam', 'package.json'),
-    'utf8'
-  )
-)
-// Keep native Unix socket paths short and profile/home data completely separate.
-const root = realpathSync(mkdtempSync('/tmp/rs.'))
-const home = join(root, 'home')
-const tmp = join(root, 'tmp')
-const runtime = join(root, 'run')
-const dataDir = join(root, 'data')
-for (const dir of [home, tmp, runtime, dataDir]) mkdirSync(dir, { mode: 0o700 })
-const env = buildComponentEnv(process.env, {
-  HOME: home,
-  USERPROFILE: home,
-  TMPDIR: tmp,
-  TEMP: tmp,
-  TMP: tmp,
-  XDG_RUNTIME_DIR: runtime,
-})
-const scope: Scope = {
-  accountId: 'qualification',
-  workspaceId: 'disposable',
-  runtimeNodeId: 'local',
-}
-const identity = {
-  currentScope: () => scope,
-  assertCommandScope(expected: Scope) {
-    if (
-      expected.accountId !== scope.accountId ||
-      expected.workspaceId !== scope.workspaceId ||
-      expected.runtimeNodeId !== scope.runtimeNodeId
-    )
-      throw new Error('qualification scope changed')
-  },
-  assertLocalNodeEligible() {},
-  onBindingChanged: () => () => {},
-}
-const options = {
-  dataDir,
-  releaseRoot,
-  manifest,
-  packageMetadata,
-  identity,
-  run: (argv: readonly string[]) =>
-    captureOutput(argv, {
-      timeoutMs: 120_000,
-      maxBytes: 64 * 1024,
-      env,
-      windowsHide: true,
-    }),
-}
-const makeOwner = (profile: string | null) => createSelectedRoamHost({ ...options, profile })
+const manifestFile = resolve(manifestArg)
 function check(condition: unknown, description: string): asserts condition {
   if (!condition) throw new Error(`selected-host qualification failed: ${description}`)
 }
-const first = makeOwner(null)
-let second = makeOwner('other')
-let cleanupConfirmed = false
-try {
-  check((await first.discover()).state === 'fresh', 'fresh profile')
-  check((await second.discover()).state === 'fresh', 'fresh named profile')
-  const a = await first.start()
-  check(a, 'default start and native status')
-  const b = await second.start()
-  check(b, 'named start and native status')
-  check(a.port !== b.port && a.instanceId !== b.instanceId, 'distinct profiles')
-  check((await first.start())?.generation === a.generation, 'duplicate start')
-  check((await first.refresh())?.generation === a.generation, 'stable generation')
-  const restarted = await first.restart()
-  check(
-    restarted && restarted.instanceId === a.instanceId && restarted.generation !== a.generation,
-    'restart rotation'
+
+type Action = 'fresh' | 'restart' | 'reopen' | 'cleanup'
+type Receipt = Readonly<{ host?: LocalRoamHostBinding; restarted?: LocalRoamHostBinding }>
+function sameScope(a: LocalRoamHostBinding, b: LocalRoamHostBinding): boolean {
+  return (
+    a.scope.accountId === b.scope.accountId &&
+    a.scope.workspaceId === b.scope.workspaceId &&
+    a.scope.runtimeNodeId === b.scope.runtimeNodeId
   )
-  check(await first.stop(), 'default stopped')
-  check((await second.refresh())?.generation === b.generation, 'other profile untouched')
-  second.dispose()
-  check(!second.currentHost(), 'background disconnect')
-  second = makeOwner('other')
-  const reopened = await second.refresh()
-  check(
-    reopened?.instanceId === b.instanceId && reopened.generation !== b.generation,
-    'reopen same native instance'
-  )
-  check(await second.stop(), 'named stopped')
-} finally {
-  // Always attempt a scoped native cleanup. Never remove a data root if a
-  // status check cannot confirm both supervisors stopped; disposable runner owns it.
-  const cleanFirst = await first.stop()
-  const cleanSecond = await second.stop()
-  first.dispose()
-  second.dispose()
-  cleanupConfirmed = cleanFirst && cleanSecond
-  if (cleanupConfirmed) rmSync(root, { recursive: true })
 }
-check(cleanupConfirmed, 'cleanup confirmed')
-console.log(
-  JSON.stringify({
-    profiles: 2,
-    duplicateStart: true,
-    restart: true,
-    background: true,
-    stopped: true,
+
+async function child(action: Action): Promise<Receipt> {
+  // The child mode is never a standalone lifecycle tool. Prove the
+  // parent's short private scratch layout before any identity or host IO.
+  const root = process.env.ADEA_ROAM_PROBE_ROOT
+  check(
+    root &&
+      dirname(root) === realpathSync('/tmp') &&
+      /^rs\.[A-Za-z0-9]+$/.test(basename(root)) &&
+      (ACTIVE_DESKTOP_PROFILE === null || ACTIVE_DESKTOP_PROFILE === 'other'),
+    'isolated scratch child'
+  )
+  const dataDir = join(root, ACTIVE_DESKTOP_PROFILE === null ? 'a' : 'b')
+  const home = join(root, 'home')
+  const tmp = join(root, 'tmp')
+  const runtime = join(root, 'run')
+  check(
+    desktopDataDir() === dataDir &&
+      process.env.HOME === home &&
+      process.env.TMPDIR === tmp &&
+      process.env.XDG_RUNTIME_DIR === runtime,
+    'exact isolated child paths'
+  )
+  for (const path of [root, dataDir, home, tmp, runtime]) {
+    const stat = lstatSync(path)
+    check(
+      stat.isDirectory() &&
+        realpathSync(path) === path &&
+        stat.uid === process.getuid?.() &&
+        (stat.mode & 0o077) === 0,
+      'owner-only scratch paths'
+    )
+  }
+  // Each child is a fresh shell profile with its actual persisted local
+  // identity authority and no cloud session or verifier access.
+  const identity = createDesktopIdentityAuthority({
+    dataDir,
+    readSession: () => null,
+    verifier: {
+      async verifySession() {
+        throw new Error('no cloud service in selected-host qualification')
+      },
+      async verifyNodeEligibility() {
+        throw new Error('no cloud service in selected-host qualification')
+      },
+    },
   })
-)
+  const release = {
+    releaseRoot,
+    manifest: JSON.parse(readFileSync(manifestFile, 'utf8')) as unknown,
+    packageMetadata: JSON.parse(
+      readFileSync(
+        join(releaseRoot, 'node_modules', '@earendil-works', 'pi-roam', 'package.json'),
+        'utf8'
+      )
+    ) as unknown,
+  }
+  check(identity.identityKind() === 'guest', 'real device-local identity')
+  check(!createDesktopRoamHost({ identity, clientOnly: false }), 'missing stage is disabled')
+  check(!createDesktopRoamHost({ release, identity, clientOnly: true }), 'client-only is disabled')
+  const owner = createDesktopRoamHost({ release, identity, clientOnly: false })
+  check(owner, 'trusted staged release composition')
+  try {
+    check(!owner.currentHost(), 'opening does not select or launch')
+    if (action === 'fresh') {
+      const discovery = await owner.discover()
+      check(
+        discovery.state === 'fresh' && discovery.name === (ACTIVE_DESKTOP_PROFILE ?? 'default'),
+        'profile-owned fresh discovery'
+      )
+      const host = await owner.start()
+      check(host, 'actual release started')
+      identity.assertCommandScope(host.scope)
+      identity.assertLocalNodeEligible()
+      check((await owner.start())?.generation === host.generation, 'duplicate start')
+      check((await owner.refresh())?.generation === host.generation, 'stable generation')
+      owner.dispose()
+      check(!owner.currentHost(), 'background disconnect')
+      return { host }
+    }
+    if (action === 'cleanup') {
+      check(await owner.quit(), 'scoped cleanup')
+      return {}
+    }
+    const host = await owner.refresh()
+    check(host, 'existing profile reopened')
+    identity.assertCommandScope(host.scope)
+    const inFlight = owner.refresh()
+    check(!(await owner.quit()), 'overlapping quit refused')
+    check((await inFlight)?.generation === host.generation, 'selection survives refused quit')
+    const restarted = action === 'restart' ? await owner.restart() : undefined
+    if (action === 'restart') {
+      check(
+        restarted &&
+          restarted.instanceId === host.instanceId &&
+          restarted.generation !== host.generation &&
+          sameScope(host, restarted),
+        'restart rotation'
+      )
+    }
+    check(await owner.quit(), 'verified native quit')
+    check(!owner.currentHost() && !(await owner.start()), 'retired owner cannot start')
+    return { host, ...(restarted ? { restarted } : {}) }
+  } finally {
+    owner.dispose()
+  }
+}
+
+if (childAction) {
+  check(
+    childAction === 'fresh' ||
+      childAction === 'restart' ||
+      childAction === 'reopen' ||
+      childAction === 'cleanup',
+    'supported child action'
+  )
+  // Only the isolated parent reads these disposable identifiers; the final
+  // public job receipt contains booleans, never paths, ports or credentials.
+  console.log(JSON.stringify(await child(childAction)))
+} else {
+  const root = realpathSync(mkdtempSync('/tmp/rs.'))
+  const home = join(root, 'home')
+  const tmp = join(root, 'tmp')
+  const runtime = join(root, 'run')
+  const firstDir = join(root, 'a')
+  const secondDir = join(root, 'b')
+  for (const dir of [home, tmp, runtime, firstDir, secondDir]) mkdirSync(dir, { mode: 0o700 })
+
+  async function runProfile(profile: string | null, action: Action): Promise<Receipt> {
+    const result = await captureOutput(
+      [process.execPath, import.meta.path, releaseRoot, manifestFile, action],
+      {
+        timeoutMs: 180_000,
+        maxBytes: 64 * 1024,
+        env: buildComponentEnv(process.env, {
+          HOME: home,
+          TMPDIR: tmp,
+          XDG_RUNTIME_DIR: runtime,
+          ADEA_DATA_DIR: profile === null ? firstDir : secondDir,
+          ADEA_PROFILE: profile ?? '',
+          ADEA_ROAM_PROBE_ROOT: root,
+        }),
+        windowsHide: true,
+      }
+    )
+    check(result.exitCode === 0, `disposable profile operation: ${action}`)
+    return JSON.parse(result.stdout) as Receipt
+  }
+
+  let cleanupConfirmed = false
+  try {
+    const { host: first } = await runProfile(null, 'fresh')
+    const { host: second } = await runProfile('other', 'fresh')
+    check(
+      first &&
+        second &&
+        first.port !== second.port &&
+        first.instanceId !== second.instanceId &&
+        !sameScope(first, second),
+      'separate active profile identities and instances'
+    )
+    const { host: firstReopened, restarted } = await runProfile(null, 'restart')
+    check(
+      firstReopened &&
+        restarted &&
+        firstReopened.instanceId === first.instanceId &&
+        firstReopened.generation !== first.generation &&
+        sameScope(first, firstReopened),
+      'default profile reopen and restart'
+    )
+    const { host: secondReopened } = await runProfile('other', 'reopen')
+    check(
+      secondReopened &&
+        secondReopened.instanceId === second.instanceId &&
+        secondReopened.generation !== second.generation &&
+        secondReopened.port === second.port &&
+        sameScope(second, secondReopened),
+      'other profile untouched'
+    )
+  } finally {
+    // Attempt both scoped native cleanups even if one is unavailable. Never
+    // remove the data root if either supervisor cannot be confirmed stopped.
+    const cleanFirst = await runProfile(null, 'cleanup').then(
+      () => true,
+      () => false
+    )
+    const cleanSecond = await runProfile('other', 'cleanup').then(
+      () => true,
+      () => false
+    )
+    cleanupConfirmed = cleanFirst && cleanSecond
+    if (cleanupConfirmed) rmSync(root, { recursive: true })
+  }
+  check(cleanupConfirmed, 'cleanup confirmed')
+  console.log(
+    JSON.stringify({
+      profiles: 2,
+      duplicateStart: true,
+      restart: true,
+      background: true,
+      stopped: true,
+      accountlessScope: true,
+      explicitQuit: true,
+    })
+  )
+}

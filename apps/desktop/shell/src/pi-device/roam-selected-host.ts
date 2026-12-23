@@ -350,19 +350,36 @@ export function createSelectedRoamHost(options: Options) {
       return assign(next, expected)
     })
 
-  const stop = () =>
+  async function stopSelected(started: number, expected: Scope): Promise<boolean> {
+    const previous = await observe(started, expected)
+    guard(started, expected)
+    selected = undefined
+    if (previous.kind === 'fresh' || previous.kind === 'stopped') return true
+    if (previous.kind !== 'running') return false
+    const result = await invoke(previous.instance.path, 'stop', '--wait', '10')
+    guard(started, expected)
+    if (result.exitCode !== 0 || instance()?.identity !== previous.instance.identity) return false
+    const next = await observe(started, expected)
+    guard(started, expected)
+    return next.kind === 'stopped'
+  }
+
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    invalidate()
+    unsubscribe()
+  }
+
+  const stop = () => exclusive(false, stopSelected)
+  // Retire this owner inside the same lifecycle operation as the confirmed
+  // stop, before another start can be admitted. An unconfirmed stop must be
+  // reported, not silently treated as a successful quit.
+  const quit = () =>
     exclusive(false, async (started, expected) => {
-      const previous = await observe(started, expected)
-      guard(started, expected)
-      selected = undefined
-      if (previous.kind === 'fresh' || previous.kind === 'stopped') return true
-      if (previous.kind !== 'running') return false
-      const result = await invoke(previous.instance.path, 'stop', '--wait', '10')
-      guard(started, expected)
-      if (result.exitCode !== 0 || instance()?.identity !== previous.instance.identity) return false
-      const next = await observe(started, expected)
-      guard(started, expected)
-      return next.kind === 'stopped'
+      if (!(await stopSelected(started, expected))) return false
+      dispose()
+      return true
     })
 
   return {
@@ -387,13 +404,9 @@ export function createSelectedRoamHost(options: Options) {
     start,
     restart,
     stop,
+    quit,
     // Background choice: release backend ownership and invalidate admission;
     // supervisor remains running. Quit uses explicit successful stop first.
-    dispose() {
-      if (disposed) return
-      disposed = true
-      invalidate()
-      unsubscribe()
-    },
+    dispose,
   }
 }

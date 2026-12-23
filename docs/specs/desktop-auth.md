@@ -753,8 +753,16 @@ An observation is bound to the current local identity scope and an opaque select
 instance and launch generation. Identity changes, replacement, overlapping lifecycle
 operations or status ambiguity deny admission. Consumers refresh before and after
 native identity reads; a cached host is not a credential or authorization proof.
+The trusted desktop composition takes the active process profile and the same
+data directory used by the canonical desktop identity. It requires an independently
+verified staged release from the packaging owner; absent a stage or in client-only
+mode it creates no owner. A named profile may not alias the default install's
+directory. Opening the owner does not launch or select anything.
+
 Explicit background disposal releases selection without stopping Roam; an explicit
-stop succeeds only after native stopped status. Windows remains unavailable until
-owner ACL and released runtime qualification can establish the same guarantee. No
-production launch registration, renderer command, or independent-instance adoption is
-introduced by this owner.
+stop succeeds only after native stopped status. Quit retires the owner within the
+same exclusive confirmed stop, so it cannot admit a new start. A refused quit stays
+unconfirmed. Shell startup/exit registration remains gated on release supply and
+platform qualification. Windows remains unavailable until owner ACL and released
+runtime qualification can establish the same guarantee. No renderer command or
+independent-instance adoption is introduced by this owner.
