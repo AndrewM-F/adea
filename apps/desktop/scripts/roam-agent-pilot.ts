@@ -14,15 +14,20 @@ type PageRead =
   | { kind: 'contract_error' }
   | { kind: 'failed' }
 
+type SessionDiscovery =
+  | { kind: 'sessions'; value: unknown }
+  | { kind: 'unavailable' | 'contract_error' }
+
 const unavailable = (): LocalAgentResponse => ({
   handled: true,
   status: 503,
   body: { code: 'workspace_unavailable' },
 })
 
-/** @public One opt-in disposable session, bound by the caller to its signed-in reader.
+/** @public One opt-in disposable workspace, bound by the caller to its signed-in reader.
  * The installed SDK checks its page schema and current read tick. The pilot has
- * no write methods, network fallback, session lookup or persisted projection.
+ * no write methods, network fallback or persisted projection. Discovery is
+ * separately supplied by the caller's signed-in, mapped-workspace reader.
  */
 export function createRoamPilotPort(
   options: Readonly<{
@@ -30,10 +35,12 @@ export function createRoamPilotPort(
     workspaceId: string
     currentWorkspaceId: () => string | undefined
     read: (query: unknown) => Promise<PageRead>
+    discover?: () => Promise<SessionDiscovery>
   }>
 ): Pick<LocalAgentPort, 'request'> {
-  const { enabled, workspaceId, currentWorkspaceId, read } = options
+  const { enabled, workspaceId, currentWorkspaceId, read, discover } = options
   const expected = `/v1/workspaces/${encodeURIComponent(workspaceId)}/roam-pilot`
+  const discoveryPath = `${expected}/sessions`
   const current = () => enabled && currentWorkspaceId() === workspaceId
   return {
     async request(request: LocalAgentRequest): Promise<LocalAgentResponse> {
@@ -50,9 +57,16 @@ export function createRoamPilotPort(
         url.username ||
         url.password ||
         url.hash ||
-        url.pathname !== expected
+        (url.pathname !== expected && url.pathname !== discoveryPath)
       )
         return unavailable()
+
+      if (url.pathname === discoveryPath) {
+        if (url.search || !discover) return unavailable()
+        const result = await discover().catch(() => ({ kind: 'unavailable' as const }))
+        if (!current() || result.kind !== 'sessions') return unavailable()
+        return { handled: true, status: 200, body: result.value }
+      }
 
       const value = url.searchParams.get('query')
       if (value === null || value.length > 512 || Array.from(url.searchParams).length !== 1)
