@@ -8,6 +8,7 @@ import {
   summarizeFirstReply,
   summarizePhaseSamples,
   type FirstReplyDimensions,
+  type FirstReplyTrace,
 } from '../src/first-reply-latency'
 
 const DIMENSIONS: FirstReplyDimensions = {
@@ -178,4 +179,50 @@ test('reports host-only provider text separately from actual visible replies', (
   expect(hostOnly!.total.samples).toBe(0)
   expect(hostOnly!.total.p50).toBeNaN()
   expect(formatFirstReplyReport([hostOnly!])).toContain('| 0 | n/a | n/a | 1 | 100.00 | 100.00 |')
+})
+
+test('invalid offsets do not count as successful visible replies or mix with partial cold turns', () => {
+  const visible: FirstReplyTrace = {
+    key: 'sample',
+    dimensions: DIMENSIONS,
+    outcome: 'replied',
+    marks: { submit: 0, first_visible_text: 25 },
+  }
+  const invalid = [-1, Number.NaN, Number.POSITIVE_INFINITY].map((offset) => ({
+    ...visible,
+    marks: { submit: 0, first_visible_text: offset },
+  }))
+  const partial: FirstReplyTrace = {
+    ...visible,
+    dimensions: { ...DIMENSIONS, start: 'cold' },
+    outcome: 'timeout',
+    marks: { submit: 0, accepted: 5 },
+  }
+  const [warm, cold] = summarizeFirstReply([visible, ...invalid, partial])
+  expect(warm).toMatchObject({ samples: 1, replied: 1, total: { samples: 1, p50: 25 } })
+  expect(cold).toMatchObject({ samples: 1, replied: 0, timedOut: 1, total: { samples: 0 } })
+})
+
+test('an imported success needs its terminal observation and does not skew timeout rate', () => {
+  const ticket: FirstReplyTrace = {
+    key: 'receipt',
+    dimensions: DIMENSIONS,
+    outcome: 'replied',
+    marks: { submit: 0, first_visible_text: 0 },
+  }
+  const [result] = summarizeFirstReply([
+    ticket,
+    { ...ticket, marks: { submit: 0 } },
+    { ...ticket, outcome: 'published', marks: { submit: 0 } },
+    { ...ticket, outcome: 'published', marks: { submit: 0, first_provider_text: 8 } },
+    { ...ticket, outcome: 'timeout', marks: { submit: 0 } },
+  ])
+  expect(result).toMatchObject({
+    samples: 3,
+    replied: 1,
+    timedOut: 1,
+    timeoutRate: 1 / 3,
+    total: { samples: 1, p50: 0 },
+    provider: { samples: 1, p50: 8 },
+  })
 })

@@ -272,6 +272,14 @@ export function summarizeFirstReply(
 ): readonly FirstReplyScenarioSummary[] {
   const groups = new Map<string, FirstReplyTrace[]>()
   for (const trace of traces) {
+    // Imported receipts can contain invalid offsets. Do not count those as benchmarked turns.
+    if (
+      trace.marks.submit !== 0 ||
+      (trace.outcome === 'replied' && trace.marks.first_visible_text === undefined) ||
+      (trace.outcome === 'published' && trace.marks.first_provider_text === undefined) ||
+      Object.values(trace.marks).some((offset) => !Number.isFinite(offset) || offset < 0)
+    )
+      continue
     const scenario = firstReplyScenario(trace.dimensions)
     const list = groups.get(scenario) ?? []
     list.push(trace)
