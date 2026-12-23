@@ -139,3 +139,26 @@ test('unavailable keychain or failed durable readback never yields a binding', a
     unavailable(await gate.read(signal(), async () => assert.fail('missing credential')))
   }
 })
+
+test('cancelled durable handoff does not leave a reusable credential', async () => {
+  let value: string | undefined
+  const abort = new AbortController()
+  const gate = createRoamIdentityBinding({
+    keychain: {
+      get: () => value,
+      set: (_, next) => {
+        value = next
+        abort.abort()
+      },
+      delete: () => {
+        value = undefined
+      },
+    },
+    currentHost: () => host,
+    ensureEligible: async () => {},
+    verifyNative: async () => person,
+  })
+  unavailable(await gate.bind('synthetic-credential', abort.signal))
+  assert.equal(value, undefined)
+  unavailable(await gate.read(signal(), async () => assert.fail('cancelled handoff reused')))
+})
