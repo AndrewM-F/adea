@@ -1,0 +1,240 @@
+// Backend-only identity binding of an already verified local Roam instance.
+// The desktop's existing scope/device authority and OS keychain remain owners.
+// No renderer endpoint, startup registration, network fallback or write
+// admission is provided by this module.
+import type { DesktopAuthKeychainPort } from '../desktop-auth-store'
+import type { Scope } from '../dev-runtime/channel/identity'
+
+/** Declare this account in a dedicated profile-scoped OS credential port. */
+export const ROAM_NATIVE_SIGN_IN_ACCOUNT = 'roam-native-sign-in-v1'
+
+export type LocalRoamHostBinding = Readonly<{
+  // Trusted shell's verified instance identity and current launch generation;
+  // the port alone cannot identify an instance.
+  instanceId: string
+  generation: string
+  port: number
+  scope: Scope
+}>
+
+export type NativeRoamPerson = Readonly<{
+  personId: string
+  signInId: string
+  owner: boolean
+}>
+
+type Mapping = Readonly<{
+  instanceId: string
+  scope: Scope
+  personId: string
+  signInId: string
+  credential: string
+}>
+
+type Result<A> = { kind: 'available'; value: A } | { kind: 'unavailable' }
+type NativeRead<A> = (
+  host: LocalRoamHostBinding,
+  credential: string,
+  signal: AbortSignal
+) => Promise<{ identity: NativeRoamPerson; value: A } | undefined>
+
+const unavailable = { kind: 'unavailable' } as const
+const nonempty = (x: unknown): x is string =>
+  typeof x === 'string' && x.length > 0 && x.length <= 4096
+
+function sameScope(left: Scope, right: Scope): boolean {
+  return (
+    left.accountId === right.accountId &&
+    left.workspaceId === right.workspaceId &&
+    left.runtimeNodeId === right.runtimeNodeId
+  )
+}
+
+function validScope(scope: unknown): scope is Scope {
+  if (!scope || typeof scope !== 'object') return false
+  const s = scope as Partial<Scope>
+  return nonempty(s.accountId) && nonempty(s.workspaceId) && nonempty(s.runtimeNodeId)
+}
+
+function sameHost(left: LocalRoamHostBinding, right: LocalRoamHostBinding | undefined): boolean {
+  return (
+    !!right &&
+    left.instanceId === right.instanceId &&
+    left.generation === right.generation &&
+    left.port === right.port &&
+    sameScope(left.scope, right.scope)
+  )
+}
+
+function validHost(host: LocalRoamHostBinding | undefined): host is LocalRoamHostBinding {
+  return (
+    !!host &&
+    nonempty(host.instanceId) &&
+    nonempty(host.generation) &&
+    Number.isInteger(host.port) &&
+    host.port >= 1 &&
+    host.port <= 65535 &&
+    validScope(host.scope)
+  )
+}
+
+function validIdentity(identity: NativeRoamPerson | undefined): identity is NativeRoamPerson {
+  return (
+    !!identity &&
+    nonempty(identity.personId) &&
+    nonempty(identity.signInId) &&
+    typeof identity.owner === 'boolean'
+  )
+}
+
+function parseBinding(value: string | undefined): Mapping | undefined {
+  if (!value) return undefined
+  const m: Partial<Mapping> | null = JSON.parse(value)
+  if (
+    !m ||
+    !nonempty(m.instanceId) ||
+    !validScope(m.scope) ||
+    !nonempty(m.personId) ||
+    !nonempty(m.signInId) ||
+    !nonempty(m.credential)
+  ) {
+    return undefined
+  }
+  return {
+    instanceId: m.instanceId,
+    scope: m.scope,
+    personId: m.personId,
+    signInId: m.signInId,
+    credential: m.credential,
+  }
+}
+
+/** @public Composition seam, not a renderer API. The current host and
+ * eligibility must come from the trusted desktop owner and verified launch.
+ * Native adapter runs the read AND checks its identity on the same live
+ * connection, not from caller assertions or a cached proof. This is a
+ * read-only surface; Control Plane owns side-effect admission separately.
+ */
+export function createRoamIdentityBinding(
+  options: Readonly<{
+    keychain: DesktopAuthKeychainPort
+    currentHost: () => LocalRoamHostBinding | undefined
+    ensureEligible: (scope: Scope) => Promise<void>
+    verifyNative: (
+      host: LocalRoamHostBinding,
+      credential: string,
+      signal: AbortSignal
+    ) => Promise<NativeRoamPerson | undefined>
+  }>
+) {
+  const { keychain, currentHost, ensureEligible, verifyNative } = options
+  const account = ROAM_NATIVE_SIGN_IN_ACCOUNT
+  const current = (host: LocalRoamHostBinding, signal: AbortSignal) =>
+    !signal.aborted && sameHost(host, currentHost())
+  const settled = async () => {
+    await keychain.flushed?.()
+  }
+  let changing = false
+  let epoch = 0
+
+  // Bind only through an explicit trusted native sign-in handoff. The token
+  // must come from the selected host, never from renderer messages. Explicit
+  // re-sign-in replaces an active profile binding; no payer or grant is minted.
+  async function bind(credential: string, signal: AbortSignal): Promise<Result<NativeRoamPerson>> {
+    if (changing || !nonempty(credential) || signal.aborted) return unavailable
+    changing = true
+    epoch++
+    try {
+      const host = currentHost()
+      if (!validHost(host)) return unavailable
+      await ensureEligible(host.scope)
+      if (!current(host, signal)) return unavailable
+      const native = await verifyNative(host, credential, signal)
+      if (!validIdentity(native) || !current(host, signal)) return unavailable
+      await ensureEligible(host.scope)
+      if (!current(host, signal)) return unavailable
+      const value = JSON.stringify({
+        instanceId: host.instanceId,
+        scope: host.scope,
+        personId: native.personId,
+        signInId: native.signInId,
+        credential,
+      } satisfies Mapping)
+      await settled()
+      if (!current(host, signal)) return unavailable
+      keychain.set(account, value)
+      await settled()
+      if (keychain.get(account) !== value || !current(host, signal)) return unavailable
+      return { kind: 'available', value: native }
+    } catch {
+      return unavailable
+    } finally {
+      changing = false
+    }
+  }
+
+  async function read<A>(signal: AbortSignal, nativeRead: NativeRead<A>): Promise<Result<A>> {
+    if (changing || signal.aborted) return unavailable
+    const started = epoch
+    try {
+      const host = currentHost()
+      if (!validHost(host)) return unavailable
+      await settled()
+      const raw = keychain.get(account)
+      const mapping = parseBinding(raw)
+      if (
+        !mapping ||
+        mapping.instanceId !== host.instanceId ||
+        !sameScope(mapping.scope, host.scope)
+      ) {
+        return unavailable
+      }
+      await ensureEligible(host.scope)
+      if (changing || epoch !== started || !current(host, signal)) return unavailable
+      const response = await nativeRead(host, mapping.credential, signal)
+      if (
+        !response ||
+        !validIdentity(response.identity) ||
+        response.identity.personId !== mapping.personId ||
+        response.identity.signInId !== mapping.signInId ||
+        changing ||
+        epoch !== started ||
+        !current(host, signal)
+      ) {
+        return unavailable
+      }
+      await ensureEligible(host.scope)
+      await settled()
+      if (
+        changing ||
+        epoch !== started ||
+        !current(host, signal) ||
+        keychain.get(account) !== raw
+      ) {
+        return unavailable
+      }
+      return { kind: 'available', value: response.value }
+    } catch {
+      return unavailable
+    }
+  }
+
+  // The host owner performs native revocation separately, then removes the
+  // local credential. While removal is pending nothing is admitted.
+  async function clear(): Promise<boolean> {
+    if (changing) return false
+    changing = true
+    epoch++
+    try {
+      await settled()
+      keychain.delete(account)
+      await settled()
+      return keychain.get(account) === undefined
+    } catch {
+      return false
+    } finally {
+      changing = false
+    }
+  }
+  return { bind, read, clear }
+}
