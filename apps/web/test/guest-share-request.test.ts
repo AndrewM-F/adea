@@ -146,7 +146,7 @@ const json = (body: unknown, method = 'POST') =>
   new Request('https://adea.test/api', {
     method,
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
+    ...(method === 'GET' || method === 'HEAD' ? {} : { body: JSON.stringify(body) }),
   })
 
 async function share(store: GuestShareStore, clock: { now: Date }, allowFeedback = true) {

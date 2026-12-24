@@ -44,7 +44,7 @@
     }
   },
   "scripts": {
-    "lint": "oxlint",
+    "lint": "bun lint",
     "build": "vite build && tsc -p tsconfig.json --emitDeclarationOnly",
     "dev": "vite build --watch",
     "test": "bun ../../scripts/orchestration/run-with-defaults.ts ADEA_TEST_TIMEOUT_MS=5000 -- bun test --timeout={ADEA_TEST_TIMEOUT_MS} --conditions=browser --preload @adea-ai/ui/testing/solid-transform tests/unit",

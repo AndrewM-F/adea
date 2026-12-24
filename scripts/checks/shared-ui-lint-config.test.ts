@@ -46,10 +46,14 @@ function hasConsumerSuppression(source: string, fileName = 'consumer.tsx'): bool
 
 describe('shared UI lint configuration', () => {
   test('consumer enforcement has no path exemptions', () => {
-    const config = JSON.parse(readFileSync(resolve(root, '.oxlintrc.json'), 'utf8')) as {
-      rules: Record<string, unknown>
-      overrides?: { rules?: Record<string, unknown> }[]
-    }
+    const config = (
+      Bun.TOML.parse(readFileSync(resolve(root, 'bunfig.toml'), 'utf8')) as {
+        lint: {
+          rules: Record<string, unknown>
+          overrides?: { rules?: Record<string, unknown> }[]
+        }
+      }
+    ).lint
     for (const name of [
       'no-raw-interactive-elements',
       'no-primitive-library-imports',
@@ -197,16 +201,8 @@ describe('shared UI lint configuration', () => {
     )
 
     const result = spawnSync(
-      resolve(root, 'node_modules/.bin/oxlint'),
-      [
-        '--config',
-        resolve(root, '.oxlintrc.json'),
-        '--threads',
-        '1',
-        '--format',
-        'json',
-        sourcePath,
-      ],
+      process.execPath,
+      ['lint', '--no-script', '--threads', '1', '--format', 'json', sourcePath],
       { cwd: root, encoding: 'utf8' }
     )
 

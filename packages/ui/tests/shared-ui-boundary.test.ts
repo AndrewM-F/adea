@@ -113,7 +113,9 @@ describe('private application UI boundary', () => {
 
   test('keeps consumer controls and appearance free of path exemptions', () => {
     type Override = { files: string[]; rules: Record<string, string> }
-    const config = JSON.parse(repositoryFile('.oxlintrc.json')) as { overrides?: Override[] }
+    const config =
+      (Bun.TOML.parse(repositoryFile('bunfig.toml')) as { lint?: { overrides?: Override[] } })
+        .lint ?? {}
     const overrides = config.overrides ?? []
     const rawInteractiveExemptions = overrides.flatMap(({ files, rules }) =>
       rules['adea/no-raw-interactive-elements'] === 'off' ? files : []

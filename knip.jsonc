@@ -20,6 +20,7 @@
         "*.config.ts",
       ],
       "ignoreDependencies": [
+        "@shadcn/lint",
         // Code Foundry is the CI runtime, invoked by the workflows.
         "code-foundry",
         // apps/web/postcss.config.mjs and the Vite configs load it.
