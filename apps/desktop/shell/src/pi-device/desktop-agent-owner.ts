@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
-export type DesktopAgentOwner = 'legacy' | 'roam' | 'disabled'
+type DesktopAgentOwner = 'legacy' | 'roam' | 'disabled'
 
 /** Only the compiled, nonshipping Roam qualification build requests Roam.
  * Client-only mode never silently selects a different owner. */
@@ -59,4 +59,27 @@ export function assertFreshRoamQualificationProfile(
   } catch {
     throw new Error('Roam qualification requires a fresh private canonical data directory')
   }
+}
+
+// Only the accountless qualification bootstrap, fixed read status and its
+// exclusive local Agent adapter may reach the bridge command registry.
+const ROAM_QUALIFICATION_COMMANDS = new Set([
+  'adea_app_version',
+  'capability_snapshot',
+  'desktop_auth_attempt_load',
+  'desktop_dev_runtime_status',
+  'desktop_identity_scope',
+  'desktop_identity_startup_scope',
+  'desktop_preferences_snapshot',
+  'desktop_prompt_link_take',
+  'desktop_startup_marks',
+  'desktop_temporary_workspace_load',
+  'desktop_user_session_load',
+  'local_agent_request',
+  'system_theme_snapshot',
+  'window_opacity_snapshot',
+])
+
+export function roamQualificationAllowsInvoke(command: string): boolean {
+  return ROAM_QUALIFICATION_COMMANDS.has(command)
 }

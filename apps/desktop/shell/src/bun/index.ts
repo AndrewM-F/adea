@@ -42,11 +42,7 @@ import {
 } from '../cloud-proxy'
 import { appWindowIdOf, createAppWindows, type AppWindowFrame } from '../app-windows'
 import { createPickerRunner, createWindowCaptureHost } from '../window-capture'
-import {
-  electrobunBeforeQuitEvents,
-  electrobunDisplays,
-  electrobunGlobalShortcuts,
-} from '../app-window-native'
+import { electrobunDisplays, electrobunGlobalShortcuts } from '../app-window-native'
 import { createMacPermissionService } from '../desktop-permissions'
 import { envPath } from '../env-path'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
@@ -262,9 +258,11 @@ import {
 import { piHostWorkspaceFolders } from '../pi-device/workspace-folders'
 import {
   assertFreshRoamQualificationProfile,
+  roamQualificationAllowsInvoke,
   selectDesktopAgentOwner,
 } from '../pi-device/desktop-agent-owner'
 import { createDesktopRoamHost } from '../pi-device/roam-desktop-host'
+import { openDesktopRoamReadPilot } from '../pi-device/roam-desktop-read-pilot'
 import { createRoamShellLifecycle } from '../pi-device/roam-shell-lifecycle'
 import {
   loadPackagedRoamRelease,
@@ -430,7 +428,9 @@ const SHELL_ORIGIN = `http://127.0.0.1:${PORT}`
 // Linux has no open-url event: its URLs arrive from the registered handler through the instance
 // socket (url-scheme.ts), or as a launch argument, and join the same channel.
 const linuxOpenUrls = createOpenUrlSource()
-const authCallbackChannel = createDesktopAuthCallbackChannel(withOpenUrlSource(app, linuxOpenUrls))
+const authCallbackChannel = roamQualificationRequested
+  ? undefined
+  : createDesktopAuthCallbackChannel(withOpenUrlSource(app, linuxOpenUrls))
 // macOS delivers the standard key equivalents (copy, paste, quit, hide) through
 // the application menu; without one the window has none of them.
 installStandardApplicationMenu({
@@ -563,6 +563,13 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
               (await handlePiDeviceDecisionRequest(request, localContext))
             return local ?? cloud(request)
           }
+          // The qualification app has no App Library or remote catalog.
+          if (
+            agentOwner === 'roam' &&
+            (url.pathname.startsWith(APP_ICON_ROUTE_PREFIX) ||
+              url.pathname.startsWith(APP_ROUTE_PREFIX))
+          )
+            return Response.json({ code: 'roam_qualification_local_only' }, { status: 503 })
           // Catalog icons the App Library shows, checked against the hash their catalog pins.
           if (url.pathname.startsWith(APP_ICON_ROUTE_PREFIX))
             return await appPackages.serveIcon(url.pathname)
@@ -653,6 +660,8 @@ if (nativeAcceptanceProfile) {
     partition: view.partition,
   })
   console.info(`adea-installed-acceptance-sdk-partition-evidence ${JSON.stringify(sdkEvidence)}`)
+  if (agentOwner === 'roam')
+    shellLog('desktop shell: Roam qualification native browser partition acknowledged')
 }
 // Appearance › Window Opacity: the window fades (Linux) or the page is layered (macOS, Windows),
 // at the person's pick or the desktop's own choice (Omarchy). Hyprland fades focused and unfocused
@@ -694,8 +703,8 @@ nativeWindow.on('blur', () => {
 desktopShellWindow = nativeWindow
 // The main window closing ends the app's windows: pop-outs close too and reopen at the next start.
 nativeWindow.on('close', () => {
-  appWindows.closeAllForQuit()
   if (agentOwner === 'roam') requestQualificationQuit()
+  appWindows.closeAllForQuit()
 })
 startupMark('window-created')
 // The developer app's launcher keeps its progress window up until this line reaches its log.
@@ -859,10 +868,16 @@ let notificationPublisher: RunNotificationPublisher | undefined
 
 // The authenticated scope authority: the verified (account, workspace,
 // runtime node) binding plus bounded-TTL runtime-node eligibility.
-const identityVerifier = createCloudIdentityVerifier({
-  cloudOrigin: CLOUD_ORIGIN,
-  shellOrigin: SHELL_ORIGIN,
-})
+const identityVerifier =
+  agentOwner === 'roam'
+    ? {
+        verifySession: async () => refuseRoamQualificationCredential(),
+        verifyNodeEligibility: async () => refuseRoamQualificationCredential(),
+      }
+    : createCloudIdentityVerifier({
+        cloudOrigin: CLOUD_ORIGIN,
+        shellOrigin: SHELL_ORIGIN,
+      })
 // The one auth store: the client saves its signed-in session through the command surface into the
 // Keychain, and every identity consumer reads it back through this same loader. No session is local
 // mode; a Keychain failure fails closed.
@@ -871,13 +886,13 @@ const identityVerifier = createCloudIdentityVerifier({
 // left no trace on Windows, where the console is not captured.
 // The accountless qualification never even queries the operator's native credential
 // store. Its deliberately empty port cannot be used for sign-in or credential mutation.
-const refuseQualificationCredentialMutation = (): never => {
-  throw new Error('credential mutation unavailable in Roam qualification')
+function refuseRoamQualificationCredential(): never {
+  throw new Error('credential access unavailable in Roam qualification')
 }
 const accountlessQualificationKeychain = (): DesktopAuthKeychainPort & { problem: null } => ({
   get: () => undefined,
-  set: refuseQualificationCredentialMutation,
-  delete: refuseQualificationCredentialMutation,
+  set: refuseRoamQualificationCredential,
+  delete: refuseRoamQualificationCredential,
   problem: null,
 })
 const authKeychain =
@@ -905,12 +920,15 @@ shellLog(`desktop shell: ${describeSavedSignIn(() => authStore.loadUserSession()
 const loadDesktopSession = createDesktopSessionLoader(authStore)
 // Every window's sign-in refresh runs here, so a page reload or a second window cannot lose the
 // rotated credential and sign the app out on the next start.
-const sessionRefresher = createDesktopSessionRefresher({
-  cloudOrigin: CLOUD_ORIGIN,
-  shellOrigin: SHELL_ORIGIN,
-  load: loadDesktopSession,
-  save: (session) => authStore.saveUserSession(session),
-})
+const sessionRefresher =
+  agentOwner === 'roam'
+    ? undefined
+    : createDesktopSessionRefresher({
+        cloudOrigin: CLOUD_ORIGIN,
+        shellOrigin: SHELL_ORIGIN,
+        load: loadDesktopSession,
+        save: (session) => authStore.saveUserSession(session),
+      })
 const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,
   verifier: identityVerifier,
@@ -923,6 +941,9 @@ const roamHost = roamQualification
 if (agentOwner === 'roam' && !roamHost)
   throw new Error('Roam qualification selected host unavailable')
 const roamLifecycle = roamHost ? createRoamShellLifecycle(roamHost) : undefined
+let roamReadPilot: Awaited<ReturnType<typeof openDesktopRoamReadPilot>>
+let roamCompositionOpening: Promise<void> | undefined
+let roamStopping = false
 const presentedRuntimeSession = createPresentedRuntimeSession({
   currentScope: () => identity.currentScope(),
   resolveSession: (id) => host?.projectSession?.getSession(id),
@@ -984,8 +1005,8 @@ if (agentOwner !== 'roam') migrateRetiredUpdateChannel(join(DATA_DIR, 'desktop-s
 // An updater that cannot start must not stop the shell: it reports updates as
 // unavailable for this run instead. An update whose Pi host cannot reopen this machine's agent
 // data (the runtime its hosts recorded, pi-device/pi-store-runtime.ts) is held before it downloads.
-const createShippingUpdater = async () =>
-  guardPiRuntimeUpdates(
+async function createShippingUpdater() {
+  return guardPiRuntimeUpdates(
     await createDesktopUpdater({
       release: releaseConfig,
       repository: ADEA_REPOSITORY,
@@ -1021,6 +1042,7 @@ const createShippingUpdater = async () =>
       log: (line) => console.error(`desktop shell: ${line}`),
     }
   )
+}
 const updates =
   agentOwner === 'roam'
     ? createUpdater({
@@ -1222,8 +1244,8 @@ const messagingService = isolatedCredentialServiceName(
   'com.adea.desktop.messaging',
   ACTIVE_DESKTOP_PROFILE
 )
-const createLegacyMessagingSecrets = async () =>
-  process.platform === 'darwin'
+async function createLegacyMessagingSecrets() {
+  return process.platform === 'darwin'
     ? createSystemKeychainPort({ service: messagingService })
     : process.platform === 'linux'
       ? await createPlatformKeychainPort({
@@ -1239,9 +1261,10 @@ const createLegacyMessagingSecrets = async () =>
           return undefined
         })
       : undefined
+}
 const messagingSecrets = agentOwner === 'roam' ? undefined : await createLegacyMessagingSecrets()
-const createLegacyLocalAgent = () =>
-  createDeviceLocalAgent({
+function createLegacyLocalAgent() {
+  return createDeviceLocalAgent({
     dataDir: DATA_DIR,
     credentialStore,
     trustedTaskWorkspaceId: () =>
@@ -1302,6 +1325,7 @@ const createLegacyLocalAgent = () =>
     log: shellLog,
     activity: (event) => void activityDelivery.deliver(event),
   })
+}
 const localAgent = agentOwner === 'roam' ? undefined : createLegacyLocalAgent()
 // Restart the connector from durable opt-ins. A locked vault cannot block desktop startup.
 try {
@@ -1456,7 +1480,7 @@ const windowCapture = createWindowCaptureHost({
   workspaceId: () => identity.currentScope().workspaceId,
   targetWindow: () => lastFocusedAppWindow,
   publish: (event, payload) => gateway.publish(event, payload),
-  shortcuts: electrobunGlobalShortcuts(electrobunBun),
+  shortcuts: agentOwner === 'roam' ? undefined : electrobunGlobalShortcuts(electrobunBun),
 })
 // Prompt links (adea#398): held until the page takes them; announced once the gateway exists.
 let announcePromptLink: () => void = () => undefined
@@ -1467,14 +1491,16 @@ const promptLinkInbox = createPromptLinkInbox({
 })
 // Automations (adea#400, adea#445), answered by this machine's Pi host, never the cloud. The step
 // worker runs an automation's agent steps as Dev sessions here, once a checkout is chosen.
-const automations: ReturnType<typeof createAutomationsHost> | undefined =
+type AutomationsHost = ReturnType<typeof createAutomationsHost>
+type AutomationWorker = ReturnType<typeof createAutomationStepWorker>
+const automations: AutomationsHost | undefined =
   agentOwner === 'roam'
     ? undefined
     : createAutomationsHost({
         host: () => piDevice?.localHost(),
         worker: () => automationStepWorker?.control,
       })
-const automationStepWorker: ReturnType<typeof createAutomationStepWorker> | undefined = automations
+const automationStepWorker: AutomationWorker | undefined = automations
   ? createAutomationStepWorker({
       lane: automations,
       host: () => piDevice?.localHost(),
@@ -1504,7 +1530,7 @@ const standingRules = createStandingRulesHost({ host: () => piDevice?.localHost(
 const baseInvoke = createCommandSurface(DATA_DIR, {
   // Lines worth keeping after the fact, such as why a sign-in did not finish.
   log: shellLog,
-  promptLinks: { take: () => promptLinkInbox.take() },
+  promptLinks: agentOwner === 'roam' ? undefined : { take: () => promptLinkInbox.take() },
   macPermissions,
   appWindows,
   windowCapture,
@@ -1515,7 +1541,12 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   sessionRefresher,
   appVersion: APP_VERSION,
   localAgent,
-  ...(agentOwner === 'roam' ? { exclusiveLocalAgentRequest: () => undefined } : {}),
+  ...(agentOwner === 'roam'
+    ? {
+        exclusiveLocalAgentRequest: (request) =>
+          roamStopping ? undefined : roamReadPilot?.request(request),
+      }
+    : {}),
   relayApprovals: {
     list: relayApprovals.list,
     answer: relayApprovals.answer,
@@ -1549,7 +1580,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   ...(agentOwner === 'roam' ? {} : { cortana: cortanaAddOn }),
   appPackages: agentOwner === 'roam' ? undefined : appPackages,
   updates,
-  cloudOrigin: CLOUD_ORIGIN,
+  cloudOrigin: agentOwner === 'roam' ? undefined : CLOUD_ORIGIN,
   onChatPresentation: (candidate) => presentedRuntimeSession.set(candidate),
   memory: memoryStore,
   authorizedWorkspaceId: () => identity.currentScope().workspaceId,
@@ -1609,12 +1640,14 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
 // as `channel_unauthorized` before the registry capability set is compared.
 const authority = createChannelAuthority({
   assertCommandAllowed: (command) => {
+    if (agentOwner === 'roam') throw new Error('roam_qualification_local_only')
     identity.assertCommandScope(command.scope)
     if (workspaceCleanup?.isPaused(command.scope)) throw new Error('workspace_cleanup_pending')
   },
   shellHost: `127.0.0.1:${PORT}`,
   shellOrigin: SHELL_ORIGIN,
   authorizeCommand: async (command) => {
+    if (agentOwner === 'roam') throw new Error('roam_qualification_local_only')
     identity.assertCommandScope(command.scope)
     if (workspaceCleanup?.isPaused(command.scope)) throw new Error('workspace_cleanup_pending')
     // Eligibility is re-proven on a bounded TTL: a revoked or unpaired
@@ -1640,7 +1673,7 @@ const identityCommands = createIdentityCommandSurface({
   // A host that could not compose says so with a fixed reason; the renderer shows a typed
   // unavailable state instead of a runtime that looks ready and refuses every command.
   runtimeStatus: (): DevRuntimeStatus =>
-    host
+    agentOwner !== 'roam' && host
       ? { status: 'ready' }
       : {
           status: 'unavailable',
@@ -1653,6 +1686,8 @@ async function invoke(
   args?: Record<string, unknown>,
   caller?: ChannelIdentity
 ): Promise<BridgeResult> {
+  if (agentOwner === 'roam' && !roamQualificationAllowsInvoke(cmd))
+    return { ok: false, error: 'roam_qualification_local_only' }
   if (identityCommands.handles(cmd)) {
     const result = await identityCommands.invoke(cmd, args)
     // A scope change made in a pop-out revoked the main window's channel too, and only the caller
@@ -1744,7 +1779,7 @@ const authCallbackReceiver = createDesktopAuthCallbackReceiver({
     }
   },
 })
-authCallbackChannel.attach((rawUrl) => {
+authCallbackChannel?.attach((rawUrl) => {
   // A prompt link (adea#398) shares the scheme and channel; it never reaches the sign-in receiver.
   const prompt = promptLinkInbox.receive(rawUrl)
   if (prompt !== 'not_prompt') {
@@ -2185,8 +2220,8 @@ const logPiRoute = (route: string, line: string) => {
   lastApprovalRound = undefined
   shellLog(line)
 }
-const createLegacyPiDevice = () =>
-  createPiDeviceManager({
+function createLegacyPiDevice() {
+  return createPiDeviceManager({
     dataDir: DATA_DIR,
     cloudOrigin: CLOUD_ORIGIN,
     shellOrigin: SHELL_ORIGIN,
@@ -2293,6 +2328,7 @@ const createLegacyPiDevice = () =>
         : [],
     cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
   })
+}
 const piDevice = agentOwner === 'legacy' ? createLegacyPiDevice() : undefined
 wakeRelayApprovals = () => piDevice?.wakeRelayApprovals()
 // A refresh rotates the credential and Adea refuses the old one at once, so the running relay
@@ -2436,6 +2472,7 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
 }
 const exitShell = installShellExit({
   stopOwned: () => {
+    roamStopping = true
     try {
       // Pop-outs are remembered for the next start; the capture shortcut is released.
       appWindows.closeAllForQuit()
@@ -2463,6 +2500,15 @@ const exitShell = installShellExit({
       },
       async () => {
         if (roamLifecycle) {
+          // Opening may have the selected owner in its exclusive refresh slot.
+          // Wait for that exact opening to settle before asking the same owner to quit.
+          await roamCompositionOpening
+          try {
+            roamReadPilot?.dispose()
+            roamReadPilot = undefined
+          } catch {
+            shellLog('desktop shell: Roam read composition disposal unavailable')
+          }
           const confirmed = await roamLifecycle.drain()
           shellLog(`desktop shell: Roam owned drain ${confirmed ? 'confirmed' : 'unconfirmed'}`)
         } else await piDevice?.stop()
@@ -2474,16 +2520,12 @@ const exitShell = installShellExit({
   parentPid: () => process.ppid,
 })
 if (agentOwner === 'roam') {
-  // Electrobun does not await a before-quit listener. Cancel synchronously and
-  // defer the same bounded shell exit used for signals until the native callback returns.
+  // Defer the canonical signal exit path until after the window callback returns.
+  // This does not claim cancellation of every native menu quit path.
   requestQualificationQuit = () => {
     qualificationQuitRequested = true
     setTimeout(() => void exitShell(), 0)
   }
-  electrobunBeforeQuitEvents(electrobunBun)?.on('before-quit', (event) => {
-    event.response = { allow: false }
-    requestQualificationQuit()
-  })
   if (qualificationQuitRequested) requestQualificationQuit()
 }
 // The Pi host runs by default: it starts now unless an active Cortana add-on is about to hand it a
@@ -2509,10 +2551,34 @@ if (piDevice) {
     .finally(() => void piDevice.reconcile())
   // Cortana activation can take a while; the Pi host does not wait on it for longer than this.
   setTimeout(() => void piDevice.reconcile(), PI_HOST_BOOT_FALLBACK_MS).unref?.()
-} else if (roamLifecycle && !qualificationQuitRequested) {
+} else if (roamLifecycle && roamHost && roamQualification && !qualificationQuitRequested) {
   // The same canonical shell exit handler is already installed. Do not start another owner.
   void roamLifecycle.start().then((started) => {
     shellLog(`desktop shell: Roam qualification start ${started ? 'confirmed' : 'unavailable'}`)
+    if (!started || qualificationQuitRequested || roamStopping) return
+    // Even the real read composition uses the qualification's no-credential port.
+    // There is no trusted handoff or workspace mapping in this accountless lane.
+    // Register only the opening, not the initial start: a quit before start must fence launch.
+    roamCompositionOpening = openDesktopRoamReadPilot(
+      {
+        enabled: true,
+        host: roamHost,
+        identity,
+        release: roamQualification.release,
+        companion: roamQualification.companion,
+      },
+      async () => accountlessQualificationKeychain()
+    )
+      .then((candidate) => {
+        if (qualificationQuitRequested || roamStopping) {
+          candidate?.dispose()
+          return
+        }
+        roamReadPilot = candidate
+        const status = candidate ? 'ready' : 'unavailable'
+        shellLog(`desktop shell: Roam qualification read composition ${status}`)
+      })
+      .catch(() => shellLog('desktop shell: Roam qualification read composition unavailable'))
   })
 }
 identity.onBindingChanged((reason) => {
@@ -2555,7 +2621,10 @@ function injectBridge(html: string, request: Request): string {
       : `<script>window.__ADEA_LAUNCH_BOOTSTRAP__=${JSON.stringify(gateway.bootstrapToken())}</script>`
     : ''
   // The page starts sign-in with this app's own callback (see AUTH_CALLBACK_URL).
-  const callback = `<script>window.__ADEA_DESKTOP_AUTH_CALLBACK__=${JSON.stringify(AUTH_CALLBACK_URL)}</script>`
+  const callback =
+    agentOwner === 'roam'
+      ? ''
+      : `<script>window.__ADEA_DESKTOP_AUTH_CALLBACK__=${JSON.stringify(AUTH_CALLBACK_URL)}</script>`
   return insertHeadScripts(html, `${bootstrap}${callback}<script src="/__adea/bridge.js"></script>`)
 }
 
