@@ -3,7 +3,9 @@
 // verified resource to an isolated app identifier. Never installs, launches,
 // signs for distribution, publishes, or changes the ordinary product config.
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   constants,
   copyFileSync,
   existsSync,
@@ -17,6 +19,11 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  ROAM_COMPANION_FILES,
+  verifyPackagedRoamRelease,
+  type RoamPackageTrust,
+} from '../shell/src/pi-device/roam-packaged-release.ts'
 import { qualifyRoamStaging } from './qualify-roam-staging.ts'
 
 const root = realpathSync(fileURLToPath(new URL('../../../', import.meta.url)))
@@ -74,16 +81,104 @@ export function qualificationConfigText(overlay: string): string {
   return overlay.replace(anchor, "'./electrobun.roam-base.config'")
 }
 
+// The protected owner has already qualified the vendor tree. The companion
+// enters only from a separately reviewed exact plugin Git object, never an
+// arbitrary directory or a receipt supplied beside an executable.
+async function stageTrustedRoamPackage(options: {
+  work: string
+  shell: string
+  vendor: Awaited<ReturnType<typeof qualifyRoamStaging>>
+  manifest: string
+  receipt: string
+  inventory: string
+  pluginSha: string
+}): Promise<RoamPackageTrust> {
+  const { work, shell, vendor, manifest, receipt, inventory, pluginSha } = options
+  const plugin = join(work, 'plugins')
+  requireValue(
+    /^[a-f0-9]{40}$/.test(pluginSha) && realpathSync(plugin) === plugin,
+    'Invalid reviewed companion checkout'
+  )
+  const git = (args: string[]) => {
+    const result = spawnSync('/usr/bin/git', ['-C', plugin, ...args], {
+      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: join(work, 'home') },
+      maxBuffer: 1024 * 1024,
+    })
+    requireValue(result.status === 0, 'Companion Git object check failed')
+    return result.stdout
+  }
+  requireValue(
+    git(['rev-parse', 'HEAD']).toString('utf8').trim() === pluginSha &&
+      git(['status', '--porcelain']).length === 0,
+    'Companion packaging requires its exact clean reviewed checkout'
+  )
+  const resources = join(shell, 'build')
+  const runtime = join(resources, 'roam-runtime')
+  const companion = join(runtime, 'pi-roam', 'adea-session-reader')
+  const metadata = join(resources, 'roam-package')
+  await vendor.verifyCopy(runtime)
+  mkdirSync(companion, { mode: 0o755 })
+  chmodSync(companion, 0o755)
+  const hashes = ROAM_COMPANION_FILES.map((name) => {
+    const path = `examples/roam-session-reader/${name}`
+    const source = join(plugin, path)
+    const stat = lstatSync(source)
+    requireValue(
+      stat.isFile() &&
+        stat.nlink === 1 &&
+        stat.size > 0 &&
+        stat.size <= 256 * 1024 &&
+        realpathSync(source) === source,
+      'Companion source must be a bounded regular Git file'
+    )
+    const bytes = git(['show', `${pluginSha}:${path}`])
+    requireValue(
+      bytes.equals(readFileSync(source)),
+      'Companion source differs from reviewed Git object'
+    )
+    const destination = join(companion, name)
+    writeFileSync(destination, bytes, { flag: 'wx', mode: 0o644 })
+    chmodSync(destination, 0o644)
+    return [name, createHash('sha256').update(bytes).digest('hex')] as const
+  })
+  mkdirSync(metadata, { mode: 0o755 })
+  const metadataInputs = [
+    [manifest, 'manifest.json'],
+    [receipt, 'receipt.json'],
+    [inventory, 'inventory.json'],
+  ] as const
+  for (const [source, name] of metadataInputs) {
+    copyFileSync(source, join(metadata, name), constants.COPYFILE_EXCL)
+  }
+  const trust: RoamPackageTrust = {
+    receiptSha256: vendor.summary.receiptSha256,
+    companion: {
+      sourceSha: pluginSha,
+      files: Object.fromEntries(hashes) as RoamPackageTrust['companion']['files'],
+    },
+  }
+  await verifyPackagedRoamRelease(resources, trust)
+  // Embed the independently obtained trust in the compiled product, not a
+  // mutable metadata file that can authorize itself. The default checked-in
+  // trust source is never changed outside this disposable checkout.
+  const anchorPath = join(shell, 'src', 'pi-device', 'roam-package-trust.ts')
+  const original = regular(anchorPath)
+  const anchor = '  return undefined'
+  requireValue(original.split(anchor).length === 2, 'Roam package trust source anchor changed')
+  writeFileSync(anchorPath, original.replace(anchor, `  return ${JSON.stringify(trust)}`))
+  return trust
+}
+
 async function main(argv: readonly string[]): Promise<void> {
   requireValue(
     process.platform === 'darwin' && process.arch === 'arm64',
     'Native macOS arm64 required'
   )
   requireValue(
-    argv.length === 10,
-    'Expected receipt arguments followed by pinned Bun and cmake paths'
+    argv.length === 10 || argv.length === 11,
+    'Expected receipt arguments, pinned Bun/cmake paths and optional reviewed Plugin SHA'
   )
-  const [runtime, manifest, receipt, inventory, , adeaSha, , parent, bun, cmake] = argv
+  const [runtime, manifest, receipt, inventory, , adeaSha, , parent, bun, cmake, pluginSha] = argv
   requireValue(
     runtime && manifest && receipt && inventory && parent && adeaSha && bun && cmake,
     'Missing qualification checkout or build tool'
@@ -180,7 +275,20 @@ async function main(argv: readonly string[]): Promise<void> {
     'Qualification copy input already exists'
   )
   renameSync(selected.release.releaseRoot, destination)
-  await selected.verifyCopy(destination)
+  let trust: RoamPackageTrust | undefined
+  if (pluginSha) {
+    trust = await stageTrustedRoamPackage({
+      work,
+      shell,
+      vendor: selected,
+      manifest,
+      receipt,
+      inventory,
+      pluginSha,
+    })
+  } else {
+    await selected.verifyCopy(destination)
+  }
 
   // Preserve the exact production configuration bytes. Electrobun 2.0.5 loads its
   // fixed filename; replace only in this disposable, reviewed source checkout.
@@ -205,8 +313,9 @@ async function main(argv: readonly string[]): Promise<void> {
   requireValue(identifier.status === 0, 'Unable to read qualification app identity')
   const metadata = JSON.parse(regular(join(bundle, 'Contents', 'Resources', 'build.json')))
   qualificationBundleIdentity(identifier.stdout.trim(), metadata)
+  const mainProcess = regular(join(bundle, 'Contents', 'Resources', 'app', 'bun', 'index.js'))
   requireValue(
-    regular(join(bundle, 'Contents', 'Resources', 'app', 'bun', 'index.js')).length > 0,
+    mainProcess.length > 0,
     'Electrobun qualification bundle is missing the product main process'
   )
   const payload = join(bundle, resourcePath)
@@ -214,7 +323,17 @@ async function main(argv: readonly string[]): Promise<void> {
     realpathSync(payload) === payload,
     'Qualification bundle resource path must not contain symlinks'
   )
-  await selected.verifyCopy(payload)
+  if (trust) {
+    await verifyPackagedRoamRelease(dirname(payload), trust)
+    const { companion, receiptSha256 } = trust
+    const values = [receiptSha256, companion.sourceSha, ...Object.values(companion.files)]
+    requireValue(
+      values.every((value) => mainProcess.includes(value)),
+      'The compiled shell did not retain its independent Roam package trust anchor'
+    )
+  } else {
+    await selected.verifyCopy(payload)
+  }
   requireValue(
     !existsSync(join(shell, 'artifacts')) || readdirSync(join(shell, 'artifacts')).length === 0,
     'Unexpected distribution artifacts in a dev-only qualification build'
@@ -227,6 +346,14 @@ async function main(argv: readonly string[]): Promise<void> {
       appIdentifier: identifier.stdout.trim(),
       electrobunVersion: '2.0.5',
       mainProcess: 'bun',
+      ...(trust
+        ? {
+            trustedPackage: true,
+            companionSourceSha: trust.companion.sourceSha,
+            companionFiles: trust.companion.files,
+            compiledTrust: true,
+          }
+        : {}),
     })
   )
 }

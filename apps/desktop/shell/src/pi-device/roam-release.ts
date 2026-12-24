@@ -6,7 +6,8 @@ type RoamReleasePlatform = 'darwin' | 'linux' | 'win32'
 type RoamReleaseLayout = 'cli' | 'mac-payload'
 
 /** @public An independently verified staged release, supplied by its packaging owner.
- * mac-payload means a verified staged copy, never a runtime inside a live app bundle.
+ * mac-payload means a verified Adea-owned staged copy, not a runtime inferred from
+ * an independent Roam app installation.
  * The caller supplies the matching vendor build.json as payloadMetadata. */
 export type StagedRoamRelease = Readonly<{
   releaseRoot: string
