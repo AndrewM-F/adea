@@ -20,6 +20,7 @@ import {
   backgroundAdmission,
   readBackgroundHold,
   type BackgroundAdmission,
+  type BackgroundSource,
 } from './background-admission'
 import type { BackgroundWorkHold } from './platform'
 import { leadTurnMachineRefusalCopy } from './lead-turn-presentation'
@@ -42,7 +43,10 @@ import { createClientRequestId } from './request-id'
  * A task's follow-ups are fired here too: once one is due and its task is waiting for review, the
  * runner asks the lead to do the check in the task's conversation, marks it fired (which puts the
  * task back to In progress; the version check lets only one machine fire it), and follows the turn
- * back to review like any other run.
+ * back to review like any other run. The fire records the turn, so when the machine that fired it
+ * stops before starting that turn, another machine finishes the same one instead of leaving the task
+ * In progress. A follow-up the agent proposed waits while background work is paused; one the person
+ * set still fires (adea#442).
  */
 
 /** What the runner is doing with a task, as its card says it. */
@@ -59,6 +63,13 @@ const POLL_MS = 3_000
 const RETRY_MS = 30_000
 /** A card held by paused background work is looked at again this often, to start soon on resume. */
 const HELD_RETRY_MS = 10_000
+/**
+ * A fired follow-up whose task has not moved since is another machine's to finish for this long
+ * (it starts the turn right after firing); then any machine may.
+ */
+const UNFINISHED_CHECK_MS = 60_000
+/** Adea and a machine stamp a fire and its task write together, a few milliseconds apart at most. */
+const SAME_WRITE_MS = 1_000
 /** The runs this machine started, so a reload resumes them and never adopts a person's task. */
 const RUNS_KEY = 'adea.task-runs.v1'
 
@@ -78,6 +89,10 @@ type Run = Readonly<{
    */
   followUpId?: string
 }>
+
+/** Whether a run's task is still the lead's; a check may also be on a task nobody holds. */
+const leadHolds = (run: Run, task: TaskSummary, leadId: string | undefined) =>
+  task.agentId === leadId || (run.followUpId !== undefined && !task.agentId)
 
 function storedRuns(workspaceId: string): Run[] {
   try {
@@ -172,22 +187,52 @@ export function nextRunnableTask(
 /**
  * The follow-up the lead should do next: due, scheduled on a task waiting for review that is the
  * lead's or nobody's. A task the agent is still working holds its follow-ups until it is done.
+ * `held` names follow-ups that wait (background work is paused): the task's next one goes ahead.
  */
 export function nextDueFollowUp(
   tasks: readonly TaskSummary[],
   leadId: string,
   at: number,
-  skip: ReadonlySet<string> = new Set()
+  skip: ReadonlySet<string> = new Set(),
+  held: ReadonlySet<string> = new Set()
 ): Readonly<{ task: TaskSummary; followUp: TaskFollowUp }> | undefined {
   let found: Readonly<{ task: TaskSummary; followUp: TaskFollowUp }> | undefined
   for (const task of tasks) {
     if (task.lifecycleState !== 'in_review' || skip.has(task.id)) continue
     if (task.agentId && task.agentId !== leadId) continue
-    const followUp = scheduledTaskFollowUps(task.followUps)[0]
+    const followUp = scheduledTaskFollowUps(task.followUps).find((entry) => !held.has(entry.id))
     if (!followUp || Date.parse(followUp.dueAt) > at) continue
     if (!found || followUp.dueAt < found.followUp.dueAt) found = { task, followUp }
   }
   return found
+}
+
+/**
+ * A follow-up some machine fired and has not finished: its task went back to In progress with the
+ * fire and nothing has written to it since, for longer than a start takes. The fire names its turn.
+ * A task anyone moved, edited or cancelled after the fire is left alone, and so is a check in
+ * `stopped`, whose turn ended without an answer: that is the person's to decide.
+ */
+export function unfinishedFollowUp(
+  tasks: readonly TaskSummary[],
+  leadId: string,
+  at: number,
+  skip: ReadonlySet<string> = new Set(),
+  stopped: ReadonlySet<string> = new Set()
+): Readonly<{ task: TaskSummary; followUp: TaskFollowUp; intentId: string }> | undefined {
+  for (const task of tasks) {
+    if (task.lifecycleState !== 'in_progress' || skip.has(task.id)) continue
+    if (task.agentId && task.agentId !== leadId) continue
+    const last = (task.followUps ?? [])
+      .filter((entry) => entry.state === 'fired' && entry.firedAt)
+      .toSorted((a, b) => b.firedAt!.localeCompare(a.firedAt!))[0]
+    if (!last?.intentId || stopped.has(last.id)) continue
+    const firedAt = Date.parse(last.firedAt!)
+    if (Math.abs(Date.parse(task.updatedAt) - firedAt) > SAME_WRITE_MS) continue
+    if (at - firedAt < UNFINISHED_CHECK_MS) continue
+    return { task, followUp: last, intentId: last.intentId }
+  }
+  return undefined
 }
 
 /** The lead's prompt for a follow-up: the check it scheduled, now due. */
@@ -320,6 +365,11 @@ export function createTaskAgentRunner(options: {
   // Starts the person declined (or could not be asked about), by task and turn: never asked again.
   // The person starts those from the task's conversation; a new turn asks again.
   const declined = new Set<string>()
+  // Follow-ups the agent proposed that wait on paused background work, by when to look again. Kept
+  // apart from the task's own wait, so a check the person set on the same task still fires.
+  const heldFollowUps = new Map<string, number>()
+  // Fired follow-ups whose turn failed or was cancelled: their task waits for the person.
+  const stoppedFollowUps = new Set<string>()
   const settle = (workspaceId: string, task: TaskSummary) => {
     options.settle?.(workspaceId, task)
     return task
@@ -336,10 +386,30 @@ export function createTaskAgentRunner(options: {
    * before any write and again just before the claim: a pause that lands first holds the card; a
    * claim that lands first started it, and the task keeps its own Stop.
    */
-  async function admission(workspaceId: string, lead: AgentSummary) {
+  async function admission(
+    workspaceId: string,
+    lead: AgentSummary,
+    source: BackgroundSource = { kind: 'kanban_card' }
+  ) {
     const read = options.backgroundHold?.()
     const current = await readBackgroundHold(read && (() => read(workspaceId, lead)))
-    return backgroundAdmission(current, { kind: 'kanban_card' })
+    return backgroundAdmission(current, source)
+  }
+
+  /** The same for a due follow-up: the person's own always goes ahead, the agent's asks the hold. */
+  const followUpAdmission = (workspaceId: string, lead: AgentSummary, followUp: TaskFollowUp) =>
+    followUp.author === 'person'
+      ? Promise.resolve<BackgroundAdmission>({ admitted: true })
+      : admission(workspaceId, lead, { kind: 'task_follow_up', scheduledBy: 'agent' })
+
+  /** Leaves a held follow-up scheduled, with why, and looks again shortly. */
+  function holdFollowUp(
+    taskId: string,
+    followUpId: string,
+    held: Extract<BackgroundAdmission, { admitted: false }>
+  ) {
+    note(taskId, { tone: 'blocked', text: taskRunHeldCopy(held) })
+    heldFollowUps.set(followUpId, now() + HELD_RETRY_MS)
   }
 
   /** Leaves a held card queued, with why, and looks again shortly. */
@@ -412,7 +482,7 @@ export function createTaskAgentRunner(options: {
           return
         }
         const owned = await latest(workspaceId, run.taskId)
-        if (owned.lifecycleState !== 'in_progress' || owned.agentId !== options.lead()?.id) {
+        if (owned.lifecycleState !== 'in_progress' || !leadHolds(run, owned, options.lead()?.id)) {
           // Not the lead's to run any more: the turn stays undispatched and the run is dropped.
           forget(workspaceId, run.taskId)
           note(run.taskId, undefined)
@@ -437,7 +507,7 @@ export function createTaskAgentRunner(options: {
     if (
       turn.state === 'completed' &&
       task.lifecycleState === 'in_progress' &&
-      task.agentId === lead?.id
+      leadHolds(run, task, lead?.id)
     ) {
       // The finished run goes straight to its next state in the cache, so the row reads Working,
       // then Ready for review, with no stale state flashing between them.
@@ -471,6 +541,9 @@ export function createTaskAgentRunner(options: {
     lead: AgentSummary,
     epoch: number
   ) {
+    const first = await followUpAdmission(workspaceId, lead, followUp)
+    if (!first.admitted) return holdFollowUp(task.id, followUp.id, first)
+    if (!live(epoch)) return
     note(task.id, { tone: 'progress', text: 'Octy is checking back.' })
     const channelId = await conversationOf(workspaceId, task, lead, epoch)
     if (!channelId || !live(epoch)) return
@@ -489,6 +562,11 @@ export function createTaskAgentRunner(options: {
       note(task.id, undefined)
       return
     }
+    // The admission boundary, as for a card: the hold is read again right before the fire claims
+    // the check. Held, it stays scheduled and its turn undispatched, for the resume to pick up.
+    const claim = await followUpAdmission(workspaceId, lead, followUp)
+    if (!claim.admitted) return holdFollowUp(task.id, followUp.id, claim)
+    if (!live(epoch)) return
     const run: Run = { taskId: task.id, channelId, intentId, followUpId: followUp.id }
     saveRuns(workspaceId, [
       ...storedRuns(workspaceId).filter((stored) => stored.taskId !== task.id),
@@ -498,7 +576,7 @@ export function createTaskAgentRunner(options: {
       const fired = await options.client.setTaskFollowUp(
         workspaceId,
         task.id,
-        { op: 'fire', followUpId: followUp.id },
+        { op: 'fire', followUpId: followUp.id, intentId },
         command('follow-up', current.version)
       )
       if (fired?.task) settle(workspaceId, fired.task)
@@ -516,6 +594,59 @@ export function createTaskAgentRunner(options: {
       await options.client.dispatchLeadTurn(workspaceId, intentId)
     options.refresh()
     await follow(workspaceId, run, epoch)
+  }
+
+  /**
+   * Finishes a follow-up another machine fired and left: the turn its receipt names, never a new
+   * message or turn. One that never started passes the payer gate here and is started; one that
+   * ended is taken to review; one that is running is its machine's to follow. Answers whether there
+   * was anything to do.
+   */
+  async function finish(
+    workspaceId: string,
+    task: TaskSummary,
+    followUp: TaskFollowUp,
+    intentId: string,
+    epoch: number
+  ): Promise<boolean> {
+    const read = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+    const channelId = task.conversation.channelId
+    if (!live(epoch)) return true
+    if (!channelId || (read.dispatchId && !TERMINAL.has(read.state))) {
+      retryAt.set(task.id, now() + RETRY_MS)
+      return false
+    }
+    if (TERMINAL.has(read.state) && read.state !== 'completed') {
+      stoppedFollowUps.add(followUp.id)
+      note(task.id, { tone: 'blocked', text: 'Octy stopped. Open its conversation.' })
+      return false
+    }
+    const turn = await admitted(workspaceId, task, intentId, read, epoch, followUp)
+    if (!turn || !live(epoch)) return true
+    // The person may have moved the task, or the first machine come back, while the gate was open.
+    const current = await latest(workspaceId, task.id)
+    if (current.version !== task.version) {
+      note(task.id, undefined)
+      options.refresh()
+      return true
+    }
+    const run: Run = { taskId: task.id, channelId, intentId, followUpId: followUp.id }
+    saveRuns(workspaceId, [
+      ...storedRuns(workspaceId).filter((stored) => stored.taskId !== task.id),
+      run,
+    ])
+    if (!turn.dispatchId && !TERMINAL.has(turn.state))
+      await options.client.dispatchLeadTurn(workspaceId, intentId)
+    try {
+      await follow(workspaceId, run, epoch)
+    } catch (error) {
+      // The first machine moved the task on meanwhile: finished either way.
+      if (!(error instanceof ApiClientError && error.status === 409)) throw error
+      forget(workspaceId, task.id)
+      note(task.id, undefined)
+      options.refresh()
+    }
+    return true
   }
 
   /**
@@ -746,8 +877,14 @@ export function createTaskAgentRunner(options: {
         return
       }
       const waiting = new Set([...retryAt].filter(([, at]) => at > now()).map(([taskId]) => taskId))
+      const left = unfinishedFollowUp(tasks, lead.id, now(), waiting, stoppedFollowUps)
+      if (left) {
+        target = left.task
+        if (await finish(workspaceId, left.task, left.followUp, left.intentId, epoch)) return
+      }
+      const held = new Set([...heldFollowUps].filter(([, at]) => at > now()).map(([id]) => id))
       // A follow-up that is due comes before new work: it was promised for this time.
-      const due = nextDueFollowUp(tasks, lead.id, now(), waiting)
+      const due = nextDueFollowUp(tasks, lead.id, now(), waiting, held)
       if (due) {
         target = due.task
         await check(workspaceId, due.task, due.followUp, lead, epoch)
