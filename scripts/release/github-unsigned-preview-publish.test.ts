@@ -44,6 +44,7 @@ const platforms = {
   'macos-x64': ['.dmg', '.app.tar.zst'],
   'windows-x64': ['-Setup.exe', '.tar.zst'],
 }
+const cliArchive = (platform: string): string => `adea-cli-${tag}-${platform}.tar.gz`
 const assetBody = (name: string): Buffer => Buffer.from('fixture bytes for ' + name)
 const fixture = {
   schema: 'adea/hosted-desktop-intake/v1',
@@ -62,8 +63,7 @@ const fixture = {
     ])
   ),
   assets: Object.entries(platforms).flatMap(([platform, exts]) =>
-    exts.map((ext) => {
-      const name = `Adea-${tag}-${platform}${ext}`
+    [...exts.map((ext) => `Adea-${tag}-${platform}${ext}`), cliArchive(platform)].map((name) => {
       const bytes = assetBody(name)
       return { name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
     })
@@ -94,7 +94,7 @@ test('rejects missing exact protected admission, incomplete matrix, other jobs a
   )
 })
 
-test('rehashes bytes, signs five real Framework descriptors, and never writes an untrusted release', async () => {
+test('rehashes bytes, signs the desktop and CLI Framework descriptors, and never writes an untrusted release', async () => {
   const root = await mkdtemp(join(tmpdir(), 'preview-signer-'))
   try {
     const stage = join(root, 'stage')
@@ -110,6 +110,7 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
       appId: 'dev.adea.desktop',
       repository: 'adea-ai/adea',
       releaseFeed: { base: 'https://adea.dev/releases/', app: 'adea' },
+      commandArtifacts: { cli: { appId: 'dev.adea.cli' } },
       releaseSigningKeys: { 'fixture-updater': pub },
     }
     const unwanted = join(stage, fixture.assets[0].name)
@@ -121,7 +122,7 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
     await writeFile(unwanted, assetBody(fixture.assets[0].name))
     await assert.rejects(stagePreview(context, stage, out, signer, config, wrong), /not trusted/)
     const prepared = await stagePreview(context, stage, out, signer, config, privateKey)
-    assert.equal(prepared.assets.length, 18)
+    assert.equal(prepared.assets.length, 28)
     const receiptName = `Adea-${tag}-installer-receipt.json`
     const receiptBytes = await readFile(join(out, receiptName))
     const receipt = JSON.parse(receiptBytes.toString('utf8'))
@@ -135,7 +136,7 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
       pipelineId: 1003,
       publishedAt: '2026-12-12T08:45:01.000Z',
       assets: fixture.assets
-        .filter((file) => !file.name.endsWith('.zst'))
+        .filter((file) => !/\.(?:zst|gz)$/.test(file.name))
         .toSorted((a, b) => a.name.localeCompare(b.name)),
     })
     assert.equal(receipt.assets.length, 7)
@@ -147,7 +148,33 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
         sha256: createHash('sha256').update(receiptBytes).digest('hex'),
       }
     )
-    for (const file of prepared.assets.filter((asset) => /^daily-.*\.json$/.test(asset.name))) {
+    // The updater of an installed CLI trusts only its own identity.
+    const keys = new Map([['fixture-updater', pub]])
+    for (const platform of Object.keys(platforms)) {
+      const cli = JSON.parse(await readFile(join(out, `cli-daily-${platform}.json`), 'utf8'))
+      assert.equal(cli.descriptor.appId, 'dev.adea.cli')
+      assert.equal(cli.descriptor.asset.name, cliArchive(platform))
+    }
+    const linuxCli = JSON.parse(await readFile(join(out, 'cli-daily-linux-x64.json'), 'utf8'))
+    const trust = {
+      appId: 'dev.adea.cli',
+      repository: 'adea-ai/adea',
+      channel: 'daily' as const,
+      platform: 'linux' as const,
+      arch: 'x64' as const,
+      feed: 'https://adea.dev/releases/adea/',
+      keys,
+    }
+    assert.equal(signer.verifyReleaseDescriptor(linuxCli, trust).ok, true)
+    assert.equal(
+      signer.verifyReleaseDescriptor(linuxCli, { ...trust, appId: 'dev.adea.desktop' }).ok,
+      false
+    )
+    const descriptors = prepared.assets.filter((asset) =>
+      /^(?:cli-)?daily-.*\.json$/.test(asset.name)
+    )
+    assert.equal(descriptors.length, 10)
+    for (const file of descriptors) {
       const doc = JSON.parse(await readFile(join(out, file.name), 'utf8'))
       assert(doc.descriptor.asset.url.startsWith('https://adea.dev/releases/adea/' + tag + '/'))
       assert.equal(doc.descriptor.sourceSha, source)
@@ -202,7 +229,7 @@ test('rehashes bytes, signs five real Framework descriptors, and never writes an
     )
     assert.equal(release?.name, tag)
     assert.equal(result.publishedAt, publishedAt)
-    assert.equal(result.assets.length, 18)
+    assert.equal(result.assets.length, 28)
     assert(release?.body?.split('\n').includes(`<!-- adea-gitlab-installer-mirror:${source} -->`))
     assert.deepEqual(
       writes.map(([method, _path, payload]) => [

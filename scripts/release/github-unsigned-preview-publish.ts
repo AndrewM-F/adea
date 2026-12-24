@@ -92,6 +92,8 @@ export interface PreviewContext {
   pipeline: string
   intake: PreviewIntake & { assets: PreviewAsset[] }
   updates: Map<string, { platform: string; os: Os; arch: Arch }>
+  /** Adea Server (CLI) archives the hosted cohort carries, by asset name. */
+  commands: Map<string, { platform: string; os: Os; arch: Arch }>
   installers: Set<string>
   createdAt: string
 }
@@ -101,6 +103,7 @@ export interface PackagedReleaseConfig {
   appId?: string
   repository?: string
   releaseFeed?: { base?: string; app?: string }
+  commandArtifacts?: { cli?: { appId?: string } }
   releaseSigningKeys: Record<string, string>
 }
 
@@ -210,6 +213,7 @@ export function authorizePreview(
   const required = new Set<string>()
   const allowed = new Set<string>()
   const updates: PreviewContext['updates'] = new Map()
+  const commandTargets: PreviewContext['commands'] = new Map()
   const installers = new Set<string>()
   for (const [platform, [os, arch]] of Object.entries(platforms)) {
     const row = evidence[platform]
@@ -238,7 +242,9 @@ export function authorizePreview(
       installers.add(stem + format)
     }
     if (platform === 'linux-x64') installers.add(stem + '-Setup.tar.gz')
-    allowed.add(`adea-cli-${tag}-${platform}.tar.gz`)
+    const command = `adea-cli-${tag}-${platform}.tar.gz`
+    commandTargets.set(command, { platform, os, arch })
+    allowed.add(command)
     if (os === 'linux') allowed.add(stem + '-Setup.tar.gz')
     if (os === 'win32') allowed.add(stem + '-Setup.zip')
   }
@@ -273,6 +279,7 @@ export function authorizePreview(
     pipeline,
     intake: intake as PreviewContext['intake'],
     updates,
+    commands: new Map([...commandTargets].filter(([name]) => present.has(name))),
     installers,
     createdAt,
   }
@@ -364,13 +371,14 @@ function stagePreviewEffect(
   signingKey: KeyObject
 ): Effect.Effect<PreparedPreview, HostOperationFailure | Error> {
   return Effect.gen(function* () {
-    const { tag, source, pipeline, updates, intake, installers, createdAt } = context
+    const { tag, source, pipeline, updates, commands, intake, installers, createdAt } = context
     yield* hostSync(() =>
       check(
         config.appId === 'dev.adea.desktop' &&
           config.repository === 'adea-ai/adea' &&
           config.releaseFeed?.base === 'https://adea.dev/releases/' &&
-          config.releaseFeed.app === 'adea',
+          config.releaseFeed.app === 'adea' &&
+          (commands.size === 0 || config.commandArtifacts?.cli?.appId === 'dev.adea.cli'),
         'Unexpected packaged updater trust configuration'
       )
     )
@@ -403,11 +411,13 @@ function stagePreviewEffect(
         paths.set(name, path)
       })
     for (const asset of intake.assets) {
-      const target = updates.get(asset.name)
+      // `adea update` follows cli-daily-<platform>.json under its own app identity.
+      const command = commands.get(asset.name)
+      const target = updates.get(asset.name) ?? command
       if (!target) continue
-      // The configuration check above pinned appId and repository.
+      // The configuration check above pinned both app identities and the repository.
       const trust = {
-        appId: config.appId as string,
+        appId: (command ? config.commandArtifacts?.cli?.appId : config.appId) as string,
         repository: config.repository as string,
         channel: 'daily' as const,
         platform: target.os,
@@ -439,7 +449,7 @@ function stagePreviewEffect(
           'Preview updater descriptor is not trusted by the packaged app'
         )
       )
-      yield* stageJson(`daily-${target.platform}.json`, envelope)
+      yield* stageJson(`${command ? 'cli-' : ''}daily-${target.platform}.json`, envelope)
     }
     // The website expects a receipt on this exact GitHub tag. Use the protected pipeline time to
     // keep retries byte-identical; Stable soak must use GitHub's actual public publication time.
