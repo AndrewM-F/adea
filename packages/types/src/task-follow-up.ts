@@ -18,12 +18,17 @@ export type TaskFollowUp = Readonly<{
   createdAt: string
   /** When it fired, once it has. */
   firedAt?: string
+  /**
+   * The lead's turn that does the check, recorded as it fires. A machine that stops between firing
+   * a check and starting its turn leaves this receipt, so another one finishes that same turn.
+   */
+  intentId?: string
 }>
 
 export type TaskFollowUpCommand =
   | Readonly<{ op: 'schedule'; title: string; dueAt: string; author?: 'person' | 'agent' }>
   | Readonly<{ op: 'cancel'; followUpId: string }>
-  | Readonly<{ op: 'fire'; followUpId: string }>
+  | Readonly<{ op: 'fire'; followUpId: string; intentId?: string }>
 
 /** At most this many follow-ups are kept per task; the oldest settled ones drop off first. */
 export const TASK_FOLLOW_UP_LIMIT = 20
@@ -33,6 +38,10 @@ export const TASK_FOLLOW_UP_TITLE_LIMIT = 200
 /** A follow-up is due within a year. */
 const HORIZON_MS = 366 * 24 * 60 * 60 * 1000
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** A lead turn's id, as Adea (a UUID) and a machine (its message id) write it. */
+const TURN_ID = /^[A-Za-z0-9._:-]{1,128}$/
+/** A time that names its zone: without one, Adea and a machine would each read their own clock. */
+const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/
 const SETTLED: ReadonlySet<TaskLifecycleState> = new Set(['completed', 'cancelled', 'archived'])
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -48,6 +57,7 @@ export function readTaskFollowUpCommand(body: unknown): TaskFollowUpCommand | un
       !title.trim() ||
       title.length > TASK_FOLLOW_UP_TITLE_LIMIT ||
       typeof dueAt !== 'string' ||
+      !ZONED_TIME.test(dueAt) ||
       !Number.isFinite(Date.parse(dueAt)) ||
       (author !== undefined && author !== 'person' && author !== 'agent')
     )
@@ -59,9 +69,14 @@ export function readTaskFollowUpCommand(body: unknown): TaskFollowUpCommand | un
       ...(author ? { author } : {}),
     }
   }
-  if ((body.op === 'cancel' || body.op === 'fire') && typeof body.followUpId === 'string')
-    return ID.test(body.followUpId) ? { op: body.op, followUpId: body.followUpId } : undefined
-  return undefined
+  if (typeof body.followUpId !== 'string' || !ID.test(body.followUpId)) return undefined
+  if (body.op === 'cancel') return { op: 'cancel', followUpId: body.followUpId }
+  if (body.op !== 'fire') return undefined
+  const { intentId } = body
+  if (intentId === undefined) return { op: 'fire', followUpId: body.followUpId }
+  return typeof intentId === 'string' && TURN_ID.test(intentId)
+    ? { op: 'fire', followUpId: body.followUpId, intentId }
+    : undefined
 }
 
 export type TaskFollowUpOutcome =
@@ -117,7 +132,12 @@ export function applyTaskFollowUp(
       ? entry
       : command.op === 'cancel'
         ? { ...entry, state: 'cancelled' as const }
-        : { ...entry, state: 'fired' as const, firedAt: context.now }
+        : {
+            ...entry,
+            state: 'fired' as const,
+            firedAt: context.now,
+            ...(command.intentId ? { intentId: command.intentId } : {}),
+          }
   )
   return {
     ok: true,

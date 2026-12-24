@@ -1,0 +1,484 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { ApiClientError, MachineNotConnectedError } from '@adea-ai/api-client'
+import {
+  applyTaskFollowUp,
+  type AgentSummary,
+  type TaskFollowUp,
+  type TaskFollowUpCommand,
+  type TaskSummary,
+} from '@adea-ai/types'
+import { createRoot, createSignal, flush } from 'solid-js'
+
+import type { BackgroundWorkHold } from '../../src/platform'
+import { createTaskAgentRunner, unfinishedFollowUp } from '../../src/task-agent-runner'
+
+// One-off follow-ups on a task (adea#438) across machines and restarts, and under paused background
+// work (adea#442). One Adea keeps the task, its messages and its turns, as the hosted service does:
+// versioned writes, one message per key, one start per turn. Each host is a real runner with its
+// own browser storage, so what a second host knows is only what Adea recorded.
+
+const LEAD = 'lead-1'
+const DUE = Date.parse('2026-12-20T03:30:00.000Z')
+const MINUTE = 60_000
+const on: BackgroundWorkHold = { state: 'running', revision: 0, lead: true, finishing: 0 }
+const paused: BackgroundWorkHold = { state: 'paused', revision: 1, lead: true, finishing: 0 }
+
+const check = (id: string, overrides: Partial<TaskFollowUp> = {}): TaskFollowUp => ({
+  id,
+  title: `Check ${id}`,
+  dueAt: new Date(DUE).toISOString(),
+  state: 'scheduled',
+  author: 'person',
+  createdAt: '2026-12-19T00:00:00.000Z',
+  ...overrides,
+})
+
+const conflict = () => new ApiClientError('conflict', 409, 'task_conflict')
+
+function adea(followUps: readonly TaskFollowUp[], overrides: Partial<TaskSummary> = {}) {
+  let time = DUE
+  let task: TaskSummary = {
+    id: 't1',
+    agentId: LEAD,
+    artifactRefs: [],
+    conversation: { channelId: 'c1' },
+    createdAt: '2026-12-19T00:00:00.000Z',
+    creator: { kind: 'user', userId: 'u' },
+    dependencyIds: [],
+    followUps,
+    kind: 'feature',
+    lifecycleState: 'in_review',
+    objective: 'Back up the bot',
+    priority: 'normal',
+    title: 'Back up the bot',
+    updatedAt: '2026-12-19T00:00:00.000Z',
+    version: 1,
+    workspaceId: 'w',
+    ...overrides,
+  }
+  const messages = new Map<string, string>()
+  const turns = new Map<string, { state: string; dispatchId?: string }>()
+  const starts: string[] = []
+  const write = (expected: number, next: Partial<TaskSummary>) => {
+    if (expected !== task.version) throw conflict()
+    task = {
+      ...task,
+      ...next,
+      updatedAt: new Date(time).toISOString(),
+      version: task.version + 1,
+    }
+    return { task }
+  }
+  const status = (intentId: string) => ({
+    leadTurn: {
+      attemptId: 'a',
+      executionId: 'e',
+      intentId,
+      selectionRef: 's',
+      selectionRevision: 1,
+      ...turns.get(intentId)!,
+    },
+  })
+  const client = {
+    getTask: async () => ({ task }),
+    createMessage: async (_w: string, _c: string, input: { idempotencyKey: string }) => {
+      const kept = messages.get(input.idempotencyKey)
+      if (kept) return { message: { id: kept }, leadTurn: { intentId: kept } }
+      const intentId = `intent-${messages.size + 1}`
+      messages.set(input.idempotencyKey, intentId)
+      turns.set(intentId, { state: 'prepared' })
+      return { message: { id: intentId }, leadTurn: { intentId } }
+    },
+    getLeadTurnStatus: async (_w: string, intentId: string) => status(intentId),
+    getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
+    setTaskFollowUp: async (
+      _w: string,
+      _t: string,
+      command: TaskFollowUpCommand,
+      { expectedVersion }: { expectedVersion: number }
+    ) => {
+      if (expectedVersion !== task.version) throw conflict()
+      const outcome = applyTaskFollowUp(task, command, {
+        id: 'unused',
+        now: new Date(time).toISOString(),
+      })
+      if (!outcome.ok) throw conflict()
+      return write(expectedVersion, {
+        followUps: outcome.followUps,
+        lifecycleState: outcome.lifecycleState,
+      })
+    },
+    dispatchLeadTurn: async (_w: string, intentId: string) => {
+      if (!turns.get(intentId)?.dispatchId) {
+        starts.push(intentId)
+        turns.set(intentId, { state: 'completed', dispatchId: `d-${intentId}` })
+      }
+      return status(intentId)
+    },
+    reviewTask: async (_w: string, _t: string, command: { expectedVersion: number }) =>
+      write(command.expectedVersion, { lifecycleState: 'in_review' }),
+  }
+  return {
+    client,
+    messages,
+    starts,
+    turns,
+    task: () => task,
+    /** A person's own write. */
+    edit: (next: Partial<TaskSummary>) => write(task.version, next),
+    now: () => time,
+    pass: (ms: number) => {
+      time += ms
+    },
+  }
+}
+type Adea = ReturnType<typeof adea>
+
+const storageBefore = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+const running = new Set<() => void>()
+afterEach(() => {
+  for (const stop of running) stop()
+  running.clear()
+  if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore)
+  else Reflect.deleteProperty(globalThis, 'localStorage')
+})
+
+/** What one machine's browser keeps between launches. */
+const browser = () => new Map<string, string>()
+
+/**
+ * One machine running the app, on its own `storage`. Hosts take turns, as the scenarios do: the
+ * last one opened is the one whose storage the runner sees.
+ */
+function host(
+  service: Adea,
+  storage: Map<string, string>,
+  options: {
+    client?: Partial<Record<keyof Adea['client'], (...args: never[]) => Promise<unknown>>>
+    hold?: () => BackgroundWorkHold
+    confirmPayer?: () => Promise<boolean>
+  } = {}
+) {
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+  })
+  const [tasks, setTasks] = createSignal<readonly TaskSummary[]>([service.task()])
+  const read = () => {
+    setTasks([service.task()])
+    flush()
+  }
+  let runner!: ReturnType<typeof createTaskAgentRunner>
+  const dispose = createRoot((stop) => {
+    runner = createTaskAgentRunner({
+      client: { ...service.client, ...options.client } as never,
+      confirmPayer: options.confirmPayer ?? (async () => true),
+      enabled: () => true,
+      workspaceId: () => 'w',
+      tasks,
+      lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+      refresh: () => queueMicrotask(read),
+      sleep: async () => {},
+      now: service.now,
+      ...(options.hold ? { backgroundHold: () => async () => options.hold!() } : {}),
+    })
+    return stop
+  })
+  flush()
+  const quit = () => {
+    running.delete(quit)
+    dispose()
+  }
+  running.add(quit)
+  return {
+    note: () => runner.note('t1')?.text,
+    quit,
+    /** Lets the board be read again a few times, each pass settling. */
+    settle: async () => {
+      for (let round = 0; round < 4; round += 1) {
+        for (let step = 0; step < 30; step += 1) await Promise.resolve()
+        await new Promise((done) => setTimeout(done, 0))
+        read()
+      }
+    },
+  }
+}
+
+/** The machine that fires the check and stops before its turn starts. */
+async function fireThenStop(service: Adea, storage: Map<string, string>) {
+  const stopped = Promise.withResolvers<void>()
+  const first = host(service, storage, {
+    client: {
+      dispatchLeadTurn: async () => {
+        stopped.resolve()
+        return new Promise(() => {})
+      },
+    },
+  })
+  await stopped.promise
+  first.quit()
+  expect(service.task()).toMatchObject({
+    lifecycleState: 'in_progress',
+    followUps: [{ state: 'fired', intentId: 'intent-1' }],
+  })
+  expect(service.starts).toEqual([])
+}
+
+describe('a follow-up whose machine stops between firing it and starting its turn', () => {
+  test('another machine starts that same turn, once, and takes the task back to review', async () => {
+    const service = adea([check('f1')])
+    const storageA = browser()
+    await fireThenStop(service, storageA)
+
+    service.pass(2 * MINUTE)
+    const second = host(service, browser())
+    await second.settle()
+    expect(service.starts).toEqual(['intent-1'])
+    expect([...service.messages.keys()]).toEqual(['task-follow-up:f1'])
+    expect(service.task().lifecycleState).toBe('in_review')
+    second.quit()
+
+    // The first machine comes back holding its own record of the run.
+    const back = host(service, storageA)
+    await back.settle()
+    expect(service.starts).toEqual(['intent-1'])
+    expect(service.messages.size).toBe(1)
+    expect(service.task().version).toBe(3)
+    expect(back.note()).toBeUndefined()
+  })
+
+  test('the same machine finishes it after a restart', async () => {
+    const service = adea([check('f1')])
+    const storage = browser()
+    await fireThenStop(service, storage)
+    const again = host(service, storage)
+    await again.settle()
+    expect(service.starts).toEqual(['intent-1'])
+    expect(service.messages.size).toBe(1)
+    expect(service.task().lifecycleState).toBe('in_review')
+  })
+
+  test('within the first minute it is left to the machine that fired it', async () => {
+    const service = adea([check('f1')])
+    await fireThenStop(service, browser())
+    service.pass(MINUTE / 2)
+    const second = host(service, browser())
+    await second.settle()
+    expect(service.starts).toEqual([])
+    expect(service.task().lifecycleState).toBe('in_progress')
+  })
+
+  test('an answer that landed with nobody following is taken to review', async () => {
+    const service = adea([check('f1')])
+    await fireThenStop(service, browser())
+    service.turns.set('intent-1', { state: 'completed', dispatchId: 'd-1' })
+    service.pass(2 * MINUTE)
+    const second = host(service, browser())
+    await second.settle()
+    expect(service.starts).toEqual([])
+    expect(service.task().lifecycleState).toBe('in_review')
+  })
+
+  test('a turn still running is its own machine’s to follow', async () => {
+    const service = adea([check('f1')])
+    await fireThenStop(service, browser())
+    service.turns.set('intent-1', { state: 'running', dispatchId: 'd-1' })
+    service.pass(2 * MINUTE)
+    let reads = 0
+    const second = host(service, browser(), {
+      client: {
+        getLeadTurnStatus: async (...args: never[]) => {
+          reads += 1
+          return (service.client.getLeadTurnStatus as (...a: never[]) => Promise<unknown>)(...args)
+        },
+      },
+    })
+    await second.settle()
+    expect(reads).toBe(1)
+    expect(service.task().lifecycleState).toBe('in_progress')
+    expect(second.note()).toBeUndefined()
+  })
+
+  test('a turn that failed is shown to the person and not started again', async () => {
+    const service = adea([check('f1')])
+    await fireThenStop(service, browser())
+    service.turns.set('intent-1', { state: 'failed', dispatchId: 'd-1' })
+    service.pass(2 * MINUTE)
+    let reads = 0
+    const second = host(service, browser(), {
+      client: {
+        getLeadTurnStatus: async (...args: never[]) => {
+          reads += 1
+          return (service.client.getLeadTurnStatus as (...a: never[]) => Promise<unknown>)(...args)
+        },
+      },
+    })
+    await second.settle()
+    service.pass(10 * MINUTE)
+    await second.settle()
+    expect(reads).toBe(1)
+    expect(second.note()).toBe('Octy stopped. Open its conversation.')
+    expect(service.starts).toEqual([])
+  })
+
+  test('the person’s No at the payer gate leaves the turn unstarted, with why on the task', async () => {
+    const service = adea([check('f1')])
+    await fireThenStop(service, browser())
+    service.pass(2 * MINUTE)
+    let asked = 0
+    const second = host(service, browser(), {
+      confirmPayer: async () => {
+        asked += 1
+        return false
+      },
+    })
+    await second.settle()
+    service.pass(MINUTE)
+    await second.settle()
+    expect(asked).toBe(1)
+    expect(service.starts).toEqual([])
+    expect(second.note()).toBe('Confirm the payer to start. Open its conversation.')
+  })
+
+  test('an offline host defers it, saying so, and starts it once the host is back', async () => {
+    const service = adea([check('f1')])
+    await fireThenStop(service, browser())
+    service.pass(2 * MINUTE)
+    let online = false
+    const second = host(service, browser(), {
+      client: {
+        dispatchLeadTurn: async (...args: never[]) => {
+          if (!online) throw new MachineNotConnectedError()
+          return (service.client.dispatchLeadTurn as (...a: never[]) => Promise<unknown>)(...args)
+        },
+      },
+    })
+    await second.settle()
+    expect(second.note()).toBe('Waiting for your machine to connect.')
+    expect(service.starts).toEqual([])
+    online = true
+    service.pass(MINUTE)
+    await second.settle()
+    expect(service.starts).toEqual(['intent-1'])
+    expect(service.task().lifecycleState).toBe('in_review')
+  })
+
+  test('nothing starts for a person whose access was revoked', async () => {
+    const service = adea([check('f1')])
+    await fireThenStop(service, browser())
+    service.pass(2 * MINUTE)
+    const second = host(service, browser(), {
+      client: {
+        getLeadTurnStatus: async () => {
+          throw new ApiClientError('forbidden', 403)
+        },
+      },
+    })
+    await second.settle()
+    expect(service.starts).toEqual([])
+    expect(second.note()).toBe('Sign in again so Octy can start.')
+  })
+
+  test('a task the person moved or edited after the fire is theirs', async () => {
+    for (const change of [
+      { lifecycleState: 'cancelled' as const },
+      { title: 'Back up the bot weekly' },
+    ]) {
+      const service = adea([check('f1')])
+      await fireThenStop(service, browser())
+      service.pass(2 * MINUTE)
+      service.edit(change)
+      service.pass(2 * MINUTE)
+      const second = host(service, browser())
+      await second.settle()
+      expect(service.starts).toEqual([])
+      expect(service.task().version).toBe(3)
+      second.quit()
+    }
+  })
+
+  test('a fire with no turn on record is never guessed at', () => {
+    const at = DUE + 10 * MINUTE
+    const fired = (extra: Partial<TaskFollowUp>) =>
+      adea([check('f1', { state: 'fired', firedAt: new Date(DUE).toISOString(), ...extra })], {
+        lifecycleState: 'in_progress',
+        updatedAt: new Date(DUE + 5).toISOString(),
+      }).task()
+    expect(unfinishedFollowUp([fired({})], LEAD, at)).toBeUndefined()
+    expect(unfinishedFollowUp([fired({ intentId: 'i' })], LEAD, at)?.intentId).toBe('i')
+    expect(unfinishedFollowUp([fired({ intentId: 'i' })], 'someone-else', at)).toBeUndefined()
+  })
+})
+
+describe('a follow-up that came due while no machine was running', () => {
+  test('fires once when a machine opens, however late, and records when', async () => {
+    const service = adea([check('f1')])
+    service.pass(9 * 60 * MINUTE)
+    const late = host(service, browser())
+    await late.settle()
+    expect(service.starts).toEqual(['intent-1'])
+    expect(service.task().followUps).toMatchObject([
+      { state: 'fired', dueAt: '2026-12-20T03:30:00.000Z', firedAt: '2026-12-20T12:30:00.000Z' },
+    ])
+    expect(service.task().lifecycleState).toBe('in_review')
+  })
+
+  test('a check on a task nobody holds goes back to review too', async () => {
+    const service = adea([check('f1')], { agentId: undefined })
+    const only = host(service, browser())
+    await only.settle()
+    expect(service.starts).toEqual(['intent-1'])
+    expect(service.task().lifecycleState).toBe('in_review')
+  })
+})
+
+describe('follow-ups while background work is paused (adea#442)', () => {
+  test('one the person set still fires', async () => {
+    const service = adea([check('f1')])
+    const only = host(service, browser(), { hold: () => paused })
+    await only.settle()
+    expect(service.starts).toEqual(['intent-1'])
+  })
+
+  test('one the agent proposed waits before any write, and starts after the resume', async () => {
+    const service = adea([check('f1', { author: 'agent' })])
+    let hold = paused
+    const only = host(service, browser(), { hold: () => hold })
+    await only.settle()
+    expect(service.messages.size).toBe(0)
+    expect(service.task()).toMatchObject({ version: 1, followUps: [{ state: 'scheduled' }] })
+    expect(only.note()).toBe('Background work is paused. Resume to let Octy start it.')
+
+    hold = { ...on, revision: 2 }
+    service.pass(MINUTE)
+    await only.settle()
+    expect(service.starts).toEqual(['intent-1'])
+    expect(service.task().lifecycleState).toBe('in_review')
+  })
+
+  test('a pause that lands before the fire holds it: fired or held, never both', async () => {
+    const service = adea([check('f1', { author: 'agent' })])
+    const holds = [on, paused]
+    const only = host(service, browser(), { hold: () => holds.shift() ?? paused })
+    await only.settle()
+    expect(service.starts).toEqual([])
+    expect(service.task()).toMatchObject({
+      lifecycleState: 'in_review',
+      followUps: [{ state: 'scheduled' }],
+    })
+  })
+
+  test('the agent’s held check does not hold the person’s on the same task', async () => {
+    const service = adea([
+      check('f-agent', { author: 'agent', dueAt: '2026-12-20T03:00:00.000Z' }),
+      check('f-person'),
+    ])
+    const only = host(service, browser(), { hold: () => paused })
+    await only.settle()
+    expect([...service.messages.keys()]).toEqual(['task-follow-up:f-person'])
+    expect(service.task().followUps).toMatchObject([{ state: 'scheduled' }, { state: 'fired' }])
+  })
+})

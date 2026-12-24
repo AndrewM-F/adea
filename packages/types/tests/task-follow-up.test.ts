@@ -148,3 +148,52 @@ describe('applying a follow-up command', () => {
     ).toEqual(['soon', 'late'])
   })
 })
+
+const at = (dueAt: string) => {
+  const command = readTaskFollowUpCommand({ op: 'schedule', title: 'x', dueAt })
+  return command?.op === 'schedule' ? command.dueAt : undefined
+}
+
+describe('a follow-up’s time and the turn that does it', () => {
+  test('a time names its zone, so Adea and a machine read the same instant', () => {
+    // The hour New York repeats on 7 November 2027, told apart by its offset.
+    expect(at('2027-11-07T01:30:00-04:00')).toBe('2027-11-07T05:30:00.000Z')
+    expect(at('2027-11-07T01:30:00-05:00')).toBe('2027-11-07T06:30:00.000Z')
+    for (const local of ['2027-11-07T01:30:00', '2027-11-07T01:30', '2027-11-07', 'Nov 7 2027'])
+      expect(at(local)).toBeUndefined()
+  })
+
+  test('a time already past is kept as given and waits to fire, never moved', () => {
+    const dueAt = '2026-12-19T11:00:00.000Z'
+    const outcome = applyTaskFollowUp(
+      { lifecycleState: 'in_review' },
+      { op: 'schedule', title: 'Check R2', dueAt },
+      { now: NOW, id: ID }
+    )
+    expect(outcome.ok && outcome.followUps[0]).toMatchObject({ state: 'scheduled', dueAt })
+  })
+
+  test('a fire may name the turn that does the check, and nothing else', () => {
+    const fire = { op: 'fire', followUpId: ID }
+    for (const intentId of [ID, 'msg_01:a'])
+      expect(readTaskFollowUpCommand({ ...fire, intentId })).toEqual({ ...fire, intentId })
+    for (const intentId of ['', 'a b', 'x'.repeat(129), 7, null])
+      expect(readTaskFollowUpCommand({ ...fire, intentId })).toBeUndefined()
+    expect(readTaskFollowUpCommand({ op: 'cancel', followUpId: ID, intentId: ID })).toEqual({
+      op: 'cancel',
+      followUpId: ID,
+    })
+  })
+
+  test('firing records the turn it named', () => {
+    const outcome = applyTaskFollowUp(
+      { lifecycleState: 'in_review', followUps: [entry(ID, 'scheduled')] },
+      { op: 'fire', followUpId: ID, intentId: 'intent-1' },
+      { now: NOW, id: ID }
+    )
+    expect(outcome.ok && outcome.followUps[0]).toMatchObject({
+      state: 'fired',
+      intentId: 'intent-1',
+    })
+  })
+})
