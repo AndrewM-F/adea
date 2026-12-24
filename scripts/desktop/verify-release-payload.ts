@@ -34,18 +34,17 @@ import {
   runHostSync,
 } from '../tooling/host-effect.ts'
 import { hostedIntelVoiceRoot } from '../../apps/desktop/scripts/hosted-intel-voice-root.ts'
+import {
+  desktopArchiveResources,
+  isDesktopReleasePlatform,
+  type DesktopReleasePlatform,
+} from './package-layout.ts'
 
 const repositoryRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 const desktopRoot = join(repositoryRoot, 'apps', 'desktop')
 
-const PLATFORMS = ['macos-arm64', 'macos-x64', 'windows-x64', 'linux-x64', 'linux-arm64'] as const
-
-type ReleasePlatform = (typeof PLATFORMS)[number]
+type ReleasePlatform = DesktopReleasePlatform
 type MacReleasePlatform = Extract<ReleasePlatform, `macos-${string}`>
-
-function isReleasePlatform(value: string): value is ReleasePlatform {
-  return (PLATFORMS as readonly string[]).includes(value)
-}
 
 // The window renderer each platform ships (shell/src/desktop-renderer.ts): the system webview on
 // macOS (WKWebView) and Windows (WebView2), so their archives must not carry CEF at all, and CEF
@@ -425,9 +424,9 @@ function verifyReleasePayloadEffect(
   options: PayloadOptions
 ): Effect.Effect<PayloadContents, HostOperationFailure> {
   return Effect.gen(function* () {
-    if (!isReleasePlatform(platform)) return yield* fail('Unsupported release platform')
+    if (!isDesktopReleasePlatform(platform)) return yield* fail('Unsupported release platform')
     const mac = macWrapperArch(platform)
-    const resources = mac ? 'Adea.app/Contents/Resources' : 'Adea/Resources'
+    const resources = desktopArchiveResources(platform)
     const required = [
       // The single-UI client and the build target recorded beside it.
       `${resources}/app/client/index.html`,
