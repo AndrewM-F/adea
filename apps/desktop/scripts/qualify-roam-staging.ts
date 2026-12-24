@@ -14,8 +14,14 @@ import {
   realpathSync,
   rmSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { roamReleaseCommand, roamReleaseIdentity } from '../shell/src/pi-device/roam-release.ts'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { desktopArchiveResources } from '../../../scripts/desktop/package-layout.ts'
+import {
+  roamReleaseCommand,
+  roamReleaseIdentity,
+  type StagedRoamRelease,
+} from '../shell/src/pi-device/roam-release.ts'
 
 type Entry =
   | { path: string; type: 'directory'; mode: number }
@@ -144,7 +150,9 @@ function copyInventory(source: string, target: string, entries: readonly Entry[]
   }
 }
 
-async function main(argv: readonly string[]) {
+/** @public Stage a verified qualification input, never an installed or shipping app.
+ * The returned descriptor stays with the trusted in-process qualification caller. */
+export async function qualifyRoamStaging(argv: readonly string[]) {
   const [
     runtimePath,
     manifestPath,
@@ -154,15 +162,16 @@ async function main(argv: readonly string[]) {
     expectedAdeaSha,
     expectedSuiteSha,
     stagingParentPath,
-    ...extra
+    ...flags
   ] = argv
+  const desktopPackage = flags.length === 1 && flags[0] === '--desktop-package-layout'
   requireValue(
     runtimePath &&
       manifestPath &&
       receiptPath &&
       inventoryPath &&
       stagingParentPath &&
-      extra.length === 0 &&
+      (flags.length === 0 || desktopPackage) &&
       isAbsolute(runtimePath) &&
       isAbsolute(manifestPath) &&
       isAbsolute(receiptPath) &&
@@ -174,7 +183,7 @@ async function main(argv: readonly string[]) {
       commitShape.test(expectedAdeaSha) &&
       expectedSuiteSha &&
       commitShape.test(expectedSuiteSha),
-    'usage: qualify-roam-staging <runtime-root> <manifest> <receipt> <inventory> <trusted-receipt-sha256> <adea-sha> <suite-sha> <private-scratch-parent>'
+    'usage: qualify-roam-staging <runtime-root> <manifest> <receipt> <inventory> <trusted-receipt-sha256> <adea-sha> <suite-sha> <private-scratch-parent> [--desktop-package-layout]'
   )
 
   const source = canonicalDirectory(runtimePath)
@@ -243,12 +252,14 @@ async function main(argv: readonly string[]) {
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(payloadMetadata.committedAt),
     'invalid Roam vendor build metadata'
   )
+  const manifest: unknown = JSON.parse(manifestBytes.toString('utf8'))
+  const packageMetadata: unknown = JSON.parse(
+    regularBytes(join(dirname(dirname(cliPath)), 'package.json')).toString('utf8')
+  )
   const identity = roamReleaseIdentity({
     layout: 'mac-payload',
-    manifest: JSON.parse(manifestBytes.toString('utf8')),
-    packageMetadata: JSON.parse(
-      regularBytes(join(dirname(dirname(cliPath)), 'package.json')).toString('utf8')
-    ),
+    manifest,
+    packageMetadata,
     payloadMetadata,
   })
   requireValue(
@@ -258,28 +269,49 @@ async function main(argv: readonly string[]) {
     'Roam staging release identity mismatch'
   )
 
-  const target = mkdtempSync(join(stagingParent, 'roam-qualified-stage-'))
+  // The package-layout qualification uses the same app Resources root the actual
+  // release archive gate checks. This is only a fresh scratch resource subtree;
+  // no Electrobun build, installer, signing, or normal build.copy entry is enabled.
+  const packageResourcePath = `${desktopArchiveResources('macos-arm64')}/app/roam-runtime`
+  const scratch = mkdtempSync(
+    join(stagingParent, desktopPackage ? 'roam-qualified-package-' : 'roam-qualified-stage-')
+  )
+  const target = desktopPackage ? join(scratch, packageResourcePath) : scratch
   try {
+    if (desktopPackage) mkdirSync(target, { recursive: true, mode: 0o700 })
     copyInventory(source, target, entries)
     await ensureInventory(target, expectedInventory)
   } catch (error) {
     // The sole cleanup target is the freshly created qualification scratch copy.
-    rmSync(target, { recursive: true, force: true })
+    rmSync(scratch, { recursive: true, force: true })
     throw error
   }
 
-  return {
-    build: identity.build,
-    sourceSha: identity.sha,
-    node: identity.node,
+  const release = {
+    releaseRoot: target,
     layout: 'mac-payload',
-    platform: 'darwin-arm64',
-    receiptSha256: trustedReceiptSha256,
-    inventorySha256: receipt.runtimeInventorySha256,
-    files: files.length,
-    bytes,
-    staged: true,
+    manifest,
+    packageMetadata,
+    payloadMetadata,
+  } satisfies StagedRoamRelease
+  return {
+    release,
+    summary: {
+      build: identity.build,
+      sourceSha: identity.sha,
+      node: identity.node,
+      layout: 'mac-payload',
+      platform: 'darwin-arm64',
+      receiptSha256: trustedReceiptSha256,
+      inventorySha256: receipt.runtimeInventorySha256,
+      files: files.length,
+      bytes,
+      staged: true,
+      ...(desktopPackage ? { packageResourcePath } : {}),
+    },
   }
 }
 
-console.log(JSON.stringify(await main(process.argv.slice(2))))
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  console.log(JSON.stringify((await qualifyRoamStaging(process.argv.slice(2))).summary))
+}
