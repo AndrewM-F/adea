@@ -11,6 +11,8 @@ import { createRelayLeadClient } from '../../src/relay-lead'
 import { createRelayLeadTurn } from '../../src/relay-lead-turn'
 
 const overloaded = () => new Response(null, { status: 503 })
+const lostDatabase = () =>
+  Response.json({ code: 'session_unavailable' }, { status: 503, headers: { 'retry-after': '5' } })
 
 test('reads wait after an overloaded answer, longer each time up to ten seconds, with jitter', () => {
   let at = 1_000
@@ -47,6 +49,16 @@ test('a 503 that Adea explains is not an overload', () => {
   const busy = createBusyBackoff()
   busy.answered(Date.now(), Response.json({ code: 'RELAY_UNAVAILABLE' }, { status: 503 }))
   expect(busy.delay()).toBe(0)
+})
+
+test('a 503 that says when to ask again is one, though it is JSON: Adea lost its database', () => {
+  let at = 1_000
+  const busy = createBusyBackoff({ now: () => at, random: () => 1 })
+  busy.answered(at, lostDatabase())
+  expect(busy.delay()).toBe(1_000)
+  at += 1_000
+  busy.answered(at, lostDatabase())
+  expect(busy.delay()).toBe(2_000)
 })
 
 test('an aborted read stops waiting at once', async () => {

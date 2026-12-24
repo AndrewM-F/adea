@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test'
 
 mock.module('server-only', () => ({}))
-const { WorkspacePrincipalUnavailableError, resolveWorkspacePrincipal } =
+const { WorkspacePrincipalUnavailableError, principalFailureLog, resolveWorkspacePrincipal } =
   await import('../src/server/workspace-principal')
 const inertDatabase = () => ({}) as never
 
@@ -37,5 +37,54 @@ describe('workspace principal dependencies', () => {
     } finally {
       if (previous !== undefined) process.env.ADEA_ALLOWED_EMAILS = previous
     }
+  })
+
+  test('a failed lookup logs the database code and limit, never a statement or its parameters', async () => {
+    const limit = Object.assign(new Error('daily query limit exceeded'), { code: '58000' })
+    const failed = new Error('Failed query: select secret\nparams: person@example.invalid', {
+      cause: limit,
+    })
+    const logged: unknown[] = []
+    const consoleError = console.error
+    console.error = (line: unknown) => logged.push(line)
+    try {
+      const error = await resolveWorkspacePrincipal(
+        new Request('https://octy.ink/api/v1/workspaces/x/tasks', {
+          headers: { authorization: 'Desktop opaque' },
+        }),
+        {
+          dependencies: {
+            authConnectionString: () => undefined,
+            database: () => {
+              throw failed
+            },
+            environment: {},
+            now: () => Date.now(),
+          },
+        }
+      ).catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(WorkspacePrincipalUnavailableError)
+    } finally {
+      console.error = consoleError
+    }
+    expect(logged.map((line) => JSON.parse(String(line)))).toEqual([
+      {
+        event: 'principal_unavailable',
+        name: 'Error',
+        code: '58000',
+        message: 'daily query limit exceeded',
+      },
+    ])
+    // A row's own error can quote its values, so only the code is kept.
+    const row = Object.assign(new Error('Key (email)=(person@example.invalid)'), { code: '23505' })
+    expect(principalFailureLog(row)).toEqual({
+      event: 'principal_unavailable',
+      name: 'Error',
+      code: '23505',
+    })
+    expect(principalFailureLog(failed.message)).toEqual({
+      event: 'principal_unavailable',
+      name: 'unknown',
+    })
   })
 })

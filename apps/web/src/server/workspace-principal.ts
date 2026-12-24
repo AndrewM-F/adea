@@ -86,6 +86,33 @@ export class WorkspacePrincipalUnavailableError extends RequestAnsweredError {
   }
 }
 
+/** SQLSTATE classes that describe the server or the way to it (its limits included), never a row. */
+const INFRASTRUCTURE_SQLSTATE = /^(?:08|53|57|58)[0-9A-Z]{3}$/
+
+/**
+ * Why the principal could not be read, for the Worker's log: the answer is the same 503 whatever
+ * the cause. It names the error's class and code. Only an infrastructure error's own message is kept
+ * (Hyperdrive reports its own errors as `58000`); any other can quote the statement and its
+ * parameters.
+ */
+export function principalFailureLog(cause: unknown): Readonly<Record<string, string>> {
+  let name = 'unknown'
+  let failure = cause
+  for (let depth = 0; failure instanceof Error && depth < 8; depth += 1) {
+    name = failure.name
+    const code: unknown = Reflect.get(failure, 'code')
+    if (typeof code === 'string' && /^[A-Z0-9_]{2,40}$/.test(code))
+      return {
+        event: 'principal_unavailable',
+        name,
+        code,
+        ...(INFRASTRUCTURE_SQLSTATE.test(code) ? { message: failure.message.slice(0, 300) } : {}),
+      }
+    failure = failure.cause
+  }
+  return { event: 'principal_unavailable', name }
+}
+
 /** No account adapter: there is no durable session to confirm against. */
 const noFreshSession = async (): Promise<AuthResult | null> => null
 
@@ -122,13 +149,11 @@ export function resolveWorkspacePrincipalEffect(
       dependencies: options.dependencies,
     })
   }).pipe(
-    Effect.catchDefect((error) =>
-      Effect.die(
-        error instanceof WorkspacePrincipalUnavailableError
-          ? error
-          : new WorkspacePrincipalUnavailableError(request, { cause: error })
-      )
-    )
+    Effect.catchDefect((error) => {
+      if (error instanceof WorkspacePrincipalUnavailableError) return Effect.die(error)
+      console.error(JSON.stringify(principalFailureLog(error)))
+      return Effect.die(new WorkspacePrincipalUnavailableError(request, { cause: error }))
+    })
   )
 }
 

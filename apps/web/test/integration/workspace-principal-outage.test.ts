@@ -153,6 +153,8 @@ describe('desktop workspace calls during a session store outage', () => {
     // Exact body and headers: the desktop keys its retry on these, so they are pinned as they are.
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(response.headers.get('retry-after')).toBe('5')
+    // Read across origins, so the desktop's reads can wait on it.
+    expect(response.headers.get('access-control-expose-headers')).toBe('Retry-After')
     const body = await response.json()
     expect(body).toEqual({ code: 'session_unavailable', message: 'Session service is unavailable' })
     expect(JSON.stringify(body)).not.toContain('ECONNREFUSED')
