@@ -18,7 +18,7 @@
     }
   },
   "scripts": {
-    "lint": "oxlint",
+    "lint": "bun lint",
     "build": "tsc -p tsconfig.json",
     "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
     "test": "bun ../../scripts/orchestration/run-with-defaults.ts ADEA_TEST_TIMEOUT_MS=5000 -- bun test --timeout={ADEA_TEST_TIMEOUT_MS} test/*.test.ts",

@@ -36,3 +36,163 @@ coveragePathIgnorePatterns = [
 ]
 coverageReporter = ["text", "lcov"]
 coverageDir = "coverage"
+
+[fmt]
+semi = false
+singleQuote = true
+trailingComma = "es5"
+printWidth = 100
+ignorePatterns = [
+  "CHANGELOG.md",
+  ".github/.code-foundry",
+  ".github/actions/",
+  "plugin.json",
+  ".github/ISSUE_TEMPLATE/bug_report.yml",
+  ".github/ISSUE_TEMPLATE/feature_request.yml",
+  ".github/actions",
+  ".agents",
+  ".next",
+  "dist",
+  "cloudflare-env.d.ts",
+  "**/routeTree.gen.ts",
+  "**/build",
+  "node_modules",
+  ".bun-cache-release",
+  "bun.lock",
+  "apps/*/public/assets",
+  "apps/mobile/android/app/src/main/assets",
+  "apps/mobile/ios/App/App/Assets.xcassets",
+  "apps/mobile/ios/App/App/public",
+  "apps/mobile/**/capacitor.config.json",
+  "apps/web/test/fixtures/marketplace-producer",
+]
+
+[lint]
+typeAware = false
+maxWarnings = 0
+disableNestedConfig = true
+plugins = ["@shadcn/lint", "@adea-ai/ui/lint"]
+ignorePatterns = [
+  "node_modules/**",
+  ".wrangler/**",
+  ".vite/**",
+  "**/routeTree.gen.ts",
+  "dist/**",
+  "out/**",
+  "build/**",
+  "coverage/**",
+]
+
+[lint.categories]
+correctness = "error"
+suspicious = "error"
+
+[lint.settings.shadcn]
+ui = ["@adea-ai/app-ui/components", "@adea-ai/ui/components", "@adea-ai/workspace-ui"]
+componentImports = ["^#components/"]
+note = "Design-system rules cover both @adea-ai/app-ui (Adea legacy adapters) and @adea-ai/ui (published shared components). See packages/ui/src/styles/theme.css for colors."
+
+[lint.rules]
+"shadcn/no-restyle" = ["error", { allow = ["layout"] }]
+"shadcn/no-raw-colors" = ["error", { scanAllStrings = true }]
+no-restricted-imports = [
+  "error",
+  { patterns = [
+    { group = [
+      "react",
+      "react/*",
+      "react-dom",
+      "react-dom/*",
+      "@radix-ui/*",
+      "@base-ui-components/*",
+      "@base-ui/*",
+      "@ark-ui/*",
+      "@zag-js/*",
+      "react-aria*",
+      "@tanstack/react-*",
+      "vaul",
+      "sonner",
+      "next-themes",
+      "lucide-react",
+    ], message = "This is a Solid codebase — React libraries will not run. Use ui-sdk (@ui-sdk/solid) primitives with @lucide/solid icons." },
+    { group = [
+      "@kobalte/*",
+      "@corvu/*",
+      "cmdk-solid",
+      "cmdk-solid/*",
+      "lucide-solid",
+      "lucide-solid/*",
+      "solid-js/web",
+      "solid-js/store",
+      "vite-plugin-solid",
+      "solid-motionone",
+      "embla-carousel-solid",
+      "solid-chartjs",
+    ], message = "This is a Solid 2 + ui-sdk codebase. Kobalte, corvu and cmdk-solid were replaced by ui-sdk (@ui-sdk/solid), lucide-solid by @lucide/solid, solid-js/web by @solidjs/web, solid-js/store by solid-js itself, and vite-plugin-solid by @solidjs/vite-plugin; solid-motionone, embla-carousel-solid and solid-chartjs have no Solid 2 release (use Motion/Presence, embla-carousel and chart.js through the design system)." },
+  ] },
+]
+no-underscore-dangle = [
+  "error",
+  { allow = [
+    "__ADEA_DESKTOP_AUTH_CALLBACK__",
+    "__ADEA_DESKTOP_CLOUD_ORIGIN__",
+    "__ADEA_DESKTOP_COMPONENTS__",
+    "__ADEA_DEVELOPER_APP__",
+    "__ADEA_E2E_WORKSPACE_LANE__",
+    "__ADEA_DEV_SCOPE__",
+    "__ADEA_INITIAL_HASH__",
+    "__ADEA_NAVIGATION_START__",
+    "__ADEA_RELEASE__",
+    "__ADEA_THEME_LIBRARY__",
+    "__ADEA_THEME_STYLESHEET_HREF__",
+    "__adeaAgentSim",
+    "__adeaDesktop",
+    "__adeaScmChurn",
+    "__adeaTerminalPaneHarness",
+    "__agentHqSound",
+    "__harnessInitialEntry",
+    "__harnessNoDesktop",
+    "__TSR_index",
+  ] },
+]
+"shadcn/no-arbitrary-values" = ["error", { scanAllStrings = true }]
+"shadcn/no-inline-styles" = "error"
+"shadcn/no-unknown-classes" = [
+  "error",
+  { allow = [
+    "conventional-*",
+    "dev-*",
+    "global-*",
+    "plugin-*",
+    "plugins-*",
+    "virtual-*",
+    "visually-hidden",
+    "workspace-*",
+  ] },
+]
+"shadcn/require-static-classes" = "error"
+"adea/no-raw-interactive-elements" = "error"
+"adea/no-primitive-library-imports" = "error"
+"adea/no-class-list" = "error"
+"adea/no-inline-styles" = "error"
+"adea/require-action-button-tooltip" = "error"
+"adea/no-interactive-wrappers" = "error"
+"adea/no-component-roles" = "error"
+"adea/settings-rows-children" = "error"
+"adea/icon-button-size" = "error"
+"adea/shortcut-in-tooltip" = "error"
+"adea/no-platform-pickers" = "error"
+"adea/loading-indicators" = "error"
+"adea/overlay-bounds" = "error"
+"adea/no-inline-alerts" = "error"
+"adea/title-first-rows" = "error"
+
+[[lint.overrides]]
+files = [
+  "apps/desktop/shell/src/dev-runtime/**",
+  "apps/desktop/shell/tests/**",
+  "apps/desktop/tests/**",
+]
+
+[lint.overrides.rules]
+"unicorn/consistent-function-scoping" = "off"

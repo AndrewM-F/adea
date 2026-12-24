@@ -351,14 +351,15 @@ describe('worker entry scope', () => {
 // After card 14all no server or route source names the Promise request scope wrapper outside its own
 // module: every answering path opens its scope through the Effect boundary (runRequest,
 // runWriteRequest, runPromiseRequest, runRequestStep) or `openRequestScope`.
+const allSources = (directory: string): string[] =>
+  readdirSync(directory).flatMap((name) => {
+    const path = join(directory, name)
+    if (statSync(path).isDirectory()) return allSources(path)
+    return /\.(ts|tsx)$/.test(name) ? [path] : []
+  })
+
 describe('withRequestScope stays inside request-scope.ts', () => {
   const src = join(import.meta.dir, '../src')
-  const allSources = (directory: string): string[] =>
-    readdirSync(directory).flatMap((name) => {
-      const path = join(directory, name)
-      if (statSync(path).isDirectory()) return allSources(path)
-      return /\.(ts|tsx)$/.test(name) ? [path] : []
-    })
   test('no other source names it', () => {
     const named = allSources(src)
       .filter((path) => readFileSync(path, 'utf8').includes('withRequestScope'))

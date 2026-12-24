@@ -198,7 +198,7 @@ class GeneratorExit extends Data.TaggedError('GeneratorExit')<{ readonly code: n
 const formatEffect = (filePath: string, input: string) =>
   Effect.gen(function* () {
     const formatted = yield* hostSync(() =>
-      spawnSync('bunx', ['oxfmt', '--stdin-filepath', filePath], {
+      spawnSync(process.execPath, ['fmt', '--no-script', '--stdin-filepath', filePath], {
         cwd: root,
         encoding: 'utf8',
         input,

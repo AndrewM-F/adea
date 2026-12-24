@@ -33,7 +33,7 @@
     }
   },
   "scripts": {
-    "lint": "oxlint",
+    "lint": "bun lint",
     "build": "vite build && tsc -p tsconfig.json --emitDeclarationOnly",
     "dev": "vite build --watch",
     "typecheck": "bun check -p tsconfig.json"

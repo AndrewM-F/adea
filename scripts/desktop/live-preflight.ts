@@ -481,7 +481,7 @@ export function changedFileProblems({
     .filter((line) => /\.(c|m)?(t|j)sx?$/.test(line))
     .slice(0, limit)
   if (files.length === 0) return []
-  const lint = run('bunx', ['oxlint', '--deny-warnings', ...files], checkout)
+  const lint = run('bun', ['lint', '--no-script', '--deny-warnings', ...files], checkout)
   const problems: ChangedFileProblem[] = []
   for (const raw of (lint.output ?? '').split('\n')) {
     const line = raw.replace(/^.*?oxlint\s*/, '').trim()

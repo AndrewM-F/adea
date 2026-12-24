@@ -176,13 +176,14 @@ function recordState(overrides: Partial<PersistedWorkspaceState> = {}): Persiste
  * render effect, unwrapping each accessor the way an insert does, builds them and runs the
  * effects they create.
  */
+const readInsertedValue = (value: unknown): unknown => {
+  while (typeof value === 'function') value = (value as () => unknown)()
+  return Array.isArray(value) ? value.map(readInsertedValue) : value
+}
+
 function readAsInserted(view: unknown) {
-  const read = (value: unknown): unknown => {
-    while (typeof value === 'function') value = (value as () => unknown)()
-    return Array.isArray(value) ? value.map(read) : value
-  }
   createRenderEffect(
-    () => read(view),
+    () => readInsertedValue(view),
     () => {}
   )
 }

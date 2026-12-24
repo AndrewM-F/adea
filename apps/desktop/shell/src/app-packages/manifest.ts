@@ -335,10 +335,12 @@ function parseSetting(raw: unknown): AppManifestSetting | undefined {
     }
     case 'secret':
       if (!onlyKeys(raw, [...common, 'placeholder'])) return undefined
-      if (!(
-        raw.placeholder === undefined ||
-        (typeof raw.placeholder === 'string' && raw.placeholder.length <= 200)
-      ))
+      if (
+        !(
+          raw.placeholder === undefined ||
+          (typeof raw.placeholder === 'string' && raw.placeholder.length <= 200)
+        )
+      )
         return undefined
       return Object.freeze({
         ...base,

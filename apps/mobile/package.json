@@ -9,7 +9,7 @@
     "sync": "cap sync",
     "add:android": "cap add android",
     "add:ios": "cap add ios",
-    "lint": "oxlint",
+    "lint": "bun lint",
     "typecheck": "bun check -p tsconfig.json",
     "capacitor:sync:after": "node ../../scripts/tooling/normalize-mobile-android-settings.ts",
     "capacitor:update:after": "node ../../scripts/tooling/normalize-mobile-android-settings.ts"
