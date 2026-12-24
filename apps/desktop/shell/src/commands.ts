@@ -66,7 +66,8 @@ import {
   type CortanaAddOnHost,
   type CortanaWorkspaceLane,
 } from './cortana-add-on/host'
-import type { LocalAgent } from './local-agent/service'
+import type { LocalAgent, LocalAgentRequest, LocalAgentResponse } from './local-agent/service'
+import { roamPilotUnavailable } from './local-agent/roam-pilot'
 import { ExternalAgentRefusal } from './local-agent/external-agents'
 
 /** What the window may ask of the signed-in workspace's external agent links. */
@@ -637,6 +638,10 @@ export function createCommandSurface(
      * `local_agent_*` command reports the local agent as unavailable.
      */
     localAgent?: LocalAgent
+    /** Exclusive nonshipping local read owner. Requests outside its read contract refuse. */
+    exclusiveLocalAgentRequest?: (
+      request: LocalAgentRequest
+    ) => Promise<LocalAgentResponse> | undefined
     /**
      * Plan usage left per subscription (`usage_limits_*`, usage-limits.ts): Home's Usage left
      * and Settings › Providers. Absent, the read answers an empty list and changes are refused.
@@ -670,6 +675,8 @@ export function createCommandSurface(
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
+  // An exclusive read owner cannot accidentally expose legacy writes through another command.
+  const localAgent = options?.exclusiveLocalAgentRequest ? undefined : options?.localAgent
 
   const automationsCommand = async (
     args: Record<string, unknown> | undefined,
@@ -1656,21 +1663,33 @@ export function createCommandSurface(
     pi_spend_alert: () => options?.piSpend?.alert() ?? null,
     // The personal workspace's conversations, served by this machine (local-agent/service.ts).
     local_agent_request: async (args) => {
-      const agent = options?.localAgent
-      if (!agent) return { handled: false }
+      const agent = localAgent
+      const exclusive = options?.exclusiveLocalAgentRequest
+      if (!agent && !exclusive) return { handled: false }
       const method = args?.method
       const path = args?.path
-      if (typeof method !== 'string' || typeof path !== 'string' || path.length > 4096)
+      if (typeof method !== 'string' || typeof path !== 'string' || path.length > 4096) {
+        if (exclusive) return roamPilotUnavailable()
         throw new Error('local_agent_invalid')
-      return agent.request({
+      }
+      const request: LocalAgentRequest = {
         method,
         path,
         ...(isStringRecord(args?.headers) ? { headers: args.headers } : {}),
         ...(args?.body === undefined ? {} : { body: args.body }),
-      })
+      }
+      if (exclusive) {
+        try {
+          const response = await exclusive(request)
+          return response?.handled ? response : roamPilotUnavailable()
+        } catch {
+          return roamPilotUnavailable()
+        }
+      }
+      return agent ? agent.request(request) : { handled: false }
     },
     local_home_backup: async (args) => {
-      const agent = options?.localAgent
+      const agent = localAgent
       if (!agent) return { ok: false, code: 'unavailable' }
       try {
         return { ok: true, data: await agent.backup(args) }
@@ -1679,7 +1698,7 @@ export function createCommandSurface(
       }
     },
     local_agent_content: async (args) => {
-      const agent = options?.localAgent
+      const agent = localAgent
       const op = args?.op
       const input = Array.isArray(args?.args) ? args.args : []
       if (!agent) throw new Error('local_agent_unavailable')
@@ -1688,7 +1707,7 @@ export function createCommandSurface(
       return (agent.content[op] as (...values: unknown[]) => Promise<unknown>)(...input)
     },
     local_agent_invoke: async (args) => {
-      const agent = options?.localAgent
+      const agent = localAgent
       const area = args?.area
       const method = args?.method
       if (!agent) throw new Error('local_agent_unavailable')
@@ -1702,7 +1721,7 @@ export function createCommandSurface(
     // Agents that live with a provider (#387), linked from this machine in a signed-in workspace:
     // the window hands over message text and posts the answers (signed-in-external-agents.ts).
     external_agent_invoke: async (args) => {
-      const agents = options?.localAgent?.signedInExternalAgents
+      const agents = localAgent?.signedInExternalAgents
       const method = args?.method
       const input = Array.isArray(args?.args) ? args.args : []
       if (!agents) throw new Error('external_agents_unavailable')

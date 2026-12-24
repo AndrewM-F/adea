@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = '3d5e8a5b45ab162a979f53dcfc935710b44b8353e50db35f27b8cc8f40ea3a98'
+export const SOURCE_SHA256 = '1f91ead7a349994b2bf2088f48cd2b926a29dc16812f249f4088b0cbbf0ddc98'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
@@ -24,44 +24,51 @@ export function acceptanceEntryFrom(source: string): string {
     'const CLIENT_ROOT =',
     'const acceptancePorts = createAcceptancePorts()\n\nconst CLIENT_ROOT ='
   )
+  // Every owner branch is replaced: acceptance never reads or writes the OS credential store.
   result = replaceExactlyOnce(
     result,
-    'const bootCredentialStore = await resolveBootCredentialStore({\n  runtimeVersion: Bun.version,\n})',
+    `const bootCredentialStore =
+  agentOwner === 'roam'
+    ? {
+        store: createUnavailableVaultKeyStore(),
+        degraded: true,
+        reason: UNAVAILABLE_CREDENTIAL_STORE_REASON,
+        problem: null,
+      }
+    : await resolveBootCredentialStore({ runtimeVersion: Bun.version })`,
     "const bootCredentialStore = { store: acceptancePorts.vault, degraded: true, reason: 'the OS credential store is unavailable' }"
   )
   // Sign-in and pasted usage keys stay in memory: acceptance never reads or writes the OS keyring.
   result = replaceExactlyOnce(
     result,
-    'const authKeychain = await createPlatformKeychainPort({',
+    `const authKeychain =
+  agentOwner === 'roam'
+    ? accountlessQualificationKeychain()
+    : await createPlatformKeychainPort({`,
     'const authKeychain = Object.assign(acceptancePorts.authKeychain, { problem: null }, {'
   )
   result = replaceExactlyOnce(
     result,
-    'const usageLimitKeys = await createPlatformKeychainPort({',
+    `const usageLimitKeys =
+  agentOwner === 'roam'
+    ? accountlessQualificationKeychain()
+    : await createPlatformKeychainPort({`,
     'const usageLimitKeys = Object.assign(createAcceptanceMemoryKeychainPort(), { problem: null }, {'
   )
   // Acceptance has no chat-app bot or OS credential store: the messaging gateway stays off.
   result = replaceExactlyOnce(result, '  createSystemKeychainPort,\n', '')
+  // The legacy messaging keychain helper goes too: acceptance has no OS credential store.
+  const legacyMessagingStart = result.indexOf('const createLegacyMessagingSecrets = async () =>')
+  const legacyMessagingEnd = result.indexOf(
+    "const messagingSecrets = agentOwner === 'roam' ? undefined : await createLegacyMessagingSecrets()\n"
+  )
+  if (legacyMessagingStart < 0 || legacyMessagingEnd < legacyMessagingStart) {
+    throw new Error('acceptance entry source anchor is missing or ambiguous')
+  }
   result = replaceExactlyOnce(
     result,
-    `const messagingSecrets =
-  process.platform === 'darwin'
-    ? createSystemKeychainPort({ service: messagingService })
-    : process.platform === 'linux'
-      ? await createPlatformKeychainPort({
-          service: messagingService,
-          accounts: [MESSAGING_TOKENS_ACCOUNT],
-          onWriteFailure: (problem) =>
-            shellLog(\`desktop shell: the OS keyring refused a messaging token write (\${problem})\`),
-        }).then((port) => {
-          if (port.problem === null) return createMessagingTokenStore(port)
-          shellLog(
-            \`desktop shell: messaging is off, the OS keyring is unavailable (\${port.problem})\`
-          )
-          return undefined
-        })
-      : undefined
-`,
+    result.slice(legacyMessagingStart, legacyMessagingEnd) +
+      "const messagingSecrets = agentOwner === 'roam' ? undefined : await createLegacyMessagingSecrets()\n",
     'const messagingSecrets = undefined\n'
   )
   result = replaceExactlyOnce(

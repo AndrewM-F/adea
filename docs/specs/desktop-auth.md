@@ -211,6 +211,22 @@ until a later retry confirms it has exited. On shell signals, the process waits 
 for owned processes to drain before exiting. Abrupt shell loss still relies on the host's parent
 guard.
 
+The desktop shell selects one agent owner before creating a legacy Pi manager (which may inspect
+or reap a holder even if disabled). Ordinary full mode selects legacy; ordinary client-only mode
+selects disabled. The nonshipping, receipt-anchored Roam qualification build is the only build
+that can request Roam. It refuses a client-only conflict, missing verified packaged payload,
+unnamed/nonfresh or noncanonical user-private qualification data root, default directory alias,
+missing native browser partition, or development-client override. It never falls back to legacy,
+cloud local-Agent handling, the legacy messaging/automation workers, Herdr or personal app sidecars.
+The accountless qualification deliberately never contacts the OS credential store, disables real
+sign-in writes and provider-usage/sign-in commands, and keeps Dev Runtime vault access refused;
+those restrictions are not evidence of native credential custody or sign-in.
+The same native quit and canonical shell-owned drain path is installed before the one Roam start;
+a failed start is unavailable rather than a handoff to another owner. Local Agent requests in this
+qualification build fail closed until an explicitly registered read pilot is available.
+Production full-mode and Dev View routing are unchanged. This is qualification startup only;
+it is not a production Roam activation or a native-account/workspace qualification.
+
 The machine's durable Pi agent follows the same rule. With no signed-in session, no hosted
 workspace or no network, the shell starts the pinned Pi host on a device-local pairing
 (`pi-device/local-pairing.ts`): a workspace, runtime node and primary device derived from the

@@ -66,7 +66,7 @@ export type ShellExitOptions = Readonly<{
  * it lingered as an orphan), then exits. The 'exit' listener covers every other way out and is a
  * no-op once the owned processes were stopped.
  */
-export function installShellExit(options: ShellExitOptions): void {
+export function installShellExit(options: ShellExitOptions): () => Promise<void> {
   const on = options.on ?? ((signal, listener) => process.on(signal, listener))
   const commandOf = options.commandOf ?? processCommand
   const kill = options.kill ?? ((pid, signal) => process.kill(pid, signal))
@@ -86,29 +86,32 @@ export function installShellExit(options: ShellExitOptions): void {
     return stopPromise
   }
   let signalShutdown: Promise<void> | undefined
-  for (const signal of SHELL_EXIT_SIGNALS)
-    on(signal, () => {
-      if (signalShutdown) return signalShutdown
-      signalShutdown = (async () => {
-        let timeout: ReturnType<typeof setTimeout> | undefined
-        await Promise.race([
-          stopOwned(),
-          new Promise<void>((resolve) => {
-            timeout = setTimeout(resolve, options.drainTimeoutMs ?? SHELL_EXIT_DRAIN_TIMEOUT_MS)
-          }),
-        ])
-        if (timeout !== undefined) clearTimeout(timeout)
-        const parent = options.parentPid()
-        if (parent > 1 && commandOf(parent) === appLauncherPath(options.execPath))
-          try {
-            kill(parent, 'SIGTERM')
-          } catch {}
-        exit(0)
-      })()
-      return signalShutdown
-    })
+  // Native quit requests may enter the same bounded path after cancelling the
+  // platform's immediate exit. Never install an additional signal handler.
+  const shutdown = (): Promise<void> => {
+    if (signalShutdown) return signalShutdown
+    signalShutdown = (async () => {
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        stopOwned(),
+        new Promise<void>((resolve) => {
+          timeout = setTimeout(resolve, options.drainTimeoutMs ?? SHELL_EXIT_DRAIN_TIMEOUT_MS)
+        }),
+      ])
+      if (timeout !== undefined) clearTimeout(timeout)
+      const parent = options.parentPid()
+      if (parent > 1 && commandOf(parent) === appLauncherPath(options.execPath))
+        try {
+          kill(parent, 'SIGTERM')
+        } catch {}
+      exit(0)
+    })()
+    return signalShutdown
+  }
+  for (const signal of SHELL_EXIT_SIGNALS) on(signal, shutdown)
   on('exit', () => {
     // Node's `exit` listeners cannot wait; signal handlers above perform the drain.
     void stopOwned()
   })
+  return shutdown
 }
