@@ -41,7 +41,7 @@ type Observation =
 type Discovery = Readonly<{ name: string; state: Observation['kind'] }>
 const unavailable = { kind: 'unavailable' } as const
 
-function sameScope(a: Scope, b: Scope): boolean {
+export function sameScope(a: Scope, b: Scope): boolean {
   return (
     a.accountId === b.accountId &&
     a.workspaceId === b.workspaceId &&
@@ -49,7 +49,7 @@ function sameScope(a: Scope, b: Scope): boolean {
   )
 }
 
-function sameDirectory(path: string, mode: number, uid: number): string {
+export function sameDirectory(path: string, mode: number, uid: number): string {
   const stat = lstatSync(path, { bigint: true })
   if (
     !stat.isDirectory() ||
@@ -76,7 +76,7 @@ function positiveInteger(value: string | undefined, maximum: number): number | u
 // installations, not explicit --dir instances, and omits launch/version identity.
 // `status --json` is unsupported. Accept only the precise status shape confirmed
 // by the resolved release and fail closed on change (no internal socket protocol).
-function parseStatus(
+export function parseStatus(
   result: Captured,
   directory: string,
   version: string

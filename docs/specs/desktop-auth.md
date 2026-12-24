@@ -772,3 +772,18 @@ unconfirmed. Shell startup/exit registration remains gated on release supply and
 platform qualification. Windows remains unavailable until owner ACL and released
 runtime qualification can establish the same guarantee. No renderer command or
 independent-instance adoption is introduced by this owner.
+
+A separate, opt-in named-instance observer can list standard native installations
+via the verified release's versioned `list --json` and explicitly select a running
+named Pi only after its private canonical directory, `paths --pi` mapping, compatible
+supervised status, scope and live launch agree. The observer discloses only candidate
+names and states, never paths or credentials. It has no start, stop, restart or
+persistent adoption operations and refuses directory aliases of the active managed
+profile; selection is volatile and requires explicit reclaim after a restart,
+identity change or ambiguous observation. It uses the existing allowlisted desktop
+process environment and standard named locations, not custom environment overrides.
+Normal startup and renderer routing do not construct it until the product supplies
+an explicit selection policy; current native workspace/sign-in admission remains
+mandatory and this status check does not attest the independent process's executable
+bytes or grant write/lifecycle authority. Windows remains unavailable pending native
+ACL/IPC qualification.
