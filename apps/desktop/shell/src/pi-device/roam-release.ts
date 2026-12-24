@@ -56,20 +56,10 @@ export function roamReleaseCommand(
   ]
 }
 
-/** @public Read-only qualification through the actual desktop/Node process boundary. */
-export async function probeRoamRelease(
-  input: StagedRoamRelease &
-    Readonly<{
-      platform: RoamReleasePlatform
-      instanceRoot: string
-    }>,
-  run: ProbeCommand
-): Promise<RoamReleaseProbe> {
-  const path = input.platform === 'win32' ? win32 : posix
-  if (!path.isAbsolute(input.releaseRoot) || !path.isAbsolute(input.instanceRoot)) {
-    throw new Error('Roam release and instance roots must be absolute')
-  }
-  const instance = path.resolve(input.instanceRoot)
+/** @public Validate the metadata shared by the build-only staging owner and runtime probe. */
+export function roamReleaseIdentity(
+  input: Pick<StagedRoamRelease, 'manifest' | 'packageMetadata' | 'layout' | 'payloadMetadata'>
+): Omit<RoamReleaseProbe, 'isolatedPaths'> {
   const manifest = object(input.manifest)
   const pkg = object(input.packageMetadata)
   const { build, sha, node } = manifest
@@ -101,6 +91,26 @@ export async function probeRoamRelease(
   } else if (input.payloadMetadata !== undefined) {
     throw new Error('unexpected Roam app payload metadata')
   }
+
+  return { build, sha, node, roam }
+}
+
+/** @public Read-only qualification through the actual desktop/Node process boundary. */
+export async function probeRoamRelease(
+  input: StagedRoamRelease &
+    Readonly<{
+      platform: RoamReleasePlatform
+      instanceRoot: string
+    }>,
+  run: ProbeCommand
+): Promise<RoamReleaseProbe> {
+  const path = input.platform === 'win32' ? win32 : posix
+  if (!path.isAbsolute(input.releaseRoot) || !path.isAbsolute(input.instanceRoot)) {
+    throw new Error('Roam release and instance roots must be absolute')
+  }
+  const instance = path.resolve(input.instanceRoot)
+  const { build, sha, node, roam } = roamReleaseIdentity(input)
+  const layout = input.layout ?? 'cli'
 
   // Use the release's Node, not Bun, PATH, or an independent Durable package.
   const [executable, cli] = roamReleaseCommand(input.platform, input.releaseRoot, layout)
