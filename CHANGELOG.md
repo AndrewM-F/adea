@@ -1,5 +1,99 @@
 # Changelog
 
+## [0.170.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.169.0...v0.170.0) (2026-12-24)
+
+
+### Features
+
+* **agent:** expose local-only historical archive reads ([9439778](https://gitlab.com/adea-ai/ade/adea/commit/9439778fa9da58a98c8d0b503534aa6d050eec0b))
+* **agent:** reserve explicit read-only legacy archive route ([d7852ee](https://gitlab.com/adea-ai/ade/adea/commit/d7852ee2bc69ae751f61260ed6964117f3b8efc9))
+* **ci:** stage and publish Scoop and WinGet from desktop-stable ([10dc04e](https://gitlab.com/adea-ai/ade/adea/commit/10dc04e174e014ff698c68e76b771fb839b5d814))
+* **desktop:** compose isolated Roam shell lifecycle ([097fd9f](https://gitlab.com/adea-ai/ade/adea/commit/097fd9f79abbf2d04a9de8c78f00f5cadd2b9a40))
+* **desktop:** compose verified Roam host with the active desktop identity ([82820f5](https://gitlab.com/adea-ai/ade/adea/commit/82820f577f9d59226225a5c42e2a3a10b8c39299))
+* **release:** put the Scoop and WinGet channels live ([b2e346f](https://gitlab.com/adea-ai/ade/adea/commit/b2e346f419a528549771e7c8454c6c2b6cc1c77d))
+* **release:** qualify unsigned Windows Scoop and WinGet installs on the hosted runner ([5b75a5c](https://gitlab.com/adea-ai/ade/adea/commit/5b75a5ceac8e51f0333825bbfa83a3089e8adc5d))
+* **release:** verify publication and private readiness ([fa0ff11](https://gitlab.com/adea-ai/ade/adea/commit/fa0ff11775b31dd33bd9525b702f67ff65f51064))
+* **roam:** add backend native identity binding seam ([4ebd315](https://gitlab.com/adea-ai/ade/adea/commit/4ebd315c74cc1d4246120682fa674c1f319afcd7)), refs [#491](https://gitlab.com/adea-ai/ade/adea/issues/491)
+* **roam:** add opt-in local Agent View read pilot ([3f77d88](https://gitlab.com/adea-ai/ade/adea/commit/3f77d885c61ed9352e63690d3593ce6b9e06b1fa))
+* **roam:** authenticate packaged vendor and companion receipts ([b039aa8](https://gitlab.com/adea-ai/ade/adea/commit/b039aa8bfc1259cb2b4408a036f4254854355755))
+* **roam:** bind verified native read companion to bundled Node ([267e718](https://gitlab.com/adea-ai/ade/adea/commit/267e718a38420f9f65557c2c6c900f8593fde212))
+* **roam:** compose an opt-in local read pilot ([888845d](https://gitlab.com/adea-ai/ade/adea/commit/888845dcfa8d0dc665a5ad90d01b9ced14aa5b48))
+* **roam:** compose exclusive packaged desktop owner ([0f38391](https://gitlab.com/adea-ai/ade/adea/commit/0f38391bf8d1d9784d624a0c9dea5c58f07c52a2)), refs [#492](https://gitlab.com/adea-ai/ade/adea/issues/492)
+* **roam:** compose isolated platform credential storage ([8995d68](https://gitlab.com/adea-ai/ade/adea/commit/8995d68b7258c579e21007fe1d3c2de0fea9ed96))
+* **roam:** compose selected host and read-only desktop pilot ([0fdcd3a](https://gitlab.com/adea-ai/ade/adea/commit/0fdcd3a9b6a7e37261d5ac0b7822a3297449a3bc))
+* **roam:** compose selected host and read-only workspace pilot ([3291c3b](https://gitlab.com/adea-ai/ade/adea/commit/3291c3badf7a3a5d3717957771ba75479b29ef7c))
+* **roam:** compose selected host with desktop scope authority ([b8f3dc6](https://gitlab.com/adea-ai/ade/adea/commit/b8f3dc62b50de543c660a9468233de0cce594c60))
+* **roam:** explicitly select independent named instances read-only ([93f9a15](https://gitlab.com/adea-ai/ade/adea/commit/93f9a154c90bc7fcff732a4ee377b7dd88115524))
+* **roam:** expose scoped local pilot session discovery ([eb3b04e](https://gitlab.com/adea-ai/ade/adea/commit/eb3b04e64e1699bc96e36898e60f7467893cb3bd))
+* **roam:** fence identity handoff against refreshed host ownership ([c1b3d06](https://gitlab.com/adea-ai/ade/adea/commit/c1b3d065cf3a20e9acf48e6a73531be5aa4f2ec8))
+* **roam:** fence registered local pilot reads ([55d6c48](https://gitlab.com/adea-ai/ade/adea/commit/55d6c484f3367560d2fe5135a70cffc7fb6fa6f2))
+* **roam:** isolate legacy archive read projection ([3a3ab00](https://gitlab.com/adea-ai/ade/adea/commit/3a3ab0005dce69b5d23d9d0c51431ea0ae3b5b71))
+* **roam:** probe upstream release through desktop Node boundary ([005abb4](https://gitlab.com/adea-ai/ade/adea/commit/005abb4e42dbbef2b6fba2472fea21aaf634db2b))
+* **roam:** qualify protected product staging handoff ([e66eefc](https://gitlab.com/adea-ai/ade/adea/commit/e66eefccfec3edab93161bf6bc52ba910ca188c3))
+* **roam:** qualify the supervised desktop release lifecycle ([5de4dfd](https://gitlab.com/adea-ai/ade/adea/commit/5de4dfd108f4d7b039ba55a17c7a67bb664753df))
+* **roam:** select and supervise profile-owned native hosts ([ece6af2](https://gitlab.com/adea-ai/ade/adea/commit/ece6af2926e97a95fb5f5bed15f379188aa0e7e7))
+* **roam:** select exclusive native desktop agent owner ([92589f0](https://gitlab.com/adea-ai/ade/adea/commit/92589f05416145e7f2961d7e3f567afa7d4f34e9))
+* **roam:** select native sessions through the local pilot ([354cc00](https://gitlab.com/adea-ai/ade/adea/commit/354cc00bd2d2529e98eb36e94342bd3a28ceba81))
+* **roam:** support verified staged mac payload lifecycle ([6ba0e4a](https://gitlab.com/adea-ai/ade/adea/commit/6ba0e4a9b092cbd6454b3d4a6dabc1a4afc14693))
+
+
+### Bug Fixes
+
+* **chat:** reuse lead-turn controller transitions ([d061aaa](https://gitlab.com/adea-ai/ade/adea/commit/d061aaad39f2b7e3aba3fddbee3bf865d382da59))
+* **deps:** align UI and Lucide versions ([9574723](https://gitlab.com/adea-ai/ade/adea/commit/95747233698689f0dbc9d96e45e00be182b991b7))
+* **deps:** update adea-ai design system ([e361bb1](https://gitlab.com/adea-ai/ade/adea/commit/e361bb1182be6fd0c3b223db1a264b15b2e16235))
+* **deps:** update build tooling, Playwright image pin, and root overrides ([0281eb2](https://gitlab.com/adea-ai/ade/adea/commit/0281eb20fa37133427377bb91dc1a546f14aa83a))
+* **deps:** update dependency ccusage to v20.1.3 ([3491bb1](https://gitlab.com/adea-ai/ade/adea/commit/3491bb124d05135e9882c865042b3027f60a8a0f))
+* **deps:** update Knip dev tooling ([5b78358](https://gitlab.com/adea-ai/ade/adea/commit/5b7835834f568f843685376936f41b41db241f66))
+* **deps:** update mobile Capacitor and Android Gradle dependencies ([1212374](https://gitlab.com/adea-ai/ade/adea/commit/1212374d19adf7ddde1181730615511038be6556))
+* **deps:** update mobile plist dependency ([a982b38](https://gitlab.com/adea-ai/ade/adea/commit/a982b38ea61d3c9c25699a4b5348a2afe7a7d543))
+* **deps:** update web Cloudflare tooling and ws override ([de239db](https://gitlab.com/adea-ai/ade/adea/commit/de239dbf79dc8254a71dbd793b6a7ee74bbb456b))
+* **desktop:** fence Roam identity handoff across reopen ([d91a323](https://gitlab.com/adea-ai/ade/adea/commit/d91a3239c592b1f12cbf3125e4b4de1eca889bbf))
+* **dev:** list stopped sessions in All sessions and stop resumed agents ([c7ddca4](https://gitlab.com/adea-ai/ade/adea/commit/c7ddca4641db62a69a07034157c51d3b492dbacd)), refs [#488](https://gitlab.com/adea-ai/ade/adea/issues/488)
+* **metrics:** reject incomplete first-reply receipts ([0190bec](https://gitlab.com/adea-ai/ade/adea/commit/0190becd4471bd6d803a51cc7532aad3bde1355c))
+* **preflight:** adopt the scoped consumer repair ([652dfa1](https://gitlab.com/adea-ai/ade/adea/commit/652dfa1c9f5843bb9c761f6932df64ca184c6bca))
+* **release:** qualify Fedora 44 RPM metadata signatures ([e6b8149](https://gitlab.com/adea-ai/ade/adea/commit/e6b814962a88c6b74300b0c72e2f43941b0e8a49))
+* **roam:** recognize qualification CLI through checkout aliases ([7eb3fa3](https://gitlab.com/adea-ai/ade/adea/commit/7eb3fa3fbf31f0ad6aa7773d3888ec8ce72560e2))
+* **roam:** separate probe home from disposable Pi ([6e77fca](https://gitlab.com/adea-ai/ade/adea/commit/6e77fca665cfef96dd90b843622ea9c3fd9a7903))
+* **tasks:** finish a follow-up its machine left, and hold the agent's while paused ([9aab27e](https://gitlab.com/adea-ai/ade/adea/commit/9aab27e94ea12d4a6ab6b09afe890dd36a375a26))
+* **tasks:** wait longer between failed starts, back off in an outage and log its cause ([f0a6fdb](https://gitlab.com/adea-ai/ade/adea/commit/f0a6fdb6474a447ae76be302f44ad21e113ae11e))
+
+
+### Performance
+
+* **test:** use --isolate=modules for web and Dev View suites ([1287cde](https://gitlab.com/adea-ai/ade/adea/commit/1287cdee5acecc5ec21f0392fbfc4bcc26239dcb))
+* **web:** share the Lucide icon wrapper ([a1b4429](https://gitlab.com/adea-ai/ade/adea/commit/a1b44292e2bc9be354c896bb4cc1ee3853b55b80))
+* **web:** trim startup bundle and update seroval 1.9.4 / seroval-plugins 1.9.1 ([5a8b04f](https://gitlab.com/adea-ai/ade/adea/commit/5a8b04fa368aabef2968759c27468ddaba51ec70))
+
+
+### Documentation
+
+* route the legacy archive spec ([eb98d06](https://gitlab.com/adea-ai/ade/adea/commit/eb98d0654dd4beddc55c494f8c75915a56e6817f))
+
+
+### Tests
+
+* align WinGet catalog fixture with reviewed EXE contract ([93db738](https://gitlab.com/adea-ai/ade/adea/commit/93db738fe7c7da1c46ccec57cac19ce402be281f))
+* **desktop:** qualify official Roam macOS payload layout ([70ef267](https://gitlab.com/adea-ai/ade/adea/commit/70ef2672987573cd08101e0a989c0531dc57d1e2))
+* **roam:** qualify staged desktop package resource layout ([ab7b5e5](https://gitlab.com/adea-ai/ade/adea/commit/ab7b5e5c9d15f3202211b21d4dea545b1ee70899))
+* **roam:** qualify verified payload through isolated Electrobun build ([0079eb9](https://gitlab.com/adea-ai/ade/adea/commit/0079eb95e365710b4293c76eff5531c4080de004))
+
+
+### CI
+
+* pin security.yml to the bun audit gate ([c937515](https://gitlab.com/adea-ai/ade/adea/commit/c93751577d7fa699b481ae432b03a824dadd7ae7))
+
+
+### Maintenance
+
+* **deps:** update dependency adea-ai/ade/control-plane to v10.21.0 ([584822e](https://gitlab.com/adea-ai/ade/adea/commit/584822e74c1b6cdc4232ca680cb1317b57790d9a))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.21.5 ([59cb0b2](https://gitlab.com/adea-ai/ade/adea/commit/59cb0b2655211853da9e216857373bc6b62cfaef))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.22.0 ([4f2bd2a](https://gitlab.com/adea-ai/ade/adea/commit/4f2bd2a8e1b2307353180f7b0e434206c18344f4))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.22.1 ([1d33e48](https://gitlab.com/adea-ai/ade/adea/commit/1d33e4898f121ce372ebab2b602ce458113e5fda))
+* **deps:** update root Oxfmt to 0.83.0 ([f540094](https://gitlab.com/adea-ai/ade/adea/commit/f5400949173eff084c572006209168b65fce0a10))
+* regenerate spatial entry-point metadata ([cc7f80d](https://gitlab.com/adea-ai/ade/adea/commit/cc7f80da132c61383f95f3a8dcf3c96f1d8f1af0))
+* standardize on bun lint, bun fmt, and bun check ([56548ea](https://gitlab.com/adea-ai/ade/adea/commit/56548ead427554a4c25e041b91ddb36819ac6786))
+
 ## [0.169.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.168.4...v0.169.0) (2026-12-22)
 
 
