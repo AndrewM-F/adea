@@ -21,6 +21,7 @@ import { Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 
 import { reopenRun } from '../agents/reopen-run'
 import { openRuntimeEventStream } from '../chat/model/event-stream-core'
+import { readRuntimeEventHistory } from '../chat/model/history'
 import type { ConversationSearchJump } from '../chat/search'
 import { ResumeRefusedError, type ResumeTarget } from './all-sessions-model'
 import type { AllSessionsFeed } from './all-sessions-results'
@@ -29,6 +30,7 @@ import {
   readEventWindow,
   replayProven,
   scanAllSessions,
+  withEarlierPrompts,
   type AllSessionsScan,
 } from './all-sessions-scan'
 import {
@@ -205,16 +207,27 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
         },
         listSessions: list<RuntimeSession>('dev.session.list', { archived: false, limit: 200 }),
         listRuns: list<HarnessRun>('dev.harness.runs', { limit: 500 }),
-        readWindow: async (session) =>
-          readEventWindow(
+        readWindow: async (session) => {
+          const bound = {
+            service: runtime,
+            scope: workspace!,
+            runtimeSessionId: session.id,
+            generation: session.generation,
+          }
+          const window = await readEventWindow(
             await openRuntimeEventStream({
-              service: runtime,
-              scope: workspace!,
-              runtimeSessionId: session.id,
+              ...bound,
               resource: { kind: 'runtime_session', id: session.id, generation: session.generation },
-              generation: session.generation,
             })
-          ),
+          )
+          return withEarlierPrompts(window, session.generation, async (earlierGeneration) => {
+            const page = await readRuntimeEventHistory({ ...bound, earlierGeneration, limit: 500 })
+            return {
+              events: page.items,
+              bounded: page.nextCursor !== undefined || page.historyStart === 'retention_boundary',
+            }
+          })
+        },
       })
       if (!newest()) return
       // Which harnesses can resume, so Resume is offered only where it can work. A failed read

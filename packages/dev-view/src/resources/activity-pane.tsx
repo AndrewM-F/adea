@@ -89,10 +89,17 @@ export function ActivityPane(props: ActivityPaneProps) {
       fence.context.sessionGeneration === undefined
     )
       return
-    const generation = fence.context.sessionGeneration
     setBusy(true)
     setActionError(undefined)
     try {
+      // The run is named by its id; the session may have moved on since this window read it (a
+      // resume, a launch elsewhere), so its generation is read as it is now.
+      const listed = await executeDevUtilityCommand<{
+        items: readonly { id: string; generation: number }[]
+      }>(fence, 'dev.session.list', { runtimeSessionId: row.runtimeSessionId, limit: 1 })
+      const generation =
+        listed.items.find((session) => session.id === row.runtimeSessionId)?.generation ??
+        fence.context.sessionGeneration
       await executeDevUtilityCommand<HarnessRun>(
         fence,
         'dev.session.cancelHarness',

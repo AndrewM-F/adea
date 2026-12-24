@@ -1,0 +1,85 @@
+// Activity's Stop (adea#488): a Resume moved the session to a new generation, and Stop sent the one
+// the window had read before it, so the runtime refused it until a reload.
+import { afterAll, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+import type { DevCommand, DevReply, HarnessRun, Scope } from '@adea-ai/types/dev-runtime'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { Loading } = await import('solid-js')
+const { ActivityPane } = await import('../src/resources/activity-pane')
+type DevUtilityContext = import('../src/utility-context').DevUtilityContext
+const { until } = await import('./until')
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const SCOPE: Scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+const run = {
+  id: 'run-2',
+  scope: SCOPE,
+  runtimeSessionId: 'session-1',
+  installationId: 'inst-1',
+  agentProfile: { id: 'profile-1', version: 1 },
+  state: 'working',
+  startedAt: '2026-12-22T10:00:00.000Z',
+  generation: 1,
+  version: 1,
+} as unknown as HarnessRun
+
+test('Stop names the generation the session is at now, not the one the window read', async () => {
+  const commands: DevCommand[] = []
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    execute: async (command: DevCommand): Promise<DevReply> => {
+      commands.push(command)
+      const value =
+        command.operation === 'dev.harness.runs'
+          ? { items: [run] }
+          : command.operation === 'dev.session.list'
+            ? { items: [{ id: 'session-1', scope: SCOPE, generation: 5 }] }
+            : { ...run, state: 'cancelled' }
+      return { ok: true, operation: command.operation, value } as unknown as DevReply
+    },
+  }
+  const context = () =>
+    ({
+      view: 'dev',
+      runtime,
+      scope: SCOPE,
+      projectId: 'project-1',
+      runtimeSessionId: 'session-1',
+      sessionGeneration: 4,
+      revision: 1,
+    }) as unknown as DevUtilityContext
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => (
+      <Loading fallback={<p>Loading</p>}>
+        <ActivityPane context={context} />
+      </Loading>
+    ),
+    container
+  )
+  const stop = () => container.querySelector<HTMLButtonElement>('button[title="Cancel this run"]')
+  await until(() => stop() !== null, 'Stop')
+  stop()!.click()
+  const sent = () => commands.find((command) => command.operation === 'dev.session.cancelHarness')
+  await until(() => sent() !== undefined, 'the stop')
+  expect(sent()!.body).toEqual({
+    runtimeSessionId: 'session-1',
+    expectedGeneration: 5,
+    harnessRunId: 'run-2',
+  })
+  expect(sent()!.resource).toEqual({ kind: 'runtime_session', id: 'session-1', generation: 5 })
+  dispose()
+  container.remove()
+})

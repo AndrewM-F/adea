@@ -1840,7 +1840,7 @@
     "dev.session.history": {
       "capabilities": ["dev.session.read"],
       "resource": "runtime_session:required",
-      "body": "{ runtimeSessionId: string; expectedGeneration: integer; beforeSequence?: uint64-string; cursor?: string(1..2048); limit?: integer(1..500) }",
+      "body": "{ runtimeSessionId: string; expectedGeneration: integer; generation?: integer(1..2147483647); beforeSequence?: uint64-string; cursor?: string(1..2048); limit?: integer(1..500) }",
       "reply": "RuntimeEventHistoryPage"
     },
     "dev.session.followUps": {

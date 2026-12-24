@@ -695,6 +695,58 @@ describe('dev.session.events through the gate', () => {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   })
+  test('a stopped session still serves the events of the generation before the stop (adea#488)', async () => {
+    const shell = await boot()
+    try {
+      const channel = await shell.openChannel()
+      const { sessionId, liveGeneration } = await sessionWithRun(shell, channel)
+      const read = (generation: number, body = {}) =>
+        channel.execute(
+          commandFor(
+            'dev.session.history',
+            SCOPE_A,
+            { runtimeSessionId: sessionId, expectedGeneration: generation, ...body },
+            { resource: { kind: 'runtime_session', id: sessionId, generation } }
+          )
+        )
+      const before = okValue(await read(liveGeneration)).items as RuntimeEvent[]
+      expect(before.length).toBeGreaterThan(0)
+      const runs = okValue(
+        await channel.execute(
+          commandFor('dev.harness.runs', SCOPE_A, { runtimeSessionId: sessionId })
+        )
+      ).items as { id: string }[]
+      okValue(
+        await channel.execute(
+          commandFor(
+            'dev.session.cancelHarness',
+            SCOPE_A,
+            {
+              runtimeSessionId: sessionId,
+              expectedGeneration: liveGeneration,
+              harnessRunId: runs[0]!.id,
+            },
+            { resource: { kind: 'runtime_session', id: sessionId, generation: liveGeneration } }
+          )
+        )
+      )
+      const stopped = liveGeneration + 1
+      const now = okValue(await read(stopped)).items as RuntimeEvent[]
+      expect(now.every((event) => event.generation === stopped)).toBe(true)
+      const earlier = okValue(await read(stopped, { generation: liveGeneration }))
+      expect(earlier.generation).toBe(liveGeneration)
+      expect((earlier.items as RuntimeEvent[]).map((event) => event.eventId)).toEqual(
+        expect.arrayContaining(before.map((event) => event.eventId))
+      )
+      // The current generation still authorizes the read, and none ahead of it exists.
+      expect(errorCode(await read(liveGeneration, { generation: liveGeneration }))).toBe(
+        'stale_generation'
+      )
+      expect(errorCode(await read(stopped, { generation: stopped + 1 }))).toBe('invalid_state')
+    } finally {
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  })
   test('mints a read grant bound to the caller channel and attaches exactly once', async () => {
     const shell = await boot()
     try {

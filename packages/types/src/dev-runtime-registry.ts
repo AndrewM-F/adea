@@ -2095,7 +2095,7 @@ export const devOperationDefinitions = {
     stream: { protocol: 'runtime-events-v1', direction: 'read' },
   },
   'dev.session.history': {
-    body: '{ runtimeSessionId: string; expectedGeneration: integer; beforeSequence?: uint64-string; cursor?: string(1..2048); limit?: integer(1..500) }',
+    body: '{ runtimeSessionId: string; expectedGeneration: integer; generation?: integer(1..2147483647); beforeSequence?: uint64-string; cursor?: string(1..2048); limit?: integer(1..500) }',
     capabilities: ['dev.session.read'],
     reply: 'RuntimeEventHistoryPage',
     resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },

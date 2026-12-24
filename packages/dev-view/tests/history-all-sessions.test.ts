@@ -273,6 +273,39 @@ describe('buildAllSessionsView', () => {
     expect(view.groups[1]!.rows.map((row) => row.preview)).toEqual(['the only ask here'])
   })
 
+  test('a stopped session whose prompts belong to an earlier generation stays listed (adea#488)', () => {
+    const stopped = [sessionOf('a', { generation: 3 })]
+    const run = runOf('a', { id: 'r', state: 'cancelled' })
+    const prompt = eventOf('a', 1, { generation: 2, payload: { text: 'fix the build' } })
+    const end = eventOf('a', 1, { generation: 3, eventId: 'end', kind: 'run.cancelled' })
+    const scan = scanOf({ sessions: stopped, runs: [run], events: { a: [prompt, end] } })
+    const listed = buildAllSessionsView(scan, '', RESULT_PAGE)
+    expect(previews(listed)).toEqual({ a: ['fix the build'] })
+    expect(listed.groups[0]!.resume?.kind).toBe('available')
+    expect(buildAllSessionsView(scan, 'the build', RESULT_PAGE).groups).toHaveLength(1)
+    // The open session's live feed holds the current generation only.
+    for (const live of [[end], []])
+      expect(previews(buildAllSessionsView(scan, '', RESULT_PAGE, new Map([['a', live]])))).toEqual(
+        { a: ['fix the build'] }
+      )
+  })
+
+  test('a session that kept no prompt is listed by its run when Resume can reopen it (adea#488)', () => {
+    const idle = [sessionOf('a'), sessionOf('b'), sessionOf('c')]
+    const runs = [
+      runOf('a', { id: 'ra', state: 'cancelled' }),
+      runOf('b', { id: 'rb', state: 'cancelled', nativeConversationId: undefined }),
+      runOf('c', { id: 'rc', state: 'working' }),
+    ]
+    const scan = scanOf({ sessions: idle, runs, events: { a: [], b: [], c: [] } })
+    const view = buildAllSessionsView(scan, '', RESULT_PAGE)
+    expect(previews(view)).toEqual({ a: ['Harness cancelled'] })
+    expect(view.groups[0]!.resume).toMatchObject({
+      kind: 'available',
+      target: { harnessRunId: 'ra' },
+    })
+  })
+
   describe('resume', () => {
     test('offers a resume for a finished, started run and names the next generation', () => {
       const resume = resumeOf(

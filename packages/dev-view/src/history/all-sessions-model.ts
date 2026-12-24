@@ -108,6 +108,32 @@ function sessionResume(
   }
 }
 
+/** Fresher events replace a session's current generation; what it recorded before that stays. */
+function withOverrides(
+  scan: AllSessionsScan,
+  overrides: ReadonlyMap<string, readonly RuntimeEvent[]>
+): ReadonlyMap<string, readonly RuntimeEvent[]> {
+  const events = new Map(scan.events)
+  for (const [id, fresher] of overrides) {
+    const current =
+      fresher[0]?.generation ?? scan.sessions.find((session) => session.id === id)?.generation ?? 0
+    const earlier = (scan.events.get(id) ?? []).filter((event) => event.generation < current)
+    events.set(id, earlier.length > 0 ? [...earlier, ...fresher] : fresher)
+  }
+  return events
+}
+
+/** The newest run of a session that kept no prompt, when Resume can reopen it. */
+function resumableRunRow(
+  scan: AllSessionsScan,
+  runtimeSessionId: string
+): ConversationSearchRow | undefined {
+  if (sessionResume(scan, runtimeSessionId, '')?.kind !== 'available') return undefined
+  const run = newestRun(scan.runs.filter((item) => item.runtimeSessionId === runtimeSessionId))!
+  return searchConversationHistory({ sessions: scan.sessions, runs: [run], events: new Map() })
+    .items[0]
+}
+
 /**
  * `overrides` replaces a session's scanned window with fresher events, e.g. the
  * live feed of the session the pane is bound to.
@@ -118,7 +144,7 @@ export function buildAllSessionsView(
   count: number,
   overrides?: ReadonlyMap<string, readonly RuntimeEvent[]>
 ): AllSessionsView {
-  const events = overrides ? new Map([...scan.events, ...overrides]) : scan.events
+  const events = overrides ? withOverrides(scan, overrides) : scan.events
   const searching = query.trim().length > 0
   const input = {
     sessions: scan.sessions,
@@ -148,14 +174,13 @@ export function buildAllSessionsView(
     if (!cached) recentPromptsByScan.set(scan, (cached = new Map()))
     for (const runtimeSessionId of events.keys()) {
       // Live overrides are replaced independently from the completed scan.
-      if (overrides?.has(runtimeSessionId)) {
-        rows.push(...newestOf(runtimeSessionId, 3))
-        continue
-      }
-      let recent = cached.get(runtimeSessionId)
+      const live = overrides?.has(runtimeSessionId)
+      let recent = live ? undefined : cached.get(runtimeSessionId)
       if (!recent) {
         recent = newestOf(runtimeSessionId, 3)
-        cached.set(runtimeSessionId, recent)
+        const run = recent.length === 0 ? resumableRunRow(scan, runtimeSessionId) : undefined
+        if (run) recent = [run]
+        if (!live) cached.set(runtimeSessionId, recent)
       }
       rows.push(...recent)
     }

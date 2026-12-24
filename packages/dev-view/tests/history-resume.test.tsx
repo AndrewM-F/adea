@@ -74,7 +74,36 @@ const prompt = {
   payload: { text: 'fix the build' },
 } as RuntimeEvent
 
-function mount(options: { runs?: HarnessRun[]; refuse?: boolean; capabilities?: string[] } = {}) {
+const historyPage = (generation: number, held: readonly RuntimeEvent[]) => {
+  const items = held.filter((event) => event.generation === generation)
+  return {
+    runtimeSessionId: 'session-1',
+    generation,
+    beforeSequence: items.length > 0 ? '2' : '1',
+    retainedFromSequence: items.length > 0 ? '1' : null,
+    retainedThroughSequence: items.length > 0 ? '1' : null,
+    historyStart: items.length > 0 ? 'generation_start' : 'unavailable',
+    items,
+  }
+}
+
+function mount(
+  options: {
+    runs?: HarnessRun[]
+    refuse?: boolean
+    capabilities?: string[]
+    /** The prompt was recorded two generations ago: the session was stopped since. */
+    promptedBefore?: boolean
+  } = {}
+) {
+  const earlier = { ...prompt, generation: 2 } as RuntimeEvent
+  const stopped = {
+    ...prompt,
+    eventId: 'event-2',
+    sourceEventId: 'source-2',
+    kind: 'run.cancelled',
+    payload: { harnessRunId: 'run-1' },
+  } as RuntimeEvent
   const commands: DevCommand[] = []
   const runtime = {
     state: () => ({ status: 'ready' }),
@@ -100,25 +129,31 @@ function mount(options: { runs?: HarnessRun[]; refuse?: boolean; capabilities?: 
               ? session
               : command.operation === 'dev.session.launchHarness'
                 ? { id: 'run-2', terminalId: 'term-2' }
-                : command.operation === 'dev.session.events'
-                  ? {
-                      resource: { generation: 4 },
-                      fromSequence: '0',
-                      runtimeSessionId: 'session-1',
-                    }
-                  : {
-                      items: options.capabilities
-                        ? [{ id: 'inst-1', capabilities: options.capabilities }]
-                        : [],
-                      scope: SCOPE,
-                      freshness: [],
-                    }
+                : command.operation === 'dev.session.history'
+                  ? historyPage(
+                      (command.body as { generation: number }).generation,
+                      options.promptedBefore ? [earlier] : []
+                    )
+                  : command.operation === 'dev.session.events'
+                    ? {
+                        resource: { generation: 4 },
+                        fromSequence: '0',
+                        runtimeSessionId: 'session-1',
+                      }
+                    : {
+                        items: options.capabilities
+                          ? [{ id: 'inst-1', capabilities: options.capabilities }]
+                          : [],
+                        scope: SCOPE,
+                        freshness: [],
+                      }
       return { ...reply, ok: true, value } as unknown as DevReply
     },
     streams: () => ({
       connect: (_grant: unknown, handlers: { onFrame(frame: DevStreamFrame): void }) => {
         setTimeout(() => {
-          handlers.onFrame({ type: 'data', sequence: '1', bytes: encodeCbor(prompt) } as never)
+          const held = options.promptedBefore ? stopped : prompt
+          handlers.onFrame({ type: 'data', sequence: '1', bytes: encodeCbor(held) } as never)
           handlers.onFrame({
             type: 'heartbeat',
             observedAt: '2026-12-22T10:00:10.000Z',
@@ -240,6 +275,22 @@ test('All sessions resumes in a terminal, and never only records a generation', 
   expect(launches(pane.commands)).toHaveLength(1)
   expect(pane.commands.some((command) => command.operation === 'dev.session.resumeHarness')).toBe(
     false
+  )
+  pane.dispose()
+})
+
+test('All sessions lists a stopped session by the prompt from before the stop (adea#488)', async () => {
+  window.localStorage.setItem('adea.dev.history.scope.v1', 'all')
+  const pane = mount({ promptedBefore: true })
+  await until(() => pane.find('Resume Fix the build') !== undefined, 'Resume')
+  expect(pane.container.textContent).toContain('fix the build')
+  const reads = pane.commands.filter((command) => command.operation === 'dev.session.history')
+  // Each read is authorized by the current generation and names the earlier one it wants.
+  expect(reads.map((command) => [command.resource?.generation, command.body])).toEqual(
+    [3, 2].map((generation) => [
+      4,
+      { runtimeSessionId: 'session-1', expectedGeneration: 4, generation, limit: 500 },
+    ])
   )
   pane.dispose()
 })
