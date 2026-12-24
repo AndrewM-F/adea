@@ -188,7 +188,8 @@
       "disposition": "protected:spatial",
       "entries": {
         ".": "client",
-        "./sim-bridge": "client"
+        "./sim-bridge": "client",
+        "./sim-bridge/character": "client"
       }
     },
     "packages/state": {
