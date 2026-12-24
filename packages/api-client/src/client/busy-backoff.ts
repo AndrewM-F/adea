@@ -9,7 +9,8 @@ export const BUSY_MAX_WAIT_MS = 10_000
  * clock keeps the server over its limit. Reads after such an answer wait instead, a second at first
  * and doubling up to ten, each with its own jitter, until one is answered. Nothing is refused, and
  * writes are never held, nor is a read marked `priority: 'high'`, which something a person did
- * waits for. A 503 one of Adea's own routes explains in JSON is not an overload.
+ * waits for. A 503 one of Adea's own routes explains in JSON is not an overload, unless it says when
+ * to ask again (`Retry-After`): Adea answers that way when it cannot reach its own database.
  */
 export function createBusyBackoff(
   options: Readonly<{ now?: () => number; random?: () => number }> = {}
@@ -31,7 +32,9 @@ export function createBusyBackoff(
       // Requests already on their way when the wait began say nothing about the server after it.
       if (failures > 0 && sentAt < failedAt) return
       const overloaded =
-        response.status === 503 && !/json/i.test(response.headers.get('content-type') ?? '')
+        response.status === 503 &&
+        (!/json/i.test(response.headers.get('content-type') ?? '') ||
+          response.headers.has('retry-after'))
       if (!overloaded) {
         failures = 0
         return

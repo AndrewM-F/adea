@@ -103,6 +103,9 @@ export function applyDesktopWorkspaceCors(
   response.headers.set('access-control-allow-origin', request.headers.get('origin')!)
   const vary = response.headers.get('vary')
   response.headers.set('vary', vary ? `${vary}, Origin` : 'Origin')
+  // The desktop reads across origins, where a script sees `Retry-After` only when it is exposed.
+  if (response.headers.has('retry-after'))
+    response.headers.set('access-control-expose-headers', 'Retry-After')
   return response
 }
 

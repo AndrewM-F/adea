@@ -11,6 +11,7 @@ import {
   taskPrompt,
   taskRunBlockedCopy,
   taskRunHeldCopy,
+  TASK_RETRY_MAX_MS,
   TASK_RUN_PAYER_COPY,
   type TaskPayerRequest,
 } from '../../src/task-agent-runner'
@@ -1247,6 +1248,56 @@ describe('the model and payer a task’s turn asks for (Dec 21 walk)', () => {
       await drain()
       run.dispose()
       expect(prepared).toEqual(['kept'])
+    })
+  })
+
+  test('a task whose turn can no longer be prepared is tried less and less often, not every minute', async () => {
+    await withStorage(async () => {
+      let attempts = 0
+      const client = {
+        ...modelHarness(async () => {
+          attempts += 1
+          throw new ApiClientError('conflict', 409, 'conversation_conflict')
+        }),
+        // Adea no longer hands out the turn's intent.
+        prepareLeadTurn: async () => {
+          throw new ApiClientError('Workspace unavailable', 404, 'workspace_unavailable')
+        },
+      }
+      let clock = 0
+      const queued = task({ id: 'tx', conversation: { channelId: 'cx' } })
+      const [rows, setRows] = createSignal<readonly TaskSummary[]>([queued])
+      const dispose = createRoot((stop) => {
+        createTaskAgentRunner({
+          client: client as never,
+          confirmPayer: async () => true,
+          enabled: () => true,
+          workspaceId: () => 'w',
+          tasks: rows,
+          lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+          refresh: () => {},
+          now: () => clock,
+        })
+        return stop
+      })
+      flush()
+      await drain()
+      const startedAt: number[] = [0]
+      // The runner looks again every 30 s, as an open window does, for three hours.
+      while (clock < 3 * 60 * 60_000) {
+        clock += 30_000
+        const before = attempts
+        setRows([queued])
+        flush()
+        // Nothing here waits on a timer, so one turn of the event loop ends the attempt.
+        await Bun.sleep(0)
+        if (attempts > before) startedAt.push(clock)
+      }
+      dispose()
+      const waits = startedAt.slice(1).map((at, index) => at - startedAt[index]!)
+      expect(waits.slice(0, 6)).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, 600_000])
+      expect(Math.max(...waits)).toBe(TASK_RETRY_MAX_MS)
+      expect(attempts).toBeLessThan(25)
     })
   })
 })

@@ -61,6 +61,13 @@ const PRIORITY_ORDER: Readonly<Record<TaskSummary['priority'], number>> = {
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 const POLL_MS = 3_000
 const RETRY_MS = 30_000
+/**
+ * The longest a task that keeps not starting waits between attempts. Each attempt is about five
+ * requests to Adea, and one that can never succeed (its turn's intent expired) used to repeat every
+ * minute for as long as a window stayed open. A day of that is more database queries than
+ * octy.ink's daily quota.
+ */
+export const TASK_RETRY_MAX_MS = 600_000
 /** A card held by paused background work is looked at again this often, to start soon on resume. */
 const HELD_RETRY_MS = 10_000
 /**
@@ -362,6 +369,13 @@ export function createTaskAgentRunner(options: {
   let generation = 0
   // A task that could not start waits before the next attempt, so a stopped host is not hammered.
   const retryAt = new Map<string, number>()
+  // How many attempts in a row did not start each task; every further one waits twice as long.
+  const attempts = new Map<string, number>()
+  const retryLater = (taskId: string) => {
+    const before = attempts.get(taskId) ?? 0
+    attempts.set(taskId, before + 1)
+    retryAt.set(taskId, now() + Math.min(TASK_RETRY_MAX_MS, RETRY_MS * 2 ** before))
+  }
   // Starts the person declined (or could not be asked about), by task and turn: never asked again.
   // The person starts those from the task's conversation; a new turn asks again.
   const declined = new Set<string>()
@@ -592,6 +606,7 @@ export function createTaskAgentRunner(options: {
     }
     if (!turn.dispatchId && !TERMINAL.has(turn.state) && live(epoch))
       await options.client.dispatchLeadTurn(workspaceId, intentId)
+    attempts.delete(task.id)
     options.refresh()
     await follow(workspaceId, run, epoch)
   }
@@ -674,14 +689,14 @@ export function createTaskAgentRunner(options: {
           (refusal && leadTurnMachineRefusalCopy(refusal)) ??
           'Octy is waiting to start. Open its conversation.',
       })
-      retryAt.set(task.id, now() + RETRY_MS)
+      retryLater(task.id)
       options.refresh()
       return undefined
     }
     const funding = (await options.client.getModelSelectionFunding(workspaceId, binding)).funding
     if (funding.state !== 'ready') {
       note(task.id, { tone: 'blocked', text: 'Set up a model for Octy in Settings › Providers.' })
-      retryAt.set(task.id, now() + RETRY_MS)
+      retryLater(task.id)
       options.refresh()
       return undefined
     }
@@ -702,7 +717,7 @@ export function createTaskAgentRunner(options: {
     const hold = () => {
       declined.add(key)
       note(task.id, { tone: 'blocked', text: TASK_RUN_PAYER_COPY })
-      retryAt.set(task.id, now() + RETRY_MS)
+      retryLater(task.id)
       return 'held' as const
     }
     const ask = options.confirmPayer
@@ -848,6 +863,7 @@ export function createTaskAgentRunner(options: {
     )
     if (!turn.dispatchId && !TERMINAL.has(turn.state) && live(epoch))
       await options.client.dispatchLeadTurn(workspaceId, intentId)
+    attempts.delete(task.id)
     options.refresh()
     await follow(workspaceId, claimed, epoch)
   }
@@ -895,7 +911,10 @@ export function createTaskAgentRunner(options: {
     } catch (error) {
       if (target) {
         note(target.id, { tone: 'blocked', text: taskRunBlockedCopy(error) })
-        retryAt.set(target.id, now() + RETRY_MS)
+        // A machine that is not connected is known here, without asking Adea, and starts soon after
+        // it is back; every other failure costs requests each time.
+        if (error instanceof MachineNotConnectedError) retryAt.set(target.id, now() + RETRY_MS)
+        else retryLater(target.id)
       }
     } finally {
       busy = false
