@@ -52,3 +52,25 @@ export function electrobunGlobalShortcuts(module: object): GlobalShortcuts | und
     },
   }
 }
+
+/** A `before-quit` event: a handler cancels the native quit with `response = { allow: false }`. */
+export type ElectrobunBeforeQuitEvent = { response?: { allow: boolean } }
+
+/**
+ * Electrobun's application event emitter (`Electrobun.events`, on the default export), or
+ * undefined when this Electrobun has none.
+ */
+export function electrobunBeforeQuitEvents(
+  module: object
+):
+  | { on(name: 'before-quit', handler: (event: ElectrobunBeforeQuitEvent) => void): unknown }
+  | undefined {
+  const sdk = (module as { default?: { events?: { on?: unknown } } }).default
+  const events = sdk?.events
+  if (!events || typeof events.on !== 'function') return undefined
+  const on = events.on as (
+    name: string,
+    handler: (event: ElectrobunBeforeQuitEvent) => void
+  ) => unknown
+  return { on: (name, handler) => on.call(events, name, handler) }
+}

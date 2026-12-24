@@ -1,6 +1,5 @@
-// Qualification-only shell composition. The packaging owner must already have
-// supplied a verified release and composed its selected desktop host. Do not
-// install a second exit handler beside the ordinary desktop worker.
+// The package owner supplies a verified release and the shell composes its
+// selected desktop host. The product attaches the drain to its one exit owner.
 import { installShellExit, stopDesktopOwnedProcesses, type ShellExitOptions } from '../shell-exit'
 import type { createDesktopRoamHost } from './roam-desktop-host'
 
@@ -12,14 +11,7 @@ type Owner = Pick<
 /** @public The selected owner, never a second supervisor or a runtime resolver.
  * Startup is a one-shot result, not a live host binding. The existing owner
  * remains responsible for every selection and generation observation. */
-export function installRoamShellLifecycle(options: {
-  owner?: Owner
-  shellExit: Omit<ShellExitOptions, 'stopOwned'>
-  stopCortana: () => void
-  stopVoice?: () => Promise<unknown>
-  onDrain: (confirmed: boolean) => void
-}) {
-  const { owner } = options
+export function createRoamShellLifecycle(owner?: Owner) {
   let startup: Promise<boolean> | undefined
   let attempted = false
   let stopping = false
@@ -54,17 +46,29 @@ export function installRoamShellLifecycle(options: {
     return shutdown
   }
 
+  return { start, drain }
+}
+
+/** @public Isolated qualification fixture using the product's existing exit handler. */
+export function installRoamShellLifecycle(options: {
+  owner?: Owner
+  shellExit: Omit<ShellExitOptions, 'stopOwned'>
+  stopCortana: () => void
+  stopVoice?: () => Promise<unknown>
+  onDrain: (confirmed: boolean) => void
+}) {
+  const lifecycle = createRoamShellLifecycle(options.owner)
   installShellExit({
     ...options.shellExit,
     stopOwned: () =>
       stopDesktopOwnedProcesses(
         options.stopCortana,
-        async () => options.onDrain(await drain()),
+        async () => options.onDrain(await lifecycle.drain()),
         async () => options.stopVoice?.()
       ),
   })
 
   // The canonical exit handler retains its bounded drain. No onDrain result
   // before that handler's timeout means shutdown was not confirmed.
-  return { start, drain }
+  return lifecycle
 }
