@@ -13,6 +13,8 @@
     "publish": "ADEA_CHANNELS_PUBLISH",
     "tapToken": "HOMEBREW_TAP_TOKEN",
     "bucketToken": "SCOOP_BUCKET_TOKEN",
+    "tapDeployKey": "HOMEBREW_TAP_DEPLOY_KEY_B64",
+    "bucketDeployKey": "SCOOP_BUCKET_DEPLOY_KEY_B64",
     "wingetToken": "WINGET_GITHUB_TOKEN"
   },
   "wingetFork": "andrewm-f/winget-pkgs",
@@ -47,7 +49,7 @@
       "name": "WinGet",
       "platform": "windows-x64",
       "track": "stable",
-      "state": "staged",
+      "state": "live",
       "asset": "Adea-{tag}-windows-x64-Setup.exe",
       "generator": "prepare-stable-catalog",
       "repository": "https://github.com/microsoft/winget-pkgs",
@@ -57,11 +59,7 @@
       "upgrade": "winget upgrade --exact --id Adea.Adea",
       "uninstall": "winget uninstall --exact --id Adea.Adea",
       "updates": "manager",
-      "waitingOn": [
-        "native Windows 10 and 11 silent install, upgrade and uninstall receipt (receipts/winget.json)",
-        "winget-pkgs fork (wingetFork) and WINGET_GITHUB_TOKEN in the release context",
-        "winget-pkgs publisher review"
-      ]
+      "waitingOn": []
     },
     {
       "id": "apt",
@@ -182,7 +180,7 @@
       "name": "Scoop",
       "platform": "windows-x64",
       "track": "stable",
-      "state": "staged",
+      "state": "live",
       "asset": "Adea-{tag}-windows-x64.tar.zst",
       "generator": "scoop-bucket",
       "repository": "https://gitlab.com/adea-ai/misc/scoop-bucket.git",
@@ -192,10 +190,7 @@
       "upgrade": "scoop update adea",
       "uninstall": "scoop uninstall adea",
       "updates": "manager",
-      "waitingOn": [
-        "native Windows 10 and 11 Scoop install, upgrade and uninstall receipt (receipts/scoop.json)",
-        "Adea-controlled bucket repository and SCOOP_BUCKET_TOKEN in the release context"
-      ]
+      "waitingOn": []
     }
   ]
 }
