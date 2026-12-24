@@ -1501,8 +1501,12 @@ desktop-github-installers:
 
 # Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed; otherwise
 # it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true holds it. The package-manager
-# channels are then staged from the exact Stable release the feed serves: a dry run that writes
-# files to the job's artifacts and publishes nothing.
+# channels are then staged from the exact Stable release the feed serves, with the Windows Scoop
+# and WinGet receipts the hosted windows-2025 qualification kept for that tag
+# (.github/workflows/windows-channel-qualification.yml), and published: publish --execute pushes
+# the open Homebrew and Scoop channels, publish-winget --execute opens the winget-pkgs pull
+# request. Each publisher acts only for a live channel with ADEA_CHANNELS_PUBLISH=1 and its token,
+# and none of these steps can fail the job or hold back promotion.
 desktop-stable:
   extends: [.adea-linux, .desktop-release-lane]
   tags: [linux-x64, size-medium-plus]
@@ -1541,8 +1545,18 @@ desktop-stable:
       rm -rf "$out" && mkdir -p "$out"
       tag=$(bun -e 'const r = await fetch("https://adea.dev/releases/adea/channels/stable.json"); if (!r.ok) process.exit(1); console.log((await r.json()).tag)') ||
         { echo "could not read the Stable pointer; nothing staged"; exit 0; }
-      bun scripts/release/package-channels.ts stage "$tag" "$out/stage" --phase published-stable ||
+      receipts="$out/receipts"
+      mkdir -p "$receipts"
+      bun scripts/release/windows-channel-qualification.ts fetch-receipts "$tag" "$receipts" ||
+        echo "no Windows channel receipts for $tag; Scoop and WinGet stay unstaged"
+      bun scripts/release/package-channels.ts stage "$tag" "$out/stage" --phase published-stable \
+        --receipts "$receipts" ||
         echo "a channel failed to stage; see channels.json (promotion is not affected)"
+      [ -f "$out/stage/channels.json" ] || { echo "nothing staged; nothing to publish"; exit 0; }
+      bun scripts/release/package-channels.ts publish "$out/stage" --execute ||
+        echo "a channel failed to publish (promotion is not affected)"
+      bun scripts/release/package-channels.ts publish-winget "$out/stage" --execute ||
+        echo "the WinGet pull request failed (promotion is not affected)"
   artifacts:
     when: always
     expire_in: 30 days
