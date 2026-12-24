@@ -41,7 +41,7 @@ import { useWorkspaceEventStream, WorkspacePrincipalQueryProvider } from '@adea-
 import { useAgentTasksSource } from '@adea-ai/workspace-ui/agent-tasks-source'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { pageAttended, visibleInterval } from '@adea-ai/state/visible-interval'
-import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge'
+import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge/character'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {

@@ -8,8 +8,10 @@
  * the page is the same, but the compiled per-element code made the desktop startup
  * graph 51 KB larger (raw; about 5 KB gzipped) for the same glyphs.
  *
- * This plugin turns each icon module back into data plus `Icon` before Solid compiles it.
- * `Icon` still ships in the package and draws through the same attribute builder
+ * This plugin turns each icon module back into compact data plus `Icon` before Solid
+ * compiles it: path-only `<path d="..." />` entries are stored as bare path strings and
+ * expanded once in the shared factory, and the default `size: 24` is supplied by the
+ * factory. `Icon` still ships in the package and draws through the same attribute builder
  * (`buildLucideIconNode`), which adds `vector-effect="non-scaling-stroke"` exactly when
  * `nonScalingStroke` is set, so props, context, classes and aliases behave as before. A
  * module that is not in the shape below is left untouched, so a future Lucide layout
@@ -21,20 +23,56 @@ const ICON_FACTORY = 'virtual:adea-lucide-icon-factory'
 const RESOLVED_ICON_FACTORY = '\0' + ICON_FACTORY
 
 const ICON_MODULE = /\/@lucide\/solid\/dist\/source\/icons\/[^/]+\.jsx$/
-const ICON_DATA = /var iconData = (\{[^;]*\});\n/
+const ICON_DATA = /var iconData = \{([^;]*)\};\n/
+const ICON_NAME = /\bname:\s*"([^"]+)"/
+const ICON_SIZE = /\bsize:\s*(\d+)/
+const ICON_ALIASES = /\baliases:\s*(\[[^\]]*\])/
 const ELEMENTS =
   /const elements = \[([\s\S]*?)\];\n\s*return <svg \{\.\.\.icon\.attributes\(\)\}>\{\[\.\.\.elements, props\.children\]\}<\/svg>;/
-const ELEMENT = /<(\w+)((?:\s+[\w-]+=\{(?:"[^"]*"|icon\.vectorEffect\(\))\})*)\s*\/>/g
+const ELEMENT = /<(\w+)((?:\s+[\w-]+=(?:\{(?:"[^"]*"|icon\.vectorEffect\(\))\}))*)\s*\/>/g
 const ATTRIBUTE = /([\w-]+)=\{(?:"([^"]*)"|icon\.vectorEffect\(\))\}/g
 
-/** The icon module rewritten as data drawn by `Icon`, or undefined if it is not an icon in the 1.88 shape. */
+type CompactNodeEntry = string | [string, Record<string, string>]
+
+function parseIconData(
+  body: string
+): { name: string; size: number; aliases?: string[] } | undefined {
+  let rest = body
+  const nameMatch = ICON_NAME.exec(rest)
+  if (!nameMatch) return undefined
+  rest = rest.replace(nameMatch[0], '')
+
+  const sizeMatch = ICON_SIZE.exec(rest)
+  if (!sizeMatch) return undefined
+  rest = rest.replace(sizeMatch[0], '')
+  const size = Number(sizeMatch[1])
+
+  let aliases: string[] | undefined
+  const aliasesMatch = ICON_ALIASES.exec(rest)
+  if (aliasesMatch) {
+    const parsed: unknown = JSON.parse(aliasesMatch[1]!)
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
+      return undefined
+    }
+    aliases = parsed
+    rest = rest.replace(aliasesMatch[0], '')
+  }
+
+  if (rest.replace(/[\s,]/g, '') !== '') return undefined
+  return { name: nameMatch[1]!, size, ...(aliases ? { aliases } : {}) }
+}
+
+/** The icon module rewritten as compact data drawn by `Icon`, or undefined if it is not an icon in the 1.88 shape. */
 export function lucideIconAsData(source: string): string | undefined {
   if (!source.includes('useLucideIcon')) return undefined
-  const data = ICON_DATA.exec(source)
+  const dataMatch = ICON_DATA.exec(source)
   const elements = ELEMENTS.exec(source)
-  if (!data || !elements) return undefined
+  if (!dataMatch || !elements) return undefined
 
-  const node: [string, Record<string, string>][] = []
+  const meta = parseIconData(dataMatch[1]!)
+  if (!meta) return undefined
+
+  const nodes: CompactNodeEntry[] = []
   let rest = elements[1]!
   for (const [element, tag, attributeText] of elements[1]!.matchAll(ELEMENT)) {
     const attributes: Record<string, string> = {}
@@ -42,17 +80,26 @@ export function lucideIconAsData(source: string): string | undefined {
       // `vector-effect` comes from `nonScalingStroke`; Icon's attribute builder adds it.
       if (value !== undefined) attributes[name!] = value
     }
-    node.push([tag!, attributes])
+    const keys = Object.keys(attributes)
+    if (tag === 'path' && keys.length === 1 && keys[0] === 'd') {
+      nodes.push(attributes.d!)
+    } else {
+      nodes.push([tag!, attributes])
+    }
     rest = rest.replace(element, '')
   }
-  if (node.length === 0 || rest.replace(/[\s,]/g, '') !== '') return undefined
+  if (nodes.length === 0 || rest.replace(/[\s,]/g, '') !== '') return undefined
 
-  const iconData = data[1]!.replace(/\s*\}$/, `, node: ${JSON.stringify(node)} }`)
+  const args = ['Icon', JSON.stringify(meta.name), JSON.stringify(nodes)]
+  if (meta.aliases !== undefined || meta.size !== 24) {
+    args.push(meta.aliases !== undefined ? JSON.stringify(meta.aliases) : 'undefined')
+    if (meta.size !== 24) args.push(String(meta.size))
+  }
+
   return [
     'import Icon from "../Icon";',
     `import { makeIcon } from "${ICON_FACTORY}";`,
-    `var iconData = ${iconData};`,
-    'export default /* @__PURE__ */ makeIcon(Icon, iconData);',
+    `export default /* @__PURE__ */ makeIcon(${args.join(', ')});`,
     '',
   ].join('\n')
 }
@@ -70,8 +117,15 @@ export function lucideIconData(): Plugin {
       // Same component call and reactive prop merge the Solid compiler emitted
       // for each wrapper, now shared once across the icon modules.
       return `import { createComponent, mergeProps } from '@solidjs/web';
-export const makeIcon = (Icon, icon) =>
-  (props) => createComponent(Icon, mergeProps(props, { icon }));`
+export const makeIcon = (Icon, name, nodes, aliases, size = 24) => {
+  const icon = {
+    name,
+    size,
+    ...(aliases ? { aliases } : {}),
+    node: nodes.map((entry) => (typeof entry === 'string' ? ['path', { d: entry }] : entry)),
+  };
+  return (props) => createComponent(Icon, mergeProps(props, { icon }));
+};`
     },
     transform(source, id) {
       if (!ICON_MODULE.test(id.replaceAll('\\', '/').replace(/\?.*$/, ''))) return null

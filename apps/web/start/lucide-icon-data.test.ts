@@ -31,13 +31,33 @@ export {
 `
 
 describe('lucideIconAsData', () => {
-  test('an icon becomes its elements as data, drawn by the shared Icon', () => {
+  test('an icon becomes compact data drawn by the shared Icon', () => {
     expect(lucideIconAsData(archiveArrowUp)).toBe(
       [
         'import Icon from "../Icon";',
         'import { makeIcon } from "virtual:adea-lucide-icon-factory";',
-        'var iconData = {\n  name: "archive-arrow-up",\n  size: 24,\n  aliases: ["archive-restore"], node: [["path",{"d":"M12 13v8"}],["rect",{"x":"2","y":"3","width":"20","height":"5","rx":"1"}]] };',
-        'export default /* @__PURE__ */ makeIcon(Icon, iconData);',
+        'export default /* @__PURE__ */ makeIcon(Icon, "archive-arrow-up", ["M12 13v8",["rect",{"x":"2","y":"3","width":"20","height":"5","rx":"1"}]], ["archive-restore"]);',
+        '',
+      ].join('\n')
+    )
+  })
+
+  test('omits aliases when absent and preserves non-default size', () => {
+    const simple = archiveArrowUp.replace(',\n  aliases: ["archive-restore"]', '')
+    expect(lucideIconAsData(simple)).toBe(
+      [
+        'import Icon from "../Icon";',
+        'import { makeIcon } from "virtual:adea-lucide-icon-factory";',
+        'export default /* @__PURE__ */ makeIcon(Icon, "archive-arrow-up", ["M12 13v8",["rect",{"x":"2","y":"3","width":"20","height":"5","rx":"1"}]]);',
+        '',
+      ].join('\n')
+    )
+    const customSize = simple.replace('size: 24', 'size: 16')
+    expect(lucideIconAsData(customSize)).toBe(
+      [
+        'import Icon from "../Icon";',
+        'import { makeIcon } from "virtual:adea-lucide-icon-factory";',
+        'export default /* @__PURE__ */ makeIcon(Icon, "archive-arrow-up", ["M12 13v8",["rect",{"x":"2","y":"3","width":"20","height":"5","rx":"1"}]], undefined, 16);',
         '',
       ].join('\n')
     )
@@ -52,6 +72,9 @@ describe('lucideIconAsData', () => {
     ).toBeUndefined()
     expect(
       lucideIconAsData(archiveArrowUp.replace('{[...elements, props.children]}', '{elements}'))
+    ).toBeUndefined()
+    expect(
+      lucideIconAsData(archiveArrowUp.replace('size: 24,', 'size: 24,\n  extra: true,'))
     ).toBeUndefined()
   })
 
@@ -73,7 +96,7 @@ describe('lucideIconData', () => {
     expect(
       transform(archiveArrowUp, '/repo/node_modules/@lucide/solid/dist/source/icons/a.jsx?v=1')
     ).toMatchObject({
-      code: expect.stringContaining('makeIcon(Icon, iconData)'),
+      code: expect.stringContaining('makeIcon(Icon, "archive-arrow-up"'),
     })
     expect(
       transform(archiveArrowUp, '/repo/node_modules/@lucide/solid/dist/esm/icons/a.mjs')
@@ -82,7 +105,7 @@ describe('lucideIconData', () => {
   })
 })
 
-test('the shared icon factory preserves live forwarded props and keeps the glyph data fixed', async () => {
+test('the shared icon factory expands compact nodes, preserves live forwarded props, and keeps glyph data fixed', async () => {
   const plugin = lucideIconData()
   const resolveId = plugin.resolveId as (id: string) => string | null
   const load = plugin.load as (id: string) => string | null
@@ -98,10 +121,12 @@ test('the shared icon factory preserves live forwarded props and keeps the glyph
   )) as {
     makeIcon<T extends object>(
       draw: (props: T & { icon: object }) => T & { icon: object },
-      icon: object
+      name: string,
+      nodes: (string | [string, Record<string, string>])[],
+      aliases?: string[],
+      size?: number
     ): (props: T) => T & { icon: object }
   }
-  const glyph = { name: 'archive-arrow-up', node: [['path', { d: 'M12 13v8' }]] }
   let color = 'red'
   const child = {}
   const Icon = makeIcon<{
@@ -110,7 +135,12 @@ test('the shared icon factory preserves live forwarded props and keeps the glyph
     'aria-label': string
     nonScalingStroke: boolean
     icon: object
-  }>((props) => props, glyph)
+  }>(
+    (props) => props,
+    'archive-arrow-up',
+    ['M12 13v8', ['rect', { x: '2', y: '3', width: '20', height: '5', rx: '1' }]],
+    ['archive-restore']
+  )
   const props = Icon({
     get color() {
       return color
@@ -120,7 +150,15 @@ test('the shared icon factory preserves live forwarded props and keeps the glyph
     nonScalingStroke: true,
     icon: {},
   })
-  expect(props.icon).toBe(glyph)
+  expect(props.icon).toEqual({
+    name: 'archive-arrow-up',
+    size: 24,
+    aliases: ['archive-restore'],
+    node: [
+      ['path', { d: 'M12 13v8' }],
+      ['rect', { x: '2', y: '3', width: '20', height: '5', rx: '1' }],
+    ],
+  })
   expect(props.children).toBe(child)
   expect(props['aria-label']).toBe('Archive')
   expect(props.nonScalingStroke).toBe(true)
