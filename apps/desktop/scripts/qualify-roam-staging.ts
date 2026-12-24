@@ -295,6 +295,11 @@ export async function qualifyRoamStaging(argv: readonly string[]) {
   } satisfies StagedRoamRelease
   return {
     release,
+    // The caller may verify a later product copy against this same trusted receipt.
+    // It receives no new inventory authority and does not resolve or execute a runtime.
+    async verifyCopy(path: string): Promise<void> {
+      await ensureInventory(canonicalDirectory(path), expectedInventory)
+    },
     summary: {
       build: identity.build,
       sourceSha: identity.sha,
