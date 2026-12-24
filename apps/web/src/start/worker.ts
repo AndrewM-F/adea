@@ -94,6 +94,10 @@ const serverEntry = createServerEntry({
 type ServerEntryOptions = Parameters<Parameters<typeof createServerEntry>[0]['fetch']>[1]
 
 async function handleRequest(request: Request, opts: ServerEntryOptions): Promise<Response> {
+  if (request.headers.get('x-adea-production-probe') === '1') {
+    const { handleProductionProbe } = await import('../server/production-private-probe')
+    return handleProductionProbe(request, { environment: runtimeEnvironment() })
+  }
   // A machine's Pi relay socket: verified here, then handed to the workspace's relay object. It
   // is a WebSocket upgrade, so it bypasses the document policy and response finalization.
   // The connect path's verifier pulls in the Control Plane contract schemas, which every other

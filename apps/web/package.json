@@ -66,6 +66,7 @@
     "@tanstack/solid-start": "2.0.0-rc.12",
     "chart.js": "4.6.3",
     "effect": "4.2.1",
+    "jose": "6.2.19",
     "server-only": "^0.0.1",
     "solid-js": "2.0.5"
   },

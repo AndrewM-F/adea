@@ -17,6 +17,11 @@ import {
 } from '../tooling/host-effect.ts'
 import { scopedHostResponse } from '../tooling/host-http.ts'
 import { advanceGithubDaily, publicFeed, r2Store } from './github-daily-feed.ts'
+import {
+  publicationIdentity,
+  publicationReceipt,
+  writePublicationArtifacts,
+} from './production-publication-receipt.ts'
 
 const repo = 'AndrewM-F/adea'
 const policy = 'github-unsigned-preview'
@@ -857,6 +862,75 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
           readPublic: publicFeed(),
         })
       )
+      // Evidence only: the publication and Daily advance above already succeeded, so a receipt
+      // failure is reported but never fails the publisher. Missing artifacts keep the handoff closed.
+      yield* hostNative(async () => {
+        try {
+          const evidenceToken =
+            process.env.DESKTOP_GITLAB_ADMISSION_READ_TOKEN || process.env.CI_JOB_TOKEN
+          const job = Number(process.env.CI_JOB_ID)
+          const projectDir = process.env.CI_PROJECT_DIR
+          check(
+            evidenceToken &&
+              id(job) &&
+              projectDir &&
+              resolve(projectDir) === projectDir &&
+              process.env.DESKTOP_GITHUB_UNSIGNED_PREVIEW === '1',
+            'Missing protected publication receipt context'
+          )
+          const read = async (
+            url: string,
+            headers: Record<string, string> = {}
+          ): Promise<unknown> => {
+            try {
+              const response = await fetch(url, {
+                headers,
+                redirect: 'error',
+                cache: 'no-store',
+                signal: AbortSignal.timeout(45_000),
+              })
+              check(
+                response.ok &&
+                  !response.headers.get('x-next-page') &&
+                  !/rel="next"/i.test(response.headers.get('link') ?? ''),
+                'Publication evidence request refused'
+              )
+              const bytes = await response.arrayBuffer()
+              check(bytes.byteLength <= 1_000_000, 'Publication evidence is oversized')
+              return JSON.parse(new TextDecoder().decode(bytes))
+            } catch {
+              throw new Error('Publication evidence readback failed')
+            }
+          }
+          const identity = await publicationIdentity({
+            context,
+            admission: admission as Record<string, unknown>,
+            publisherJob: job,
+            get: (path) =>
+              read(`https://gitlab.com/api/v4${path}`, {
+                [process.env.DESKTOP_GITLAB_ADMISSION_READ_TOKEN ? 'PRIVATE-TOKEN' : 'JOB-TOKEN']:
+                  evidenceToken,
+              }),
+          })
+          const completionReceipt = await publicationReceipt({
+            context,
+            ...identity,
+            publisherJob: job,
+            publishedAssets: prepared.assets,
+            github: (path) =>
+              read(`https://api.github.com${path}`, { accept: 'application/vnd.github+json' }),
+            daily: (path) =>
+              read(`https://adea.dev/releases${path}`, { accept: 'application/json' }),
+          })
+          await writePublicationArtifacts(projectDir, context, completionReceipt)
+        } catch (error) {
+          console.error(
+            `Production publication receipt not retained: ${
+              error instanceof Error ? error.message : 'unknown error'
+            }`
+          )
+        }
+      })
     })
   )
 }
