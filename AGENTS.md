@@ -150,6 +150,8 @@ editing are already answered there.
 
 For installed-app profile work, also read [the native isolation spec](docs/specs/installed-app-native-isolation.md), which defines the SDK evidence limits and native qualification gates.
 
+The [legacy local Agent archive projection](docs/specs/roam-legacy-archive.md) records the read-only migration boundary.
+
 For any Dev Runtime row, also read ADR 0009, the exact
 `docs/specs/dev-runtime-operations.json`, the donor audit, the exact
 `docs/research/dev-view-source-manifest.json`, the implementation guide, and the
