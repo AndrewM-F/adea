@@ -1,6 +1,6 @@
 {
-  "release": "workspace-v10.21.5",
-  "sha256": "206f8af379efe74adca23ebd0934e2dd73786c2d9da61902e85ab6475a996440",
+  "release": "workspace-v10.22.0",
+  "sha256": "d77b36557867c924c4e694477736269c8a7a49e6c129160fd162399c2c2d78e0",
   "storeOwnershipProtocol": 1,
   "octyMachines": 1,
   "piRuntime": "1.6.0"
