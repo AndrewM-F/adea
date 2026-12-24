@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PROOF_IMAGES, collectSteps, main, prove } from './package-channel-proof'
+import { PROOF_IMAGES, artifactNames, collectSteps, main, prove } from './package-channel-proof'
 
 test('the proof turns step markers into steps and fails the step that was running', () => {
   const output = '::step install\nok\n::step upgrade\nE: signature check failed\n'
@@ -28,6 +28,22 @@ test('the proof images come from mirrors other than Docker Hub and cover each ch
   expect(PROOF_IMAGES.apt.some((image) => image.includes('debian'))).toBe(true)
   expect(PROOF_IMAGES.apt.some((image) => image.includes('ubuntu'))).toBe(true)
   expect(PROOF_IMAGES.rpm.some((image) => image.includes('fedora'))).toBe(true)
+})
+
+test('the fixture release lists each artifact the channel policy reads, once', () => {
+  expect(
+    artifactNames(
+      {
+        downloads: [{ artifact: 'Adea-{tag}.zip' }, { artifact: 'Adea-{tag}.deb' }],
+        channels: {
+          winget: { artifact: 'Adea-{tag}.exe' },
+          apt: { artifact: 'Adea-{tag}.deb' },
+          pacman: {},
+        },
+      },
+      'v9.0.0'
+    )
+  ).toEqual(['Adea-v9.0.0.zip', 'Adea-v9.0.0.deb', 'Adea-v9.0.0.exe'])
 })
 
 test('the proof refuses a relative output and a feed without both tags', async () => {
