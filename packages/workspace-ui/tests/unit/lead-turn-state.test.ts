@@ -580,8 +580,13 @@ test('an ended turn shows no payer, while a turn waiting on its payer still says
     expect(leadTurnFunding({ ...base, turn, funding: null })).toBeNull()
     expect(leadTurnFunding({ ...base, turn, funding: blocked })).toBeNull()
   }
-  // A live turn whose payer could not be read still says so.
-  const unread = leadTurnFunding({ ...base, turn: running(), funding: null })
+  // A turn under way whose payer cannot be read right now is not blocked by it: Octy's card read
+  // "Running · Payer authorization unavailable" over a turn that worked (omarchy, Dec 24).
+  expect(leadTurnFunding({ ...base, turn: running(), funding: null })).toBeNull()
+  expect(leadTurnFunding({ ...base, busy: true, turn: running(), funding: null })).toBeNull()
+  expect(leadTurnFunding({ ...base, turn: running(), funding: blocked })).toBe(blocked)
+  // One that has not started yet still says so.
+  const unread = leadTurnFunding({ ...base, turn: admitted(), funding: null })
   expect(unread).toMatchObject({ state: 'blocked', reasonCode: 'READINESS_UNAVAILABLE' })
   expect(blockedFundingMessage(unread)).toBe('Payer authorization unavailable')
   // A turn that is waiting on its payer keeps the bounded reason and its remedy.

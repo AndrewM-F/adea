@@ -91,6 +91,7 @@ import {
   type TaskTurnSignal,
 } from './task-overview-model'
 import { TaskStatusRing } from './task-status-ring'
+import type { TaskRunNote } from './task-run-notes'
 import { TaskSuggestions } from './task-suggestions'
 import { useViewActive } from './view-active'
 import { visibleInterval } from './visible-interval'
@@ -155,6 +156,8 @@ type AgentTasksTab = 'tasks' | 'automations' | 'results'
 export type AgentTasksSource = Readonly<{
   state: () => 'loading' | 'ready' | 'unavailable'
   list: () => readonly TaskSummary[] | undefined
+  /** What this machine's runner says about a task: what it is doing, or why it cannot start. */
+  note?: (taskId: string) => TaskRunNote | undefined
   refresh: () => void
   /** The workspace's projects, for the project picker and a task's `#project`. */
   projects?: () => readonly Readonly<{ id: string; name: string }>[]
@@ -367,7 +370,12 @@ export function AgentTasks(props: {
             ? turnSignals().get(channel)
             : undefined
       // Only a task with a follow-up reads the clock, so the list is not redrawn every 30s for nothing.
-      return taskOverviewItem(task, { turn, ...(task.followUps?.length ? { now: now() } : {}) })
+      const note = props.tasks?.note?.(task.id)
+      return taskOverviewItem(task, {
+        turn,
+        ...(note ? { note } : {}),
+        ...(task.followUps?.length ? { now: now() } : {}),
+      })
     })
   )
   const [query, setQuery] = createSignal<TaskOverviewQuery>(DEFAULT_TASK_OVERVIEW_QUERY)

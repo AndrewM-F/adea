@@ -10,6 +10,7 @@ import {
 import { createRoot, createSignal, flush } from 'solid-js'
 
 import type { BackgroundWorkHold } from '../../src/platform'
+import type { TaskRunNote } from '../../src/task-run-notes'
 import { createTaskAgentRunner, unfinishedFollowUp } from '../../src/task-agent-runner'
 
 // One-off follow-ups on a task (adea#438) across machines and restarts, and under paused background
@@ -156,6 +157,8 @@ function host(
   options: {
     client?: Partial<Record<keyof Adea['client'], (...args: never[]) => Promise<unknown>>>
     hold?: () => BackgroundWorkHold
+    now?: () => number
+    onNotes?: (notes: ReadonlyMap<string, TaskRunNote>) => void
     confirmPayer?: () => Promise<boolean>
   } = {}
 ) {
@@ -182,7 +185,8 @@ function host(
       lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
       refresh: () => queueMicrotask(read),
       sleep: async () => {},
-      now: service.now,
+      now: options.now ?? service.now,
+      ...(options.onNotes ? { onNotes: options.onNotes } : {}),
       ...(options.hold ? { backgroundHold: () => async () => options.hold!() } : {}),
     })
     return stop
@@ -480,5 +484,52 @@ describe('follow-ups while background work is paused (adea#442)', () => {
     await only.settle()
     expect([...service.messages.keys()]).toEqual(['task-follow-up:f-person'])
     expect(service.task().followUps).toMatchObject([{ state: 'scheduled' }, { state: 'fired' }])
+  })
+})
+
+describe('when a due check starts', () => {
+  test('at its time, not at the runner’s next look at the board', async () => {
+    const late: number[] = []
+    for (let sample = 0; sample < 20; sample += 1) {
+      const due = Date.now() + 60
+      const service = adea([check('f1', { dueAt: new Date(due).toISOString() })])
+      const fired = Promise.withResolvers<number>()
+      const machine = host(service, browser(), {
+        now: Date.now,
+        client: {
+          setTaskFollowUp: async (...args: never[]) => {
+            fired.resolve(Date.now())
+            return (service.client.setTaskFollowUp as (...a: never[]) => Promise<unknown>)(...args)
+          },
+        },
+      })
+      const at = await fired.promise
+      expect(at).toBeGreaterThanOrEqual(due)
+      late.push(at - due)
+      machine.quit()
+    }
+    // Due time to admission on an online idle machine: 95% within 5 s (adea#438); here, without
+    // Adea's own answers in the way, well inside one.
+    expect(late.toSorted((a, b) => a - b)[18]!).toBeLessThan(1_000)
+  })
+
+  test('why it cannot start reaches the rest of the window, and goes with the runner', async () => {
+    let said: ReadonlyMap<string, TaskRunNote> = new Map()
+    const service = adea([check('f1')])
+    const machine = host(service, browser(), {
+      onNotes: (notes) => (said = notes),
+      client: {
+        createMessage: async () => {
+          throw new MachineNotConnectedError()
+        },
+      },
+    })
+    await machine.settle()
+    expect(said.get('t1')).toEqual({
+      tone: 'blocked',
+      text: 'Waiting for your machine to connect.',
+    })
+    machine.quit()
+    expect(said.size).toBe(0)
   })
 })

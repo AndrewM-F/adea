@@ -5,7 +5,12 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { ShieldCheck } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 
-import { recommendationOf, ruleProposalOf, type OctyRuleProposal } from './octy-rules-model'
+import {
+  recommendationOf,
+  ruleButtonWords,
+  ruleProposalOf,
+  type OctyRuleProposal,
+} from './octy-rules-model'
 
 /**
  * One governed effect a lead turn waits on that its machine marked answerable: the approval's
@@ -201,10 +206,12 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                               variant="outline"
                               class="max-w-full min-w-0"
                               disabled={busy() !== undefined}
-                              aria-label={`Always allow ${proposal().short}: ${approval.prompt}`}
+                              aria-label={`Always allow ${ruleButtonWords(proposal())}: ${approval.prompt}`}
                               onClick={() => void decide(approval, 'always')}
                             >
-                              <span class="truncate">Always allow {proposal().short}</span>
+                              <span class="truncate">
+                                Always allow {ruleButtonWords(proposal())}
+                              </span>
                             </Button>
                           )}
                         </Show>

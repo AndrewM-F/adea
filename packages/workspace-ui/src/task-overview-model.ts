@@ -6,6 +6,8 @@ import {
   type TaskSummary,
 } from '@adea-ai/types'
 
+import type { TaskRunNote } from './task-run-notes'
+
 /**
  * The Tasks overview, as one model for every place it is drawn: Agent view's Tasks sidebar, its
  * full-size view, and the phone and web Tasks pages that follow. A Task is the one record for a
@@ -111,6 +113,8 @@ export type TaskOverviewItem = Readonly<{
   createdAt: string
   projectId?: string
   channelId?: string
+  /** What this machine's runner says about it: what it is doing, or why it cannot start. */
+  note?: TaskRunNote
   /** The task's record, for actions that write it. */
   task: TaskSummary
 }>
@@ -200,15 +204,46 @@ export function nextTaskFollowUp(task: TaskSummary): TaskFollowUp | undefined {
   return scheduledTaskFollowUps(task.followUps)[0]
 }
 
-/** `Next check 3:30 AM tomorrow · Look at the first backup run`: a task waiting on its follow-up. */
-export function followUpUpdate(followUp: TaskFollowUp, now: number): string {
+/** A check this long past its time reads as late; sooner, it is on its way. */
+const LATE_MS = 60_000
+
+/** How long after its time a check started, or how long it has waited past it so far. */
+export function followUpLateness(followUp: TaskFollowUp, now: number): number {
+  const started = followUp.state === 'fired' ? Date.parse(followUp.firedAt ?? '') : now
+  return Math.max(0, started - Date.parse(followUp.dueAt)) || 0
+}
+
+/** `12 min late`, `3 hr late`, `2 days late`; nothing while a check is on time. */
+export function followUpLateCopy(followUp: TaskFollowUp, now: number): string | undefined {
+  const late = followUpLateness(followUp, now)
+  if (late < LATE_MS || followUp.state === 'cancelled') return undefined
+  const minutes = Math.floor(late / 60_000)
+  if (minutes < 60) return `${minutes} min late`
+  const hours = Math.floor(minutes / 60)
+  return hours < 48 ? `${hours} hr late` : `${Math.floor(hours / 24)} days late`
+}
+
+/**
+ * `Next check 3:30 AM tomorrow · Look at the first backup run`: a task waiting on its follow-up.
+ * Past its time it says so and, when this machine knows, why: `Check due 3:30 AM, 12 min late ·
+ * Waiting for your machine to connect.`
+ */
+export function followUpUpdate(followUp: TaskFollowUp, now: number, note?: TaskRunNote): string {
   const when = followUpWhen(followUp.dueAt, now)
+  if (note && Date.parse(followUp.dueAt) <= now && note.tone === 'progress') return note.text
+  const late = followUpLateCopy(followUp, now)
+  if (late) return `Check due ${when}, ${late} · ${note?.text ?? followUp.title}`
   return when ? `Next check ${when} · ${followUp.title}` : followUp.title
 }
 
 export function taskOverviewItem(
   task: TaskSummary,
-  signals: Readonly<{ turn?: TaskTurnSignal; update?: string; now?: number }> = {}
+  signals: Readonly<{
+    turn?: TaskTurnSignal
+    update?: string
+    now?: number
+    note?: TaskRunNote
+  }> = {}
 ): TaskOverviewItem {
   const turn = task.job ? taskJobSignal(task.job) : signals.turn
   const next = nextTaskFollowUp(task)
@@ -217,7 +252,9 @@ export function taskOverviewItem(
   const waiting = next && (base === 'ready_for_review' || base === 'on_hold')
   const status = waiting ? 'on_hold' : base
   const update =
-    (waiting ? followUpUpdate(next, signals.now ?? Date.now()) : undefined) ??
+    (waiting ? followUpUpdate(next, signals.now ?? Date.now(), signals.note) : undefined) ??
+    // Queued: why it has not started, or that it is starting now.
+    (task.lifecycleState === 'queued' ? signals.note?.text : undefined) ??
     signals.update ??
     (task.job ? taskJobUpdate(task.job) : undefined) ??
     (status === 'needs_input' && signals.turn === 'stopped'
@@ -235,6 +272,7 @@ export function taskOverviewItem(
     createdAt: task.createdAt,
     ...(task.projectId ? { projectId: task.projectId } : {}),
     ...(task.conversation.channelId ? { channelId: task.conversation.channelId } : {}),
+    ...(signals.note ? { note: signals.note } : {}),
     task,
   }
 }

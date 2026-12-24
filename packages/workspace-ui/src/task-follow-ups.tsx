@@ -3,7 +3,8 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { X } from '@lucide/solid'
 import { createMemo, For, Show } from 'solid-js'
 
-import { followUpWhen } from './task-overview-model'
+import { followUpLateCopy, followUpWhen } from './task-overview-model'
+import type { TaskRunNote } from './task-run-notes'
 import { TaskStatusRing } from './task-status-ring'
 
 /** The person's own follow-ups, from the task's menu: when to check back, in plain words. */
@@ -39,6 +40,8 @@ export function followUpPresetCommand(
 export function TaskFollowUps(props: {
   followUps: readonly TaskFollowUp[] | undefined
   now: number
+  /** Why a check past its time has not started, when this machine knows. */
+  note?: TaskRunNote
   onCancel?: (followUp: TaskFollowUp) => void
 }) {
   const shown = createMemo(() =>
@@ -46,6 +49,18 @@ export function TaskFollowUps(props: {
       .filter((entry) => entry.state !== 'cancelled')
       .toSorted((a, b) => a.dueAt.localeCompare(b.dueAt))
   )
+  const detail = (entry: TaskFollowUp) => {
+    const late = followUpLateCopy(entry, props.now)
+    const fired = entry.state === 'fired'
+    return [
+      fired
+        ? `Checked ${followUpWhen(entry.firedAt ?? entry.dueAt, props.now)}`
+        : `Due ${followUpWhen(entry.dueAt, props.now)}`,
+      ...(late ? [late] : []),
+      ...(entry.author === 'agent' ? ['set by the agent'] : []),
+      ...(late && !fired && props.note?.tone === 'blocked' ? [props.note.text] : []),
+    ].join(' · ')
+  }
   return (
     <Show when={shown().length > 0}>
       <section
@@ -79,11 +94,12 @@ export function TaskFollowUps(props: {
                   >
                     {entry().title}
                   </span>
-                  <span class="truncate text-xs text-muted-foreground">
-                    {entry().state === 'fired'
-                      ? `Checked ${followUpWhen(entry().firedAt ?? entry().dueAt, props.now)}`
-                      : `Due ${followUpWhen(entry().dueAt, props.now)}`}
-                    {entry().author === 'agent' ? ' · set by the agent' : ''}
+                  {/* The reason may take a second line; the title above stays on one. */}
+                  <span
+                    class="line-clamp-2 text-xs break-words text-muted-foreground"
+                    data-task-follow-up-detail=""
+                  >
+                    {detail(entry())}
                   </span>
                 </div>
                 <Show when={entry().state === 'scheduled' && props.onCancel}>

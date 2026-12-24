@@ -120,6 +120,18 @@ export function ruleDraftProblem(draft: OctyRuleDraft): string | undefined {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/**
+ * The button's words for a rule on a whole machine. The host says "type into a terminal here",
+ * which reads as the one terminal being asked about, while the rule covers them all (adea#448).
+ */
+export const ruleButtonWords = ({
+  short,
+  scope,
+}: Pick<OctyRuleProposal, 'short' | 'scope'>): string =>
+  scope.startsWith('machine:') && short.endsWith(' here')
+    ? `${short.slice(0, -' here'.length).replace(' a terminal', ' any terminal')} on this machine`
+    : short
+
 /** The rule an `approval.requested` payload proposes, if it carries a valid one. */
 export function ruleProposalOf(payload: unknown): OctyRuleProposal | undefined {
   if (!isRecord(payload) || !isRecord(payload.standingRule)) return undefined
