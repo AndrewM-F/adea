@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import {
   createFirstReplyRecorder,
@@ -166,6 +166,9 @@ const trace = (key: string) =>
     .find((entry) => entry.key === key)
 
 describe('initial prompt renderer timing', () => {
+  // Renderer keys restart per file, and --isolate=modules keeps the Performance timeline across
+  // files, so an earlier file's trace can share this file's key. Start from an empty timeline.
+  beforeEach(() => performance.clearMarks(FIRST_REPLY_RENDERER_MARK))
   const scope = { accountId: 'account', workspaceId: 'workspace', runtimeNodeId: 'node' }
 
   test('hands off a decision trace to only the new session and waits for its painted reply', () => {
