@@ -239,8 +239,8 @@ async function main(argv: readonly string[]): Promise<void> {
   }
   const version = spawnSync(bunPath, ['--version'], { env, encoding: 'utf8' })
   requireValue(
-    version.status === 0 && version.stdout.trim() === '1.4.5',
-    'Build requires reviewed Bun 1.4.5'
+    version.status === 0 && version.stdout.trim() === '1.5.0',
+    'Build requires reviewed Bun 1.5.0'
   )
   const run = (command: string, args: string[], cwd: string) => {
     const result = spawnSync(command, args, { cwd, env, stdio: ['ignore', 2, 2] })
