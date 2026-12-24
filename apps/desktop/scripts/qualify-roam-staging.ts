@@ -5,32 +5,29 @@ import {
   chmodSync,
   constants,
   copyFileSync,
-  createReadStream,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   realpathSync,
   rmSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { desktopArchiveResources } from '../../../scripts/desktop/package-layout.ts'
 import {
+  roamInventoryBytes,
+  roamPayloadInventory,
+  type RoamInventoryEntry,
+} from '../shell/src/pi-device/roam-payload-inventory.ts'
+import {
   roamReleaseCommand,
   roamReleaseIdentity,
   type StagedRoamRelease,
 } from '../shell/src/pi-device/roam-release.ts'
 
-type Entry =
-  | { path: string; type: 'directory'; mode: number }
-  | { path: string; type: 'file'; size: number; sha256: string; mode: number }
-
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const commitShape = /^[a-f0-9]{40}$/
 const digestShape = /^[a-f0-9]{64}$/
-const maxEntries = 50_000
-const maxRuntimeBytes = 2 * 1024 * 1024 * 1024
 const maxMetadataBytes = 64 * 1024 * 1024
 const maxBuildMetadataBytes = 64 * 1024
 
@@ -69,72 +66,17 @@ function canonicalDirectory(path: string, privateParent = false): string {
   return realpathSync(path)
 }
 
-async function hashFile(path: string, size: number): Promise<string> {
-  const hash = createHash('sha256')
-  let bytes = 0
-  for await (const chunk of createReadStream(path)) {
-    bytes += chunk.length
-    requireValue(bytes <= size, 'Roam payload file changed while reading')
-    hash.update(chunk)
-  }
-  requireValue(bytes === size, 'Roam payload file changed while reading')
-  return hash.digest('hex')
-}
-
-async function inventory(root: string): Promise<Entry[]> {
-  const entries: Entry[] = []
-  let total = 0
-  async function visit(prefix: string) {
-    for (const name of readdirSync(join(root, prefix))) {
-      requireValue(
-        !name.includes('\\') &&
-          [...name].every((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127),
-        'invalid Roam payload filename'
-      )
-      const path = prefix ? `${prefix}/${name}` : name
-      const full = join(root, path)
-      const stat = lstatSync(full)
-      requireValue(entries.length < maxEntries, 'Roam payload inventory entry limit exceeded')
-      requireValue((stat.mode & 0o7022) === 0, 'unsafe Roam payload permissions')
-      const mode = stat.mode & 0o777
-      if (stat.isDirectory()) {
-        entries.push({ path, type: 'directory', mode })
-        await visit(path)
-      } else {
-        requireValue(
-          stat.isFile() && stat.nlink === 1,
-          'Roam payload must contain only directories and regular unlinked files'
-        )
-        total += stat.size
-        requireValue(
-          Number.isSafeInteger(total) && total <= maxRuntimeBytes,
-          'Roam payload byte limit exceeded'
-        )
-        entries.push({
-          path,
-          type: 'file',
-          size: stat.size,
-          sha256: await hashFile(full, stat.size),
-          mode,
-        })
-      }
-    }
-  }
-  await visit('')
-  return entries.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-}
-
-function inventoryBytes(entries: readonly Entry[]): Buffer {
-  return Buffer.from(JSON.stringify(entries, null, 2) + '\n')
-}
-
-async function ensureInventory(root: string, expected: Uint8Array): Promise<Entry[]> {
-  const entries = await inventory(root)
-  requireValue(inventoryBytes(entries).equals(expected), 'Roam payload inventory mismatch')
+async function ensureInventory(root: string, expected: Uint8Array): Promise<RoamInventoryEntry[]> {
+  const entries = await roamPayloadInventory(root)
+  requireValue(roamInventoryBytes(entries).equals(expected), 'Roam payload inventory mismatch')
   return entries
 }
 
-function copyInventory(source: string, target: string, entries: readonly Entry[]): void {
+function copyInventory(
+  source: string,
+  target: string,
+  entries: readonly RoamInventoryEntry[]
+): void {
   for (const entry of entries) {
     if (entry.type === 'directory') {
       mkdirSync(join(target, entry.path), { mode: 0o700 })
