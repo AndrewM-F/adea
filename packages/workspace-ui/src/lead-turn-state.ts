@@ -455,9 +455,12 @@ export function createLeadTurnViewController(options: {
     turn.schemaVersion === 'adea-lead-turn/v1' &&
     turn.intentId === intentId &&
     turn.messageId === view.turn?.messageId
+  const finishAction = (scope: ReturnType<typeof capture>) => {
+    if (current(scope)) update({ busy: false })
+  }
   /** A status read does not repeat a refusal, so keep it only while the turn is still unprepared. */
   const carried = (turn: ApiLeadTurnStatus) =>
-    refusalOf(turn) ?? (turn.state === 'blocked' && !turn.dispatchId ? view.lastRefusal : null)
+    refusalOf(turn) ?? (unprepared(turn) ? view.lastRefusal : null)
   const accept = (turn: ApiLeadTurnStatus, setupFailure: string | null = null) =>
     update({
       turn,
@@ -469,7 +472,7 @@ export function createLeadTurnViewController(options: {
     })
   /** Whether the host's silence is still what the turn reads as: only while nothing prepared it. */
   const unreachableStill = (turn: ApiLeadTurnStatus) =>
-    Boolean(view.hostUnreachable) && turn.state === 'blocked' && !turn.dispatchId
+    Boolean(view.hostUnreachable) && unprepared(turn)
   /** The machine the turn is bound to, by name, for a refusal that names it. */
   const boundMachine = (workspaceId: string) =>
     turnMachineName(view.turn?.runtimeNodeRefId, machineSelection(workspaceId)?.machines ?? []) ??
@@ -483,27 +486,24 @@ export function createLeadTurnViewController(options: {
     }
     // A follow-up held behind its conversation's earlier turn is re-read until it prepares; its
     // record says why it waits, and the machine is not offline.
-    if (machineQueue.state === 'queued' && machineQueue.reason === 'conversation') {
-      update({ machineQueuedUntil: machineQueue.expiresAt, notice: null })
-      return
+    if (machineQueue.state === 'queued') {
+      const { expiresAt, reason } = machineQueue
+      update({
+        machineQueuedUntil: expiresAt,
+        notice:
+          reason === 'conversation'
+            ? null
+            : leadTurnQueuedCopy(
+                chosenMachineName(workspaceId),
+                new Date(expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              ),
+      })
+    } else {
+      update({
+        machineQueuedUntil: null,
+        notice: leadTurnQueueExpiredCopy(chosenMachineName(workspaceId)),
+      })
     }
-    update(
-      machineQueue.state === 'queued'
-        ? {
-            machineQueuedUntil: machineQueue.expiresAt,
-            notice: leadTurnQueuedCopy(
-              chosenMachineName(workspaceId),
-              new Date(machineQueue.expiresAt).toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              })
-            ),
-          }
-        : {
-            machineQueuedUntil: null,
-            notice: leadTurnQueueExpiredCopy(chosenMachineName(workspaceId)),
-          }
-    )
   }
   const fail = (error?: unknown) => {
     const refusal = leadTurnRefusalState(error)
@@ -679,24 +679,24 @@ export function createLeadTurnViewController(options: {
     // An explicit refusal changes nothing on the machine; a refresh would only hide why.
     let refused = false
     try {
-      const result = await within(
+      const { leadTurn, machineQueue, machineRefusal } = await within(
         'PREPARE_TIMEOUT',
         options.deadlines?.prepareMs ?? LEAD_TURN_PREPARE_TIMEOUT_MS,
         () => port(scope, turn.intentId)
       )
       const outcome = {
         intentId: turn.intentId,
-        turnState: result.leadTurn.state,
-        reasonCode: result.leadTurn.reasonCode ?? null,
-        machineQueue: result.machineQueue ? queueCode(result.machineQueue) : null,
-        machineRefusal: result.machineRefusal ?? null,
+        turnState: leadTurn.state,
+        reasonCode: leadTurn.reasonCode ?? null,
+        machineQueue: machineQueue ? queueCode(machineQueue) : null,
+        machineRefusal: machineRefusal ?? null,
         ms: now() - startedAt,
       }
       if (!current(scope)) {
         note({ ...outcome, outcome: 'superseded', code: 'PREPARE_SUPERSEDED' })
         return true
       }
-      if (!accepts(result.leadTurn, turn.intentId)) {
+      if (!accepts(leadTurn, turn.intentId)) {
         note({ ...outcome, outcome: 'resolved', code: 'PREPARE_ANSWER_REJECTED' })
         fail()
         return true
@@ -706,33 +706,30 @@ export function createLeadTurnViewController(options: {
       // A prepare that came back with the turn still unprepared and no reason (Adea's own "nothing
       // prepared it" reason, no refusal, nothing queued) says so, instead of reading as never tried.
       const unrecorded =
-        !result.machineQueue &&
-        unprepared(result.leadTurn) &&
-        result.leadTurn.reasonCode === 'ADMISSION_SERVICE_UNAVAILABLE'
+        !machineQueue &&
+        unprepared(leadTurn) &&
+        leadTurn.reasonCode === 'ADMISSION_SERVICE_UNAVAILABLE'
       // Any other reason the prepare answered with is kept too: the refresh below reads Adea's
       // plain record, which would hide it behind "didn't hand the turn to the machine" (adea#454).
-      const reason = result.leadTurn.reasonCode
+      const reason = leadTurn.reasonCode
       const failure =
-        result.machineRefusal ??
-        (result.machineQueue?.state === 'expired'
+        machineRefusal ??
+        (machineQueue?.state === 'expired'
           ? 'RELAY_INTENT_EXPIRED'
           : unrecorded
             ? 'PREPARE_NOT_RECORDED'
-            : !result.machineQueue && reason && PREPARE_REASONS.has(reason)
+            : !machineQueue && reason && PREPARE_REASONS.has(reason)
               ? reason
               : null)
       note({
         ...outcome,
         outcome: 'resolved',
-        code: !unprepared(result.leadTurn)
+        code: !unprepared(leadTurn)
           ? 'PREPARED'
-          : (failure ??
-            (result.machineQueue
-              ? queueCode(result.machineQueue)
-              : `UNPREPARED_${reason ?? 'NO_REASON'}`)),
+          : (failure ?? outcome.machineQueue ?? `UNPREPARED_${reason ?? 'NO_REASON'}`),
       })
-      accept(result.leadTurn, failure)
-      queue(result.machineQueue)
+      accept(leadTurn, failure)
+      queue(machineQueue)
     } catch (error) {
       note({
         outcome: 'threw',
@@ -754,7 +751,7 @@ export function createLeadTurnViewController(options: {
         if (!refused) update({ setupFailure: leadTurnSetupFailure(error) })
       }
     } finally {
-      if (current(scope)) update({ busy: false })
+      finishAction(scope)
     }
     if (current(scope) && !refused) await refresh()
     return true
@@ -820,7 +817,7 @@ export function createLeadTurnViewController(options: {
     } catch (error) {
       if (current(scope)) fail(error)
     } finally {
-      if (current(scope)) update({ busy: false })
+      finishAction(scope)
     }
   }
 
@@ -840,7 +837,7 @@ export function createLeadTurnViewController(options: {
     } catch (error) {
       if (current(scope)) fail(error)
     } finally {
-      if (current(scope)) update({ busy: false })
+      finishAction(scope)
     }
   }
 
