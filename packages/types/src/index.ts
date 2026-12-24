@@ -157,6 +157,11 @@ export type AgentSummary = {
     sharedContext: boolean
     /** Whether the provider can take part in a group conversation (one answer per message). */
     groups?: boolean
+    /**
+     * Whose account it answers on, in a signed-in workspace: in a group, the only person who can
+     * ask it (#388). Absent on this machine's own workspace.
+     */
+    ownerUserId?: string
   }>
   avatarRef?: string
   characterRef?: string

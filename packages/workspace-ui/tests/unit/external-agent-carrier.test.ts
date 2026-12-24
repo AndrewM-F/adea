@@ -1,6 +1,7 @@
 // The window's side of a signed-in workspace's external agents (#387): which messages this desktop
 // still hands to its agent, and that the answers it opened are posted.
 import { describe, expect, test } from 'bun:test'
+import { ApiClientError } from '@adea-ai/api-client'
 import type { OpenedMessage } from '@adea-ai/types'
 
 import {
@@ -36,6 +37,43 @@ function message(
 
 const person = { kind: 'user', userId: 'usr' } as const
 const agent = { kind: 'agent', agentId: 'agt' } as const
+
+const group = (extra: object = {}) =>
+  ({
+    id: 'grp',
+    kind: 'group',
+    lifecycleState: 'active',
+    participants: [
+      { kind: 'user', userId: 'usr' },
+      { kind: 'user', userId: 'usr-2' },
+      { kind: 'agent', agentId: 'octy' },
+      { kind: 'agent', agentId: 'agt' },
+    ],
+    title: 'Launch',
+    workspaceId: 'wrk',
+    ...extra,
+  }) as never
+
+const turn = (id: string, triggerMessageId: string, extra: object = {}) =>
+  ({
+    addresserUserId: 'usr',
+    agentId: 'agt',
+    createdAt: new Date(NOW - 60_000).toISOString(),
+    id,
+    state: 'dispatching',
+    triggerMessageId,
+    ...extra,
+  }) as never
+
+const groupReply = (relayReplyId: string, extra: object) => ({
+  agentId: 'agt',
+  channelId: 'grp',
+  messageId: 'msg-3',
+  relayReplyId,
+  replyId: relayReplyId,
+  text: 'Hello',
+  ...extra,
+})
 
 describe('messages a signed-in desktop hands to its external agent', () => {
   test('only the person’s new, readable messages, and those still waiting for their text', () => {
@@ -114,6 +152,11 @@ describe('messages a signed-in desktop hands to its external agent', () => {
           done.resolve()
           return {} as never
         },
+        dropExternalAgentReply: async () => {},
+        listAddressedTurns: async () => ({ nextAfter: null, turns: [] }),
+        cancelAddressedTurn: async () => ({}) as never,
+        getMessage: async () => ({}) as never,
+        deliverExternalAgentGroupMessage: async () => ({}) as never,
       },
     })
     await done.promise
@@ -128,5 +171,126 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       },
     ])
     expect(posted).toEqual([reply])
+  })
+
+  const COWORKER = { kind: 'user', userId: 'usr-2' } as const
+  const link = {
+    agentId: 'agt',
+    capabilities: {},
+    provider: 'grok_bot',
+    state: 'ready',
+    webhookSet: true,
+  } as never
+  const timeline = [
+    message(1, COWORKER, 'Numbers are in'),
+    message(2, { agentId: 'octy', kind: 'agent' }, 'Looks good'),
+    message(3, person, 'Grok, agree?'),
+    message(4, person, 'Answered already'),
+  ]
+  const groupClient = (over: object) =>
+    ({
+      cancelAddressedTurn: async () => ({}),
+      channelExternalDeliveries: async () => ({ deliveries: [] }),
+      deliverExternalAgentGroupMessage: async () => ({}),
+      dropExternalAgentReply: async () => undefined,
+      getMessage: async (_workspace: string, id: string) => ({
+        message: timeline.find((entry) => entry.id === id),
+      }),
+      heldExternalAgentReplies: async () => [],
+      listAddressedTurns: async () => ({ nextAfter: null, turns: [] }),
+      listChannels: async () => [],
+      listMessages: async (
+        _workspace: string,
+        _channel: string,
+        options: { beforeSequence?: number }
+      ) => ({
+        messages: timeline.filter(({ sequence }) => sequence < (options.beforeSequence ?? 99)),
+      }),
+      postExternalAgentReply: async () => ({}),
+      signedInExternalAgentLinks: async () => [link],
+      ...over,
+    }) as never
+
+  test('in a group, only a live turn that asks the agent is handed over, with who said what', async () => {
+    const delivered: { messageId: string }[] = []
+    const done = Promise.withResolvers<void>()
+    const stop = startExternalAgentCarrier({
+      agents: () =>
+        [
+          { id: 'agt', name: 'Grok' },
+          { id: 'octy', name: 'Octy' },
+        ] as never,
+      channels: () => [group(), group({ id: 'other', participants: [] })],
+      client: groupClient({
+        deliverExternalAgentGroupMessage: async (_: string, input: { messageId: string }) => {
+          delivered.push(input)
+        },
+        heldExternalAgentReplies: async () => {
+          done.resolve()
+          return []
+        },
+        listAddressedTurns: async (_: string, channelId: string) => {
+          expect(channelId).toBe('grp')
+          return {
+            nextAfter: null,
+            turns: [
+              turn('t-octy', 'msg-3', { agentId: 'octy' }),
+              turn('t-1', 'msg-3'),
+              turn('t-2', 'msg-4', { state: 'responded' }),
+              turn('t-3', 'msg-4', { state: 'cancelled' }),
+              turn('t-4', 'msg-4', { createdAt: new Date(NOW - 2 * 86_400_000).toISOString() }),
+            ],
+          }
+        },
+      }),
+      now: () => NOW,
+      workspaceId: 'wrk',
+    })
+    await done.promise
+    stop()
+    expect(delivered).toEqual([
+      {
+        agentId: 'agt',
+        channelId: 'grp',
+        group: { addressed: ['Octy', 'Grok'], participants: ['Octy', 'Grok'], title: 'Launch' },
+        history: [
+          { author: 'Coworker', role: 'person', text: 'Numbers are in' },
+          { author: 'Octy', role: 'agent', text: 'Looks good' },
+        ],
+        messageId: 'msg-3',
+        text: 'Grok, agree?',
+      } as never,
+    ])
+  })
+
+  test('an answer its group refuses is dropped, and never holds back the next one', async () => {
+    const dropped: string[] = []
+    const posted: string[] = []
+    const done = Promise.withResolvers<void>()
+    const stop = startExternalAgentCarrier({
+      channels: () => [],
+      client: groupClient({
+        dropExternalAgentReply: async (_: string, id: string) => void dropped.push(id),
+        heldExternalAgentReplies: async () => [
+          groupReply('ended', { group: true }),
+          groupReply('offline', { group: true }),
+          groupReply('direct', {}),
+          groupReply('fine', { group: true }),
+        ],
+        postExternalAgentReply: async (_: string, entry: { relayReplyId: string }) => {
+          if (entry.relayReplyId === 'ended') throw new ApiClientError('ended', 409, 'turn_ended')
+          if (entry.relayReplyId === 'offline') throw new ApiClientError('later', 503)
+          if (entry.relayReplyId === 'direct') throw new ApiClientError('gone', 404, 'not_found')
+          posted.push(entry.relayReplyId)
+          done.resolve()
+        },
+      }),
+      now: () => NOW,
+      workspaceId: 'wrk',
+    })
+    await done.promise
+    stop()
+    expect(dropped).toEqual(['ended'])
+    expect(posted).toEqual(['fine'])
   })
 })

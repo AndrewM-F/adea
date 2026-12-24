@@ -80,6 +80,35 @@ describe('audience choices', () => {
     ])
   })
 
+  test('an agent that lives with a provider is offered only by whoever linked it, while it is linked', () => {
+    const linked = (id: string, external: object) => ({
+      ...agent(id, acme, id),
+      external: {
+        groups: true,
+        ownerUserId: me,
+        provider: 'grok_bot' as const,
+        sharedContext: true,
+        state: 'ready' as const,
+        webhookSet: true,
+        ...external,
+      },
+    })
+    const offered = audienceChoices({
+      agents: [
+        linked('mine', {}),
+        linked('theirs', { ownerUserId: userA }),
+        linked('unlinked', { state: 'revoked' }),
+        linked('direct-only', { groups: false }),
+      ],
+      currentUserId: me,
+      members,
+      workspaces,
+    }).agents
+    // Every one keeps its name for a group it is already in.
+    expect(offered).toHaveLength(4)
+    expect(offered.filter((choice) => !choice.notOffered).map(({ name }) => name)).toEqual(['mine'])
+  })
+
   test('same-named people read differently by role and short id', () => {
     const labels = describeHumans(choices.humans).map(({ label }) => label)
     expect(new Set(labels).size).toBe(2)

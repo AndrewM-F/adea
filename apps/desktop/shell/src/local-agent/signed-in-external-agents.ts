@@ -8,19 +8,31 @@
 // No chat text is written to disk here. Message text is kept in memory until it was sent, and an
 // opened answer until the window posted it; the relay keeps the sealed answer until then, so a
 // restart in between opens it again.
-import type { ExternalAgentProvider } from '@adea-ai/api-client/external-agents'
+import {
+  externalAgentGroupDeliveryKey,
+  type ExternalAgentProvider,
+} from '@adea-ai/api-client/external-agents'
 
 import {
   createExternalAgentRelay,
   ExternalAgentRefusal,
   type ExternalAgentCloud,
   type ExternalAgentDeliveryView,
+  type ExternalAgentGroup,
   type ExternalAgentLinkView,
   type ExternalAgentRelayOptions,
 } from './external-agents'
 import type { ExternalAgentTables, StoredExternalDelivery } from './store'
 
-type HistoryEntry = Readonly<{ role: 'person' | 'agent'; text: string }>
+type HistoryEntry = Readonly<{ role: 'person' | 'agent'; text: string; author?: string }>
+
+/** What the window handed over for one delivery. */
+type HandedText = Readonly<{
+  messageId: string
+  text: string
+  history: readonly HistoryEntry[]
+  group?: ExternalAgentGroup
+}>
 
 /** An answer opened here and waiting for the window to post it as the agent. */
 export type HeldExternalReply = Readonly<{
@@ -33,6 +45,8 @@ export type HeldExternalReply = Readonly<{
   /** The agent's own id for its answer: the chat keeps one message per id. */
   replyId: string
   text: string
+  /** Answers a group's turn, which may have ended since. */
+  group?: boolean
 }>
 
 type HeldEntry = HeldExternalReply &
@@ -59,17 +73,21 @@ export function createSignedInExternalAgents(
   }>
 ) {
   const { tables } = options
-  /** Text the window handed over, by message id, until its delivery was sent. */
-  const texts = new Map<string, Readonly<{ text: string; history: readonly HistoryEntry[] }>>()
+  /** Text the window handed over, by delivery key, until its delivery was sent. */
+  const texts = new Map<string, HandedText>()
   const held = new Map<string, HeldEntry>()
+
+  /** A message's text is the same for every agent of a group it was handed over to. */
+  const handed = (messageId: string) =>
+    [...texts.values()].find((entry) => entry.messageId === messageId)
 
   const workspaceOf = (agentId: string) => tables.externalLink(agentId)?.workspaceId
 
   /** Text is dropped once its delivery is no longer waiting to be sent. */
   const prune = () => {
-    for (const messageId of texts.keys()) {
-      const delivery = tables.externalDelivery(messageId)
-      if (delivery && delivery.state !== 'queued') texts.delete(messageId)
+    for (const deliveryKey of texts.keys()) {
+      const delivery = tables.externalDelivery(deliveryKey)
+      if (delivery && delivery.state !== 'queued') texts.delete(deliveryKey)
     }
     for (const [replyId, entry] of held) {
       if (tables.externalLink(entry.agentId)?.state === 'revoked') held.delete(replyId)
@@ -85,8 +103,7 @@ export function createSignedInExternalAgents(
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
     ...(options.now ? { now: options.now } : {}),
     workspaceId: (agentId) => workspaceOf(agentId) ?? '',
-    canSend: (delivery) =>
-      delivery.purpose === 'ping' || (delivery.messageId !== null && texts.has(delivery.messageId)),
+    canSend: (delivery) => delivery.purpose === 'ping' || texts.has(delivery.deliveryKey),
     // The agent is made in the workspace and bound to the link there, so Adea shows it as linked
     // and lets this person post its answers.
     createAgent: async ({ label, connectionId, workspaceId }) => {
@@ -112,8 +129,9 @@ export function createSignedInExternalAgents(
         {}
       ).catch(() => undefined)
     },
-    messageText: async (messageId) => texts.get(messageId)?.text,
-    history: async (_channelId, messageId) => [...(texts.get(messageId)?.history ?? [])],
+    messageText: async (messageId) => handed(messageId)?.text,
+    history: async (_channelId, messageId) => [...(handed(messageId)?.history ?? [])],
+    group: (_channelId, messageId) => (messageId ? handed(messageId)?.group : undefined),
     appendReply: (delivery: StoredExternalDelivery, text, replyId, kept) => {
       const workspaceId = workspaceOf(delivery.agentId)
       if (
@@ -134,6 +152,7 @@ export function createSignedInExternalAgents(
         messageId: delivery.messageId,
         replyId,
         text,
+        ...(delivery.deliveryKey === delivery.messageId ? {} : { group: true }),
       })
     },
     onChange: () => prune(),
@@ -144,6 +163,44 @@ export function createSignedInExternalAgents(
     const link = tables.externalLink(agentId)
     if (!link || link.workspaceId !== workspaceId) throw new ExternalAgentRefusal(404, 'not_found')
     return link
+  }
+
+  /** Records and sends one hand-over; a repeat answers what became of the first. */
+  const handOver = (
+    workspaceId: string,
+    agentId: string,
+    channelId: string,
+    deliveryKey: string,
+    message: HandedText
+  ): ExternalAgentDeliveryView => {
+    const link = linkIn(workspaceId, agentId)
+    if (link.state === 'revoked') throw new ExternalAgentRefusal(409, 'external_agent_revoked')
+    const { messageId, text } = message
+    let kept = message.history.slice(-HISTORY_MAX)
+    const size = () => text.length + kept.reduce((total, entry) => total + entry.text.length, 0)
+    while (kept.length && size() > TEXT_MAX) kept = kept.slice(1)
+    if (size() > TEXT_MAX) throw new ExternalAgentRefusal(413, 'message_too_large')
+    const existing = tables.externalDelivery(deliveryKey)
+    if (
+      existing &&
+      (existing.connectionId !== link.connectionId ||
+        existing.agentId !== agentId ||
+        existing.channelId !== channelId ||
+        existing.messageId !== messageId)
+    )
+      throw new ExternalAgentRefusal(409, 'external_agent_delivery_conflict')
+    if (!existing || existing.state === 'queued')
+      texts.set(deliveryKey, { ...message, history: kept })
+    if (existing) {
+      if (existing.state === 'queued') void relay.tick()
+      return {
+        messageId: existing.messageId,
+        state: existing.state,
+        failureCode: existing.failureCode,
+        late: existing.late,
+      }
+    }
+    return relay.deliver(agentId, channelId, messageId, deliveryKey)
   }
 
   return {
@@ -193,32 +250,24 @@ export function createSignedInExternalAgents(
       text: string,
       history: readonly HistoryEntry[]
     ): ExternalAgentDeliveryView {
-      const link = linkIn(workspaceId, agentId)
-      if (link.state === 'revoked') throw new ExternalAgentRefusal(409, 'external_agent_revoked')
-      let kept = history.slice(-HISTORY_MAX)
-      const size = () => text.length + kept.reduce((total, entry) => total + entry.text.length, 0)
-      while (kept.length && size() > TEXT_MAX) kept = kept.slice(1)
-      if (size() > TEXT_MAX) throw new ExternalAgentRefusal(413, 'message_too_large')
-      const existing = tables.externalDelivery(messageId)
-      if (
-        existing &&
-        (existing.connectionId !== link.connectionId ||
-          existing.agentId !== agentId ||
-          existing.channelId !== channelId ||
-          existing.messageId !== messageId)
-      )
-        throw new ExternalAgentRefusal(409, 'external_agent_delivery_conflict')
-      if (!existing || existing.state === 'queued') texts.set(messageId, { text, history: kept })
-      if (existing) {
-        if (existing.state === 'queued') void relay.tick()
-        return {
-          messageId: existing.messageId,
-          state: existing.state,
-          failureCode: existing.failureCode,
-          late: existing.late,
-        }
-      }
-      return relay.deliver(agentId, channelId, messageId)
+      return handOver(workspaceId, agentId, channelId, messageId, { messageId, text, history })
+    },
+
+    /**
+     * The same for a group message that asks the agent (#388): once per message and agent, in a
+     * conversation of the group's own, with who is in it and who said what.
+     */
+    deliverToGroup(
+      workspaceId: string,
+      agentId: string,
+      channelId: string,
+      messageId: string,
+      text: string,
+      history: readonly HistoryEntry[],
+      group: ExternalAgentGroup
+    ): ExternalAgentDeliveryView {
+      const key = externalAgentGroupDeliveryKey(messageId, agentId)
+      return handOver(workspaceId, agentId, channelId, key, { messageId, text, history, group })
     },
 
     /** Which of a workspace's messages this machine already handed out, and what became of them. */
@@ -240,7 +289,19 @@ export function createSignedInExternalAgents(
       const entry = held.get(relayReplyId)
       if (!entry || entry.workspaceId !== workspaceId) return
       held.delete(relayReplyId)
-      texts.delete(entry.messageId)
+      texts.delete(entry.deliveryKey)
+      await relay.acknowledge(entry.deliveryKey, relayReplyId, entry.late)
+    },
+
+    /** The group no longer takes a held answer: it is dropped here and at the relay, never posted. */
+    async discard(workspaceId: string, relayReplyId: string) {
+      const entry = held.get(relayReplyId)
+      if (!entry || entry.workspaceId !== workspaceId) return
+      held.delete(relayReplyId)
+      texts.delete(entry.deliveryKey)
+      const stamp = (options.now?.() ?? new Date()).toISOString()
+      if (tables.externalDelivery(entry.deliveryKey)?.state !== 'answered')
+        tables.updateExternalDelivery(entry.deliveryKey, { state: 'cancelled' }, stamp)
       await relay.acknowledge(entry.deliveryKey, relayReplyId, entry.late)
     },
 

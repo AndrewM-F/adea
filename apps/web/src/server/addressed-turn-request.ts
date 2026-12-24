@@ -176,6 +176,17 @@ export function addressedTurnErrorResponse(
         request,
         { status: 403 }
       )
+    // An agent that lives with a provider answers on its owner's account: only they can ask it.
+    if (reason === 'turn_external_not_owner')
+      return workspaceJsonResponse(
+        {
+          code: 'turn_external_not_owner',
+          message: 'Only the person who linked this agent can ask it',
+        },
+        resolution,
+        request,
+        { status: 403 }
+      )
     if (INVALID_REASONS.has(reason))
       return workspaceJsonResponse(
         { code: 'invalid_request', message: 'Invalid request' },

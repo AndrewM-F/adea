@@ -139,7 +139,8 @@ export type TurnPresentation = Readonly<{
 /** One honest line per state; `Not started` never reads as running. */
 export function turnPresentation(turn: ApiAddressedTurn): TurnPresentation {
   // An Agent that lives with a provider: what became of the message handed to it, never better.
-  if (turn.external) {
+  // A cancelled turn reads as cancelled below, whatever became of the message.
+  if (turn.external && turn.state !== 'cancelled') {
     const live = turn.state === 'claimed' || turn.state === 'dispatching'
     const delivery = turn.external.delivery
     return {
@@ -306,6 +307,8 @@ export function addressedTurnFailure(
     (error as { code?: unknown }).code === 'turn_runtime_not_permitted'
   )
     return { retryable: false, text: LEAD_RUN_NOT_PERMITTED_COPY }
+  if (status === 403 && (error as { code?: unknown }).code === 'turn_external_not_owner')
+    return { retryable: false, text: EXTERNAL_NOT_OWNER_COPY }
   if (status === 409) {
     const reason = (error as { reason?: unknown }).reason
     return {
@@ -441,3 +444,6 @@ export function createAddressingQueue(options: {
     },
   }
 }
+
+/** An agent that lives with a provider answers on the account of whoever linked it (#388). */
+export const EXTERNAL_NOT_OWNER_COPY = 'Only the person who linked this agent can ask it.'

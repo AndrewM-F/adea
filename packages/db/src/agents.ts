@@ -63,6 +63,7 @@ const externalBindingColumns = {
   provider: externalAgentConnections.provider,
   state: externalAgentConnections.state,
   setupDone: externalAgentBindings.setupDone,
+  ownerUserId: externalAgentConnections.userId,
 }
 
 /** The external-agent projection for one agent, read inside the caller's transaction. */

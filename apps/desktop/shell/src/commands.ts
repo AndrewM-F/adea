@@ -79,9 +79,11 @@ const SIGNED_IN_EXTERNAL_METHODS = new Set([
   'ping',
   'unlink',
   'deliver',
+  'deliverToGroup',
   'deliveries',
   'held',
   'acknowledge',
+  'discard',
 ])
 import {
   USAGE_LIMIT_PROVIDERS,

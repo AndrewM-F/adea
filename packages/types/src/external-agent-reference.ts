@@ -16,3 +16,20 @@ export async function externalAgentConversationRef(
 ): Promise<string> {
   return `conv_${await sha256Hex(`adea-conversation:${workspaceId}:${channelId}`)}`
 }
+
+/**
+ * What a group is to one of its agents (#388): the group and the agent together, so it is never one
+ * of the agent's direct chats and never another agent's conversation in the same group.
+ */
+export function externalAgentGroupConversationRef(
+  workspaceId: string,
+  channelId: string,
+  agentId: string
+): Promise<string> {
+  return externalAgentConversationRef(workspaceId, `${channelId}:${agentId}`)
+}
+
+/** The delivery key of one group message handed to one agent in a signed-in workspace. */
+export function externalAgentGroupDeliveryKey(messageId: string, agentId: string): string {
+  return `group:${messageId}:${agentId}`
+}

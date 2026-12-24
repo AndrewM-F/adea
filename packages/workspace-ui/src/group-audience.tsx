@@ -170,7 +170,9 @@ function MemberPicker(props: {
     describeHumans(props.choices.humans).filter(({ choice }) => !props.present.has(choice.key))
   )
   const agents = createMemo(() =>
-    describeAgents(props.choices.agents).filter(({ choice }) => !props.present.has(choice.key))
+    describeAgents(props.choices.agents).filter(
+      ({ choice }) => !choice.notOffered && !props.present.has(choice.key)
+    )
   )
   const chosen = createMemo(() => new Set(props.selected))
   const matches = (label: string, detail: string) => {
@@ -409,6 +411,7 @@ export function GroupManageDialog(props: {
   const choices = createMemo(() =>
     audienceChoices({
       agents: [...props.audience.agents, ...foreign()],
+      currentUserId: props.audience.currentUserId,
       members: props.audience.members ?? [],
       workspaces: props.audience.workspaces,
     })

@@ -9,6 +9,12 @@ import {
 } from './group-participation-store'
 import { evaluateGroupGrantWindow } from './group-participation-policy'
 import type { GroupAdmission } from '@adea-ai/types'
+import {
+  admitExternalTurn,
+  externalTurnBinding,
+  externalTurnRefusal,
+  notExternalTurn,
+} from './external-group-turns'
 import { admitAddressedLeadTurn } from './lead-turns'
 import type { RequestedPayer } from './lead-model-selections'
 import { requestLeadTurnCancellation } from './lead-turn-runtime'
@@ -323,10 +329,14 @@ export async function claimAddressedTurn(
       admission && evaluateGroupGrantWindow(admission.grant, now) === 'effective'
     )
     const addresserBound = bound || (await isWorkspaceManager(store, workspaceId, principal.userId))
+    // An agent that lives with a provider answers on its owner's account and with its one memory, so
+    // being in the group with it is no permission to ask it (#388).
+    const external = externalTurnRefusal(await externalTurnBinding(store, input.agentId), principal)
     const retained = await loadTurnByTriple(store, workspaceId, input)
     if (retained) {
       if (!addresserBound) throw new AddressedTurnError('turn_trigger_forged')
       if (!addresserEffective) throw new AddressedTurnError('turn_not_participant')
+      if (external) throw new AddressedTurnError(external)
       return { status: 'duplicate', turn: retained }
     }
     // (Proof already ran above, before the duplicate short-circuit.)
@@ -353,6 +363,7 @@ export async function claimAddressedTurn(
     })
     // (Roster already loaded by the proof above; reused, not re-read.)
     if (decision.action === 'deny') throw new AddressedTurnError(decision.reason)
+    if (external) throw new AddressedTurnError(external)
     // The claim RETAINS the exact participation grant that admitted this work:
     // the addressed Agent's grant id and revision, bound to this group. Late
     // publication compares that retained binding with the Agent's CURRENT
@@ -493,6 +504,22 @@ export async function recordAddressedTurnResponse(
     if (!current) throw new AddressedTurnError('turn_response_unresolved')
     return current
   })
+}
+
+/**
+ * Dispatch for an agent that lives with a provider: the claim is handed to the desktop that linked
+ * it, which reads it from the group's turns. No lead turn is minted. False for any other agent.
+ */
+export async function dispatchExternalAddressedTurn(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  turn: AddressedAgentTurn
+): Promise<boolean> {
+  if (!(await externalTurnBinding(database, turn.agentId))) return false
+  await admitExternalTurn(database, workspaceId, turn.id)
+  const retained = await loadAddressedTurn(database, workspaceId, turn.id)
+  if (retained?.state === 'cancelled') throw new AddressedTurnError('turn_cancelled')
+  return true
 }
 
 /** Test barrier hooks for dispatch; production callers omit them. */
@@ -783,7 +810,10 @@ async function supersedeAddressedTurnsInTransaction(
         eq(addressedAgentTurns.workspaceId, workspaceId),
         eq(addressedAgentTurns.channelId, channelId),
         eq(addressedAgentTurns.addresserUserId, principal.userId),
-        sql`${addressedAgentTurns.state} in ('claimed', 'dispatching')`
+        sql`${addressedAgentTurns.state} in ('claimed', 'dispatching')`,
+        // A message already handed to a provider cannot be taken back, so its answer still belongs
+        // to the group; the person withdraws one by cancelling it.
+        notExternalTurn
       )
     )
     .returning({ id: addressedAgentTurns.id })

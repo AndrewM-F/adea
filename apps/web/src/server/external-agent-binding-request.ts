@@ -1,7 +1,7 @@
 /**
  * External agents in a signed-in workspace (#387): the routes that bind one of the person's links
  * to a workspace agent, mark the provider's side set up, and post the provider's replies as the
- * agent in its direct chat.
+ * agent in its direct chat or in a group that asked it (#388).
  *
  * The desktop that made the link carries the agent: it reads the person's messages (it holds the
  * workspace content key), hands them to the provider, and posts each reply sealed under that key.
@@ -85,10 +85,12 @@ const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(value).every((key) => keys.includes(key))
 
 /** The binding refusal a store threw, if that is what it threw. */
-function refusalOf(error: unknown): 'not_found' | 'already_bound' | undefined {
+function refusalOf(error: unknown): 'not_found' | 'already_bound' | 'turn_ended' | undefined {
   if (!(error instanceof Error) || error.name !== BINDING_REFUSED) return undefined
   const code = (error as Error & { code?: unknown }).code
-  return code === 'not_found' || code === 'already_bound' ? code : undefined
+  return code === 'not_found' || code === 'already_bound' || code === 'turn_ended'
+    ? code
+    : undefined
 }
 
 function refused(
@@ -102,6 +104,11 @@ function refused(
     return answer(resolution, request, 409, {
       code: 'already_bound',
       message: 'This agent is already in a workspace',
+    })
+  if (code === 'turn_ended')
+    return answer(resolution, request, 409, {
+      code: 'turn_ended',
+      message: 'This answer is no longer wanted in the group',
     })
   throw error
 }
@@ -183,7 +190,9 @@ export async function externalAgentSetupResponse(
  * `{agentId, replyId, id, bodySealed}`: the provider's reply, sealed by the person's desktop for
  * message `id`, posted as the agent in its direct chat. 201 `{message}`, or 200 with the message
  * written the first time when the reply id was posted before; 404 `not_found` unless the caller
- * owns the agent's unrevoked link and the channel is that agent's direct chat.
+ * owns the agent's unrevoked link and the channel is that agent's direct chat, or a group where
+ * the reply answers the agent's turn. 409 `turn_ended` for a group turn that was cancelled or
+ * answered, or whose agent left the group since: the desktop drops the reply.
  */
 export async function externalAgentReplyResponse(
   request: Request,

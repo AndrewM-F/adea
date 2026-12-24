@@ -99,7 +99,8 @@ describe.skipIf(!connectionUrl)('external agent bindings (#387)', () => {
       state: 'pending',
       webhookSet: false,
       sharedContext: true,
-      groups: false,
+      groups: true,
+      ownerUserId: owner.userId,
     })
     const events = await connection.db
       .select({ eventType: workspaceEvents.eventType })

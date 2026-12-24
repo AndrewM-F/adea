@@ -37,7 +37,7 @@ const connectionId = '00000000-0000-4000-8000-000000000001'
 const channelId = '00000000-0000-4000-8000-0000000000cc'
 
 /** The store's refusals, shaped as `@adea-ai/db` throws them. */
-const refusal = (code: 'not_found' | 'already_bound') =>
+const refusal = (code: 'not_found' | 'already_bound' | 'turn_ended') =>
   Object.assign(new Error(code), { name: 'ExternalAgentBindingError', code })
 
 const view = (entry: { setupDone: boolean; agent: AgentSummary }) => ({
@@ -46,6 +46,7 @@ const view = (entry: { setupDone: boolean; agent: AgentSummary }) => ({
     provider: 'grok_bot',
     state: 'ready',
     setupDone: entry.setupDone,
+    ownerUserId: 'u-owner',
   }),
 })
 
@@ -139,11 +140,16 @@ async function bind(memory: ReturnType<typeof memoryStore>) {
   return ((await response.json()) as { agent: AgentSummary }).agent
 }
 
-test('the projection mirrors what each provider shares, and keeps groups off', () => {
+test('the projection mirrors what each provider shares and whether it can join groups', () => {
   for (const provider of ['grok_bot', 'openai_dot'] as const) {
-    const projected = externalAgentProjection({ provider, state: 'ready', setupDone: false })
+    const projected = externalAgentProjection({
+      provider,
+      state: 'ready',
+      setupDone: false,
+      ownerUserId: 'u-owner',
+    })
     expect(projected.sharedContext).toBe(EXTERNAL_AGENT_CAPABILITIES[provider].sharedContext)
-    expect(projected.groups).toBe(false)
+    expect(projected.groups).toBe(EXTERNAL_AGENT_CAPABILITIES[provider].groups)
   }
 })
 
@@ -158,7 +164,8 @@ test('binding answers the new agent, once per link, and only for the caller’s 
     state: 'ready',
     webhookSet: false,
     sharedContext: true,
-    groups: false,
+    groups: true,
+    ownerUserId: 'u-owner',
   })
 
   const again = await externalAgentBindResponse(
@@ -292,6 +299,26 @@ test('a reply posts once as the agent; a repeat reply id answers the first messa
   )
   expect(stolen.status).toBe(404)
   expect(await stolen.json()).toMatchObject({ code: 'not_found' })
+})
+
+test('a group reply whose turn ended is refused as itself, so the desktop drops it', async () => {
+  const memory = memoryStore()
+  const agent = await bind(memory)
+  const id = '00000000-0000-4000-8000-0000000000e1'
+  const response = await externalAgentReplyResponse(
+    json(repliesPath, { agentId: agent.id, bodySealed: sealed(id), id, replyId: 'r-1' }),
+    {
+      ...memory.store,
+      reply: async () => {
+        throw refusal('turn_ended')
+      },
+    },
+    owner,
+    workspaceId,
+    channelId
+  )
+  expect(response.status).toBe(409)
+  expect(await response.json()).toMatchObject({ code: 'turn_ended' })
 })
 
 test('a reply must be a body sealed for the message id it names', async () => {

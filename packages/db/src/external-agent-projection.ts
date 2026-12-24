@@ -13,17 +13,22 @@ const SHARED_CONTEXT: Readonly<Record<ExternalAgentProvider, boolean>> = Object.
   grok_bot: true,
   openai_dot: true,
 })
+/** Whether each provider's agent can answer in a group conversation; mirrors the same table. */
+const GROUPS: Readonly<Record<ExternalAgentProvider, boolean>> = Object.freeze({
+  grok_bot: true,
+  openai_dot: true,
+})
 
 /**
- * What a workspace agent bound to one of the person's external-agent links shows. A signed-in
- * workspace carries only direct chats with it for now, so `groups` is false whatever the provider
- * could do.
+ * What a workspace agent bound to one of the person's external-agent links shows. `ownerUserId` is
+ * whose account it answers on: in a group, the only person who can ask it (#388).
  */
 export function externalAgentProjection(
   binding: Readonly<{
     provider: ExternalAgentProvider
     state: ExternalAgentConnectionState
     setupDone: boolean
+    ownerUserId: string
   }>
 ): ExternalAgentProjection {
   return Object.freeze({
@@ -31,7 +36,8 @@ export function externalAgentProjection(
     state: binding.state,
     webhookSet: binding.setupDone,
     sharedContext: SHARED_CONTEXT[binding.provider],
-    groups: false,
+    groups: GROUPS[binding.provider],
+    ownerUserId: binding.ownerUserId,
   })
 }
 
@@ -41,12 +47,20 @@ export function externalAgentProjectionFromJoin(
     provider: ExternalAgentProvider | null
     state: ExternalAgentConnectionState | null
     setupDone: boolean | null
+    ownerUserId: string | null
   }>
 ): ExternalAgentProjection | undefined {
-  if (row.provider === null || row.state === null || row.setupDone === null) return undefined
+  if (
+    row.provider === null ||
+    row.state === null ||
+    row.setupDone === null ||
+    row.ownerUserId === null
+  )
+    return undefined
   return externalAgentProjection({
     provider: row.provider,
     state: row.state,
     setupDone: row.setupDone,
+    ownerUserId: row.ownerUserId,
   })
 }
