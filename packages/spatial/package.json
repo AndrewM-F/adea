@@ -45,6 +45,11 @@
       "types": "./dist/sim-bridge/index.d.ts",
       "development": "./src/sim-bridge/index.ts",
       "import": "./dist/sim-bridge/index.js"
+    },
+    "./sim-bridge/character": {
+      "types": "./dist/sim-bridge/character.d.ts",
+      "development": "./src/sim-bridge/character.ts",
+      "import": "./dist/sim-bridge/character.js"
     }
   },
   "scripts": {
