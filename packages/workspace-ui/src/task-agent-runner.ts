@@ -26,6 +26,7 @@ import type { BackgroundWorkHold } from './platform'
 import { leadTurnMachineRefusalCopy } from './lead-turn-presentation'
 import { leadFundingBinding, leadTurnRefusalState } from './lead-turn-state'
 import { createClientRequestId } from './request-id'
+import type { TaskRunNote } from './task-run-notes'
 
 /**
  * The board and Octy, in step (#kanban-agents): a queued task the lead may take is picked up by this
@@ -48,9 +49,6 @@ import { createClientRequestId } from './request-id'
  * In progress. A follow-up the agent proposed waits while background work is paused; one the person
  * set still fires (adea#442).
  */
-
-/** What the runner is doing with a task, as its card says it. */
-export type TaskRunNote = Readonly<{ tone: 'progress' | 'blocked'; text: string }>
 
 const PRIORITY_ORDER: Readonly<Record<TaskSummary['priority'], number>> = {
   urgent: 0,
@@ -351,19 +349,27 @@ export function createTaskAgentRunner(options: {
   backgroundHold?: () =>
     | ((workspaceId: string, lead: AgentSummary) => Promise<BackgroundWorkHold>)
     | undefined
+  /** Shares what the runner says about each task with the rest of the window. */
+  onNotes?: (notes: ReadonlyMap<string, TaskRunNote>) => void
   sleep?: (ms: number) => Promise<void>
   now?: () => number
 }) {
   const sleep = options.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)))
   const now = options.now ?? (() => Date.now())
   const [notes, setNotes] = createSignal<ReadonlyMap<string, TaskRunNote>>(new Map())
-  const note = (taskId: string, value: TaskRunNote | undefined) =>
-    setNotes((current) => {
-      const next = new Map(current)
-      if (value) next.set(taskId, value)
-      else next.delete(taskId)
-      return next
-    })
+  // Kept beside the signal: several notes may be written before the signal settles.
+  let said: ReadonlyMap<string, TaskRunNote> = new Map()
+  const say = (next: ReadonlyMap<string, TaskRunNote>) => {
+    said = next
+    setNotes(next)
+    options.onNotes?.(next)
+  }
+  const note = (taskId: string, value: TaskRunNote | undefined) => {
+    const next = new Map(said)
+    if (value) next.set(taskId, value)
+    else next.delete(taskId)
+    say(next)
+  }
   let busy = false
   let disposed = false
   let generation = 0
@@ -391,6 +397,7 @@ export function createTaskAgentRunner(options: {
   onCleanup(() => {
     disposed = true
     generation += 1
+    options.onNotes?.(new Map())
   })
 
   const live = (run: number) => !disposed && run === generation && options.enabled()
@@ -921,6 +928,26 @@ export function createTaskAgentRunner(options: {
     }
   }
 
+  // A check starts when it is due, not at the next look at the board, which may be 30 s later.
+  let wake: ReturnType<typeof setTimeout> | undefined
+  const wakeForNext = () => {
+    clearTimeout(wake)
+    const at = now()
+    const next = Math.min(
+      ...(options.tasks() ?? []).flatMap((task) =>
+        task.lifecycleState === 'in_review'
+          ? scheduledTaskFollowUps(task.followUps)
+              .map((entry) => Date.parse(entry.dueAt))
+              .filter((due) => due > at)
+          : []
+      )
+    )
+    // Further off than the next look: that look arms it. Timers set far ahead drift over a sleep.
+    if (next - at > RETRY_MS) return
+    wake = setTimeout(() => void step(generation), next - at + 1)
+  }
+  onCleanup(() => clearTimeout(wake))
+
   let runningFor: string | undefined
   createEffect(
     () => [options.enabled(), options.workspaceId(), options.tasks(), options.lead()] as const,
@@ -929,16 +956,19 @@ export function createTaskAgentRunner(options: {
       if (!enabled || workspaceId !== runningFor) {
         generation += 1
         busy = false
-        setNotes(new Map())
+        say(new Map())
         runningFor = enabled ? workspaceId : undefined
       }
       if (!enabled || !workspaceId) return
       void step(generation)
+      wakeForNext()
     }
   )
   // A blocked task is tried again once its wait is over, even if nothing else changed.
   const timer = setInterval(() => {
-    if (options.enabled()) void step(generation)
+    if (!options.enabled()) return
+    void step(generation)
+    wakeForNext()
   }, RETRY_MS)
   onCleanup(() => clearInterval(timer))
 

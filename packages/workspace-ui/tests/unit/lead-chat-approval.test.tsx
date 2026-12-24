@@ -160,10 +160,10 @@ for (const mode of ['signed-in', 'local'] as const) {
     expect(decided[1]).toEqual(decision('approve'))
     expect(granted).toEqual([])
     await until(
-      () => button('Always allow type into a terminal here')?.disabled === false,
+      () => button('Always allow type into any terminal on this machine')?.disabled === false,
       'the card once more'
     )
-    button('Always allow type into a terminal here')!.click()
+    button('Always allow type into any terminal on this machine')!.click()
     await until(() => decided.length === 3, 'the kept rule')
     expect(granted).toEqual([[hostApproval.standingRule, hostApproval.requestId]])
   })

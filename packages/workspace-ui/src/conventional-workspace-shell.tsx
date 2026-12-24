@@ -32,6 +32,7 @@ import { machineSelection, publishThisMachineDevice, syncedLibrary } from './mac
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { octyDefaultPayer } from './octy-payer'
 import { createTaskAgentRunner, type TaskPayerRequest } from './task-agent-runner'
+import { publishTaskRunNotes } from './task-run-notes'
 import { agentMemoryService } from './agent-memory-service'
 import { agentModelProfilesService } from './agent-model-profiles-service'
 import { createOctyProactiveRunner } from './octy-proactive-runner'
@@ -196,6 +197,7 @@ export function ConventionalWorkspaceShell(props: {
     review: taskReviewRequired,
     refresh: controller.refreshTasks,
     settle: settleTask,
+    onNotes: publishTaskRunNotes,
     // The task's turn asks for the workspace's lead model and payer, as a chat turn on "Default".
     modelSelections: async (workspaceId, key) => {
       const client = services()?.client

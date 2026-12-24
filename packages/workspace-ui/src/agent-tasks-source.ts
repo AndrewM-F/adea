@@ -15,6 +15,7 @@ import { createMemo } from 'solid-js'
 import type { AgentTasksSource } from './agent-tasks'
 import { createClientRequestId } from './request-id'
 import { taskReopenTarget } from './task-reopen'
+import { taskRunNote } from './task-run-notes'
 
 function command(prefix: string, expectedVersion?: number) {
   const id = createClientRequestId()
@@ -56,6 +57,7 @@ export function useAgentTasksSource(
       return 'loading'
     },
     list,
+    note: taskRunNote,
     refresh: () => void tasks.refetch(),
     projects: projectRows,
     create: async ({ title, projectId }) => {

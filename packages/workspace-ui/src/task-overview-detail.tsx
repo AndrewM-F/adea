@@ -344,6 +344,7 @@ export function TaskOverviewDetail(props: {
     <TaskFollowUps
       followUps={props.item.task.followUps}
       now={props.now}
+      {...(props.item.note ? { note: props.item.note } : {})}
       {...(props.onFollowUp
         ? {
             onCancel: (entry: TaskFollowUp) =>

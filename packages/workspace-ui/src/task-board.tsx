@@ -28,7 +28,7 @@ import { TaskObjective } from './private-task-objective'
 import { ProjectIcon } from './project-icon'
 import { cancelTaskBackgroundLease } from './task-background-lease'
 import { TASK_LANE_PAGE, taskSearchText, windowTaskLanes } from './task-board-window'
-import type { TaskRunNote } from './task-agent-runner'
+import type { TaskRunNote } from './task-run-notes'
 import type { TaskPanel } from './task-detail'
 import {
   kindOption,
