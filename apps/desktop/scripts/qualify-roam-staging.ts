@@ -14,8 +14,7 @@ import {
   realpathSync,
   rmSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { desktopArchiveResources } from '../../../scripts/desktop/package-layout.ts'
 import {
   roamReleaseCommand,
@@ -312,6 +311,7 @@ export async function qualifyRoamStaging(argv: readonly string[]) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Let the runtime distinguish an entrypoint from imports, including aliased checkout paths.
+if (import.meta.main) {
   console.log(JSON.stringify((await qualifyRoamStaging(process.argv.slice(2))).summary))
 }
