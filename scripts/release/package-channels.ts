@@ -25,8 +25,10 @@
 //
 // Environment (names set in channel-rollout.json; all optional, a channel without its input is
 // reported as skipped): ADEA_PACKAGING_GPG_KEY_B64, ADEA_PACKAGING_KEY_FINGERPRINT,
-// ADEA_CHANNELS_PUBLISH=1, HOMEBREW_TAP_TOKEN (publish-tap only), SCOOP_BUCKET_TOKEN
-// (publish-scoop only) and WINGET_GITHUB_TOKEN (publish-winget only).
+// ADEA_CHANNELS_PUBLISH=1, HOMEBREW_TAP_TOKEN or HOMEBREW_TAP_DEPLOY_KEY_B64 (publish-tap only),
+// SCOOP_BUCKET_TOKEN or SCOOP_BUCKET_DEPLOY_KEY_B64 (publish-scoop only) and WINGET_GITHUB_TOKEN
+// (publish-winget only). A *_DEPLOY_KEY_B64 is the base64 of a write deploy key's OpenSSH private
+// key (one line, so it fits a masked CI variable); it is used over SSH when no token is set.
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { lstat, readFile, writeFile } from 'node:fs/promises'
@@ -208,16 +210,20 @@ const sha256File = (path: string) =>
     return hash.digest('hex')
   })
 
-// Where each channel's files go once it is live, and the credential that publication needs.
-const DESTINATIONS: Record<ChannelId, { publisher: string; credential?: string }> = {
-  homebrew: { publisher: 'publish-tap: commit to the Adea tap', credential: 'HOMEBREW_TAP_TOKEN' },
+// Where each channel's files go once it is live, and the credential that publication needs (any
+// one of the names, where there are several).
+const DESTINATIONS: Record<ChannelId, { publisher: string; credential?: string | string[] }> = {
+  homebrew: {
+    publisher: 'publish-tap: commit to the Adea tap',
+    credential: ['HOMEBREW_TAP_TOKEN', 'HOMEBREW_TAP_DEPLOY_KEY_B64'],
+  },
   winget: {
     publisher: 'publish-winget: pull request to microsoft/winget-pkgs from wingetFork',
     credential: 'WINGET_GITHUB_TOKEN',
   },
   scoop: {
     publisher: 'publish-scoop: commit to the Adea Scoop bucket',
-    credential: 'SCOOP_BUCKET_TOKEN',
+    credential: ['SCOOP_BUCKET_TOKEN', 'SCOOP_BUCKET_DEPLOY_KEY_B64'],
   },
   apt: {
     publisher: 'release feed upload under the APT repository',
@@ -315,8 +321,9 @@ export function publishPlanEffect(
       if (channel.id === 'pacman' || channel.id === 'aur')
         blockedBy.push('published by the release lane, not this script')
       if (env.ADEA_CHANNELS_PUBLISH !== '1') blockedBy.push('ADEA_CHANNELS_PUBLISH is not 1')
-      if (destination.credential && !env[destination.credential])
-        blockedBy.push(`${destination.credential} is not set`)
+      const credentials = [destination.credential ?? []].flat()
+      if (credentials.length && !credentials.some((name) => env[name]))
+        blockedBy.push(`${credentials.join(' or ')} is not set`)
       rows.push({
         id: channel.id,
         state: channel.state,

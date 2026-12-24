@@ -44,10 +44,12 @@ test('every channel leaves upgrades to its package manager and public catalogs f
     expect(rollout.channels.find((channel) => channel.id === id)?.track).toBe('stable')
 })
 
-test('no channel is live before its inputs exist, so the download page shows only direct downloads', async () => {
+test('only Scoop and WinGet are live; every other channel still waits on its inputs', async () => {
   const { rollout } = await loadPolicies()
-  expect(liveCommands(rollout)).toEqual([])
-  for (const channel of rollout.channels) expect(channel.waitingOn.length).toBeGreaterThan(0)
+  expect(liveCommands(rollout).map((row) => row.id)).toEqual(['winget', 'scoop'])
+  for (const channel of rollout.channels)
+    if (channel.state === 'live') expect(channel.waitingOn).toEqual([])
+    else expect(channel.waitingOn.length).toBeGreaterThan(0)
 })
 
 test('a live channel must pin the key its commands verify, and then shows it', async () => {
@@ -60,7 +62,7 @@ test('a live channel must pin the key its commands verify, and then shows it', a
   )
   apt.keyFingerprint = 'A'.repeat(40)
   expect(checkPolicies(policies)).toEqual([])
-  const [live] = liveCommands(policies.rollout)
+  const live = liveCommands(policies.rollout).find((row) => row.id === 'apt')
   expect(live?.id).toBe('apt')
   expect(live?.setup.join('\n')).toContain(`fpr:::::::::${'A'.repeat(40)}:`)
   expect(live).toMatchObject({
@@ -460,7 +462,7 @@ test('the dry-run publisher lists every channel with its files and leaves closed
   ])
   expect(homebrew.blockedBy).toEqual([
     'ADEA_CHANNELS_PUBLISH is not 1',
-    'HOMEBREW_TAP_TOKEN is not set',
+    'HOMEBREW_TAP_TOKEN or HOMEBREW_TAP_DEPLOY_KEY_B64 is not set',
   ])
   const rpm = closed.channels.find((row) => row.id === 'rpm')!
   expect(rpm.source).toBe('plan')
@@ -474,8 +476,9 @@ test('the dry-run publisher lists every channel with its files and leaves closed
   expect(winget.blockedBy).not.toContain('no wingetFork')
   const scoop = closed.channels.find((row) => row.id === 'scoop')!
   expect(scoop.repository).toBe('https://gitlab.com/adea-ai/misc/scoop-bucket.git')
-  expect(scoop.blockedBy).toContain('SCOOP_BUCKET_TOKEN is not set')
-  expect(scoop.blockedBy[0]).toStartWith('channel is staged: ')
+  expect(scoop.blockedBy).toContain('SCOOP_BUCKET_TOKEN or SCOOP_BUCKET_DEPLOY_KEY_B64 is not set')
+  expect(scoop.blockedBy).toContain('not staged (absent)')
+  expect(scoop.blockedBy.some((reason) => reason.startsWith('channel is '))).toBe(false)
   expect(JSON.parse(readFileSync(join(stageDir, 'publish-plan.json'), 'utf8'))).toEqual(closed)
   const open = await publishPlan(
     stageDir,
@@ -515,7 +518,10 @@ test('the command line checks, lists, stages and refuses unknown commands', asyn
   try {
     expect(await main(['check'])).toBe(0)
     expect(await main(['commands'])).toBe(0)
-    expect(JSON.parse(logs.pop()!)).toEqual([])
+    expect(JSON.parse(logs.pop()!).map((row: { id: string }) => row.id)).toEqual([
+      'winget',
+      'scoop',
+    ])
     const { dir, feed, tag, receipts } = feedFixture(true)
     const args = ['stage', tag, join(dir, 'out'), '--feed', feed]
     expect(await main(args)).toBe(0)
@@ -679,7 +685,7 @@ test('the Scoop channel installs the portable Windows bundle and agrees with the
   expect(scoop).toMatchObject({
     platform: 'windows-x64',
     track: 'stable',
-    state: 'staged',
+    state: 'live',
     generator: 'scoop-bucket',
     asset: 'Adea-{tag}-windows-x64.tar.zst',
     repository: shared.repository,
@@ -823,14 +829,15 @@ test('the Scoop publisher needs a live channel, the opt-in and its token, then c
     })
   )
   const env = { ADEA_CHANNELS_PUBLISH: '1', SCOOP_BUCKET_TOKEN: 'x' }
+  const scoop = rollout.channels.find((row) => row.id === 'scoop')!
+  scoop.repository = remote
+  scoop.state = 'staged'
   expect(await publishScoop(stageDir, env, rollout)).toEqual({
     status: 'skipped',
     reason: 'Scoop is not live',
   })
-  const scoop = rollout.channels.find((row) => row.id === 'scoop')!
   scoop.state = 'live'
   scoop.waitingOn = []
-  scoop.repository = remote
   expect(await publishScoop(stageDir, { SCOOP_BUCKET_TOKEN: 'x' }, rollout)).toEqual({
     status: 'skipped',
     reason: 'ADEA_CHANNELS_PUBLISH is not 1',
@@ -884,7 +891,6 @@ test.skipIf(!hasPlanner())(
     expect(result.status).toBe('planned')
     expect(result.plan.fork).toBe('andrewm-f/winget-pkgs')
     expect(result.blockedBy).toEqual([
-      'WinGet is staged',
       'the catalog takes only a published Stable',
       'ADEA_CHANNELS_PUBLISH is not 1',
       'WINGET_GITHUB_TOKEN is not set',
