@@ -108,6 +108,7 @@
   "pi-device-relay-routes.ts": "boundary-route-helper",
   "pi-device-relay.ts": "promise-legacy",
   "portable-workspace-request.ts": "boundary-route-helper",
+  "production-private-probe.ts": "effect-helper",
   "project-agent-request.ts": "boundary-route-helper",
   "project-list-handler.ts": "boundary-route-helper",
   "project-management-request.ts": "boundary-route-helper",

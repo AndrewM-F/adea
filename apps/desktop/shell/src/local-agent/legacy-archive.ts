@@ -172,7 +172,7 @@ export function createLegacyArchiveReader(
           request.path.length > 4096
         )
           return error(404, 'not_found')
-        url = new URL(request.path, 'https://archive.invalid')
+        url = new URL(request.path, 'http://127.0.0.1')
         // Check the original path as well as decoded segments; dot-segment normalization must not
         // move a route into another workspace.
         parts = request.path.split('?')[0]!.split('/').slice(1).map(decodeURIComponent)
