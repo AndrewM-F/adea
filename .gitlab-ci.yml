@@ -18,6 +18,13 @@ include:
     ref: ef5cc9fb432a9df1bd1682b886f26ff8474364a1
     file: templates/factory-route.yml
 
+# Retain only the publisher's sanitized, post-Daily handoff evidence.
+desktop-github-publish:
+  artifacts:
+    when: on_success
+    expire_in: 1 day
+    paths: [hosted-intake.json, production-chain-publication.json]
+
 workflow:
   auto_cancel:
     on_new_commit: interruptible
