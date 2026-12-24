@@ -21,7 +21,7 @@ test('uses the unchanged Dev View selection and keeps custom test options', () =
   expect(junitTarget([...argsFor('custom.xml'), ...extra])).toBeUndefined()
   expect(testCommand(extra, undefined)).toEqual([
     'test',
-    '--isolate',
+    '--isolate=modules',
     '--timeout=5000',
     '--conditions=browser',
     '--preload',

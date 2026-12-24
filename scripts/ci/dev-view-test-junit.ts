@@ -9,7 +9,7 @@ import { hostSync, runHostSync } from '../tooling/host-effect.ts'
 export function testCommand(extra: readonly string[], timeout?: string): string[] {
   return [
     'test',
-    '--isolate',
+    '--isolate=modules',
     `--timeout=${timeout || '5000'}`,
     '--conditions=browser',
     '--preload',
