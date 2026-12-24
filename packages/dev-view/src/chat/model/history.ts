@@ -19,7 +19,10 @@ export async function readRuntimeEventHistory(input: {
   service: DevRuntimeService
   scope: Scope
   runtimeSessionId: string
+  /** The session's current generation, which authorizes the read. */
   generation: number
+  /** An earlier generation of the same session to read instead. An older host refuses it. */
+  earlierGeneration?: number
   beforeSequence?: string
   cursor?: string
   limit?: number
@@ -37,6 +40,7 @@ export async function readRuntimeEventHistory(input: {
       body: {
         runtimeSessionId: input.runtimeSessionId,
         expectedGeneration: input.generation,
+        ...(input.earlierGeneration !== undefined ? { generation: input.earlierGeneration } : {}),
         ...(input.beforeSequence !== undefined ? { beforeSequence: input.beforeSequence } : {}),
         ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
         ...(input.limit !== undefined ? { limit: input.limit } : {}),
@@ -46,7 +50,7 @@ export async function readRuntimeEventHistory(input: {
   const page = decodeRuntimeEventHistoryPage(value)
   if (
     page.runtimeSessionId !== input.runtimeSessionId ||
-    page.generation !== input.generation ||
+    page.generation !== (input.earlierGeneration ?? input.generation) ||
     (input.beforeSequence !== undefined && page.beforeSequence !== input.beforeSequence)
   )
     invalid('identity_mismatch', 'History doesn’t match this session.')

@@ -1909,6 +1909,9 @@ sessions. There is no second store and no server-side index.
   runs (`dev.harness.runs`, 500 per page, at most 2 pages), ranks sessions by the
   start of their newest run, and reads the retained event window of the 20 most
   recent structured sessions, four at a time, through `openRuntimeEventStream`.
+  A window holds the session's current generation only, so when it has no prompt
+  (the agent was stopped or started again since) `withEarlierPrompts` reads back
+  through `dev.session.history`, up to six generations, to the newest one that has.
   The host ends a replay with one `heartbeat` whose `throughSequence` is the newest
   sequence held at attach ("0" for an empty log), so a window is confirmed complete
   only when that heartbeat arrived and the events held run through it; the stream is
@@ -1930,7 +1933,8 @@ sessions. There is no second store and no server-side index.
   shows more than 1,000 ("Showing the first 1,000 of N matches. Narrow your search
   to see the rest."); at the cap, every session with a match keeps its newest match
   in place of surplus rows from busier sessions, so none disappears. An empty query
-  lists each session's three most recent prompts, however busy another session is. The session title matches in this scope, and the session open in the
+  lists each session's three most recent prompts, however busy another session is; a
+  session that kept no prompt is listed by its newest run when Resume can reopen it. The session title matches in this scope, and the session open in the
   pane is marked "Open session". "Go to" in another session opens it through the
   host (`onOpenSession`: Dev resolves the deep link, Chat selects the session in
   the shared store) before showing the event.
@@ -9126,8 +9130,12 @@ minted under an old generation are inert, never ambiguous.
 `dev.session.history` requires `dev.session.read` through the authenticated M10
 command channel. It revalidates account/workspace/runtime-node scope, canonical
 session resource and its **current** generation, including archived sessions.
-The body is `{ runtimeSessionId, expectedGeneration, beforeSequence?, cursor?,
-limit? }`. `beforeSequence` is exclusive; omit it for the current newest page.
+The body is `{ runtimeSessionId, expectedGeneration, generation?, beforeSequence?,
+cursor?, limit? }`. `expectedGeneration` is always the current one and authorizes the
+read. `generation` picks an earlier generation of the same session to read instead
+(adea#488): stopping an agent or starting it again begins a new generation, and the
+prompts before it stay the session's own. One ahead of the current generation is
+refused `invalid_state`, and a host from before the field refuses the body. `beforeSequence` is exclusive; omit it for the current newest page.
 `cursor` and `beforeSequence` are mutually exclusive. Limit defaults to 100,
 maximum 500. Pages take the newest preceding events and return them in ascending
 sequence order, never crossing session/generation. Encoded event content is
@@ -9143,7 +9151,7 @@ and `historyStart` (`generation_start`, `retention_boundary`, `unavailable`).
 The retained bounds are explicit; empty/unavailable is not proof that a generation
 never had events. The existing log retains 1,000 events/session and 5,000/scope,
 oldest first. This operation recovers retained events outside the stream's newest
-500, never deleted history or another generation.
+500 and of the generation asked for, never deleted history or another session.
 
 Opaque HMAC cursors bind scope, session, generation, retained floor and its event
 identity, snapshot high-water, next exclusive boundary and page size. Their

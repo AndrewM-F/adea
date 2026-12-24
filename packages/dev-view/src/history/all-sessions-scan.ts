@@ -159,6 +159,38 @@ export async function scanAllSessions(
   }
 }
 
+/** Earlier generations looked through for a session's prompts: a stop and a resume each start one. */
+export const EARLIER_GENERATIONS_MAX = 6
+
+/**
+ * Stopping an agent, or starting it again, moves its session to a new generation, and a window
+ * holds one generation's events. A session whose window holds no prompt gets the events of the
+ * newest earlier generation that does, so it stays listed and searchable. A host that cannot read
+ * an earlier generation (an older one) leaves the window as it is.
+ */
+export async function withEarlierPrompts(
+  window: SessionWindow | undefined,
+  generation: number,
+  readEarlier: (
+    generation: number
+  ) => Promise<Readonly<{ events: readonly RuntimeEvent[]; bounded: boolean }>>
+): Promise<SessionWindow | undefined> {
+  if (!window || window.events.some(isPrompt)) return window
+  let events = window.events
+  let bounded = window.bounded
+  const oldest = Math.max(generation - EARLIER_GENERATIONS_MAX, 1)
+  for (let earlier = generation - 1; earlier >= oldest; earlier -= 1) {
+    const page = await readEarlier(earlier).catch(() => undefined)
+    if (!page) break
+    events = [...page.events, ...events]
+    bounded ||= page.bounded
+    if (page.events.some(isPrompt)) break
+  }
+  return { ...window, events, bounded }
+}
+
+const isPrompt = (event: RuntimeEvent) => event.kind === 'turn.user_input'
+
 type Timers = Readonly<{
   /** Quiet time after the last frame before a stream that sent no proof is given up on. */
   quietMs?: number

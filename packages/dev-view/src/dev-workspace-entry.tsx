@@ -3477,17 +3477,20 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     },
     (found) => {
       if (!found) return
-      settleDevOpen(found.request)
+      const { request, leafId } = found
+      settleDevOpen(request)
       // Its agent moved to a new terminal (Agents' Resume): that one takes the agent's pane.
-      if (found.request.agent) {
-        showAgentTerminal(found.request.runtimeSessionId, found.request.terminalId)
+      if (request.agent) {
+        // Starting it again moved its session to a new generation: read it, or everything bound to
+        // the session here keeps naming the one before and the runtime refuses it (adea#488).
+        void loadProjection()
+        showAgentTerminal(request.runtimeSessionId, request.terminalId)
         return
       }
-      if (!found.leafId) return
-      const leafId = found.leafId
+      if (!leafId) return
       updateLayout((state) => focusPane(state, leafId))
       focusPaneElement(leafId, { typing: true })
-      markNeedsYouSeen(found.request.runtimeSessionId)
+      markNeedsYouSeen(request.runtimeSessionId)
     }
   )
   const floatingLeaf = createMemo(() =>

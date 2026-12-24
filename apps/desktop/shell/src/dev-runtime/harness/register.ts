@@ -4263,13 +4263,22 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     'dev.session.history': (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.session.history'].request(command.body)
-      if (isPiRuntimeSessionId(body.runtimeSessionId as string))
+      if (isPiRuntimeSessionId(body.runtimeSessionId as string)) {
+        if ((body.generation ?? 1) !== 1)
+          throw devError('invalid_state', 'a Pi session has one generation')
         return readPiSessionHistory(command, body)
+      }
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
       requireGeneration(command, session)
+      // Authority stays with the current generation; `generation` only picks which of this same
+      // session's retained records to read. A stop or a launch starts a new generation, and the
+      // prompts before it are still the session's own.
+      const generation = (body.generation as number | undefined) ?? session.generation
+      if (generation > session.generation)
+        throw devError('invalid_state', 'the session has not reached that generation')
       return events.history(session.id, {
-        generation: session.generation,
+        generation,
         ...(body.beforeSequence !== undefined
           ? { beforeSequence: body.beforeSequence as string }
           : {}),
