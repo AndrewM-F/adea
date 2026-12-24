@@ -55,7 +55,7 @@ export function createRoamPilotPort(
       if (!current() || request.path.length > 4096) return roamPilotUnavailable()
       let url: URL
       try {
-        url = new URL(request.path, 'http://local.invalid')
+        url = new URL(request.path, 'http://127.0.0.1')
       } catch {
         return roamPilotUnavailable()
       }
@@ -65,7 +65,7 @@ export function createRoamPilotPort(
         !request.path.startsWith('/') ||
         request.path.startsWith('//') ||
         request.path.split('?')[0] !== url.pathname ||
-        url.origin !== 'http://local.invalid' ||
+        url.origin !== 'http://127.0.0.1' ||
         url.username ||
         url.password ||
         url.hash ||

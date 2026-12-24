@@ -206,6 +206,8 @@ describe('desktop packaging and single-UI client boundary', () => {
     const result = await Bun.build({
       entrypoints: [entrypoint],
       target: 'bun',
+      // Walk the workspace sources, whether or not the packages' dist is built.
+      conditions: ['development'],
       // No `outdir`, so the build stays in memory: `Bun.build` no longer takes `write`.
       plugins: [
         {
