@@ -23,7 +23,7 @@ test('the stable catalog policy carries Adea cask and WinGet identity', () => {
     releaseBase: 'https://adea.dev/releases/adea/',
     homebrew: { artifact: 'Adea-{tag}-macos-arm64.dmg', token: 'adea', bundle: 'Adea.app' },
     winget: {
-      artifact: 'Adea-{tag}-windows-x64-Setup.zip',
+      artifact: 'Adea-{tag}-windows-x64-Setup.exe',
       identifier: 'Adea.Adea',
       publisher: 'Adea',
       license: 'Apache-2.0',
@@ -33,7 +33,7 @@ test('the stable catalog policy carries Adea cask and WinGet identity', () => {
     'Adea-v1.2.3-macos-arm64.dmg'
   )
   expect((catalog.winget as { artifact: string }).artifact.replace('{tag}', 'v1.2.3')).toBe(
-    'Adea-v1.2.3-windows-x64-Setup.zip'
+    'Adea-v1.2.3-windows-x64-Setup.exe'
   )
 })
 
