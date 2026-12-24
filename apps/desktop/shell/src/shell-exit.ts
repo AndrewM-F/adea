@@ -86,8 +86,8 @@ export function installShellExit(options: ShellExitOptions): () => Promise<void>
     return stopPromise
   }
   let signalShutdown: Promise<void> | undefined
-  // Native quit requests may enter the same bounded path after cancelling the
-  // platform's immediate exit. Never install an additional signal handler.
+  // A window-close request may enter the same bounded path as the signals.
+  // Never install an additional signal handler.
   const shutdown = (): Promise<void> => {
     if (signalShutdown) return signalShutdown
     signalShutdown = (async () => {

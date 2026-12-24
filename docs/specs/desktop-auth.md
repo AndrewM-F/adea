@@ -218,14 +218,24 @@ that can request Roam. It refuses a client-only conflict, missing verified packa
 unnamed/nonfresh or noncanonical user-private qualification data root, default directory alias,
 missing native browser partition, or development-client override. It never falls back to legacy,
 cloud local-Agent handling, the legacy messaging/automation workers, Herdr or personal app sidecars.
-The accountless qualification deliberately never contacts the OS credential store, disables real
-sign-in writes and provider-usage/sign-in commands, and keeps Dev Runtime vault access refused;
-those restrictions are not evidence of native credential custody or sign-in.
-The same native quit and canonical shell-owned drain path is installed before the one Roam start;
-a failed start is unavailable rather than a handoff to another owner. Local Agent requests in this
-qualification build fail closed until an explicitly registered read pilot is available.
-Production full-mode and Dev View routing are unchanged. This is qualification startup only;
-it is not a production Roam activation or a native-account/workspace qualification.
+The accountless qualification deliberately never contacts the OS credential store, keeps Dev Runtime
+vault access refused, disables real cloud verification, session refresh and auth/prompt callback
+receipt, and admits only its fixed guest bootstrap/status and exclusive local Agent command allowlist.
+All other bridge commands, Dev Runtime dispatch and App Library HTTP endpoints fail closed.
+The installed-app acceptance build remains separate: its reviewed source transform rejects the
+Roam packaging trust anchor and retains the existing in-memory credential and native browser
+guard contracts.
+
+The canonical signal drain path is installed before the one Roam start; a failed start is unavailable
+rather than a handoff to another owner. After the verified host starts, the qualification shell opens
+the read pilot with the verified packaged companion and the same accountless no-write credential
+port. The stopping fence prevents later registration or dispatch; when a read opening is pending,
+the canonical bounded shutdown settles that opening before disposing it and draining the owned host. No renderer may bind a native credential or choose
+a native workspace; no trusted handoff or mapping exists in this qualification. Local Agent requests
+fail closed (including unrelated or mutating requests) instead of using legacy or cloud fallback.
+The native SDK partition acknowledgement and signal drain do not qualify the underlying OS
+browser store, native menu quit, OS credential custody, or production identity/workspace cutover.
+Ordinary production full-mode and Dev View routing are unchanged.
 
 The machine's durable Pi agent follows the same rule. With no signed-in session, no hosted
 workspace or no network, the shell starts the pinned Pi host on a device-local pairing
