@@ -45,7 +45,7 @@ export function defaultRun(
   try {
     const result = Bun.spawnSync([command, ...args], { cwd, stdout: 'pipe', stderr: 'pipe' })
     return {
-      status: result.exitCode,
+      status: result.exitCode ?? 1,
       output: `${result.stdout.toString()}${result.stderr.toString()}`,
     }
   } catch (error) {
