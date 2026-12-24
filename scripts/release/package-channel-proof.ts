@@ -37,12 +37,14 @@ const defaultReleaseCli = join(root, 'apps/desktop/node_modules/.bin/adea-releas
 const TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 
 export const PROOF_IMAGES = {
+  // Debian 13: the release .deb needs glibc 2.38, which Debian 12 does not have.
   apt: [
-    'public.ecr.aws/docker/library/debian:bookworm',
+    'public.ecr.aws/docker/library/debian:trixie',
     'public.ecr.aws/docker/library/ubuntu:24.04',
   ],
+  // Fedora's own registry: quay.io drops a digest once the nightly rebuild replaces the tag.
   rpm: [
-    'quay.io/fedora/fedora:44@sha256:ce6443be3796094b617f566ca7e94c1e11b29e9ebc9942c60b269d31d87fef5b',
+    'registry.fedoraproject.org/fedora:44@sha256:ce6443be3796094b617f566ca7e94c1e11b29e9ebc9942c60b269d31d87fef5b',
   ],
 } as const
 export type ProofChannel = keyof typeof PROOF_IMAGES
@@ -171,11 +173,28 @@ function fixturePayloadEffect(
   })
 }
 
+type ArtifactPolicy = {
+  downloads: { artifact: string }[]
+  channels: Record<string, { artifact?: string }>
+}
+
+/** Every release asset the channel policy reads, so a new channel can't leave the fixture short. */
+export function artifactNames(policy: ArtifactPolicy, tag: string): string[] {
+  const templates = [...policy.downloads, ...Object.values(policy.channels)].flatMap(
+    (row) => row.artifact ?? []
+  )
+  return [...new Set(templates)].map((template) => template.replaceAll('{tag}', tag))
+}
+
 /** Two synthetic releases with every direct download the planner requires. */
 function fixtureReleasesEffect(
   work: string
 ): Effect.Effect<Release[], HostOperationFailure | Error> {
   return Effect.gen(function* () {
+    const policyText = yield* hostNative(() =>
+      readFile(join(policyDir, 'package-channels.json'), 'utf8')
+    )
+    const policy = yield* hostSync(() => JSON.parse(policyText) as ArtifactPolicy)
     const releases: Release[] = []
     for (const tag of ['v9.0.0', 'v9.0.1']) {
       const { tarball, deb } = yield* fixturePayloadEffect(work, tag)
@@ -188,14 +207,9 @@ function fixtureReleasesEffect(
         const bytes = yield* hostNative(() => readFile(path))
         assets.push({ name, size: bytes.length, sha256: sha256(bytes) })
       }
-      // Downloads no Linux channel builds from: listed so the plan is complete, never fetched.
-      for (const format of [
-        'macos-arm64.dmg',
-        'windows-x64-Setup.zip',
-        'windows-x64.tar.zst',
-        'linux-x64.AppImage',
-      ]) {
-        const name = `Adea-${tag}-${format}`
+      // Every other artifact the policy names: listed so the plan is complete, never fetched.
+      for (const name of artifactNames(policy, tag)) {
+        if (name in files) continue
         assets.push({ name, size: 42, sha256: sha256(Buffer.from(`fixture:${name}`)) })
       }
       const manifest = join(work, `release-${tag}.json`)
