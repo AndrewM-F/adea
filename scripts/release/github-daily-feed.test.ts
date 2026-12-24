@@ -144,6 +144,34 @@ test('refuses a tampered descriptor and an existing release.json with other asse
   assert.deepEqual(other.writes, [])
 })
 
+test('keeps Daily when adea.dev does not serve the CLI archive or its descriptor', async () => {
+  const command = { name: `adea-cli-${tag}-linux-x64.tar.gz`, size: 55, sha256: 'd'.repeat(64) }
+  const discovery = {
+    name: 'cli-daily-linux-x64.json',
+    size: descriptor.length,
+    sha256: sha(descriptor),
+  }
+  for (const missing of [command.name, discovery.name]) {
+    const store = memoryStore()
+    const served = publicFrom(store)
+    const readPublic: ReadPublic = async (path, headers) =>
+      path.endsWith(command.name) && missing !== command.name
+        ? {
+            status: 206,
+            headers: new Headers({ 'content-range': `bytes 0-0/${command.size}` }),
+            bytes: new Uint8Array(1),
+          }
+        : path.endsWith(missing)
+          ? { status: 404, headers: new Headers(), bytes: new Uint8Array() }
+          : served(path, headers)
+    await assert.rejects(
+      run(store, readPublic, { assets: [...assets, command, discovery] }),
+      /Daily not moved/
+    )
+    assert.equal(store.objects['adea/channels/daily.json'], undefined)
+  }
+})
+
 test('never moves Daily back to an older tag', async () => {
   const newer = releaseDocument({ tag: 'v0.161.0', publishedAt: at, assets })
   const store = memoryStore({ 'adea/channels/daily.json': newer })

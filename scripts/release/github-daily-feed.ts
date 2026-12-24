@@ -5,8 +5,8 @@
 //   2. <app>/index.json: the release ledger.
 //   3. An anonymous readback through https://adea.dev/releases/ of release.json, every signed
 //      Daily descriptor (bytes must hash to the listed SHA-256) and a one-byte range of every
-//      updater archive. The site serves listed GitHub assets for a tag whose R2 folder holds only
-//      release.json (adea-ai/misc/site worker/github-receipt-origin.ts).
+//      updater and CLI archive. The site serves listed GitHub assets for a tag whose R2 folder
+//      holds only release.json (adea-ai/misc/site worker/github-receipt-origin.ts).
 //   4. <app>/channels/daily.json last, with the same bytes as release.json. A newer Daily is never
 //      replaced by an older tag.
 // Any failure leaves the previous pointer in place. A rerun is idempotent.
@@ -225,13 +225,17 @@ async function verifyPublic({
       return served?.tag === tag && sameAssets(served.assets, JSON.parse(document).assets)
     },
     ...rows
-      .filter(({ name }) => /^daily-[a-z0-9-]+\.json$/.test(name))
+      .filter(({ name }) => /^(?:cli-)?daily-[a-z0-9-]+\.json$/.test(name))
       .map((row) => async () => {
         const { status, bytes } = await readPublic(`${app}/${tag}/${row.name}`)
         return status === 200 && bytes.length === row.size && sha256(bytes) === row.sha256
       }),
     ...rows
-      .filter(({ name }) => name.startsWith(`${title}-${tag}-`) && name.endsWith('.tar.zst'))
+      .filter(
+        ({ name }) =>
+          (name.startsWith(`${title}-${tag}-`) && name.endsWith('.tar.zst')) ||
+          (name.startsWith(`${app}-cli-${tag}-`) && name.endsWith('.tar.gz'))
+      )
       .map((row) => async () => {
         const { status, headers } = await readPublic(`${app}/${tag}/${row.name}`, {
           range: 'bytes=0-0',
