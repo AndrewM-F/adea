@@ -118,6 +118,21 @@ The marker is a restart admission fence, not a transaction spanning the OS
 store and filesystem. Real OS keychain interruption/recovery qualification and
 Windows owner-ACL support remain separate gates; no production activation.
 
+The opt-in desktop read-pilot composer validates the packaged companion and
+refreshes the exact selected host before opening the profile's native sign-in
+slot. A trusted backend handoff and explicit workspace association each
+present the same selected-host snapshot observed when the operation began.
+The association is volatile and tests the released SDK's same-link native
+role discovery through a visible session row; an empty list cannot establish
+workspace access. Routes stay unavailable until this proof succeeds. The
+mapping cannot move to a different product scope, instance, launch generation
+or port; observed eligibility/owner changes retire it. A reconnect to the same
+launch re-verifies native identity and live read authority. A restart requires
+explicit re-association. A single in-flight slot spans
+mapping transitions; refused or stale reads cannot reach legacy or cloud
+routes. No renderer handoff, automatic workspace association or ordinary
+desktop startup registration is provided by this composition.
+
 The signed-out desktop's project metadata routes are served locally by
 `local-agent/projects.ts`. Names, icons, source kind, ordering and lifecycle are
 stored in workspace-keyed SQLite rows. Existing Core-only bindings seed missing
