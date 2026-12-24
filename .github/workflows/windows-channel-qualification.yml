@@ -1,0 +1,78 @@
+name: Windows channel qualification
+# Installs the exact published Windows release with Scoop and WinGet on the free hosted
+# windows-2025 runner and keeps the receipts as artifact windows-channel-receipts-<tag>, which the
+# GitLab Stable job fetches before it stages and publishes the channels (adea#291). Windows ships
+# unsigned; nothing here needs a secret. Daily by schedule (the current Daily, so a release is
+# qualified long before its 96 h soak ends and it becomes Stable), or by hand for any tag.
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to qualify (default the current Daily)
+        required: false
+        type: string
+      previous_tag:
+        description: Release to upgrade from (default the newest older one in the ledger)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-channel-qualification
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.5'
+      - name: Install the release tooling
+        shell: bash
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Find the release
+        id: release
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAG:-}" ] && ! curl -fsS https://adea.dev/releases/adea/channels/daily.json >/dev/null; then
+            echo "no Daily is published yet; nothing to qualify"
+            exit 0
+          fi
+          echo "requested=${TAG:-daily}" >> "$GITHUB_OUTPUT"
+      - name: Install, launch, upgrade and uninstall with Scoop and WinGet
+        id: qualify
+        if: steps.release.outputs.requested != ''
+        shell: bash
+        env:
+          REQUESTED: ${{ steps.release.outputs.requested }}
+          PREVIOUS: ${{ inputs.previous_tag }}
+        run: |
+          set -euo pipefail
+          previous=()
+          if [ -n "${PREVIOUS:-}" ]; then previous=(--previous "$PREVIOUS"); fi
+          status=0
+          bun scripts/release/windows-channel-qualification.ts run "$REQUESTED" qualification "${previous[@]}" || status=$?
+          echo "tag=$(cat qualification/tag.txt)" >> "$GITHUB_OUTPUT"
+          exit "$status"
+      # Kept even when a check fails: the receipts record which one, and stage takes only passing ones.
+      - name: Keep the receipts
+        if: always() && steps.qualify.outputs.tag != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: windows-channel-receipts-${{ steps.qualify.outputs.tag }}
+          path: qualification/receipts/*.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true

@@ -250,7 +250,7 @@ test('stage generates the cask from the exact Stable release and reports every o
     `Adea-${tag}-windows-x64.tar.zst is not in the release`
   )
   expect(summary.channels.find((row) => row.id === 'winget')?.reason).toBe(
-    'no native qualification receipt'
+    `Adea-${tag}-windows-x64-Setup.exe is not in the release`
   )
   expect(summary.channels.find((row) => row.id === 'apt')?.reason).toBe('no packaging signing key')
   const cask = readFileSync(join(out, 'homebrew/Casks/adea.rb'), 'utf8')
@@ -576,7 +576,7 @@ test.skipIf(!hasPlanner())(
         join(out, 'stable', 'winget', 'manifests/a/Adea/Adea/9.0.0/Adea.Adea.installer.yaml'),
         'utf8'
       )
-    ).toContain('RelativeFilePath: "Adea-Setup.exe"')
+    ).toContain('InstallerType: exe\nInstallerSwitches:\n  Silent: "--package-manager=winget"')
   },
   120_000
 )

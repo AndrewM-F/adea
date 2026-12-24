@@ -38,10 +38,7 @@
     "winget": {
       "identifier": "Adea.Adea",
       "publisher": "Adea",
-      "artifact": "Adea-{tag}-windows-x64-Setup.zip",
-      "nestedInstaller": "Adea-Setup.exe",
-      "silent": "--silent",
-      "silentWithProgress": "--silent"
+      "artifact": "Adea-{tag}-windows-x64-Setup.exe"
     },
     "apt": {
       "packageName": "adea-desktop",

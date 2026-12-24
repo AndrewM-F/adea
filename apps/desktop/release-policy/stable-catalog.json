@@ -9,7 +9,7 @@
     "bundle": "Adea.app"
   },
   "winget": {
-    "artifact": "Adea-{tag}-windows-x64-Setup.zip",
+    "artifact": "Adea-{tag}-windows-x64-Setup.exe",
     "identifier": "Adea.Adea",
     "publisher": "Adea",
     "license": "Apache-2.0"

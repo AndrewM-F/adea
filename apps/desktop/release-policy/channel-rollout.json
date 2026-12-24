@@ -48,7 +48,7 @@
       "platform": "windows-x64",
       "track": "stable",
       "state": "staged",
-      "asset": "Adea-{tag}-windows-x64-Setup.zip",
+      "asset": "Adea-{tag}-windows-x64-Setup.exe",
       "generator": "prepare-stable-catalog",
       "repository": "https://github.com/microsoft/winget-pkgs",
       "keyFingerprint": null,
