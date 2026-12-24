@@ -19,7 +19,13 @@ export function buildSimHostEffect(
       return resolve(outdir)
     })
     const frame = yield* hostNative(() =>
-      build({ entrypoints: ['apps/web/src/lib/sim-host-entry.ts'], target: 'browser' })
+      // Bun 1.5 resolves the workspace package's "import" export (dist/) instead of its
+      // "development" source export when dist has not been built, so name the condition.
+      build({
+        entrypoints: ['apps/web/src/lib/sim-host-entry.ts'],
+        target: 'browser',
+        conditions: ['development'],
+      })
     )
     const artifact = yield* hostSync(() => {
       if (!frame.success || frame.outputs.length !== 1)
@@ -32,7 +38,7 @@ export function buildSimHostEffect(
         entrypoints: ['apps/web/src/server/sim-host-deployment.ts'],
         outdir: output,
         target: 'node',
-        conditions: ['react-server'],
+        conditions: ['react-server', 'development'],
         plugins: [
           {
             name: 'sim-frame-bootstrap',
