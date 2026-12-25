@@ -24,7 +24,6 @@ const {
   publishOctyHostWriter,
   machineChoiceCopy,
   memberCanInvoke,
-  needsOwnMachine,
   publishMachineSelection,
   publishThisMachineDevice,
   turnMachineName,
@@ -85,11 +84,11 @@ test('an offline chosen machine says so and offers another; nothing moves on its
     machineChoiceCopy({ machine: null, reason: 'chosen_unavailable', chosenDeviceId: old.deviceId })
   ).toContain('can’t run Octy')
   expect(machineChoiceCopy({ machine: null, reason: 'no_own_machine' })).toBe(
-    'Connect your computer to ask agents here.'
+    'Only workspace owners and admins can ask Agents here.'
   )
 })
 
-test('only owners and admins hold runtime.invoke; a member must connect their own machine', () => {
+test('only owners and admins hold runtime.invoke', () => {
   const members = [
     { userId: 'owner', role: 'owner' },
     { userId: 'admin', role: 'admin' },
@@ -99,18 +98,6 @@ test('only owners and admins hold runtime.invoke; a member must connect their ow
   expect(memberCanInvoke(members, 'admin')).toBe(true)
   expect(memberCanInvoke(members, 'member')).toBe(false)
   expect(memberCanInvoke(members, 'stranger')).toBeUndefined()
-  publishMachineSelection('ws-own', {
-    machines: [],
-    choice: { machine: null, reason: 'no_own_machine' },
-  })
-  flush()
-  expect(needsOwnMachine('ws-own')).toBe(true)
-  publishMachineSelection('ws-own', {
-    machines: [],
-    choice: { machine: null, reason: 'no_machine' },
-  })
-  flush()
-  expect(needsOwnMachine('ws-own')).toBe(false)
 })
 
 const openMenu = async (root: HTMLElement) => {

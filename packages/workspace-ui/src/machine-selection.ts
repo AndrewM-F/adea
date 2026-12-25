@@ -2,6 +2,8 @@ import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay
 import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import { createSignal } from 'solid-js'
 
+import { LEAD_RUN_NOT_PERMITTED_COPY } from './addressed-turn-model'
+
 /**
  * Which of the person's machines runs Octy for a workspace. The workspace keeps one choice on Adea
  * (Settings › Octy, "Runs on"), the same in every browser and on every device; with none, its first
@@ -17,13 +19,8 @@ export const LOCAL_MACHINE_ID = 'local'
 export const LOCAL_HOST_UNREACHABLE_COPY =
   'This computer’s agent host isn’t responding. Nothing runs until it’s back.'
 
-/** A member without `runtime.invoke` has paired no machine that can run their group turns. */
-export const NO_OWN_MACHINE_COPY = 'Connect your computer to ask agents here.'
-
-/** Whether the person must connect a machine of their own before asking a group's agents. */
-export function needsOwnMachine(workspaceId: string): boolean {
-  return machineSelection(workspaceId)?.choice?.reason === 'no_own_machine'
-}
+/** A member without `runtime.invoke` commands no machine, so no machine is offered to them. */
+export const NO_OWN_MACHINE_COPY = LEAD_RUN_NOT_PERMITTED_COPY
 
 export type MachineSelection = Readonly<{
   machines: readonly RelayMachine[]

@@ -9,7 +9,6 @@ import {
   addressingMode,
   audienceLabel,
   canAskGroupAgents,
-  roleAllowsGroupAgents,
   createAddressingQueue,
   LEAD_RUN_NOT_PERMITTED_COPY,
   groupParticipants,
@@ -210,22 +209,13 @@ describe('failure copy', () => {
     )
   })
 
-  test('owners, admins and people admitted to the group may ask its Agents; others may not', () => {
-    expect(canAskGroupAgents('owner', undefined)).toBe(true)
-    expect(canAskGroupAgents('admin', false)).toBe(true)
-    // A plain member admitted to the group asks as themselves (#388).
-    expect(canAskGroupAgents('member', true)).toBe(true)
-    expect(canAskGroupAgents('guest', true)).toBe(true)
-    // Not admitted, revoked or expired: the standing says false.
-    expect(canAskGroupAgents('member', false)).toBe(false)
-    expect(canAskGroupAgents('guest', false)).toBe(false)
-    // Unknown until the role and, for a plain member, the standing have answered.
-    expect(canAskGroupAgents('member', null)).toBeNull()
-    expect(canAskGroupAgents('member', undefined)).toBeNull()
-    expect(canAskGroupAgents(undefined, false)).toBeNull()
-    expect(roleAllowsGroupAgents('owner')).toBe(true)
-    expect(roleAllowsGroupAgents('member')).toBe(false)
-    expect(roleAllowsGroupAgents(undefined)).toBe(false)
+  test('only owners and admins may ask a group’s Agents', () => {
+    expect(canAskGroupAgents('owner')).toBe(true)
+    expect(canAskGroupAgents('admin')).toBe(true)
+    // A plain member commands no machine, not even their own, so nothing they ask could start.
+    expect(canAskGroupAgents('member')).toBe(false)
+    expect(canAskGroupAgents('guest')).toBe(false)
+    expect(canAskGroupAgents(undefined)).toBeNull()
   })
 
   test('an unavailable answer discloses nothing about why', () => {

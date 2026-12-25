@@ -1511,11 +1511,19 @@ export function handlePiDeviceRelaySessionApproval(
 /**
  * The reference of a conversation's durable session on a machine (`conv_` and 64 hex characters):
  * the same for every turn of the conversation, and opaque, so the machine learns no Adea id.
+ * In a group each person who asks has a session of their own: a session remembers what it was told,
+ * and a member may read less of the group than another. A direct chat that became a group therefore
+ * never carries its session, with the messages from before the others joined, into the group.
  */
-export async function conversationSessionRef(workspaceId: string, channelId: string) {
+export async function conversationSessionRef(
+  workspaceId: string,
+  channelId: string,
+  groupAddresserUserId?: string
+) {
+  const addresser = groupAddresserUserId ? `:group:${groupAddresserUserId}` : ''
   const digest = await crypto.subtle.digest(
     'SHA-256',
-    new TextEncoder().encode(`adea-conversation:${workspaceId}:${channelId}`)
+    new TextEncoder().encode(`adea-conversation:${workspaceId}:${channelId}${addresser}`)
   )
   return `conv_${Buffer.from(digest).toString('hex')}`
 }
@@ -1571,7 +1579,11 @@ export const handlePiDeviceRelayLeadIntentProgram = (
             return {
               intent,
               admittedAt: product.intentCreatedAt,
-              conversationRef: await conversationSessionRef(product.workspaceId, product.channelId),
+              conversationRef: await conversationSessionRef(
+                product.workspaceId,
+                product.channelId,
+                product.inGroup ? product.actorUserId : undefined
+              ),
               ...(product.conversationProjectId
                 ? { conversationProjectId: product.conversationProjectId }
                 : {}),

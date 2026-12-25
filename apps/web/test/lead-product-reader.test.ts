@@ -25,6 +25,7 @@ const product: CurrentLeadTurnProduct = {
   channelVersion: 2,
   channelVisibility: 'participants',
   conversationProjectId: null,
+  inGroup: false,
   audience: [actorUserId],
   messageId,
   messageVersion: 1,

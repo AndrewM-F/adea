@@ -264,6 +264,9 @@ export async function setGroupChannelParticipantsFromSelection(
   })
 }
 
+/** What a direct conversation is called once it becomes a group, until someone renames it. */
+const CONVERTED_GROUP_TITLE = 'New group'
+
 export type DirectConversationToGroupInput = GroupSetFromSelectionInput
 
 /**
@@ -272,7 +275,8 @@ export type DirectConversationToGroupInput = GroupSetFromSelectionInput
  * history they could already read. Everyone the selection adds joins at the current frontier under a
  * freshly issued grant, so earlier messages stay theirs to read only once a manager shares them.
  * A conversation filed in a project keeps its project: the group is then readable only by members
- * who can read that project, like every other project-linked conversation.
+ * who can read that project, like every other project-linked conversation. Its name is reset: it was
+ * taken from the first message, which nobody who joins now may read.
  *
  * One transaction, fenced by the version the caller saw. The caller must manage groups in this
  * workspace (owner/admin) and be a person in the conversation; the founders cannot be dropped by
@@ -417,6 +421,8 @@ export async function convertDirectConversationToGroup(
         agentId: null,
         idempotencyKey,
         kind: 'group',
+        // A conversation is named from its first message, which the people joining may not read.
+        title: CONVERTED_GROUP_TITLE,
         updatedAt: new Date(),
         version: channel.version + 1,
       })

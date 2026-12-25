@@ -15,6 +15,7 @@ import {
   type ApiExternalAgentLink,
 } from '@adea-ai/api-client'
 import type { AgentSummary, ChannelSummary, OpenedMessage } from '@adea-ai/types'
+import { groupReadableFrom } from './group-lead-context-source'
 
 const POLL_MS = 3_000
 /** With nothing linked from this machine the workspace is looked at again rarely. */
@@ -53,6 +54,7 @@ type CarrierClient = Pick<
   | 'listAddressedTurns'
   | 'cancelAddressedTurn'
   | 'getMessage'
+  | 'getGroupStanding'
   | 'deliverExternalAgentGroupMessage'
 >
 
@@ -232,10 +234,15 @@ export function startExternalAgentCarrier(
     if (message.deleted) return giveUp()
     // Not opened yet (the content key is on its way): read again on a later pass.
     if (!message.bodyText?.trim()) return false
-    const before = await client.listMessages(workspaceId, channel.id, {
-      beforeSequence: message.sequence,
-      limit: PAGE,
-    })
+    const [before, readableFrom] = await Promise.all([
+      client.listMessages(workspaceId, channel.id, {
+        beforeSequence: message.sequence,
+        limit: PAGE,
+      }),
+      groupReadableFrom(client, workspaceId, channel.id),
+    ])
+    // The answer is posted to everyone, so the agent is told only what everyone here reads.
+    const shared = before.messages.filter((entry) => entry.sequence >= readableFrom)
     const agents = names()
     const named = (agentId: string) => agents.get(agentId)?.name ?? 'Agent'
     try {
@@ -244,7 +251,7 @@ export function startExternalAgentCarrier(
         channelId: channel.id,
         messageId: message.id,
         text: message.bodyText,
-        history: historyBefore(before.messages, message, (entry) =>
+        history: historyBefore(shared, message, (entry) =>
           groupAuthor(entry, turn.addresserUserId, agents)
         ),
         group: {

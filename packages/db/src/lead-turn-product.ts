@@ -34,6 +34,8 @@ export type CurrentLeadTurnProduct = Readonly<{
    * Control Plane execution scope and is not this (see `leadIntentEvidence`).
    */
   conversationProjectId: string | null
+  /** Whether the conversation is a group, whose readers may each see a different part of it. */
+  inGroup: boolean
   audience: readonly string[]
   messageId: string
   messageVersion: number
@@ -96,7 +98,7 @@ export async function withCurrentLeadTurnProduct<T>(
           .limit(1)
         // The channel row is locked by the authority, so its project cannot change under us.
         const [channel] = await _locked
-          .select({ projectId: channels.projectId })
+          .select({ kind: channels.kind, projectId: channels.projectId })
           .from(channels)
           .where(eq(channels.id, intent.channelId))
           .limit(1)
@@ -132,6 +134,7 @@ export async function withCurrentLeadTurnProduct<T>(
             channelVersion: intent.channelVersion,
             channelVisibility: intent.channelVisibility as 'workspace' | 'participants',
             conversationProjectId: channel.projectId,
+            inGroup: channel.kind === 'group',
             audience: Object.freeze([...intent.audience]),
             messageId: message.id,
             messageVersion: message.version,

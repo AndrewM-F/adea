@@ -3,8 +3,9 @@
  *
  * Message bodies are sealed end to end, so Adea cannot compose this: the addresser's own session
  * does, from the group history it already opened. That history is what Adea's read gates let the
- * addresser read (their join point and any shared earlier history), so the context never holds
- * more than the person who asked could read. This module is pure: it takes the opened messages and
+ * addresser read (their join point and any shared earlier history), and only the part everyone in
+ * the group reads goes in: the answer is posted to all of them.
+ * This module is pure: it takes the opened messages and
  * the roster, and returns the JSON the session seals under the content field `lead-context`.
  *
  * Only this group's messages go in: never a direct chat, another channel, or an Agent's memory.
@@ -27,6 +28,8 @@ export type GroupContextMessage = Readonly<{
   deleted?: boolean
   /** Thread replies are not part of the main conversation the Agent answers in. */
   threadRootMessageId?: string
+  /** The message an Agent's answer replies to. */
+  replyToMessageId?: string
 }>
 
 /** One person or Agent in the group, by the name the addresser sees. */
@@ -48,6 +51,8 @@ export type GroupLeadContextInput = Readonly<{
   participants: readonly GroupContextParticipant[]
   /** What the addresser's session opened of the group, in any order. */
   messages: readonly GroupContextMessage[]
+  /** The first sequence every person in the group reads; earlier messages are left out. */
+  readableFrom?: number
   limits?: Readonly<{ maxMessages?: number; maxBytes?: number }>
 }>
 
@@ -99,8 +104,9 @@ function nameOf(
 /**
  * The group context for one addressed turn, or null when the trigger is not among the messages.
  *
- * The context holds the group's messages since the asked Agent's previous answer in this group,
- * before the trigger, each labelled with its author's name: at most `maxMessages` (40) and
+ * The context holds the group's messages since the addresser's last question this Agent answered,
+ * before the trigger and from `readableFrom` on,
+ * each labelled with its author's name: at most `maxMessages` (40) and
  * `maxBytes` (32 KB) of the newest, oldest first. Messages from another channel, thread replies,
  * deleted messages and ones that could not be opened are left out.
  */
@@ -113,13 +119,28 @@ export function composeGroupLeadContext(input: GroupLeadContextInput): GroupLead
   const trigger = main.find((message) => message.id === input.triggerMessageId)
   if (!trigger) return null
   const before = main.filter((message) => message.sequence < trigger.sequence)
-  // Since this Agent last answered here: what it said before is already in its own session.
+  // The Agent keeps one session per person who asks in a group. It holds this person's questions and
+  // its answers to them, so the context starts after the last one, without the answer itself.
+  const answers = new Map(
+    before.flatMap((message) =>
+      message.sender.kind === 'agent' &&
+      message.sender.agentId === input.agentId &&
+      message.replyToMessageId
+        ? [[message.replyToMessageId, message.id] as const]
+        : []
+    )
+  )
   const previous = before.findLast(
-    (message) => message.sender.kind === 'agent' && message.sender.agentId === input.agentId
+    (message) =>
+      message.sender.kind === 'user' &&
+      message.sender.userId === input.addresserUserId &&
+      answers.has(message.id)
   )
   const since = before.filter(
     (message) =>
-      (!previous || message.sequence > previous.sequence) &&
+      message.sequence >= (input.readableFrom ?? 0) &&
+      (!previous ||
+        (message.sequence > previous.sequence && message.id !== answers.get(previous.id))) &&
       !message.deleted &&
       typeof message.text === 'string' &&
       message.text.trim().length > 0
@@ -158,9 +179,9 @@ export function composeGroupLeadContext(input: GroupLeadContextInput): GroupLead
     `Agents in the group: ${agents.length ? agents.join(', ') : agentName}.`,
     `${addresserName} asked you this turn, so only you answer it. Another agent answers only when someone asks it.`,
     previous
-      ? 'The context holds the group’s messages since your previous answer here, oldest first.'
+      ? `The context holds the group’s messages since you last answered ${addresserName} here, oldest first.`
       : 'The context holds the group’s recent messages, oldest first.',
-    `It holds only what ${addresserName} can read in this group. Each line starts with its author’s name.`,
+    `It holds only what everyone in this group can read. Each line starts with its author’s name.`,
   ].join('\n')
   return {
     schemaVersion: 'lead-context/v1',

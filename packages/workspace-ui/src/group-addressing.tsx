@@ -9,7 +9,6 @@ import {
   settledData,
   useAddressedTurnsQuery,
   useAddressTurnMutation,
-  useGroupAdmissionQuery,
   useCancelAddressedTurnMutation,
   useRefreshChannels,
   useSetGroupSelectionMutation,
@@ -41,7 +40,6 @@ import {
   addressingMode,
   audienceLabel,
   canAskGroupAgents,
-  roleAllowsGroupAgents,
   EXTERNAL_NOT_OWNER_COPY,
   LEAD_RUN_NOT_PERMITTED_COPY,
   createAddressingQueue,
@@ -66,8 +64,6 @@ import type {
   GroupRosterSaveRequest,
 } from './group-audience'
 import { GroupLeadTurnRun } from './group-lead-turn-run'
-import { NO_OWN_MACHINE_COPY, needsOwnMachine } from './machine-selection'
-import { settingsSectionHash } from './settings-section'
 import { createStandingToast, type StandingToast } from './standing-toast'
 
 // The manage dialog loads from the module that holds every group dialog, only once someone opens it.
@@ -194,11 +190,8 @@ export type GroupAddressing = Readonly<{
    * member list is read. The server re-checks on every request.
    */
   canRunLead: Accessor<boolean | null>
-  /**
-   * A member without `runtime.invoke` may ask, but has paired no machine of their own to run the
-   * turn (#388): nothing is addressed, and the picker offers to connect their computer.
-   */
-  needsOwnMachine: Accessor<boolean>
+  /** Whether this view asked for the turn, so it is prepared by itself instead of on a press. */
+  askedHere: (turn: Pick<ApiAddressedTurn, 'agentId' | 'triggerMessageId'>) => boolean
   /** What the addresser's own admitted turn runs against: the same client and scope as a 1:1 lead. */
   leadTurnHost: Readonly<{
     client: AgentHqApiClient
@@ -280,32 +273,14 @@ export function GroupAddressingController(props: {
   // A recipient who left the roster since it was chosen is not addressed.
   const ownRole = () =>
     settledData(membersQuery)?.members.find((member) => member.userId === props.currentUserId)?.role
-  // A plain member asks the group's Agents by being admitted to the group, which the standing says;
-  // an owner or admin never needs the read.
-  const admissionQuery = useGroupAdmissionQuery(
-    props.client,
-    () => props.workspaceId,
-    () => props.channel.id,
-    () => props.currentUserId,
-    { enabled: () => ownRole() !== undefined && !roleAllowsGroupAgents(ownRole()) }
-  )
-  const canRunLead = createMemo(() =>
-    canAskGroupAgents(ownRole(), settledData(admissionQuery) ?? null)
-  )
-  // A member's group turn runs only on a machine they paired; with none, it could only be refused.
-  const ownMachineMissing = createMemo(
-    () =>
-      canRunLead() === true &&
-      !roleAllowsGroupAgents(ownRole()) &&
-      needsOwnMachine(props.workspaceId)
-  )
+  const canRunLead = createMemo(() => canAskGroupAgents(ownRole()))
   const canAsk = (agentId: string) => {
     const owner = context().agents.get(agentId)?.external?.ownerUserId
     return owner === undefined || owner === props.currentUserId
   }
   const recipients = createMemo(() => {
     // A member who cannot ask the lead to run addresses no one, so nothing is recorded as "Not started".
-    if (canRunLead() === false || ownMachineMissing()) return []
+    if (canRunLead() === false) return []
     const present = new Set(roster().map(({ agentId }) => agentId))
     return chosen().filter((agentId) => present.has(agentId) && canAsk(agentId))
   })
@@ -321,6 +296,13 @@ export function GroupAddressingController(props: {
     },
     send: (input) => addressMutation.mutateAsync(input),
   })
+  // The asks made from this view, kept after their delivery settles: an admitted turn among them
+  // prepares by itself, as a 1:1 turn just sent does. A turn read back later waits for the person.
+  const [asked, setAsked] = createSignal<ReadonlySet<string>>(new Set())
+  const markAsked = (triggerMessageId: string, agentIds: readonly string[]) =>
+    setAsked(
+      (current) => new Set([...current, ...agentIds.map((id) => `${triggerMessageId}:${id}`)])
+    )
   const [cancelStates, setCancelStates] = createSignal<Readonly<Record<string, CancelState>>>({})
   const setCancelState = (turnId: string, state: CancelState) =>
     setCancelStates((current) => ({ ...current, [turnId]: state }))
@@ -340,16 +322,20 @@ export function GroupAddressingController(props: {
       props.client
         .getGroupAddressRequest(props.workspaceId, props.channel.id, messageId)
         .then((result) => result.groupAddressRequest),
-    address: (triggerMessageId, agentIds, requestedPayer) =>
-      queue.enqueue(
+    address: (triggerMessageId, agentIds, requestedPayer) => {
+      markAsked(triggerMessageId, agentIds)
+      return queue.enqueue(
         agentIds.map((agentId) => ({
           agentId,
           dispatchRevision: FIRST_DISPATCH_REVISION,
           ...(requestedPayer ? { requestedPayer } : {}),
           triggerMessageId,
         }))
-      ),
+      )
+    },
+    askedHere: (turn) => asked().has(`${turn.triggerMessageId}:${turn.agentId}`),
     retryAdmission: async (triggerMessageId, agentId, requestedPayer) => {
+      markAsked(triggerMessageId, [agentId])
       const existing = queue
         .intents()
         .find(
@@ -374,7 +360,6 @@ export function GroupAddressingController(props: {
     agentAvatar: (agentId) => agentAvatarSrc(context().agents.get(agentId)),
     audience: () => audienceLabel(props.channel.visibility),
     canRunLead,
-    needsOwnMachine: ownMachineMissing,
     leadTurnHost: {
       get client() {
         return props.client
@@ -597,11 +582,6 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
 }
 
 /** Opens Settings › Machines, where Add machine pairs this person's own computer. */
-function openOwnMachines() {
-  const hash = settingsSectionHash('machines')
-  if (globalThis.location && globalThis.location.hash !== hash) globalThis.location.hash = hash
-}
-
 /** Chooses who the next message addresses. Nothing is addressed unless an Agent is chosen here. */
 export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
   const addressing = () => props.addressing
@@ -656,35 +636,16 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
       class="flex max-h-36 flex-col gap-1.5 overflow-y-auto px-1 pt-3"
     >
       <Show
-        when={
-          addressing().roster().length &&
-          addressing().canRunLead() !== false &&
-          !addressing().needsOwnMachine()
-        }
+        when={addressing().roster().length && addressing().canRunLead() !== false}
         fallback={
-          <Show
-            when={addressing().roster().length && addressing().needsOwnMachine()}
-            fallback={
-              <div class="flex flex-wrap items-center gap-2">
-                <Text variant="caption" tone="muted" role="status">
-                  {addressing().roster().length
-                    ? `${LEAD_RUN_NOT_PERMITTED_COPY} Your messages still reach everyone in the conversation.`
-                    : 'No Agents are enlisted in this conversation, so nothing can be addressed.'}
-                </Text>
-                {readAgain()}
-              </div>
-            }
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <Text variant="caption" tone="muted" role="status">
-                {NO_OWN_MACHINE_COPY}
-              </Text>
-              <Button size="xs" variant="outline" onClick={openOwnMachines}>
-                Connect your computer
-              </Button>
-              {readAgain()}
-            </div>
-          </Show>
+          <div class="flex flex-wrap items-center gap-2">
+            <Text variant="caption" tone="muted" role="status">
+              {addressing().roster().length
+                ? `${LEAD_RUN_NOT_PERMITTED_COPY} Your messages still reach everyone in the conversation.`
+                : 'No Agents are enlisted in this conversation, so nothing can be addressed.'}
+            </Text>
+            {readAgain()}
+          </div>
         }
       >
         <div class="flex flex-wrap items-center gap-2">
@@ -923,6 +884,7 @@ function TurnRow(props: {
             channelId={props.addressing.leadTurnHost.channelId()}
             audienceEpoch={props.addressing.audienceEpoch()}
             intentId={intentId}
+            sent={props.addressing.askedHere(props.turn)}
             agentLabel={agent().label}
             onTimelineChange={props.addressing.refresh}
           />
@@ -972,7 +934,11 @@ export function MessageTurns(props: {
       // Without a source the last read stays, as it did when the request stopped being read.
       if (!source) return
       let current = true
-      setRequest((previous) => ({ loading: true, value: previous.value }))
+      // The group's turns are re-read every few seconds: what is known stays shown meanwhile.
+      setRequest((previous) => ({
+        loading: previous.value?.epoch !== source.epoch,
+        value: previous.value,
+      }))
       props.addressing.readAddressRequest(source.messageId).then(
         (value) => {
           if (current) setRequest({ loading: false, value: { epoch: source.epoch, value } })
@@ -1037,19 +1003,20 @@ export function MessageTurns(props: {
         class="border-border mt-2 flex flex-col gap-2 border-s-2 ps-3"
         aria-label="Addressed Agents"
       >
-        <For each={turns()}>
+        {/* By id: a re-read brings new objects, and a rebuilt row would drop its turn's controls. */}
+        <For each={turns()} keyed={(turn) => turn.id}>
           {(turn, index) => (
             <TurnRow
               addressing={props.addressing}
               index={index()}
               of={turns().length}
-              turn={turn}
-              requestStatus={requestStatus(turn.agentId)}
+              turn={turn()}
+              requestStatus={requestStatus(turn().agentId)}
               retryAdmission={() =>
                 void props.addressing
                   .retryAdmission(
                     props.messageId,
-                    turn.agentId,
+                    turn().agentId,
                     request().value?.value?.requestedPayer
                   )
                   .then(() => refetch())

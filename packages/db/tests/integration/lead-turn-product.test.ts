@@ -107,6 +107,7 @@ describe.skipIf(!databaseUrl)('trusted current lead product reader', () => {
       intentCreatedAt: expect.any(String),
       actorUserId: f.owner.principal.userId,
       channelId: f.topic.id,
+      inGroup: false,
       channelVersion: f.topic.version,
       messageId: f.admitted.message.id,
       messageVersion: 1,
@@ -280,6 +281,7 @@ describe.skipIf(!databaseUrl)('trusted current lead product reader', () => {
         controlPlaneAgentId: sourceAgent!.controlPlaneAgentId,
         profileId: lead.profile.id,
         channelId,
+        inGroup: true,
       })
       groups.push({ channelId, grantId, read, product })
     }
