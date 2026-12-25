@@ -2,7 +2,7 @@
 // this machine (control-plane pi-host `PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE`, adea-ai/adea#266),
 // since any manager may start a version and only its wraps carry it. This keeps those wraps in the
 // file the host reads. They are ciphertext, sealed to this machine's own relay key and signed by a
-// manager, so the file is not a secret; it is the same file the synced folder keeps them in.
+// manager, so the file is not a secret; it is the same file sync keeps them in.
 //
 // The genesis device also wraps to itself, into that file only, the versions it derived from its
 // content-key root before managers, so its host still opens them once the relay keeps only the

@@ -1,12 +1,11 @@
-// Paths inside the synced folder. Every path the engine stores or receives is relative and POSIX
-// (`a/b.txt`) whatever the platform, and is checked before it touches the disk: a remote entry is
-// sealed and signed by an approved key, but a malicious approved key must still never write
-// outside the folder or through a link, so remote paths get the same checks as local ones.
+// Paths inside a folder that is read for sync (the artifacts folder, and folder sync between paired
+// machines). Every path is relative and POSIX (`a/b.txt`) whatever the platform, and is checked
+// before it touches the disk, so nothing outside the folder is reached, not even through a link.
 import { lstatSync } from 'node:fs'
-import { basename, extname, join, sep } from 'node:path'
+import { join, sep } from 'node:path'
 
-/** The prefix of the engine's own temporary files, which the scan never syncs. */
-export const SYNC_TEMP_PREFIX = '.adea-sync-'
+/** The prefix of temporary files an earlier version left behind, which the scan never sends. */
+const SYNC_TEMP_PREFIX = '.adea-sync-'
 
 export class PiSyncPathError extends Error {
   constructor(readonly code: 'SYNC_PATH_INVALID' | 'SYNC_PATH_LINK' | 'SYNC_PATH_NOT_FILE') {
@@ -28,7 +27,7 @@ export function isIgnoredName(name: string): boolean {
   )
 }
 
-/** The segments of a relative POSIX path, or undefined when it is not one the engine accepts. */
+/** The segments of a relative POSIX path, or undefined when it is not one sync accepts. */
 export function syncPathSegments(path: unknown): string[] | undefined {
   if (typeof path !== 'string' || path.length === 0 || path.length > 1024) return undefined
   // Absolute, Windows-style, drive-lettered or NUL-carrying paths are never relative.
@@ -66,19 +65,4 @@ export function resolveInRoot(root: string, path: string): string {
     if (last ? !stat.isFile() : !stat.isDirectory()) throw new PiSyncPathError('SYNC_PATH_NOT_FILE')
   }
   return target
-}
-
-/**
- * Where a losing concurrent version is kept: `name (conflict <key>).ext` beside the winner, named
- * by the short id of the key that wrote it so every device picks the same name.
- */
-export function conflictPath(path: string, authorKeyId: string, attempt = 1): string {
-  const slash = path.lastIndexOf('/')
-  const directory = slash === -1 ? '' : path.slice(0, slash + 1)
-  const name = basename(path)
-  const extension = name.startsWith('.') && extname(name) === name ? '' : extname(name)
-  const stem = extension ? name.slice(0, -extension.length) : name
-  const short = authorKeyId.replace(/^[a-z]+_/, '').slice(0, 8)
-  const suffix = attempt > 1 ? ` ${attempt}` : ''
-  return `${directory}${stem} (conflict ${short}${suffix})${extension}`
 }

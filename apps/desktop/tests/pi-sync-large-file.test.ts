@@ -5,13 +5,11 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { createHash, randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as fsp from 'node:fs/promises'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { createPiSyncEngine, type PiSyncClient } from '../shell/src/pi-device/sync/engine'
 import { LARGE_FILE_BYTES, readAndHash } from '../shell/src/pi-device/sync/folder'
-import { readPiSyncState } from '../shell/src/pi-device/sync/state'
 
 const directories: string[] = []
 afterEach(() => {
@@ -69,42 +67,5 @@ describe('reading a file a step sends', () => {
     } finally {
       reads.mockRestore()
     }
-  })
-
-  test('an engine round sends a large new file whole and records its hash', async () => {
-    const base = scratch()
-    const root = join(base, 'folder')
-    mkdirSync(root, { recursive: true })
-    const bytes = randomBytes(LARGE_FILE_BYTES + 4096)
-    writeFileSync(join(root, 'video.bin'), bytes)
-    const sent: Uint8Array[] = []
-    const client = {
-      clock: () => undefined,
-      putObject: async (_namespace: string, _itemId: string, body: Uint8Array) => {
-        sent.push(body)
-        return { entryId: 'entry-1' }
-      },
-      deleteItem: async () => ({ entryId: 'entry-d' }),
-      pull: async () => ({ entries: [], rejected: [], cursor: 0, waitingForKey: false }),
-      getObject: async () => new Uint8Array(),
-      release: async () => undefined,
-      rewrap: async () => undefined,
-      contentKeyVersion: async () => 1,
-    } as unknown as PiSyncClient
-    const statePath = join(base, 'state.json')
-    const engine = createPiSyncEngine({
-      root,
-      statePath,
-      keyId: 'key-a',
-      client: () => client,
-      watch: false,
-      reconcile: false,
-      log: () => undefined,
-    })
-    await engine.syncOnce()
-    expect(sent).toHaveLength(1)
-    expect(Buffer.from(sent[0]!).equals(bytes)).toBe(true)
-    const items = Object.values(readPiSyncState(statePath).items)
-    expect(items.map((item) => item.sha256)).toEqual([sha(bytes)])
   })
 })

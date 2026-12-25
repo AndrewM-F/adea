@@ -1614,7 +1614,7 @@ describe('adea commands', () => {
   test('a choice a newer version made survives a write by this one', async () => {
     const dataDir = scratch()
     const path = join(dataDir, 'cli', 'config.json')
-    writeCliConfig(dataDir, { workspaceId: WORKSPACE, syncFolder: join(scratch(), 'Synced') })
+    writeCliConfig(dataDir, { workspaceId: WORKSPACE, sync: ['chats'] })
     const stored = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
     writeFileSync(path, JSON.stringify({ ...stored, updateChannel: 'weekly', region: 'eu' }))
     expect(await runCli(['sync', 'off'], io(dataDir))).toBe(0)
@@ -1625,82 +1625,60 @@ describe('adea commands', () => {
     })
   })
 
-  test('sync use keeps an owner-only folder choice that serve hands to the sync engine', async () => {
+  test('sync on says what it means and does it only with --yes; serve hands the choice on', async () => {
     const dataDir = scratch()
     const terminal = io(dataDir)
-    expect(cliDeviceSync(dataDir)).toBeUndefined()
+    const choice = () => cliDeviceSync(readCliConfig(dataDir))
+    expect(choice()).toBeUndefined()
     expect(await runCli(['sync'], terminal)).toBe(0)
-    expect(terminal.stdout.at(-1)).toBe('none (adea sync use <dir>)')
+    expect(terminal.stdout.at(-1)).toBe('nothing (adea sync on <chats|artifacts>...)')
 
-    const folder = join(scratch(), 'Synced', 'nested')
-    expect(await runCli(['sync', 'use', folder], terminal)).toBe(0)
-    expect(lstatSync(folder).isDirectory()).toBe(true)
-    expectOwnerOnly(folder, 0o700)
-    expect(readCliConfig(dataDir).syncFolder).toBe(folder)
-    expect(cliDeviceSync(dataDir)).toEqual({ root: folder })
+    expect(await runCli(['sync', 'on', 'chats'], terminal)).toBe(1)
+    expect(terminal.stdout.at(-2)).toContain(
+      "An encrypted copy of your Octy chats will be stored on ADEA's servers"
+    )
+    expect(terminal.stdout.at(-2)).toContain('ADEA can see its size, when it changed')
+    expect(terminal.stdout.at(-1)).toBe('To turn it on: adea sync on chats --yes')
+    expect(choice()).toBeUndefined()
+
+    expect(await runCli(['sync', 'on', 'chats', '--yes'], terminal)).toBe(0)
+    expect(choice()).toEqual({ chats: true, agents: false, artifacts: false })
     expectOwnerOnly(join(dataDir, 'cli', 'config.json'), 0o600)
-
+    expect(await runCli(['sync', 'on', 'artifacts', '--yes'], terminal)).toBe(0)
+    expect(choice()).toEqual({ chats: true, agents: false, artifacts: true })
     expect(await runCli(['status', '--json'], terminal)).toBe(0)
-    expect(JSON.parse(terminal.stdout.at(-1)!).syncFolder).toBe(folder)
+    expect(JSON.parse(terminal.stdout.at(-1)!).sync).toEqual(['chats', 'artifacts'])
     expect(await runCli(['status'], terminal)).toBe(0)
-    expect(terminal.stdout).toContain(`synced folder:   ${folder}`)
+    expect(terminal.stdout).toContain('cloud sync:      chats, artifacts')
 
-    // The data directory and anything around it are refused; so are a file and the root.
-    expect(await runCli(['sync', 'use', dataDir], terminal)).toBe(1)
-    expect(await runCli(['sync', 'use', join(dataDir, 'cli')], terminal)).toBe(1)
-    expect(await runCli(['sync', 'use', join(dataDir, '..')], terminal)).toBe(1)
-    const file = join(scratch(), 'file.txt')
-    writeFileSync(file, 'x')
-    expect(await runCli(['sync', 'use', file], terminal)).toBe(1)
-    expect(await runCli(['sync', 'use', '/'], terminal)).toBe(2)
-    expect(await runCli(['sync', 'start'], terminal)).toBe(2)
-    expect(readCliConfig(dataDir).syncFolder).toBe(folder)
-
-    // A hand-edited relative path is ignored rather than synced from the working directory.
-    writeCliConfig(dataDir, { ...readCliConfig(dataDir), syncFolder: 'relative/dir' })
-    expect(cliDeviceSync(dataDir)).toBeUndefined()
-
-    expect(await runCli(['sync', 'use', folder], terminal)).toBe(0)
+    expect(await runCli(['sync', 'off', 'chats'], terminal)).toBe(0)
+    expect(choice()).toEqual({ chats: false, agents: false, artifacts: true })
     expect(await runCli(['sync', 'off'], terminal)).toBe(0)
-    expect(readCliConfig(dataDir).syncFolder).toBeUndefined()
-    expect(cliDeviceSync(dataDir)).toBeUndefined()
-    // Turning sync off leaves the folder and its files alone.
-    expect(lstatSync(folder).isDirectory()).toBe(true)
+    expect(terminal.stdout.at(-1)).toContain("What it already sent stays, encrypted, on ADEA's")
+    expect(choice()).toBeUndefined()
+
+    // A headless machine keeps no coding agent history, and no folder is synced any more.
+    for (const bad of [
+      ['on'],
+      ['on', 'agents'],
+      ['on', 'chats', 'files'],
+      ['use', '/x'],
+      ['start'],
+    ])
+      expect(await runCli(['sync', ...bad, '--yes'], terminal)).toBe(2)
+    expect(choice()).toBeUndefined()
   })
 
-  test('sync use and serve refuse a folder that aliases the data directory through a link', async () => {
+  test('the folder an earlier version synced is no longer synced, and is left alone', async () => {
     const dataDir = scratch()
-    const terminal = io(dataDir)
-    const links = scratch()
-    // A link to the data directory, a folder under a linked ancestor, and a link to /.
-    linkFolder(dataDir, join(links, 'data-link'))
-    expect(await runCli(['sync', 'use', join(links, 'data-link')], terminal)).toBe(1)
-    expect(await runCli(['sync', 'use', join(links, 'data-link', 'cli', 'new')], terminal)).toBe(1)
-    linkFolder('/', join(links, 'root-link'))
-    expect(await runCli(['sync', 'use', join(links, 'root-link')], terminal)).toBe(2)
-    // A link to a parent of the data directory holds it.
-    linkFolder(join(dataDir, '..'), join(links, 'parent-link'))
-    expect(await runCli(['sync', 'use', join(links, 'parent-link')], terminal)).toBe(1)
-    // A dangling link cannot be vouched for.
-    linkFolder(join(links, 'nowhere'), join(links, 'dangling'))
-    expect(await runCli(['sync', 'use', join(links, 'dangling')], terminal)).toBe(1)
-    expect(readCliConfig(dataDir).syncFolder).toBeUndefined()
-
-    // The data directory reached through a link is refused for an ordinary folder too.
-    const aliasedData = join(links, 'aliased-data')
-    linkFolder(dataDir, aliasedData)
-    expect(await runCli(['sync', 'use', join(dataDir, 'inside')], io(aliasedData))).toBe(1)
-
-    // A folder accepted earlier and later swapped for a link to the data directory is not served.
-    const folder = join(scratch(), 'Synced')
-    expect(await runCli(['sync', 'use', folder], terminal)).toBe(0)
-    expect(cliDeviceSync(dataDir)).toEqual({ root: folder })
-    rmSync(folder, { recursive: true })
-    linkFolder(dataDir, folder)
-    expect(cliDeviceSync(dataDir)).toBeUndefined()
-    rmSync(folder)
-    linkFolder('/', folder)
-    expect(cliDeviceSync(dataDir)).toBeUndefined()
+    const folder = scratch()
+    writeFileSync(join(folder, 'mine.txt'), 'mine')
+    writeCliConfig(dataDir, { workspaceId: WORKSPACE })
+    const path = join(dataDir, 'cli', 'config.json')
+    writeFileSync(path, JSON.stringify({ workspaceId: WORKSPACE, syncFolder: folder }))
+    expect(cliDeviceSync(readCliConfig(dataDir))).toBeUndefined()
+    expect(await runCli(['sync', 'off'], io(dataDir))).toBe(0)
+    expect(readFileSync(join(folder, 'mine.txt'), 'utf8')).toBe('mine')
   })
 
   test('sessions approve answers only a waiting request', async () => {

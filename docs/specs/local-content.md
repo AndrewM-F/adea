@@ -306,7 +306,7 @@ head of the newest keyring it accepted in `<workspace>.keyring.json.head.json`
 its content-key versions (no key, only version numbers, rotation time, the revoked
 key ids already excluded, and which versions each recipient received) in
 `<workspace>.keyring.json.content-keys.json`. Every one of these files, and the
-synced-folder state files, is written in full to a temporary file in the same
+sync state files, is written in full to a temporary file in the same
 directory, flushed, and renamed over the old one (`shell/src/durable-file.ts`), so
 a crash leaves either the old file or the new one.
 
@@ -823,7 +823,14 @@ and written as version 2, which older apps refuse as too new. A backup file
 holds at most 32 MiB. The app sends it to the shell in parts, because one
 control request holds 256 KiB.
 
-## Encrypted synced-folder change detection
+## Encrypted cloud sync
+
+Cloud sync is off until the person turns on Octy chats, coding agents or artifacts, each on its own
+(`desktop-state/device-sync.json`, or `adea sync on` on a headless machine). Each is asked about
+first, in words that say an encrypted copy goes to Adea's servers. The one switch of earlier versions
+is not carried over: it was turned on without that question. Nothing is read for sync, and the engine
+is not loaded, while everything is off. No folder is synced, and a folder an earlier version synced
+is never read, written or removed.
 
 The coordinating manager device (the first manager the keyring lists) may
 register encrypted sync checkpoints and rewrap heads; the others leave it to it.
@@ -844,25 +851,6 @@ Sync-object downloads reject a declared size beyond the protocol maximum and
 stop reading if the body exceeds its declared size. A checkpoint part's
 declared sealed size must also match its signed plaintext size before the
 object store is contacted.
-Checkpoint adoption records pending local removals with the advanced cursor, so
-a restart completes them before the next pull. A file edited before recovery or
-before its removal batch flushes is retained as a local edit and sent again.
-A file whose item another machine deleted is noted as being removed (`removing` in
-the state file) before it goes. After a crash in between, the missing file is that
-removal, never a delete by the person, which would also replace an edit of theirs
-still to come back as a conflict copy.
-Conditional checkpoint removal keeps a local recovery copy instead of unlinking
-the file. Each removal is moved into `.adea-sync-recovery/<id>/content/` under
-the synced folder, with its original relative path in `original-path.json`.
-The directory is excluded from sync and automatic temporary-file cleanup. Its
-copies remain until the user manually removes them; they consume local space and
-may contain sensitive plaintext. The recovery record is flushed before the move,
-and the directories are flushed where the platform supports it. A raced edit is
-retained; when a changed identity, size or modification time is observed and
-its original name is free, it is also linked back for the next sync.
-An editor holding an open descriptor can keep writing to the recovery copy even
-after the move. Directory flushes remain best effort on filesystems that do not
-support them; this is not a power-loss guarantee on those filesystems.
 
 The durable sync outbox counts a replayed change once only after its replacement
 row exists. A replay marker without that row means replay preparation stopped;
@@ -874,100 +862,16 @@ not recreate a dismissed change or remove unrelated queued writes. Automatic
 cleanup after a newer change lands or supersedes a refusal removes the same
 linked originals, so older content cannot return as a new replay.
 
-The Pi synced folder keeps its existing pairing, workspace key and signed/encrypted
-sync-client authority. Native recursive watching is a latency hint, not a reliable
-journal. The desktop also reconciles local metadata independently of native event
-delivery, without changing the 60-second periodic remote pull cadence.
+A round pulls the log, delivers the queue, sends what is new, and pulls again. Every round asks the
+server, so rounds are kept few. Once a minute the engine looks at this machine alone (`due` in
+`publish.ts`: a closed session segment, a changed artifact) and starts a round when there is
+something to send. Without that, the wait between pulls doubles from one minute to fifteen while the
+log does not move, and to five while sync cannot finish. Focusing the app window makes the waits
+short again. An item that keeps failing starts one extra round per wait, not one a minute.
 
-The reconciler reads no file bodies and makes no network requests. Each complete
-snapshot records accepted relative file paths and local device/inode, mode, size,
-nanosecond mtime and ctime facts. It preserves the sync path/noise exclusions and
-rejects symbolic-link traversal, replaced directory identities, and a changed root
-identity. Partial, failed or over-limit traversals never become empty/clean snapshots.
-The sync engine remains the sole authority for interpreting changes and publishing
-sealed content; the observer only requests the existing serialized sync round.
-The sync round's own `scanFolder` likewise fails on missing or unreadable
-root/nested directories instead of silently omitting them: `pushLocal` obtains a
-complete listing before publishing any local puts or deletions. A read failure
-therefore preserves remote versions and recorded local file identities for retry;
-it is not evidence that files were deleted. Native-only and periodic rounds use
-the same guard.
+`scanFolder` walks the artifacts folder with the asynchronous filesystem calls, a batch of 64 stats at
+a time, so a large folder does not block the desktop's main thread, and fails on a missing or
+unreadable directory instead of leaving it out. The engine writes its state file (the log cursor and
+the clock) only when it changed, and acknowledges a cursor only after that write.
 
-`scanFolder` walks the folder with the asynchronous filesystem calls, a batch of
-64 stats at a time, so a large folder does not block the desktop's main thread
-for the length of the walk. The engine writes its state file only when its
-content changed: once at the end of each step of a round, and between the
-network writes of a step at most once per second (`PI_SYNC_CHECKPOINT_MS`). A
-crash inside that second loses only `sent` markers, which the next pull restores
-by adopting the landed write's file. An untouched conflict copy is recognised by
-its recorded stat identity before its bytes are read and hashed again.
-
-A version pulled from another machine replaces only the file the round looked at.
-A download can take minutes, so each write and removal checks the file's stat
-identity again right before it happens; a file a person changed or made since
-stays, and is sent beside the version that arrived. A change is sent as based on
-the version its file came from (`made` in the state file) while a newer version
-is known but not in the folder yet, for example after a failed download: the
-version nobody on this machine saw is then kept as a conflict, never replaced.
-
-The synced folder carries a mark: a random id in `.adea-sync-folder/.adea-sync-id`,
-kept in the state file too. No scan enters that directory, so it is never synced,
-listed or carried by a folder bundle. A folder without the mark and with recorded
-files missing is the empty place of a drive that is not connected, or a network
-drive that lists nothing: the round fails with `SYNC_FOLDER_MISSING`, the status is
-`folder_missing`, and nothing is written there, sent or read as deleted. The mark is
-checked when a round starts, after the pull, after the folder was listed, and before
-and after files are put in place, so a drive pulled out during a round stops it too;
-the next round goes on from the state saved before that. A folder that is not there
-at all pauses the same way when it was on another drive than what is left of its
-path; one the person deleted is filled again at the next start.
-A person who deletes every file leaves the mark, so that stays a delete everywhere.
-A mark removed while all the files are there is made again. Without a known mark (the
-first start after an update, or a folder that cannot be written to), sync pauses when
-every recorded file is gone, and no mark is written there. Choosing the same folder
-again in Settings while it is missing fills it from the log and deletes nothing.
-
-Resource limits are in `PI_RECONCILE_LIMITS`: one traversal at a time, one open
-directory handle with a 32-entry buffer, a yield every 128 entries, and a hard
-10,000-entry budget including ignored entries. The next scan starts one second
-AFTER completion, not on an overlapping interval. Slow filesystem calls cannot be
-interrupted, but cancellation is checked between awaits and late results cannot
-schedule work after Stop. Traversal failures retain the previous complete baseline,
-log a code only (`SYNC_RECONCILE_LIMIT`, `SYNC_RECONCILE_UNAVAILABLE`, or
-`SYNC_RECONCILE_ROOT_CHANGED`), and retry after 60 seconds. Over-limit or unavailable
-trees therefore retain ordinary native/periodic behavior, not a promise of rapid
-reconciliation. No path, signature or file content is logged.
-
-A first complete snapshot requests one reconciliation to close startup races.
-Subsequent identical snapshots request no sync. With reconciliation enabled,
-native callbacks are hints for the next bounded metadata scan, not direct cloud
-requests: a late callback for an already-reconciled edit is quiet. Hints arriving
-during a scan remain pending for its successor; they never start overlapping or
-faster scans. If the scan fails or exceeds its cap, a pending native hint still
-requests the existing coalesced sync. Native events during scanner error backoff
-also retain that fallback without shortening the 60-second scanner retry delay.
-If reconciler initialization fails, native watching still uses its original
-coalesced path. With reconciliation explicitly disabled, that native-only path
-is also unchanged.
-Changed snapshots and unverifiable native hints share the existing two-second
-coalescing window, anchored to the FIRST event so continuous writes cannot
-postpone syncing indefinitely. Events during a round queue
-one trailing round; rounds never overlap. For a small accessible folder, missing
-native delivery is normally detected in one scan interval plus traversal and the
-coalescing window. This is not a hard network-completion guarantee or a repair of
-native event delivery.
-
-The engine persists the same metadata identity only in its existing owner-only local
-state, never in the wire payload. A changed identity triggers content hashing even
-when size and mtime match, so same-size atomic replacements with preserved mtime are
-not missed. Older state without identity is verified and upgraded on the next round
-without generating a duplicate remote version. Edits that preserve every observed
-metadata field remain outside a metadata-only detector's guarantee.
-
-`pi-sync-reconcile.test.ts` covers traversal limits, identity, exclusions, cancellation,
-error backoff and sustained coalescing. `pi-device-sync.test.ts` separately covers
-production-default and disabled-native reconciliation, quiet trees, Stop, legacy
-state and same-mtime replacement. Its existing native-only acceptance explicitly
-disables reconciliation, with its original deadline and assertions unchanged: a
-fallback pass is not native qualification. Git status watcher limits and native
-qualification are unchanged by this Pi-only resilience change.
+Tests: `tests/pi-device-sync.test.ts` and `tests/pi-sync-*.test.ts` in `apps/desktop`.

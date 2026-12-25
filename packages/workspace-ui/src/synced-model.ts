@@ -13,6 +13,11 @@ export const SYNCED_TABS: ReadonlyArray<Readonly<{ kind: SyncedKind; label: stri
   { kind: 'sessions', label: 'Session history' },
 ]
 
+/** The tabs to show: Files only while a file is left from the folder earlier versions synced. */
+export function shownSyncedTabs(files: number): typeof SYNCED_TABS {
+  return files > 0 ? SYNCED_TABS : SYNCED_TABS.filter(({ kind }) => kind !== 'files')
+}
+
 export type SyncedPresence = 'online' | 'offline' | 'reading'
 
 export type SyncedDeviceRow = Readonly<{
@@ -170,7 +175,7 @@ export function syncedEmptyCopy(kind: SyncedKind): Readonly<{ title: string; bod
     case 'files':
       return {
         title: 'No files yet',
-        body: 'Add a file to your synced folder to see it here.',
+        body: 'Synced files show up here.',
       }
     case 'artifacts':
       return {
@@ -218,7 +223,7 @@ export function syncedUnavailableCopy(reason: SyncedUnavailableReason): SyncedNo
     ? {
         tone: 'info',
         title: 'Sync is off',
-        body: 'Turn on Sync in Settings.',
+        body: 'Turn on Cloud sync in Settings.',
       }
     : {
         tone: 'info',

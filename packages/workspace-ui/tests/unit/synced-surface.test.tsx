@@ -228,7 +228,11 @@ describe('Synced section', () => {
     current = snapshot({ items: [item('new-artifact', { kind: 'artifacts' })] })
     button('Refresh')!.click()
     await waitFor(() => button('new-artifact.md') !== undefined, 'the refreshed artifact')
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Files0', 'Artifacts1', 'Session history0'])
+    // No file is left from the folder earlier versions synced, so the Files tab goes.
+    expect([...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual([
+      'Artifacts1',
+      'Session history0',
+    ])
   })
 
   test('resolves visible authors without rescanning machines and follows machine updates', async () => {
@@ -441,7 +445,7 @@ describe('Synced section', () => {
       }).library
     )
     await waitFor(() => text().includes('Sync is off'), 'the off note')
-    expect(text()).toContain('Turn on Sync in Settings')
+    expect(text()).toContain('Turn on Cloud sync in Settings')
     expect(text()).not.toContain('Could not read the log')
     // Nothing to list, so the section's own empty state says why and opens the Sync settings.
     const note = document.querySelector<HTMLElement>('[data-synced-unavailable]')!
@@ -465,8 +469,8 @@ describe('Synced section', () => {
 
   test('an empty tab says what will appear there', async () => {
     mount(fakeLibrary(async () => snapshot({ items: [] })).library)
-    await waitFor(() => text().includes('No files yet'), 'the empty state')
-    expect(text()).toContain('Add a file to your synced folder')
+    await waitFor(() => text().includes('No artifacts yet'), 'the empty state')
+    expect(text()).toContain('Saved artifacts show up here.')
   })
 
   test('the first read shows a loading state and no stale items', async () => {

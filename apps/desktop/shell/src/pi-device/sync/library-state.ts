@@ -3,14 +3,14 @@
 // since instead of verifying and opening the whole log again (about 0.6 ms an entry: a minute for
 // 100,000). It holds the opened entries that still fold (paths and sealed data keys, never a key
 // or a byte of content), so it stays on this machine with owner-only permissions, like the
-// folder's own state.
+// sync's own state.
 //
 // It is a cache of what a full read of the log gives, never trusted on its own. A launch uses it
 // only when it is whole (its checksum matches), written for this workspace, this device's key and
 // the same pinned primary, and still what a full read would give: every author it holds is in
 // today's keyring with the same revocation, every content key version it read is still held, and
 // no refused entry could read differently under a newer keyring. Anything else is set aside and the
-// log is read from the start, as before. Its cursor is the rollback floor, as the folder's is.
+// log is read from the start, as before. Its cursor is the rollback floor, as the engine's is.
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'

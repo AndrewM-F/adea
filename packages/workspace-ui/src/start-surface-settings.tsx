@@ -30,7 +30,7 @@ export type StartSurfaceSettingsProps = {
 
 /**
  * Settings while no workspace could open: the shared settings dialog with the sections that belong
- * to this device alone (Keyboard shortcuts, Device sync and, when the host has the service,
+ * to this device alone (Keyboard shortcuts, Sync and, when the host has the service,
  * Permissions). Each panel is the one the full dialog shows, so a change made here is the same.
  */
 export function StartSurfaceSettings(props: StartSurfaceSettingsProps) {

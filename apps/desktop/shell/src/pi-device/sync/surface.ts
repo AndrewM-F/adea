@@ -1,19 +1,20 @@
-// What the shell reads about the synced folder without loading the sync engine (whose protocol
-// module the shell loads only once a folder is configured): where the folder lives by default and
-// the shape of the engine's status.
+// What the shell reads about cloud sync without loading the sync engine (whose protocol module the
+// shell loads only once sync is on): what can be synced and the shape of the engine's status.
 import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 
-/** Where the synced folder lives unless the person picks another. */
-export function defaultPiSyncRoot(home = homedir()): string {
-  return join(home, 'Adea', 'Synced')
+/** What a person can turn on, each on its own: Octy chats, coding agents' sessions, artifacts. */
+export const PI_SYNC_KINDS = ['chats', 'agents', 'artifacts'] as const
+export type PiSyncKind = (typeof PI_SYNC_KINDS)[number]
+export type PiSyncKinds = Readonly<Record<PiSyncKind, boolean>>
+
+/** Whether two choices send the same things. */
+export function samePiSyncKinds(one: PiSyncKinds, other: PiSyncKinds): boolean {
+  return PI_SYNC_KINDS.every((kind) => one[kind] === other[kind])
 }
 
 /**
  * Where a running engine stands: `starting` until its first round ends, `syncing` during a round,
- * then the last round's outcome. `storage_full`, `folder_missing` (its drive is not connected, say)
- * and `offline` are failures the person can act on.
+ * then the last round's outcome. `storage_full` and `offline` are failures the person can act on.
  */
 export type PiSyncPhase =
   | 'starting'
@@ -22,7 +23,6 @@ export type PiSyncPhase =
   | 'waiting_for_key'
   | 'waiting_for_approval'
   | 'storage_full'
-  | 'folder_missing'
   | 'offline'
   | 'failed'
   | 'stopped'
@@ -40,8 +40,6 @@ export type PiSyncStatus = Readonly<{
   approval?: PiSyncApproval
   /** When a round last finished in step with the log. */
   lastSyncedAt?: string
-  /** Other devices' versions kept beside a file because both changed it at once. */
-  conflicts: number
   /**
    * Changes Adea refused for good (a revoked key, an oversized file). They stay listed until the
    * person has seen them or the same change lands again; never dropped silently.
@@ -51,22 +49,19 @@ export type PiSyncStatus = Readonly<{
 
 export type PiSyncUsage = Readonly<{ usedBytes: number; quotaBytes: number }>
 
-/** A started synced folder, as the Pi device manager and Settings hold it. */
+/** Started sync, as the Pi device manager and Settings hold it. */
 export type PiDeviceSyncHandle = Readonly<{
   stop(): void
   /** Where the engine stands; `starting` until it exists. */
   status?(): PiSyncStatus
-  /**
-   * The person chose the folder it already syncs: while that is `folder_missing`, it is filled again
-   * from the log, as a newly chosen one is. Nothing is deleted on the other machines.
-   */
-  chooseAgain?(): void
   /** The workspace's encrypted storage and quota; undefined until the engine exists. */
   usage?(): Promise<PiSyncUsage | undefined>
+  /** The person is back at the app: Adea is asked for news soon, and often again for a while. */
+  wake?(): void
   /** Runs a round now. */
   syncNow?(): Promise<PiSyncStatus>
   /**
-   * This machine's reader of the encrypted sync log (Agent view's Synced section): files, artifacts
+   * This machine's reader of the encrypted sync log (Agent view's Synced section): artifacts
    * and session history, opened with this device's own key. Undefined until the engine exists.
    */
   synced?(): SyncedLibrary | undefined

@@ -345,8 +345,8 @@ removed afterwards with Keychain Access (`com.adea.desktop*.<profile>`).
   bundle macOS chose;
 - webview storage, unless the acceptance runner also sets
   `ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID` (its own native partition);
-- the Cortana add-on port (`3211`) and the default Pi sync folders
-  (`~/Adea/Synced`, `~/Adea/Artifacts`), when those features are turned on;
+- the Cortana add-on port (`3211`) and the artifacts folder
+  (`~/Adea/Artifacts`), when those features are turned on;
 - the CLI's `com.adea.cli` credential service, which the desktop app does not use.
 
 ### A past release beside your own Adea (macOS)

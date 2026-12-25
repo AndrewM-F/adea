@@ -1,4 +1,4 @@
-// Starts this machine's synced folder for the paired workspace: the device's relay signing key
+// Starts this machine's cloud sync for the paired workspace: the device's relay signing key
 // signs requests and entries, the keyring verified from the pinned genesis device checks every
 // author, and the content keys are unwrapped from the wraps a manager device made for this one.
 // The keyring's first manager writes checkpoints and rewraps; any other device only reads them.
@@ -43,15 +43,15 @@ import { piHostSyncSessions } from './sessions'
 import { openPiSyncOutbox, piSyncOutboxPath, type PiSyncOutbox } from './outbox'
 import { createPiSyncLibrarySource, piSyncLibraryStatePath } from './library-state'
 import { piSyncStatePath } from './state'
-import type { PiDeviceSyncHandle } from './surface'
+import type { PiDeviceSyncHandle, PiSyncKinds } from './surface'
 
-export { defaultPiSyncRoot, type PiDeviceSyncHandle } from './surface'
+export type { PiDeviceSyncHandle } from './surface'
 
 export type PiDeviceSyncInput = KeyringInput &
   Readonly<{
     dataDir: string
-    /** The synced folder. */
-    root: string
+    /** What the person turned on; nothing else is read for sync or sent. */
+    kinds: PiSyncKinds
     /** The host owns enrollment while syncing runs alongside it. */
     enrollment?: () => Readonly<{ code: string; expiresAt: string; denied?: true }> | undefined
     /** This machine's Pi host, whose sessions become synced session history. */
@@ -63,7 +63,7 @@ export type PiDeviceSyncInput = KeyringInput &
     /** The artifacts folder; `~/Adea/Artifacts` unless given. */
     artifactsRoot?: string
     log?: (code: string) => void
-    engine?: Partial<Pick<PiSyncEngineOptions, 'intervalMs' | 'debounceMs' | 'watch' | 'now'>>
+    engine?: Partial<Pick<PiSyncEngineOptions, 'intervalMs' | 'now'>>
     /** Where `ADEA_SYNC_CHECKPOINTS` is read; the process environment unless given. */
     environment?: Readonly<Record<string, string | undefined>>
   }>
@@ -137,7 +137,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
         ...(hlc ? { hlc } : {}),
       })
     if (stopped) return
-    // Synced items open from the same log with this device's own key, whether or not a folder
+    // Synced items open from the same log with this device's own key, whether or not a
     // round is running; the renderer is only ever handed ids and what it may draw. What the library
     // opened is kept, so a launch opens only what was appended since.
     librarySource = createPiSyncLibrarySource({
@@ -182,9 +182,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
     })
     engine = createPiSyncEngine({
       ...input.engine,
-      root: input.root,
       statePath: piSyncStatePath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
-      keyId: signingKey.keyId,
       log,
       requestApproval: async () => {
         if (input.enrollment) {
@@ -205,7 +203,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       publisher: createPiSyncPublisher({
         statePath: piSyncPublishStatePath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
         sessions: [
-          ...(input.piHost
+          ...(input.kinds.chats && input.piHost
             ? [
                 piHostSyncSessions({
                   controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
@@ -213,14 +211,16 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
                 }),
               ]
             : []),
-          ...(input.harness
+          ...(input.kinds.agents && input.harness
             ? [harnessSyncSessions({ workspaceId: input.workspaceId, harness: input.harness })]
             : []),
-          ...(input.roam
+          ...(input.kinds.chats && input.roam
             ? [roamSyncSessions({ workspaceId: input.workspaceId, roam: input.roam })]
             : []),
         ],
-        artifactsRoot: input.artifactsRoot ?? defaultPiSyncArtifactsRoot(),
+        ...(input.kinds.artifacts
+          ? { artifactsRoot: input.artifactsRoot ?? defaultPiSyncArtifactsRoot() }
+          : {}),
         log,
       }),
       // Every device follows the heads; the coordinator rewraps them after each rotation.
@@ -247,12 +247,12 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       void librarySource?.flush().catch((error: unknown) => log(codeOf(error)))
       // The queue stays open: a round still running may yet record a delivery in it.
     },
-    status: () => engine?.status() ?? { state: stopped ? 'stopped' : 'starting', conflicts: 0 },
-    chooseAgain: () => engine?.chooseAgain(),
+    status: () => engine?.status() ?? { state: stopped ? 'stopped' : 'starting' },
+    wake: () => engine?.wake(),
     usage: async () => engine?.usage(),
     synced: () => library,
     async syncNow() {
-      if (!engine) return { state: stopped ? 'stopped' : 'starting', conflicts: 0 }
+      if (!engine) return { state: stopped ? 'stopped' : 'starting' }
       await engine.syncOnce()
       return engine.status()
     },

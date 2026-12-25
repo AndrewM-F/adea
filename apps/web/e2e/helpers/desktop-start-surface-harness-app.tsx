@@ -7,10 +7,14 @@ import { DesktopStartSurface } from '../../src/components/desktop-workspace-entr
 
 // The desktop entry's offline start surface: retry recovery without a login CTA, and the Settings
 // that need no workspace. `?permissions=0` stands in for a host without a permissions service.
-const off: DeviceSyncStatus = { enabled: false, folder: '~/ADEA Sync', state: 'off', conflicts: 0 }
+const off: DeviceSyncStatus = {
+  kinds: { chats: false, agents: false, artifacts: false },
+  enabled: false,
+  state: 'off',
+}
 const deviceSync: DeviceSyncService = {
   status: async () => off,
-  setEnabled: async (enabled) => ({ ...off, enabled }),
+  setKind: async (kind, enabled) => ({ ...off, enabled, kinds: { ...off.kinds, [kind]: enabled } }),
 }
 const withPermissions = new URLSearchParams(window.location.search).get('permissions') !== '0'
 
