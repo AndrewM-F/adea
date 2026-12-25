@@ -1,7 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
+<!-- app_name comes from the build's channel; see app/build.gradle. -->
 <resources>
-    <string name="app_name">Adea</string>
-    <string name="title_activity_main">Adea</string>
-    <string name="package_name">com.adea.mobile</string>
-    <string name="custom_url_scheme">com.adea.mobile</string>
+    <string name="title_activity_main">@string/app_name</string>
 </resources>

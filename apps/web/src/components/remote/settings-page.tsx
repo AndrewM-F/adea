@@ -1,28 +1,26 @@
 import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { createSignal, For, Show } from 'solid-js'
-import { ChevronRight, KeyRound, Laptop, SquareTerminal, Trash2 } from '@lucide/solid'
+import { ChevronRight, KeyRound, SquareTerminal, Trash2, Users } from '@lucide/solid'
 import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { itemVariants } from '@adea-ai/ui/components/ui/item'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 
-import { RemotePageHeader, RemoteSection } from './remote-shell'
+import { writeLastConversation } from '../../lib/remote-navigation'
+import { readRemoteProfile } from '../../lib/remote-profile'
+import { InstallSection } from './native/install-section'
+import { RemotePage, RemoteSection } from './shell/remote-page'
 
 const LINKS = [
-  { href: '/machines', label: 'Machines', icon: Laptop },
+  { href: '/settings/team', label: 'People and agents', icon: Users },
   { href: '/dev', label: 'Dev sessions', icon: SquareTerminal },
-  { href: '/auth/reset-password?returnTo=%2Fme', label: 'Change password', icon: KeyRound },
+  { href: '/auth/reset-password?returnTo=%2Fsettings', label: 'Change password', icon: KeyRound },
   { href: '/auth/delete-account', label: 'Delete account', icon: Trash2, danger: true },
 ] as const
 
-async function readProfile() {
-  const { createAuthClientAdapter } = await import('@adea-ai/auth/client')
-  return (await createAuthClientAdapter().getSession())?.profile ?? null
-}
-
-/** The account (Octy Mobile N3, Settings): who is signed in, account links, sign out. */
-export function MePage() {
-  const [profile] = createAsyncResource(readProfile)
+/** The account and settings: who is signed in, account links, sign out. */
+export function SettingsPage() {
+  const [profile] = createAsyncResource(readRemoteProfile)
   const [signingOut, setSigningOut] = createSignal(false)
   const name = () => profile()?.displayName || profile()?.email || 'Account'
 
@@ -32,13 +30,13 @@ export function MePage() {
       const { createAuthClientAdapter } = await import('@adea-ai/auth/client')
       await createAuthClientAdapter().signOut()
     } finally {
-      window.location.assign('/auth/sign-in?returnTo=%2Ftoday')
+      writeLastConversation(undefined)
+      window.location.assign('/auth/sign-in?returnTo=%2Fhome')
     }
   }
 
   return (
-    <>
-      <RemotePageHeader title="Me" />
+    <RemotePage title="Settings">
       <section class="mb-6 flex items-center gap-4">
         <Show
           when={!profile.loading}
@@ -75,9 +73,10 @@ export function MePage() {
           </For>
         </ul>
       </RemoteSection>
+      <InstallSection />
       <Button variant="outline" class="w-full md:w-auto" disabled={signingOut()} onClick={signOut}>
         Sign out
       </Button>
-    </>
+    </RemotePage>
   )
 }

@@ -343,13 +343,13 @@ try {
   // preserved, so a deep link survives authenticating.
   const signInRedirect = new URL(restricted.headers.location!, baseURL)
   assert.equal(signInRedirect.pathname, '/auth/sign-in')
-  // The root is only Octy's way in: it opens Today.
-  assert.equal(signInRedirect.searchParams.get('returnTo'), '/today')
-  const deepLink = await localHttps(`${baseURL}/chat/wsp_1/chn_1?focus=1`)
+  // The root is only Octy's way in: it opens Home.
+  assert.equal(signInRedirect.searchParams.get('returnTo'), '/home')
+  const deepLink = await localHttps(`${baseURL}/agents/wsp_1/chn_1?focus=1`)
   assert.equal(deepLink.status, 307)
   const deepRedirect = new URL(deepLink.headers.location!, baseURL)
   assert.equal(deepRedirect.pathname, '/auth/sign-in')
-  assert.equal(deepRedirect.searchParams.get('returnTo'), '/chat/wsp_1/chn_1?focus=1')
+  assert.equal(deepRedirect.searchParams.get('returnTo'), '/agents/wsp_1/chn_1?focus=1')
   assert.equal((await localHttps(`${baseURL}/api/workspaces/bootstrap`, 'POST')).status, 401)
   delete host.vars.ADEA_ALLOWED_EMAILS
   await writeLocalWorkerConfig(hostConfig, host)

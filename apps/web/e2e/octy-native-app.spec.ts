@@ -1,0 +1,154 @@
+import type { Page } from '@playwright/test'
+import { resolve } from 'node:path'
+
+import { expect, test } from './helpers/app-harness-test'
+
+// Octy inside its iPhone and Android app, with the app's bridge simulated as the native
+// side injects it: links, the back button and the version gate. It does not prove a real device.
+
+const json = (body: unknown) => ({ contentType: 'application/json', json: body })
+
+async function mockAccount(page: Page) {
+  await page.route('**/api/workspaces', (route) => route.fulfill(json([])))
+  await page.route('**/api/auth/get-session', (route) => route.fulfill(json(null)))
+}
+
+/** The bridge as the app injects it: the plugins' method lists and the native side's answers. */
+async function simulateApp(page: Page, launchUrl?: string) {
+  await page.addInitScript((url) => {
+    const listeners: Record<string, (event: unknown) => void> = {}
+    const calls: string[] = []
+    const answers: Record<string, () => unknown> = {
+      getLaunchUrl: () => (url ? { url } : undefined),
+      minimizeApp: () => void calls.push('minimize'),
+      impact: () => void calls.push('tap'),
+    }
+    Object.assign(window, {
+      octyApp: { calls, emit: (name: string, event: unknown) => listeners[name]?.(event) },
+      androidBridge: {},
+      Capacitor: {
+        PluginHeaders: [
+          {
+            name: 'App',
+            methods: [
+              { name: 'addListener', rtype: 'callback' },
+              { name: 'removeListener', rtype: 'promise' },
+              { name: 'getLaunchUrl', rtype: 'promise' },
+              { name: 'minimizeApp', rtype: 'promise' },
+            ],
+          },
+          { name: 'Haptics', methods: [{ name: 'impact', rtype: 'promise' }] },
+        ],
+        nativePromise: async (_plugin: string, method: string) => answers[method]?.(),
+        nativeCallback: async (
+          _plugin: string,
+          _method: string,
+          options: { eventName: string },
+          listener: (event: unknown) => void
+        ) => {
+          listeners[options.eventName] = listener
+          calls.push(`listen:${options.eventName}`)
+          return options.eventName
+        },
+      },
+    })
+  }, launchUrl)
+}
+
+type AppWindow = typeof window & {
+  octyApp: { calls: string[]; emit(name: string, event: unknown): void }
+}
+const calls = (page: Page) => page.evaluate(() => (window as AppWindow).octyApp.calls)
+const emit = (page: Page, name: string, event: unknown) =>
+  page.evaluate(([n, e]) => (window as AppWindow).octyApp.emit(n as string, e), [name, event])
+
+/** Octy's pages without the sign-in gate, as in remote-access.spec.ts. */
+async function open(page: Page, path: string) {
+  await page.route('**/__remote-access**', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<html><body><div id="harness-root"></div></body></html>',
+    })
+  )
+  await page.goto(`/__remote-access?page=${encodeURIComponent(path)}`)
+  await start(page)
+}
+
+async function start(page: Page) {
+  const entry = resolve(process.cwd(), 'apps/web/e2e/helpers/remote-access-harness-app.tsx')
+  await page.addScriptTag({ type: 'module', content: `import '${'/@fs' + entry}'` })
+}
+
+const title = (page: Page) => page.getByRole('banner').getByRole('heading')
+const tab = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Octy' }).getByRole('link', { name })
+
+test.describe('in the app', () => {
+  test.use({
+    userAgent: 'Mozilla/5.0 (Linux; Android 16) OctyShell/1 (dev)',
+    viewport: { width: 390, height: 844 },
+  })
+
+  test('opens the link that started it once, then links from other apps', async ({ page }) => {
+    await mockAccount(page)
+    await simulateApp(page, 'octy-dev://machines')
+    await open(page, '/home')
+    await expect(title(page)).toHaveText('Machines')
+    await tab(page, 'Tasks').click()
+    await expect(title(page)).toHaveText('Tasks')
+    await expect.poll(() => calls(page)).toContain('tap')
+    await page.reload()
+    await start(page)
+    await expect.poll(() => calls(page)).toContain('listen:backButton')
+    await expect(title(page)).toHaveText('Home')
+    await emit(page, 'appUrlOpen', { url: 'octy-dev://connections' })
+    await expect(title(page)).toHaveText('Connections')
+    await emit(page, 'appUrlOpen', { url: 'https://evil.test/home' })
+    await emit(page, 'appUrlOpen', { url: 'octy-dev://auth/sign-in' })
+    await expect(title(page)).toHaveText('Connections')
+  })
+
+  test('back closes the drawer, then goes back, and leaves from Home', async ({ page }) => {
+    await mockAccount(page)
+    await simulateApp(page)
+    await open(page, '/home')
+    await expect.poll(() => calls(page)).toContain('listen:backButton')
+    await tab(page, 'Tasks').click()
+    await expect(title(page)).toHaveText('Tasks')
+    await page.getByRole('button', { name: 'Conversations', exact: true }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await emit(page, 'backButton', { canGoBack: true })
+    await expect(page.getByRole('dialog')).toBeHidden()
+    await expect(title(page)).toHaveText('Tasks')
+    await emit(page, 'backButton', { canGoBack: true })
+    await expect(title(page)).toHaveText('Home')
+    expect(await calls(page)).not.toContain('minimize')
+    await emit(page, 'backButton', { canGoBack: true })
+    await expect.poll(() => calls(page)).toContain('minimize')
+  })
+})
+
+test.describe('in an app too old for this client', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 16) OctyShell/0 (production)' })
+
+  test('asks for an update instead of opening', async ({ page }) => {
+    await mockAccount(page)
+    await open(page, '/home')
+    await expect(page.getByText('Update Octy')).toBeVisible()
+    await expect(page.getByRole('navigation')).toHaveCount(0)
+  })
+})
+
+test.describe('in a phone browser', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1',
+    viewport: { width: 390, height: 844 },
+  })
+
+  test('Settings says how to install Octy', async ({ page }) => {
+    await mockAccount(page)
+    await open(page, '/settings')
+    await expect(page.getByText('Add to Home Screen')).toBeVisible()
+  })
+})

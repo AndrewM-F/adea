@@ -1,7 +1,6 @@
 import { createAsyncResource } from '@adea-ai/state/async-resource'
-import { createEffect, createSignal, Match, onCleanup, Switch } from 'solid-js'
-import { Link } from '@tanstack/solid-router'
-import { ArrowLeft } from '@lucide/solid'
+import { createEffect, createSignal, Match, onCleanup, onSettled, Switch } from 'solid-js'
+import { Link, useNavigate } from '@tanstack/solid-router'
 import {
   useAgentListQuery,
   useArtifactListQuery,
@@ -24,6 +23,8 @@ import { chosenMachine } from '@adea-ai/workspace-ui/machine-selection'
 import { remoteClient, remoteUserId } from '../../lib/remote-client'
 import { connectRemoteWorkspace } from '../../lib/remote-relay'
 import { useViewerOwnsWorkspace } from '../../lib/workspace-owner'
+import { RemotePage } from './shell/remote-page'
+import { useRemoteShell } from './shell/remote-shell-context'
 
 type ConversationProps = Readonly<{ workspaceId: string; channelId: string }>
 
@@ -53,6 +54,21 @@ function OwnerDecides(props: ConversationProps) {
     <LeadApprovalAuthorityProvider value={() => ({ canDecide: ownsWorkspace() })}>
       <Conversation workspaceId={props.workspaceId} channelId={props.channelId} userId={userId()} />
     </LeadApprovalAuthorityProvider>
+  )
+}
+
+/** A conversation that no longer opens here, so Agents stops returning to it. */
+function ConversationNotFound() {
+  const { forgetConversation } = useRemoteShell()
+  const navigate = useNavigate()
+  onSettled(forgetConversation)
+  return (
+    <EmptyState
+      title="Conversation not found"
+      detail="It may have been archived."
+      actionLabel="All conversations"
+      action={() => void navigate({ to: '/agents' })}
+    />
   )
 }
 
@@ -114,7 +130,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
   onCleanup(dismissApprovalToast)
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col gap-3">
+    <RemotePage title="Agents" layout="fill">
       <Switch>
         <Match when={workspace.error || channels.isError}>
           <EmptyState
@@ -126,7 +142,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
           />
         </Match>
         <Match when={workspace.state === 'ready' && workspace() === null}>
-          <EmptyState title="Conversation not found" detail="It may have been archived." />
+          <ConversationNotFound />
         </Match>
         <Match when={access.loading || channels.isPending}>
           <div
@@ -141,7 +157,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
           </div>
         </Match>
         <Match when={!channel()}>
-          <EmptyState title="Conversation not found" detail="It may have been archived." />
+          <ConversationNotFound />
         </Match>
         <Match when={channel()}>
           {(current) => (
@@ -156,15 +172,6 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
                   currentUserId={props.userId}
                   draft={draft()}
                   onDraftChange={(value) => workspaceStore.getState().setDraft(current().id, value)}
-                  headerLeading={
-                    <Link
-                      to="/chat"
-                      aria-label="All conversations"
-                      class="text-muted-foreground hover:bg-surface-hover -ms-2 flex size-10 shrink-0 items-center justify-center rounded-md"
-                    >
-                      <ArrowLeft class="size-5" aria-hidden="true" />
-                    </Link>
-                  }
                   onOpenTask={() => {}}
                   onMarkRead={(lastReadSequence) =>
                     markChannel
@@ -203,6 +210,6 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
           )}
         </Match>
       </Switch>
-    </div>
+    </RemotePage>
   )
 }

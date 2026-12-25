@@ -34,7 +34,7 @@ interface RouteChecks {
   entryGate: number | undefined
   unknownApi: number | undefined
   unknownPage: string | null
-  today: string | null
+  home: string | null
   hashedAsset: string
   hashedAssetStatus: number | null | undefined
   hashedAssetCaching: string | null | undefined
@@ -170,7 +170,7 @@ try {
     entryGate: (await localHttps(`${baseURL}/api/web-entry`)).status,
     unknownApi: (await localHttps(`${baseURL}/api/not-a-route`)).status,
     unknownPage: (await localHttps(`${baseURL}/not-a-route`)).headers.location ?? null,
-    today: (await localHttps(`${baseURL}/today`)).headers.location ?? null,
+    home: (await localHttps(`${baseURL}/home`)).headers.location ?? null,
     hashedAsset: hashedStylesheet,
     hashedAssetStatus: null,
     hashedAssetCaching: null,
@@ -191,7 +191,7 @@ try {
   checks.hashedAssetCaching = asset.headers['cache-control'] ?? null
   await writeFile(resolve(evidence, 'result.json'), JSON.stringify(checks, null, 2))
   console.log(JSON.stringify(checks, null, 2))
-  assert.equal(checks.root, '/auth/sign-in?returnTo=%2Ftoday')
+  assert.equal(checks.root, '/auth/sign-in?returnTo=%2Fhome')
   assert.equal(checks.rootPost, 405)
   assert.equal(checks.signIn, 200)
   assert.equal(checks.desktopComplete, 200)
@@ -199,7 +199,7 @@ try {
   assert.equal(checks.entryGate, 200)
   assert.equal(checks.unknownApi, 404)
   assert.equal(checks.unknownPage, '/auth/sign-in?returnTo=%2Fnot-a-route')
-  assert.equal(checks.today, '/auth/sign-in?returnTo=%2Ftoday')
+  assert.equal(checks.home, '/auth/sign-in?returnTo=%2Fhome')
   assert.equal(
     checks.hashedAssetStatus,
     200,

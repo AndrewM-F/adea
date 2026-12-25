@@ -215,7 +215,7 @@ test('resend shows a pending state, ignores a rapid duplicate, and maps the actu
     expect(mocks.resendBodies).toHaveLength(1)
     expect(mocks.resendBodies[0]).toEqual({
       email: 'QA.Resend@Example.Test',
-      callbackURL: '/today',
+      callbackURL: '/home',
     })
   } finally {
     releaseResponse()
@@ -275,7 +275,7 @@ test('generic resend errors do not reveal account state; edit and return reset t
   await expect(notifications.getByText(genericStatus, { exact: true })).toBeVisible()
   await expect(page.getByRole('status').filter({ hasText: genericStatus })).toHaveCount(1)
   await expect(page.getByText('Synthetic private provider detail')).toHaveCount(0)
-  expect(mocks.resendBodies).toEqual([{ email: 'QA.Resend@Example.Test', callbackURL: '/today' }])
+  expect(mocks.resendBodies).toEqual([{ email: 'QA.Resend@Example.Test', callbackURL: '/home' }])
   await expectNoHorizontalOverflow(page)
   await attachScreenshot(page, testInfo, 'verification-resend-mobile-generic')
 

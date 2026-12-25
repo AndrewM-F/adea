@@ -1,3 +1,5 @@
+import { isRemoteDocumentPath } from '../lib/remote-navigation.ts'
+
 /**
  * Framework-free HTTP policy for dynamic worker responses. Static assets are
  * served by the Cloudflare asset layer and never reach the worker, so every
@@ -40,31 +42,6 @@ export function rootDocumentPolicy(request: Request): Response | null {
     return failure(405, 'Method not allowed', 'GET, HEAD')
   }
   return null
-}
-
-/**
- * Octy's pages: your personal agent, reached from a phone or another computer. Each one needs a
- * signed-in account. Add a page here when its route lands.
- */
-export const REMOTE_DOCUMENT_PATHS: readonly string[] = Object.freeze([
-  '/today',
-  '/approvals',
-  '/chat',
-  '/team',
-  '/machines',
-  '/dev',
-  '/me',
-])
-
-/** Where Octy opens: the root and sign-in send you here. */
-export const OCTY_HOME = '/today'
-
-/** One open conversation: `/chat/<workspace id>/<conversation id>`. */
-const REMOTE_CONVERSATION_PATH = /^\/chat\/[^/]+\/[^/]+$/
-
-export function isRemoteDocumentPath(pathname: string): boolean {
-  const path = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
-  return REMOTE_DOCUMENT_PATHS.includes(path) || REMOTE_CONVERSATION_PATH.test(path)
 }
 
 /**

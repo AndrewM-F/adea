@@ -7,7 +7,7 @@ import { RelaySessionPanel } from '@adea-ai/workspace-ui/relay-session-panel'
 import { remoteClient } from '../../lib/remote-client'
 import { ApprovalRow, ApprovalsState, useRemoteApprovals } from './remote-approvals-view'
 import { RefreshButton } from './remote-machines-view'
-import { RemotePageHeader, RemoteSection } from './remote-shell'
+import { RemotePage, RemoteSection } from './shell/remote-page'
 
 /**
  * Approvals (Octy Mobile A1–A3, A6–A8). Every effect a running agent waits on, across the
@@ -17,11 +17,11 @@ import { RemotePageHeader, RemoteSection } from './remote-shell'
 export function ApprovalsPage() {
   const { approvals, refetch } = useRemoteApprovals()
   return (
-    <>
-      <RemotePageHeader
-        title="Approvals"
-        action={<RefreshButton busy={approvals.loading} onRefresh={() => void refetch()} />}
-      />
+    <RemotePage
+      title="Approvals"
+      back="/home"
+      actions={<RefreshButton busy={approvals.loading} onRefresh={() => void refetch()} />}
+    >
       <ApprovalsState approvals={approvals} refetch={() => void refetch()}>
         {(read) => {
           const waiting = () =>
@@ -69,6 +69,6 @@ export function ApprovalsPage() {
           )
         }}
       </ApprovalsState>
-    </>
+    </RemotePage>
   )
 }

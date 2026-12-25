@@ -1,15 +1,57 @@
-# Adea Mobile
+# Octy for iPhone and Android
 
-The mobile target is a thin Capacitor shell around the canonical web
-application. The Solid application, domain logic, data contracts, state, and
-UI are shared with `apps/web`. The 3D scenes live in the private Agent Sim
-engine and are unavailable in this shell.
+A thin Capacitor shell around the deployed web client in `apps/web`. The web client owns every
+screen, all state and all data; this folder owns the app's identity, its permissions, its links and
+the page shown when the web client cannot load.
 
-Set `ADEA_WEB_URL` to the deployed web origin before running `bun run sync`
-or opening a native platform. Native plugins belong here as focused capability
-adapters; the web app remains the only owner of UI, state, and data.
+## Builds
 
-After Android sync or update, the Capacitor lifecycle hooks normalize the generated
-Gradle dependency path to the mobile package's node_modules entry. This keeps
-versioned Bun caches and machine-local cache paths out of the Android project.
-Run bun run sync after installing the frozen workspace lockfile.
+`src/channels.ts` is the one list of builds. `OCTY_CHANNEL` picks one (`dev` unless set).
+
+| Channel      | App id                  | Name         | Links             | Opens                                      |
+| ------------ | ----------------------- | ------------ | ----------------- | ------------------------------------------ |
+| `dev`        | `dev.adea.octy.dev`     | Octy Dev     | `octy-dev://`     | `OCTY_WEB_URL`, or `http://localhost:3000` |
+| `preview`    | `dev.adea.octy.preview` | Octy Preview | `octy-preview://` | `OCTY_WEB_URL` (https), or octy.ink        |
+| `production` | `dev.adea.octy`         | Octy         | `octy://`         | `https://octy.ink` only                    |
+
+```sh
+bun install
+bun run --cwd apps/mobile sync            # both platforms
+bun run --cwd apps/mobile android:debug   # an APK in android/app/build/outputs/apk/debug
+bun run --cwd apps/mobile open ios        # Xcode
+```
+
+The Capacitor CLI needs Node 24 or later. Android builds need JDK 21 and the Android SDK (platform
+37). The Android emulator reaches this computer at `http://10.0.2.2:<port>`.
+
+`sync` writes the chosen build's id, name and version to files Gradle and Xcode read (not committed),
+and rewrites the plugin paths Capacitor generates so no versioned Bun cache path is committed.
+
+## What the app may do
+
+- It opens one origin. Plugins answer that origin only, and any other link opens in the browser.
+- Plugins: `app` (links, Android's back button) and `haptics`. Camera, files, microphone and sharing
+  use the web's own controls, with the permission texts declared here.
+- Sign-in is Octy's own page on that origin, so there is no OAuth redirect to protect. The session is
+  an HttpOnly cookie in the app's private storage, and Android backups are off.
+- Links open Octy's own pages only (`deepLinkPath` in `apps/web/src/lib/native/shell.ts`).
+
+## Versions
+
+The app adds `OctyShell/<bridge version> (<channel>)` to its user agent. Raise `BRIDGE_VERSION` when a
+plugin is added or changes. The web client asks for an update when the app is older than its
+`MIN_BRIDGE_VERSION`, so raise that only after the stores carry the new app.
+
+The interface updates with each web deploy, and rolling that deploy back rolls the interface back.
+Native code changes only through a new signed build; there is no over-the-air native update. To undo
+one, release the earlier code with a higher version.
+
+## Signing
+
+Android release builds sign when `OCTY_ANDROID_KEYSTORE`, `OCTY_ANDROID_KEYSTORE_PASSWORD`,
+`OCTY_ANDROID_KEY_ALIAS` and `OCTY_ANDROID_KEY_PASSWORD` are set, and stay unsigned otherwise. iOS
+signs in Xcode with the chosen team.
+
+Web links open the app only when the web Worker knows who signs it: set `OCTY_APPLE_TEAM_ID` and
+`OCTY_ANDROID_CERT_SHA256` (SHA-256 fingerprints, separated by commas). Until then the Worker answers
+404 for both association files and links open in the browser.

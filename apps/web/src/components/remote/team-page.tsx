@@ -15,7 +15,7 @@ import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { RemoteSignedOutError } from '../../lib/remote-machines'
 import { loadRemoteTeams, type RemoteTeam } from '../../lib/remote-team'
 import { RefreshButton } from './remote-machines-view'
-import { RemotePageHeader, RemoteSection } from './remote-shell'
+import { RemotePage, RemoteSection } from './shell/remote-page'
 
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', member: 'Member' } as const
 
@@ -73,11 +73,11 @@ function WorkspaceTeam(props: { team: RemoteTeam }) {
 export function TeamPage() {
   const [teams, { refetch }] = createAsyncResource(loadRemoteTeams)
   return (
-    <>
-      <RemotePageHeader
-        title="Team"
-        action={<RefreshButton busy={teams.loading} onRefresh={() => void refetch()} />}
-      />
+    <RemotePage
+      title="People and agents"
+      back="/settings"
+      actions={<RefreshButton busy={teams.loading} onRefresh={() => void refetch()} />}
+    >
       <Switch>
         <Match when={teams.error instanceof RemoteSignedOutError}>
           <EmptyState
@@ -85,7 +85,7 @@ export function TeamPage() {
             title="Signed out"
             detail="Sign in again to see your team."
             actionLabel="Sign in"
-            action={() => window.location.assign('/auth/sign-in?returnTo=%2Fteam')}
+            action={() => window.location.assign('/auth/sign-in?returnTo=%2Fsettings%2Fteam')}
           />
         </Match>
         <Match when={teams.error}>
@@ -115,6 +115,6 @@ export function TeamPage() {
           )}
         </Match>
       </Switch>
-    </>
+    </RemotePage>
   )
 }

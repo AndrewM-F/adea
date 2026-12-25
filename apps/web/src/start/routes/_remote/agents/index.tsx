@@ -1,13 +1,13 @@
 import { ClientOnly, createFileRoute } from '@tanstack/solid-router'
 
-import { MePage } from '../../../components/remote/me-page'
+import { AgentsPage } from '../../../../components/remote/agents-page'
 
-export const Route = createFileRoute('/_remote/me')({
-  head: () => ({ meta: [{ title: 'Account | Octy' }] }),
+export const Route = createFileRoute('/_remote/agents/')({
+  head: () => ({ meta: [{ title: 'Agents | Octy' }] }),
   // Browser only, like the frame around it: the server build drops ClientOnly children.
   component: () => (
     <ClientOnly>
-      <MePage />
+      <AgentsPage />
     </ClientOnly>
   ),
 })

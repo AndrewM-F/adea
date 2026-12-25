@@ -112,7 +112,7 @@ describe('request runner', () => {
     expect(serves('/api/v1/workspaces/w/guest-shares/s/feedback')).toBe(false)
     expect(serves('/api/v1/workspaces/w/channels/c/guest-shares')).toBe(false)
     expect(serves('/api/v1/workspaces/w/relay/keyring')).toBe(true)
-    expect(serves('/today')).toBe(true)
+    expect(serves('/home')).toBe(true)
     expect(serves('/api/v1/workspaces/w/channels/a%20b')).toBe(true)
   })
 

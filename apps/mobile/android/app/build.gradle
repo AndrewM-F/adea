@@ -1,14 +1,27 @@
 apply plugin: 'com.android.application'
 
+// The build's id, name, link scheme and version, from `bun run channel` (src/channels.ts).
+def channelFile = rootProject.file('channel.properties')
+if (!channelFile.exists()) throw new GradleException('Run "bun run sync" in apps/mobile first')
+def channel = new Properties()
+channelFile.withInputStream { channel.load(it) }
+
+// A release is signed only when the lane supplies all four values; without them it stays unsigned.
+def signing = ['OCTY_ANDROID_KEYSTORE', 'OCTY_ANDROID_KEYSTORE_PASSWORD', 'OCTY_ANDROID_KEY_ALIAS', 'OCTY_ANDROID_KEY_PASSWORD']
+        .collectEntries { [it, System.getenv(it)] }
+def signed = signing.values().every { it }
+
 android {
-    namespace = "com.adea.mobile"
+    namespace = "dev.adea.octy"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.adea.mobile"
+        applicationId channel['OCTY_APP_ID']
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode channel['OCTY_BUILD'].toInteger()
+        versionName channel['OCTY_VERSION']
+        resValue 'string', 'app_name', channel['OCTY_APP_NAME']
+        manifestPlaceholders = [octyScheme: channel['OCTY_SCHEME'], octyHost: channel['OCTY_HOST']]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,17 +29,25 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    buildFeatures {
+        resValues = true
+    }
+    signingConfigs {
+        if (signed) {
+            release {
+                storeFile file(signing['OCTY_ANDROID_KEYSTORE'])
+                storePassword signing['OCTY_ANDROID_KEYSTORE_PASSWORD']
+                keyAlias signing['OCTY_ANDROID_KEY_ALIAS']
+                keyPassword signing['OCTY_ANDROID_KEY_PASSWORD']
+            }
+        }
+    }
     buildTypes {
         release {
+            if (signed) signingConfig = signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
-    }
-}
-
-repositories {
-    flatDir{
-        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
     }
 }
 
@@ -39,7 +60,6 @@ dependencies {
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
-    implementation project(':capacitor-cordova-android-plugins')
 }
 
 apply from: 'capacitor.build.gradle'

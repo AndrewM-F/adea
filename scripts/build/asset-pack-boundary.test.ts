@@ -26,7 +26,7 @@ describe('asset pack boundary', () => {
 
   test('never tracks fetched or generated asset trees', async () => {
     // vendor/assets is gone with the engine move; apps/*/public/assets holds
-    // only synced protocol manifests. apps/mobile/www keeps its placeholder.
+    // only synced protocol manifests. apps/mobile/www holds only the offline page.
     const offenders = (await trackedFiles()).filter((file) => {
       if (file === 'vendor/assets' || file.startsWith('vendor/assets/')) return true
       if (/(^|\/)public\/assets(\/|$)/.test(file)) return true

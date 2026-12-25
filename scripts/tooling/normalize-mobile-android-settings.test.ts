@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import {
   normalizeAndroidSettings,
   normalizeMobileAndroidSettings,
+  normalizeSwiftPackage,
 } from './normalize-mobile-android-settings.ts'
 
 const stable =
@@ -28,6 +29,20 @@ describe('portable Capacitor Android settings', () => {
       expect(normalizeAndroidSettings(output)).toBe(output)
     })
   }
+  test('keeps plugin projects and Swift packages at their dependency entries', () => {
+    const cache = '../../../node_modules/.bun/@capacitor+app@9.0.2+hash/node_modules/@capacitor/app'
+    const gradle = `${generated('x')}project(':capacitor-app').projectDir = new File('${cache}/android')\n`
+    expect(normalizeAndroidSettings(gradle)).toContain(
+      "project(':capacitor-app').projectDir = new File('../node_modules/@capacitor/app/android')"
+    )
+    const local = '.package(name: "capacitor-ios", path: "symlinks/capacitor-ios")'
+    const swift = normalizeSwiftPackage(
+      `${local},\n.package(name: "CapacitorApp", path: "../../${cache}")`
+    )
+    expect(swift).toBe(
+      `${local},\n.package(name: "CapacitorApp", path: "../../../node_modules/@capacitor/app")`
+    )
+  })
   test('fails closed when generator format changes or duplicates the project', () => {
     expect(() => normalizeAndroidSettings("include ':capacitor-android'\n")).toThrow()
     expect(() => normalizeAndroidSettings(generated('one') + generated('two'))).toThrow()

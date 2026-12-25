@@ -32,6 +32,16 @@ html {
   font-size: 16px;
 }
 
+/* Octy on a phone (components/remote): the visible height, which lib/remote-viewport.ts lowers while
+   an on-screen keyboard covers the page, and the room a notch needs above the top bar. */
+:root {
+  --octy-viewport: 100dvh;
+}
+
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
 .browser-auth-success-mark {
   display: grid;
   width: 3rem;

@@ -5,6 +5,7 @@ import { Effect } from 'effect'
 import { prepareDatabaseMetadata, readRuntimeNodeServiceTrust } from '@adea-ai/db'
 import { PI_DEVICE_RELAY_CONNECT_PATH } from '@adea-ai/types/pi-device-relay'
 
+import { movedRemotePath, OCTY_HOME } from '../lib/remote-navigation'
 import { WORKSPACE_LANE } from '../lib/workspace-lane'
 import { captureWaitUntil } from '../server/background-task'
 import { provideRequestDatabase } from '../server/database'
@@ -30,6 +31,7 @@ import { requestDatabaseOpener } from '../server/effect/database'
 import { runtimeEnvironment } from '../server/effect/runtime-config'
 import { runEffectRequestStep, runWriteRequest } from '../server/effect/boundary'
 import { runWithGateRequest } from '../server/gate-request-context'
+import { appLinkAssociation } from './app-links.ts'
 import {
   documentGate,
   failure,
@@ -37,7 +39,6 @@ import {
   guestDocumentPolicy,
   guestLinkOrigin,
   guestOriginRequest,
-  OCTY_HOME,
   remoteDocumentPolicy,
   rootDocumentPolicy,
   stripEntryAccessHeader,
@@ -118,6 +119,8 @@ async function handleRequest(request: Request, opts: ServerEntryOptions): Promis
       { request, mapping: (error: never): Response => error }
     )
   }
+  const appLinks = appLinkAssociation(request, runtimeEnvironment())
+  if (appLinks) return appLinks
   // OAuth discovery for provider connectors signing in to Adea's MCP server (#387). Loaded on
   // first use so the relay's crypto stays out of isolate startup.
   if (new URL(request.url).pathname.startsWith('/.well-known/oauth-')) {
@@ -136,6 +139,13 @@ async function handleRequest(request: Request, opts: ServerEntryOptions): Promis
     let forwarded = stripped
     let gateCookies: string[] = []
     const readable = stripped.method === 'GET' || stripped.method === 'HEAD'
+    // Links in mail, bookmarks and older desktop versions name Octy's earlier paths.
+    const moved = readable ? movedRemotePath(pathname) : null
+    if (moved)
+      return new Response(null, {
+        status: 307,
+        headers: { 'Cache-Control': 'private, no-store', Location: `${moved}${search}` },
+      })
     const gated = readable ? documentGate(pathname, WORKSPACE_LANE) : null
     if (gated) {
       // Start's request storage does not exist yet at entry time, so the gate
@@ -151,7 +161,7 @@ async function handleRequest(request: Request, opts: ServerEntryOptions): Promis
         )
       )
       gateCookies = gate.cookies
-      // On octy.ink the root is only a way in: it opens Today.
+      // On octy.ink the root is only a way in: it opens Home.
       const octyRoot = gated === 'octy' && pathname === '/'
       if (gate.result === 'sign-in' || octyRoot) {
         // Carry the requested page and search through sign-in so a deep link

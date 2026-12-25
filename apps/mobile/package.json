@@ -4,19 +4,23 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "shell:dev": "cap open",
-    "shell:build": "cap sync",
     "sync": "cap sync",
-    "add:android": "cap add android",
-    "add:ios": "cap add ios",
+    "open": "cap open",
+    "channel": "node scripts/write-channel.ts",
+    "android:debug": "cap sync android && cd android && ./gradlew assembleDebug",
+    "android:release": "cap sync android && cd android && ./gradlew bundleRelease",
     "lint": "bun lint",
     "typecheck": "bun check -p tsconfig.json",
+    "test": "bun test test/*.test.ts",
+    "capacitor:copy:before": "node scripts/write-channel.ts",
     "capacitor:sync:after": "node ../../scripts/tooling/normalize-mobile-android-settings.ts",
     "capacitor:update:after": "node ../../scripts/tooling/normalize-mobile-android-settings.ts"
   },
   "dependencies": {
     "@capacitor/android": "9.2.0",
+    "@capacitor/app": "9.0.2",
     "@capacitor/core": "9.2.0",
+    "@capacitor/haptics": "9.0.0",
     "@capacitor/ios": "9.2.0"
   },
   "devDependencies": {

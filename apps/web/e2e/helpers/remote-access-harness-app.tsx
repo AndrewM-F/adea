@@ -11,13 +11,16 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { render } from '@solidjs/web'
 
 import { ApprovalsPage } from '../../src/components/remote/approvals-page'
-import { ChatPage } from '../../src/components/remote/chat-page'
+import { AgentsPage } from '../../src/components/remote/agents-page'
+import { ConnectionsPage } from '../../src/components/remote/connections/connections-page'
 import { ConversationPage } from '../../src/components/remote/conversation-page'
 import { MachinesPage } from '../../src/components/remote/machines-page'
-import { MePage } from '../../src/components/remote/me-page'
+import { NativeApp } from '../../src/components/remote/native/native-app'
 import { RemoteShell } from '../../src/components/remote/remote-shell'
+import { SettingsPage } from '../../src/components/remote/settings-page'
+import { TasksPage } from '../../src/components/remote/tasks-page'
 import { TeamPage } from '../../src/components/remote/team-page'
-import { TodayPage } from '../../src/components/remote/today-page'
+import { HomePage } from '../../src/components/remote/home-page'
 import { remoteClient } from '../../src/lib/remote-client'
 
 /**
@@ -82,29 +85,33 @@ client.answerLeadApproval = async (workspaceId, request) => {
 
 const root = createRootRoute({
   component: () => (
-    <RemoteShell>
-      <Outlet />
-    </RemoteShell>
+    <NativeApp>
+      <RemoteShell>
+        <Outlet />
+      </RemoteShell>
+    </NativeApp>
   ),
 })
 const conversation = createRoute({
   getParentRoute: () => root,
-  path: '/chat/$workspaceId/$channelId',
+  path: '/agents/$workspaceId/$channelId',
   component: () => {
     const params = conversation.useParams()
     return <ConversationPage workspaceId={params().workspaceId} channelId={params().channelId} />
   },
 })
 const routeTree = root.addChildren([
-  createRoute({ getParentRoute: () => root, path: '/today', component: TodayPage }),
+  createRoute({ getParentRoute: () => root, path: '/home', component: HomePage }),
   createRoute({ getParentRoute: () => root, path: '/approvals', component: ApprovalsPage }),
-  createRoute({ getParentRoute: () => root, path: '/chat', component: ChatPage }),
+  createRoute({ getParentRoute: () => root, path: '/agents', component: AgentsPage }),
   conversation,
-  createRoute({ getParentRoute: () => root, path: '/team', component: TeamPage }),
+  createRoute({ getParentRoute: () => root, path: '/settings/team', component: TeamPage }),
   createRoute({ getParentRoute: () => root, path: '/machines', component: MachinesPage }),
-  createRoute({ getParentRoute: () => root, path: '/me', component: MePage }),
+  createRoute({ getParentRoute: () => root, path: '/settings', component: SettingsPage }),
+  createRoute({ getParentRoute: () => root, path: '/tasks', component: TasksPage }),
+  createRoute({ getParentRoute: () => root, path: '/connections', component: ConnectionsPage }),
 ])
-const start = new URLSearchParams(window.location.search).get('page') ?? '/today'
+const start = new URLSearchParams(window.location.search).get('page') ?? '/home'
 const router = createRouter({
   routeTree,
   history: createMemoryHistory({ initialEntries: [start] }),

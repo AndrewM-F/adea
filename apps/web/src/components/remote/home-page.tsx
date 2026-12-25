@@ -5,31 +5,29 @@ import { ItemGroup } from '@adea-ai/ui/components/ui/item'
 
 import { ApprovalRow, useRemoteApprovals } from './remote-approvals-view'
 import { MachineRow, MachinesState, RefreshButton, useRemoteMachines } from './remote-machines-view'
-import { RemotePageHeader, RemoteSection } from './remote-shell'
+import { RemotePage, RemoteSection } from './shell/remote-page'
 
 /**
- * Today (Octy Mobile S4–S7): what needs you first, then whether your machines can be reached. The
- * morning mission joins once agent chat reaches the browser. Approvals that cannot be read here
+ * Home: what needs you first, then whether your machines can be reached. Approvals that cannot be read here
  * stay quiet; the Approvals page explains why.
  */
-export function TodayPage() {
+export function HomePage() {
   const { machines, refetch } = useRemoteMachines()
   const { approvals, refetch: refetchApprovals } = useRemoteApprovals()
   const waiting = () => (approvals.error ? [] : (approvals.latest?.approvals ?? []))
   return (
-    <>
-      <RemotePageHeader
-        title="Today"
-        action={
-          <RefreshButton
-            busy={machines.loading || approvals.loading}
-            onRefresh={() => {
-              void refetch()
-              void refetchApprovals()
-            }}
-          />
-        }
-      />
+    <RemotePage
+      title="Home"
+      actions={
+        <RefreshButton
+          busy={machines.loading || approvals.loading}
+          onRefresh={() => {
+            void refetch()
+            void refetchApprovals()
+          }}
+        />
+      }
+    >
       <Show when={waiting().length > 0}>
         <RemoteSection title="Needs you" count={waiting().length}>
           <ItemGroup listLabel="Needs you">
@@ -72,6 +70,6 @@ export function TodayPage() {
           )
         }}
       </MachinesState>
-    </>
+    </RemotePage>
   )
 }
