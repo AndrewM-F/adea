@@ -155,7 +155,7 @@ const TASK_NAMESPACE = ['http', '//schemas.microsoft.com/windows/2004/02/mit/tas
  * byte order mark, the encoding schtasks reads a task XML in.
  */
 export function windowsTaskXml(
-  input: Readonly<{ script: string; user: string | undefined }>
+  input: Readonly<{ script: string; user: string | undefined; systemRoot?: string | undefined }>
 ): Uint8Array {
   const user = input.user ? `<UserId>${xmlEscape(input.user)}</UserId>` : ''
   const xml = [
@@ -178,12 +178,15 @@ export function windowsTaskXml(
     '    <Hidden>false</Hidden>',
     '    <RunOnlyIfIdle>false</RunOnlyIfIdle>',
     '    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>',
+    // Task Scheduler runs a task at 7 unless told otherwise: below normal CPU with low disk and
+    // memory priority, which serve's Pi host and terminals would inherit. 5 is an ordinary process.
+    '    <Priority>5</Priority>',
     '    <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>',
     '  </Settings>',
     '  <Actions Context="Author">',
-    // The path is the whole element, so a space in it (the default `Adea CLI` data directory)
-    // needs no command-line quoting.
-    `    <Exec><Command>${xmlEscape(input.script)}</Command></Exec>`,
+    // Run bare, the script opens a terminal window on the desktop: closing it ends serve, and
+    // opening it holds every start up by about a second. conhost gives it a console with no window.
+    `    <Exec><Command>${xmlEscape(win32.join(windowsSystem32(input.systemRoot), 'conhost.exe'))}</Command><Arguments>${xmlEscape(`--headless "${input.script}"`)}</Arguments></Exec>`,
     '  </Actions>',
     '</Task>',
     '',
@@ -332,7 +335,14 @@ export function servicePlan(
         '',
       ].join('\r\n'),
       files: [
-        { path: taskXml, contents: windowsTaskXml({ script: path, user: input.windowsUser }) },
+        {
+          path: taskXml,
+          contents: windowsTaskXml({
+            script: path,
+            user: input.windowsUser,
+            systemRoot: input.systemRoot,
+          }),
+        },
       ],
       // `/Run` does nothing while the task runs, so a running one is ended first.
       replace: [[schtasks, '/End', '/TN', WINDOWS_TASK]],

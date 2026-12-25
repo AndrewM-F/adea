@@ -172,16 +172,22 @@ describe('the Windows logon task', () => {
       '<Principal id="Author"><UserId>PC\\a b</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>'
     )
     expect(xml).not.toContain('HighestAvailable')
-    // The script path, spaces included, is the whole Command element: nothing to split it.
-    expect(xml).toContain(`<Exec><Command>${plan.path}</Command></Exec>`)
+    // No terminal window on the desktop; the script path is quoted, spaces included.
+    expect(xml).toContain(
+      `<Exec><Command>D:\\Win\\System32\\conhost.exe</Command><Arguments>--headless &quot;${plan.path}&quot;</Arguments></Exec>`
+    )
     expect(plan.path).toContain('Adea CLI')
     // Serve runs on; the default limit would end it after 72 hours.
     expect(xml).toContain('<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>')
+    // An ordinary process: Task Scheduler's own default is below normal.
+    expect(xml).toContain('<Priority>5</Priority>')
   })
 
   test('names in the XML are escaped, and schtasks defaults to C:\\Windows', () => {
     const xml = decode(windowsTaskXml({ script: 'C:\\A&B <x>\\service.cmd', user: 'PC\\o"k' }))
-    expect(xml).toContain('<Command>C:\\A&amp;B &lt;x&gt;\\service.cmd</Command>')
+    expect(xml).toContain(
+      '<Arguments>--headless &quot;C:\\A&amp;B &lt;x&gt;\\service.cmd&quot;</Arguments>'
+    )
     expect(xml).toContain('<UserId>PC\\o&quot;k</UserId>')
     const plan = servicePlan({ platform: 'win32', command, dataDir })
     expect(plan.start[0]![0]).toBe(SCHTASKS)
