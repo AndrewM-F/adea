@@ -27,6 +27,7 @@ import {
 import { createRoamGroup, unreadInGroup } from './roam-group'
 import { createRoamRoutes } from './roam-routes'
 import { ROAM_TURN_HOST, type RoamTurns } from './roam-turns'
+import { isRoamHost, machineOfHost } from './turn-host'
 import { SQLiteError } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 
@@ -296,15 +297,6 @@ type AgentModelsPort = Pick<
   AgentHqModelConnectionsClient,
   'listModelConnections' | 'getWorkspaceModelDefaults' | 'resolveWorkspaceModelSelection'
 >
-
-/** A turn's `host` for Pi Roam: `ROAM_TURN_HOST` here, and with a paired machine's id after it there. */
-const isRoamHost = (host: string): boolean =>
-  host === ROAM_TURN_HOST || host.startsWith(`${ROAM_TURN_HOST}:`)
-/** The paired machine a turn's `host` names, in its Pi host or its Roam; null for this machine. */
-const machineOfHost = (host: string): string | null => {
-  if (!isRoamHost(host)) return host
-  return host === ROAM_TURN_HOST ? null : host.slice(ROAM_TURN_HOST.length + 1)
-}
 
 /** The directly paired machine that runs turns, when one is chosen (local-agent/direct-host.ts). */
 export type DirectLeadHost = Readonly<{
@@ -959,7 +951,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const machine = choice.kind === 'direct' ? choice.id : null
     const roam = machine === null ? ROAM_TURN_HOST : `${ROAM_TURN_HOST}:${machine}`
     const earlier = store.latestLeadTurn(channelId, agentId)
-    if (earlier) return earlier.host && isRoamHost(earlier.host) ? roam : machine
+    if (earlier) return isRoamHost(earlier.host) ? roam : machine
     const named = requested.requestedModelSelections || requested.requestedFundingSource
     return options.roamTurns?.on() && ready && !named ? roam : machine
   }
@@ -1795,7 +1787,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
   ): Promise<Readonly<{ text: string; seen: number }>> {
     const last = store
       .channelLeadTurns(channel.id, TURN_HISTORY_MESSAGES)
-      .filter((entry) => entry.agentId === agentId && entry.status.state === 'completed')
+      // On another machine the agent has another session, which was told nothing yet.
+      .filter(
+        (entry) =>
+          entry.agentId === agentId &&
+          entry.host === turn.host &&
+          entry.status.state === 'completed'
+      )
       .map((entry) => ({
         sequence: store.message(entry.messageId)?.sequence ?? 0,
         seen: entry.delivery?.groupSeen ?? 0,

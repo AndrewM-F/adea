@@ -752,8 +752,9 @@ add `external` (`delivery`, `failureCode`, `late`) from the relay's own record o
 
 ### A group of this computer on Pi Roam (#460)
 
-With `roamTurns` on (off by default), a group kept on this computer answers from Pi Roam. Each agent
-has a Roam session of its own, and Roam knows nothing of the group, so the order and the shared
+With `roamTurns` on (off by default), a group kept on this computer answers from Pi Roam, here or on
+the paired machine an agent is set to run on. Each agent has a Roam session of its own on each
+machine, and Roam knows nothing of the group, so the order and the shared
 context are kept here (`local-agent/roam-group.ts`).
 
 - **Order.** The agents one message addresses answer in the order it names them, each reading the
