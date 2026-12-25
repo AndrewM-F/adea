@@ -369,6 +369,10 @@ group one per person who asks. A direct conversation that becomes a group
 starts new sessions, so what its agent was told before the others joined never
 answers them.
 
+A person's newer message in a group withdraws the turns they asked for that have not answered yet, and
+cancelling a turn withdraws it too. The asker's open window tells the machine to stop the run, and the
+server withholds an answer that still arrives, unless another live request waits for the same run.
+
 What keeps a removed group member out today is the server, not the key:
 
 - Every group read (history, search, replies, addressed-turn replay) is gated

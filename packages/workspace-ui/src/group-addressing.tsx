@@ -66,6 +66,7 @@ import type {
 } from './group-audience'
 import { GroupLeadTurnRun } from './group-lead-turn-run'
 import { createStandingToast, type StandingToast } from './standing-toast'
+import { createWithdrawnTurnStopper } from './withdrawn-turns'
 
 // The manage dialog loads from the module that holds every group dialog, only once someone opens it.
 const GroupManageDialog = lazy(() =>
@@ -460,6 +461,19 @@ export function GroupAddressingController(props: {
     (answered, previous) => {
       if (previous !== undefined && answered > previous) props.onTimelineChange?.()
     }
+  )
+
+  // A turn this person withdrew still runs on the machine until it is told to stop. A group kept on
+  // this computer stops it as part of the cancel.
+  const stopWithdrawn = createWithdrawnTurnStopper({
+    stop: (intentId) => props.client.cancelLeadTurn(props.workspaceId, intentId),
+  })
+  createEffect(
+    () => ({
+      list: props.channel.groupTurns === 'every_addressed_agent' ? [] : turns(),
+      userId: props.currentUserId,
+    }),
+    ({ list, userId }) => stopWithdrawn(list, userId)
   )
 
   // A new human message supersedes live turns in the same transaction as the post: read again.
