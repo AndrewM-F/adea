@@ -534,6 +534,25 @@ export function forwardWindowKeys(
   })
 }
 
+/** How tall a widget or Settings page is whose content only fills what it is given, in CSS pixels. */
+const FILLED_HEIGHT = 240
+
+/**
+ * How tall `root` is with its content. Content that is as tall as its container (`height: 100%`)
+ * leaves a root that follows it at nothing, so that root gets a height for it to fill.
+ */
+export function contentHeight(root: HTMLElement): number {
+  const { height } = root.getBoundingClientRect()
+  if (height > 0 || root.childElementCount === 0) return height
+  root.style.height = `${FILLED_HEIGHT}px`
+  const fills = [...root.querySelectorAll('*')].some(
+    (element) => element.getBoundingClientRect().height >= FILLED_HEIGHT
+  )
+  if (fills) return FILLED_HEIGHT
+  root.style.height = 'auto'
+  return 0
+}
+
 /**
  * Boots the frame: the frame document's bootstrap calls this with the port and init the window
  * sent. Resolves once the view is drawn (or the description or command is done).
@@ -617,9 +636,14 @@ export async function startAppFrame(
         overscrollBehavior: 'auto',
       })
       root.style.height = 'auto'
-      new ResizeObserver(() =>
-        send({ type: 'height', height: root.getBoundingClientRect().height })
-      ).observe(root)
+      const measure = () => send({ type: 'height', height: contentHeight(root) })
+      new ResizeObserver(measure).observe(root)
+      // A root given a height keeps it whatever it holds, so content that changes is measured anew.
+      new MutationObserver(() => {
+        if (root.style.height === 'auto') return
+        root.style.height = 'auto'
+        measure()
+      }).observe(root, { childList: true, subtree: true })
     }
     // The frame goes with its view, so this is the app's last word: what its views do on cleanup
     // (save a draft) runs here, as it does for an app in the window.

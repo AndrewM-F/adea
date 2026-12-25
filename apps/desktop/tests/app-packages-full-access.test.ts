@@ -157,6 +157,10 @@ describe('Full access', () => {
     await host.refresh()
     expect(host.state().apps.find((app) => app.id === ID)?.installed).toBeUndefined()
     expect(host.state().revoked).toEqual([{ id: ID, name: 'Probe', reason: 'unsafe' }])
+    // Once the App Library said so, it is not news on the next visit.
+    expect(host.removalsSeen().revoked).toEqual([
+      { id: ID, name: 'Probe', reason: 'unsafe', seen: true },
+    ])
     await host.install({ source: 'team', id: ID, grants: [] })
     expect(fullAccess()).toBe(false)
   })

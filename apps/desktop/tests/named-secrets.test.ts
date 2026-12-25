@@ -69,6 +69,40 @@ describe('secrets kept by name', () => {
   })
 })
 
+describe('where an entry holds little', () => {
+  const ENTRY = 2_560
+  const long = (size: number) => Buffer.from(`fake ${'ü'.repeat(size)} end`)
+
+  test('a longer secret is kept in parts, and nothing of it stays once it goes', () => {
+    const { ask, items } = memoryKeyring()
+    const open = () => createNamedSecretStore(ask, Date.now, ENTRY)
+    open().set(SERVICE, NAME, long(5_000))
+    expect(items.size).toBeGreaterThan(4)
+    for (const value of items.values()) expect(Buffer.byteLength(value)).toBeLessThanOrEqual(ENTRY)
+    expect(open().get(SERVICE, NAME)).toEqual(long(5_000))
+    open().set(SERVICE, NAME, long(2_000))
+    expect(items.size).toBe(3)
+    expect(open().get(SERVICE, NAME)).toEqual(long(2_000))
+    open().set(SERVICE, NAME, Buffer.from('fake short'))
+    expect([...items.values()]).toEqual(['fake short'])
+    open().set(SERVICE, NAME, long(5_000))
+    open().delete(SERVICE, NAME)
+    expect(items.size).toBe(0)
+  })
+
+  test('one that could not be saved whole leaves the old one', () => {
+    const { ask, items } = memoryKeyring()
+    createNamedSecretStore(ask, Date.now, ENTRY).set(SERVICE, NAME, Buffer.from('fake old'))
+    let writes = 0
+    const full: Ask = (request) =>
+      request.action === 'set' && ++writes > 2 ? { ok: false } : ask(request)
+    const store = createNamedSecretStore(full, Date.now, ENTRY)
+    expect(() => store.set(SERVICE, NAME, long(5_000))).toThrow('refused to set')
+    expect(store.get(SERVICE, NAME)?.toString()).toBe('fake old')
+    expect(items.size).toBe(1)
+  })
+})
+
 test('the boot store refuses a name no service holds', async () => {
   if (process.platform === 'darwin') return
   const items = new Map<string, string>()

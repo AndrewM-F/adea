@@ -8,7 +8,14 @@ import { createSignal } from 'solid-js'
 
 import { guardedIcon } from './app-icon'
 import type { ComponentNode, ComponentSlot, FileIconMaps } from './component-tree'
-import type { AppDefinition, AppIcon, AppOrigin, AppSettingsPage, AppWidget } from './define'
+import type {
+  AppCommand,
+  AppDefinition,
+  AppIcon,
+  AppOrigin,
+  AppSettingsPage,
+  AppWidget,
+} from './define'
 
 export type RegisteredApp = AppDefinition & Readonly<{ origin: AppOrigin }>
 
@@ -132,6 +139,13 @@ export function widgetContributions(
   from: readonly RegisteredApp[] = registeredApps()
 ): readonly AppContribution<AppWidget>[] {
   return collect(from, (app) => app.widgets)
+}
+
+/** What the apps in `from` do without their views, in registration order. */
+export function commandContributions(
+  from: readonly RegisteredApp[] = registeredApps()
+): readonly AppContribution<AppCommand>[] {
+  return collect(from, (app) => app.commands)
 }
 
 /**

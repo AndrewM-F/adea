@@ -185,6 +185,7 @@ import {
   workspaceAccentRoles,
 } from '@adea-ai/app-ui/components/workspace-accent'
 import { paintAccentRoles } from '@adea-ai/ui/lib/accent-roles'
+import { provideAppCommands, runAppCommand } from '@adea-ai/workspace-ui/app-commands'
 import {
   appsTurnedOffByReset,
   enabledWorkspaceApps,
@@ -243,6 +244,7 @@ import { installWindowDragRegions } from '../lib/window-drag-regions'
 import { createRestoredWorkspaceOpener } from '../lib/open-restored-workspace'
 import { createWorkspaceSelectionAuthorityGuard } from '../lib/workspace-selection-authority'
 import { StartingAppView } from './starting-app-view'
+import { commandForKeys } from '../lib/app-command-keys'
 import { createInstalledAppProject } from '../lib/installed-app-project'
 import { createInstalledAppSidecars } from '../lib/installed-app-sidecars'
 import { createDeepLinkAttempts } from '../lib/workspace-deep-link'
@@ -1262,6 +1264,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // The app that offers the search palette over every view (Agent), while it is in the rail.
   const searchApp = () =>
     enabledWorkspaceApps(railPreferences()).find((app) => app.definition.panels?.includes('search'))
+  provideAppCommands(() =>
+    enabledWorkspaceApps(railPreferences()).map((app) => ({
+      ...app.definition,
+      origin: app.origin,
+    }))
+  )
   // Search asked for from another view: the search app's region mounts, hidden, to open its palette.
   const [searchOverView, setSearchOverView] = createSignal(false)
   const setAppEnabled = (id: WorkspaceAppId, enabled: boolean) => {
@@ -3631,6 +3639,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           }
           return
         }
+        // Last, the open app's own keys: they never take a key ADEA uses.
+        const command = commandForKeys(activeApp()?.definition, event, module)
+        if (!command) return
+        event.preventDefault()
+        runAppCommand(command)
       }
       window.addEventListener('keydown', onAppChord)
       stop = () => {

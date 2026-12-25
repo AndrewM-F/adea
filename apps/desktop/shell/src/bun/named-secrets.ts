@@ -6,6 +6,11 @@
 // ADEA's own Bun that calls it and answers, like the `security` run macOS uses. The value goes over
 // that process's stdin and stdout, never its arguments or environment. A write is read back before
 // it counts. This is the only writer, so a value is kept in memory until the next write.
+//
+// Windows Credential Manager keeps short values only, so a longer one is kept there in parts, each
+// under a name of its own, and the entry under the secret's name says how many there are.
+import { randomBytes } from 'node:crypto'
+
 import { DevAuthorityError } from '../dev-runtime/authority'
 import type { OutsideKeyringSlots, VaultKeyStore } from '../dev-runtime/vault'
 import { isolatedBunArgs } from '../isolated-bun'
@@ -18,6 +23,30 @@ const TIMEOUT_MS = 10_000
  * so a secret is found again soon after the keyring is unlocked.
  */
 const ABSENT_MS = 30_000
+
+/** The most bytes one entry holds: `CRED_MAX_CREDENTIAL_BLOB_SIZE` on Windows. */
+const ENTRY_MAX_BYTES = process.platform === 'win32' ? 5 * 512 : Infinity
+
+/** What the entry of a value in parts holds: which write made them, and how many there are. */
+const PARTS = /^adea-parts:([0-9a-f]{16}):(\d{1,3})$/
+
+/** Cuts text into pieces of at most `bytes` UTF-8 bytes, never inside a character. */
+function cut(text: string, bytes: number): readonly string[] {
+  const parts: string[] = []
+  let part = ''
+  let size = 0
+  for (const character of text) {
+    const more = Buffer.byteLength(character)
+    if (size + more > bytes) {
+      parts.push(part)
+      part = ''
+      size = 0
+    }
+    part += character
+    size += more
+  }
+  return [...parts, part]
+}
 
 // Runs under `bun -e`. It answers only `{ ok, value }`: the store's own error text may name accounts.
 // A locked Linux keyring reads as empty but refuses a write: a delete that finds nothing writes once
@@ -65,14 +94,15 @@ function askBun(request: Request): Reply {
   }
 }
 
+const keyOf = (service: string, name: string) => `${service}\u0000${name}`
+
 export function createNamedSecretStore(
   ask: (request: Request) => Reply = askBun,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  entryMaxBytes: number = ENTRY_MAX_BYTES
 ): VaultKeyStore {
   const known = new Map<string, Readonly<{ value: string | null; at: number }>>()
   const run = (request: Request): string | null => {
-    const key = `${request.service}\u0000${request.name}`
-    known.delete(key)
     const reply = ask(request)
     const value = reply.value ?? null
     if (!reply.ok || (request.action !== 'get' && value !== (request.value ?? null)))
@@ -80,21 +110,70 @@ export function createNamedSecretStore(
         'auth_required',
         `the OS credential store refused to ${request.action}`
       )
-    known.set(key, { value, at: now() })
     return value
+  }
+  const split = Number.isFinite(entryMaxBytes)
+  /** The names of the parts the entry's value says there are; none for a value kept whole. */
+  const partNames = (name: string, entry: string | null): readonly string[] => {
+    const [, write, count] = (split && entry !== null && PARTS.exec(entry)) || []
+    return Array.from({ length: Number(count ?? 0) }, (_, index) => `${name}#${write}.${index}`)
+  }
+  const removeParts = (service: string, names: readonly string[]) => {
+    for (const name of names) run({ action: 'delete', service, name })
+  }
+  const read = (service: string, name: string): string | null => {
+    const entry = run({ action: 'get', service, name })
+    const names = partNames(name, entry)
+    if (names.length === 0) return entry
+    const parts = names.map((part) => run({ action: 'get', service, name: part }))
+    return parts.includes(null) ? null : parts.join('')
+  }
+  const write = (service: string, name: string, value: string) => {
+    const old = split ? partNames(name, run({ action: 'get', service, name })) : []
+    const whole = !split || (Buffer.byteLength(value) <= entryMaxBytes && !PARTS.test(value))
+    const parts = whole ? [] : cut(value, entryMaxBytes)
+    const entry = whole ? value : `adea-parts:${randomBytes(8).toString('hex')}:${parts.length}`
+    const names = whole ? [] : partNames(name, entry)
+    try {
+      // The entry last: until then the old value is the one that counts.
+      names.forEach((part, index) =>
+        run({ action: 'set', service, name: part, value: parts[index]! })
+      )
+      run({ action: 'set', service, name, value: entry })
+    } catch (error) {
+      try {
+        removeParts(service, names)
+      } catch {
+        // The store stopped answering; the failure to save is what is said.
+      }
+      throw error
+    }
+    try {
+      removeParts(service, old)
+    } catch {
+      // The new value is saved and is the one that is read; an old part nothing names stays behind.
+    }
   }
   return {
     get(service, name) {
-      const kept = known.get(`${service}\u0000${name}`)
+      const kept = known.get(keyOf(service, name))
       const fresh = kept && (kept.value !== null || now() - kept.at < ABSENT_MS)
-      const value = fresh ? kept.value : run({ action: 'get', service, name })
+      const value = fresh ? kept.value : read(service, name)
+      if (!fresh) known.set(keyOf(service, name), { value, at: now() })
       return value === null ? undefined : Buffer.from(value, 'utf8')
     },
     set(service, name, secret) {
-      run({ action: 'set', service, name, value: secret.toString('utf8') })
+      const value = secret.toString('utf8')
+      known.delete(keyOf(service, name))
+      write(service, name, value)
+      known.set(keyOf(service, name), { value, at: now() })
     },
     delete(service, name) {
+      known.delete(keyOf(service, name))
+      // The parts first: while the entry stands, a refused delete can be done again in full.
+      if (split) removeParts(service, partNames(name, run({ action: 'get', service, name })))
       run({ action: 'delete', service, name })
+      known.set(keyOf(service, name), { value: null, at: now() })
     },
   }
 }

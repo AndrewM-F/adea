@@ -108,7 +108,14 @@ type StateFile = {
     Readonly<{ digest: string; revoked: readonly CatalogRevocation[] }>
   >
   catalogChecks?: Record<string, { checkedAt: number; config: string }>
-  revokedRemovals?: { id: string; name?: string; reason: string; removedByAdea?: true }[]
+  revokedRemovals?: {
+    id: string
+    name?: string
+    reason: string
+    removedByAdea?: true
+    /** The App Library has said so; a later removal of the same app is a new entry. */
+    seen?: true
+  }[]
   /** Default apps the user removed; never reinstalled by themselves. */
   removedDefaults: string[]
   /** The list before this one couldn't be read, and the owner was told. */
@@ -839,6 +846,12 @@ export function createAppInstaller(
     },
     revokedRemovals(): NonNullable<Readonly<StateFile>['revokedRemovals']> {
       return readState().revokedRemovals ?? []
+    },
+    markRemovalsSeen(): void {
+      const state = readState()
+      if (!state.revokedRemovals?.some((entry) => !entry.seen)) return
+      state.revokedRemovals = state.revokedRemovals.map((entry) => ({ ...entry, seen: true }))
+      writeState(state)
     },
     removedDefaults(): readonly string[] {
       return readState().removedDefaults

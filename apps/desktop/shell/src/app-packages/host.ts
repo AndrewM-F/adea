@@ -27,9 +27,9 @@
 // asks (`mcpServers`), and at startup (`startMcpSidecars`) only when the network policy allows
 // background work. Turning an app off (`setEnabled`) stops it and keeps it from being offered.
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { chmod, readdir, rm } from 'node:fs/promises'
-import { basename, extname, isAbsolute, join, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, sep } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
 import { readStateFile } from '../state-file'
@@ -57,6 +57,7 @@ import {
   type InstalledApp,
   type StagedPackage,
 } from './installer'
+import { linkedWorktree, type LinkedWorktree } from './linked-worktree'
 import {
   compareSemver,
   isAppId,
@@ -186,6 +187,8 @@ export type AppLibraryState = Readonly<{
     name?: string
     reason: string
     removedByAdea?: true
+    /** The App Library has said so. */
+    seen?: true
   }>[]
   /** Personal app folders as they are now that didn't install (a last good install stays). */
   personalSkipped: readonly PersonalAppSkip[]
@@ -326,8 +329,6 @@ const SECRET_INDEX_KEY = 'adea:secrets'
 const SECRET_AUTHOR_KEY = 'adea:secret-author'
 const SECRET_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/
 const SECRET_MAX_BYTES = 16 * 1024
-/** Windows Credential Manager keeps no longer value (`CRED_MAX_CREDENTIAL_BLOB_SIZE`). */
-const WINDOWS_SECRET_MAX_BYTES = 5 * 512
 /** Apps the owner turned off: their sidecars are not started for agents. */
 const APPS_OFF_FILE = 'apps-off.json'
 /** Personal app folders whose app the owner uninstalled, with the fingerprint each had then. */
@@ -385,6 +386,34 @@ function sourceConfig(source: AppSource): string {
 function cwdWithin(cwd: string, root: string): boolean {
   // A whole drive (`D:\`) or `/` already ends with the separator.
   return cwd === root || cwd.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)
+}
+
+/** A folder's real path, which git's own files name; as given when it can't be read. */
+function realFolder(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/** A project's folder in a git worktree of its repository, and the `.git` folder it shares. */
+type ProjectWorktree = Readonly<{ root: string; gitDir: string }>
+
+/**
+ * The folder a project at `root` has for an agent in `cwd`: the project's own, or its folder in
+ * the worktree the agent works in. Undefined when the agent isn't in the project.
+ */
+function projectFolderFor(
+  root: string,
+  cwd: string,
+  tree: LinkedWorktree | undefined
+): string | undefined {
+  if (tree && cwdWithin(root, tree.main) && !cwdWithin(root, tree.root)) {
+    const folder = join(tree.root, relative(tree.main, root))
+    return cwdWithin(realFolder(cwd), folder) ? folder : undefined
+  }
+  return cwdWithin(cwd, root) ? root : undefined
 }
 
 /** Deletes a folder, its read-only parts too (Go keeps its module cache read-only). */
@@ -625,8 +654,6 @@ export function createAppPackagesHost(
     // ADEA starts without its installed apps rather than not at all; their files stay.
     console.warn(`[app-packages] installed apps were not read: ${(error as Error).message}`)
   }
-  const secretMaxBytes =
-    (options.platform ?? process.platform) === 'win32' ? WINDOWS_SECRET_MAX_BYTES : SECRET_MAX_BYTES
   const sources = createAppSourceStore({
     root: options.root,
     builtIn: options.builtInSources ?? builtInAppSources(options.releaseBase),
@@ -686,6 +713,7 @@ export function createAppPackagesHost(
       app: string
       project?: string
       root?: string
+      worktree?: ProjectWorktree
       /** `secretChanges` when it started. */
       secrets: number
       state: SidecarState
@@ -1594,7 +1622,7 @@ export function createAppPackagesHost(
       if (!existing) {
         if (addingSources.get(source.id) !== source) throw new Error('cancelled')
         addingSources.delete(source.id)
-        // A link that gave no catalog isn't kept: the App Library has no other way to drop it.
+        // A link that gave no catalog isn't kept.
         if (status === 'ready') sources.add(source, null)
         else forgetCatalog(source.id)
       }
@@ -1665,10 +1693,16 @@ export function createAppPackagesHost(
     return state()
   }
 
+  /** Drops a catalog the owner added. Its installed apps go first: they update from it. */
   function removeSource(id: string): AppLibraryState {
     if (installer.list().some((app) => app.source === id)) throw new Error('source_in_use')
     sources.remove(id)
     forgetCatalog(id)
+    return state()
+  }
+
+  function removalsSeen(): AppLibraryState {
+    installer.markRemovalsSeen()
     return state()
   }
 
@@ -1886,7 +1920,7 @@ export function createAppPackagesHost(
       checkSecretKey(id, key)
       if (typeof value !== 'string' || value === '' || value.includes('\0'))
         throw new Error('secret_value_invalid')
-      if (Buffer.byteLength(value) > secretMaxBytes) throw new Error('secret_value_too_large')
+      if (Buffer.byteLength(value) > SECRET_MAX_BYTES) throw new Error('secret_value_too_large')
       const names = secretNames(id)
       if (names.some((name) => name !== key && appSecretEnvName(name) === appSecretEnvName(key)))
         throw new Error('secret_key_invalid')
@@ -1982,10 +2016,14 @@ export function createAppPackagesHost(
     return Promise.all(agentApps().map((app) => startSidecar(app.id)))
   }
 
-  /** One sidecar per project for project-scoped ones, one per app otherwise. */
-  function sidecarKey(id: string, project: string | undefined): string {
+  /**
+   * One sidecar per project for project-scoped ones, and one per git worktree of it an agent works
+   * in; one per app otherwise.
+   */
+  function sidecarKey(id: string, project: string | undefined, worktree?: string): string {
     const scoped = installer.get(id)?.manifest.sidecar?.scope === 'project'
-    return `${id}\u0000${scoped ? (project ?? '') : ''}`
+    if (!scoped) return `${id}\u0000`
+    return [id, project ?? '', ...(worktree === undefined ? [] : [worktree])].join('\u0000')
   }
 
   function sidecarState(id: string, project?: string): SidecarState {
@@ -1995,8 +2033,13 @@ export function createAppPackagesHost(
   /**
    * Starts (or returns) the app's sidecar; resolves once it reported ready, failed or timed out.
    * One that started before the app's secrets last changed is replaced: only a start reads them.
+   * `worktree`: the project's folder in a git worktree of it, for the agents that work there.
    */
-  async function startSidecar(id: string, project?: string): Promise<SidecarState> {
+  async function startSidecar(
+    id: string,
+    project?: string,
+    worktree?: ProjectWorktree
+  ): Promise<SidecarState> {
     const installed = installer.get(id)
     if (installed?.manifest.sidecar && !off.has(id))
       await Promise.all([options.envReady, readLoadRevocations([installed])])
@@ -2014,11 +2057,11 @@ export function createAppPackagesHost(
       return { status: 'unavailable' }
     if (!isSidecarCommand(sidecar.command))
       return { status: 'failed', message: 'sidecar_command_invalid' }
-    const key = sidecarKey(id, project)
+    const key = sidecarKey(id, project, worktree?.root)
     const existing = sidecars.get(key)
     if (existing && existing.state.status !== 'failed') {
       if (existing.secrets === (secretChanges.get(id) ?? 0)) return existing.ready
-      stopSidecar(id, project)
+      stopRecord(key)
     }
     if (!installer.verify(id).ok) return { status: 'failed', message: 'files_changed' }
     let root: string | undefined
@@ -2026,6 +2069,7 @@ export function createAppPackagesHost(
       if (!app.grants.includes('project-files') || !project) return { status: 'unavailable' }
       root = options.resolveProjectRoot?.(project)
       if (!root) return { status: 'unavailable' }
+      if (worktree) root = worktree.root
     }
     const dir = installer.packageDir(app.id, app.version)
     const [entry, ...args] = sidecar.command
@@ -2055,6 +2099,7 @@ export function createAppPackagesHost(
       app: string
       project?: string
       root?: string
+      worktree?: ProjectWorktree
       secrets: number
       state: SidecarState
       process?: SidecarProcess
@@ -2065,6 +2110,7 @@ export function createAppPackagesHost(
       app: app.id,
       ...(project ? { project } : {}),
       ...(root ? { root } : {}),
+      ...(worktree ? { worktree } : {}),
       secrets: secretChanges.get(id) ?? 0,
       state: { status: 'starting' },
       ready: Promise.resolve({ status: 'starting' }),
@@ -2090,8 +2136,9 @@ export function createAppPackagesHost(
             packageDir: dir,
             dataDir,
             ...(root ? { projectRoot: root } : {}),
+            ...(worktree ? { projectGitDir: worktree.gitDir } : {}),
             onServiceStarted: () => {
-              if (sidecars.get(key) === record) void restartSidecar(id, project)
+              if (sidecars.get(key) === record) void restartRecord(key, record)
             },
           })
         } catch (error) {
@@ -2154,50 +2201,88 @@ export function createAppPackagesHost(
     return record.ready
   }
 
-  function stopSidecar(id: string, project?: string): void {
-    const key = sidecarKey(id, project)
+  function stopRecord(key: string): void {
     const record = sidecars.get(key)
     sidecars.delete(key)
     if (record) end(record)
   }
 
-  /** Stops the app's sidecar and starts a fresh one, which reads current settings and secrets. */
+  function restartRecord(
+    key: string,
+    {
+      app,
+      project,
+      worktree,
+    }: Readonly<{ app: string; project?: string; worktree?: ProjectWorktree }>
+  ): Promise<SidecarState> {
+    stopRecord(key)
+    return startSidecar(app, project, worktree)
+  }
+
+  /**
+   * Stops the app's sidecar and starts a fresh one, which reads current settings and secrets. The
+   * ones in the project's worktrees do the same.
+   */
   function restartSidecar(id: string, project?: string): Promise<SidecarState> {
-    stopSidecar(id, project)
+    const key = sidecarKey(id, project)
+    const others = Array.from(sidecars).filter(([other]) => other.startsWith(`${key}\u0000`))
+    for (const [other, record] of others) if (record.worktree) void restartRecord(other, record)
+    stopRecord(key)
     return startSidecar(id, project)
   }
 
   /**
    * Stdio MCP servers that sidecars offer (`stdio` in their ready line), for a harness launch in
    * `cwd`: an app's own, or a project sidecar's when `cwd` is inside its project. Only apps granted
-   * `mcp-server` and not turned off. App-scoped sidecars that aren't running are started first; the
+   * `mcp-server` and not turned off. App-scoped sidecars that aren't running are started first, and
+   * in a git worktree of a project the ones that run for the project start for the worktree; the
    * launch waits for them a few seconds at most, and one still starting is left out.
    */
   async function mcpServers(cwd: string | undefined): Promise<readonly AppMcpServer[]> {
     const relevant = [...agentApps()]
-    for (const record of sidecars.values()) {
-      if (record.root === undefined || !cwd || !cwdWithin(cwd, record.root)) continue
+    const tree = cwd === undefined ? undefined : linkedWorktree(cwd)
+    const inWorktree: (() => Promise<SidecarState>)[] = []
+    for (const [key, record] of sidecars) {
+      if (record.worktree && !existsSync(record.worktree.root)) stopRecord(key)
+      if (record.root === undefined || record.worktree || !cwd) continue
+      const root = projectFolderFor(record.root, cwd, tree)
+      if (root === undefined) continue
       const app = installer.get(record.app)
-      if (app?.grants.includes('mcp-server') && !off.has(app.id)) relevant.push(app)
+      if (!app?.grants.includes('mcp-server') || off.has(app.id)) continue
+      relevant.push(app)
+      if (tree && root !== record.root && record.state.status !== 'failed' && existsSync(root))
+        inWorktree.push(() =>
+          startSidecar(record.app, record.project, { root, gitDir: tree.gitDir })
+        )
     }
     await readLoadRevocations(relevant)
     let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
-      startMcpSidecars(),
+      Promise.all([startMcpSidecars(), ...inWorktree.map((start) => start())]),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, LAUNCH_SIDECAR_WAIT_MS)
       }),
     ])
     clearTimeout(timer)
-    return runningMcpServers(cwd)
+    return runningMcpServers(cwd, tree)
   }
 
-  function runningMcpServers(cwd: string | undefined): readonly AppMcpServer[] {
+  function runningMcpServers(
+    cwd: string | undefined,
+    tree: LinkedWorktree | undefined
+  ): readonly AppMcpServer[] {
     const servers = new Map<string, Readonly<{ server: AppMcpServer; depth: number }>>()
     for (const record of sidecars.values()) {
       if (record.state.status !== 'running') continue
       if (record.root !== undefined) {
-        if (!cwd || !cwdWithin(cwd, record.root)) continue
+        // A worktree's agents never get the server of the main checkout, whose files aren't theirs.
+        if (!cwd) continue
+        if (
+          record.worktree
+            ? !cwdWithin(realFolder(cwd), record.root)
+            : projectFolderFor(record.root, cwd, tree) !== record.root
+        )
+          continue
       }
       // One server per app: in a project inside another project, the inner one's. Two with the same
       // name break the harness's config.
@@ -2224,16 +2309,16 @@ export function createAppPackagesHost(
     if (!sandbox?.windows) throw new Error('windows_sandbox_unsupported')
     windowsSandbox = await sandbox.windows.setUp()
     if (windowsSandbox === 'ready') {
-      const waiting = Array.from(sidecars.values()).filter((record) => record.awaitsSandbox)
-      for (const record of waiting) void restartSidecar(record.app, record.project)
+      const waiting = Array.from(sidecars).filter(([, record]) => record.awaitsSandbox)
+      for (const [key, record] of waiting) void restartRecord(key, record)
     }
     return state()
   }
 
   /** The owner removed these projects: their sidecars don't keep running in the folders. */
   function releaseProjects(ids: readonly string[]): void {
-    for (const { app, project, root } of sidecars.values())
-      if (root !== undefined && project && ids.includes(project)) stopSidecar(app, project)
+    for (const [key, { project, root }] of sidecars)
+      if (root !== undefined && project && ids.includes(project)) stopRecord(key)
   }
 
   /** Stops an app's sidecars, or every one; returns those still on their way out. */
@@ -2295,6 +2380,7 @@ export function createAppPackagesHost(
     setGrants,
     addSource,
     removeSource,
+    removalsSeen,
     cancel,
     addLink,
     cancelLink,
@@ -2317,7 +2403,7 @@ export function createAppPackagesHost(
     sidecarState,
     startSidecar,
     restartSidecar,
-    stopSidecar,
+    stopSidecar: (id: string, project?: string) => stopRecord(sidecarKey(id, project)),
     startMcpSidecars,
     mcpServers,
     releaseProjects,
@@ -2434,6 +2520,9 @@ export function appPackagesCommands(
     // A pasted link: a catalog becomes an unsigned source, a package archive is staged for consent.
     app_packages_add_link: (args) => host.addLink(stringArg(args, 'url')),
     app_packages_cancel_link: (args) => host.cancelLink(stringArg(args, 'url')),
+    app_packages_remove_source: (args) => host.removeSource(stringArg(args, 'id')),
+    // The App Library showed which apps a catalog removed; it doesn't say so again.
+    app_packages_removals_seen: () => host.removalsSeen(),
     // A folder the owner picked with the desktop's folder picker. The window names the path only;
     // the shell reads, copies and hashes the files itself.
     app_packages_stage_folder: (args) => host.stageFolder(stringArg(args, 'path')),

@@ -709,6 +709,13 @@
       "import": "./dist/virtual-scene-map.js",
       "default": "./dist/virtual-scene-map.js"
     },
+    "./app-commands": {
+      "types": "./dist/app-commands.d.ts",
+      "solid": "./src/app-commands.ts",
+      "development": "./src/app-commands.ts",
+      "import": "./dist/app-commands.js",
+      "default": "./dist/app-commands.js"
+    },
     "./workspace-apps": {
       "types": "./dist/workspace-apps.d.ts",
       "solid": "./src/workspace-apps.ts",

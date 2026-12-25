@@ -135,6 +135,22 @@ describe('a pasted catalog link', () => {
     expect(installed.apps[0]!.installed?.version).toBe('1.0.0')
   })
 
+  test('is removed once no app from it is installed', async () => {
+    const app = packed('dev.example.notes')
+    const host = open((url) =>
+      url === LINK ? Response.json(catalog([app.entry])) : new Response(new Uint8Array(app.archive))
+    )
+    const added = await host.addLink(LINK)
+    if (added.kind !== 'source') throw new Error('not a catalog')
+    const source = added.state.sources[0]!.id
+    await host.install({ source, id: app.entry.id, grants: [] })
+    expect(() => host.removeSource(source)).toThrow('source_in_use')
+    await host.uninstall(app.entry.id, false)
+    const left = host.removeSource(source)
+    expect([left.sources, left.apps]).toEqual([[], []])
+    expect((await host.addLink(LINK)).kind).toBe('source')
+  })
+
   test('is no source yet while it is being read', async () => {
     const asked = Promise.withResolvers<void>()
     const answer = Promise.withResolvers<Response>()

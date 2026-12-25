@@ -1196,6 +1196,10 @@ export function ConventionalWorkspaceShell(props: {
       markAllRead()
       return
     }
+    if (result.kind === 'app-command') {
+      result.run()
+      return
+    }
     if (result.kind === 'session-command') {
       // Its session is still open behind the board.
       if (props.taskBoardOnly) props.onViewChange?.('agent')

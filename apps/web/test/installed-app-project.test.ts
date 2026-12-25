@@ -22,6 +22,7 @@ function start() {
       listed,
       read: async (id) => {
         reads.push(id)
+        if (id === 'removed') return undefined
         return { id: `root-${id}`, root: `/work/${id}`, name: id }
       },
     })
@@ -52,6 +53,17 @@ describe('the project installed apps work in', () => {
     setReady(true)
     await settled()
     expect(project()?.id).toBe('root-api')
+  })
+
+  test('is the first listed one when the project that was open is gone', async () => {
+    const { project, reads, setReady, setOpen, setListed } = start()
+    setOpen('removed')
+    setListed([{ id: 'site', name: 'My site' }])
+    setReady(true)
+    await settled()
+    await settled()
+    expect(reads).toEqual(['removed', 'site'])
+    expect(project()?.id).toBe('root-site')
   })
 
   test('follows the project opened in Dev', async () => {

@@ -1,7 +1,8 @@
 // Running an installed app's background process (sidecar) with the real spawn: no process is left
 // behind, the owner's changes reach it, and agents get one server per app.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 
@@ -217,6 +218,45 @@ describe('a helper per project', () => {
     expect(await host.mcpServers(folder())).toHaveLength(1)
     expect(await host.mcpServers(drive)).toHaveLength(1)
   })
+
+  test('a session in a git worktree gets a server of its own, on the worktree', async () => {
+    const main = realpathSync(folder())
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.dev', ...args], {
+        cwd: main,
+        stdio: 'ignore',
+      })
+    git('init')
+    mkdirSync(join(main, 'site'))
+    writeFileSync(join(main, 'site', 'page.md'), 'page')
+    git('add', '.')
+    git('commit', '-m', 'first')
+    const beside = join(realpathSync(folder()), 'fix')
+    const within = join(main, '.adea', 'worktrees', 'fix-2')
+    git('worktree', 'add', beside, '-b', 'fix')
+    git('worktree', 'add', within, '-b', 'fix-2')
+    const site = join(main, 'site')
+    const roots: Record<string, string> = { main, site }
+    const host = createHost({ resolveProjectRoot: (id) => roots[id] })
+    await installApp(host, OFFER, PROJECT, 'project')
+    const servers = async (cwd: string) =>
+      (await host.mcpServers(cwd)).map((server) => server.args.at(-1))
+
+    // Nothing runs for the project, so nothing starts for its worktree.
+    expect(await servers(beside)).toEqual([])
+    pidOf(await host.startSidecar(ID, 'main'))
+    expect(await servers(main)).toEqual([main])
+    expect(await servers(beside)).toEqual([beside])
+    expect(await servers(within)).toEqual([within])
+    expect(await servers(main)).toEqual([main])
+    // A project that is a folder of the repository has that folder in the worktree.
+    pidOf(await host.startSidecar(ID, 'site'))
+    expect(await servers(join(beside, 'site'))).toEqual([join(beside, 'site')])
+    // A folder that only says it is a worktree gets none.
+    const fake = folder()
+    writeFileSync(join(fake, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'fix')}\n`)
+    expect(await servers(fake)).toEqual([])
+  }, 20_000)
 })
 
 test('a helper without the sandbox keeps where every tool it can read is set up', async () => {
@@ -258,14 +298,12 @@ test('a helper started as ADEA opens waits for the PATH of a slow login shell', 
   expect(paths).toEqual(['/usr/bin:/bin:/opt/homebrew/bin'])
 })
 
-test('a secret longer than Windows can keep says so', async () => {
-  const refuse = () => {
-    throw new Error('refused')
-  }
-  const host = createHost({ platform: 'win32', vault: { ...memoryVault(), set: refuse } })
+test('a secret may be as long on Windows as elsewhere', async () => {
+  const host = createHost({ platform: 'win32' })
   await installApp(host, READY)
-  expect(() => host.secrets.set(ID, 'apiKey', 'ü'.repeat(1281))).toThrow('secret_value_too_large')
-  expect(() => host.secrets.set(ID, 'apiKey', 'ü'.repeat(1280))).toThrow('secret_store_unavailable')
+  expect(() => host.secrets.set(ID, 'apiKey', 'ü'.repeat(8_193))).toThrow('secret_value_too_large')
+  host.secrets.set(ID, 'apiKey', 'ü'.repeat(8_192))
+  expect(host.secrets.keys(ID)).toEqual(['apiKey'])
 })
 
 async function removed(path: string): Promise<boolean> {

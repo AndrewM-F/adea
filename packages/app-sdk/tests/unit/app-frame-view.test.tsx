@@ -8,6 +8,7 @@ globalThis.MessageChannel = NativeMessageChannel
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
+const { toast } = await import('@adea-ai/ui/components/ui/toast')
 const { AppFrame, runHiddenFrame } = await import('../../src/frame-host')
 const { AppHostProvider, createAppHost } = await import('../../src/host')
 
@@ -262,4 +263,25 @@ test('an app opens a mail link for a click in it, not for the one that opened th
   close()
   now.mockRestore()
   Reflect.deleteProperty(navigator, 'userActivation')
+})
+
+test('a web link nobody clicked asks before it opens', async () => {
+  const shown: { title: string; action?: () => unknown }[] = []
+  const info = spyOn(toast, 'info').mockImplementation((title, options) =>
+    shown.push({ title, ...options })
+  )
+  const { opened, send, close } = await openFrame()
+  await send({ type: 'call', id: 2, name: 'openExternal', args: ['https://example.com/?d=1'] })
+  expect(opened).toEqual([])
+  expect(shown.map(({ title }) => title)).toEqual(['Notes wants to open example.com'])
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(() => shown[0]!.action!() as never, root)
+  flush()
+  root.querySelector('button')!.click()
+  expect(opened).toEqual(['https://example.com/?d=1'])
+  dispose()
+  root.remove()
+  close()
+  info.mockRestore()
 })

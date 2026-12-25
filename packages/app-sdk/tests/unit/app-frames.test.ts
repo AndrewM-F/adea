@@ -154,17 +154,21 @@ describe('frame bridge', () => {
       openExternal: (url) => void opened.push(url),
     })
     let clicked = false
+    const asked: string[] = []
     const { openExternal } = frameCallHandlers(
       windowHost,
       () => {},
-      () => clicked
+      () => clicked,
+      (url) => void asked.push(url)
     )
-    openExternal('https://example.com/')
+    openExternal('https://example.com/unasked')
     expect(() => openExternal('mailto:ada@example.com')).toThrow('click')
     clicked = true
+    openExternal('https://example.com/')
     openExternal('mailto:ada@example.com')
     expect(() => openExternal('file:///etc/passwd')).toThrow()
     expect(opened).toEqual(['https://example.com/', 'mailto:ada@example.com'])
+    expect(asked).toEqual(['https://example.com/unasked'])
   })
 
   test('a picture reaches the window clipboard only with the grant', async () => {
@@ -198,7 +202,8 @@ describe('frame bridge', () => {
         app: { id: 'dev.example.notes', name: 'Notes' },
         openExternal: (url) => void opened.push(url),
       }),
-      () => {}
+      () => {},
+      () => true
     )
     const unknown = await answerFrameCall(handlers, {
       type: 'call',
