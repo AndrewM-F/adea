@@ -978,6 +978,10 @@ test('a prepare queued for an offline machine says so until it is collected, the
   expect(h.controller.view.notice).toBe(
     "Desk didn't come back in time, so nothing ran and nothing moved to another machine. Send the message again once it's online."
   )
+  // The browser forgets the lapsed command, so later reads carry no queue: the reason stays.
+  h.overrides.status = async () => ({ leadTurn: blocked })
+  await h.controller.refresh()
+  expect(h.controller.view.setupFailure).toBe('RELAY_INTENT_EXPIRED')
 })
 
 test('a follow-up held behind the conversation’s running turn is re-read without an offline notice', async () => {

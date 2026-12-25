@@ -51,6 +51,7 @@ import { lastSeenCopy, machineSelection } from './machine-selection'
 import { piRelayApproversLine, piRelayApproversOffline } from '@adea-ai/types/pi-device-relay'
 import { RecoveryKeySection, UseRecoveryKey } from './recovery-key-section'
 import { NativeSessionInventoryDiagnostic } from './native-session-inventory-diagnostic'
+import { PairPhoneSection } from './pair-phone'
 import { RelaySessionPanel } from './relay-session-panel'
 import type {
   NativeSessionInventoryDiagnosticService,
@@ -181,6 +182,8 @@ export default function RuntimeNodesPane(props: {
    * approval holds.
    */
   selfApprovesRelaySession?: boolean
+  /** Desktop-only: the Octy site a paired phone opens; with it the pane offers Pair a phone. */
+  phoneOrigin?: string
   /**
    * Settings › Machines › Your machines: draws this machine list in that table, this computer's
    * node first (`self`) and the others after the directory's rows. Without it the list is its own
@@ -250,6 +253,7 @@ export default function RuntimeNodesPane(props: {
             createRecoveryKey={props.createRecoveryKey}
             useRecoveryKey={props.useRecoveryKey}
             selfApprovesRelaySession={props.selfApprovesRelaySession === true}
+            phoneOrigin={props.phoneOrigin}
             frame={props.frame}
             thisNodeId={props.thisNodeId}
             thisDevice={props.thisDevice}
@@ -393,6 +397,7 @@ function RuntimeNodesContent(props: {
   createRecoveryKey?: RelayApprovalService['createRecoveryKey']
   useRecoveryKey?: RelayApprovalService['useRecoveryKey']
   selfApprovesRelaySession: boolean
+  phoneOrigin: string | undefined
   /**
    * Settings › Machines › Your machines: draws this machine list in that table, this computer's
    * node first (`self`) and the others after the directory's rows. Without it the list is its own
@@ -1176,6 +1181,15 @@ function RuntimeNodesContent(props: {
             workspaceId={props.workspaceId}
             status={recovery().status}
             create={recovery().create}
+          />
+        )}
+      </Show>
+      <Show when={!enrollment() && props.phoneOrigin}>
+        {(origin) => (
+          <PairPhoneSection
+            client={props.client}
+            workspaceId={props.workspaceId}
+            origin={origin()}
           />
         )}
       </Show>

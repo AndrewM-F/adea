@@ -13,6 +13,7 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
+import { withOpenedFragment } from '../lib/desktop-auth-navigation'
 
 type AuthMode = 'sign-in' | 'sign-up'
 type AuthView = 'form' | 'check-email'
@@ -161,7 +162,7 @@ export function SignInForm(props: {
         await authentication.signIn({ email, password, callbackURL: props.returnTo })
       }
       if (!isCurrentOperation(operation)) return
-      window.location.assign(props.returnTo)
+      window.location.assign(withOpenedFragment(props.returnTo))
     } catch (failure) {
       if (!isCurrentOperation(operation)) return
       const code = auth?.authErrorCode(failure) ?? null

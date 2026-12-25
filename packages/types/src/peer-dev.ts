@@ -101,6 +101,32 @@ export function isPeerSessionResourceRead(operation: string): boolean {
 }
 
 /**
+ * Review of a session's work from a phone or browser (adea#407): its stored transcript, its pull or
+ * merge request with the checks, and publishing its branch. Push and create run with that machine's
+ * own Git credentials, so all of these need `full` and a person: Octy's grant never carries them.
+ */
+const PEER_SESSION_REVIEW_OPERATIONS = {
+  'dev.session.history': 'operate',
+  'dev.github.repository': 'operate',
+  'dev.github.pullRequestSummaries': 'operate',
+  'dev.github.checks': 'operate',
+  'dev.github.pushPlan': 'operate',
+  'dev.github.pushCommit': 'operate',
+  'dev.github.createPullRequest': 'operate',
+  'dev.gitlab.repository': 'operate',
+  'dev.gitlab.pullRequestSummaries': 'operate',
+  'dev.gitlab.checks': 'operate',
+  'dev.gitlab.createPullRequest': 'operate',
+  'dev.git.pushPlan': 'operate',
+  'dev.git.pushCommit': 'operate',
+} as const
+
+/** Whether a request is one only a person may make of another machine, never Octy. */
+export function isPeerSessionReview(operation: string): boolean {
+  return Object.hasOwn(PEER_SESSION_REVIEW_OPERATIONS, operation)
+}
+
+/**
  * Every operation a paired machine may ask for, with its tier. `peer.*` entries are the listener's
  * own (who the machine is, terminal output and input); the rest are ordinary Dev Runtime
  * operations, run in the machine's own scope.
@@ -108,6 +134,7 @@ export function isPeerSessionResourceRead(operation: string): boolean {
 export const PEER_DEV_OPERATIONS = {
   ...PEER_REPOSITORY_READ_OPERATIONS,
   ...PEER_SESSION_RESOURCE_READ_OPERATIONS,
+  ...PEER_SESSION_REVIEW_OPERATIONS,
   'peer.hello': 'read',
   'peer.placement.inspect': 'operate',
   'peer.placement.start': 'operate',

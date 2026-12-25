@@ -9,9 +9,9 @@ import type { AccountPeerLink, AccountPeerMachine } from '@adea-ai/workspace-ui/
 import type { PeerDevAnswer } from '@adea-ai/types/peer-dev-answer'
 import type { PeerDevRequest } from '@adea-ai/types/peer-dev'
 import type {
-  DiffHunk,
   HarnessRun,
   LocalRuntimeSession,
+  RuntimeConnectionInventorySnapshot,
   RuntimeSession,
   TerminalRecord,
   Worktree,
@@ -21,17 +21,12 @@ import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 import { ApiClientError } from '@adea-ai/api-client'
 
 import { remoteClient } from './remote-client'
+import { accountSettled } from './offline/account'
 import { connectRemoteWorkspace, type RemoteWorkspaceAccess } from './remote-relay'
 import { RemoteSignedOutError } from './remote-machines'
 
 /** How many sessions, terminals and worktrees one read asks a machine for. */
 const LIST_LIMIT = 100
-/** The terminal output one excerpt reads back from the end: a screen or two, never a scrollback. */
-const EXCERPT_BYTES = 8 * 1024
-/** The lines of an excerpt shown. */
-const EXCERPT_LINES = 40
-/** Hunks one diff preview shows; the rest stays on the machine. */
-const DIFF_HUNKS = 30
 /** A read older than this is labelled stale. */
 export const STALE_AFTER_MS = 60_000
 
@@ -42,7 +37,10 @@ export type RemoteDevSession = Readonly<{
   id: string
   title: string
   projectId: string
+  repoId: string
   worktreeId: string
+  /** The program in its terminal, as that program names itself (`claude`, `codex`). */
+  app?: string
   /** The session's generation: every change names it, and the machine refuses a stale one. */
   generation: number
   lifecycle: LocalRuntimeSession['lifecycle']
@@ -61,6 +59,8 @@ export type RemoteDevMachine = Readonly<{
   state: 'online' | 'offline'
   /** What this browser may do there: read, or also start and stop work. Unknown until it answered. */
   access?: 'full' | 'view'
+  /** The ways a new session can run there, as the machine said. */
+  modes?: Readonly<{ worktree: boolean; sandbox: boolean }>
   sessions: readonly RemoteDevSession[]
   /** When `sessions` were read; older than STALE_AFTER_MS reads as stale. */
   readAt?: number
@@ -82,11 +82,12 @@ const lastRead = new Map<string, Readonly<{ at: number; sessions: readonly Remot
 const links = new Map<string, Promise<AccountPeerLink>>()
 
 /** The relay route to one workspace's machines, sealed by this browser's approved session. */
-function peerLink(workspaceId: string): Promise<AccountPeerLink> {
+export function peerLink(workspaceId: string): Promise<AccountPeerLink> {
   let link = links.get(workspaceId)
   if (!link) {
-    link = import('@adea-ai/workspace-ui/machine-relay').then(({ createAccountPeerLink }) =>
-      createAccountPeerLink({ client: remoteClient(), workspaceId })
+    link = Promise.all([import('@adea-ai/workspace-ui/machine-relay'), accountSettled()]).then(
+      ([{ createAccountPeerLink }]) =>
+        createAccountPeerLink({ client: remoteClient(), workspaceId })
     )
     links.set(workspaceId, link)
     link.catch(() => links.delete(workspaceId))
@@ -95,7 +96,7 @@ function peerLink(workspaceId: string): Promise<AccountPeerLink> {
 }
 
 /** A Dev request's value, or a thrown error in words (the machine's own refusal, when it gave one). */
-async function ask<T>(
+export async function askRemote<T>(
   link: AccountPeerLink,
   machine: Pick<AccountPeerMachine, 'machineId' | 'name'>,
   request: PeerDevRequest
@@ -109,7 +110,13 @@ async function ask<T>(
       error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
         ? error.message
         : `${machine.name} refused the request`
-    throw new RemoteDevError(message, error)
+    const { isPeerSessionReview } = await import('@adea-ai/types/peer-dev')
+    // An ADEA from before these operations refuses the whole request as malformed.
+    if (isPeerSessionReview(request.operation) && message.includes('PEER_DEV_INVALID'))
+      throw new RemoteDevError(`Update ADEA on ${machine.name} to do this from here.`, {
+        code: 'capability_unavailable',
+      })
+    throw new RemoteDevError(message.replace('this computer', 'this device'), error)
   }
 }
 
@@ -162,7 +169,9 @@ export function remoteDevSessions(
         id: session.id,
         title: session.displayName || tree?.title || branch || 'Session',
         projectId: session.projectId,
+        repoId: session.repoId,
         worktreeId: session.worktreeId,
+        ...(status?.app ? { app: status.app } : {}),
         generation: session.generation,
         lifecycle: session.lifecycle,
         ...(branch ? { branch } : {}),
@@ -206,20 +215,20 @@ async function readMachine(
   try {
     const { parsePeerHello } = await import('@adea-ai/types/peer-dev')
     const hello = parsePeerHello(
-      await ask(link, machine, { v: 1, operation: 'peer.hello', body: {} })
+      await askRemote(link, machine, { v: 1, operation: 'peer.hello', body: {} })
     )
     const [sessions, terminals, worktrees] = await Promise.all([
-      ask<{ items: readonly LocalRuntimeSession[] }>(link, machine, {
+      askRemote<{ items: readonly LocalRuntimeSession[] }>(link, machine, {
         v: 1,
         operation: 'dev.session.list',
         body: { archived: false, limit: LIST_LIMIT },
       }),
-      ask<{ items: readonly TerminalRecord[] }>(link, machine, {
+      askRemote<{ items: readonly TerminalRecord[] }>(link, machine, {
         v: 1,
         operation: 'dev.terminal.list',
         body: { limit: LIST_LIMIT },
       }).catch(() => ({ items: [] as readonly TerminalRecord[] })),
-      ask<{ items: readonly Worktree[] }>(link, machine, {
+      askRemote<{ items: readonly Worktree[] }>(link, machine, {
         v: 1,
         operation: 'dev.worktree.list',
         body: { limit: LIST_LIMIT },
@@ -228,7 +237,20 @@ async function readMachine(
     const rows = remoteDevSessions(sessions.items, terminals.items, worktrees.items)
     const at = now()
     lastRead.set(key, { at, sessions: rows })
-    return { ...base, ...(hello ? { access: hello.access } : {}), sessions: rows, readAt: at }
+    return {
+      ...base,
+      ...(hello
+        ? {
+            access: hello.access,
+            modes: {
+              worktree: hello.worktreeSessions === true,
+              sandbox: hello.sandboxSessions === true,
+            },
+          }
+        : {}),
+      sessions: rows,
+      readAt: at,
+    }
   } catch (error) {
     return {
       ...base,
@@ -237,6 +259,39 @@ async function readMachine(
     }
   }
 }
+
+/**
+ * One machine and its Dev sessions, for its own page. Undefined when the workspace does not list
+ * it to this browser: it was revoked, or belongs to another account.
+ */
+export async function loadRemoteDevMachine(
+  workspaceId: string,
+  machineId: string,
+  now: () => number = Date.now
+): Promise<RemoteDevMachineRead> {
+  const client = remoteClient()
+  try {
+    const workspace = (await client.listWorkspaces()).find((entry) => entry.id === workspaceId)
+    if (!workspace || workspace.deletionPending) return { access: 'no_machine' }
+    const access = await connectRemoteWorkspace(workspace)
+    if (access !== 'connected') return { access }
+    const link = await peerLink(workspaceId)
+    const machine = (await link.machines()).find((entry) => entry.machineId === machineId)
+    return {
+      access,
+      ...(machine ? { machine: await readMachine(link, workspaceId, machine, now) } : {}),
+    }
+  } catch (error) {
+    if (error instanceof ApiClientError && error.status === 401)
+      throw new RemoteSignedOutError('Signed out')
+    throw error
+  }
+}
+
+export type RemoteDevMachineRead = Readonly<{
+  access: RemoteWorkspaceAccess
+  machine?: RemoteDevMachine
+}>
 
 /** The Dev sessions on every machine of every workspace this browser may reach. */
 export async function loadRemoteDev(now: () => number = Date.now): Promise<{
@@ -284,95 +339,6 @@ export async function loadRemoteDev(now: () => number = Date.now): Promise<{
 }
 
 /**
- * Terminal output as plain lines: escape sequences, other control characters and carriage-return
- * overwrites are dropped, so nothing in the output can act on this page or hide text.
- */
-export function plainTerminalText(text: string): string {
-  let out = ''
-  let index = 0
-  while (index < text.length) {
-    const code = text.charCodeAt(index)
-    if (code === 0x1b) {
-      const next = text[index + 1]
-      if (next === '[') {
-        // CSI: parameters and intermediates, then one final byte in @..~.
-        index += 2
-        while (index < text.length && !/[@-~]/.test(text[index]!)) index += 1
-        index += 1
-      } else if (next === ']' || next === 'P' || next === '_' || next === '^') {
-        // OSC, DCS, APC, PM: up to BEL or ST.
-        index += 2
-        while (index < text.length) {
-          if (text.charCodeAt(index) === 0x07) {
-            index += 1
-            break
-          }
-          if (text.charCodeAt(index) === 0x1b && text[index + 1] === '\\') {
-            index += 2
-            break
-          }
-          index += 1
-        }
-      } else index += 2
-      continue
-    }
-    if (code === 0x0a || code === 0x09) out += text[index]
-    else if (code === 0x0d) {
-      // A lone carriage return redraws the line: keep what was written last.
-      if (text.charCodeAt(index + 1) !== 0x0a) out = out.slice(0, out.lastIndexOf('\n') + 1)
-    } else if (code >= 0x20 && code !== 0x7f && !(code >= 0x80 && code <= 0x9f)) out += text[index]
-    index += 1
-  }
-  return out
-}
-
-/** The last lines of a terminal's output, read once from the machine. */
-export async function readRemoteExcerpt(
-  workspaceId: string,
-  machine: Pick<RemoteDevMachine, 'machineId' | 'name'>,
-  terminal: NonNullable<RemoteDevSession['terminal']>
-): Promise<string> {
-  const link = await peerLink(workspaceId)
-  const last = BigInt(terminal.lastSeq)
-  const from = last > BigInt(EXCERPT_BYTES) ? last - BigInt(EXCERPT_BYTES) : 0n
-  const read = async (fromSequence: string) =>
-    ask<unknown>(link, machine, {
-      v: 1,
-      operation: 'peer.terminal.read',
-      body: { terminalId: terminal.id, generation: terminal.generation, fromSequence, waitMs: 0 },
-    })
-  const { parsePeerTerminalChunk } = await import('@adea-ai/types/peer-dev')
-  const chunk = parsePeerTerminalChunk(await read(from.toString()))
-  if (!chunk) throw new RemoteDevError(`${machine.name} answered badly`)
-  const bytes = Uint8Array.from(atob(chunk.data), (char) => char.charCodeAt(0))
-  const text = plainTerminalText(new TextDecoder().decode(bytes))
-  return text.split('\n').slice(-EXCERPT_LINES).join('\n').trimEnd()
-}
-
-/** The uncommitted changes in a session's worktree, read-only; the machine asks for full access. */
-export async function readRemoteDiff(
-  workspaceId: string,
-  machine: Pick<RemoteDevMachine, 'machineId' | 'name'>,
-  session: Pick<RemoteDevSession, 'worktreeId'>
-): Promise<readonly DiffHunk[]> {
-  const link = await peerLink(workspaceId)
-  const worktrees = await ask<{ items: readonly Worktree[] }>(link, machine, {
-    v: 1,
-    operation: 'dev.worktree.list',
-    body: { limit: LIST_LIMIT },
-  })
-  const tree = worktrees.items.find((item) => item.id === session.worktreeId)
-  if (!tree) throw new RemoteDevError('The session’s checkout is gone')
-  const page = await ask<{ items: readonly DiffHunk[] }>(link, machine, {
-    v: 1,
-    operation: 'dev.git.diff',
-    body: { worktreeId: tree.id, mode: 'worktree', limit: DIFF_HUNKS },
-    resource: { kind: 'worktree', id: tree.id, generation: tree.generation },
-  })
-  return page.items.slice(0, DIFF_HUNKS)
-}
-
-/**
  * Interrupts the program in a session's terminal (Ctrl-C), as its own window's Stop does. The
  * machine checks this browser's grant and the terminal's generation: a replaced terminal or a
  * replayed request is refused there.
@@ -383,7 +349,7 @@ export async function interruptRemoteSession(
   terminal: NonNullable<RemoteDevSession['terminal']>
 ): Promise<void> {
   const link = await peerLink(workspaceId)
-  await ask(link, machine, {
+  await askRemote(link, machine, {
     v: 1,
     operation: 'dev.terminal.signal',
     body: { terminalId: terminal.id, expectedGeneration: terminal.generation, signal: 'interrupt' },
@@ -435,7 +401,7 @@ export async function readRemoteApprovals(
   session: Pick<RemoteDevSession, 'id'>
 ): Promise<readonly RemoteDevApproval[]> {
   const link = await peerLink(workspaceId)
-  const page = await ask<{ items: readonly HarnessRun[] }>(link, machine, {
+  const page = await askRemote<{ items: readonly HarnessRun[] }>(link, machine, {
     v: 1,
     operation: 'dev.harness.runs',
     body: { runtimeSessionId: session.id, state: 'awaiting_approval', limit: 20 },
@@ -456,7 +422,7 @@ export async function answerRemoteApproval(
   decision: 'approved' | 'denied'
 ): Promise<void> {
   const link = await peerLink(workspaceId)
-  await ask(link, machine, {
+  await askRemote(link, machine, {
     v: 1,
     operation: 'dev.session.answerHarnessApproval',
     body: {
@@ -484,7 +450,7 @@ async function followUps(
   idempotencyKey?: string
 ): Promise<FollowUpQueueSnapshot> {
   const link = await peerLink(workspaceId)
-  const snapshot = await ask<FollowUpQueueSnapshot>(link, machine, {
+  const snapshot = await askRemote<FollowUpQueueSnapshot>(link, machine, {
     v: 1,
     operation: 'dev.session.followUps',
     body: { runtimeSessionId: session.id, expectedGeneration: session.generation, ...body },
@@ -568,8 +534,12 @@ export type RemoteDevCheckout = Readonly<{
   worktreeId: string
   projectId: string
   repoId: string
+  /** The project it belongs to, by its folder's name. */
   label: string
   branch?: string
+  headSha?: string
+  /** The project's own folder, not a worktree made from it. */
+  primary: boolean
 }>
 
 const START_LIFECYCLES: ReadonlySet<Worktree['lifecycle']> = new Set(['ready', 'conflicted'])
@@ -585,6 +555,8 @@ export function remoteDevCheckouts(
     | 'canonicalRoot'
     | 'branchRef'
     | 'headRef'
+    | 'headSha'
+    | 'kind'
     | 'archived'
     | 'lifecycle'
   >[]
@@ -600,9 +572,14 @@ export function remoteDevCheckouts(
         repoId: tree.repoId,
         label: tree.title || folder || branch || 'Checkout',
         ...(branch ? { branch } : {}),
+        ...(tree.headSha ? { headSha: tree.headSha } : {}),
+        primary: tree.kind === 'primary',
       }
     })
-    .toSorted((left, right) => left.label.localeCompare(right.label))
+    .toSorted(
+      (left, right) =>
+        Number(right.primary) - Number(left.primary) || left.label.localeCompare(right.label)
+    )
 }
 
 /** Reads the checkouts a new session can start in on one machine. */
@@ -611,7 +588,7 @@ export async function readRemoteCheckouts(
   machine: Pick<RemoteDevMachine, 'machineId' | 'name'>
 ): Promise<readonly RemoteDevCheckout[]> {
   const link = await peerLink(workspaceId)
-  const page = await ask<{ items: readonly Worktree[] }>(link, machine, {
+  const page = await askRemote<{ items: readonly Worktree[] }>(link, machine, {
     v: 1,
     operation: 'dev.worktree.list',
     body: { limit: LIST_LIMIT },
@@ -639,36 +616,95 @@ async function launchAgent(
   return { profileId: DEVICE_LEAD_PROFILE_PIN.profileId, profileVersion: 1 }
 }
 
+/** What runs in a new session: the machine's default agent, one of its harnesses, or its shell. */
+export type RemoteStartAgent = 'default' | 'shell' | Readonly<{ installationId: string }>
+
+export type RemoteStart = Readonly<{
+  checkout: RemoteDevCheckout
+  agent?: RemoteStartAgent
+  /** Work in a new worktree of the checkout's repository instead of in the checkout itself. */
+  newWorktree?: boolean
+  prompt?: string
+}>
+
+/** The terminal a session opens with until the phone's own size reaches it. */
+const START_SIZE = { cols: 80, rows: 24 } as const
+
+/** A new worktree of the checkout's repository, made and proven ready by the machine. */
+async function createRemoteWorktree(
+  link: AccountPeerLink,
+  machine: Pick<RemoteDevMachine, 'machineId' | 'name'>,
+  checkout: RemoteDevCheckout
+): Promise<string> {
+  const baseRef = checkout.branch ?? checkout.headSha
+  if (!baseRef || !checkout.headSha)
+    throw new RemoteDevError('A worktree needs a Git checkout with a first commit.')
+  const { worktree } = await askRemote<{ worktree: Worktree }>(link, machine, {
+    v: 1,
+    operation: 'dev.worktree.create',
+    body: {
+      projectId: checkout.projectId,
+      repoId: checkout.repoId,
+      baseRef,
+      branchName: `adea/session-${crypto.randomUUID()}`,
+    },
+  })
+  if (
+    worktree.kind !== 'managed' ||
+    worktree.lifecycle !== 'ready' ||
+    worktree.id === checkout.worktreeId ||
+    worktree.repoId !== checkout.repoId ||
+    worktree.projectId !== checkout.projectId
+  )
+    throw new RemoteDevError(`${machine.name} did not make a ready worktree.`)
+  return worktree.id
+}
+
 /**
- * Starts a session in a checkout on the machine and its default harness in a terminal there, with
- * the first prompt when one was written. Both steps are the machine's own `dev.session.create` and
- * `dev.session.launchDefault`, checked there against this browser's grant; the launch names the
+ * Starts a session on the machine in a checkout or a new worktree, and what runs in it: an agent
+ * in a terminal, with the first prompt when one was written, or a plain shell. Each step is the
+ * machine's own operation, checked there against this browser's grant; the launch names the
  * generation the create answered with.
  */
 export async function startRemoteSession(
   workspaceId: string,
   machine: Pick<RemoteDevMachine, 'machineId' | 'name'>,
-  checkout: RemoteDevCheckout,
-  prompt?: string
+  start: RemoteStart
 ): Promise<Readonly<{ runtimeSessionId: string }>> {
   const link = await peerLink(workspaceId)
-  const agent = await launchAgent(workspaceId)
-  const created = await ask<RuntimeSession>(link, machine, {
+  const { checkout } = start
+  const wanted = start.agent ?? 'default'
+  const agent = wanted === 'shell' ? undefined : await launchAgent(workspaceId)
+  const worktreeId = start.newWorktree
+    ? await createRemoteWorktree(link, machine, checkout)
+    : checkout.worktreeId
+  const created = await askRemote<RuntimeSession>(link, machine, {
     v: 1,
     operation: 'dev.session.create',
     body: {
       projectId: checkout.projectId,
       repoId: checkout.repoId,
-      worktreeId: checkout.worktreeId,
+      worktreeId,
+      ...(start.newWorktree ? { executionMode: 'worktree' } : {}),
     },
   })
-  const text = prompt?.trim()
-  await ask(link, machine, {
+  if (!agent) {
+    await askRemote(link, machine, {
+      v: 1,
+      operation: 'dev.terminal.create',
+      body: { runtimeSessionId: created.id, worktreeId, ...START_SIZE },
+    })
+    return { runtimeSessionId: created.id }
+  }
+  const text = start.prompt?.trim()
+  await askRemote(link, machine, {
     v: 1,
-    operation: 'dev.session.launchDefault',
+    operation:
+      typeof wanted === 'object' ? 'dev.session.launchHarness' : 'dev.session.launchDefault',
     body: {
       runtimeSessionId: created.id,
       expectedGeneration: created.generation,
+      ...(typeof wanted === 'object' ? { harnessInstallationId: wanted.installationId } : {}),
       agentProfileId: agent.profileId,
       agentProfileVersion: agent.profileVersion,
       ...(text ? { initialPrompt: text } : {}),
@@ -677,4 +713,54 @@ export async function startRemoteSession(
     resource: { kind: 'runtime_session', id: created.id, generation: created.generation },
   })
   return { runtimeSessionId: created.id }
+}
+
+/** One agent a machine can start, as its own inventory lists it. */
+export type RemoteDevAgent = Readonly<{
+  installationId: string
+  family: string
+  name: string
+  version?: string
+  /** Why it cannot start now, in the machine's words. */
+  blocked?: string
+}>
+
+/** The agents installed on a machine, ready ones first. */
+export async function readRemoteAgents(
+  workspaceId: string,
+  machine: Pick<RemoteDevMachine, 'machineId' | 'name'>
+): Promise<readonly RemoteDevAgent[]> {
+  const link = await peerLink(workspaceId)
+  const { items } = await askRemote<RuntimeConnectionInventorySnapshot>(link, machine, {
+    v: 1,
+    operation: 'dev.harness.inventory',
+    body: {},
+  })
+  return remoteDevAgents(items)
+}
+
+function remoteDevAgents(
+  items: readonly Pick<
+    RuntimeConnectionInventorySnapshot['items'][number],
+    'id' | 'family' | 'displayName' | 'version' | 'eligibility'
+  >[]
+): RemoteDevAgent[] {
+  return items
+    .map((item) => {
+      const blocked = item.eligibility.eligible
+        ? undefined
+        : (item.eligibility.blockers[0]?.message ?? 'Not ready on this machine')
+      return {
+        installationId: item.id,
+        family: item.family,
+        name: item.displayName,
+        ...(item.version ? { version: item.version } : {}),
+        ...(blocked ? { blocked } : {}),
+      }
+    })
+    .toSorted(
+      (left, right) =>
+        Number(Boolean(left.blocked)) - Number(Boolean(right.blocked)) ||
+        left.name.localeCompare(right.name)
+    )
 }

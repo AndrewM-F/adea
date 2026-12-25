@@ -182,7 +182,7 @@ export function leadTurnSetupCopy(
     case 'MACHINE_NOT_CONNECTED':
       return 'Nothing ran. This window isn’t connected to the workspace’s machine yet.'
     case 'RELAY_SESSION_NOT_APPROVED':
-      return 'Nothing ran. The workspace’s machine hasn’t approved this window yet.'
+      return 'Nothing ran. None of your machines has approved this window, or it was removed. Ask for approval, then send again.'
     case 'RELAY_CONTENT_KEY_UNAVAILABLE':
       return 'Nothing ran. This window can’t seal messages for the machine yet.'
     case 'RELAY_LEAD_RESPONSE_INVALID':

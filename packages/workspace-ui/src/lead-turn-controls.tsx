@@ -106,6 +106,8 @@ export function LeadTurnControls(props: {
    * so the model and payer are there to review as the composer promised; it never starts the turn.
    */
   sent?: boolean
+  /** When a message was sent, so a turn opened long after it does not read as just sent. */
+  sentAt?: (messageId: string) => string | undefined
   onTimelineChange: () => void
   /**
    * Sends the shown turn's message again as a new message, with the composer's current model pick.
@@ -258,18 +260,25 @@ export function LeadTurnControls(props: {
   }
   // A turn saved moments ago may still be preparing on its machine: it is re-read for a short while
   // and reads as preparing, not as blocked setup, until a refusal or that time says otherwise.
-  const [settleUntil, setSettleUntil] = createSignal(0)
-  let settlingIntent: string | undefined
+  let seenIntent: string | undefined
+  const [seen, setSeen] = createSignal<{ intentId: string; at: number }>()
   createEffect(
     () => currentTurn(),
     (turn) => {
-      if (!turn || turn.intentId === settlingIntent) return
-      settlingIntent = turn.intentId
-      setSettleUntil(
-        turn.state === 'blocked' && !turn.dispatchId ? Date.now() + LEAD_TURN_SETTLE_MS : 0
-      )
+      if (turn && turn.intentId !== seenIntent) {
+        seenIntent = turn.intentId
+        setSeen({ intentId: turn.intentId, at: Date.now() })
+      }
     }
   )
+  // A turn opened here long after its message was sent is not one saved moments ago.
+  const settleUntil = () => {
+    const turn = currentTurn()
+    const first = seen()
+    if (!turn || first?.intentId !== turn.intentId) return 0
+    const sentAt = props.sent ? NaN : Date.parse(props.sentAt?.(turn.messageId) ?? '')
+    return (Number.isFinite(sentAt) ? Math.min(sentAt, first.at) : first.at) + LEAD_TURN_SETTLE_MS
+  }
   // A refusal or failure already said why the turn did not prepare: it no longer reads as preparing.
   const settling = () =>
     currentTurn()?.state === 'blocked' &&
@@ -555,7 +564,7 @@ export function LeadTurnControls(props: {
     <section
       aria-label="Workspace lead turn"
       class={cn(
-        'mt-2 flex flex-col gap-2.5 rounded-lg border border-border bg-card py-2 ps-3.5 pe-2 text-sm',
+        '@container mt-2 flex flex-col gap-2.5 rounded-lg border border-border bg-card py-2 ps-3.5 pe-2 text-sm',
         props.class,
         { hidden: !shown() }
       )}
@@ -564,7 +573,8 @@ export function LeadTurnControls(props: {
         shown={presentation().notice?.kind === 'spend'}
         workspaceId={props.workspaceId}
       />
-      <div class="flex min-h-7 min-w-0 items-center gap-3">
+      {/* A phone has no room beside the state, so what happened reads in full below it. */}
+      <div class="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 @md:flex-nowrap">
         <span class="flex shrink-0 items-center gap-2 text-sm font-semibold">
           <span aria-hidden="true" class="relative flex size-2">
             <Show when={tone() === 'live'}>
@@ -578,7 +588,7 @@ export function LeadTurnControls(props: {
         </span>
         <span
           role="status"
-          class="min-w-0 flex-1 truncate text-sm text-muted-foreground"
+          class="order-last min-w-0 basis-full text-sm text-muted-foreground @md:order-none @md:flex-1 @md:truncate"
           title={message()}
         >
           <Show
@@ -588,7 +598,7 @@ export function LeadTurnControls(props: {
             {message()}
           </Show>
         </span>
-        <div class="flex shrink-0 gap-1">
+        <div class="ms-auto flex shrink-0 gap-1">
           <Show
             when={
               props.onSendAgain &&

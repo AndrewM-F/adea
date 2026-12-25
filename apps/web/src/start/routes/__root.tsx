@@ -79,15 +79,23 @@ export const Route = createRootRoute({
   // match". Log the error itself so the desktop log (which forwards the console) carries it.
   onCatch: (error) =>
     console.error(`[route] Unable to open the app: ${error?.stack ?? String(error)}`),
-  errorComponent: () => (
-    <RootStatePage
-      focusOnShow
-      eyebrow={PRODUCT.name}
-      title={`Unable to open ${PRODUCT.name}`}
-      detail={`${PRODUCT.name} couldn't open. Reload to try again.`}
-      actionLabel="Try again"
-    />
-  ),
+  errorComponent: () => {
+    // Without a network, a page nobody opened here before has no files to open from.
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+    return (
+      <RootStatePage
+        focusOnShow
+        eyebrow={PRODUCT.name}
+        title={offline ? "You're offline" : `Unable to open ${PRODUCT.name}`}
+        detail={
+          offline
+            ? 'This page was not opened here before. Connect, then try again.'
+            : `${PRODUCT.name} couldn't open. Reload to try again.`
+        }
+        actionLabel="Try again"
+      />
+    )
+  },
 })
 
 function Document(props: { children: JSX.Element }) {

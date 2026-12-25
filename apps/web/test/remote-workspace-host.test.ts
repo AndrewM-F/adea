@@ -15,7 +15,9 @@ const machine: RelayMachine = {
 }
 const remoteHost = `rnr_${'1'.repeat(26)}`
 
-function fixture(options: { approved?: boolean; manager?: boolean; refuse?: boolean } = {}) {
+function fixture(
+  options: { approved?: boolean; manager?: boolean; refuse?: boolean; unpaired?: boolean } = {}
+) {
   const id = crypto.randomUUID()
   const calls: Array<{ path: string; method?: string; body: unknown }> = []
   const client = {
@@ -25,6 +27,9 @@ function fixture(options: { approved?: boolean; manager?: boolean; refuse?: bool
       if (options.refuse) throw new Error('Workspace refused a host change.')
       return { ...body, updatedAt: '2026-12-13T12:00:00.000Z' }
     },
+    listRuntimeNodes: async () => ({
+      nodes: [{ pairingState: options.unpaired ? 'revoked' : 'paired' }],
+    }),
     useMachineLeadTurns: () => undefined,
     useMachineLeadEvents: () => undefined,
     useMachineModelConnections: () => undefined,
@@ -67,6 +72,7 @@ test('an approved manager saves the hosted Octy choice through the workspace bef
 
 test.each([
   [{ approved: false }, 'needs_approval'],
+  [{ approved: false, unpaired: true }, 'no_machine'],
   [{ manager: false }, 'connected'],
 ] as const)(
   'without browser approval or management it does not register a host writer: %j',

@@ -4,7 +4,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { createRoot, createSignal, flush, Show } = await import('solid-js')
+const { createEffect, createRoot, createSignal, flush, Show } = await import('solid-js')
 const { MessageComposer } = await import('../../src/message-composer')
 const { createPendingOpenings, openingRetryDraft } = await import('../../src/pending-openings')
 type ComposerSubmission = import('../../src/message-composer').ComposerSubmission
@@ -39,11 +39,21 @@ test('an opening is offered once, kept while unacknowledged, and forgotten once 
   flush()
   expect(openings.toSend('c1')).toMatchObject({ submission: opening })
   expect(openings.retained('c1')).toBeUndefined()
+  expect(openings.unacknowledged('c1')).toBeUndefined()
   openings.taken('c1')
   flush()
   expect(openings.toSend('c1')).toBeUndefined()
   expect(openings.retained('c1')).toBe(opening)
+  expect(openings.unacknowledged('c1')).toMatchObject({ channelId: 'c1', submission: opening })
   expect(openings.retained('c2')).toBeUndefined()
+  expect(openings.pending('c1')).toBe(true)
+  // Its text is back in the composer: it keeps its key, and nothing waits for it.
+  openings.returned('c1')
+  openings.returned('c2')
+  flush()
+  expect(openings.pending('c1')).toBe(false)
+  expect(openings.pending('c2')).toBe(false)
+  expect(openings.retained('c1')).toBe(opening)
   openings.settle('c1')
   flush()
   expect(openings.retained('c1')).toBeUndefined()
@@ -51,6 +61,29 @@ test('an opening is offered once, kept while unacknowledged, and forgotten once 
   openings.clear()
   flush()
   expect(openings.toSend('c3')).toBeUndefined()
+  done()
+})
+
+test('sending another message leaves the openings, and whoever reads them, alone', () => {
+  let read = 0
+  const { openings, dispose: done } = createRoot((disposeRoot) => {
+    const pending = createPendingOpenings()
+    createEffect(
+      () => pending.toSend('c1'),
+      () => {
+        read += 1
+      }
+    )
+    return { openings: pending, dispose: disposeRoot }
+  })
+  flush()
+  expect(read).toBe(1)
+  // Neither conversation has an opening: taken and settled say nothing new.
+  openings.taken('c1')
+  openings.settle('c1')
+  openings.settle('c2')
+  flush()
+  expect(read).toBe(1)
   done()
 })
 

@@ -130,6 +130,10 @@ describe('a follow-up past its time', () => {
       text: 'Background work is paused. Resume to let Octy start it.',
     } as const
     expect(taskOverviewItem(task, { note })).toMatchObject({ status: 'on_hold', update: note.text })
-    expect(taskOverviewItem(task).update).toBe('Fix the build')
+    // Details that only repeat the title are left out of the row.
+    expect(taskOverviewItem(task).update).toBeUndefined()
+    expect(taskOverviewItem({ ...task, objective: 'Start with Linux' }).update).toBe(
+      'Start with Linux'
+    )
   })
 })

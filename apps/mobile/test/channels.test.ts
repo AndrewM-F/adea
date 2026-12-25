@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
-import { buildNumber, shellIdentity } from '../src/channels.ts'
+import { buildNumber, offlinePage, shellIdentity } from '../src/channels.ts'
 
 describe('Octy app builds', () => {
   test('each channel installs beside the others and opens one origin', () => {
@@ -29,6 +31,15 @@ describe('Octy app builds', () => {
       { OCTY_CHANNEL: 'nightly' },
     ])
       expect(() => shellIdentity(environment)).toThrow()
+  })
+
+  test('the offline page holds the address it reopens', () => {
+    const page = readFileSync(resolve(import.meta.dirname, '../www/index.html'), 'utf8')
+    const filled = offlinePage(page, 'https://octy.ink')
+    expect(filled).toContain('<meta name="octy-origin" content="https://octy.ink" />')
+    // Android serves this file alone, so it may not load another one.
+    expect(filled).not.toMatch(/<(?:script|link)[^>]*(?:src|href)=/)
+    expect(() => offlinePage('<html></html>', 'https://octy.ink')).toThrow()
   })
 
   test('store build numbers grow with the version', () => {

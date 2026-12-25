@@ -4,7 +4,8 @@
  */
 
 export const AGENT_TASKS_WIDTH_STORAGE_KEY = 'adea:agent-tasks-width'
-/** The width kept while the panel was called Threads; read until the panel is resized again. */
+/** The width kept while the panel was called Threads; read until the panel is resized again.
+ * Remove in v0.180 (docs/specs/tasks.md). */
 export const LEGACY_AGENT_TASKS_WIDTH_STORAGE_KEY = 'adea:agent-threads-width'
 /** 26rem: room for a task's steps and a job's transcript without wrapping every line. */
 export const AGENT_TASKS_DEFAULT_WIDTH = 416

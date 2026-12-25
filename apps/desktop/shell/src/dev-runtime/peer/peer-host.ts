@@ -33,6 +33,7 @@ import {
   PEER_TERMINAL_MAX_WRITE_BYTES,
   isPeerRepositoryRead,
   isPeerSessionResourceRead,
+  isPeerSessionReview,
   peerJsonBytes,
   peerAccessAllows,
   peerDevTier,
@@ -221,6 +222,8 @@ const isOctyCaller = (caller: PeerDevCaller) => caller.peerId.startsWith('octy:'
 function controlBounds(request: PeerDevRequest, caller: PeerDevCaller): Answer | undefined {
   if (request.operation === 'dev.session.answerHarnessApproval' && isOctyCaller(caller))
     return devRefusal(request, 'unauthorized', 'Only a person can answer a permission prompt.')
+  if (isPeerSessionReview(request.operation) && isOctyCaller(caller))
+    return devRefusal(request, 'unauthorized', 'Only a person can review or publish this work.')
   if (request.operation === 'dev.session.followUps' && request.body.attachmentIds !== undefined)
     return devRefusal(
       request,
@@ -610,10 +613,15 @@ export function createPeerDevRuntimeHost(input: {
       terminalBounds(request) ??
       (await reachBounds(request, caller))
     if (outOfBounds) return outOfBounds
+    const gitCheckouts = [
+      request.body.worktreeId,
+      request.resource?.kind === 'worktree' ? request.resource.id : undefined,
+    ]
     if (
-      request.operation.startsWith('dev.git.') &&
-      typeof request.body.worktreeId === 'string' &&
-      input.peerGitCheckoutAllowed?.(request.body.worktreeId) === false
+      (request.operation.startsWith('dev.git.') || isPeerSessionReview(request.operation)) &&
+      gitCheckouts.some(
+        (id) => typeof id === 'string' && input.peerGitCheckoutAllowed?.(id) === false
+      )
     )
       return devRefusal(request, 'path_denied', 'The checkout overlaps private server data.')
     if (
@@ -725,7 +733,9 @@ export function createPeerDevRuntimeHost(input: {
     }
     if (
       reply.ok &&
-      (isPeerRepositoryRead(request.operation) || sessionResourceRead) &&
+      (isPeerRepositoryRead(request.operation) ||
+        sessionResourceRead ||
+        isPeerSessionReview(request.operation)) &&
       peerJsonBytes(reply.value) > PEER_DEV_MAX_ENVELOPE
     )
       return devRefusal(

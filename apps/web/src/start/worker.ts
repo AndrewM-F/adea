@@ -294,13 +294,19 @@ export default {
   fetch: fetchOnRunner,
   /**
    * The hourly cron (`triggers` in wrangler.jsonc and cloudflare.config.ts): sweeps ended guest
-   * links so their ciphertext does not outlive expiry on an idle relay (adea#409, F1). Loaded on
+   * links so their ciphertext does not outlive expiry on an idle relay (adea#409, F1), and sends the
+   * notification summaries that quiet hours held back (adea#431). Loaded on
    * first use, like the relay connect path, so it adds nothing to isolate startup.
    */
   async scheduled(_controller: unknown, workerEnv: unknown): Promise<void> {
     captureWorkerBindings(workerEnv)
     await hydrateSecretStoreBindings(workerEnv)
-    const { runScheduledGuestShareSweep } = await import('../server/guest-share-sweep')
-    await runScheduledGuestShareSweep()
+    const [{ runScheduledGuestShareSweep }, { runScheduledPush }] = await Promise.all([
+      import('../server/guest-share-sweep'),
+      import('../server/push/notify'),
+    ])
+    // Each runs whatever becomes of the other; a failure still fails the run, so it shows.
+    const runs = await Promise.allSettled([runScheduledGuestShareSweep(), runScheduledPush()])
+    for (const run of runs) if (run.status === 'rejected') throw run.reason
   },
 }

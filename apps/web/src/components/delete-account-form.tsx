@@ -89,6 +89,10 @@ export function DeleteAccountForm(props: {
       }
       setPending(true)
       await auth.createAuthClientAdapter().deleteAccount({ password })
+      // Octy may have kept some of the account in this browser.
+      await import('../lib/offline/account')
+        .then(({ clearOfflineAccount }) => clearOfflineAccount())
+        .catch(() => undefined)
       if (!isMounted) return
       setPhase('done')
     } catch (failure) {

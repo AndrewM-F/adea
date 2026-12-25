@@ -8,7 +8,6 @@
  * the viewer's own reads return them (agent-results-model.ts decides what counts and dedupes).
  * Switching workspace, agent or conversation drops everything shown and every answer on its way.
  */
-import { Dynamic } from '@solidjs/web'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
@@ -18,7 +17,6 @@ import {
   type ProjectSummary,
   type TaskSummary,
 } from '@adea-ai/types'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
@@ -30,35 +28,20 @@ import {
   SelectValue,
 } from '@adea-ai/ui/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
-import {
-  Archive,
-  ArrowUpRight,
-  ChevronDown,
-  ChevronRight,
-  Download,
-  FileCode,
-  FileText,
-  GitPullRequest,
-  Image,
-  Link,
-  Presentation,
-  Search,
-  Table,
-} from '@lucide/solid'
+import { ChevronDown, ChevronRight, Search } from '@lucide/solid'
 import { For, Show, createEffect, createMemo, createSignal, untrack } from 'solid-js'
 
+import { ResultRow } from './agent-result-row'
 import {
   RESULT_GROUP_LABELS,
   buildAgentResults,
   filterResults,
   groupResultsByWeek,
   presentGroups,
-  resultAge,
   resultsScopeKey,
   unresolvedArtifactRefs,
   type AgentResult,
   type ResultGroup,
-  type ResultIcon,
   type ResultsAgent,
 } from './agent-results-model'
 import { visibleInterval } from './visible-interval'
@@ -74,17 +57,6 @@ export type AgentResultsPort = Pick<
 const PAGE = 200
 /** How often the shelf is read again while it shows. */
 const POLL_MS = 60_000
-
-const ICONS = {
-  file: FileText,
-  code: FileCode,
-  image: Image,
-  table: Table,
-  slides: Presentation,
-  pr: GitPullRequest,
-  archive: Archive,
-  link: Link,
-} as const satisfies Record<ResultIcon, unknown>
 
 type ProjectOption = Readonly<{ value: string; label: string }>
 const ALL_PROJECTS: ProjectOption = { value: 'all', label: 'All projects' }
@@ -446,119 +418,5 @@ function ResultGroupSection(props: {
         </ul>
       </Show>
     </section>
-  )
-}
-
-function ResultRow(props: {
-  result: AgentResult
-  onOpenTask?: (taskId: string) => void
-  onOpenConversation?: (channelId: string) => void
-}) {
-  const jump = createMemo(() => {
-    const source = props.result.source
-    if (source.kind === 'task') {
-      const open = props.onOpenTask
-      return open ? { label: 'Go to task', run: () => open(source.taskId) } : undefined
-    }
-    const open = props.onOpenConversation
-    return open ? { label: 'Go to conversation', run: () => open(source.channelId) } : undefined
-  })
-  const sourceText = () =>
-    props.result.source.kind === 'task'
-      ? `from ${props.result.source.title}`
-      : `from your conversation with ${props.result.source.title}`
-  const body = () => (
-    <span class="flex min-w-0 flex-1 items-start gap-2 py-1.5 text-start font-normal">
-      <Dynamic
-        component={ICONS[props.result.kind.icon]}
-        aria-hidden="true"
-        class="size-4 shrink-0 text-muted-foreground"
-      />
-      <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span class="flex min-w-0 items-baseline gap-2">
-          <span class="min-w-0 flex-1 truncate text-sm font-medium" data-result-title="">
-            {props.result.title}
-          </span>
-          <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
-            {resultAge(props.result.at)}
-          </span>
-        </span>
-        <span class="min-w-0 truncate text-xs text-muted-foreground" data-result-source="">
-          {props.result.kind.label} · {sourceText()}
-        </span>
-      </span>
-    </span>
-  )
-  return (
-    <li
-      class="group flex min-w-0 items-center gap-1"
-      data-result-key={props.result.key}
-      data-result-group={props.result.kind.group}
-    >
-      <Show
-        when={props.result.href}
-        fallback={
-          <Button
-            type="button"
-            variant="ghost"
-            class="h-auto min-w-0 flex-1 items-start justify-start"
-            title={props.result.title}
-            disabled={!jump()}
-            onClick={() => jump()?.run()}
-          >
-            {body()}
-          </Button>
-        }
-      >
-        {(href) => (
-          <Button
-            as="a"
-            href={href()}
-            target="_blank"
-            rel="noreferrer noopener"
-            variant="ghost"
-            class="h-auto min-w-0 flex-1 items-start justify-start"
-            title={props.result.title}
-            data-result-open=""
-          >
-            {body()}
-          </Button>
-        )}
-      </Show>
-      <Show when={props.result.href && props.result.download ? props.result.href : undefined}>
-        {(href) => (
-          <ActionButton
-            as="a"
-            href={href()}
-            download={props.result.download}
-            rel="noreferrer noopener"
-            variant="ghost"
-            size="icon-xs"
-            class="shrink-0"
-            tooltip="Download"
-            aria-label={`Download ${props.result.title}`}
-            data-result-download=""
-          >
-            <Download aria-hidden="true" />
-          </ActionButton>
-        )}
-      </Show>
-      <Show when={props.result.href ? jump() : undefined}>
-        {(target) => (
-          <ActionButton
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            class="shrink-0"
-            tooltip={target().label}
-            aria-label={target().label}
-            data-result-jump=""
-            onClick={() => target().run()}
-          >
-            <ArrowUpRight aria-hidden="true" />
-          </ActionButton>
-        )}
-      </Show>
-    </li>
   )
 }

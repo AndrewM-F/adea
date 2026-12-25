@@ -49,6 +49,8 @@ export function PasswordResetForm(props: {
   const [phase, setPhase] = createSignal<'request' | 'requested' | 'choose' | 'done'>(
     props.token ? 'choose' : 'request'
   )
+  /** Opened from Octy's Settings, whose way back is that page and not the sign-in form. */
+  const fromSettings = () => props.returnTo?.startsWith('/settings/') ?? false
   const [error, setError] = createSignal(
     props.token ? '' : props.invalidLink ? INVALID_LINK_MESSAGE : ''
   )
@@ -215,8 +217,8 @@ export function PasswordResetForm(props: {
       </p>
 
       <p class="text-center text-sm">
-        <TextLink href={signInHref(props.returnTo)}>
-          {phase() === 'done' ? 'Sign in' : 'Back to sign in'}
+        <TextLink href={fromSettings() ? props.returnTo! : signInHref(props.returnTo)}>
+          {phase() === 'done' ? 'Sign in' : fromSettings() ? 'Back' : 'Back to sign in'}
         </TextLink>
       </p>
     </div>

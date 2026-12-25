@@ -79,6 +79,10 @@ const excluded: Readonly<Record<string, string>> = {
   lead_turn_runtime: 'runtime_execution_state',
   management_authority_consumptions: 'job_effect_approval_evidence',
   message_artifact_references: 'artifact_bytes_and_locations',
+  // Where one person's own phones and browsers are reached, and what they were told: neither is
+  // workspace content, and an address works only for the installation it was registered with.
+  push_devices: 'credentials',
+  push_notices: 'derived_and_personal_state',
   retention_cleanup_receipts: 'job_effect_approval_evidence',
   retention_deletion_authorizations: 'job_effect_approval_evidence',
   retention_deletion_dispatches: 'job_effect_approval_evidence',

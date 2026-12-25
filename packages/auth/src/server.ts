@@ -9,7 +9,7 @@ import {
   type AuthRequestContextFactory,
   type BetterAuthInstance,
 } from './better-auth-server'
-import type { AccountDeletionHook, PasswordHasher } from './better-auth-options'
+import type { AccountDeletionHook, PasswordHasher, SessionEndedHook } from './better-auth-options'
 import { readBetterAuthConfig, type AuthEnvironment, type BetterAuthConfig } from './config'
 import { AUTH_ERROR_CODES } from './errors'
 import {
@@ -57,6 +57,8 @@ export type AuthServiceConsumer = Readonly<{
   accountDeletion?: AccountDeletionHook
   /** Where password hashing runs. Omitted, in process (`createBetterAuthOptions`). */
   passwordHasher?: PasswordHasher
+  /** Told of each session that ended in this request. */
+  sessionEnded?: SessionEndedHook
 }>
 
 /**
@@ -71,7 +73,8 @@ export function createBetterAuthService(
   delivery: AuthDelivery = createUnconfiguredDelivery(),
   databaseConnectionString?: string,
   accountDeletion?: AccountDeletionHook,
-  passwordHasher?: PasswordHasher
+  passwordHasher?: PasswordHasher,
+  sessionEnded?: SessionEndedHook
 ): BetterAuthService {
   const settings = readBetterAuthConfig(environment)
   // Validate canonical configuration even when the hosting adapter supplies a
@@ -84,6 +87,7 @@ export function createBetterAuthService(
       database: database.database,
       delivery,
       ...(passwordHasher ? { passwordHasher } : {}),
+      ...(sessionEnded ? { sessionEnded } : {}),
     }),
     close: database.close,
     config: settings,
@@ -108,7 +112,8 @@ export function createAuthServerAdapter(
       consumer.delivery,
       consumer.databaseConnectionString,
       undefined,
-      consumer.passwordHasher
+      consumer.passwordHasher,
+      consumer.sessionEnded
     )
   // A supplied service belongs to whoever built it: registering its teardown here would close
   // the shared connection out from under the other call sites in the request.
@@ -129,7 +134,8 @@ export async function handleAuthRequest(
     tracked.delivery,
     consumer.databaseConnectionString,
     consumer.accountDeletion,
-    consumer.passwordHasher
+    consumer.passwordHasher,
+    consumer.sessionEnded
   )
   try {
     const response = await handleBetterAuthRequest(service.auth, method, request, service.config)
@@ -236,4 +242,5 @@ export type {
   AccountDeletionHook,
   AccountDeletionRefusalNotice,
   PasswordHasher,
+  SessionEndedHook,
 } from './better-auth-options'

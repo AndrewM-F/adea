@@ -33,6 +33,7 @@ export {
 } from './runtime-nodes'
 export { authIdentities, temporaryUserSessions, userProfiles, users } from './identity'
 export { desktopAuthorizationCodes, desktopSessions } from './desktop-auth'
+export { pushDevices, pushNotices } from './push'
 export {
   projectLifecycleState,
   projectMemberRole,

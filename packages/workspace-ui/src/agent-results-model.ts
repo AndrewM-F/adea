@@ -313,6 +313,32 @@ export function buildAgentResults(
   )
 }
 
+/** The agent a single Task's results are read as, whoever did it. */
+const TASK_AGENT: ResultsAgent = { id: 'task', name: '' }
+
+/** One Task's results: what it lists, and what was made for it, newest first, each once. */
+export function buildTaskResults(
+  task: TaskSummary,
+  artifacts: readonly ArtifactSummary[]
+): readonly AgentResult[] {
+  const made = artifacts
+    .filter(({ taskId, sourcePrincipal }) => taskId === task.id && sourcePrincipal.kind !== 'user')
+    .map(({ id }) => id)
+  return buildAgentResults({
+    workspaceId: task.workspaceId,
+    agent: TASK_AGENT,
+    channelId: undefined,
+    artifacts,
+    tasks: [
+      {
+        ...task,
+        agentId: TASK_AGENT.id,
+        artifactRefs: [...new Set([...task.artifactRefs, ...made])],
+      },
+    ],
+  })
+}
+
 const ARTIFACT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
@@ -341,6 +367,17 @@ export function unresolvedArtifactRefs(
   }
   return [...wanted].slice(0, input.limit)
 }
+
+/** Artifact ids a Task lists that `artifacts` does not hold, to read by id. */
+export const unlistedTaskArtifacts = (task: TaskSummary, artifacts: readonly ArtifactSummary[]) =>
+  unresolvedArtifactRefs({
+    workspaceId: task.workspaceId,
+    agent: TASK_AGENT,
+    channelId: undefined,
+    artifacts,
+    tasks: [{ ...task, agentId: TASK_AGENT.id }],
+    limit: 50,
+  })
 
 export type ResultsFilter = Readonly<{
   query: string

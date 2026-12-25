@@ -20,7 +20,7 @@ import {
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { CHAT_INPUT_FRAME_CLASS } from '@adea-ai/dev-view/chat/chat-input'
-import { Info, MailCheck, Search, Share2, UserPlus } from '@lucide/solid'
+import { Download, Info, MailCheck, Search, Share2, UserPlus } from '@lucide/solid'
 import {
   createEffect,
   createMemo,
@@ -267,8 +267,21 @@ export function ConversationSurface(props: {
   retainedSubmission?: ComposerSubmission
   /** Called once the opening message (first send or a retry) is acknowledged. */
   onSubmissionSettled?: (channelId: string) => void
-  /** Called when the opening message's first send fails or loses its answer. */
-  onInitialSubmissionFailed?: (channelId: string) => void
+  /**
+   * Called when the opening message's first send fails or loses its answer. A host that keeps it and
+   * sends it again itself answers true, and the composer says nothing.
+   */
+  onInitialSubmissionFailed?: (channelId: string, error?: unknown) => boolean | void
+  /**
+   * A typed message that could not be sent. Resolve true to keep it and send it later under the same
+   * key: the composer then clears as if it had been sent.
+   */
+  onSubmissionUnsent?: (
+    message: Readonly<{ submission: ComposerSubmission; requestedChoices: LeadRequestedChoices }>,
+    error: unknown
+  ) => Promise<boolean>
+  /** Messages the host still holds, shown right above the composer. */
+  unsent?: JSX.Element
   onDraftChange: (value: string) => void
   /** Opens the details panel; without it the header leaves the button out. */
   onOpenDetails?: () => void
@@ -276,6 +289,12 @@ export function ConversationSurface(props: {
   onOpenSearch?: () => void
   /** Shown before the title, such as a back link on a page with no sidebar. */
   headerLeading?: JSX.Element
+  /**
+   * The host's own bar already names this conversation (Octy on a phone and on the web): the header
+   * keeps its people and actions and leaves out the title, the Agent's status and Mark read, since
+   * an open conversation reads itself.
+   */
+  titledByHost?: boolean
   /** This host connects the workspace and exposes its machine selection. */
   showWorkspaceMachinePicker?: boolean
   machineApprovalReview?: MachineApprovalReview
@@ -302,8 +321,10 @@ export function ConversationSurface(props: {
    */
   desktopVoiceMode?: boolean
   workspaceId: string
-  /** Desktop-only: guest links of this conversation, opened on this web origin. */
+  /** Guest links of this conversation, opened on this web origin. */
   guestShares?: Readonly<{ linkOrigin: string }>
+  /** Saves the conversation as a file, where the host can. */
+  onSaveCopy?: () => void
 }) {
   const active = useViewActive()
   const audienceEpoch = useWorkspaceState(
@@ -1087,39 +1108,50 @@ export function ConversationSurface(props: {
     }
   }
 
+  const submitTyped = async (submission: ComposerSubmission) => {
+    const choices = requestedChoices()
+    try {
+      return await submit(submission)
+    } catch (error) {
+      if (await props.onSubmissionUnsent?.({ submission, requestedChoices: choices }, error))
+        return { clearDraft: true }
+      throw error
+    }
+  }
+
   // The opening message of a conversation started from New conversation goes through `submit`, so a
   // lead turn, its model choices and the sealed body behave exactly as for a typed message.
   // A send whose outcome is not acknowledged stays with the host (text, attachments and
   // idempotency key), so sending it again retries the same message instead of creating a second one
   // with a fresh key, even after this view unmounts and remounts.
-  createEffect(
-    () => {
-      const initial = props.initialSubmission
-      return initial && initial.channelId === props.channel?.id ? initial : undefined
-    },
-    (initial) => {
-      if (!initial) return
-      props.onInitialSubmissionTaken?.(initial.channelId)
-      const picked = initial.requestedChoices ?? {}
-      setRequestedChoices(picked)
-      // The host restores the text into this conversation's own draft, even when another
-      // conversation is shown by the time the send fails.
-      const keepDraft = () => props.onInitialSubmissionFailed?.(initial.channelId)
-      void submit(initial.submission, picked).then(
-        (outcome) => {
-          if (outcome.clearDraft || outcome.sent) props.onSubmissionSettled?.(initial.channelId)
-          else keepDraft()
-        },
-        (error: unknown) => {
-          keepDraft()
-          setOpeningFailure({
-            channelId: initial.channelId,
-            message: composerFailureMessage(error),
-          })
-        }
-      )
-    }
-  )
+  // Remembered, so only another message is sent, never the same one because its host updated.
+  const openingToSend = createMemo(() => {
+    const initial = props.initialSubmission
+    return initial && initial.channelId === props.channel?.id ? initial : undefined
+  })
+  createEffect(openingToSend, (initial) => {
+    if (!initial) return
+    props.onInitialSubmissionTaken?.(initial.channelId)
+    const picked = initial.requestedChoices ?? {}
+    setRequestedChoices(picked)
+    // The host restores the text into this conversation's own draft, even when another
+    // conversation is shown by the time the send fails.
+    const keepDraft = (error?: unknown) =>
+      props.onInitialSubmissionFailed?.(initial.channelId, error)
+    void submit(initial.submission, picked).then(
+      (outcome) => {
+        if (outcome.clearDraft || outcome.sent) props.onSubmissionSettled?.(initial.channelId)
+        else keepDraft()
+      },
+      (error: unknown) => {
+        if (keepDraft(error)) return
+        setOpeningFailure({
+          channelId: initial.channelId,
+          message: composerFailureMessage(error),
+        })
+      }
+    )
+  })
 
   const projectMessageDays = createTranscriptDayProjection(
     createTranscriptDayKey(dayFormatter),
@@ -1258,6 +1290,7 @@ export function ConversationSurface(props: {
                   )}
                 </Show>
               </div>
+              {props.unsent}
               <MessageComposer
                 agents={mentionAgents()}
                 onMention={(agent) => {
@@ -1269,7 +1302,7 @@ export function ConversationSurface(props: {
                 draft={props.draft}
                 onDraftChange={props.onDraftChange}
                 onSentElsewhere={clearSentDraft}
-                onSubmit={submit}
+                onSubmit={submitTyped}
                 retained={props.retainedSubmission}
                 retainedFailure={
                   openingFailure()?.channelId === openChannelId()
@@ -1337,28 +1370,42 @@ export function ConversationSurface(props: {
             </>
           }
           header={
-            <header class="border-border bg-card border-b px-5 py-1.5">
-              <div class="grid min-h-11 grid-cols-3 items-center gap-3">
-                <div class="flex min-w-0 items-center gap-3">
-                  {props.headerLeading}
-                  <div class="min-w-0">
-                    <Text variant="overline" as="p">
-                      {channel().kind === 'project'
-                        ? 'Project conversation'
-                        : channel().kind === 'direct_agent'
-                          ? 'Direct Conversation'
-                          : 'Group conversation'}
-                    </Text>
-                    <Heading as="h1" size="section" data-conversation-title>
-                      {directAgent() ? directAgent()!.name : channel().title}
-                    </Heading>
+            <header
+              class={
+                props.titledByHost
+                  ? 'border-border border-b px-3'
+                  : 'border-border bg-card border-b px-5 py-1.5'
+              }
+            >
+              <div
+                class={
+                  props.titledByHost
+                    ? 'flex min-h-11 items-center justify-between gap-3'
+                    : 'grid min-h-11 grid-cols-3 items-center gap-3'
+                }
+              >
+                <Show when={!props.titledByHost}>
+                  <div class="flex min-w-0 items-center gap-3">
+                    {props.headerLeading}
+                    <div class="min-w-0">
+                      <Text variant="overline" as="p">
+                        {channel().kind === 'project'
+                          ? 'Project conversation'
+                          : channel().kind === 'direct_agent'
+                            ? 'Direct Conversation'
+                            : 'Group conversation'}
+                      </Text>
+                      <Heading as="h1" size="section" data-conversation-title>
+                        {directAgent() ? directAgent()!.name : channel().title}
+                      </Heading>
+                    </div>
                   </div>
-                </div>
+                </Show>
                 <Show when={!(isActiveGroup() && addressing())} fallback={<span />}>
                   <ConversationPeople people={conversationPeopleRows()} />
                 </Show>
                 <div class="flex items-center justify-end gap-1">
-                  <Show when={directAgent()}>
+                  <Show when={props.titledByHost ? undefined : directAgent()}>
                     {(agent) => <AgentStatusBadge agent={agent()} />}
                   </Show>
                   <Show when={props.onOpenSearch}>
@@ -1388,6 +1435,20 @@ export function ConversationSurface(props: {
                       <Share2 aria-hidden="true" />
                     </ActionButton>
                   </Show>
+                  <Show when={props.onSaveCopy}>
+                    {(saveCopy) => (
+                      <ActionButton
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Save a copy"
+                        tooltip="Save a copy"
+                        tooltipSide="top"
+                        onClick={() => saveCopy()()}
+                      >
+                        <Download aria-hidden="true" />
+                      </ActionButton>
+                    )}
+                  </Show>
                   <Show when={canAddPeople()}>
                     <ActionButton
                       variant="ghost"
@@ -1403,18 +1464,20 @@ export function ConversationSurface(props: {
                   </Show>
                   {/* Stateful: a conversation already read has nothing to mark. Mark unread is
                       in the conversation's menu in the sidebar (and its shortcut). */}
-                  <ActionButton
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Mark conversation read"
-                    tooltip={props.unread === false ? 'Already read' : 'Mark conversation read'}
-                    tooltipSide="top"
-                    data-conversation-read-state={props.unread === false ? 'read' : 'unread'}
-                    disabled={props.unread === false || latestRootSequence() === 0}
-                    onClick={() => void props.onMarkRead(latestRootSequence())}
-                  >
-                    <MailCheck aria-hidden="true" />
-                  </ActionButton>
+                  <Show when={!props.titledByHost}>
+                    <ActionButton
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Mark conversation read"
+                      tooltip={props.unread === false ? 'Already read' : 'Mark conversation read'}
+                      tooltipSide="top"
+                      data-conversation-read-state={props.unread === false ? 'read' : 'unread'}
+                      disabled={props.unread === false || latestRootSequence() === 0}
+                      onClick={() => void props.onMarkRead(latestRootSequence())}
+                    >
+                      <MailCheck aria-hidden="true" />
+                    </ActionButton>
+                  </Show>
                   <Show when={props.onOpenDetails}>
                     {(openDetails) => (
                       <ActionButton
@@ -1622,6 +1685,9 @@ export function ConversationSurface(props: {
                         audienceEpoch={audienceEpoch()}
                         receipt={leadReceipt()}
                         sent={leadReceipt() !== null}
+                        sentAt={(messageId) =>
+                          messages().find(({ id }) => id === messageId)?.createdAt
+                        }
                         onTimelineChange={() => void messageQuery.refetch()}
                         onSendRefused={sendRefused}
                         onSendAgain={sendAgain}

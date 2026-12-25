@@ -6,26 +6,32 @@ import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 
+import { isPlainClick, useRemoteBack } from '../../../lib/remote-back'
 import type { RemotePageChrome } from './remote-shell-context'
+
+/** With large text a button outgrows a finger: narrower, it leaves the title its room. */
+const NARROW_BUTTON = '@max-[18rem]:w-7 @max-[18rem]:min-w-7 @max-[18rem]:before:hidden'
 
 /**
  * The bar above every page: conversations (or the way back) at the start, the page's title in the
  * middle, Connections and the account at the end. A wide window lists conversations in its rail, so
- * the bar there leaves that button out.
+ * the bar there leaves that button out. With large text the title gets the room its two sides would
+ * share, instead of staying centred at one letter.
  */
 export function RemoteTopBar(props: {
   page: RemotePageChrome | undefined
   accountName: string
   onOpenConversations: () => void
 }) {
+  const goBack = useRemoteBack()
   return (
     <header
-      class={cn('bg-background/95 sticky top-0 z-10 pt-safe backdrop-blur', {
+      class={cn('bg-background/95 @container sticky top-0 z-10 pt-safe backdrop-blur', {
         'max-md:hidden': props.page?.immersive,
       })}
     >
-      <div class="border-border flex h-14 items-center gap-2 px-3 md:border-b">
-        <div class="flex flex-1 items-center">
+      <div class="border-border flex h-14 items-center gap-2 px-3 @max-[18rem]:gap-1 @max-[18rem]:px-1 md:border-b">
+        <div class="flex flex-1 items-center @max-[18rem]:flex-none">
           <Show
             when={props.page?.back}
             fallback={
@@ -33,7 +39,7 @@ export function RemoteTopBar(props: {
                 variant="ghost"
                 size="icon-sm"
                 touchTarget="comfortable"
-                class="lg:hidden"
+                class={cn('lg:hidden', NARROW_BUTTON)}
                 aria-label="Conversations"
                 aria-haspopup="dialog"
                 tooltip="Conversations"
@@ -50,7 +56,13 @@ export function RemoteTopBar(props: {
                 variant="ghost"
                 size="icon-sm"
                 touchTarget="comfortable"
+                class={NARROW_BUTTON}
                 aria-label="Back"
+                onClick={(event: MouseEvent) => {
+                  if (!isPlainClick(event)) return
+                  event.preventDefault()
+                  goBack(back())
+                }}
                 tooltip="Back"
               >
                 <ChevronLeft aria-hidden="true" />
@@ -58,7 +70,7 @@ export function RemoteTopBar(props: {
             )}
           </Show>
         </div>
-        <h1 class="min-w-0 truncate text-center text-base font-semibold">
+        <h1 class="min-w-0 truncate text-center text-base font-semibold @max-[18rem]:flex-1 @max-[18rem]:text-start @max-[18rem]:text-sm">
           <Show when={props.page?.titleAction} fallback={props.page?.title}>
             {(titleAction) => (
               <Button
@@ -75,8 +87,8 @@ export function RemoteTopBar(props: {
           </Show>
         </h1>
         <div
-          class={cn('flex flex-1 items-center justify-end', {
-            'max-md:invisible': !!props.page?.back,
+          class={cn('flex flex-1 items-center justify-end @max-[18rem]:flex-none', {
+            'max-md:invisible @max-[18rem]:hidden': !!props.page?.back,
           })}
         >
           <ActionButton
@@ -85,6 +97,7 @@ export function RemoteTopBar(props: {
             variant="ghost"
             size="icon-sm"
             touchTarget="comfortable"
+            class={NARROW_BUTTON}
             aria-label="Connections"
             tooltip="Connections"
           >
@@ -96,10 +109,11 @@ export function RemoteTopBar(props: {
             variant="ghost"
             size="icon-sm"
             touchTarget="comfortable"
+            class={NARROW_BUTTON}
             aria-label="Account and settings"
             tooltip="Account and settings"
           >
-            <Avatar size="sm">
+            <Avatar size="sm" aria-hidden="true">
               <AvatarFallback name={props.accountName} />
             </Avatar>
           </ActionButton>

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  isPeerSessionReview,
   PEER_DEV_MAX_BODY_BYTES,
   parsePeerDevOctyAssertion,
   parsePeerDevRequest,
@@ -25,6 +26,27 @@ describe('peer Dev requests', () => {
       expect(peerAccessAllows('view', peerDevTier(operation)!)).toBe(false)
       expect(peerAccessAllows('full', peerDevTier(operation)!)).toBe(true)
     }
+  })
+
+  test('reviewing and publishing a session needs a full grant; merging and discarding are never relayed', () => {
+    for (const operation of [
+      'dev.session.history',
+      'dev.git.pushPlan',
+      'dev.git.pushCommit',
+      'dev.github.createPullRequest',
+      'dev.gitlab.createPullRequest',
+      'dev.gitlab.checks',
+    ]) {
+      expect(isPeerSessionReview(operation)).toBe(true)
+      expect(peerAccessAllows('view', peerDevTier(operation)!)).toBe(false)
+    }
+    for (const operation of [
+      'dev.github.mergeCommit',
+      'dev.gitlab.mergeCommit',
+      'dev.git.discardCommit',
+      'dev.git.restoreCommit',
+    ])
+      expect(peerDevTier(operation)).toBeUndefined()
   })
 
   test('Octy’s access on a machine is read there; only that machine changes it', () => {

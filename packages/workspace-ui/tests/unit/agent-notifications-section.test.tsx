@@ -11,8 +11,9 @@ const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { defaultWorkspacePreferences } = await import('../../src/platform')
 const { normalizeWorkspacePreferences } = await import('../../src/preferences')
-const { AgentNotificationsSection, QUIET_HOUR_OPTIONS, timeZoneLabel } =
+const { AgentNotificationsSection, timeZoneLabel } =
   await import('../../src/agent-notifications-section')
+const { QUIET_HOUR_OPTIONS } = await import('@adea-ai/types/notification-preferences')
 type Preferences = import('../../src/platform').WorkspacePreferences
 
 const disposers: Array<() => void> = []

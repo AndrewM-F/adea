@@ -52,7 +52,11 @@ function Destinations(props: NavProps & { class: string; activeClass: string; co
                 <DotBadge placement="corner" />
               </Show>
             </span>
-            <span class={cn({ 'max-lg:hidden': props.compact })}>{destination.label}</span>
+            <span
+              class={props.compact ? 'max-lg:hidden' : 'max-w-full truncate @max-[18rem]:hidden'}
+            >
+              {destination.label}
+            </span>
           </Link>
         )
       }}
@@ -60,12 +64,12 @@ function Destinations(props: NavProps & { class: string; activeClass: string; co
   )
 }
 
-/** Phones: a floating bar over the page's end. */
+/** Phones: a floating bar over the page's end. Text too large for four labels leaves the icons. */
 export function RemoteBottomNav(props: NavProps) {
   return (
     <nav
       aria-label="Octy"
-      class="pointer-events-none fixed inset-x-0 bottom-0 z-10 px-4 pb-safe md:hidden"
+      class="@container pointer-events-none fixed inset-x-0 bottom-0 z-10 px-4 pb-safe md:hidden"
     >
       <div class="border-border bg-popover pointer-events-auto mx-auto mb-2 flex h-16 max-w-md gap-0.5 rounded-full border p-1.5 shadow-lg">
         <Destinations
@@ -73,7 +77,7 @@ export function RemoteBottomNav(props: NavProps) {
           lastConversation={props.lastConversation}
           badges={props.badges}
           class="text-muted-foreground flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full text-xs font-medium"
-          activeClass="bg-primary-subtle text-primary"
+          activeClass="bg-primary-subtle text-foreground [&_svg]:text-primary"
         />
       </div>
     </nav>
@@ -83,22 +87,26 @@ export function RemoteBottomNav(props: NavProps) {
 /** Tablets: icons. From 1024px: labels, with the conversations below them. */
 export function RemoteRail(props: NavProps) {
   return (
-    <div class="border-sidebar-border bg-sidebar text-sidebar-foreground sticky top-0 hidden h-dvh w-16 shrink-0 flex-col gap-4 border-e px-2 py-3 md:flex lg:w-64 lg:px-3">
-      <Link to="/home" aria-label="Octy" class="flex h-8 items-center gap-2 px-2 font-semibold">
-        <img src="/brand/octy-face.webp" alt="" width="28" height="28" class="size-7" />
-        <span class="max-lg:hidden">Octy</span>
-      </Link>
+    <div class="border-sidebar-border bg-sidebar text-sidebar-foreground sticky top-0 hidden h-dvh w-16 shrink-0 flex-col gap-4 overflow-y-auto border-e px-2 py-3 md:flex lg:w-64 lg:px-3">
       <nav aria-label="Octy" class="flex shrink-0 flex-col gap-1">
+        <Link
+          to="/home"
+          aria-label="Octy"
+          class="mb-3 flex h-8 items-center gap-2 px-2 font-semibold"
+        >
+          <img src="/brand/octy-face.webp" alt="" width="28" height="28" class="size-7" />
+          <span class="max-lg:hidden">Octy</span>
+        </Link>
         <Destinations
           compact
           current={props.current}
           lastConversation={props.lastConversation}
           badges={props.badges}
           class="text-sidebar-muted-foreground hover:bg-surface-hover flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium max-lg:justify-center"
-          activeClass="bg-primary-subtle text-primary"
+          activeClass="bg-primary-subtle text-foreground [&_svg]:text-primary"
         />
       </nav>
-      <section aria-label="Conversations" class="flex min-h-0 flex-1 flex-col max-lg:hidden">
+      <section aria-label="Conversations" class="flex min-h-40 flex-1 flex-col max-lg:hidden">
         <ConversationList />
       </section>
     </div>

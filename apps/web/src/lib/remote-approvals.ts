@@ -9,6 +9,7 @@ import {
 import { pendingLeadApprovals } from '@adea-ai/workspace-ui/lead-approval-decision'
 import { reportUnreadableLeadTurn } from '@adea-ai/workspace-ui/lead-turn-unreadable'
 
+import { offlineNow } from './offline/status'
 import { remoteClient } from './remote-client'
 import { connectRemoteWorkspace, type RemoteWorkspaceAccess } from './remote-relay'
 import { RemoteSignedOutError } from './remote-machines'
@@ -167,6 +168,9 @@ async function workspaceTurns(
   return turns.map((turn) => ({ ...turn, machineNames }))
 }
 
+/** Approvals are only ever shown as they are now, so without the server there are none to show. */
+export class RemoteOfflineError extends Error {}
+
 /** Loads every pending approval across the account's workspaces, and each workspace's access. */
 export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
   const client = remoteClient()
@@ -174,6 +178,7 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
     const workspaces = (await client.listWorkspaces()).filter(
       (workspace) => !workspace.deletionPending
     )
+    if (offlineNow()) throw new RemoteOfflineError('Offline')
     const read = await Promise.all(
       workspaces.map(async (workspace) => {
         const access = await connectRemoteWorkspace(workspace).catch(
@@ -189,6 +194,8 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
         return { status, turns }
       })
     )
+    // The lists above may have come from what is kept here; an approval must not.
+    if (offlineNow()) throw new RemoteOfflineError('Offline')
     return {
       approvals: remoteApprovals(read.flatMap((entry) => entry.turns)),
       workspaces: sortWorkspaceStatuses(read.map((entry) => entry.status)),

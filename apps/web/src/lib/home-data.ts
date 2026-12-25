@@ -4,6 +4,13 @@
  * `HomeData`, and route Home's answers and clicks back to the same actions the
  * rest of the app uses. Pure, so each widget's shaping is tested here.
  */
+import {
+  DEFAULT_TASK_OVERVIEW_QUERY,
+  groupTaskOverview,
+  TASK_OVERVIEW_STATUS_LABELS,
+  taskOverviewItem,
+  type TaskOverviewStatus,
+} from '@adea-ai/workspace-ui/task-overview-model'
 import type { TaskSummary } from '@adea-ai/types'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { HomeDevAttention, HomeDevSnapshot } from '@adea-ai/dev-view/home-sources'
@@ -176,41 +183,26 @@ function agentMemoryRef(approvalId: string) {
     : undefined
 }
 
-const OPEN_TASK_STATES = new Set<TaskSummary['lifecycleState']>([
-  'created',
-  'queued',
-  'in_progress',
-  'in_review',
-])
-const TASK_STATE_LABELS: Partial<Record<TaskSummary['lifecycleState'], string>> = {
-  created: 'To do',
-  queued: 'Queued',
-  in_progress: 'In progress',
-  in_review: 'In review',
+const TASK_TONES: Readonly<Record<TaskOverviewStatus, NonNullable<HomeRow['tone']>>> = {
+  needs_input: 'warning',
+  ready_for_review: 'success',
+  working: 'accent',
+  on_hold: 'neutral',
+  resolved: 'neutral',
 }
 
-const TASK_STATE_TONES: Partial<
-  Record<TaskSummary['lifecycleState'], NonNullable<HomeRow['tone']>>
-> = {
-  queued: 'info',
-  in_progress: 'accent',
-  in_review: 'warning',
-}
-
-const rank = (task: TaskSummary) =>
-  task.lifecycleState === 'in_progress' ? 0 : task.lifecycleState === 'in_review' ? 1 : 2
-
-/** Tasks: open Kanban tasks, in progress first, most recently touched first. */
+/** Tasks: the open ones, worded and ordered as the Tasks list has them (task-overview-model). */
 export function openTaskRows(tasks: readonly TaskSummary[]): HomeRow[] {
-  return tasks
-    .filter((task) => OPEN_TASK_STATES.has(task.lifecycleState))
-    .toSorted((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt))
-    .map((task) => ({
-      id: task.id,
-      title: task.title,
-      status: TASK_STATE_LABELS[task.lifecycleState],
-      tone: TASK_STATE_TONES[task.lifecycleState] ?? 'neutral',
-    }))
+  const { important } = groupTaskOverview(
+    tasks.map((task) => taskOverviewItem(task)),
+    DEFAULT_TASK_OVERVIEW_QUERY
+  )
+  return important.map(({ id, title, status }) => ({
+    id,
+    title,
+    status: TASK_OVERVIEW_STATUS_LABELS[status],
+    tone: TASK_TONES[status],
+  }))
 }
 
 const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(2)}`

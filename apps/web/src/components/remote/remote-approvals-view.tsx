@@ -12,14 +12,19 @@ import { leadApprovalErrorMessage } from '@adea-ai/workspace-ui/lead-approval-de
 import {
   decideRemoteApproval,
   loadRemoteApprovals,
+  RemoteOfflineError,
   type RemoteApproval,
   type RemoteApprovals,
 } from '../../lib/remote-approvals'
+import { pollWhileVisible } from '../../lib/remote-dev-watch'
 import { RemoteSignedOutError } from '../../lib/remote-machines'
 
-/** The account's pending approvals, read once per page visit. Both Today and Approvals use it. */
+const APPROVALS_REFRESH_MS = 60_000
+
+/** The account's pending approvals, kept fresh while the page is on screen. */
 export function useRemoteApprovals() {
   const [approvals, { refetch }] = createAsyncResource(loadRemoteApprovals)
+  pollWhileVisible(refetch, () => approvals.loading, APPROVALS_REFRESH_MS)
   return { approvals, refetch }
 }
 
@@ -73,7 +78,9 @@ export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => 
         </>
       }
     >
-      <ItemTitle class="whitespace-normal">{props.approval.prompt}</ItemTitle>
+      <ItemTitle>Allow this?</ItemTitle>
+      {/* The whole request, however long: nobody should approve what they could not read. */}
+      <p class="text-sm wrap-anywhere">{props.approval.prompt}</p>
       <ItemDescription>
         {props.approval.channelTitle} · {props.approval.workspaceName}
       </ItemDescription>
@@ -104,6 +111,14 @@ export function ApprovalsState(props: {
               `/auth/sign-in?returnTo=${encodeURIComponent(window.location.pathname)}`
             )
           }
+        />
+      </Match>
+      <Match when={props.approvals.error instanceof RemoteOfflineError}>
+        <EmptyState
+          title="You're offline"
+          detail="Approvals show here once you're back."
+          actionLabel="Try again"
+          action={() => props.refetch()}
         />
       </Match>
       <Match when={props.approvals.error}>

@@ -14,18 +14,32 @@ import { Route as RemoteRouteImport } from './routes/_remote'
 import { Route as GuestRouteImport } from './routes/guest'
 import { Route as InviteRouteImport } from './routes/invite'
 import { Route as RemoteApprovalsRouteImport } from './routes/_remote/approvals'
-import { Route as RemoteConnectionsRouteImport } from './routes/_remote/connections'
 import { Route as RemoteDevRouteImport } from './routes/_remote/dev'
-import { Route as RemoteHomeRouteImport } from './routes/_remote/home'
-import { Route as RemoteMachinesRouteImport } from './routes/_remote/machines'
+import { Route as RemoteTasksRouteImport } from './routes/_remote/tasks'
 import { Route as ApiWebEntryRouteImport } from './routes/api/web-entry'
 import { Route as ApiWorkspacesRouteImport } from './routes/api/workspaces'
 import { Route as AuthDeleteAccountRouteImport } from './routes/auth/delete-account'
 import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
 import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
 import { Route as RemoteAgentsIndexRouteImport } from './routes/_remote/agents/index'
+import { Route as RemoteAgentsNewRouteImport } from './routes/_remote/agents/new'
+import { Route as RemoteConnectionsIndexRouteImport } from './routes/_remote/connections/index'
+import { Route as RemoteConnectionsAgentsRouteImport } from './routes/_remote/connections/agents'
+import { Route as RemoteConnectionsPluginsRouteImport } from './routes/_remote/connections/plugins'
+import { Route as RemoteConnectionsProvidersRouteImport } from './routes/_remote/connections/providers'
+import { Route as RemoteHomeIndexRouteImport } from './routes/_remote/home/index'
+import { Route as RemoteHomeUsageRouteImport } from './routes/_remote/home/usage'
+import { Route as RemoteMachinesIndexRouteImport } from './routes/_remote/machines/index'
+import { Route as RemoteMachinesNewRouteImport } from './routes/_remote/machines/new'
+import { Route as RemoteMachinesPairRouteImport } from './routes/_remote/machines/pair'
 import { Route as RemoteSettingsIndexRouteImport } from './routes/_remote/settings/index'
+import { Route as RemoteSettingsAccessibilityRouteImport } from './routes/_remote/settings/accessibility'
+import { Route as RemoteSettingsAppearanceRouteImport } from './routes/_remote/settings/appearance'
+import { Route as RemoteSettingsDiagnosticsRouteImport } from './routes/_remote/settings/diagnostics'
+import { Route as RemoteSettingsNotificationsRouteImport } from './routes/_remote/settings/notifications'
+import { Route as RemoteSettingsSecurityRouteImport } from './routes/_remote/settings/security'
 import { Route as RemoteSettingsTeamRouteImport } from './routes/_remote/settings/team'
+import { Route as RemoteSettingsVoiceRouteImport } from './routes/_remote/settings/voice'
 import { Route as RemoteTasksIndexRouteImport } from './routes/_remote/tasks/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiGuestSharesFeedbackRouteImport } from './routes/api/guest-shares/feedback'
@@ -45,6 +59,7 @@ import { Route as ApiWorkspacesClaimRouteImport } from './routes/api/workspaces/
 import { Route as ApiWorkspacesReorderRouteImport } from './routes/api/workspaces/reorder'
 import { Route as AuthDesktopCompleteRouteImport } from './routes/auth/desktop/complete'
 import { Route as RemoteAgentsWorkspaceIdChannelIdRouteImport } from './routes/_remote/agents/$workspaceId.$channelId'
+import { Route as RemoteTasksWorkspaceIdTaskIdRouteImport } from './routes/_remote/tasks/$workspaceId.$taskId'
 import { Route as ApiAuthDesktopAuthorizeRouteImport } from './routes/api/auth/desktop/authorize'
 import { Route as ApiAuthDesktopExchangeRouteImport } from './routes/api/auth/desktop/exchange'
 import { Route as ApiAuthDesktopLogoutRouteImport } from './routes/api/auth/desktop/logout'
@@ -60,14 +75,19 @@ import { Route as ApiV1AccountAgentsRouteImport } from './routes/api/v1/account/
 import { Route as ApiV1AccountConversationsRouteImport } from './routes/api/v1/account/conversations'
 import { Route as ApiV1AccountExternalAgentsRouteImport } from './routes/api/v1/account/external-agents'
 import { Route as ApiV1AccountProfileRouteImport } from './routes/api/v1/account/profile'
+import { Route as ApiV1AccountPushRouteImport } from './routes/api/v1/account/push'
 import { Route as ApiV1AccountSummaryRouteImport } from './routes/api/v1/account/summary'
 import { Route as ApiWorkspacesWorkspaceIdArchiveRouteImport } from './routes/api/workspaces/$workspaceId/archive'
 import { Route as ApiWorkspacesWorkspaceIdDeleteRouteImport } from './routes/api/workspaces/$workspaceId/delete'
 import { Route as ApiWorkspacesWorkspaceIdReopenRouteImport } from './routes/api/workspaces/$workspaceId/reopen'
+import { Route as RemoteMachinesWorkspaceIdDeviceIdIndexRouteImport } from './routes/_remote/machines/$workspaceId.$deviceId.index'
+import { Route as RemoteMachinesWorkspaceIdDeviceIdSessionIdRouteImport } from './routes/_remote/machines/$workspaceId.$deviceId.$sessionId'
 import { Route as ApiV1AccountAgentsAgentIdRouteImport } from './routes/api/v1/account/agents/$agentId'
 import { Route as ApiV1AccountConversationsConversationIdRouteImport } from './routes/api/v1/account/conversations/$conversationId'
 import { Route as ApiV1AccountExternalAgentsConnectionIdRouteImport } from './routes/api/v1/account/external-agents/$connectionId'
 import { Route as ApiV1AccountProfilePhotoRouteImport } from './routes/api/v1/account/profile/photo'
+import { Route as ApiV1AccountPushActivityRouteImport } from './routes/api/v1/account/push/activity'
+import { Route as ApiV1AccountPushDevicesRouteImport } from './routes/api/v1/account/push/devices'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents'
 import { Route as ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteImport } from './routes/api/v1/workspaces/$workspaceId/artifact-grants'
 import { Route as ApiV1WorkspacesWorkspaceIdArtifactReferencesRouteImport } from './routes/api/v1/workspaces/$workspaceId/artifact-references'
@@ -90,6 +110,8 @@ import { Route as ApiV1WorkspacesWorkspaceIdTasksRouteImport } from './routes/ap
 import { Route as ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteImport } from './routes/api/v1/account/external-agents/$connectionId/deliveries'
 import { Route as ApiV1AccountExternalAgentsConnectionIdRepliesRouteImport } from './routes/api/v1/account/external-agents/$connectionId/replies'
 import { Route as ApiV1AccountExternalAgentsConnectionIdSubscriptionsRouteImport } from './routes/api/v1/account/external-agents/$connectionId/subscriptions'
+import { Route as ApiV1AccountPushDevicesDeviceIdRouteImport } from './routes/api/v1/account/push/devices/$deviceId'
+import { Route as ApiV1AccountPushNoticesNoticeIdRouteImport } from './routes/api/v1/account/push/notices/$noticeId'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsLeadRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/lead'
 import { Route as ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -114,6 +136,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdSyncActionRouteImport } from './rout
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId'
 import { Route as ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRouteImport } from './routes/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
 import { Route as ApiV1AccountExternalAgentsConnectionIdRepliesAckRouteImport } from './routes/api/v1/account/external-agents/$connectionId/replies/ack'
+import { Route as ApiV1AccountPushDevicesDeviceIdNoticesRouteImport } from './routes/api/v1/account/push/devices/$deviceId/notices'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/memory'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile'
@@ -199,24 +222,14 @@ const RemoteApprovalsRoute = RemoteApprovalsRouteImport.update({
   path: '/approvals',
   getParentRoute: () => RemoteRoute,
 } as any)
-const RemoteConnectionsRoute = RemoteConnectionsRouteImport.update({
-  id: '/connections',
-  path: '/connections',
-  getParentRoute: () => RemoteRoute,
-} as any)
 const RemoteDevRoute = RemoteDevRouteImport.update({
   id: '/dev',
   path: '/dev',
   getParentRoute: () => RemoteRoute,
 } as any)
-const RemoteHomeRoute = RemoteHomeRouteImport.update({
-  id: '/home',
-  path: '/home',
-  getParentRoute: () => RemoteRoute,
-} as any)
-const RemoteMachinesRoute = RemoteMachinesRouteImport.update({
-  id: '/machines',
-  path: '/machines',
+const RemoteTasksRoute = RemoteTasksRouteImport.update({
+  id: '/tasks',
+  path: '/tasks',
   getParentRoute: () => RemoteRoute,
 } as any)
 const ApiWebEntryRoute = ApiWebEntryRouteImport.update({
@@ -249,9 +262,90 @@ const RemoteAgentsIndexRoute = RemoteAgentsIndexRouteImport.update({
   path: '/agents/',
   getParentRoute: () => RemoteRoute,
 } as any)
+const RemoteAgentsNewRoute = RemoteAgentsNewRouteImport.update({
+  id: '/agents/new',
+  path: '/agents/new',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteConnectionsIndexRoute = RemoteConnectionsIndexRouteImport.update({
+  id: '/connections/',
+  path: '/connections/',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteConnectionsAgentsRoute = RemoteConnectionsAgentsRouteImport.update({
+  id: '/connections/agents',
+  path: '/connections/agents',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteConnectionsPluginsRoute =
+  RemoteConnectionsPluginsRouteImport.update({
+    id: '/connections/plugins',
+    path: '/connections/plugins',
+    getParentRoute: () => RemoteRoute,
+  } as any)
+const RemoteConnectionsProvidersRoute =
+  RemoteConnectionsProvidersRouteImport.update({
+    id: '/connections/providers',
+    path: '/connections/providers',
+    getParentRoute: () => RemoteRoute,
+  } as any)
+const RemoteHomeIndexRoute = RemoteHomeIndexRouteImport.update({
+  id: '/home/',
+  path: '/home/',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteHomeUsageRoute = RemoteHomeUsageRouteImport.update({
+  id: '/home/usage',
+  path: '/home/usage',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteMachinesIndexRoute = RemoteMachinesIndexRouteImport.update({
+  id: '/machines/',
+  path: '/machines/',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteMachinesNewRoute = RemoteMachinesNewRouteImport.update({
+  id: '/machines/new',
+  path: '/machines/new',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteMachinesPairRoute = RemoteMachinesPairRouteImport.update({
+  id: '/machines/pair',
+  path: '/machines/pair',
+  getParentRoute: () => RemoteRoute,
+} as any)
 const RemoteSettingsIndexRoute = RemoteSettingsIndexRouteImport.update({
   id: '/settings/',
   path: '/settings/',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteSettingsAccessibilityRoute =
+  RemoteSettingsAccessibilityRouteImport.update({
+    id: '/settings/accessibility',
+    path: '/settings/accessibility',
+    getParentRoute: () => RemoteRoute,
+  } as any)
+const RemoteSettingsAppearanceRoute =
+  RemoteSettingsAppearanceRouteImport.update({
+    id: '/settings/appearance',
+    path: '/settings/appearance',
+    getParentRoute: () => RemoteRoute,
+  } as any)
+const RemoteSettingsDiagnosticsRoute =
+  RemoteSettingsDiagnosticsRouteImport.update({
+    id: '/settings/diagnostics',
+    path: '/settings/diagnostics',
+    getParentRoute: () => RemoteRoute,
+  } as any)
+const RemoteSettingsNotificationsRoute =
+  RemoteSettingsNotificationsRouteImport.update({
+    id: '/settings/notifications',
+    path: '/settings/notifications',
+    getParentRoute: () => RemoteRoute,
+  } as any)
+const RemoteSettingsSecurityRoute = RemoteSettingsSecurityRouteImport.update({
+  id: '/settings/security',
+  path: '/settings/security',
   getParentRoute: () => RemoteRoute,
 } as any)
 const RemoteSettingsTeamRoute = RemoteSettingsTeamRouteImport.update({
@@ -259,10 +353,15 @@ const RemoteSettingsTeamRoute = RemoteSettingsTeamRouteImport.update({
   path: '/settings/team',
   getParentRoute: () => RemoteRoute,
 } as any)
-const RemoteTasksIndexRoute = RemoteTasksIndexRouteImport.update({
-  id: '/tasks/',
-  path: '/tasks/',
+const RemoteSettingsVoiceRoute = RemoteSettingsVoiceRouteImport.update({
+  id: '/settings/voice',
+  path: '/settings/voice',
   getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteTasksIndexRoute = RemoteTasksIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => RemoteTasksRoute,
 } as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
@@ -358,6 +457,12 @@ const RemoteAgentsWorkspaceIdChannelIdRoute =
     path: '/agents/$workspaceId/$channelId',
     getParentRoute: () => RemoteRoute,
   } as any)
+const RemoteTasksWorkspaceIdTaskIdRoute =
+  RemoteTasksWorkspaceIdTaskIdRouteImport.update({
+    id: '/$workspaceId/$taskId',
+    path: '/$workspaceId/$taskId',
+    getParentRoute: () => RemoteTasksRoute,
+  } as any)
 const ApiAuthDesktopAuthorizeRoute = ApiAuthDesktopAuthorizeRouteImport.update({
   id: '/api/auth/desktop/authorize',
   path: '/api/auth/desktop/authorize',
@@ -441,6 +546,11 @@ const ApiV1AccountProfileRoute = ApiV1AccountProfileRouteImport.update({
   path: '/api/v1/account/profile',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1AccountPushRoute = ApiV1AccountPushRouteImport.update({
+  id: '/api/v1/account/push',
+  path: '/api/v1/account/push',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiV1AccountSummaryRoute = ApiV1AccountSummaryRouteImport.update({
   id: '/api/v1/account/summary',
   path: '/api/v1/account/summary',
@@ -463,6 +573,18 @@ const ApiWorkspacesWorkspaceIdReopenRoute =
     id: '/reopen',
     path: '/reopen',
     getParentRoute: () => ApiWorkspacesWorkspaceIdRoute,
+  } as any)
+const RemoteMachinesWorkspaceIdDeviceIdIndexRoute =
+  RemoteMachinesWorkspaceIdDeviceIdIndexRouteImport.update({
+    id: '/machines/$workspaceId/$deviceId/',
+    path: '/machines/$workspaceId/$deviceId/',
+    getParentRoute: () => RemoteRoute,
+  } as any)
+const RemoteMachinesWorkspaceIdDeviceIdSessionIdRoute =
+  RemoteMachinesWorkspaceIdDeviceIdSessionIdRouteImport.update({
+    id: '/machines/$workspaceId/$deviceId/$sessionId',
+    path: '/machines/$workspaceId/$deviceId/$sessionId',
+    getParentRoute: () => RemoteRoute,
   } as any)
 const ApiV1AccountAgentsAgentIdRoute =
   ApiV1AccountAgentsAgentIdRouteImport.update({
@@ -488,6 +610,17 @@ const ApiV1AccountProfilePhotoRoute =
     path: '/photo',
     getParentRoute: () => ApiV1AccountProfileRoute,
   } as any)
+const ApiV1AccountPushActivityRoute =
+  ApiV1AccountPushActivityRouteImport.update({
+    id: '/activity',
+    path: '/activity',
+    getParentRoute: () => ApiV1AccountPushRoute,
+  } as any)
+const ApiV1AccountPushDevicesRoute = ApiV1AccountPushDevicesRouteImport.update({
+  id: '/devices',
+  path: '/devices',
+  getParentRoute: () => ApiV1AccountPushRoute,
+} as any)
 const ApiV1WorkspacesWorkspaceIdAgentsRoute =
   ApiV1WorkspacesWorkspaceIdAgentsRouteImport.update({
     id: '/api/v1/workspaces/$workspaceId/agents',
@@ -619,6 +752,18 @@ const ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute =
     id: '/subscriptions',
     path: '/subscriptions',
     getParentRoute: () => ApiV1AccountExternalAgentsConnectionIdRoute,
+  } as any)
+const ApiV1AccountPushDevicesDeviceIdRoute =
+  ApiV1AccountPushDevicesDeviceIdRouteImport.update({
+    id: '/$deviceId',
+    path: '/$deviceId',
+    getParentRoute: () => ApiV1AccountPushDevicesRoute,
+  } as any)
+const ApiV1AccountPushNoticesNoticeIdRoute =
+  ApiV1AccountPushNoticesNoticeIdRouteImport.update({
+    id: '/notices/$noticeId',
+    path: '/notices/$noticeId',
+    getParentRoute: () => ApiV1AccountPushRoute,
   } as any)
 const ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute =
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteImport.update({
@@ -766,6 +911,12 @@ const ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute =
     id: '/ack',
     path: '/ack',
     getParentRoute: () => ApiV1AccountExternalAgentsConnectionIdRepliesRoute,
+  } as any)
+const ApiV1AccountPushDevicesDeviceIdNoticesRoute =
+  ApiV1AccountPushDevicesDeviceIdNoticesRouteImport.update({
+    id: '/notices',
+    path: '/notices',
+    getParentRoute: () => ApiV1AccountPushDevicesDeviceIdRoute,
   } as any)
 const ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute =
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRouteImport.update({
@@ -1149,16 +1300,27 @@ export interface FileRoutesByFullPath {
   '/guest': typeof GuestRoute
   '/invite': typeof InviteRoute
   '/approvals': typeof RemoteApprovalsRoute
-  '/connections': typeof RemoteConnectionsRoute
   '/dev': typeof RemoteDevRoute
-  '/home': typeof RemoteHomeRoute
-  '/machines': typeof RemoteMachinesRoute
+  '/tasks': typeof RemoteTasksRouteWithChildren
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/delete-account': typeof AuthDeleteAccountRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
+  '/agents/new': typeof RemoteAgentsNewRoute
+  '/connections/agents': typeof RemoteConnectionsAgentsRoute
+  '/connections/plugins': typeof RemoteConnectionsPluginsRoute
+  '/connections/providers': typeof RemoteConnectionsProvidersRoute
+  '/home/usage': typeof RemoteHomeUsageRoute
+  '/machines/new': typeof RemoteMachinesNewRoute
+  '/machines/pair': typeof RemoteMachinesPairRoute
+  '/settings/accessibility': typeof RemoteSettingsAccessibilityRoute
+  '/settings/appearance': typeof RemoteSettingsAppearanceRoute
+  '/settings/diagnostics': typeof RemoteSettingsDiagnosticsRoute
+  '/settings/notifications': typeof RemoteSettingsNotificationsRoute
+  '/settings/security': typeof RemoteSettingsSecurityRoute
   '/settings/team': typeof RemoteSettingsTeamRoute
+  '/settings/voice': typeof RemoteSettingsVoiceRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/guest-shares/feedback': typeof ApiGuestSharesFeedbackRoute
   '/api/guest-shares/open': typeof ApiGuestSharesOpenRoute
@@ -1177,9 +1339,13 @@ export interface FileRoutesByFullPath {
   '/api/workspaces/reorder': typeof ApiWorkspacesReorderRoute
   '/auth/desktop/complete': typeof AuthDesktopCompleteRoute
   '/agents/': typeof RemoteAgentsIndexRoute
+  '/connections/': typeof RemoteConnectionsIndexRoute
+  '/home/': typeof RemoteHomeIndexRoute
+  '/machines/': typeof RemoteMachinesIndexRoute
   '/settings/': typeof RemoteSettingsIndexRoute
   '/tasks/': typeof RemoteTasksIndexRoute
   '/agents/$workspaceId/$channelId': typeof RemoteAgentsWorkspaceIdChannelIdRoute
+  '/tasks/$workspaceId/$taskId': typeof RemoteTasksWorkspaceIdTaskIdRoute
   '/api/auth/desktop/authorize': typeof ApiAuthDesktopAuthorizeRoute
   '/api/auth/desktop/exchange': typeof ApiAuthDesktopExchangeRoute
   '/api/auth/desktop/logout': typeof ApiAuthDesktopLogoutRoute
@@ -1195,14 +1361,18 @@ export interface FileRoutesByFullPath {
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
   '/api/v1/account/profile': typeof ApiV1AccountProfileRouteWithChildren
+  '/api/v1/account/push': typeof ApiV1AccountPushRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
+  '/machines/$workspaceId/$deviceId/$sessionId': typeof RemoteMachinesWorkspaceIdDeviceIdSessionIdRoute
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
   '/api/v1/account/external-agents/$connectionId': typeof ApiV1AccountExternalAgentsConnectionIdRouteWithChildren
   '/api/v1/account/profile/photo': typeof ApiV1AccountProfilePhotoRoute
+  '/api/v1/account/push/activity': typeof ApiV1AccountPushActivityRoute
+  '/api/v1/account/push/devices': typeof ApiV1AccountPushDevicesRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents': typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-grants': typeof ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-references': typeof ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute
@@ -1222,9 +1392,12 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/read-state': typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
   '/api/v1/workspaces/$workspaceId/search': typeof ApiV1WorkspacesWorkspaceIdSearchRoute
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
+  '/machines/$workspaceId/$deviceId/': typeof RemoteMachinesWorkspaceIdDeviceIdIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
+  '/api/v1/account/push/devices/$deviceId': typeof ApiV1AccountPushDevicesDeviceIdRouteWithChildren
+  '/api/v1/account/push/notices/$noticeId': typeof ApiV1AccountPushNoticesNoticeIdRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/lead': typeof ApiV1WorkspacesWorkspaceIdAgentsLeadRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteWithChildren
@@ -1249,6 +1422,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/runtime-nodes/': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRoute
   '/api/v1/account/external-agents/$connectionId/replies/ack': typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute
+  '/api/v1/account/push/devices/$deviceId/notices': typeof ApiV1AccountPushDevicesDeviceIdNoticesRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/memory': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute
@@ -1315,16 +1489,26 @@ export interface FileRoutesByTo {
   '/guest': typeof GuestRoute
   '/invite': typeof InviteRoute
   '/approvals': typeof RemoteApprovalsRoute
-  '/connections': typeof RemoteConnectionsRoute
   '/dev': typeof RemoteDevRoute
-  '/home': typeof RemoteHomeRoute
-  '/machines': typeof RemoteMachinesRoute
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/delete-account': typeof AuthDeleteAccountRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
+  '/agents/new': typeof RemoteAgentsNewRoute
+  '/connections/agents': typeof RemoteConnectionsAgentsRoute
+  '/connections/plugins': typeof RemoteConnectionsPluginsRoute
+  '/connections/providers': typeof RemoteConnectionsProvidersRoute
+  '/home/usage': typeof RemoteHomeUsageRoute
+  '/machines/new': typeof RemoteMachinesNewRoute
+  '/machines/pair': typeof RemoteMachinesPairRoute
+  '/settings/accessibility': typeof RemoteSettingsAccessibilityRoute
+  '/settings/appearance': typeof RemoteSettingsAppearanceRoute
+  '/settings/diagnostics': typeof RemoteSettingsDiagnosticsRoute
+  '/settings/notifications': typeof RemoteSettingsNotificationsRoute
+  '/settings/security': typeof RemoteSettingsSecurityRoute
   '/settings/team': typeof RemoteSettingsTeamRoute
+  '/settings/voice': typeof RemoteSettingsVoiceRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/guest-shares/feedback': typeof ApiGuestSharesFeedbackRoute
   '/api/guest-shares/open': typeof ApiGuestSharesOpenRoute
@@ -1343,9 +1527,13 @@ export interface FileRoutesByTo {
   '/api/workspaces/reorder': typeof ApiWorkspacesReorderRoute
   '/auth/desktop/complete': typeof AuthDesktopCompleteRoute
   '/agents': typeof RemoteAgentsIndexRoute
+  '/connections': typeof RemoteConnectionsIndexRoute
+  '/home': typeof RemoteHomeIndexRoute
+  '/machines': typeof RemoteMachinesIndexRoute
   '/settings': typeof RemoteSettingsIndexRoute
   '/tasks': typeof RemoteTasksIndexRoute
   '/agents/$workspaceId/$channelId': typeof RemoteAgentsWorkspaceIdChannelIdRoute
+  '/tasks/$workspaceId/$taskId': typeof RemoteTasksWorkspaceIdTaskIdRoute
   '/api/auth/desktop/authorize': typeof ApiAuthDesktopAuthorizeRoute
   '/api/auth/desktop/exchange': typeof ApiAuthDesktopExchangeRoute
   '/api/auth/desktop/logout': typeof ApiAuthDesktopLogoutRoute
@@ -1361,14 +1549,18 @@ export interface FileRoutesByTo {
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
   '/api/v1/account/profile': typeof ApiV1AccountProfileRouteWithChildren
+  '/api/v1/account/push': typeof ApiV1AccountPushRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
+  '/machines/$workspaceId/$deviceId/$sessionId': typeof RemoteMachinesWorkspaceIdDeviceIdSessionIdRoute
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
   '/api/v1/account/external-agents/$connectionId': typeof ApiV1AccountExternalAgentsConnectionIdRouteWithChildren
   '/api/v1/account/profile/photo': typeof ApiV1AccountProfilePhotoRoute
+  '/api/v1/account/push/activity': typeof ApiV1AccountPushActivityRoute
+  '/api/v1/account/push/devices': typeof ApiV1AccountPushDevicesRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents': typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-grants': typeof ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-references': typeof ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute
@@ -1388,9 +1580,12 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/read-state': typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
   '/api/v1/workspaces/$workspaceId/search': typeof ApiV1WorkspacesWorkspaceIdSearchRoute
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
+  '/machines/$workspaceId/$deviceId': typeof RemoteMachinesWorkspaceIdDeviceIdIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
+  '/api/v1/account/push/devices/$deviceId': typeof ApiV1AccountPushDevicesDeviceIdRouteWithChildren
+  '/api/v1/account/push/notices/$noticeId': typeof ApiV1AccountPushNoticesNoticeIdRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/lead': typeof ApiV1WorkspacesWorkspaceIdAgentsLeadRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteWithChildren
@@ -1415,6 +1610,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/runtime-nodes': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRoute
   '/api/v1/account/external-agents/$connectionId/replies/ack': typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute
+  '/api/v1/account/push/devices/$deviceId/notices': typeof ApiV1AccountPushDevicesDeviceIdNoticesRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/memory': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute
@@ -1483,16 +1679,27 @@ export interface FileRoutesById {
   '/guest': typeof GuestRoute
   '/invite': typeof InviteRoute
   '/_remote/approvals': typeof RemoteApprovalsRoute
-  '/_remote/connections': typeof RemoteConnectionsRoute
   '/_remote/dev': typeof RemoteDevRoute
-  '/_remote/home': typeof RemoteHomeRoute
-  '/_remote/machines': typeof RemoteMachinesRoute
+  '/_remote/tasks': typeof RemoteTasksRouteWithChildren
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/delete-account': typeof AuthDeleteAccountRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
+  '/_remote/agents/new': typeof RemoteAgentsNewRoute
+  '/_remote/connections/agents': typeof RemoteConnectionsAgentsRoute
+  '/_remote/connections/plugins': typeof RemoteConnectionsPluginsRoute
+  '/_remote/connections/providers': typeof RemoteConnectionsProvidersRoute
+  '/_remote/home/usage': typeof RemoteHomeUsageRoute
+  '/_remote/machines/new': typeof RemoteMachinesNewRoute
+  '/_remote/machines/pair': typeof RemoteMachinesPairRoute
+  '/_remote/settings/accessibility': typeof RemoteSettingsAccessibilityRoute
+  '/_remote/settings/appearance': typeof RemoteSettingsAppearanceRoute
+  '/_remote/settings/diagnostics': typeof RemoteSettingsDiagnosticsRoute
+  '/_remote/settings/notifications': typeof RemoteSettingsNotificationsRoute
+  '/_remote/settings/security': typeof RemoteSettingsSecurityRoute
   '/_remote/settings/team': typeof RemoteSettingsTeamRoute
+  '/_remote/settings/voice': typeof RemoteSettingsVoiceRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/guest-shares/feedback': typeof ApiGuestSharesFeedbackRoute
   '/api/guest-shares/open': typeof ApiGuestSharesOpenRoute
@@ -1511,9 +1718,13 @@ export interface FileRoutesById {
   '/api/workspaces/reorder': typeof ApiWorkspacesReorderRoute
   '/auth/desktop/complete': typeof AuthDesktopCompleteRoute
   '/_remote/agents/': typeof RemoteAgentsIndexRoute
+  '/_remote/connections/': typeof RemoteConnectionsIndexRoute
+  '/_remote/home/': typeof RemoteHomeIndexRoute
+  '/_remote/machines/': typeof RemoteMachinesIndexRoute
   '/_remote/settings/': typeof RemoteSettingsIndexRoute
   '/_remote/tasks/': typeof RemoteTasksIndexRoute
   '/_remote/agents/$workspaceId/$channelId': typeof RemoteAgentsWorkspaceIdChannelIdRoute
+  '/_remote/tasks/$workspaceId/$taskId': typeof RemoteTasksWorkspaceIdTaskIdRoute
   '/api/auth/desktop/authorize': typeof ApiAuthDesktopAuthorizeRoute
   '/api/auth/desktop/exchange': typeof ApiAuthDesktopExchangeRoute
   '/api/auth/desktop/logout': typeof ApiAuthDesktopLogoutRoute
@@ -1529,14 +1740,18 @@ export interface FileRoutesById {
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
   '/api/v1/account/profile': typeof ApiV1AccountProfileRouteWithChildren
+  '/api/v1/account/push': typeof ApiV1AccountPushRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
+  '/_remote/machines/$workspaceId/$deviceId/$sessionId': typeof RemoteMachinesWorkspaceIdDeviceIdSessionIdRoute
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
   '/api/v1/account/external-agents/$connectionId': typeof ApiV1AccountExternalAgentsConnectionIdRouteWithChildren
   '/api/v1/account/profile/photo': typeof ApiV1AccountProfilePhotoRoute
+  '/api/v1/account/push/activity': typeof ApiV1AccountPushActivityRoute
+  '/api/v1/account/push/devices': typeof ApiV1AccountPushDevicesRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents': typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-grants': typeof ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/artifact-references': typeof ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute
@@ -1556,9 +1771,12 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/read-state': typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
   '/api/v1/workspaces/$workspaceId/search': typeof ApiV1WorkspacesWorkspaceIdSearchRoute
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
+  '/_remote/machines/$workspaceId/$deviceId/': typeof RemoteMachinesWorkspaceIdDeviceIdIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
+  '/api/v1/account/push/devices/$deviceId': typeof ApiV1AccountPushDevicesDeviceIdRouteWithChildren
+  '/api/v1/account/push/notices/$noticeId': typeof ApiV1AccountPushNoticesNoticeIdRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/lead': typeof ApiV1WorkspacesWorkspaceIdAgentsLeadRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteWithChildren
@@ -1583,6 +1801,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/runtime-nodes/': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesDeliveryKeyRoute
   '/api/v1/account/external-agents/$connectionId/replies/ack': typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRoute
+  '/api/v1/account/push/devices/$deviceId/notices': typeof ApiV1AccountPushDevicesDeviceIdNoticesRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdEnableRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/memory': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdModelProfileRoute
@@ -1651,16 +1870,27 @@ export interface FileRouteTypes {
     | '/guest'
     | '/invite'
     | '/approvals'
-    | '/connections'
     | '/dev'
-    | '/home'
-    | '/machines'
+    | '/tasks'
     | '/api/web-entry'
     | '/api/workspaces'
     | '/auth/delete-account'
     | '/auth/reset-password'
     | '/auth/sign-in'
+    | '/agents/new'
+    | '/connections/agents'
+    | '/connections/plugins'
+    | '/connections/providers'
+    | '/home/usage'
+    | '/machines/new'
+    | '/machines/pair'
+    | '/settings/accessibility'
+    | '/settings/appearance'
+    | '/settings/diagnostics'
+    | '/settings/notifications'
+    | '/settings/security'
     | '/settings/team'
+    | '/settings/voice'
     | '/api/auth/$'
     | '/api/guest-shares/feedback'
     | '/api/guest-shares/open'
@@ -1679,9 +1909,13 @@ export interface FileRouteTypes {
     | '/api/workspaces/reorder'
     | '/auth/desktop/complete'
     | '/agents/'
+    | '/connections/'
+    | '/home/'
+    | '/machines/'
     | '/settings/'
     | '/tasks/'
     | '/agents/$workspaceId/$channelId'
+    | '/tasks/$workspaceId/$taskId'
     | '/api/auth/desktop/authorize'
     | '/api/auth/desktop/exchange'
     | '/api/auth/desktop/logout'
@@ -1697,14 +1931,18 @@ export interface FileRouteTypes {
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
     | '/api/v1/account/profile'
+    | '/api/v1/account/push'
     | '/api/v1/account/summary'
     | '/api/workspaces/$workspaceId/archive'
     | '/api/workspaces/$workspaceId/delete'
     | '/api/workspaces/$workspaceId/reopen'
+    | '/machines/$workspaceId/$deviceId/$sessionId'
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
     | '/api/v1/account/external-agents/$connectionId'
     | '/api/v1/account/profile/photo'
+    | '/api/v1/account/push/activity'
+    | '/api/v1/account/push/devices'
     | '/api/v1/workspaces/$workspaceId/agents'
     | '/api/v1/workspaces/$workspaceId/artifact-grants'
     | '/api/v1/workspaces/$workspaceId/artifact-references'
@@ -1724,9 +1962,12 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/read-state'
     | '/api/v1/workspaces/$workspaceId/search'
     | '/api/v1/workspaces/$workspaceId/tasks'
+    | '/machines/$workspaceId/$deviceId/'
     | '/api/v1/account/external-agents/$connectionId/deliveries'
     | '/api/v1/account/external-agents/$connectionId/replies'
     | '/api/v1/account/external-agents/$connectionId/subscriptions'
+    | '/api/v1/account/push/devices/$deviceId'
+    | '/api/v1/account/push/notices/$noticeId'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
     | '/api/v1/workspaces/$workspaceId/agents/lead'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -1751,6 +1992,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/'
     | '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
     | '/api/v1/account/external-agents/$connectionId/replies/ack'
+    | '/api/v1/account/push/devices/$deviceId/notices'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile'
@@ -1817,16 +2059,26 @@ export interface FileRouteTypes {
     | '/guest'
     | '/invite'
     | '/approvals'
-    | '/connections'
     | '/dev'
-    | '/home'
-    | '/machines'
     | '/api/web-entry'
     | '/api/workspaces'
     | '/auth/delete-account'
     | '/auth/reset-password'
     | '/auth/sign-in'
+    | '/agents/new'
+    | '/connections/agents'
+    | '/connections/plugins'
+    | '/connections/providers'
+    | '/home/usage'
+    | '/machines/new'
+    | '/machines/pair'
+    | '/settings/accessibility'
+    | '/settings/appearance'
+    | '/settings/diagnostics'
+    | '/settings/notifications'
+    | '/settings/security'
     | '/settings/team'
+    | '/settings/voice'
     | '/api/auth/$'
     | '/api/guest-shares/feedback'
     | '/api/guest-shares/open'
@@ -1845,9 +2097,13 @@ export interface FileRouteTypes {
     | '/api/workspaces/reorder'
     | '/auth/desktop/complete'
     | '/agents'
+    | '/connections'
+    | '/home'
+    | '/machines'
     | '/settings'
     | '/tasks'
     | '/agents/$workspaceId/$channelId'
+    | '/tasks/$workspaceId/$taskId'
     | '/api/auth/desktop/authorize'
     | '/api/auth/desktop/exchange'
     | '/api/auth/desktop/logout'
@@ -1863,14 +2119,18 @@ export interface FileRouteTypes {
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
     | '/api/v1/account/profile'
+    | '/api/v1/account/push'
     | '/api/v1/account/summary'
     | '/api/workspaces/$workspaceId/archive'
     | '/api/workspaces/$workspaceId/delete'
     | '/api/workspaces/$workspaceId/reopen'
+    | '/machines/$workspaceId/$deviceId/$sessionId'
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
     | '/api/v1/account/external-agents/$connectionId'
     | '/api/v1/account/profile/photo'
+    | '/api/v1/account/push/activity'
+    | '/api/v1/account/push/devices'
     | '/api/v1/workspaces/$workspaceId/agents'
     | '/api/v1/workspaces/$workspaceId/artifact-grants'
     | '/api/v1/workspaces/$workspaceId/artifact-references'
@@ -1890,9 +2150,12 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/read-state'
     | '/api/v1/workspaces/$workspaceId/search'
     | '/api/v1/workspaces/$workspaceId/tasks'
+    | '/machines/$workspaceId/$deviceId'
     | '/api/v1/account/external-agents/$connectionId/deliveries'
     | '/api/v1/account/external-agents/$connectionId/replies'
     | '/api/v1/account/external-agents/$connectionId/subscriptions'
+    | '/api/v1/account/push/devices/$deviceId'
+    | '/api/v1/account/push/notices/$noticeId'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
     | '/api/v1/workspaces/$workspaceId/agents/lead'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -1917,6 +2180,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/runtime-nodes'
     | '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
     | '/api/v1/account/external-agents/$connectionId/replies/ack'
+    | '/api/v1/account/push/devices/$deviceId/notices'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile'
@@ -1984,16 +2248,27 @@ export interface FileRouteTypes {
     | '/guest'
     | '/invite'
     | '/_remote/approvals'
-    | '/_remote/connections'
     | '/_remote/dev'
-    | '/_remote/home'
-    | '/_remote/machines'
+    | '/_remote/tasks'
     | '/api/web-entry'
     | '/api/workspaces'
     | '/auth/delete-account'
     | '/auth/reset-password'
     | '/auth/sign-in'
+    | '/_remote/agents/new'
+    | '/_remote/connections/agents'
+    | '/_remote/connections/plugins'
+    | '/_remote/connections/providers'
+    | '/_remote/home/usage'
+    | '/_remote/machines/new'
+    | '/_remote/machines/pair'
+    | '/_remote/settings/accessibility'
+    | '/_remote/settings/appearance'
+    | '/_remote/settings/diagnostics'
+    | '/_remote/settings/notifications'
+    | '/_remote/settings/security'
     | '/_remote/settings/team'
+    | '/_remote/settings/voice'
     | '/api/auth/$'
     | '/api/guest-shares/feedback'
     | '/api/guest-shares/open'
@@ -2012,9 +2287,13 @@ export interface FileRouteTypes {
     | '/api/workspaces/reorder'
     | '/auth/desktop/complete'
     | '/_remote/agents/'
+    | '/_remote/connections/'
+    | '/_remote/home/'
+    | '/_remote/machines/'
     | '/_remote/settings/'
     | '/_remote/tasks/'
     | '/_remote/agents/$workspaceId/$channelId'
+    | '/_remote/tasks/$workspaceId/$taskId'
     | '/api/auth/desktop/authorize'
     | '/api/auth/desktop/exchange'
     | '/api/auth/desktop/logout'
@@ -2030,14 +2309,18 @@ export interface FileRouteTypes {
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
     | '/api/v1/account/profile'
+    | '/api/v1/account/push'
     | '/api/v1/account/summary'
     | '/api/workspaces/$workspaceId/archive'
     | '/api/workspaces/$workspaceId/delete'
     | '/api/workspaces/$workspaceId/reopen'
+    | '/_remote/machines/$workspaceId/$deviceId/$sessionId'
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
     | '/api/v1/account/external-agents/$connectionId'
     | '/api/v1/account/profile/photo'
+    | '/api/v1/account/push/activity'
+    | '/api/v1/account/push/devices'
     | '/api/v1/workspaces/$workspaceId/agents'
     | '/api/v1/workspaces/$workspaceId/artifact-grants'
     | '/api/v1/workspaces/$workspaceId/artifact-references'
@@ -2057,9 +2340,12 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/read-state'
     | '/api/v1/workspaces/$workspaceId/search'
     | '/api/v1/workspaces/$workspaceId/tasks'
+    | '/_remote/machines/$workspaceId/$deviceId/'
     | '/api/v1/account/external-agents/$connectionId/deliveries'
     | '/api/v1/account/external-agents/$connectionId/replies'
     | '/api/v1/account/external-agents/$connectionId/subscriptions'
+    | '/api/v1/account/push/devices/$deviceId'
+    | '/api/v1/account/push/notices/$noticeId'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
     | '/api/v1/workspaces/$workspaceId/agents/lead'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -2084,6 +2370,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/'
     | '/api/v1/account/external-agents/$connectionId/deliveries/$deliveryKey'
     | '/api/v1/account/external-agents/$connectionId/replies/ack'
+    | '/api/v1/account/push/devices/$deviceId/notices'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/memory'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/model-profile'
@@ -2183,6 +2470,7 @@ export interface RootRouteChildren {
   ApiV1AccountConversationsRoute: typeof ApiV1AccountConversationsRouteWithChildren
   ApiV1AccountExternalAgentsRoute: typeof ApiV1AccountExternalAgentsRouteWithChildren
   ApiV1AccountProfileRoute: typeof ApiV1AccountProfileRouteWithChildren
+  ApiV1AccountPushRoute: typeof ApiV1AccountPushRouteWithChildren
   ApiV1AccountSummaryRoute: typeof ApiV1AccountSummaryRoute
   ApiV1WorkspacesWorkspaceIdAgentsRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdArtifactGrantsRoute: typeof ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteWithChildren
@@ -2269,13 +2557,6 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof RemoteApprovalsRouteImport
       parentRoute: typeof RemoteRoute
     }
-    '/_remote/connections': {
-      id: '/_remote/connections'
-      path: '/connections'
-      fullPath: '/connections'
-      preLoaderRoute: typeof RemoteConnectionsRouteImport
-      parentRoute: typeof RemoteRoute
-    }
     '/_remote/dev': {
       id: '/_remote/dev'
       path: '/dev'
@@ -2283,18 +2564,11 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof RemoteDevRouteImport
       parentRoute: typeof RemoteRoute
     }
-    '/_remote/home': {
-      id: '/_remote/home'
-      path: '/home'
-      fullPath: '/home'
-      preLoaderRoute: typeof RemoteHomeRouteImport
-      parentRoute: typeof RemoteRoute
-    }
-    '/_remote/machines': {
-      id: '/_remote/machines'
-      path: '/machines'
-      fullPath: '/machines'
-      preLoaderRoute: typeof RemoteMachinesRouteImport
+    '/_remote/tasks': {
+      id: '/_remote/tasks'
+      path: '/tasks'
+      fullPath: '/tasks'
+      preLoaderRoute: typeof RemoteTasksRouteImport
       parentRoute: typeof RemoteRoute
     }
     '/api/web-entry': {
@@ -2339,11 +2613,116 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof RemoteAgentsIndexRouteImport
       parentRoute: typeof RemoteRoute
     }
+    '/_remote/agents/new': {
+      id: '/_remote/agents/new'
+      path: '/agents/new'
+      fullPath: '/agents/new'
+      preLoaderRoute: typeof RemoteAgentsNewRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/connections/': {
+      id: '/_remote/connections/'
+      path: '/connections'
+      fullPath: '/connections/'
+      preLoaderRoute: typeof RemoteConnectionsIndexRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/connections/agents': {
+      id: '/_remote/connections/agents'
+      path: '/connections/agents'
+      fullPath: '/connections/agents'
+      preLoaderRoute: typeof RemoteConnectionsAgentsRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/connections/plugins': {
+      id: '/_remote/connections/plugins'
+      path: '/connections/plugins'
+      fullPath: '/connections/plugins'
+      preLoaderRoute: typeof RemoteConnectionsPluginsRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/connections/providers': {
+      id: '/_remote/connections/providers'
+      path: '/connections/providers'
+      fullPath: '/connections/providers'
+      preLoaderRoute: typeof RemoteConnectionsProvidersRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/home/': {
+      id: '/_remote/home/'
+      path: '/home'
+      fullPath: '/home/'
+      preLoaderRoute: typeof RemoteHomeIndexRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/home/usage': {
+      id: '/_remote/home/usage'
+      path: '/home/usage'
+      fullPath: '/home/usage'
+      preLoaderRoute: typeof RemoteHomeUsageRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/machines/': {
+      id: '/_remote/machines/'
+      path: '/machines'
+      fullPath: '/machines/'
+      preLoaderRoute: typeof RemoteMachinesIndexRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/machines/new': {
+      id: '/_remote/machines/new'
+      path: '/machines/new'
+      fullPath: '/machines/new'
+      preLoaderRoute: typeof RemoteMachinesNewRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/machines/pair': {
+      id: '/_remote/machines/pair'
+      path: '/machines/pair'
+      fullPath: '/machines/pair'
+      preLoaderRoute: typeof RemoteMachinesPairRouteImport
+      parentRoute: typeof RemoteRoute
+    }
     '/_remote/settings/': {
       id: '/_remote/settings/'
       path: '/settings'
       fullPath: '/settings/'
       preLoaderRoute: typeof RemoteSettingsIndexRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/settings/accessibility': {
+      id: '/_remote/settings/accessibility'
+      path: '/settings/accessibility'
+      fullPath: '/settings/accessibility'
+      preLoaderRoute: typeof RemoteSettingsAccessibilityRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/settings/appearance': {
+      id: '/_remote/settings/appearance'
+      path: '/settings/appearance'
+      fullPath: '/settings/appearance'
+      preLoaderRoute: typeof RemoteSettingsAppearanceRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/settings/diagnostics': {
+      id: '/_remote/settings/diagnostics'
+      path: '/settings/diagnostics'
+      fullPath: '/settings/diagnostics'
+      preLoaderRoute: typeof RemoteSettingsDiagnosticsRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/settings/notifications': {
+      id: '/_remote/settings/notifications'
+      path: '/settings/notifications'
+      fullPath: '/settings/notifications'
+      preLoaderRoute: typeof RemoteSettingsNotificationsRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/settings/security': {
+      id: '/_remote/settings/security'
+      path: '/settings/security'
+      fullPath: '/settings/security'
+      preLoaderRoute: typeof RemoteSettingsSecurityRouteImport
       parentRoute: typeof RemoteRoute
     }
     '/_remote/settings/team': {
@@ -2353,12 +2732,19 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof RemoteSettingsTeamRouteImport
       parentRoute: typeof RemoteRoute
     }
+    '/_remote/settings/voice': {
+      id: '/_remote/settings/voice'
+      path: '/settings/voice'
+      fullPath: '/settings/voice'
+      preLoaderRoute: typeof RemoteSettingsVoiceRouteImport
+      parentRoute: typeof RemoteRoute
+    }
     '/_remote/tasks/': {
       id: '/_remote/tasks/'
-      path: '/tasks'
+      path: '/'
       fullPath: '/tasks/'
       preLoaderRoute: typeof RemoteTasksIndexRouteImport
-      parentRoute: typeof RemoteRoute
+      parentRoute: typeof RemoteTasksRoute
     }
     '/api/auth/$': {
       id: '/api/auth/$'
@@ -2486,6 +2872,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof RemoteAgentsWorkspaceIdChannelIdRouteImport
       parentRoute: typeof RemoteRoute
     }
+    '/_remote/tasks/$workspaceId/$taskId': {
+      id: '/_remote/tasks/$workspaceId/$taskId'
+      path: '/$workspaceId/$taskId'
+      fullPath: '/tasks/$workspaceId/$taskId'
+      preLoaderRoute: typeof RemoteTasksWorkspaceIdTaskIdRouteImport
+      parentRoute: typeof RemoteTasksRoute
+    }
     '/api/auth/desktop/authorize': {
       id: '/api/auth/desktop/authorize'
       path: '/api/auth/desktop/authorize'
@@ -2591,6 +2984,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1AccountProfileRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/account/push': {
+      id: '/api/v1/account/push'
+      path: '/api/v1/account/push'
+      fullPath: '/api/v1/account/push'
+      preLoaderRoute: typeof ApiV1AccountPushRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/v1/account/summary': {
       id: '/api/v1/account/summary'
       path: '/api/v1/account/summary'
@@ -2619,6 +3019,20 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiWorkspacesWorkspaceIdReopenRouteImport
       parentRoute: typeof ApiWorkspacesWorkspaceIdRoute
     }
+    '/_remote/machines/$workspaceId/$deviceId/': {
+      id: '/_remote/machines/$workspaceId/$deviceId/'
+      path: '/machines/$workspaceId/$deviceId'
+      fullPath: '/machines/$workspaceId/$deviceId/'
+      preLoaderRoute: typeof RemoteMachinesWorkspaceIdDeviceIdIndexRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/machines/$workspaceId/$deviceId/$sessionId': {
+      id: '/_remote/machines/$workspaceId/$deviceId/$sessionId'
+      path: '/machines/$workspaceId/$deviceId/$sessionId'
+      fullPath: '/machines/$workspaceId/$deviceId/$sessionId'
+      preLoaderRoute: typeof RemoteMachinesWorkspaceIdDeviceIdSessionIdRouteImport
+      parentRoute: typeof RemoteRoute
+    }
     '/api/v1/account/agents/$agentId': {
       id: '/api/v1/account/agents/$agentId'
       path: '/$agentId'
@@ -2646,6 +3060,20 @@ declare module '@tanstack/solid-router' {
       fullPath: '/api/v1/account/profile/photo'
       preLoaderRoute: typeof ApiV1AccountProfilePhotoRouteImport
       parentRoute: typeof ApiV1AccountProfileRoute
+    }
+    '/api/v1/account/push/activity': {
+      id: '/api/v1/account/push/activity'
+      path: '/activity'
+      fullPath: '/api/v1/account/push/activity'
+      preLoaderRoute: typeof ApiV1AccountPushActivityRouteImport
+      parentRoute: typeof ApiV1AccountPushRoute
+    }
+    '/api/v1/account/push/devices': {
+      id: '/api/v1/account/push/devices'
+      path: '/devices'
+      fullPath: '/api/v1/account/push/devices'
+      preLoaderRoute: typeof ApiV1AccountPushDevicesRouteImport
+      parentRoute: typeof ApiV1AccountPushRoute
     }
     '/api/v1/workspaces/$workspaceId/agents': {
       id: '/api/v1/workspaces/$workspaceId/agents'
@@ -2800,6 +3228,20 @@ declare module '@tanstack/solid-router' {
       fullPath: '/api/v1/account/external-agents/$connectionId/subscriptions'
       preLoaderRoute: typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRouteImport
       parentRoute: typeof ApiV1AccountExternalAgentsConnectionIdRoute
+    }
+    '/api/v1/account/push/devices/$deviceId': {
+      id: '/api/v1/account/push/devices/$deviceId'
+      path: '/$deviceId'
+      fullPath: '/api/v1/account/push/devices/$deviceId'
+      preLoaderRoute: typeof ApiV1AccountPushDevicesDeviceIdRouteImport
+      parentRoute: typeof ApiV1AccountPushDevicesRoute
+    }
+    '/api/v1/account/push/notices/$noticeId': {
+      id: '/api/v1/account/push/notices/$noticeId'
+      path: '/notices/$noticeId'
+      fullPath: '/api/v1/account/push/notices/$noticeId'
+      preLoaderRoute: typeof ApiV1AccountPushNoticesNoticeIdRouteImport
+      parentRoute: typeof ApiV1AccountPushRoute
     }
     '/api/v1/workspaces/$workspaceId/agents/$agentId': {
       id: '/api/v1/workspaces/$workspaceId/agents/$agentId'
@@ -2968,6 +3410,13 @@ declare module '@tanstack/solid-router' {
       fullPath: '/api/v1/account/external-agents/$connectionId/replies/ack'
       preLoaderRoute: typeof ApiV1AccountExternalAgentsConnectionIdRepliesAckRouteImport
       parentRoute: typeof ApiV1AccountExternalAgentsConnectionIdRepliesRoute
+    }
+    '/api/v1/account/push/devices/$deviceId/notices': {
+      id: '/api/v1/account/push/devices/$deviceId/notices'
+      path: '/notices'
+      fullPath: '/api/v1/account/push/devices/$deviceId/notices'
+      preLoaderRoute: typeof ApiV1AccountPushDevicesDeviceIdNoticesRouteImport
+      parentRoute: typeof ApiV1AccountPushDevicesDeviceIdRoute
     }
     '/api/v1/workspaces/$workspaceId/agents/$agentId/enable': {
       id: '/api/v1/workspaces/$workspaceId/agents/$agentId/enable'
@@ -3392,30 +3841,76 @@ declare module '@tanstack/solid-router' {
   }
 }
 
+interface RemoteTasksRouteChildren {
+  RemoteTasksIndexRoute: typeof RemoteTasksIndexRoute
+  RemoteTasksWorkspaceIdTaskIdRoute: typeof RemoteTasksWorkspaceIdTaskIdRoute
+}
+
+const RemoteTasksRouteChildren: RemoteTasksRouteChildren = {
+  RemoteTasksIndexRoute: RemoteTasksIndexRoute,
+  RemoteTasksWorkspaceIdTaskIdRoute: RemoteTasksWorkspaceIdTaskIdRoute,
+}
+
+const RemoteTasksRouteWithChildren = RemoteTasksRoute._addFileChildren(
+  RemoteTasksRouteChildren,
+)
+
 interface RemoteRouteChildren {
   RemoteApprovalsRoute: typeof RemoteApprovalsRoute
-  RemoteConnectionsRoute: typeof RemoteConnectionsRoute
   RemoteDevRoute: typeof RemoteDevRoute
-  RemoteHomeRoute: typeof RemoteHomeRoute
-  RemoteMachinesRoute: typeof RemoteMachinesRoute
+  RemoteTasksRoute: typeof RemoteTasksRouteWithChildren
+  RemoteAgentsNewRoute: typeof RemoteAgentsNewRoute
+  RemoteConnectionsAgentsRoute: typeof RemoteConnectionsAgentsRoute
+  RemoteConnectionsPluginsRoute: typeof RemoteConnectionsPluginsRoute
+  RemoteConnectionsProvidersRoute: typeof RemoteConnectionsProvidersRoute
+  RemoteHomeUsageRoute: typeof RemoteHomeUsageRoute
+  RemoteMachinesNewRoute: typeof RemoteMachinesNewRoute
+  RemoteMachinesPairRoute: typeof RemoteMachinesPairRoute
+  RemoteSettingsAccessibilityRoute: typeof RemoteSettingsAccessibilityRoute
+  RemoteSettingsAppearanceRoute: typeof RemoteSettingsAppearanceRoute
+  RemoteSettingsDiagnosticsRoute: typeof RemoteSettingsDiagnosticsRoute
+  RemoteSettingsNotificationsRoute: typeof RemoteSettingsNotificationsRoute
+  RemoteSettingsSecurityRoute: typeof RemoteSettingsSecurityRoute
   RemoteSettingsTeamRoute: typeof RemoteSettingsTeamRoute
+  RemoteSettingsVoiceRoute: typeof RemoteSettingsVoiceRoute
   RemoteAgentsIndexRoute: typeof RemoteAgentsIndexRoute
+  RemoteConnectionsIndexRoute: typeof RemoteConnectionsIndexRoute
+  RemoteHomeIndexRoute: typeof RemoteHomeIndexRoute
+  RemoteMachinesIndexRoute: typeof RemoteMachinesIndexRoute
   RemoteSettingsIndexRoute: typeof RemoteSettingsIndexRoute
-  RemoteTasksIndexRoute: typeof RemoteTasksIndexRoute
   RemoteAgentsWorkspaceIdChannelIdRoute: typeof RemoteAgentsWorkspaceIdChannelIdRoute
+  RemoteMachinesWorkspaceIdDeviceIdSessionIdRoute: typeof RemoteMachinesWorkspaceIdDeviceIdSessionIdRoute
+  RemoteMachinesWorkspaceIdDeviceIdIndexRoute: typeof RemoteMachinesWorkspaceIdDeviceIdIndexRoute
 }
 
 const RemoteRouteChildren: RemoteRouteChildren = {
   RemoteApprovalsRoute: RemoteApprovalsRoute,
-  RemoteConnectionsRoute: RemoteConnectionsRoute,
   RemoteDevRoute: RemoteDevRoute,
-  RemoteHomeRoute: RemoteHomeRoute,
-  RemoteMachinesRoute: RemoteMachinesRoute,
+  RemoteTasksRoute: RemoteTasksRouteWithChildren,
+  RemoteAgentsNewRoute: RemoteAgentsNewRoute,
+  RemoteConnectionsAgentsRoute: RemoteConnectionsAgentsRoute,
+  RemoteConnectionsPluginsRoute: RemoteConnectionsPluginsRoute,
+  RemoteConnectionsProvidersRoute: RemoteConnectionsProvidersRoute,
+  RemoteHomeUsageRoute: RemoteHomeUsageRoute,
+  RemoteMachinesNewRoute: RemoteMachinesNewRoute,
+  RemoteMachinesPairRoute: RemoteMachinesPairRoute,
+  RemoteSettingsAccessibilityRoute: RemoteSettingsAccessibilityRoute,
+  RemoteSettingsAppearanceRoute: RemoteSettingsAppearanceRoute,
+  RemoteSettingsDiagnosticsRoute: RemoteSettingsDiagnosticsRoute,
+  RemoteSettingsNotificationsRoute: RemoteSettingsNotificationsRoute,
+  RemoteSettingsSecurityRoute: RemoteSettingsSecurityRoute,
   RemoteSettingsTeamRoute: RemoteSettingsTeamRoute,
+  RemoteSettingsVoiceRoute: RemoteSettingsVoiceRoute,
   RemoteAgentsIndexRoute: RemoteAgentsIndexRoute,
+  RemoteConnectionsIndexRoute: RemoteConnectionsIndexRoute,
+  RemoteHomeIndexRoute: RemoteHomeIndexRoute,
+  RemoteMachinesIndexRoute: RemoteMachinesIndexRoute,
   RemoteSettingsIndexRoute: RemoteSettingsIndexRoute,
-  RemoteTasksIndexRoute: RemoteTasksIndexRoute,
   RemoteAgentsWorkspaceIdChannelIdRoute: RemoteAgentsWorkspaceIdChannelIdRoute,
+  RemoteMachinesWorkspaceIdDeviceIdSessionIdRoute:
+    RemoteMachinesWorkspaceIdDeviceIdSessionIdRoute,
+  RemoteMachinesWorkspaceIdDeviceIdIndexRoute:
+    RemoteMachinesWorkspaceIdDeviceIdIndexRoute,
 }
 
 const RemoteRouteWithChildren =
@@ -3561,6 +4056,51 @@ const ApiV1AccountProfileRouteChildren: ApiV1AccountProfileRouteChildren = {
 
 const ApiV1AccountProfileRouteWithChildren =
   ApiV1AccountProfileRoute._addFileChildren(ApiV1AccountProfileRouteChildren)
+
+interface ApiV1AccountPushDevicesDeviceIdRouteChildren {
+  ApiV1AccountPushDevicesDeviceIdNoticesRoute: typeof ApiV1AccountPushDevicesDeviceIdNoticesRoute
+}
+
+const ApiV1AccountPushDevicesDeviceIdRouteChildren: ApiV1AccountPushDevicesDeviceIdRouteChildren =
+  {
+    ApiV1AccountPushDevicesDeviceIdNoticesRoute:
+      ApiV1AccountPushDevicesDeviceIdNoticesRoute,
+  }
+
+const ApiV1AccountPushDevicesDeviceIdRouteWithChildren =
+  ApiV1AccountPushDevicesDeviceIdRoute._addFileChildren(
+    ApiV1AccountPushDevicesDeviceIdRouteChildren,
+  )
+
+interface ApiV1AccountPushDevicesRouteChildren {
+  ApiV1AccountPushDevicesDeviceIdRoute: typeof ApiV1AccountPushDevicesDeviceIdRouteWithChildren
+}
+
+const ApiV1AccountPushDevicesRouteChildren: ApiV1AccountPushDevicesRouteChildren =
+  {
+    ApiV1AccountPushDevicesDeviceIdRoute:
+      ApiV1AccountPushDevicesDeviceIdRouteWithChildren,
+  }
+
+const ApiV1AccountPushDevicesRouteWithChildren =
+  ApiV1AccountPushDevicesRoute._addFileChildren(
+    ApiV1AccountPushDevicesRouteChildren,
+  )
+
+interface ApiV1AccountPushRouteChildren {
+  ApiV1AccountPushActivityRoute: typeof ApiV1AccountPushActivityRoute
+  ApiV1AccountPushDevicesRoute: typeof ApiV1AccountPushDevicesRouteWithChildren
+  ApiV1AccountPushNoticesNoticeIdRoute: typeof ApiV1AccountPushNoticesNoticeIdRoute
+}
+
+const ApiV1AccountPushRouteChildren: ApiV1AccountPushRouteChildren = {
+  ApiV1AccountPushActivityRoute: ApiV1AccountPushActivityRoute,
+  ApiV1AccountPushDevicesRoute: ApiV1AccountPushDevicesRouteWithChildren,
+  ApiV1AccountPushNoticesNoticeIdRoute: ApiV1AccountPushNoticesNoticeIdRoute,
+}
+
+const ApiV1AccountPushRouteWithChildren =
+  ApiV1AccountPushRoute._addFileChildren(ApiV1AccountPushRouteChildren)
 
 interface ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdRouteChildren {
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdMemoryEntryIdReviewRoute
@@ -4017,6 +4557,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiV1AccountConversationsRoute: ApiV1AccountConversationsRouteWithChildren,
   ApiV1AccountExternalAgentsRoute: ApiV1AccountExternalAgentsRouteWithChildren,
   ApiV1AccountProfileRoute: ApiV1AccountProfileRouteWithChildren,
+  ApiV1AccountPushRoute: ApiV1AccountPushRouteWithChildren,
   ApiV1AccountSummaryRoute: ApiV1AccountSummaryRoute,
   ApiV1WorkspacesWorkspaceIdAgentsRoute:
     ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren,

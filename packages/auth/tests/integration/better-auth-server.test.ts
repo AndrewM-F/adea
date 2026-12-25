@@ -29,7 +29,9 @@ function config(overrides: Partial<BetterAuthConfig> = {}): BetterAuthConfig {
   })
 }
 
-function createTestServer(options: { config?: BetterAuthConfig } = {}) {
+function createTestServer(
+  options: { config?: BetterAuthConfig; sessionEnded?: (id: string) => Promise<void> } = {}
+) {
   const recorder = createRecordingAuthDelivery()
   const settings = options.config ?? config()
   const auth = createBetterAuthServer({
@@ -37,6 +39,7 @@ function createTestServer(options: { config?: BetterAuthConfig } = {}) {
     // The memory adapter reads explicit collections; there is no live database.
     database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
     delivery: recorder.delivery,
+    ...(options.sessionEnded ? { sessionEnded: options.sessionEnded } : {}),
   })
   return { auth, config: settings, sent: recorder.sent }
 }
@@ -196,6 +199,28 @@ describe('self-hosted Better Auth service (synthetic, memory adapter)', () => {
     expect(session).not.toBeNull()
     await adapter.revokeSession(session!.session.id)
     expect(await adapterWith(auth, cookie).refreshSession()).toBeNull()
+  })
+
+  test('tells the application of every session that ends, however it ends', async () => {
+    const ended: string[] = []
+    const { auth, config: settings } = createTestServer({
+      config: config({ AUTH_EMAIL_VERIFICATION_REQUIRED: 'false' }),
+      sessionEnded: async (id) => void ended.push(id),
+    })
+    const first = await post(auth, settings, '/sign-up/email', signup('ended@example.test'))
+    const here = adapterWith(auth, cookiesFrom(first))
+    const signIn = async () => {
+      const response = await post(auth, settings, '/sign-in/email', {
+        email: 'ended@example.test',
+        password: PASSWORD,
+      })
+      const adapter = adapterWith(auth, cookiesFrom(response))
+      return { adapter, id: (await adapter.getSession())!.session.id }
+    }
+    const [revoked, left] = [await signIn(), await signIn()]
+    await here.revokeSession(revoked.id)
+    await left.adapter.signOut()
+    expect(ended).toEqual([revoked.id, left.id])
   })
 
   test('rejects a state-changing request whose origin is not trusted', async () => {

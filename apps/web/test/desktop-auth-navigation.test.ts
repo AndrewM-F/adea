@@ -6,6 +6,7 @@ import {
   createDesktopSignInUrl,
   normalizeDesktopAuthorizationReturnTo,
   parseDesktopCallbackFragment,
+  withOpenedFragment,
 } from '../src/lib/desktop-auth-navigation'
 
 describe('desktop browser authentication navigation', () => {
@@ -138,4 +139,17 @@ test('the live development app gets its sign-in back on its own adea-dev callbac
       `#${new URLSearchParams({ callback: callback.replace('adea-dev://', 'adea-evil://') })}`
     )
   ).toBeNull()
+})
+
+const win = (hash: string, initial?: string) => ({
+  location: { hash },
+  ...(initial === undefined ? {} : { __ADEA_INITIAL_HASH__: initial }),
+})
+
+test('sign-in continues with the fragment the page was opened with', () => {
+  expect(withOpenedFragment('/machines/pair', win('#w=wsp_1'))).toBe('/machines/pair#w=wsp_1')
+  expect(withOpenedFragment('/home', win('', '#prompt=hi'))).toBe('/home#prompt=hi')
+  expect(withOpenedFragment('/home', win(''))).toBe('/home')
+  expect(withOpenedFragment('/home#here', win('#other'))).toBe('/home#here')
+  expect(withOpenedFragment('/api/auth/desktop', win('#other'))).toBe('/api/auth/desktop')
 })

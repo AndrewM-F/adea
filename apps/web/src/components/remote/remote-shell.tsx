@@ -1,4 +1,4 @@
-import { useLocation } from '@tanstack/solid-router'
+import { useLocation, useNavigate } from '@tanstack/solid-router'
 import { createEffect, createMemo, createSignal, onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import type { PromptLinkResult } from '@adea-ai/types/prompt-link'
@@ -23,11 +23,18 @@ import {
   conversationAt,
   readLastConversation,
   remoteDestinationFor,
+  remoteSettingsPath,
   writeLastConversation,
   type RemoteDestinationId,
 } from '../../lib/remote-navigation'
+import { noteRemotePage } from '../../lib/remote-back'
+import { pollWhileVisible } from '../../lib/remote-dev-watch'
 import { readRemoteProfile } from '../../lib/remote-profile'
+import { useTasksWaiting } from '../../lib/remote-tasks'
 import { watchVisibleViewport } from '../../lib/remote-viewport'
+import { onReconnect } from '../../lib/offline/refetch'
+import { RemoteBackground } from './offline/remote-background'
+import { StaleLine } from './offline/stale-line'
 import { ConversationList } from './shell/conversation-list'
 import { RemoteBottomNav, RemoteRail } from './shell/remote-nav'
 import {
@@ -47,6 +54,11 @@ const PromptLinkReview = lazyComponent(
   { ssr: false }
 )
 
+const CONVERSATIONS_REFRESH_MS = 60_000
+
+/** Where the rail lists the conversations, so the drawer has no button. */
+const RAIL_QUERY = '(min-width: 1024px)'
+
 /**
  * Octy's frame (#423). Home, Tasks and Machines read across the account; Agents holds one
  * conversation. The conversations drawer opens over any of them and leads to Agents.
@@ -57,20 +69,59 @@ const PromptLinkReview = lazyComponent(
  */
 export function RemoteShell(props: { children: JSX.Element }) {
   const location = useLocation()
+  const navigate = useNavigate()
   const [promptLink, setPromptLink] = createSignal<PromptLinkResult>()
   onSettled(() => watchPromptLinks(window, (result) => setPromptLink(() => result)))
 
   const [conversations, { refetch }] = createAsyncResource(loadRemoteConversations)
-  const [profile] = createAsyncResource(readRemoteProfile)
+  const [profile, { refetch: refetchProfile }] = createAsyncResource(readRemoteProfile)
+  onReconnect(() => {
+    refetch()
+    refetchProfile()
+  })
+  // One made or renamed elsewhere shows up here too.
+  pollWhileVisible(refetch, () => conversations.loading, CONVERSATIONS_REFRESH_MS)
   const accountName = () => profile.latest?.displayName || profile.latest?.email || 'Account'
   const [drawerOpen, setDrawerOpen] = createSignal(false)
   const [keyboardOpen, setKeyboardOpen] = createSignal(false)
   onSettled(() => watchVisibleViewport(setKeyboardOpen))
-  const [badges, setBadges] = createSignal<Partial<Record<RemoteDestinationId, boolean>>>({})
+  const [marked, setMarked] = createSignal<Partial<Record<RemoteDestinationId, boolean>>>({})
+  const tasksWaiting = useTasksWaiting()
+  // A waiting task marks both the page it is on and Home, which lists it.
+  const badges = () => ({
+    ...marked(),
+    home: marked().home || tasksWaiting(),
+    tasks: marked().tasks || tasksWaiting(),
+  })
   const [page, setPage] = createSignal<RemotePageChrome | undefined>(undefined, {
     // A page names itself while it is set up, inside its own scope.
     ownedWrite: true,
   })
+
+  createEffect(
+    () => [location().state, location().pathname] as const,
+    ([state, pathname]) => {
+      noteRemotePage(state, pathname)
+      // Going elsewhere, by Back as well, closes the drawer that lay over the page.
+      setDrawerOpen(false)
+    }
+  )
+  // A wide window lists the conversations in its rail.
+  onSettled(() => {
+    const wide = window.matchMedia(RAIL_QUERY)
+    const close = () => {
+      if (wide.matches) setDrawerOpen(false)
+    }
+    wide.addEventListener('change', close)
+    return () => wide.removeEventListener('change', close)
+  })
+  // Shared surfaces link to a section of the desktop's Settings by hash.
+  createEffect(
+    () => remoteSettingsPath(location().hash),
+    (to) => {
+      if (to) void navigate({ to, replace: true })
+    }
+  )
 
   const [lastConversation, setLastConversation] = createSignal(readLastConversation())
   createEffect(
@@ -96,7 +147,7 @@ export function RemoteShell(props: { children: JSX.Element }) {
     },
     // A block body: pages call this from an effect, where a returned value is read as a cleanup.
     setNavBadge: (id, on) => {
-      setBadges((current) => ({ ...current, [id]: on }))
+      setMarked((current) => ({ ...current, [id]: on }))
     },
     showPage: (chrome) => {
       setPage(() => chrome)
@@ -111,7 +162,8 @@ export function RemoteShell(props: { children: JSX.Element }) {
 
   return (
     <RemoteShellContext value={shell}>
-      <div class="bg-background text-foreground flex min-h-dvh">
+      <RemoteBackground />
+      <div data-octy-shell="" class="bg-background text-foreground flex min-h-dvh">
         <Show when={promptLink()}>
           {(result) => (
             <PromptLinkReview
@@ -140,6 +192,7 @@ export function RemoteShell(props: { children: JSX.Element }) {
             accountName={accountName()}
             onOpenConversations={shell.openConversations}
           />
+          <StaleLine />
           {props.children}
         </div>
         <Show when={showNav()}>

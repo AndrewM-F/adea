@@ -1,10 +1,11 @@
 import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { Link, useLocation } from '@tanstack/solid-router'
-import { FolderOpen, MessageCircle, Pin, PinOff, Search, Users } from '@lucide/solid'
+import { FolderOpen, MessageCircle, Plus, Search, Users } from '@lucide/solid'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { DotBadge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 
@@ -17,6 +18,7 @@ import {
 } from '../../../lib/remote-conversation-list'
 import { RemoteSignedOutError, seenAgo } from '../../../lib/remote-machines'
 import { conversationAt } from '../../../lib/remote-navigation'
+import { ConversationActions } from '../agents/conversation-actions'
 import { useRemoteShell } from './remote-shell-context'
 
 const KIND_ICON = { direct_agent: MessageCircle, group: Users, project: FolderOpen } as const
@@ -51,14 +53,14 @@ export function ConversationList(props: { onOpen?: () => void }) {
       <section class="flex flex-col gap-1">
         <h3 class="text-muted-foreground px-2 text-xs font-semibold">{label}</h3>
         <ul class="flex flex-col" aria-label={label}>
-          <For each={rows()}>
+          <For each={rows()} keyed={conversationKey}>
             {(conversation) => (
               <ConversationRow
-                conversation={conversation}
-                current={conversationKey(conversation) === open()}
-                pinned={pinned().includes(conversationKey(conversation))}
+                conversation={conversation()}
+                current={conversationKey(conversation()) === open()}
+                pinned={pinned().includes(conversationKey(conversation()))}
                 onOpen={() => props.onOpen?.()}
-                onTogglePin={() => togglePin(conversation)}
+                onTogglePin={() => togglePin(conversation())}
               />
             )}
           </For>
@@ -91,7 +93,7 @@ export function ConversationList(props: { onOpen?: () => void }) {
               action={() => window.location.assign('/auth/sign-in?returnTo=%2Fagents')}
             />
           </Match>
-          <Match when={conversations.error}>
+          <Match when={conversations.error && !conversations.latest}>
             <EmptyState
               title="Can't load conversations"
               detail="Check your connection and try again."
@@ -113,6 +115,17 @@ export function ConversationList(props: { onOpen?: () => void }) {
           </Match>
         </Switch>
       </div>
+      <Button
+        as={Link}
+        to="/agents/new"
+        size="lg"
+        touchTarget="comfortable"
+        class="shrink-0"
+        onClick={() => props.onOpen?.()}
+      >
+        <Plus aria-hidden="true" />
+        New conversation
+      </Button>
     </div>
   )
 }
@@ -128,6 +141,8 @@ function ConversationRow(props: {
     [props.conversation.workspaceName, seenAgo(props.conversation.updatedAt)]
       .filter(Boolean)
       .join(' · ')
+  // An open conversation is being read.
+  const unread = () => props.conversation.unread && !props.current
   return (
     <li
       class={cn('hover:bg-surface-hover flex items-center rounded-lg', {
@@ -144,30 +159,31 @@ function ConversationRow(props: {
         onClick={() => props.onOpen()}
         class="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-2"
       >
-        <span class="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
+        <span class="bg-muted text-muted-foreground relative flex size-8 shrink-0 items-center justify-center rounded-md">
           <Dynamic
             component={KIND_ICON[props.conversation.kind]}
             class="size-4"
             aria-hidden="true"
           />
+          <Show when={unread()}>
+            <DotBadge placement="corner" />
+          </Show>
         </span>
         <span class="flex min-w-0 flex-1 flex-col">
-          <span class="truncate text-sm font-medium">{props.conversation.title}</span>
-          <span class="text-muted-foreground truncate text-xs">{detail()}</span>
+          <span class={cn('truncate text-sm', unread() ? 'font-semibold' : 'font-medium')}>
+            {props.conversation.title}
+          </span>
+          <span class="text-muted-foreground truncate text-xs">
+            {unread() ? `Unread · ${detail()}` : detail()}
+          </span>
         </span>
       </Link>
-      <ActionButton
-        variant="ghost"
-        size="icon-xs"
-        touchTarget="comfortable"
-        aria-label={`${props.pinned ? 'Unpin' : 'Pin'} ${props.conversation.title}`}
-        tooltip={props.pinned ? 'Unpin' : 'Pin'}
-        onClick={() => props.onTogglePin()}
-      >
-        <Show when={props.pinned} fallback={<Pin aria-hidden="true" />}>
-          <PinOff aria-hidden="true" />
-        </Show>
-      </ActionButton>
+      <ConversationActions
+        conversation={props.conversation}
+        current={props.current}
+        pinned={props.pinned}
+        onTogglePin={props.onTogglePin}
+      />
     </li>
   )
 }

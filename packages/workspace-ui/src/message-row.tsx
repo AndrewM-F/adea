@@ -168,6 +168,9 @@ function PrivateMessageBody(props: {
     return stop
   })
 
+  /** Sealed for the workspace's devices, and this one holds no key: said, never an empty bubble. */
+  const locked = () => Boolean(props.message.bodySealed) && !props.message.bodyText
+
   return (
     <Show
       when={!(props.message.bodyContentRefId && !props.message.bodyText && !resolvedBody())}
@@ -195,10 +198,20 @@ function PrivateMessageBody(props: {
         </div>
       }
     >
-      <SharedMessageBody
-        text={replyText(props.message.bodyText ?? resolvedBody() ?? '', props.format)}
-        format={props.format}
-      />
+      <Show
+        when={!locked()}
+        fallback={
+          <span class="text-muted-foreground flex items-center gap-1.5 text-sm">
+            <LockKeyhole aria-hidden="true" class="size-3.5 shrink-0" />
+            Can’t be read on this device
+          </span>
+        }
+      >
+        <SharedMessageBody
+          text={replyText(props.message.bodyText ?? resolvedBody() ?? '', props.format)}
+          format={props.format}
+        />
+      </Show>
     </Show>
   )
 }

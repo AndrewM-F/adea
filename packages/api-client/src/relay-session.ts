@@ -200,7 +200,10 @@ export function createRelaySession(options: {
       throw new RelaySessionError('RELAY_PRIMARY_CHANGED')
     }
     if (verified.revision > primary.revision)
-      await options.store.save({ ...current, primary: { ...primary, revision: verified.revision } })
+      await options.store.save({
+        ...current,
+        primary: { ...primary, revision: verified.revision },
+      })
     return verified
   }
 
@@ -239,6 +242,15 @@ export function createRelaySession(options: {
         publicKey: key.publicKey,
         fingerprint: await piRelayKeyFingerprint(key.publicKey),
       }
+    },
+
+    /**
+     * The workspace's code, as this session trusts it: the fingerprint of the genesis device it
+     * pinned. Null until it pinned one, so a code is never shown that nobody confirmed here.
+     */
+    async workspaceCode(): Promise<string | null> {
+      const { primary } = await record()
+      return primary ? piRelayKeyFingerprint(primary.publicKey) : null
     },
 
     /**

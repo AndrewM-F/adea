@@ -163,6 +163,7 @@ import {
   runtimeScopeKey,
 } from '../notifications/activity-delivery'
 import { createNativeActivityDestination } from '../notifications/native-activity-destination'
+import { createPhoneActivityDestination } from '../notifications/phone-activity-destination'
 import { createNotificationPermission } from '../notifications/notification-permission'
 import { createFileStreamRelay, FILE_STREAM_RELAY_EVENT } from '../dev-runtime/stream-relay'
 import { createOwnerApprovalVerifier } from '../dev-runtime/authority'
@@ -1211,9 +1212,37 @@ const nativeActivity = createNativeActivityDestination({
   playCompletion: (sound) => completionSoundPlayer.play(sound),
   permission: async () => (await createNotificationPermission({ macPermissions }).status()).state,
 })
+/** Adea as the signed-in person, or nothing while signed out. */
+function signedInCloud() {
+  const session = loadDesktopSession()
+  if (!session) return undefined
+  return async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${CLOUD_ORIGIN}${path}`, {
+      method,
+      headers: {
+        accept: 'application/json',
+        authorization: `Desktop ${session.credential}`,
+        origin: SHELL_ORIGIN,
+        'x-adea-client': 'desktop',
+        'x-adea-desktop-session': session.sessionId,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+    })
+    return { status: response.status, body: await response.json().catch(() => null) }
+  }
+}
+const phoneActivity = createPhoneActivityDestination({
+  cloud: () => {
+    const cloud = signedInCloud()
+    return cloud && ((path, body) => cloud('POST', path, body))
+  },
+})
 const activityDelivery = createActivityDelivery({
   ledger: activityLedger,
-  destinations: () => [nativeActivity],
+  destinations: () => [nativeActivity, phoneActivity],
   preferences: () => readNotificationPreferenceValues(DATA_DIR),
   scopes: () => {
     const scopes = [runtimeScopeKey(identity.currentScope())]
@@ -1445,27 +1474,7 @@ function createLegacyLocalAgent() {
     ),
     authorizeProjects: createLocalProjectAuthorization(identity, workspacePaused),
     // Agents that live with a provider (#387) reach Adea's relay as the signed-in person.
-    externalAgentCloud: () => {
-      const session = loadDesktopSession()
-      if (!session) return undefined
-      return async (method, path, body) => {
-        const response = await fetch(`${CLOUD_ORIGIN}${path}`, {
-          method,
-          headers: {
-            accept: 'application/json',
-            authorization: `Desktop ${session.credential}`,
-            origin: SHELL_ORIGIN,
-            'x-adea-client': 'desktop',
-            'x-adea-desktop-session': session.sessionId,
-            ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-          },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-          redirect: 'error',
-          signal: AbortSignal.timeout(15_000),
-        })
-        return { status: response.status, body: await response.json().catch(() => null) }
-      }
-    },
+    externalAgentCloud: signedInCloud,
     ...(externalAgentSecrets ? { externalAgentSecrets } : {}),
     log: shellLog,
     activity: (event) => void activityDelivery.deliver(event),

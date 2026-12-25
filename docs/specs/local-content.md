@@ -399,7 +399,8 @@ guest links off for their workspace alone (below).
   fresh 256-bit key with associated data `adea-guest-snapshot-v1`, and sends only the ciphertext. A
   snapshot that seals past 400,000 characters is refused in the window, before anything is sent.
   The key stays in that window's storage (`adea.guest-share-keys.v1`, with its share's conversation
-  and expiry), and is dropped when the share expires or its conversation's list shows it ended.
+  and expiry), and is dropped when the share expires or its conversation's list shows it ended. Octy
+  on phones and the web shares the same way, and signing out there drops the keys.
 - **The link.** `https://<cloud>/guest#<share id>.<token>.<key>`, or on the guest origin when the
   deployment sets `ADEA_GUEST_ORIGIN` (below). The relay makes the 256-bit
   capability token, answers it once and stores only its SHA-256 (`conversation_guest_shares`,

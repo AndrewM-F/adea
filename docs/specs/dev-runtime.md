@@ -5762,18 +5762,29 @@ own scope, `channel_unauthorized` otherwise).
   (`peerIdempotencyKey`) before the Dev Runtime sees it, so one sender can never replay or collide
   with another sender's change. The window's peer router passes the key of its own command through
   when it fits, and leaves it out when it does not.
-- On `/dev`, a full grant shows **New session** for each online machine. Each session's sheet
-  shows the prompts it waits on with **Approve** and **Deny**, and its follow-up queue with
-  **Send**/**Queue**, **Send next** and **Remove**. When the machine cannot confirm a delivery, the
-  sheet says so and never resends it. A `view` grant reads the prompts and nothing else. A link
-  `/dev?workspace={id}&machine=account:{runtime node id}&session={id}` opens that session's sheet
-  when its machine lists the session to this browser. Any other query opens nothing, and a session
-  that is not listed shows "That session is not here". The address bar follows the open sheet.
-  **Alert me when a session needs me** asks for the browser's notification permission and keeps
+- **Review**: a session's conversation history, its push plan and push, and its pull or merge
+  requests with their checks use the operations in `PEER_SESSION_REVIEW_OPERATIONS`. They need a
+  `full` grant. Octy's grant is refused all of them, because a person reviews and publishes work.
+  A checkout that overlaps the machine's private server data is refused with `path_denied`, and a
+  reply over the peer envelope limit with `limit_exceeded`.
+- In a browser, Dev lives inside **Machines**. `/machines` lists the account's machines and their
+  active sessions, `/machines/{workspace}/{runtime node}` is one machine, `/machines/new` starts a
+  session with an explicit machine, project or worktree and agent, and
+  `/machines/{workspace}/{runtime node}/{session}` opens one session at full size. An old
+  `/dev?workspace=…&machine=account:…&session=…` link goes to that page. Another query on `/dev`
+  goes to `/machines`.
+- A session page has **Terminal**, **Chat** and **Changes**. The terminal follows the session's own
+  output by byte sequence (`peer.terminal.read`), so a lost connection reads on from the same place
+  and never restarts the program. A gap or a changed terminal generation is shown, not guessed. It
+  reads only while its tab is open and the page is visible, keeps 2,000 lines, and resizes the
+  program only for a browser with a `full` grant. A paste of more than one line asks first.
+- An offline machine, an ended session and a revoked grant are each said on the page. Nothing moves
+  to another machine, and no terminal output or conversation is stored in the browser.
+- **Alert me when a session needs me** asks for the browser's notification permission and keeps
   the choice in this browser only. While it is on, a hidden page reads every minute. When a session
   newly needs the person, it shows a notification with that session's link: "{session} on
   {machine} needs you", never the agent's words. The first read only remembers what already
-  waits. There is no server push yet: a closed page alerts nobody.
+  waits.
 
 #### Approved roots
 

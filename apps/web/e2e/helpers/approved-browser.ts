@@ -25,6 +25,26 @@ type SealedBody = Readonly<{
   ciphertext: string
 }>
 
+/** The whole answer Adea's auth service gives for a signed-in account, as the auth client reads it. */
+export const signedInSession = (userId: string) => ({
+  user: {
+    id: userId,
+    name: 'Signed-in person',
+    email: 'person@example.test',
+    emailVerified: true,
+    createdAt: '2026-11-13T00:00:00.000Z',
+    updatedAt: '2026-11-13T00:00:00.000Z',
+  },
+  session: {
+    id: 'approved-browser-session',
+    userId,
+    token: ['fixture', 'session'].join('-'),
+    createdAt: '2026-11-13T00:00:00.000Z',
+    updatedAt: '2026-11-13T00:00:00.000Z',
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  },
+})
+
 /**
  * Makes the page a browser its workspace's main machine already approved: a session key pinned to
  * a primary device, a keyring that primary signed, and the workspace content key wrapped to the

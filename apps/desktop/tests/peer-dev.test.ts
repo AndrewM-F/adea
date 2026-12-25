@@ -1044,6 +1044,61 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     })
   })
 
+  test('session review runs for a person with full access, never for Octy or over private checkouts', async () => {
+    const seen: DevCommand[] = []
+    const host = createPeerDevRuntimeHost({
+      scope: SCOPE_B,
+      label: () => 'Server B',
+      peerGitCheckoutAllowed: (id) => id !== 'private',
+      dispatch: async (command) => {
+        seen.push(command)
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value: {},
+          observedAt: new Date().toISOString(),
+        } as DevReply
+      },
+    })
+    const push = (worktreeId: string): PeerDevRequest => ({
+      v: 1,
+      operation: 'dev.git.pushPlan',
+      body: { worktreeId, ref: 'refs/heads/feat', expectedLocalSha: 'a'.repeat(40) },
+      resource: { kind: 'worktree', id: worktreeId, generation: 1 },
+    })
+    const commit = (worktreeId: string): PeerDevRequest => ({
+      v: 1,
+      operation: 'dev.git.pushCommit',
+      body: { planId: 'plan', planDigest: 'b'.repeat(64) },
+      resource: { kind: 'worktree', id: worktreeId, generation: 1 },
+    })
+    const history: PeerDevRequest = {
+      v: 1,
+      operation: 'dev.session.history',
+      body: { runtimeSessionId: 's', expectedGeneration: 2 },
+      resource: { kind: 'runtime_session', id: 's', generation: 2 },
+    }
+    const octy: PeerDevCaller = { peerId: 'octy:w', peerLabel: 'Octy', access: 'full' }
+    for (const request of [push('open'), commit('open'), history])
+      expect(await host(request, octy)).toMatchObject({
+        body: { ok: false, error: { code: 'unauthorized' } },
+      })
+    for (const request of [push('private'), commit('private')])
+      expect(await host(request, caller)).toMatchObject({
+        body: { ok: false, error: { code: 'path_denied' } },
+      })
+    expect(seen).toHaveLength(0)
+    for (const request of [push('open'), commit('open'), history])
+      expect(await host(request, caller)).toMatchObject({ body: { ok: true } })
+    expect(seen.map((command) => command.operation)).toEqual([
+      'dev.git.pushPlan',
+      'dev.git.pushCommit',
+      'dev.session.history',
+    ])
+  })
+
   test('admits a paired guest read only with the generation the controller observed', async () => {
     const commands: DevCommand[] = []
     const host = createPeerDevRuntimeHost({
@@ -1405,7 +1460,11 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
       await run(viewer, 'dev.session.rename', { runtimeSessionId: 'rs_ssh' }, session('rs_ssh'))
     ).toMatchObject(refused)
     expect(
-      await run(viewer, 'peer.terminal.write', { terminalId: 'ssh-t', generation: 1, data: 'bHM=' })
+      await run(viewer, 'peer.terminal.write', {
+        terminalId: 'ssh-t',
+        generation: 1,
+        data: 'bHM=',
+      })
     ).toMatchObject({ status: 403 })
     // A full grant there is narrowed by a view grant here.
     grants.set('key:full-there', 'full')

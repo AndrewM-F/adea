@@ -11,6 +11,7 @@ import {
 } from './start/client-bundle.ts'
 import { PUBLIC_ENV_NAMES } from './start/client-policy.ts'
 import { publicFontAssetDirectories } from './start/public-font-assets.ts'
+import { serviceWorker } from './start/service-worker.ts'
 import { solidPlugins } from './start/solid-compile.ts'
 import { lucideDevShimCheck } from './start/lucide-dev-shim-check.ts'
 import { lucideIconData } from './start/lucide-icon-data.ts'
@@ -194,6 +195,7 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
       check: lucideDevShimCheck(root),
     }),
     themeStylesheets(),
+    serviceWorker(),
     protectClientGraph(),
   ],
 })

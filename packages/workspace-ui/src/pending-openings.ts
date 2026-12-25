@@ -9,6 +9,8 @@ export type PendingOpening = Readonly<{
   submission: ComposerSubmission
 }>
 
+type Entry = Readonly<{ opening: PendingOpening; sent: boolean; returned?: boolean }>
+
 /**
  * Opening messages kept by the workspace, outside any conversation view, until the server
  * acknowledges them. A conversation view can unmount mid-send (opening Agents or New conversation),
@@ -18,30 +20,31 @@ export type PendingOpening = Readonly<{
  * - `toSend(channelId)` offers an opening once, to the view that sends it.
  * - `taken` records that the send started; it is no longer offered.
  * - `retained(channelId)` is the sent but unacknowledged submission, for the composer's retry.
+ * - `returned` records that its text went back to the person, who decides whether to send it again.
+ * - `pending(channelId)` is true while it is on its way: messages written after it wait for that.
  * - `settle` forgets it once acknowledged; `clear` drops all (a workspace switch).
  */
 export function createPendingOpenings() {
-  const [openings, setOpenings] = createSignal<
-    ReadonlyMap<string, Readonly<{ opening: PendingOpening; sent: boolean }>>
-  >(new Map())
-  const update = (
-    change: (next: Map<string, Readonly<{ opening: PendingOpening; sent: boolean }>>) => void
-  ) =>
+  const [openings, setOpenings] = createSignal<ReadonlyMap<string, Entry>>(new Map())
+  // A conversation without an opening is left alone: writing an equal map would make every view
+  // that reads it offer its message again.
+  const update = (channelId: string, change: (next: Map<string, Entry>) => void) =>
     setOpenings((current) => {
+      if (!current.has(channelId)) return current
       const next = new Map(current)
       change(next)
       return next
     })
   return {
     start(opening: PendingOpening) {
-      update((next) => next.set(opening.channelId, { opening, sent: false }))
+      setOpenings((current) => new Map(current).set(opening.channelId, { opening, sent: false }))
     },
     toSend(channelId: string | undefined): PendingOpening | undefined {
       const entry = channelId ? openings().get(channelId) : undefined
       return entry && !entry.sent ? entry.opening : undefined
     },
     taken(channelId: string) {
-      update((next) => {
+      update(channelId, (next) => {
         const entry = next.get(channelId)
         if (entry) next.set(channelId, { ...entry, sent: true })
       })
@@ -50,8 +53,20 @@ export function createPendingOpenings() {
       const entry = channelId ? openings().get(channelId) : undefined
       return entry?.sent ? entry.opening.submission : undefined
     },
+    /** The whole opening that `retained` belongs to, for a host that keeps it somewhere else. */
+    unacknowledged(channelId: string): PendingOpening | undefined {
+      const entry = openings().get(channelId)
+      return entry?.sent ? entry.opening : undefined
+    },
+    returned(channelId: string) {
+      update(channelId, (next) => next.set(channelId, { ...next.get(channelId)!, returned: true }))
+    },
+    pending(channelId: string): boolean {
+      const entry = openings().get(channelId)
+      return entry !== undefined && !entry.returned
+    },
     settle(channelId: string) {
-      update((next) => next.delete(channelId))
+      update(channelId, (next) => next.delete(channelId))
     },
     clear() {
       setOpenings(new Map())

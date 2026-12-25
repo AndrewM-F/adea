@@ -5,6 +5,7 @@
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import {
   agentNotificationChoices,
+  QUIET_HOUR_OPTIONS,
   type AgentNotificationEvent,
   type QuietHours,
 } from '@adea-ai/types/notification-preferences'
@@ -47,17 +48,6 @@ export const AGENT_NOTIFICATION_ROWS: readonly Readonly<{
     detail: 'Quiet checks never notify',
   },
 ])
-
-/** Every half hour of the day, as `HH:MM` with a 12-hour label. */
-export const QUIET_HOUR_OPTIONS: readonly Option[] = Object.freeze(
-  Array.from({ length: 48 }, (_, index) => {
-    const hours = Math.floor(index / 2)
-    const minutes = index % 2 ? '30' : '00'
-    const value = `${String(hours).padStart(2, '0')}:${minutes}`
-    const label = `${hours % 12 || 12}:${minutes} ${hours < 12 ? 'AM' : 'PM'}`
-    return { value, label }
-  })
-)
 
 /** A zone as people say it: its city, without the region. */
 export function timeZoneLabel(zone: string): string {

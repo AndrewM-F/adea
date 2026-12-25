@@ -11,15 +11,34 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { render } from '@solidjs/web'
 
 import { ApprovalsPage } from '../../src/components/remote/approvals-page'
+import { NewConversationPage } from '../../src/components/remote/agents/new-conversation-page'
 import { AgentsPage } from '../../src/components/remote/agents-page'
 import { ConnectionsPage } from '../../src/components/remote/connections/connections-page'
 import { ConversationPage } from '../../src/components/remote/conversation-page'
+import { LinkedAgentsPage } from '../../src/components/remote/connections/agents-page'
+import { PluginsPage } from '../../src/components/remote/connections/plugins-page'
+import { ProvidersPage } from '../../src/components/remote/connections/providers-page'
+import { DevPage } from '../../src/components/remote/dev-page'
+import { DevSessionPage } from '../../src/components/remote/dev-session-page'
+import { MachinePage } from '../../src/components/remote/machines/machine-page'
+import { NewSessionPage } from '../../src/components/remote/machines/new-session-page'
+import { PairPage } from '../../src/components/remote/machines/pair-page'
+import { AccessibilityPage } from '../../src/components/remote/settings/accessibility-page'
+import { DiagnosticsPage } from '../../src/components/remote/settings/diagnostics-page'
+import { NotificationsPage } from '../../src/components/remote/settings/notifications-page'
+import { SecurityPage } from '../../src/components/remote/settings/security-page'
+import {
+  AppearanceSettingsPage,
+  VoiceSettingsPage,
+} from '../../src/components/remote/settings/subpages'
+import { pluginView } from '../../src/lib/remote-connections'
 import { MachinesPage } from '../../src/components/remote/machines-page'
 import { NativeApp } from '../../src/components/remote/native/native-app'
 import { RemoteShell } from '../../src/components/remote/remote-shell'
 import { SettingsPage } from '../../src/components/remote/settings-page'
-import { TasksPage } from '../../src/components/remote/tasks-page'
+import { TasksPage } from '../../src/components/remote/tasks/tasks-page'
 import { TeamPage } from '../../src/components/remote/team-page'
+import { UsagePage } from '../../src/components/remote/home/usage-page'
 import { HomePage } from '../../src/components/remote/home-page'
 import { remoteClient } from '../../src/lib/remote-client'
 
@@ -41,6 +60,8 @@ type SimulatedMachine = {
 declare global {
   interface Window {
     remoteMachine?: SimulatedMachine
+    /** Moves the harness to another page without loading it again. */
+    remoteOpen?: (href: string) => void
   }
 }
 
@@ -100,15 +121,117 @@ const conversation = createRoute({
     return <ConversationPage workspaceId={params().workspaceId} channelId={params().channelId} />
   },
 })
+// One page over both addresses, as in the app's routes.
+const tasks = createRoute({ getParentRoute: () => root, path: '/tasks', component: TasksPage })
+tasks.addChildren([
+  createRoute({ getParentRoute: () => tasks, path: '/' }),
+  createRoute({ getParentRoute: () => tasks, path: '/$workspaceId/$taskId' }),
+])
+const newConversation = createRoute({
+  getParentRoute: () => root,
+  path: '/agents/new',
+  component: () => {
+    const search = newConversation.useSearch() as () => { workspace?: string; agent?: string }
+    return <NewConversationPage workspaceId={search().workspace} agentId={search().agent} />
+  },
+})
+const machine = createRoute({
+  getParentRoute: () => root,
+  path: '/machines/$workspaceId/$deviceId',
+  component: () => {
+    const params = machine.useParams()
+    return <MachinePage workspaceId={params().workspaceId} deviceId={params().deviceId} />
+  },
+})
+const session = createRoute({
+  getParentRoute: () => root,
+  path: '/machines/$workspaceId/$deviceId/$sessionId',
+  component: () => {
+    const params = session.useParams()
+    return (
+      <DevSessionPage
+        workspaceId={params().workspaceId}
+        deviceId={params().deviceId}
+        sessionId={params().sessionId}
+      />
+    )
+  },
+})
+type Search = { workspace?: string; machine?: string; view?: string }
+const pair = createRoute({
+  getParentRoute: () => root,
+  path: '/machines/pair',
+  validateSearch: (search: Record<string, unknown>) => search as Search,
+  component: () => <PairPage workspaceId={pair.useSearch()().workspace} />,
+})
+const newSession = createRoute({
+  getParentRoute: () => root,
+  path: '/machines/new',
+  validateSearch: (search: Record<string, unknown>) => search as Search,
+  component: () => {
+    const search = newSession.useSearch()
+    return <NewSessionPage workspaceId={search().workspace} machineId={search().machine} />
+  },
+})
+const plugins = createRoute({
+  getParentRoute: () => root,
+  path: '/connections/plugins',
+  validateSearch: (search: Record<string, unknown>) => search as Search,
+  component: () => <PluginsPage view={pluginView(plugins.useSearch()().view)} />,
+})
 const routeTree = root.addChildren([
+  machine,
+  session,
+  pair,
+  newSession,
+  plugins,
+  createRoute({ getParentRoute: () => root, path: '/dev', component: DevPage }),
+  createRoute({
+    getParentRoute: () => root,
+    path: '/connections/agents',
+    component: LinkedAgentsPage,
+  }),
+  createRoute({
+    getParentRoute: () => root,
+    path: '/connections/providers',
+    component: ProvidersPage,
+  }),
+  createRoute({
+    getParentRoute: () => root,
+    path: '/settings/appearance',
+    component: AppearanceSettingsPage,
+  }),
+  createRoute({
+    getParentRoute: () => root,
+    path: '/settings/notifications',
+    component: NotificationsPage,
+  }),
+  createRoute({
+    getParentRoute: () => root,
+    path: '/settings/voice',
+    component: VoiceSettingsPage,
+  }),
+  createRoute({ getParentRoute: () => root, path: '/settings/security', component: SecurityPage }),
+  createRoute({
+    getParentRoute: () => root,
+    path: '/settings/accessibility',
+    component: AccessibilityPage,
+  }),
+  createRoute({
+    getParentRoute: () => root,
+    path: '/settings/diagnostics',
+    component: DiagnosticsPage,
+  }),
   createRoute({ getParentRoute: () => root, path: '/home', component: HomePage }),
   createRoute({ getParentRoute: () => root, path: '/approvals', component: ApprovalsPage }),
   createRoute({ getParentRoute: () => root, path: '/agents', component: AgentsPage }),
+  newConversation,
   conversation,
+  createRoute({ getParentRoute: () => root, path: '/home/usage', component: UsagePage }),
   createRoute({ getParentRoute: () => root, path: '/settings/team', component: TeamPage }),
   createRoute({ getParentRoute: () => root, path: '/machines', component: MachinesPage }),
   createRoute({ getParentRoute: () => root, path: '/settings', component: SettingsPage }),
-  createRoute({ getParentRoute: () => root, path: '/tasks', component: TasksPage }),
+  tasks,
   createRoute({ getParentRoute: () => root, path: '/connections', component: ConnectionsPage }),
 ])
 const start = new URLSearchParams(window.location.search).get('page') ?? '/home'
@@ -116,4 +239,5 @@ const router = createRouter({
   routeTree,
   history: createMemoryHistory({ initialEntries: [start] }),
 })
+window.remoteOpen = (href) => router.history.push(href)
 render(() => <RouterProvider router={router} />, document.getElementById('harness-root')!)

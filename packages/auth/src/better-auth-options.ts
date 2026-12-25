@@ -25,6 +25,8 @@ export type BetterAuthOptionSources = Readonly<{
    * Better Auth's own `salt:key` scrypt format so existing hashes keep working.
    */
   passwordHasher?: PasswordHasher
+  /** Told of each session that ended: signed out, revoked, or read after it expired. */
+  sessionEnded?: SessionEndedHook
 }>
 
 /** Better Auth's `emailAndPassword.password` pair. */
@@ -45,6 +47,9 @@ export type AccountDeletionHook = (
   account: Readonly<{ subject: string }>
 ) => Promise<AccountDeletionRefusalNotice | null>
 
+/** Lets the application drop what it ties to one session. It must not throw: the session is gone. */
+export type SessionEndedHook = (sessionId: string) => Promise<void>
+
 /**
  * The Better Auth options for the self-hosted service. Kept free of any
  * server-only import so the schema-initialization CLI can use the identical
@@ -62,6 +67,7 @@ export function createBetterAuthOptions({
   database,
   delivery,
   passwordHasher,
+  sessionEnded,
 }: BetterAuthOptionSources): BetterAuthOptions {
   const sendVerificationEmail = async (data: {
     token: string
@@ -104,6 +110,13 @@ export function createBetterAuthOptions({
     },
     baseURL: config.baseUrl,
     database,
+    ...(sessionEnded
+      ? {
+          databaseHooks: {
+            session: { delete: { after: ({ id }: { id: string }) => sessionEnded(id) } },
+          },
+        }
+      : {}),
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,

@@ -29,6 +29,20 @@ export type QuietHours = Readonly<{
   timeZone: string
 }>
 
+/** Every half hour of the day, as `HH:MM` with a 12-hour label. */
+export const QUIET_HOUR_OPTIONS: readonly Readonly<{
+  value: string
+  label: string
+}>[] = Object.freeze(
+  Array.from({ length: 48 }, (_, index) => {
+    const hours = Math.floor(index / 2)
+    const minutes = index % 2 ? '30' : '00'
+    const value = `${String(hours).padStart(2, '0')}:${minutes}`
+    const label = `${hours % 12 || 12}:${minutes} ${hours < 12 ? 'AM' : 'PM'}`
+    return { value, label }
+  })
+)
+
 /** The events an Agent's Customize dialog lets the person choose, one switch each. */
 export const agentNotificationEvents = [
   'needsDecision',
@@ -110,6 +124,38 @@ export function normalizeQuietHours(value: unknown): QuietHours {
     to: clock(candidate.to, defaultQuietHours.to),
     timeZone,
   })
+}
+
+function clockMinutes(value: string): number {
+  const [hours, minutes] = value.split(':').map(Number)
+  return (hours ?? 0) * 60 + (minutes ?? 0)
+}
+
+/** The wall-clock minute of the day in `timeZone`, DST included; an unknown zone reads as UTC. */
+export function wallClockMinutes(now: Date, timeZone: string): number {
+  let parts: Intl.DateTimeFormatPart[]
+  try {
+    parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: timeZone || 'UTC',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now)
+  } catch {
+    return now.getUTCHours() * 60 + now.getUTCMinutes()
+  }
+  const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? 0) % 24
+  const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? 0)
+  return hour * 60 + minute
+}
+
+/** Whether quiet hours hold at `now`. A window whose end is before its start runs overnight. */
+export function quietHoursActive(quiet: QuietHours, now: Date, systemTimeZone: string): boolean {
+  if (!quiet.enabled || quiet.from === quiet.to) return false
+  const minute = wallClockMinutes(now, quiet.timeZone || systemTimeZone)
+  const from = clockMinutes(quiet.from)
+  const to = clockMinutes(quiet.to)
+  return from < to ? minute >= from && minute < to : minute >= from || minute < to
 }
 
 /** One agent's switches; a missing or malformed switch takes its default. */

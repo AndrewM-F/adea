@@ -20,8 +20,12 @@ export function AgentsPage() {
     if (!last) return undefined
     return conversations.latest?.find((entry) => conversationKey(entry) === conversationKey(last))
   }
+  // Once: this page stays until the conversation's page is ready, and going there again meanwhile
+  // starts that over without end.
+  let left = false
   createEffect(returning, (conversation) => {
-    if (!conversation) return
+    if (!conversation || left) return
+    left = true
     void navigate({
       to: '/agents/$workspaceId/$channelId',
       params: { workspaceId: conversation.workspaceId, channelId: conversation.channelId },
@@ -36,7 +40,9 @@ export function AgentsPage() {
           <EmptyState
             icon={<MessagesSquare aria-hidden="true" />}
             title="No conversations yet"
-            detail="Start one with Octy in ADEA on your computer."
+            detail="Start one with Octy, or with any of your agents."
+            actionLabel="New conversation"
+            action={() => void navigate({ to: '/agents/new' })}
           />
         }
       >

@@ -69,8 +69,20 @@ export const WORKSPACE_QUERY_CLIENT_DEFAULTS = {
   mutations: { gcTime: 0 },
 } as const satisfies NonNullable<ConstructorParameters<typeof QueryClient>[0]>['defaultOptions']
 
-function createWorkspaceQueryClient(): QueryClient {
-  const queryClient = new QueryClient({ defaultOptions: WORKSPACE_QUERY_CLIENT_DEFAULTS })
+/**
+ * As above, for a host whose transport answers without a network (Octy's kept answers) and keeps
+ * unsent messages itself. Query's own default holds every request while the browser says it is
+ * offline, so neither would ever be asked.
+ */
+const OFFLINE_QUERY_CLIENT_DEFAULTS = {
+  queries: { ...WORKSPACE_QUERY_CLIENT_DEFAULTS.queries, networkMode: 'always' },
+  mutations: { ...WORKSPACE_QUERY_CLIENT_DEFAULTS.mutations, networkMode: 'always' },
+} as const satisfies NonNullable<ConstructorParameters<typeof QueryClient>[0]>['defaultOptions']
+
+function createWorkspaceQueryClient(worksOffline: boolean): QueryClient {
+  const queryClient = new QueryClient({
+    defaultOptions: worksOffline ? OFFLINE_QUERY_CLIENT_DEFAULTS : WORKSPACE_QUERY_CLIENT_DEFAULTS,
+  })
   // Most recently selected first. Returning to a recent workspace paints from
   // its cache while stale entries revalidate on mount and the event stream
   // resumes from its cursor; older workspaces are released so the cache stays
@@ -95,8 +107,8 @@ function createWorkspaceQueryClient(): QueryClient {
   return queryClient
 }
 
-export function AgentHqQueryProvider(props: ParentProps) {
-  const queryClient = createWorkspaceQueryClient()
+export function AgentHqQueryProvider(props: ParentProps<{ worksOffline?: boolean }>) {
+  const queryClient = createWorkspaceQueryClient(untrack(() => props.worksOffline === true))
 
   return <QueryClientProvider client={queryClient}>{props.children}</QueryClientProvider>
 }
@@ -173,7 +185,7 @@ export function WorkspacePrincipalQueryProvider(
     <Show when={enabled()} fallback={props.fallback}>
       <Show when={scopeKey()} keyed>
         {(_identityKey) => {
-          const queryClient = createWorkspaceQueryClient()
+          const queryClient = createWorkspaceQueryClient(false)
           // Seeding is one-time per client: what `initialize` reads (the bootstrap, the
           // identity) is copied into this client as it is at mount. A later identity remounts
           // this branch with a new client, which seeds again.
