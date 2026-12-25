@@ -1556,19 +1556,16 @@ export function ConversationSurface(props: {
                 </Show>
                 {/* What the agent proposed to remember in this chat, for the person's review. */}
                 <Show
-                  when={
-                    props.client && directAgent()?.keepsMemory
-                      ? { client: props.client, agent: directAgent()! }
-                      : undefined
-                  }
+                  when={props.client && directAgent()?.keepsMemory ? directAgent()!.id : undefined}
                   keyed
                 >
-                  {(memory) => (
+                  {/* Keyed on the Agent's id: a re-read list of the same Agents keeps the card. */}
+                  {(agentId) => (
                     <Loading fallback={null}>
                       <AgentMemoryReviewCard
-                        service={agentMemoryService(memory.client, () => props.workspaceId)}
-                        agentId={memory.agent.id}
-                        agentName={memory.agent.name}
+                        service={agentMemoryService(props.client!, () => props.workspaceId)}
+                        agentId={agentId}
+                        agentName={directAgent()?.name ?? ''}
                         channelId={openChannelId()}
                         refreshKey={`${shownLeadTurn()?.intentId ?? ''}:${shownLeadTurn()?.state ?? ''}`}
                       />

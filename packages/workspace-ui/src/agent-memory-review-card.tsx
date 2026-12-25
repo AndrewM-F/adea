@@ -7,7 +7,7 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
 import { Sparkles } from '@lucide/solid'
-import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
 import { UNREADABLE_COPY, type AgentMemoryService } from './agent-memory-section'
 
@@ -40,16 +40,17 @@ export function AgentMemoryReviewCard(props: {
   const show = (view: Readonly<{ proposals: readonly ApiAgentMemoryEntry[] }>) => {
     if (alive) setProposals(conversationProposals(view.proposals, props.channelId))
   }
-  createEffect(
-    () => [props.agentId, props.channelId, props.refreshKey] as const,
-    ([agentId]) => {
-      // A read that fails leaves the card as it was: memory never gets in the chat's way.
-      void props.service
-        .list(agentId)
-        .then(show)
-        .catch(() => undefined)
-    }
+  // A memo: an effect alone runs again on each poll of the turn, even when its key is unchanged.
+  const readKey = createMemo(() =>
+    [props.agentId, props.channelId, props.refreshKey].join('\u0000')
   )
+  createEffect(readKey, (key) => {
+    // A read that fails leaves the card as it was: memory never gets in the chat's way.
+    void props.service
+      .list(key.split('\u0000')[0]!)
+      .then(show)
+      .catch(() => undefined)
+  })
   const decide = async (entry: ApiAgentMemoryEntry, decision: 'accept' | 'reject') => {
     if (busy() || entry.revision === undefined) return
     setBusy(true)

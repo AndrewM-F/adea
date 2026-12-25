@@ -443,7 +443,7 @@ describe.skipIf(!connectionUrl)('lead turn read proof: set proof parity', () => 
     expect(tally.statements).toBe(11)
   }, 120_000)
 
-  test('a status read is one transaction, and answers as the three single reads do', async () => {
+  test('a status read is one statement, and answers as the three single reads do', async () => {
     const owner = await user('status-owner')
     const outsider = await user('status-outsider')
     const { workspace } = await createWorkspaceWithOwner(db(), {
@@ -488,8 +488,7 @@ describe.skipIf(!connectionUrl)('lead turn read proof: set proof parity', () => 
       await readLeadTurnStatusRecord(counted.db, workspace.id, intentId, owner)
       statements.length = 0
       await readLeadTurnStatusRecord(counted.db, workspace.id, intentId, owner)
-      expect(statements.filter((statement) => /^begin\s*$/i.test(statement))).toHaveLength(1)
-      expect(statements.length).toBeLessThanOrEqual(20)
+      expect(statements).toHaveLength(1)
     } finally {
       await counted.close()
     }

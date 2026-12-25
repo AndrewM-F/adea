@@ -15,6 +15,7 @@ import { createRuntimeResultMessage } from './conversations'
 import { parseRequestedPayer, parseRequestedRoleModelSelections } from './lead-model-selections'
 import { assertLeadTurnNotFenced } from './lead-turn-rollback'
 import {
+  readDirectLeadTurnAtOnce,
   withAuthorizedLeadTurn,
   withHistoricalLeadTurn,
   withRecentLeadTurnsForChannel,
@@ -307,12 +308,20 @@ export function readRecentLeadTurnRecords(
  * all three, so a status read costs one transaction instead of one per read, as the list reader
  * does for a channel. A turn the reader may not see throws what each single read throws.
  */
-export function readLeadTurnStatusRecord(
+export async function readLeadTurnStatusRecord(
   database: AgentHqDatabase,
   workspaceId: string,
   intentId: string,
   principal: UserPrincipalRef
 ) {
+  // A polled turn in a direct conversation takes one statement; everything else the full proof.
+  const direct = await readDirectLeadTurnAtOnce(database, workspaceId, intentId, principal)
+  if (direct && !direct.refused)
+    return {
+      authority: leadTurnAuthority(workspaceId, direct.intent, direct.controlPlaneWorkspaceId),
+      runtime: direct.runtime ? summary(direct.runtime, direct.intent.messageId) : undefined,
+      refusals: [],
+    }
   return withHistoricalLeadTurn(
     database,
     workspaceId,
