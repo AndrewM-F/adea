@@ -74,6 +74,7 @@ import {
   type VaultKeyStore,
 } from '../src/dev-runtime/vault'
 import { directoryIdentity } from '../src/dev-runtime/worktrees/identity'
+import { projectWorktreesBase } from '../src/dev-runtime/worktrees/location'
 import { createWorktreeService } from '../src/dev-runtime/worktrees/service'
 import { registerWorktreeRuntime } from '../src/dev-runtime/worktrees/register'
 import {
@@ -206,9 +207,8 @@ async function main(): Promise<number> {
   const workspace = join(root, 'workspace')
   const repoPath = initRepo(join(workspace, 'primary'))
 
-  // The host ensures the per-repo worktree base directory the registrar
-  // derives from the bookmarked root:
-  // worktreeBaseDir = <root>/adea-worktrees/<repo basename>.
+  // A folder outside the project for the lifecycle proof, which names its own base directory. The
+  // registrar's own creates use the default location, `<project>/.adea/worktrees`.
   mkdirSync(join(workspace, 'adea-worktrees', 'primary'), { recursive: true })
   const verifier = createOwnerApprovalVerifier({ dataDir })
   const roots = createRootBookmarkAuthority({ dataDir, approvalVerifier: verifier })
@@ -349,9 +349,20 @@ async function main(): Promise<number> {
       worktreeA.canonicalRoot
     )
     check(
-      worktreeA.canonicalRoot.startsWith(realpathSync(join(workspace, 'adea-worktrees')) + '/'),
-      'the host-derived base directory sits under the bookmarked root, never the primary checkout',
+      worktreeA.canonicalRoot.startsWith(projectWorktreesBase(realpathSync(repoPath)) + '/'),
+      "the host-derived base directory is the project's own .adea/worktrees, under the bookmarked root",
       worktreeA.canonicalRoot
+    )
+    const primaryStatus = Bun.spawnSync(
+      ['git', '-C', repoPath, 'status', '--porcelain', '--untracked-files=all'],
+      { stdout: 'pipe', stderr: 'pipe' }
+    )
+    check(
+      primaryStatus.exitCode === 0 && primaryStatus.stdout.toString().trim() === '',
+      'a worktree inside the project leaves the primary checkout clean',
+      primaryStatus.exitCode === 0
+        ? primaryStatus.stdout.toString().trim() || 'no changes'
+        : primaryStatus.stderr.toString().trim()
     )
 
     const createdB = await execute('dev.worktree.create', {

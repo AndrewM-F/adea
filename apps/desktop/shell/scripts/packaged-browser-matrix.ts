@@ -665,7 +665,8 @@ async function main(): Promise<number> {
       // C4. Frame publication (stream path): a fresh lane, a REAL grant minted
       // through the gate, and the browser-frames-v1 handler attaching BEFORE
       // any view exists — the engine provisions the view at attach and the
-      // first screencast frame flows to the session.
+      // first screencast frame flows to the session. Control messages (`data`
+      // frames, such as `opening`) may come before it.
       const framesLane = await execute('dev.browser.laneCreate', {
         runtimeSessionId: 'packaged-session-frames',
         kind: 'task_owned',
@@ -697,10 +698,14 @@ async function main(): Promise<number> {
             streamCloses.push(`${code}${reason ? `: ${reason}` : ''}`),
         } as unknown as Parameters<StreamProvider>[0])
         const deadline = Date.now() + 45_000
-        while (receivedFrames.length === 0 && streamCloses.length === 0 && Date.now() < deadline)
+        while (
+          !receivedFrames.some((frame) => frame.type === 'video') &&
+          streamCloses.length === 0 &&
+          Date.now() < deadline
+        )
           await sleep(100)
       }
-      const firstFrame = receivedFrames[0] as
+      const firstFrame = receivedFrames.find((frame) => frame.type === 'video') as
         | { type?: string; sequence?: string; bytes?: Uint8Array }
         | undefined
       check(
@@ -713,7 +718,7 @@ async function main(): Promise<number> {
           ? `frame type ${firstFrame.type} sequence ${firstFrame.sequence} ${firstFrame.bytes?.byteLength}B`
           : streamCloses.length > 0
             ? `stream closed: ${streamCloses.join('; ')}`
-            : 'no frame within the deadline'
+            : `no video frame within the deadline (${receivedFrames.length} other messages)`
       )
       await execute(
         'dev.browser.laneClose',
