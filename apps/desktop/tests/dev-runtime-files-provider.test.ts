@@ -269,6 +269,15 @@ function filesResource(expected = generation) {
   return { kind: 'workspace_root', id: WORKTREE_ID, generation: expected }
 }
 
+/** Whether ripgrep runs here. A name on PATH is not enough: a version manager leaves one that fails. */
+function ripgrepRuns(): boolean {
+  try {
+    return Bun.spawnSync(['rg', '--version'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0
+  } catch {
+    return false
+  }
+}
+
 describe('files/search provider', () => {
   test('registers exactly the dev.files control and plan operations', () => {
     const { registered } = runtime()
@@ -1082,13 +1091,7 @@ describe('files/search provider', () => {
     writeFileSync(join(fixtureRoot(), '.env.local'), 'z\n')
     const { authority } = runtime()
     const channel = handshakeChannel(authority)
-    let rgPresent = false
-    try {
-      rgPresent =
-        Bun.spawnSync(['rg', '--version'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0
-    } catch {
-      rgPresent = false
-    }
+    const rgPresent = ripgrepRuns()
     const found = await execute(
       channel,
       authority,
@@ -1136,13 +1139,7 @@ describe('files/search provider', () => {
     const channel = handshakeChannel(authority)
     // A missing rg binary makes spawnSync throw on some runners; absence and
     // spawn-failure are the same "degrades typed" condition.
-    let rgPresent = false
-    try {
-      rgPresent =
-        Bun.spawnSync(['rg', '--version'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0
-    } catch {
-      rgPresent = false
-    }
+    const rgPresent = ripgrepRuns()
     const search = await execute(
       channel,
       authority,
@@ -1243,7 +1240,7 @@ describe('files/search provider', () => {
         )
       )
     const cut = await search('longneedle')
-    if (!Bun.which('rg')) {
+    if (!ripgrepRuns()) {
       expect(cut.ok).toBe(false)
       if (!cut.ok) expect(cut.error.code).toBe('capability_unavailable')
       return
@@ -1935,7 +1932,7 @@ describe('listing without hidden files', () => {
   })
 })
 
-describe.skipIf(Bun.which('rg') === null)('content search results', () => {
+describe.skipIf(!ripgrepRuns())('content search results', () => {
   const search = async (query: string, globs?: readonly string[]) =>
     ask('dev.files.search', { query, limit: 50, ...(globs ? { globs } : {}) })
 

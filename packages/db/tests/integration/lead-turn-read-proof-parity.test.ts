@@ -45,6 +45,7 @@ import { sealedBody } from '../fixtures/sealed-body'
 import { leadTurnRuntimePin } from './lead-turn-runtime-pin'
 
 const connectionUrl = process.env.DATABASE_URL
+const migrationUrl = process.env.DATABASE_MIGRATION_URL
 const ISSUED = '2026-10-01T00:00:00.000Z'
 const NOW = '2026-10-08T12:00:00.000Z'
 
@@ -79,7 +80,7 @@ function countingStatements<T extends object>(target: T, tally: { statements: nu
   })
 }
 
-describe.skipIf(!connectionUrl)('lead turn read proof: set proof parity', () => {
+describe.skipIf(!connectionUrl || !migrationUrl)('lead turn read proof: set proof parity', () => {
   let connection: DatabaseConnection
   beforeAll(() => {
     connection = createDatabase(connectionUrl!)
@@ -528,11 +529,12 @@ describe.skipIf(!connectionUrl)('lead turn read proof: set proof parity', () => 
     /** What each proof answers after `change`. */
     async function proofs(
       change: (tx: AgentHqTransaction) => Promise<unknown>,
-      principal: UserPrincipalRef = member
+      principal: UserPrincipalRef = member,
+      database = db()
     ) {
       let atOnce: boolean | undefined
       let full: boolean | undefined
-      await db()
+      await database
         .transaction(async (tx) => {
           await change(tx)
           const [row] = await tx
@@ -645,29 +647,35 @@ describe.skipIf(!connectionUrl)('lead turn read proof: set proof parity', () => 
           .update(messages)
           .set({ deletedAt: new Date() })
           .where(eq(messages.id, leadTurn.messageId)),
-      quarantined: async (tx) => {
-        // Only a migration writes this table; the rollback turns its guard on again.
-        await tx.execute(
-          sql`alter table app.legacy_audience_quarantine disable trigger legacy_audience_quarantine_guard`
-        )
-        await tx.insert(schema.legacyAudienceQuarantine).values({
-          channelId,
-          observedAt: past,
-          principalId: member.userId,
-          principalKind: 'user',
-          profile: 'test',
-          reason: 'user_not_workspace_member',
-          sourceChannelCreatedAt: past,
-          sourceJoinedAt: past,
-          sourceParticipantId: crypto.randomUUID(),
-          sourceRowDigest: 'a'.repeat(64),
-          sourceWorkspaceId: workspace.id,
-          workspaceId: workspace.id,
-        })
-      },
     }
     for (const [label, change] of Object.entries(refused))
       expect([label, await proofs(change)]).toEqual([label, no])
+    const quarantined = async (tx) => {
+      // Only a migration writes this table, as its owner; the rollback turns its guard on again.
+      await tx.execute(
+        sql`alter table app.legacy_audience_quarantine disable trigger legacy_audience_quarantine_guard`
+      )
+      await tx.insert(schema.legacyAudienceQuarantine).values({
+        channelId,
+        observedAt: past,
+        principalId: member.userId,
+        principalKind: 'user',
+        profile: 'test',
+        reason: 'user_not_workspace_member',
+        sourceChannelCreatedAt: past,
+        sourceJoinedAt: past,
+        sourceParticipantId: crypto.randomUUID(),
+        sourceRowDigest: 'a'.repeat(64),
+        sourceWorkspaceId: workspace.id,
+        workspaceId: workspace.id,
+      })
+    }
+    const owned = createDatabase(migrationUrl!)
+    try {
+      expect(await proofs(quarantined, member, owned.db)).toEqual(no)
+    } finally {
+      await owned.close()
+    }
     // A revocation still to come is left to the full proof, which knows it is not in force yet.
     expect(await proofs(audienceGrant({ revokedAt: future }))).toEqual({
       atOnce: false,

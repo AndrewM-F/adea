@@ -853,6 +853,9 @@ describe('the guest bridge', () => {
 
   test('a commit the guest refuses says what Git or the hook said', async () => {
     const checkout = realpathSync(repo().base)
+    // Git asks who commits before it runs the hook, and this machine may not say.
+    git(checkout, ['config', 'user.name', 'Guest'])
+    git(checkout, ['config', 'user.email', 'guest@example.com'])
     writeFileSync(join(checkout, 'README'), 'changed\n')
     git(checkout, ['add', 'README'])
     writeFileSync(

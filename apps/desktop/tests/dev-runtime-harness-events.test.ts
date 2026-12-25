@@ -86,6 +86,8 @@ const fakeWorktreeService = {
     scope,
     projectId: '00000000-0000-4000-8000-0000000000aa',
     repoId: '00000000-0000-4000-8000-0000000000ab',
+    // A session starts only in a folder that is there.
+    canonicalRoot: import.meta.dir,
   }),
 } as unknown as import('../shell/src/dev-runtime/worktrees/service').WorktreeService
 
