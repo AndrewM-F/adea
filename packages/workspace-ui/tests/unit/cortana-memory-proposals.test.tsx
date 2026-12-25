@@ -374,3 +374,34 @@ test('a double click on Save saves one memory, not the next that moves under it'
   }
   expect(saved).toEqual(['p5'])
 })
+
+test('deciding a proposal from the keyboard keeps the focus among the proposals', async () => {
+  const { createSignal } = await import('solid-js')
+  const [proposals, setProposals] = createSignal([
+    view('p1', { state: 'pending_approval' }),
+    view('p2', { state: 'pending_approval' }),
+  ])
+  let finish: (() => void) | undefined
+  const root = document.body.appendChild(document.createElement('div'))
+  dispose = render(
+    () => (
+      <CortanaMemoryProposals
+        proposals={proposals()}
+        canDecide
+        onDecide={() => new Promise<void>((resolve) => (finish = resolve))}
+      />
+    ),
+    root
+  )
+  const save = button('Save memory: Fact p1')!
+  save.focus()
+  save.click()
+  await settle()
+  // A disabled button would drop the focus it holds.
+  expect(save.getAttribute('aria-disabled')).toBe('true')
+  expect(document.activeElement).toBe(save)
+  setProposals((before) => before.slice(1))
+  finish?.()
+  await settle()
+  expect(document.activeElement).toBe(button('Save memory: Fact p2'))
+})

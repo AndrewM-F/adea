@@ -32,7 +32,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
-import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
+import { MenuSearch } from '@adea-ai/ui/components/ui/menu-search'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'

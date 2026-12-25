@@ -609,7 +609,7 @@
 
 .dev-sidebar-files__bar[data-expanded] > button {
   background: var(--primary-subtle);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 
 /* The Files / Source control switch runs along the section's foot. */
@@ -705,7 +705,7 @@
 
 .dev-utility__selector > button:hover {
   background: var(--muted);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 
 .dev-utility__selector > button[aria-pressed='true'] {
@@ -714,7 +714,7 @@
 }
 
 .dev-utility__selector > button[aria-pressed='true'] svg {
-  color: var(--primary);
+  color: var(--primary-text);
 }
 
 @media (max-width: 24rem) {

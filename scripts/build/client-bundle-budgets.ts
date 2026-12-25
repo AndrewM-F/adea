@@ -1326,8 +1326,10 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // The last fixes of the Agent View and App Library tickets (#522) and @adea-ai/ui 0.183.12
   // (nested lists, code in lists and bare addresses in replies): startup 1,445,915 / 526,722;
   // Chat 359,773 / 138,416. The caps that grow leave under 0.5%.
+  // @adea-ai/ui 0.183.14: search in the workspace switcher and theme menus, which the first screen
+  // draws. Measured on Linux: startup 1,451,561 / 529,302. The startup caps leave under 0.5%.
   total: { rawBytes: 10_070_000, gzipBytes: 3_480_000, fileCount: 910 },
-  startup: { rawBytes: 1_448_000, gzipBytes: 528_000 },
+  startup: { rawBytes: 1_458_000, gzipBytes: 531_500 },
   views: {
     // Octy says why a turn failed and prepares a late start again (Pi host 10.27.1): Virtual loads
     // the lead turn modules, and measures 158,653 raw / 62,841 gzip.

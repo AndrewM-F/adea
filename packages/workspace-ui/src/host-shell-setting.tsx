@@ -9,7 +9,7 @@ import {
   toolbarPreferences,
   updateToolbarPreferences,
 } from '@adea-ai/dev-view/terminal-preferences'
-import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
+import { MenuSearch } from '@adea-ai/ui/components/ui/menu-search'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {

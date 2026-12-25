@@ -733,7 +733,7 @@
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: var(--text-xs);
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -942,7 +942,7 @@
   color: var(--foreground);
 }
 .conventional-conversation-row [data-slot='sidebar-nav-row-actions'] > button:last-child:hover {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 @media (any-pointer: coarse) {
   .conventional-conversation-row > [data-slot='sidebar-nav-row'] > [data-slot='sidebar-nav-item'] {
@@ -1206,7 +1206,7 @@
    Dev's utility-sidebar toggles beside it. */
 .workspace-frame [data-slot='shell-top-bar-toggle'] button[aria-expanded='true'] {
   background: var(--primary-subtle);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 
 /* The bar's window drag regions are a stylesheet of their own, added on the desktop
@@ -1526,7 +1526,7 @@
 .workspace-app-library__tile[data-enabled='true']:focus-within
   .workspace-app-library__tile-icon
   [data-app-icon='glyph'] {
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .workspace-app-library__tile[data-drop-target]::before {
   content: '';

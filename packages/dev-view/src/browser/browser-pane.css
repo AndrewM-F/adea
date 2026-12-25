@@ -335,7 +335,7 @@
 }
 
 .dev-browser__diagnostic[data-level='error'] {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 
 .dev-browser__diagnostic[data-level='warning'] {

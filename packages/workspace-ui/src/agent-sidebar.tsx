@@ -61,7 +61,7 @@ import {
 } from 'solid-js'
 import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { type JSX } from '@solidjs/web'
-import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
+import { MenuSearch } from '@adea-ai/ui/components/ui/menu-search'
 import { createMediaQuery } from '@adea-ai/app-framework/app-utilities'
 import { type ContextualSidebarRenderContext } from '@adea-ai/ui/components/layout/contextual-sidebar'
 import { useWorkspaceState, wideViewportAtLoad } from '@adea-ai/state'

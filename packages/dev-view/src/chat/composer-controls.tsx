@@ -1,7 +1,7 @@
 import { Brain, ChevronDown } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
-import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
+import { MenuSearch } from '@adea-ai/ui/components/ui/menu-search'
 import { PromptInputControl } from '@adea-ai/ui/components/composites/prompt-input'
 import {
   DropdownMenu,

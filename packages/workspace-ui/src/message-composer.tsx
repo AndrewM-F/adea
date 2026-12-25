@@ -30,7 +30,7 @@ import {
 import { ComposerAttachmentButton, ComposerMenuItem } from '@adea-ai/ui/components/conversation'
 import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
 import { SourceDictationButton } from '@adea-ai/dev-view/dictation'
-import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
+import { MenuSearch } from '@adea-ai/ui/components/ui/menu-search'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'

@@ -4,7 +4,7 @@
  * narrow by text, author, reviewer, label, and agent authorship. Each row's
  * single action routes or opens the matching confirmation.
  */
-import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
+import { MenuSearch } from '@adea-ai/ui/components/ui/menu-search'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'

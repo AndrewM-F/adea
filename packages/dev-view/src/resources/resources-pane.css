@@ -76,7 +76,7 @@
 .dev-resources__icon--warning {
   width: 1rem;
   height: 1rem;
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 /* ── Overview ─────────────────────────────────────────────────────────── */
@@ -544,7 +544,7 @@
 }
 
 .dev-resources__server-memory--warning {
-  color: var(--warning);
+  color: var(--warning-text);
   font-weight: 500;
 }
 
@@ -596,7 +596,7 @@
 }
 
 .dev-resources__row-detail--warning {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .dev-resources__usage-value {
@@ -632,7 +632,7 @@
 }
 
 .dev-resources__spark--warning {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .dev-resources__spark--cpu {
