@@ -217,6 +217,7 @@ export function LeadTurnControls(props: {
         reviewedSent: props.receipt ? reviewed.has(props.receipt.intentId) : false,
         lastPrepare: controller.lastPrepare,
         lastReadFailure: controller.lastReadFailure,
+        lastStart: controller.lastStart,
         ...leadTurnRoute(props.client, props.workspaceId),
       }
     })
