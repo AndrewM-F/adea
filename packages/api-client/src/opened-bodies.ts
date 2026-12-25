@@ -1,9 +1,12 @@
 import type { SealedMessageBody } from '@adea-ai/types'
+import type { ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
 
 /** Opened bodies remembered per session: several conversations' loaded history. */
 const OPENED_BODY_LIMIT = 2000
 
-function sameSeal(left: SealedMessageBody, right: SealedMessageBody) {
+type Sealed = ContentSeal & Readonly<{ workspaceId: string; messageId: string; field: string }>
+
+function sameSeal(left: Sealed, right: Sealed) {
   return (
     left.workspaceId === right.workspaceId &&
     left.messageId === right.messageId &&
@@ -22,8 +25,21 @@ function sameSeal(left: SealedMessageBody, right: SealedMessageBody) {
  * refused by its authentication. Bounded; the least recently read goes first.
  */
 export function rememberOpened(open: (body: SealedMessageBody) => Promise<string>) {
-  const opened = new Map<string, Readonly<{ body: SealedMessageBody; text: Promise<string> }>>()
-  return (body: SealedMessageBody): Promise<string> => {
+  return remember(open)
+}
+
+/** The same for a text sealed for a record, such as a conversation's title. */
+export function rememberRecords(
+  open: (recordId: string, field: string, seal: ContentSeal) => Promise<string>
+) {
+  const read = remember((sealed: Sealed) => open(sealed.messageId, sealed.field, sealed))
+  return (recordId: string, field: string, { ckv, nonce, ciphertext }: ContentSeal) =>
+    read({ workspaceId: '', messageId: recordId, field, ckv, nonce, ciphertext })
+}
+
+function remember<S extends Sealed>(open: (body: S) => Promise<string>) {
+  const opened = new Map<string, Readonly<{ body: S; text: Promise<string> }>>()
+  return (body: S): Promise<string> => {
     const cacheKey = `${body.ckv}:${body.nonce}`
     const hit = opened.get(cacheKey)
     if (hit && sameSeal(hit.body, body)) {

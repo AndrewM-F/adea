@@ -662,6 +662,7 @@ export {
   listTasksForUser,
   moveTaskToProject,
   queueTask,
+  leadJobSealedNames,
   recordLeadJobTasks,
   reviewTask,
   setTaskArtifactReferences,

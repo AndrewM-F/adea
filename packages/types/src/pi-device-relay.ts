@@ -142,6 +142,13 @@ export const KEYRING_V2_MINIMUM_SOFTWARE_VERSION = '0.146.0'
 export const KEYRING_OWN_SCOPE_MINIMUM_SOFTWARE_VERSION = '0.172.0'
 
 /**
+ * The first release that opens sealed names: conversation titles, task text and artifact names
+ * (`SEALED_TEXT_PREFIX`). An older one is shown a placeholder and could not run a sealed task, so a
+ * workspace seals its names only once every live machine runs this release or newer.
+ */
+export const SEALED_NAMES_MINIMUM_SOFTWARE_VERSION = '0.173.0'
+
+/**
  * What a relay key may do. `commands`: run work on any machine of the workspace. `own`: run work
  * only on machines its own person paired; on a machine's key, take work only from that person.
  * `content`: read history only.

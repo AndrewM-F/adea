@@ -221,6 +221,17 @@ setting and so also applies to the GitButler app. Keep leaves it as it is.
 | Whether a harness is signed in (the file or Keychain item exists; never its contents)                                                                            | `apps/desktop/shell/src/dev-runtime/discovery/families.ts`, `apps/desktop/shell/src/dev-runtime/discovery/source.ts` | When Adea lists installed harnesses                                        |
 | Other tools' sign-in folders, by name only, to close them to installed apps' background processes; an app you grant `config:<tool>` reads that one tool's folder | `apps/desktop/shell/src/app-packages/sidecar-sandbox.ts`                                                             | Adea itself never reads them                                               |
 
+## Names the Adea cloud cannot read
+
+In a signed-in workspace, your devices encrypt chat titles, task titles, objectives and checks, and
+artifact file names before they send them, with the same workspace key as your messages. This starts
+once every computer in the workspace runs a version that can read them. Names written before then
+stay readable to Adea, and so do names in a workspace with no approved computer.
+
+Adea can still read project, workspace and agent names, an agent's role and model, the links on a
+task, file types and sizes, states, times and who did what. It can also read the titles of jobs an
+agent starts by itself on a computer that does not encrypt them yet. See `docs/specs/sealed-names.md`.
+
 ## What the Adea cloud keeps about a request
 
 The Adea cloud at `octy.ink` and the Agent Sim frame host run as Cloudflare Workers. Cloudflare

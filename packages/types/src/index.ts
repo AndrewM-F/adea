@@ -26,6 +26,7 @@ export * from './native-session-inventory'
 export * from './octy-proactive'
 export type * from './portable-export'
 export * from './retained-child-observation'
+export * from './sealed-text'
 
 export type WorkspaceSceneId = 'home' | 'work'
 
@@ -466,6 +467,8 @@ export type TaskSummary = Readonly<{
   /** This reader may not change the task. Presentation only: the server checks every write. */
   readOnly?: true
   title: string
+  /** A sealed name or text here did not open on this device; its placeholder is no one's words. */
+  unopened?: true
   updatedAt: string
   version: number
   workspaceId: string
@@ -492,6 +495,8 @@ export type ChannelSummary = Readonly<{
   sortOrder: number
   taskId?: string
   title: string
+  /** A sealed name or text here did not open on this device; its placeholder is no one's words. */
+  unopened?: true
   updatedAt: string
   version: number
   visibility: 'workspace' | 'participants'
@@ -690,6 +695,8 @@ export type ArtifactSummary = Readonly<{
   sourceArtifactRef: string
   sourcePrincipal: PrincipalRef
   taskId?: string
+  /** A sealed name or text here did not open on this device; its placeholder is no one's words. */
+  unopened?: true
   updatedAt: string
   version: number
   workspaceId: string

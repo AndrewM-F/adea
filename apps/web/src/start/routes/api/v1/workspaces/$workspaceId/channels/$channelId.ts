@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import type { ApiChannelResponse } from '@adea-ai/api-client'
 import { archiveChannel, getChannelForUser, updateChannel } from '@adea-ai/db'
+import { storableText } from '@adea-ai/types'
 import { Effect } from 'effect'
 
 import {
@@ -67,7 +68,7 @@ function patch(request: Request, { params }: Context) {
           !body ||
           !Object.keys(body).length ||
           (body.title !== undefined &&
-            (typeof body.title !== 'string' || !body.title.trim() || body.title.length > 120)) ||
+            !storableText(body.title, 120, { field: 'channel-title', recordId: channelId })) ||
           (body.visibility !== undefined &&
             !['workspace', 'participants'].includes(String(body.visibility))) ||
           (body.taskId !== undefined && body.taskId !== null && !isConversationUuid(body.taskId))

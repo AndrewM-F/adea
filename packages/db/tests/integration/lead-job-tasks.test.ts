@@ -14,12 +14,19 @@ import {
   completeTask,
   createTask,
   getTaskForUser,
+  leadJobSealedNames,
+  leadJobTaskId,
   listTasksForUser,
   recordLeadJobTasks,
   setTaskFollowUp,
   type LeadJobObservation,
 } from '../../src/tasks'
-import { leadJobLifecycle, leadJobTitle } from '@adea-ai/types'
+import {
+  formatSealedText,
+  leadJobLifecycle,
+  leadJobTitle,
+  type SealedTextField,
+} from '@adea-ai/types'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 import { sealedPrompt } from '../fixtures/sealed-body'
 
@@ -31,6 +38,14 @@ const write = (version: number) => ({
 })
 const delegation = (n: number) => `dlg_${String(n).padStart(26, '0')}`
 const execution = (n: number) => `exe_${String(n).padStart(26, '0')}`
+const seal = (field: SealedTextField, recordId: string) =>
+  formatSealedText({
+    field,
+    recordId,
+    ckv: 1,
+    nonce: 'n'.repeat(16),
+    ciphertext: 'Y'.repeat(40),
+  })
 const job = (
   n: number,
   state: LeadJobObservation['state'],
@@ -154,6 +169,32 @@ describe.skipIf(!connectionUrl)('every job the lead spins off is a Task', () => 
     expect(
       await getTaskForUser(connection.db, f.workspace.id, first.id, f.owner.principal)
     ).toMatchObject({ job: { state: 'completed' }, lifecycleState: 'in_review' })
+  })
+
+  test('a job is named as the person’s device sealed it, for that job alone', async () => {
+    const f = await fixture()
+    const namesFor = (n: number) => {
+      const id = leadJobTaskId(f.workspace.id, delegation(n))
+      return { title: seal('task-title', id), objective: seal('task-objective', id) }
+    }
+    const read = (n: number, value: unknown) =>
+      leadJobSealedNames(f.workspace.id, delegation(n), value)
+    expect(read(4, namesFor(4))).toEqual(namesFor(4))
+    expect(read(4, namesFor(5))).toBeUndefined()
+    expect(read(4, { title: 'Readable', objective: 'Readable' })).toBeUndefined()
+
+    const record = (jobs: readonly LeadJobObservation[]) =>
+      recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, jobs)
+    await record([{ ...job(4, 'running'), sealed: namesFor(4) }, job(5, 'running')])
+    // Its title arrives with a later read.
+    expect((await record([{ ...job(5, 'running'), sealed: namesFor(5) }])).changed).toBe(1)
+    expect((await record([{ ...job(5, 'running'), sealed: namesFor(5) }])).changed).toBe(0)
+    const listed = await listTasksForUser(connection.db, f.workspace.id, f.owner.principal)
+    for (const n of [4, 5])
+      expect(listed.find((task) => task.job?.delegationId === delegation(n))).toMatchObject({
+        id: leadJobTaskId(f.workspace.id, delegation(n)),
+        ...namesFor(n),
+      })
   })
 
   test('a task the person finished keeps its place while the job reports on', async () => {

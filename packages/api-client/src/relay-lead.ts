@@ -501,6 +501,8 @@ export type RelayDeviceFeatures = Readonly<{
    */
   leadIntentConversationSession: boolean
   leadIntentExternalMessaging?: boolean
+  /** An answer about a turn's jobs can carry their titles sealed (`sealTitles`). */
+  leadJobTitles?: boolean
 }>
 
 /** A machine's answer to `GET /v1/device`, inside a sealed envelope. */
@@ -525,6 +527,7 @@ export function relayDeviceFeatures(body: unknown): RelayDeviceFeatures {
     ...(isRecord(features) && features.leadIntentExternalMessaging === true
       ? { leadIntentExternalMessaging: true }
       : {}),
+    ...(isRecord(features) && features.leadJobTitles === true ? { leadJobTitles: true } : {}),
   }
 }
 
@@ -751,7 +754,7 @@ export function relayControlCalls(options: RelayControlOptions) {
   const command = async (...input: Parameters<typeof commandRequest>) =>
     send(await commandRequest(...input), true)
 
-  return { post, read, urgentRead, command, commandRequest }
+  return { post, read, urgentRead, command, commandRequest, readRequest, send }
 }
 
 /** A prepare that waits for its offline machine, or that the machine already answered. */
@@ -1225,7 +1228,8 @@ export function createRelayLeadClient(
       content?: RelayLeadContent
     }>
 ) {
-  const { post, read, urgentRead, command, commandRequest } = relayControlCalls(options)
+  const { post, read, urgentRead, command, commandRequest, readRequest, send } =
+    relayControlCalls(options)
   const now = options.now ?? Date.now
   /** Each approval's unsettled decision, so a retry repeats the same command and decision id. */
   const approvalAttempts = new Map<
@@ -1314,6 +1318,17 @@ export function createRelayLeadClient(
         if (isRecord(error) && error.code === 'RELAY_UNAVAILABLE') throw error
         return none
       }
+    )
+  }
+  /**
+   * A call about a turn's jobs. A machine that cannot seal their titles is asked as before; when it
+   * does not say whether it can, the call fails, so no title is relayed readable by mistake.
+   */
+  async function jobCall(request: ControlRequest, privateTitles: boolean, urgent?: boolean) {
+    const seals = privateTitles && (await device()).features.leadJobTitles === true
+    return send(
+      seals ? { ...request, body: { ...request.body, sealTitles: true } } : request,
+      urgent
     )
   }
   /** The extras the machine takes from what Adea handed beside the intent. */
@@ -1827,14 +1842,28 @@ export function createRelayLeadClient(
         `lead-cancel:${dispatchId}`,
         issuedAt
       ),
-    children: (dispatchId: string, page: Record<string, unknown> = {}) =>
-      read(`${LEAD}/children`, 'pi-durable.lead.children', { dispatchId, ...page }),
-    childTarget: (dispatchId: string, delegationId: string) =>
-      read(
-        `${LEAD}/child-target`,
-        'pi-durable.lead.child-target',
-        { dispatchId, delegationId },
-        CHILD_TARGET_CONTRACT_VERSION
+    /**
+     * With `privateTitles`, the answers about a turn's jobs carry their titles sealed in `jobTitles`
+     * instead of readable, because the session relays the signed answer to Adea.
+     */
+    children: async (
+      dispatchId: string,
+      page: Record<string, unknown> = {},
+      privateTitles = false
+    ) =>
+      jobCall(
+        readRequest(`${LEAD}/children`, 'pi-durable.lead.children', { dispatchId, ...page }),
+        privateTitles
+      ),
+    childTarget: async (dispatchId: string, delegationId: string, privateTitles = false) =>
+      jobCall(
+        readRequest(
+          `${LEAD}/child-target`,
+          'pi-durable.lead.child-target',
+          { dispatchId, delegationId },
+          CHILD_TARGET_CONTRACT_VERSION
+        ),
+        privateTitles
       ),
     /** The machine's current publication authority for a completed lead, which Adea checks. */
     leadPublication: (dispatchId: string, preparationRef: string) =>
@@ -1849,13 +1878,22 @@ export function createRelayLeadClient(
         delegationId,
       }),
     /** One cancel per request instant; the machine keeps a child's cancellation idempotent. */
-    childCancel: (dispatchId: string, delegationId: string, issuedAt: string) =>
-      command(
-        `${LEAD}/child-cancel`,
-        'pi-durable.lead.child-cancel',
-        { dispatchId, delegationId },
-        `lead-child-cancel:${dispatchId}:${delegationId}:${Date.parse(issuedAt)}`,
-        issuedAt
+    childCancel: async (
+      dispatchId: string,
+      delegationId: string,
+      issuedAt: string,
+      privateTitles = false
+    ) =>
+      jobCall(
+        await commandRequest(
+          `${LEAD}/child-cancel`,
+          'pi-durable.lead.child-cancel',
+          { dispatchId, delegationId },
+          `lead-child-cancel:${dispatchId}:${delegationId}:${Date.parse(issuedAt)}`,
+          issuedAt
+        ),
+        privateTitles,
+        true
       ),
   }
 }

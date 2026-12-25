@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { AgentHqApiClient } from '../../src'
+import { sealedNamesAnswer } from '../fixtures/sealed-names'
 
 describe('Task API client', () => {
   test('sends idempotency and correlation metadata for create and versioned mutations', async () => {
@@ -8,6 +9,8 @@ describe('Task API client', () => {
     const client = new AgentHqApiClient({
       baseUrl: 'https://agent-hq.test/api',
       fetchImpl: async (input, init) => {
+        const asked = sealedNamesAnswer(input)
+        if (asked) return asked
         requests.push(new Request(input, init))
         return Response.json({ task: { id: 'task-1' } })
       },

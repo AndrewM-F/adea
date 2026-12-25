@@ -23,7 +23,11 @@ import {
 import { provideRequestDatabase } from './database'
 import { isUuidV1ToV5 } from './uuid-input'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
-import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
+import {
+  readsSealedText,
+  workspaceJsonResponse,
+  workspaceUnavailableResponse,
+} from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
 import { runWriteRequest } from './effect/boundary'
 import {
@@ -72,6 +76,7 @@ export function readTaskCommand(
     ...(expectedVersion !== undefined ? { expectedVersion } : {}),
     idempotencyKey,
     ...(projectEditorOnly ? { projectEditorOnly } : {}),
+    ...(readsSealedText(request) ? { readsSealedText: true } : {}),
     requestId,
   }
 }
@@ -283,7 +288,7 @@ function taskForAction(
         )
       }
       case 'follow_up': {
-        const followUp = readTaskFollowUpCommand(body)
+        const followUp = readTaskFollowUpCommand(body, taskId)
         if (!followUp) return yield* invalidTaskRequest
         return yield* step(() =>
           setTaskFollowUp(database, workspaceId, taskId, principal, followUp, command)

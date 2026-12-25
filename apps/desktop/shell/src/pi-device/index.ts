@@ -69,10 +69,16 @@ import {
   type PiHostState,
 } from './host'
 import type { OctySpendCapUsd } from '../../../../../packages/types/src/octy-spend-cap'
+import { writeFileDurably } from '../durable-file'
 import { hostContentKeyWrapsPath, keepHostContentKeyWraps } from './host-content-keys'
-import { keptSyncContentKeys } from './sync/content-keys'
+import { keptSyncContentKeys, syncContentKeys } from './sync/content-keys'
 import { reapStalePiHost } from './stale-host'
-import { deriveOctyIdentityKey, derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
+import {
+  deriveOctyIdentityKey,
+  derivePiDeviceIdentity,
+  deriveResultRefKey,
+  loadPiDeviceSeed,
+} from './identity'
 import type { PiDeviceLocalHost } from './local-credentials'
 import { deriveLocalPiDevicePairing } from './local-pairing'
 import { pairPiDevice, PiDevicePairingError, type PiDevicePairing } from './pairing'
@@ -98,6 +104,7 @@ import {
   setRelayDeviceManager,
   storedRelayKeyring,
   verifiedRelayKeyring,
+  workspaceSealsNames,
   keyringHeadPath,
   seedPairingKeyringHead,
   type KeyringInput,
@@ -1022,14 +1029,15 @@ export function createPiDeviceManager(
           },
         })
       : undefined
-    const contentKeys = async () =>
-      (await keptSyncContentKeys({
-        ...keyringInput,
-        recipientKeyId: [...(await ownKeys)][0]!,
-        keyringStatePath,
-        headers: () => desktopHeaders(keyringInput),
-        wrapsPath: hostContentKeyWrapsPath(options.dataDir, pairing),
-      })?.()) ?? []
+    const contentKeysInput = async () => ({
+      ...keyringInput,
+      recipientKeyId: [...(await ownKeys)][0]!,
+      keyringStatePath,
+      headers: () => desktopHeaders(keyringInput),
+      wrapsPath: hostContentKeyWrapsPath(options.dataDir, pairing),
+    })
+    // The content keys this machine kept from its wraps, newest first.
+    const contentKeys = async () => (await keptSyncContentKeys(await contentKeysInput())?.()) ?? []
     const { roamGroups } = options
     const roam = roamGroups
       ? createRoamRelay({
@@ -1097,6 +1105,14 @@ export function createPiDeviceManager(
       statePath: keyringStatePath,
       fetchImpl: options.fetchImpl,
     }
+    // Once a workspace seals its names it keeps doing so, also after a restart.
+    const sealsNamesPath = `${keyringStatePath}.seals-names`
+    const sealsNames = async () => {
+      if (existsSync(sealsNamesPath)) return true
+      if (!(await workspaceSealsNames(keyringInput))) return false
+      writeFileDurably(sealsNamesPath, '')
+      return true
+    }
     if (octyBridge)
       octyMachines = createOctyMachines({
         workspaceId,
@@ -1128,6 +1144,17 @@ export function createPiDeviceManager(
             return octyAccess(controlGrants, workspaceId).access
           } catch {
             return 'unknown'
+          }
+        },
+        resultSeal: async () => {
+          if (!(await sealsNames())) return undefined
+          // The newest version, read now: the kept ones only open, and may be from before someone left.
+          const [contentKey] = await syncContentKeys(await contentKeysInput())()
+          if (!contentKey) throw new Error('RELAY_CONTENT_KEY_UNAVAILABLE')
+          return {
+            contentKey,
+            workspaceId: pairing.controlPlaneWorkspaceId,
+            refKey: deriveResultRefKey(loadPiDeviceSeed(options.credentialStore)),
           }
         },
         // Octy's finished deliverables become workspace artifacts for Results (adea#447).

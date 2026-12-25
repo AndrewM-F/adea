@@ -9,8 +9,9 @@
 // stdin secrets (host.ts `piHostSecrets`). A request without that token, or one a web page sent
 // (it carries an Origin), is refused. The bridge only forwards: what Octy may do on a machine is
 // that machine's grant, and the operation list is PEER_DEV_OPERATIONS, checked here and there.
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 
+import { sealContent, type ContentKey } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
   generateRelayEncryptionKeyPair,
   openAuthenticatedRelayResult,
@@ -35,6 +36,10 @@ import {
   peerJsonBytes,
   type PeerDevRequest,
 } from '../../../../../packages/types/src/peer-dev'
+import {
+  formatSealedText,
+  type SealedTextField,
+} from '../../../../../packages/types/src/sealed-text'
 import type { ControlAccess } from './control-grants'
 import type { OctyHost } from './octy-gate'
 import { certifyOctyKey, signOctyDevRequest, type OctyIdentityStore } from './octy-identity'
@@ -302,6 +307,64 @@ export function octyResultArtifact(
   }
 }
 
+/** What a machine seals a published result with, once the workspace seals its names. */
+export type OctyResultSeal = Readonly<{
+  /** The newest workspace content key. */
+  contentKey: ContentKey
+  /** The workspace as every seal names it. */
+  workspaceId: string
+  /** This machine's own key for `sourceArtifactRef` (identity.ts `deriveResultRefKey`). */
+  refKey: Buffer
+}>
+
+/**
+ * The same record with what it says sealed for the workspace's devices: its title as the artifact's
+ * name, and its summary, link and file name as `provenance.details`. The plain digest would let
+ * Adea test a guess at any of them, so a keyed one of this machine names the record instead.
+ */
+export async function sealedOctyResultArtifact(
+  result: OctyResult,
+  runtimeNodeId: string,
+  sourceRuntimeNodeId: string,
+  seal: OctyResultSeal
+): Promise<Record<string, unknown>> {
+  const id = randomUUID()
+  const artifact = octyResultArtifact(result, runtimeNodeId, sourceRuntimeNodeId)
+  const digest = createHmac('sha256', seal.refKey)
+    .update(JSON.stringify([seal.workspaceId, result]))
+    .digest('hex')
+  const text = async (field: SealedTextField, value: string) =>
+    formatSealedText({
+      field,
+      recordId: id,
+      ...(await sealContent(
+        seal.contentKey,
+        { workspaceId: seal.workspaceId, messageId: id, field },
+        value
+      )),
+    })
+  const { summary, url, name, ...provenance } = artifact.provenance as Record<string, unknown>
+  const details = {
+    ...(summary ? { summary } : {}),
+    ...(url ? { url } : {}),
+    ...(name ? { name } : {}),
+  }
+  return {
+    ...artifact,
+    id,
+    filename: await text('artifact-name', artifact.filename as string),
+    sourceArtifactRef: `octy-result:${digest}`,
+    checksumSha256: digest,
+    location: { type: 'runtime_node', runtimeNodeId, reference: `octy-result/${digest}` },
+    provenance: {
+      ...provenance,
+      ...(Object.keys(details).length > 0
+        ? { details: await text('artifact-details', JSON.stringify(details)) }
+        : {}),
+    },
+  }
+}
+
 export function createOctyMachines(
   input: Readonly<{
     /** The Adea workspace: its routes, and the id Octy's grants are kept under. */
@@ -326,6 +389,11 @@ export function createOctyMachines(
     octyHere: () => OctyMachineAccess
     /** Records an artifact in the Adea workspace (`POST .../artifacts`), for Results. */
     createArtifact?: (artifact: Record<string, unknown>) => Promise<Response>
+    /**
+     * What to seal a result with, or undefined while the workspace writes names readable. A
+     * failure stops the publish: a result is never sent readable for want of an answer.
+     */
+    resultSeal: () => Promise<OctyResultSeal | undefined>
     now?: () => Date
   }>
 ): OctyMachines {
@@ -552,8 +620,11 @@ export function createOctyMachines(
       if (!here) return refused(503, 'OCTY_RESULTS_UNAVAILABLE')
       let response: Response
       try {
+        const seal = await input.resultSeal()
         response = await input.createArtifact(
-          octyResultArtifact(result, holder.runtimeNodeId, here.runtimeNodeId)
+          seal
+            ? await sealedOctyResultArtifact(result, holder.runtimeNodeId, here.runtimeNodeId, seal)
+            : octyResultArtifact(result, holder.runtimeNodeId, here.runtimeNodeId)
         )
       } catch {
         return refused(502, 'OCTY_RESULTS_UNAVAILABLE')

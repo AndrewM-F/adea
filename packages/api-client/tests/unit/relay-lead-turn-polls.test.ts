@@ -2,17 +2,24 @@
 // only every 30 s. Each relayed answer costs the hosted database a round of statements.
 import { expect, test } from 'bun:test'
 import type { ApiLeadTurnStatus } from '../../src/lead-turns'
+import { leadJobTaskIdFor } from '../../src/client/sealed-names'
+import type { JobTitles } from '../../src/relay-lead-job-titles'
 import { createRelayLeadTurn } from '../../src/relay-lead-turn'
 
 const intentId = '0f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f'
 const start = Date.parse('2026-12-25T00:00:00.000Z')
 const run = { dispatchId: 'dsp', executionId: 'exe', attemptId: 'att', runtimeSessionId: 'ses' }
 
-function window(options: Readonly<{ recordUnchanged?: boolean }> = {}) {
+function window(options: Readonly<{ recordUnchanged?: boolean; jobTitles?: JobTitles }> = {}) {
   let clock = start
+  /** The body of each record sent to Adea, and what the machine was asked about its children. */
+  const bodies: string[] = []
+  const asked: unknown[][] = []
   const machine = {
     state: 'running',
+    childId: 'dlg',
     childState: 'running',
+    jobTitles: undefined as Record<string, unknown> | undefined,
     events: [] as Record<string, unknown>[],
     run: { ...run },
   }
@@ -33,8 +40,14 @@ function window(options: Readonly<{ recordUnchanged?: boolean }> = {}) {
         events: machine.events.filter((event) => (event.sequence as number) > after),
         nextSequence: Math.max(after, ...machine.events.map((event) => event.sequence as number)),
       })(),
-    children: () =>
-      signed({ children: [{ delegationId: 'dlg', state: machine.childState }], complete: true })(),
+    children: (...input: unknown[]) => {
+      asked.push(input)
+      return signed({
+        children: [{ delegationId: machine.childId, state: machine.childState }],
+        complete: true,
+        ...(machine.jobTitles ? { jobTitles: machine.jobTitles } : {}),
+      })()
+    },
     cancel: signed({ state: 'cancelling' }),
     childCancel: signed({ child: {} }),
   }
@@ -43,7 +56,8 @@ function window(options: Readonly<{ recordUnchanged?: boolean }> = {}) {
     workspaceId: 'one',
     lead: lead as never,
     now: () => new Date(clock),
-    request: async <T>(path: string) => {
+    request: async <T>(path: string, init: RequestInit) => {
+      bodies.push(String(init.body))
       const step = path.split('/').pop()!
       sent.push(step)
       if (adea.fails) throw new Error('refused')
@@ -60,7 +74,7 @@ function window(options: Readonly<{ recordUnchanged?: boolean }> = {}) {
           ? {
               childObservations: {
                 availability: 'available',
-                children: [{ delegationId: 'dlg', state: machine.childState }],
+                children: [{ delegationId: machine.childId, state: machine.childState }],
               },
             }
           : {}),
@@ -71,6 +85,8 @@ function window(options: Readonly<{ recordUnchanged?: boolean }> = {}) {
     machine,
     adea,
     sent,
+    bodies,
+    asked,
     turns,
     after: (ms: number) => {
       clock += ms
@@ -156,6 +172,39 @@ test('a page of progress is read here while Adea’s record of the turn stands',
   w.machine.events = [{ sequence: 1, occurredAt, type: 'secret' }]
   await w.turns.progress(intentId, running, 0)
   expect(w.sent).toEqual(['progress'])
+})
+
+test('the titles of jobs reach the person and Adea’s Task, and Adea never in the clear', async () => {
+  const title = 'job-title-canary'
+  const delegationId = `dlg_${'0'.repeat(26)}`
+  const taskId = await leadJobTaskIdFor('one', delegationId)
+  const w = window({
+    jobTitles: {
+      sealer: async () => async (recordId, field, text) =>
+        `sealed:${field}:${recordId}:${text.length}`,
+      open: async (messageId, field) => {
+        expect([messageId, field]).toEqual([running.messageId, 'job-titles'])
+        return JSON.stringify({ [delegationId]: title })
+      },
+    },
+  })
+  w.machine.childId = delegationId
+  w.machine.jobTitles = { ckv: 1, nonce: 'n', ciphertext: 'c' }
+  const answer = await w.turns.children(intentId, running, { limit: 50 })
+  expect(answer.childObservations).toMatchObject({ children: [{ delegationId, title }] })
+  expect(w.asked[0]).toEqual([running.dispatchId, { limit: 50 }, true])
+  expect(w.bodies[0]).not.toContain(title)
+  expect(JSON.parse(w.bodies[0]!)).toMatchObject({
+    titles: {
+      [delegationId]: {
+        title: `sealed:task-title:${taskId}:${title.length}`,
+        objective: `sealed:task-objective:${taskId}:${title.length}`,
+      },
+    },
+  })
+  // `leadJobTaskId` in `packages/db/src/tasks.ts` derives the same id.
+  const hex = new Bun.CryptoHasher('sha256').update(`lead-job\none\n${delegationId}`).digest('hex')
+  expect(taskId.replaceAll('-', '').slice(0, 12)).toBe(hex.slice(0, 12))
 })
 
 test('child jobs are relayed when one changed, after a cancel, and otherwise every 30 s', async () => {

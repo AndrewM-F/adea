@@ -27,6 +27,7 @@ import {
   type RelayQueuedPrepare,
 } from './relay-lead.js'
 import { isRecord } from './record.js'
+import { jobTitles, type JobTitles } from './relay-lead-job-titles.js'
 import {
   LEAD_OBSERVATION_REFRESH_MS,
   leadTurnFailureReason,
@@ -330,6 +331,12 @@ export function createRelayLeadTurn(options: {
     }>
   ) => Promise<unknown> | unknown
   /**
+   * Keeps the titles of the turn's jobs from Adea: the machine seals them for this session, which
+   * seals each again for the Task Adea records. Without it they are relayed readable, as they are
+   * where nothing crosses Adea.
+   */
+  jobTitles?: JobTitles
+  /**
    * Records every poll, changed or not: for a record kept on this computer, which costs no hosted
    * database and does more on a poll than keep the state (it retries a child's delivery).
    */
@@ -340,6 +347,7 @@ export function createRelayLeadTurn(options: {
   sleep?: (ms: number) => Promise<void>
 }) {
   const now = options.now ?? (() => new Date())
+  const titled = jobTitles(options.workspaceId, options.jobTitles)
   const limit = { ...RELAY_LEAD_STEP_TIMEOUT_MS, ...options.stepTimeoutMs }
   const sleep =
     options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -831,10 +839,11 @@ export function createRelayLeadTurn(options: {
       delegationId: string
     ): Promise<ApiLeadTurnChildTargetResponse> {
       const dispatchId = dispatched(current)
+      const privately = await titled.sealing()
       return record<ApiLeadTurnChildTargetResponse>(
         intentId,
         'child-target',
-        await answered([() => options.lead.childTarget(dispatchId, delegationId)]),
+        await answered([() => options.lead.childTarget(dispatchId, delegationId, privately)]),
         { delegationId }
       )
     },
@@ -852,10 +861,13 @@ export function createRelayLeadTurn(options: {
       const preparationRef = current.preparationRef
       const answers: RelayLeadAnswer[] = []
       let published: string[] = []
+      let titles: Record<string, unknown> = {}
+      const privately = await titled.sealing()
       answers.push(
         ...(await answered([
           async () => {
-            const reply = await options.lead.children(dispatchId, CHILD_PUBLICATION_PAGE)
+            const reply = await options.lead.children(dispatchId, CHILD_PUBLICATION_PAGE, privately)
+            titles = await titled.forAdea(await titled.read(current.messageId, reply.data))
             published = (Array.isArray(reply.data.children) ? reply.data.children : [])
               .filter(
                 (child): child is { delegationId: string } =>
@@ -880,7 +892,7 @@ export function createRelayLeadTurn(options: {
             () => options.lead.childPublication(dispatchId, preparationRef, delegationId),
           ]))
         )
-      return record<{ published: number }>(intentId, 'child-publication', answers)
+      return record<{ published: number }>(intentId, 'child-publication', answers, titles)
     },
 
     /** One page of the turn's children as the machine reports them. */
@@ -891,10 +903,13 @@ export function createRelayLeadTurn(options: {
     ): Promise<ApiLeadTurnChildrenResponse> {
       const dispatchId = dispatched(current)
       let read: string | undefined
+      let titles: ReadonlyMap<string, string> = new Map()
+      const privately = await titled.sealing()
       const answers = await answered([
         async () => {
-          const reply = await options.lead.children(dispatchId, page)
+          const reply = await options.lead.children(dispatchId, page, privately)
           read = JSON.stringify(reply.data)
+          titles = await titled.read(current.messageId, reply.data)
           return reply
         },
       ])
@@ -906,9 +921,13 @@ export function createRelayLeadTurn(options: {
           ? { ...kept.answer, leadTurn: current }
           : kept.answer
       const at = now().getTime()
-      const recorded = await record<ApiLeadTurnChildrenResponse>(intentId, 'children', answers, {
-        page,
-      })
+      const recorded = titled.shown(
+        await record<ApiLeadTurnChildrenResponse>(intentId, 'children', answers, {
+          page,
+          ...(await titled.forAdea(titles)),
+        }),
+        titles
+      )
       if (read !== undefined && recorded.childObservations?.availability === 'available')
         keepNewest(relayedChildren, key, { at, page: read, answer: recorded })
       else relayedChildren.delete(key)
@@ -923,10 +942,13 @@ export function createRelayLeadTurn(options: {
     ): Promise<ApiLeadTurnChildCancelResponse> {
       const dispatchId = dispatched(current)
       const issuedAt = now().toISOString()
+      const privately = await titled.sealing()
       return record<ApiLeadTurnChildCancelResponse>(
         intentId,
         'child-cancel',
-        await answered([() => options.lead.childCancel(dispatchId, delegationId, issuedAt)]),
+        await answered([
+          () => options.lead.childCancel(dispatchId, delegationId, issuedAt, privately),
+        ]),
         { delegationId }
       )
     },

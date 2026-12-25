@@ -14,6 +14,7 @@ import {
   forgetVerifiedRelayKeyrings,
   relayApprovers,
   relayOwnMachinesReady,
+  relaySealedNamesReady,
   relayKeyringAnchor,
   relayPrimaryDevice,
   verifiedRelayKeyring,
@@ -284,6 +285,21 @@ describe('relay keyring anchor and approvers', () => {
     expect(relayOwnMachinesReady(current, null)).toBe(false)
     // A revoked machine holds nobody back.
     expect(relayOwnMachinesReady(old, await verifiedRelayKeyring(r5, anchor, WORKSPACE))).toBe(true)
+  })
+
+  test('names are sealed only once every live machine opens them', async () => {
+    const { r4, nodes } = await world()
+    const both = await verifiedRelayKeyring(r4, relayKeyringAnchor(nodes, r4), WORKSPACE)
+    const running = (genesis: string, laptop: string) =>
+      nodes.map((candidate) => ({
+        ...candidate,
+        softwareVersion:
+          { [GENESIS]: genesis, [LAPTOP]: laptop }[candidate.controlPlaneRuntimeNodeRefId ?? ''] ??
+          candidate.softwareVersion,
+      }))
+    expect(relaySealedNamesReady(running('0.173.0', '0.174.2'), both)).toBe(true)
+    expect(relaySealedNamesReady(running('0.172.9', '0.174.2'), both)).toBe(false)
+    expect(relaySealedNamesReady(running('0.173.0', '0.174.2'), null)).toBe(false)
   })
 
   test('a stored keyring is verified once per revision, anchor and workspace', async () => {

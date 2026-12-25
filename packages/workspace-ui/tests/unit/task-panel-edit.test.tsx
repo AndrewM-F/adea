@@ -318,3 +318,19 @@ test('a field the person left alone follows a change made elsewhere, one they ed
   await settle()
   expect(saved).toEqual([[2, { title: 'Publish the launch note' }]])
 })
+
+test('a task whose words did not open here saves its other fields and never the placeholders', async () => {
+  const saved: unknown[] = []
+  await openPanel(task({ title: 'Private task', objective: 'Private objective', unopened: true }), {
+    onUpdate: async (_sent, update) => void saved.push(update),
+  })
+  expect([titleField().value, titleField().placeholder]).toEqual(['', 'Private task'])
+  type(titleField(), ' ')
+  button('Save')?.click()
+  await settle()
+  expect(saved).toEqual([])
+  type(titleField(), 'Publish the launch note')
+  button('Save')!.click()
+  await settle()
+  expect(saved).toEqual([{ title: 'Publish the launch note' }])
+})

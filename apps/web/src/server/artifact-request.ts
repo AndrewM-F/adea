@@ -1,7 +1,7 @@
 import 'server-only'
 
 import type { ApiArtifactCreateInput } from '@adea-ai/api-client'
-import { isPrincipalRef } from '@adea-ai/types'
+import { isPrincipalRef, isSealedText, parseSealedText, storableText } from '@adea-ai/types'
 
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
@@ -22,9 +22,8 @@ export function parseArtifactCreateInput(value: unknown): ApiArtifactCreateInput
   const input = value as Record<string, unknown>
   const location = input.location as Record<string, unknown> | undefined
   if (
-    typeof input.filename !== 'string' ||
-    !input.filename.trim() ||
-    input.filename.length > 255 ||
+    (input.id !== undefined && !isArtifactUuid(input.id)) ||
+    !storableText(input.filename, 255, { field: 'artifact-name', recordId: input.id }) ||
     typeof input.mediaType !== 'string' ||
     input.mediaType.length > 255 ||
     typeof input.sourceArtifactRef !== 'string' ||
@@ -54,6 +53,11 @@ export function parseArtifactCreateInput(value: unknown): ApiArtifactCreateInput
   )
     return null
   if (input.provenance && JSON.stringify(input.provenance).length > 32_768) return null
+  const details = (input.provenance as Record<string, unknown> | undefined)?.details
+  if (isSealedText(details)) {
+    const seal = parseSealedText(details)
+    if (seal?.field !== 'artifact-details' || seal.recordId !== input.id) return null
+  }
   return input as ApiArtifactCreateInput
 }
 

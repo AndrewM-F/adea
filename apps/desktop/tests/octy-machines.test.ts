@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { importContentKey, openContent } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
   relayEncryptionKeyPairFromPrivateKey,
   relaySigningKeyPairFromSeed,
@@ -20,6 +21,7 @@ import {
   PEER_DEV_RELAY_SCHEMA_VERSION,
   peerDevTier,
 } from '../../../packages/types/src/peer-dev'
+import { parseSealedText } from '../../../packages/types/src/sealed-text'
 import {
   controlGrantsPath,
   createControlGrantStore,
@@ -47,9 +49,11 @@ import {
   OCTY_MACHINES_RUN_PATH,
   OCTY_RESULTS_PUBLISH_PATH,
   octyAccessFromAnswer,
+  octyResultArtifact,
   octyRunRequest,
   startOctyMachinesBridge,
   type OctyMachines,
+  type OctyResultSeal,
 } from '../shell/src/pi-device/octy-machines'
 
 const cleanups: Array<() => void> = []
@@ -91,6 +95,8 @@ async function setup(
     /** Whether the running host asks before a change; the pinned one does. */
     asksBeforeChanges?: boolean
     createArtifact?: (artifact: Record<string, unknown>) => Promise<Response>
+    /** What a result is sealed with; nothing when omitted, as before sealed names. */
+    resultSeal?: () => Promise<OctyResultSeal | undefined>
     /** What Adea's relay makes of the target's answer; unchanged when omitted. */
     relay?: (answer: Response) => Promise<Response>
   } = {}
@@ -192,6 +198,7 @@ async function setup(
     asksBeforeChanges: options.asksBeforeChanges ?? true,
     octyHere: () => octyAccess(hereGrants, WORKSPACE).access,
     ...(options.createArtifact ? { createArtifact: options.createArtifact } : {}),
+    resultSeal: options.resultSeal ?? (async () => undefined),
   })
   const grantOcty = (access: 'view' | 'full') =>
     grants.grant({
@@ -497,6 +504,68 @@ describe('Octy’s machines tool', () => {
       (await machines.publish({ title: 'x', machineId: 'rnr_gone', path: '/a.md' })).body
     ).toEqual({ code: 'OCTY_MACHINE_UNKNOWN' })
     expect(created).toHaveLength(3)
+  })
+
+  test('seals what a result says once the workspace seals its names', async () => {
+    const created: Record<string, unknown>[] = []
+    const contentKey = await importContentKey(1, new Uint8Array(32).fill(5))
+    let refKey = Buffer.alloc(32, 1)
+    const { machines } = await setup({
+      createArtifact: async (artifact) => {
+        created.push(artifact)
+        return Response.json({ artifact: { id: artifact.id } }, { status: 201 })
+      },
+      resultSeal: async () => ({ contentKey, workspaceId: RELAY_WORKSPACE, refKey }),
+    })
+    const result = {
+      title: 'Canary pricing',
+      summary: 'Canary summary',
+      machineId: 'rnr_target',
+      path: '/home/me/canary.md',
+    }
+    await machines.publish(result)
+    await machines.publish(result)
+    refKey = Buffer.alloc(32, 2)
+    await machines.publish(result)
+    expect(JSON.stringify(created)).not.toMatch(/canary/i)
+    const open = async (text: unknown) => {
+      const seal = parseSealedText(text as string)!
+      expect(seal.recordId).toBe(created[0]!.id as string)
+      return openContent(
+        contentKey,
+        { workspaceId: RELAY_WORKSPACE, messageId: seal.recordId, field: seal.field },
+        { ckv: seal.ckv, nonce: seal.nonce, ciphertext: seal.ciphertext }
+      )
+    }
+    const provenance = created[0]!.provenance as Record<string, unknown>
+    expect(await open(created[0]!.filename)).toBe('Canary pricing')
+    expect(JSON.parse(await open(provenance.details))).toEqual({
+      summary: 'Canary summary',
+      name: 'canary.md',
+    })
+    expect(provenance).toMatchObject({ kind: 'octy_result', machineId: 'rnr_target' })
+    expect(provenance).not.toHaveProperty('summary')
+    // The same result is the same record, and its name cannot be recomputed without the key.
+    expect(created[1]!.sourceArtifactRef).toBe(created[0]!.sourceArtifactRef)
+    expect(created[2]!.sourceArtifactRef).not.toBe(created[0]!.sourceArtifactRef)
+    expect(created[0]!.checksumSha256).not.toBe(
+      octyResultArtifact(result, 'node-target', 'node-host').checksumSha256
+    )
+  })
+
+  test('publishes nothing while it cannot tell whether names are sealed', async () => {
+    let created = 0
+    const { machines } = await setup({
+      createArtifact: async () => {
+        created += 1
+        return Response.json({}, { status: 201 })
+      },
+      resultSeal: async () => {
+        throw new Error('RELAY_KEYRING_UNAVAILABLE')
+      },
+    })
+    expect((await machines.publish({ title: 'x', url: 'https://example.com' })).status).toBe(502)
+    expect(created).toBe(0)
   })
 
   test('reads a refusal in the clear as Octy’s access', () => {

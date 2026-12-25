@@ -305,7 +305,7 @@ export function startExternalAgentCarrier(
           groupAuthor(entry, turn.addresserUserId, agents)
         ),
         group: {
-          title: channel.title,
+          title: channel.unopened ? 'Group' : channel.title,
           participants: channel.participants.flatMap((participant) =>
             participant.kind === 'agent' ? [named(participant.agentId)] : []
           ),

@@ -351,3 +351,31 @@ test('a machine whose features did not come back is asked again, never sent a tu
   await lead.deliverIntent(intent, beside)
   expect(device.delivered).toEqual([{ ...intent, ...beside }])
 })
+
+test('job titles are asked for sealed only of a machine that seals them, and never by guess', async () => {
+  const bodies: Record<string, unknown>[] = []
+  const client = (features: unknown, silent = false) =>
+    createRelayLeadClient({
+      call: async ({ path, body }) => {
+        const attestation = { result: {}, plaintext: 'p' }
+        if (path === '/v1/device') {
+          if (silent) throw Object.assign(new Error('offline'), { code: 'RELAY_DEVICE_OFFLINE' })
+          const info = { deviceId: 'dev_1', workspaceId, keyringRevision: 3, features }
+          return { status: 200, body: info, attestation }
+        }
+        const sent = body as { requestId: string; correlation: unknown }
+        bodies.push(body as Record<string, unknown>)
+        const { requestId, correlation } = sent
+        return { status: 200, body: { requestId, correlation, data: {} }, attestation }
+      },
+      workspaceId,
+      now,
+    } as never)
+  await client({ leadJobTitles: true }).children('dsp', {}, true)
+  await client({ leadJobTitles: true }).childCancel('dsp', 'dlg', '2027-01-15T08:00:00.000Z', true)
+  await client({ leadJobTitles: true }).children('dsp')
+  await client({}).children('dsp', {}, true)
+  expect(bodies.map((body) => body.sealTitles)).toEqual([true, true, undefined, undefined])
+  await expect(client({}, true).children('dsp', {}, true)).rejects.toThrow('offline')
+  expect(bodies).toHaveLength(4)
+})

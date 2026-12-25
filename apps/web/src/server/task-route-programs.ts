@@ -2,6 +2,7 @@ import type { WorkspaceRouteFailure } from './effect/workspace-route'
 import type { RequestAuthority } from './effect/request-authority'
 import type { ApiTaskCreateInput } from '@adea-ai/api-client'
 import { createTask, listTasksForUser } from '@adea-ai/db'
+import { storableText } from '@adea-ai/types'
 import { Effect } from 'effect'
 import { provideRequestDatabase } from './database'
 import { RequestDatabase } from './effect/database'
@@ -52,15 +53,15 @@ export function taskCreateProgram(
       if (
         !command ||
         !candidate ||
-        typeof candidate.title !== 'string' ||
-        !candidate.title.trim() ||
-        candidate.title.length > 200 ||
+        (candidate.id !== undefined && !isUuid(candidate.id)) ||
+        !storableText(candidate.title, 200, { field: 'task-title', recordId: candidate.id }) ||
         Boolean(typeof candidate.objective === 'string' && candidate.objective.trim()) ===
           Boolean(isUuid(candidate.objectiveContentRefId)) ||
         (candidate.objective !== undefined &&
-          (typeof candidate.objective !== 'string' ||
-            !candidate.objective.trim() ||
-            candidate.objective.length > 20_000)) ||
+          !storableText(candidate.objective, 20_000, {
+            field: 'task-objective',
+            recordId: candidate.id,
+          })) ||
         (candidate.objectiveContentRefId !== undefined &&
           !isUuid(candidate.objectiveContentRefId)) ||
         (candidate.priority !== undefined && !priorities.includes(candidate.priority as never)) ||

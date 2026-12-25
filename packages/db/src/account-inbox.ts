@@ -3,7 +3,7 @@ import type {
   AccountConversationInboxPage,
   AccountDirectoryPageInput,
 } from '@adea-ai/types/account-directory'
-import type { UserPrincipalRef } from '@adea-ai/types'
+import { SEALED_TEXT_PREFIX, type UserPrincipalRef } from '@adea-ai/types'
 import { sql } from 'drizzle-orm'
 
 import {
@@ -377,7 +377,8 @@ function inboxEntry(row: InboxRow): AccountConversationInboxEntry {
  * `includeArchived` lists archived conversations where their history
  * remains reachable; live ones only by default, and `q` narrows by title
  * inside the authorization — the inbox's authoritative search, answered by
- * the database rather than by whatever pages a client happens to hold.
+ * the database rather than by whatever pages a client happens to hold. A sealed title is matched
+ * only where it opens, on the reader's device.
  */
 export function accountConversationInbox(
   database: Database,
@@ -406,7 +407,7 @@ async function accountConversationInboxInSnapshot(
   // cursor stays valid because every page applies the same filter to the same
   // total order over stable ids.
   const search = options.q
-    ? sql`and position(lower(${options.q}) in lower(channel.title)) > 0`
+    ? sql`and not starts_with(channel.title, ${SEALED_TEXT_PREFIX}) and position(lower(${options.q}) in lower(channel.title)) > 0`
     : sql``
   const cursor = after
     ? sql`and (channel.updated_at, channel.id) < (${after.updatedAt}::timestamptz, ${after.id}::uuid)`

@@ -1,5 +1,10 @@
 import { matchesSearch } from '@adea-ai/ui/lib/text'
-import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
+import {
+  SEALED_TEXT_PLACEHOLDERS,
+  type AgentSummary,
+  type ProjectSummary,
+  type TaskSummary,
+} from '@adea-ai/types'
 
 import { describeExecutionAttempt } from './execution-location-copy'
 import {
@@ -202,8 +207,9 @@ const FIELDS = [
 ] as const satisfies readonly (keyof TaskFields)[]
 
 const taskBase = (task: TaskSummary | undefined): TaskBase => ({
-  title: task?.title ?? '',
-  objective: task?.objective ?? '',
+  // Words this device cannot open are placeholders: left out, so no edit is saved over the real ones.
+  title: task?.unopened ? '' : (task?.title ?? ''),
+  objective: task?.unopened ? '' : (task?.objective ?? ''),
   sealedObjective: task?.objectiveContentRefId,
   kind: task?.kind ?? 'feature',
   priority: task?.priority ?? 'normal',
@@ -709,7 +715,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
     )
 
   const validate = () => {
-    if (!trimmedTitle()) {
+    if (!trimmedTitle() && !openTask()?.unopened) {
       setTitleError('Give the task a title.')
       return false
     }
@@ -730,7 +736,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
       priority?: TaskSummary['priority']
       title?: string
     } = {}
-    if (changed('title')) update.title = trimmedTitle()
+    if (changed('title') && trimmedTitle()) update.title = trimmedTitle()
     // A task always has an objective, so a cleared description keeps the one it had.
     if (changed('objective') && trimmedObjective() && trimmedObjective().length <= OBJECTIVE_LIMIT)
       update.objective = trimmedObjective()
@@ -932,7 +938,11 @@ export function TaskPanel(props: CreateProps | EditProps) {
                 name="title"
                 value={title()}
                 maxlength={TITLE_LIMIT}
-                placeholder="What needs doing?"
+                placeholder={
+                  openTask()?.unopened
+                    ? SEALED_TEXT_PLACEHOLDERS['task-title']
+                    : 'What needs doing?'
+                }
                 disabled={fieldsDisabled()}
                 aria-invalid={titleError() ? 'true' : undefined}
                 // The sheet's first-control focus selects a filled text field.
@@ -962,9 +972,11 @@ export function TaskPanel(props: CreateProps | EditProps) {
                 rows={5}
                 maxlength={OBJECTIVE_LIMIT}
                 placeholder={
-                  base().sealedObjective && !base().objective
-                    ? 'Replace linked content with plain text…'
-                    : 'What should be done, and how will you know it is done?'
+                  openTask()?.unopened
+                    ? SEALED_TEXT_PLACEHOLDERS['task-objective']
+                    : base().sealedObjective && !base().objective
+                      ? 'Replace linked content with plain text…'
+                      : 'What should be done, and how will you know it is done?'
                 }
                 value={objective()}
                 disabled={fieldsDisabled()}

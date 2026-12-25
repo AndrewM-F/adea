@@ -26,7 +26,7 @@ import { runRequest, runWriteRequest } from './effect/boundary'
 import { readBoundedJsonEffect } from './bounded-request-body'
 import { isConversationUuid } from './conversation-request'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
-import { workspaceJsonResponse } from './workspace-response'
+import { workspaceJsonResponse, workspaceStoredJsonResponse } from './workspace-response'
 
 /**
  * The largest portable bundle the API will read or emit. A bundle over the bound
@@ -107,7 +107,7 @@ export function portableExportEffect(
     const size = portableJsonUtf8ByteLength(document)
     if (size > PORTABLE_API_MAX_BYTES)
       return yield* new WorkspaceRoutePortableTooLarge({ maxBytes: PORTABLE_API_MAX_BYTES })
-    return workspaceJsonResponse(document, resolution, request, {
+    return workspaceStoredJsonResponse(document, resolution, request, {
       headers: {
         ...NO_STORE_HEADERS,
         'content-disposition': `attachment; filename="workspace-${workspaceId}.portable.json"`,

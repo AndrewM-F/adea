@@ -2,7 +2,7 @@
 // is scoped to the person (`owner_user_id`) and one Agent: nobody else reads a row, and no other
 // Agent is given it. Adea stores each fact's text sealed and never opens it; the person's session
 // seals and opens it.
-import type { UserPrincipalRef } from '@adea-ai/types'
+import { isSealedText, type UserPrincipalRef } from '@adea-ai/types'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase } from './connection'
@@ -31,6 +31,7 @@ export type AgentMemorySource = Readonly<{
   /** Whether the person can still open where it came from; otherwise nothing of it is shown. */
   available: boolean
   channelId?: string
+  taskId?: string
   title?: string
 }>
 
@@ -157,6 +158,7 @@ async function sourcesOf(
           lifecycleState: channels.lifecycleState,
           participantId: channelParticipants.id,
           projectId: channels.projectId,
+          taskId: tasks.id,
           taskTitle: tasks.title,
           title: channels.title,
           visibility: channels.visibility,
@@ -201,7 +203,14 @@ async function sourcesOf(
       !available
         ? { kind: 'conversation', available: false }
         : row.taskTitle !== null
-          ? { kind: 'task', available: true, channelId, title: row.taskTitle }
+          ? {
+              kind: 'task',
+              available: true,
+              channelId,
+              // What a sealed title is bound to, so the reader can open it.
+              ...(isSealedText(row.taskTitle) ? { taskId: row.taskId! } : {}),
+              title: row.taskTitle,
+            }
           : { kind: 'conversation', available: true, channelId, title: row.title }
     )
   }

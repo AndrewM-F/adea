@@ -171,6 +171,8 @@ export function localAgentDrivers(port: LocalAgentPort): LocalAgentDrivers {
     open: rememberOpened((body) => port.content('open', [body]) as Promise<string>),
     openField: (messageId: string, field: string, seal: unknown) =>
       port.content('openField', [messageId, field, seal]),
+    openRecord: (recordId: string, field: string, seal: unknown) =>
+      port.content('openField', [recordId, field, seal]),
   }
   const events = {
     leadTurnEvents: (request: LeadTurnEventsRequest) =>
