@@ -1,5 +1,130 @@
 # Changelog
 
+## [0.171.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.170.0...v0.171.0) (2026-12-25)
+
+
+### Features
+
+* **desktop:** describe the workspace-paid Roam provider ([77aa897](https://gitlab.com/adea-ai/ade/adea/commit/77aa897b9690849aafc41f780067f293b3fcfe54))
+* **desktop:** download the pinned Pi Roam runtime on first use ([8e809c2](https://gitlab.com/adea-ai/ade/adea/commit/8e809c266fa9228116857a9f0667331fd35bed06))
+* **desktop:** keep earlier conversations readable without the old chat service ([1731a86](https://gitlab.com/adea-ai/ade/adea/commit/1731a868b5764da5651fb25c91f4b300b496b35a))
+* **desktop:** keep Pi Roam chats in encrypted copies and give them reviewed memory ([21d4b40](https://gitlab.com/adea-ai/ade/adea/commit/21d4b4001bdd57245c9e49524d45c9fb7c5ca61a))
+* **desktop:** reach a running Pi Roam from the app ([e05d495](https://gitlab.com/adea-ai/ade/adea/commit/e05d4956db6a2575af49b6a1a9e987d82b5bb5c4))
+* **desktop:** reach a signed-in workspace's agents from chat apps ([7d43b5c](https://gitlab.com/adea-ai/ade/adea/commit/7d43b5ceb459b36f74f2412af9cb59fd99d7711f))
+* **desktop:** shorten chat bot setup and explain unanswered messages ([c520f0a](https://gitlab.com/adea-ai/ade/adea/commit/c520f0a0aea4298279e6f8692aea7e20a81fcb9e))
+* **dev-runtime:** lock a review's network and list it in the New session menu ([1d033e6](https://gitlab.com/adea-ai/ade/adea/commit/1d033e67b81a29ccebaf250e6d4a67a0d4c2ab98))
+* **groups:** let linked external agents answer in signed-in groups ([f2c22d6](https://gitlab.com/adea-ai/ade/adea/commit/f2c22d690701d6058f2a606373aed419ff465836))
+* **octy:** add data use and offline copies to Settings ([694f239](https://gitlab.com/adea-ai/ade/adea/commit/694f239c10ce67bb90ebec6d93b8e0472ad70e2d))
+* **octy:** add Home, Agents, Tasks, Machines, notifications and offline ([532673f](https://gitlab.com/adea-ai/ade/adea/commit/532673fa0ebeb1b7b9a56e97a2f5d8dc9190e15b))
+* **octy:** add the phone app and the mobile and web shell ([e74c893](https://gitlab.com/adea-ai/ade/adea/commit/e74c89365848479b94654bcc988dbca127f3c652))
+* **release:** build, sign and publish the APT and DNF repositories ([aa8ac2b](https://gitlab.com/adea-ai/ade/adea/commit/aa8ac2bd0a1c6e4d83900cf5aef0556eac278b90))
+* **roam:** add the Pi Roam views, and run it on Windows ([6efa5a8](https://gitlab.com/adea-ai/ade/adea/commit/6efa5a8509ed2a1f5b754e731b10e9fde8c49d66))
+* **roam:** MCP servers, instructions and prompt preview for Roam workspaces ([48d52f5](https://gitlab.com/adea-ai/ade/adea/commit/48d52f5ae866dfa0cf3a9b9657e6acc392b351ac))
+* **roam:** Pi Roam conversations on phones and in the browser ([90d2ea5](https://gitlab.com/adea-ai/ade/adea/commit/90d2ea582b775d6112a37d7b62f7a354f00fd58f))
+* **roam:** start own-key chats on Pi Roam in a signed-in personal workspace ([112191e](https://gitlab.com/adea-ai/ade/adea/commit/112191ebcffee055c6e7d5ad6ac119a182011bf2))
+* **roam:** start Pi Roam from Adea and use it in Agent view ([c66885e](https://gitlab.com/adea-ai/ade/adea/commit/c66885e26bc51efb497477f1c5053c0180674b52))
+* **tasks:** say why a check is late and start it on time ([2d0ffb8](https://gitlab.com/adea-ai/ade/adea/commit/2d0ffb83ff00635ce68fbab16f64f0b4c627bbb0))
+* **web:** answer who may spend in Roam and issue daily tickets ([a5c4e47](https://gitlab.com/adea-ai/ade/adea/commit/a5c4e4783f407bd1bdff33bf8a125e88cb5e9fba))
+
+
+### Bug Fixes
+
+* Agent View, Tasks and Kanban, desktop security and long sessions ([c2571b5](https://gitlab.com/adea-ai/ade/adea/commit/c2571b52334b5c0237cd1ac38d1dc8893fc357c6))
+* **agent-view:** approvals scroll with the conversation, old ones clear, payer text fits ([1cd1cb2](https://gitlab.com/adea-ai/ade/adea/commit/1cd1cb2f63462c611c9ac069fed9379079c692e1))
+* **agent-view:** pause Octy on every computer, and stop hung starts blocking tasks ([1751399](https://gitlab.com/adea-ai/ade/adea/commit/17513998f1f227e94ead4e17e35286074c63605b))
+* browser approvals, payer line and removed members in groups ([b20a580](https://gitlab.com/adea-ai/ade/adea/commit/b20a580ad3de9e953e8a4db617f1b4be7715993a))
+* **build:** fit the chat bundle cap and the sim fixture record to main ([18c98dd](https://gitlab.com/adea-ai/ade/adea/commit/18c98ddcb95798242fcfea0c68a66582bf797fcf))
+* chat, App Library and first follow-ups of tonight's review ([328f357](https://gitlab.com/adea-ai/ade/adea/commit/328f35766e117d0b1665767a768624bf663eb8d2))
+* **cli:** run the Windows service without a terminal window ([2846d7b](https://gitlab.com/adea-ai/ade/adea/commit/2846d7bf21df8789067718936b505188d48e8662))
+* **desktop:** draw 3D on Linux and open workspaces created after start ([ae39934](https://gitlab.com/adea-ai/ade/adea/commit/ae39934aeaa593d060419ee6550be962b39d790a))
+* **desktop:** keep the shell running when an external agent check fails ([29a26e7](https://gitlab.com/adea-ai/ade/adea/commit/29a26e7092d02e27a40d610a67a7c136e54fa071))
+* **desktop:** let Grok Bots and OpenAI dots connect ([2027efb](https://gitlab.com/adea-ai/ade/adea/commit/2027efb694b2d836f580c94cb01c2368594e359b))
+* **desktop:** parse local agent paths against loopback ([3165c60](https://gitlab.com/adea-ai/ade/adea/commit/3165c60dadcb0fbc7c7d776ac9194f8fed10d93c))
+* **dev-runtime:** keep a steer's delivery status across a host restart ([f7599bc](https://gitlab.com/adea-ai/ade/adea/commit/f7599bc5b299caa53188918000d2c13497ad2699))
+* **dev-view:** accept GitButler 0.23.6 commits on an existing branch ([0338fb4](https://gitlab.com/adea-ai/ade/adea/commit/0338fb413d1f4004edff6dc4cdafc20545a44faa))
+* **dev-view:** send commands to PowerShell in one piece ([c31139e](https://gitlab.com/adea-ai/ade/adea/commit/c31139e60fe80c98e73619c121b7b37563d12359))
+* first run, accessibility and lost phone messages ([a808104](https://gitlab.com/adea-ai/ade/adea/commit/a808104a723fda0a0459a2369e8cbee850dac85e))
+* **groups:** close the gaps a two-person group run found ([ebcc033](https://gitlab.com/adea-ai/ade/adea/commit/ebcc0337e3420ce6d85826cd4b9543c6d5c7847a))
+* **groups:** hand each asked agent a prompt its machine can open ([da87907](https://gitlab.com/adea-ai/ade/adea/commit/da87907d7367a16b93fe79fead29e5b7eae29fd6))
+* **groups:** stop reading every message's request on each poll ([dd57e72](https://gitlab.com/adea-ai/ade/adea/commit/dd57e72375f7640ea182af40bf8c699920f4c54c))
+* **groups:** stop withdrawn turns and keep their late answers out ([a3fe813](https://gitlab.com/adea-ai/ade/adea/commit/a3fe81303c413b4bfb6ea6b853c90247ed39a6a7))
+* Home, Tasks, Dev View and members-only fixes ([8975416](https://gitlab.com/adea-ai/ade/adea/commit/8975416592708f8efd150d641fb7f1f524613cfb))
+* keep saved work and ask payers again ([27a1f1b](https://gitlab.com/adea-ai/ade/adea/commit/27a1f1b2175ced8532f779a20cff2c2751882b61))
+* layout round two, smaller desktop client, sign-in and saved data ([05cfb65](https://gitlab.com/adea-ai/ade/adea/commit/05cfb6545d6173cce828107c44aa51be4a420e23))
+* messages, approvals, task questions and server access, and Pi host 10.23.0 ([69627d4](https://gitlab.com/adea-ai/ade/adea/commit/69627d4d069a30b598e5f68276e85b0bc79945ef))
+* narrow layouts, safer links and sign-ins, morning brief, fewer database reads ([0a833d4](https://gitlab.com/adea-ai/ade/adea/commit/0a833d44ecebbe20511122f0fae3c749456414d7)), refs [#446](https://gitlab.com/adea-ai/ade/adea/issues/446)
+* open the first page after a server start and read group chats less ([3fa060b](https://gitlab.com/adea-ai/ade/adea/commit/3fa060b47fbd2ebbfe57153e626019e8635e5e07))
+* **performance:** let the 24-hour chat soak start with its defaults ([7412847](https://gitlab.com/adea-ai/ade/adea/commit/741284788b527939cd82726cef0004950108ff2c))
+* relay key checks, Octy page styles, steadier Roam and desktop tests ([c17728b](https://gitlab.com/adea-ai/ade/adea/commit/c17728b8a4a94f2a7da74e644a2f07a10465cb5d))
+* **release:** keep the package install proof in step with the channel policy ([8d0f283](https://gitlab.com/adea-ai/ade/adea/commit/8d0f2833f648bd51786da810be870ca5c8d64ca1))
+* **release:** sign update descriptors for the CLI on hosted Dailies ([520ca8b](https://gitlab.com/adea-ai/ade/adea/commit/520ca8bf15a2cb2f0d741dbc0e1a5bbcfdac8eba))
+* removed machine keys, dictation and web tests that fail on main ([2046d6f](https://gitlab.com/adea-ai/ade/adea/commit/2046d6f02eb4a8086aae409fdfc786581b2f3f2d))
+* restore the package exports the 0.171.0 release commit dropped ([b7d4d1b](https://gitlab.com/adea-ai/ade/adea/commit/b7d4d1bc5d4621790679e142403b13c7a12dd78c))
+* **roam:** fourth batch, earlier chats read-only and Roam found again after a crash ([1729775](https://gitlab.com/adea-ai/ade/adea/commit/1729775e55f4da8562e0ccb2bf383a24adce1bfa))
+* **roam:** keep chats writable until Pi Roam has a provider, and fifth batch of fixes ([e0775bd](https://gitlab.com/adea-ai/ade/adea/commit/e0775bd6c3bfda79323f3c10e4c3bb9f8c923340))
+* **roam:** keep unsent text over a restart, and sixth batch of fixes ([03c48d0](https://gitlab.com/adea-ai/ade/adea/commit/03c48d0ba41a4ad18a88be101c3f61a60be37e87))
+* **roam:** second batch of Pi Roam fixes, and Home backups that couldn't be made ([6cd30c0](https://gitlab.com/adea-ai/ade/adea/commit/6cd30c005ac88f006c02441b4dca378891d82f67))
+* **roam:** start Pi Roam again after a start that failed ([7cef27f](https://gitlab.com/adea-ai/ade/adea/commit/7cef27fd16bd6e586df0a09f9c836068f2e5855d))
+* **roam:** third batch of Pi Roam fixes and the current bridge ([9c668c3](https://gitlab.com/adea-ai/ade/adea/commit/9c668c3fbaa17cc2830fb5c0d1af5f4957c67bfb))
+* server review findings, and chats that follow a turn from another device ([a615194](https://gitlab.com/adea-ai/ade/adea/commit/a61519409a0d5ad117d18243229bdcdab1315b95))
+* **server:** answer Dev requests from phones and browsers on headless machines ([0804eca](https://gitlab.com/adea-ai/ade/adea/commit/0804eca1996cd8bb721556c043bdc9c8d5ca31f8))
+* tasks, kanban, private agents and long-open desktop windows ([cb47b99](https://gitlab.com/adea-ai/ade/adea/commit/cb47b992de6907602b3e49626b1887eba1aceb17))
+* **tasks:** let a closing workspace clear its runner notes ([3048f69](https://gitlab.com/adea-ai/ade/adea/commit/3048f69689b0d813d4989393bf025a5f0408b0bc))
+* **tasks:** start tasks whose titles are longer than a conversation's ([9f05e67](https://gitlab.com/adea-ai/ade/adea/commit/9f05e678fa1d3a906204d45274ad84f8fc82eac9))
+* usage limits, Home backgrounds, access after own writes, pacman feed ([59801c5](https://gitlab.com/adea-ai/ade/adea/commit/59801c50d76624866b3ccff6ae1950392a652a84))
+* **virtual:** open after a reload, follow the chosen world and keep each workspace's character ([2e89348](https://gitlab.com/adea-ai/ade/adea/commit/2e89348c2815cbd03ada6e20edca5b204ee66c1c))
+* **web:** record the deployed revision and allow the final readiness check ([e446fff](https://gitlab.com/adea-ai/ade/adea/commit/e446ffff4cdd293e95b2889ea4b84f8ef165f503))
+* **workspace-ui:** record why an explicit lead turn start ended ([3271605](https://gitlab.com/adea-ai/ade/adea/commit/3271605f67dc22b5e6b9a4fdaeca86ae02221302))
+
+
+### Performance
+
+* **agent-view:** stop restyling the view and redrawing Tasks on every change ([cb67e9d](https://gitlab.com/adea-ai/ade/adea/commit/cb67e9d3dd415ba1ae64abf01f5177f5ef53214f))
+* **ci:** balance e2e shards and let the unit lane run in two halves ([c9cf6e5](https://gitlab.com/adea-ai/ade/adea/commit/c9cf6e5f8b1fafdb3f8881c81560a0ed2b505a42))
+* **db:** prove a polled agent turn in one statement ([278d56c](https://gitlab.com/adea-ai/ade/adea/commit/278d56c44f08e20f3ec12e69e758af105ac30bc7))
+* **desktop:** load the window while the shell starts, and ship a smaller Linux app ([a2acc55](https://gitlab.com/adea-ai/ade/adea/commit/a2acc550f24c089e2d14f88c6e974499bf40e7c3))
+* **desktop:** poll page messages less often on Windows while in the background ([64873a3](https://gitlab.com/adea-ai/ade/adea/commit/64873a3c8c01d468b564893e9eea7ea921a66a04))
+* **desktop:** stop waking the app 270 times a second while idle ([ae5bec1](https://gitlab.com/adea-ai/ade/adea/commit/ae5bec1feb318e6d8b114ebefa615ad452946b4d))
+* **dev-view:** keep fast typing together and open terminals with fewer layouts ([1ced5c0](https://gitlab.com/adea-ai/ade/adea/commit/1ced5c0fab396b1d1ecd69779559346194ed1c59))
+* **dev-view:** show many changed files without building every row ([0277784](https://gitlab.com/adea-ai/ade/adea/commit/0277784b5eeaeefa5e7b62b404eaa4e94e7aa3a8))
+* **groups:** read an open group's turns less often and in fewer statements ([ffccfcc](https://gitlab.com/adea-ai/ade/adea/commit/ffccfcc64a5220e3ed14d0ca80ad4b9722201a95))
+* **web:** cut the database queries of polled turns and idle windows ([116d280](https://gitlab.com/adea-ai/ade/adea/commit/116d280506d5ef42f90f0e1a8bf1f2cd1c96920f))
+* **web:** stop view switches and dialogs from restyling the whole window ([15294bb](https://gitlab.com/adea-ai/ade/adea/commit/15294bb4ae7cd019ac3f7d40ce35aa106a8618b6))
+* **workspace-ui:** mount fewer Kanban cards before a lane scrolls ([f325376](https://gitlab.com/adea-ai/ade/adea/commit/f32537618eb909805c576ceddb9e749662df0139))
+
+
+### Tests
+
+* **desktop:** close Core hosts inside the tests that open them ([a7ae72e](https://gitlab.com/adea-ai/ade/adea/commit/a7ae72ebef8659915a8d2564f05d65edfd0fe24f))
+* **desktop:** update two packaged proofs to the current app ([b50362d](https://gitlab.com/adea-ai/ade/adea/commit/b50362d76b515a8b68ae52409748f16e767ab0a3))
+* **desktop:** wait for events instead of fixed times ([839afba](https://gitlab.com/adea-ai/ade/adea/commit/839afbaa1b27817291f40654349d7c35eba3c139))
+* **dev-view:** run Dev View waits on a fake clock ([28a3393](https://gitlab.com/adea-ai/ade/adea/commit/28a33939810b529874974e58317aebd49c37cf62))
+* **evidence:** rebuild the M18 evidence at main e446ffff ([acef5e4](https://gitlab.com/adea-ai/ade/adea/commit/acef5e4dd3751406ce003ed8886da8132f9be28b))
+* **octy:** answer the batched machines read in the phone page tests ([2e87fb8](https://gitlab.com/adea-ai/ade/adea/commit/2e87fb80fd53cd31e93602d01041951a661caa97))
+* run web, workspace-ui, api-client and data waits on a fake clock ([a9ed477](https://gitlab.com/adea-ai/ade/adea/commit/a9ed477aa79b19b6bb49506d1ab59bcad704ea0e))
+* **scripts:** remove fixed waits and slow child starts from script tests ([a453cda](https://gitlab.com/adea-ai/ade/adea/commit/a453cda8ae35d482533102f680d8096e56a045f8))
+* **web:** start the desktop signed in and follow it to the signed-in workspace ([4ebb14a](https://gitlab.com/adea-ai/ade/adea/commit/4ebb14af40c4c06fa390a9beba1c14676a625b12))
+
+
+### CI
+
+* **release:** promote hosted Dailies to Stable and publish the channels ([2abdd7f](https://gitlab.com/adea-ai/ade/adea/commit/2abdd7fd03f0fa85538b99b16cbde0174a00278b))
+* skip suites test-suite already ran in a fleet qualification run ([87c34c6](https://gitlab.com/adea-ai/ade/adea/commit/87c34c67dd51780e75c12c2a873acc58cf8b6377))
+
+
+### Maintenance
+
+* **build:** make room for the locked review in the desktop client ([c76da1f](https://gitlab.com/adea-ai/ade/adea/commit/c76da1f80e5878a5d5eb9f0447cc6a4d58cf0841))
+* **db:** share repeated membership, claim, unread and snapshot code ([26424de](https://gitlab.com/adea-ai/ade/adea/commit/26424de79a1ff094f4bd3743547dcdd21051d7c3))
+* **desktop:** share the small helpers copied between modules ([0d40e23](https://gitlab.com/adea-ai/ade/adea/commit/0d40e23a529603a63cbff70a67f34ed8eb3943cb))
+* **dev-view:** remove code no view uses ([a626dfb](https://gitlab.com/adea-ai/ade/adea/commit/a626dfbe1305ec6bbddb2f9b7ed856b0c8d890de))
+* **release:** put the unreleased version back to 0.170.0 ([abd084f](https://gitlab.com/adea-ai/ade/adea/commit/abd084fa5681b07209e384e91cf61645f6bc2d37))
+* remove copied scope checks, client code and unused styles ([8732d84](https://gitlab.com/adea-ai/ade/adea/commit/8732d84745727b81d5bfb8508fa54ada4198f074))
+* remove functions, types and constants nothing uses ([8dbbe00](https://gitlab.com/adea-ai/ade/adea/commit/8dbbe003f84c962b624507e3d78272661533722f))
+* share the last duplicated helpers and repair a stale check ([6d7b92a](https://gitlab.com/adea-ai/ade/adea/commit/6d7b92a029ba36028769556f10f78fd7d68d1725))
+* **state:** share the saved-setting and async-read helpers ([3c3e44e](https://gitlab.com/adea-ai/ade/adea/commit/3c3e44ee4e28409e29b27bc29f04137d09761641))
+* **workspace-ui:** remove helpers no view uses ([df1e459](https://gitlab.com/adea-ai/ade/adea/commit/df1e4597e099dd5a5c4bd68a81538b05e7795721))
+
 ## [0.170.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.169.0...v0.170.0) (2026-12-24)
 
 
