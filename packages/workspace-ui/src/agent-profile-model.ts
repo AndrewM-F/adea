@@ -134,6 +134,38 @@ export function draftOfSettings(settings: ApiAgentProfileSettings): ApiAgentProf
   }
 }
 
+/**
+ * What the person changed of the settings `from`, on top of `onto`, which someone else saved since:
+ * only the settings the person touched are theirs, and of the skills only those turned on or off.
+ */
+export function draftOnto(
+  draft: ApiAgentProfileDraft,
+  from: ApiAgentProfileSettings,
+  onto: ApiAgentProfileSettings
+): ApiAgentProfileDraft {
+  const before = draftOfSettings(from)
+  const latest = draftOfSettings(onto)
+  const skillIds = [
+    ...latest.skillIds.filter((id) => !before.skillIds.includes(id) || draft.skillIds.includes(id)),
+    ...draft.skillIds.filter(
+      (id) => !before.skillIds.includes(id) && !latest.skillIds.includes(id)
+    ),
+  ]
+  const modelPicked = modelKey(draft.model) !== modelKey(before.model)
+  return {
+    instructions:
+      (draft.instructions?.trim() || null) === before.instructions
+        ? latest.instructions
+        : draft.instructions,
+    skillIds,
+    renewSkillIds: (draft.renewSkillIds ?? []).filter((id) => skillIds.includes(id)),
+    model: modelPicked ? draft.model : latest.model,
+    // An effort goes with the model it was picked for.
+    effort: modelPicked || draft.effort !== before.effort ? draft.effort : latest.effort,
+    runsOn: runsOnKey(draft.runsOn) === runsOnKey(before.runsOn) ? latest.runsOn : draft.runsOn,
+  }
+}
+
 /** Whether a draft says something other than the saved settings. */
 export function draftChanged(
   draft: ApiAgentProfileDraft,

@@ -21,6 +21,7 @@ const channel = {
   visibility: 'workspace',
   workspaceId: 'workspace',
 } as unknown as ChannelSummary
+const otherChannel = { ...channel, id: 'other', title: 'Another conversation' } as ChannelSummary
 const message = (id: string, sequence: number, threadRootMessageId?: string) => ({
   artifactIds: [],
   // Rows of different heights: one that was never drawn has only a guessed height.
@@ -49,10 +50,12 @@ const client = new AgentHqApiClient({
 Object.assign(client, {
   listMessages: async (
     _workspaceId: string,
-    _channelId: string,
+    channelId: string,
     options: { beforeSequence?: number; limit: number; threadRootMessageId?: string }
   ) => {
     const { beforeSequence = Infinity, limit, threadRootMessageId } = options
+    if (channelId !== channel.id)
+      return { messages: [{ ...message('other-1', 1), channelId: otherChannel.id }] }
     const all = (threadRootMessageId ? replies : roots).filter(
       ({ sequence }) => sequence < beforeSequence
     )
@@ -71,14 +74,15 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false 
 function App() {
   const [target, setTarget] = createSignal<string | null>(null)
   const [thread, setThread] = createSignal<string | null>(null)
-  Object.assign(window, { openHit: setTarget, openThread: setThread })
+  const [away, setAway] = createSignal(false)
+  Object.assign(window, { openHit: setTarget, openThread: setThread, goAway: setAway })
   return (
     <QueryClientProvider client={queryClient}>
       <main class="h-dvh">
         <ConversationSurface
           agents={[]}
           artifacts={[]}
-          channel={channel}
+          channel={away() ? otherChannel : channel}
           client={client}
           currentUserId="me"
           draft=""

@@ -23,6 +23,7 @@ import type {
   ChannelDelivery,
   MessagingActivity,
   MessagingReceipt,
+  MessagingBinding,
   TelegramBinding,
 } from './messaging/contract'
 import type { Scope } from '../../../../../packages/types/src/dev-runtime'
@@ -1288,6 +1289,18 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         JSON.stringify(binding),
         binding.id
       )
+    },
+    /** An agent's connections whose record no longer parses: what its columns still say of them. */
+    damagedMessagingBindings(agentId: string): Pick<MessagingBinding, 'id' | 'provider'>[] {
+      return all(
+        `SELECT id, 'telegram' AS provider, body FROM messaging_bindings WHERE agent_id = ?
+         UNION ALL
+         SELECT id, provider, body FROM messaging_channel_bindings WHERE agent_id = ?`,
+        agentId,
+        agentId
+      )
+        .filter((row) => !parsedRows([row], 'body').length)
+        .map(({ id, provider }) => ({ id, provider }) as Pick<MessagingBinding, 'id' | 'provider'>)
     },
     messagingActivity(id: string): MessagingActivity | undefined {
       return (

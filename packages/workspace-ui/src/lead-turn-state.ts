@@ -1,11 +1,12 @@
-import type {
-  AgentHqApiClient,
-  ApiLeadChildAllowance,
-  ApiLeadTurnMachineQueue,
-  ApiLeadTurnProgress,
-  ApiLeadTurnStatus,
-  ApiLeadTurnProgressResponse,
-  ApiLeadTurnResponse,
+import {
+  ApiClientError,
+  type AgentHqApiClient,
+  type ApiLeadChildAllowance,
+  type ApiLeadTurnMachineQueue,
+  type ApiLeadTurnProgress,
+  type ApiLeadTurnStatus,
+  type ApiLeadTurnProgressResponse,
+  type ApiLeadTurnResponse,
 } from '@adea-ai/api-client'
 import { leadPreparationShort } from '@adea-ai/api-client/lead-turn-observation'
 import type {
@@ -214,6 +215,10 @@ export function leadTurnHostUnanswered(error: unknown): boolean {
 /** The machine gave no answer: as above, or a payer read, which says so as its readiness. */
 const machineUnanswered = (error: unknown) =>
   leadTurnHostUnanswered(error) || leadRefusalCode(error) === 'READINESS_UNAVAILABLE'
+
+/** An answer that reading the same turn again cannot change: it is not there, or not theirs. */
+const leadTurnGone = (error: unknown) =>
+  error instanceof ApiClientError && [403, 404, 410].includes(error.status)
 
 /** A turn nothing has prepared or started yet. */
 const unprepared = (turn: ApiLeadTurnStatus) => turn.state === 'blocked' && !turn.dispatchId
@@ -565,6 +570,9 @@ export const LEAD_TURN_START_WAITS_MS: readonly number[] = [1_000, 2_000]
 /** Failed re-reads in a row before a turn already on show says its status is unavailable. */
 const READ_FAILURES_SHOWN = 2
 
+/** The longest wait before a turn whose reads keep failing is read again. */
+const READ_AGAIN_MAX_MS = 30_000
+
 /** Owns view state only. Canonical intent/execution/session authority stays on the server. */
 export function createLeadTurnViewController(options: {
   scope: () => LeadTurnScope
@@ -585,6 +593,8 @@ export function createLeadTurnViewController(options: {
   let lastReadFailure: Readonly<{ at: string; step: string; code: string }> | null = null
   /** Failed re-reads in a row; one is not shown (see refresh). */
   let readFailures = 0
+  /** When reading the turn again by itself is worth it; never, once it is known to be gone. */
+  let readAgainAt = 0
   /** The last explicit start: which step ended it, and its bounded code (adea#454). */
   let lastStart: LeadTurnStartRecord | null = null
   const noteStart = (record: Omit<LeadTurnStartRecord, 'at'>) => {
@@ -825,6 +835,7 @@ export function createLeadTurnViewController(options: {
       } else if (view.funding || view.payerUnanswered)
         update({ funding: null, payerUnanswered: false })
       readFailures = 0
+      readAgainAt = 0
       if (
         view.notice === LEAD_TURN_READ_FAILED_COPY ||
         // The stop did arrive, or the turn ended by itself.
@@ -836,6 +847,13 @@ export function createLeadTurnViewController(options: {
       if (current(scope)) {
         if (view.payerUnread) update({ payerUnread: false })
         readFailures += 1
+        readAgainAt =
+          readFailures < READ_FAILURES_SHOWN
+            ? 0
+            : leadTurnGone(error)
+              ? Number.POSITIVE_INFINITY
+              : now() +
+                Math.min(5_000 * 2 ** (readFailures - READ_FAILURES_SHOWN), READ_AGAIN_MAX_MS)
         lastReadFailure = {
           at: new Date(now()).toISOString(),
           step,
@@ -1181,6 +1199,11 @@ export function createLeadTurnViewController(options: {
     /** Why a prepare would not run now, as a `PREPARE_SKIPPED_*` code; null when it would. */
     prepareSkip: () => leadTurnPrepareSkip(view, Boolean(options.port.prepare), now()),
     refresh,
+    /**
+     * Whether the turn may be read again by itself. Reads that keep failing come further and further
+     * apart, and one that answered twice that the turn is not there (or not this person's) ends them.
+     */
+    readDue: () => now() >= readAgainAt,
     prepare,
     start,
     cancel,
@@ -1188,6 +1211,7 @@ export function createLeadTurnViewController(options: {
     reset: (turn: ApiLeadTurnStatus | null = null) => {
       generation += 1
       readFailures = 0
+      readAgainAt = 0
       view = emptyLeadTurnView(turn)
       options.changed(view)
     },

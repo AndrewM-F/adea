@@ -151,3 +151,25 @@ test('a pairing link that ran out is taken away', async () => {
   expect(document.body.textContent).toContain('pairing code expired')
   expect(document.body.textContent).not.toContain('Pair in Telegram')
 })
+
+test('a connection whose record is damaged says so and can only be disconnected', async () => {
+  open('telegram', async () =>
+    state(
+      bot({
+        username: '',
+        paired: false,
+        read: false,
+        post: false,
+        provedAt: null,
+        activity: 'damaged',
+      })
+    )
+  )
+  await settle()
+  const section = document.querySelector('[role="dialog"] section')!
+  expect(section.textContent).toContain('can’t be read any more')
+  expect(section.textContent).not.toContain('@')
+  expect([...section.querySelectorAll('button')].map(({ textContent }) => textContent)).toEqual([
+    'Disconnect Telegram',
+  ])
+})

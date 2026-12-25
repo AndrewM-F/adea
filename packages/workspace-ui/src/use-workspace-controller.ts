@@ -45,6 +45,7 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import {
   projectWorkspaceNavigation,
   reconcileWorkspaceChannelSelection,
+  stopRepliesIn,
   writeAtCurrentVersion,
 } from './workspace-model'
 import { useWorkspacePersistence } from './use-workspace-persistence'
@@ -347,8 +348,9 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       return updateProject.isPending
     },
     channelActions: {
-      archive: (channel: ChannelSummary) =>
-        writeAtCurrentVersion(
+      archive: async (channel: ChannelSummary) => {
+        await stopRepliesIn(client(), channel)
+        await writeAtCurrentVersion(
           channel,
           currentChannel(channel),
           (expectedVersion) =>
@@ -357,7 +359,8 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
               ? archiveChannel.mutateAsync({ channelId: channel.id, expectedVersion })
               : client().archiveChannel(channel.workspaceId, channel.id, expectedVersion),
           ({ lifecycleState }) => lifecycleState === 'archived'
-        ),
+        )
+      },
       rename: (channel: ChannelSummary, title: string) =>
         writeAtCurrentVersion(channel, currentChannel(channel), (expectedVersion) =>
           channel.workspaceId === workspaceId()

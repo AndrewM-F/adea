@@ -1,5 +1,6 @@
 import type {
   MessagingActivity,
+  MessagingConnection,
   MessagingConnections,
   MessagingConnectionsService,
   MessagingPairing,
@@ -68,8 +69,13 @@ export function messagingActivityLabel(provider: MessagingProvider, activity: Me
       return 'Turn off Public Bot in the Discord Developer Portal.'
     case 'model_needed':
       return 'This agent has no model to answer with. Add a provider key, then send your message again.'
+    case 'damaged':
+      return 'This connection can’t be read any more. Disconnect it, then connect again.'
   }
 }
+
+/** One whose record is damaged can only be disconnected. */
+const manageable = (row: MessagingConnection) => row.activity !== 'damaged'
 
 function problem(provider: MessagingProvider, cause: unknown) {
   const name = MESSAGING_PROVIDER_NAMES[provider]
@@ -420,9 +426,13 @@ export function MessagingConnectDialog(
                       <ServiceMark serviceId={props.provider} name={name()} />
                       <span
                         class="min-w-0 truncate text-sm font-medium"
-                        title={`@${row().username}`}
+                        title={row().username ? `@${row().username}` : undefined}
                       >
-                        {row().team ? `@${row().username} in ${row().team}` : `@${row().username}`}
+                        {!row().username
+                          ? name()
+                          : row().team
+                            ? `@${row().username} in ${row().team}`
+                            : `@${row().username}`}
                       </span>
                     </div>
                     <p aria-live="polite" class="text-sm text-muted-foreground">
@@ -505,7 +515,7 @@ export function MessagingConnectDialog(
                       )}
                     </Show>
                     <div class="flex flex-wrap justify-end gap-2">
-                      <Show when={!row().paired ? props.service.renew : undefined} keyed>
+                      <Show when={manageable(row()) && !row().paired && props.service.renew} keyed>
                         {(renew) => (
                           <Button
                             type="button"
@@ -521,30 +531,32 @@ export function MessagingConnectDialog(
                           </Button>
                         )}
                       </Show>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={busy()}
-                        onClick={() =>
-                          void change(() =>
-                            props.service.configure(agentId(), row().id, !row().read, row().post)
-                          )
-                        }
-                      >
-                        {row().read ? 'Pause reading' : 'Resume reading'}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={busy()}
-                        onClick={() =>
-                          void change(() =>
-                            props.service.configure(agentId(), row().id, row().read, !row().post)
-                          )
-                        }
-                      >
-                        {row().post ? 'Pause replies' : 'Resume replies'}
-                      </Button>
+                      <Show when={manageable(row())}>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={busy()}
+                          onClick={() =>
+                            void change(() =>
+                              props.service.configure(agentId(), row().id, !row().read, row().post)
+                            )
+                          }
+                        >
+                          {row().read ? 'Pause reading' : 'Resume reading'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={busy()}
+                          onClick={() =>
+                            void change(() =>
+                              props.service.configure(agentId(), row().id, row().read, !row().post)
+                            )
+                          }
+                        >
+                          {row().post ? 'Pause replies' : 'Resume replies'}
+                        </Button>
+                      </Show>
                       <Button
                         type="button"
                         variant="outline"

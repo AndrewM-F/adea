@@ -65,6 +65,8 @@ function summary(
   if (!hasService) return 'Needs ADEA Desktop on this computer.'
   if (!status) return unread ? 'Couldn’t load.' : 'Checking…'
   const [first, ...rest] = pairedFirst(status)
+  if (first?.binding.activity === 'damaged')
+    return `The connection to ${first.agent.name} can’t be read any more. Disconnect it, then connect again.`
   if (first && !first.binding.paired)
     return `@${first.binding.username} is not paired with ${first.agent.name} yet.`
   if (first) {

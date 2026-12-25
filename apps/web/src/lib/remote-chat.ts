@@ -4,7 +4,7 @@ import { agentChatChannel } from '@adea-ai/workspace-ui/agent-view-surface'
 import { channelReadsUnread } from '@adea-ai/workspace-ui/conversation-read-state'
 import { newConversationAgents } from '@adea-ai/workspace-ui/new-conversation-model'
 import { createPendingOpenings } from '@adea-ai/workspace-ui/pending-openings'
-import { conversationDisplayLabel } from '@adea-ai/workspace-ui/workspace-model'
+import { conversationDisplayLabel, stopRepliesIn } from '@adea-ai/workspace-ui/workspace-model'
 
 import { remoteClient } from './remote-client'
 import { RemoteSignedOutError } from './remote-machines'
@@ -218,8 +218,10 @@ export function renameRemoteConversation(
 }
 
 /** Takes a conversation out of every list, on every device. */
-export function deleteRemoteConversation(conversation: RemoteConversation): Promise<void> {
-  return atCurrentVersion(conversation, (version) =>
+export async function deleteRemoteConversation(conversation: RemoteConversation): Promise<void> {
+  const { workspaceId, channelId, kind } = conversation
+  await stopRepliesIn(remoteClient(), { workspaceId, id: channelId, kind })
+  await atCurrentVersion(conversation, (version) =>
     remoteClient().archiveChannel(conversation.workspaceId, conversation.channelId, version)
   )
 }

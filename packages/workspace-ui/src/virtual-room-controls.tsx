@@ -28,6 +28,7 @@ import { useWorkspacePersistence } from './use-workspace-persistence'
 import {
   projectWorkspaceNavigation,
   reconcileWorkspaceChannelSelection,
+  stopRepliesIn,
   writeAtCurrentVersion,
 } from './workspace-model'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
@@ -172,8 +173,9 @@ export function VirtualRoomControls(props: {
       .then((current) => current.channel)
   // As in Agent view: a row that is behind, or a delete whose Undo ends after a switch, still
   // changes that conversation in its own workspace.
-  const archiveChannel = (channel: ChannelSummary) =>
-    writeAtCurrentVersion(
+  const archiveChannel = async (channel: ChannelSummary) => {
+    await stopRepliesIn(client(), channel)
+    await writeAtCurrentVersion(
       channel,
       currentChannel(channel),
       (expectedVersion) =>
@@ -182,6 +184,7 @@ export function VirtualRoomControls(props: {
           : client().archiveChannel(channel.workspaceId, channel.id, expectedVersion),
       ({ lifecycleState }) => lifecycleState === 'archived'
     )
+  }
   const renameChannel = (channel: ChannelSummary, title: string) =>
     writeAtCurrentVersion(channel, currentChannel(channel), (expectedVersion) =>
       channel.workspaceId === workspaceId()

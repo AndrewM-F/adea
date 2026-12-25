@@ -24,7 +24,7 @@ import { createMemo, createSignal, type Accessor } from 'solid-js'
  * that arrived since it opened.
  */
 export type TranscriptWindow<T> = Readonly<{
-  /** The mounted rows, oldest first: a suffix of the list. */
+  /** The mounted rows, oldest first: a suffix of the list, less what `fill` has still to mount. */
   shown: Accessor<readonly T[]>
   /** Loaded rows above the window that are not mounted. */
   hidden: Accessor<number>
@@ -32,8 +32,16 @@ export type TranscriptWindow<T> = Readonly<{
   reveal: (count?: number) => boolean
   /** Mounts every row from `id` down, when it is a hidden loaded row. */
   revealTo: (id: string) => void
-  /** Starts again at the newest `count` rows (a conversation switch). */
-  restart: (count?: number) => void
+  /**
+   * Starts again at the newest `count` rows (a conversation switch). With `first`, only the oldest
+   * `first` of them mount now, for a reader parked among those: mounting everything below them
+   * first is what made returning to a place far up a long conversation slow.
+   */
+  restart: (count?: number, first?: number) => void
+  /** How many rows of the window, below the mounted ones, wait for `fill`. */
+  filling: Accessor<number>
+  /** Mounts the next `count` of the rows that wait below. */
+  fill: (count?: number) => void
   /**
    * Unmounts the oldest shown rows down to the newest `count`, once more than a
    * chunk beyond it is mounted, for a reader following the newest message. The
@@ -52,6 +60,7 @@ export function createTranscriptWindow<T>(
   const [requested, setRequested] = createSignal<string | undefined>(undefined, { equals: false })
   let initialCount = options.initial
   let pinned: string | undefined
+  const [below, setBelow] = createSignal(0)
   const start = createMemo(() => {
     const rows = list()
     for (const first of [requested(), pinned]) {
@@ -69,7 +78,8 @@ export function createTranscriptWindow<T>(
   const shown = createMemo(() => {
     const index = start()
     const rows = list()
-    return index === 0 ? rows : rows.slice(index)
+    const end = Math.max(index + 1, rows.length - below())
+    return index === 0 && end >= rows.length ? rows : rows.slice(index, end)
   })
   const pinTo = (index: number) => {
     const row = list()[index]
@@ -86,14 +96,21 @@ export function createTranscriptWindow<T>(
     },
     revealTo(target) {
       const index = list().findIndex((row) => id(row) === target)
+      if (index >= 0) setBelow(0)
       if (index >= 0 && index < start()) pinTo(index)
     },
-    restart(count = options.initial) {
+    restart(count = options.initial, first = count) {
       initialCount = Math.max(1, count)
+      setBelow(Math.max(0, initialCount - Math.max(1, first)))
       pinned = undefined
       setRequested(undefined)
     },
+    filling: below,
+    fill(count = options.chunk) {
+      setBelow((waiting) => Math.max(0, waiting - count))
+    },
     follow(count = options.initial) {
+      setBelow(0)
       const rows = list()
       const keep = Math.max(1, count)
       if (rows.length - start() > keep + options.chunk) pinTo(rows.length - keep)

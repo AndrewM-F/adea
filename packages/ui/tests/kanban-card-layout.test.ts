@@ -10,6 +10,12 @@ const rule = (selector: string) => {
   return css.slice(start, css.indexOf('}', start))
 }
 
+test('sidebar conversations scrolled out of view are not restyled by a dialog', () => {
+  const row = rule('.conventional-conversation-row')
+  expect(row).toContain('content-visibility: auto')
+  expect(row).toContain('contain-intrinsic-block-size: auto ')
+})
+
 describe('Kanban card layout', () => {
   test('the card body holds every row to the card width', () => {
     // An `auto` grid track grew to the widest line and pushed the badge and Start past the edge;

@@ -80,9 +80,9 @@ import {
   withoutUnlisted,
   withTailPage,
 } from './transcript-history'
+import { leadAttempts } from './composer-keep'
 import {
   createComposerSubmissionIdentity,
-  leadAttempts,
   submissionIdentity,
   unpreparedTurns,
 } from './composer-submission-identity'
@@ -186,6 +186,8 @@ const transcriptCache = new Map<
     rowSizes: RowSizes
     /** How many of the newest rows were mounted, so a restored position has the layout it was read in. */
     shownRows: number
+    /** How many of those, from the oldest down, reach past what the reader had in view. */
+    placeRows: number
   }
 >()
 /** The account whose messages this window last showed. */
@@ -197,6 +199,12 @@ const TRANSCRIPT_PAGE_MESSAGES = 100
 const TRANSCRIPT_CACHE_MESSAGES = TRANSCRIPT_CACHE_LIMIT * TRANSCRIPT_PAGE_MESSAGES
 /** Rows mounted when a conversation opens at its newest message: more than a tall window shows. */
 const TRANSCRIPT_INITIAL_ROWS = 24
+/** What is mounted at once below a restored reading position, in px: well past a tall window. */
+const TRANSCRIPT_PLACE_BELOW = 4_000
+/** The 6rem the shared Message reserves for a row never drawn, in px. */
+const TRANSCRIPT_ROW_RESERVE = 96
+/** Rows mounted per frame below a restored place: few, so the reader can scroll meanwhile. */
+const TRANSCRIPT_FILL_ROWS = 8
 /** Loaded rows mounted per step as the reader scrolls up. */
 const TRANSCRIPT_REVEAL_ROWS = 20
 
@@ -209,7 +217,8 @@ function rememberTranscript(
   oldestShownSequence: number | undefined,
   readingPosition: ConversationReadingPosition,
   rowSizes: RowSizes,
-  shownRows: number
+  shownRows: number,
+  placeRows: number
 ) {
   // The epoch as it is now: a check, not a subscription.
   const currentEpoch = untrack(
@@ -232,6 +241,7 @@ function rememberTranscript(
     readingPosition,
     rowSizes,
     shownRows,
+    placeRows,
   })
   boundTranscriptCache(transcriptCache, key, {
     entries: TRANSCRIPT_CACHE_LIMIT,
@@ -481,8 +491,10 @@ export function ConversationSurface(props: {
    */
   const unacknowledgedChoices = (): LeadRequestedChoices => {
     const channelId = shownChannelId()
+    if (!channelId) return {}
     const attempt = leadAttempts.get(
-      (channelId && submissionIdentity.retained(channelId)) ||
+      channelId,
+      submissionIdentity.retained(channelId) ||
         (props.draft.trim() ? props.retainedSubmission?.idempotencyKey : undefined)
     )
     return attempt ? picksOf(JSON.parse(attempt.choices) as LeadRequestedChoices) : {}
@@ -612,6 +624,13 @@ export function ConversationSurface(props: {
     if (!loadedChannelId) return
     // The outgoing view as it stands now, not a subscription to it.
     const shownRows = untrack(transcriptWindow.shown)
+    const sizes = rowSizes.snapshot()
+    // Counted without the gaps between rows, so rather too many than too few.
+    let placeRows = 0
+    for (let height = 0; placeRows < shownRows.length; placeRows += 1) {
+      if (height > liveReadingPosition.top + TRANSCRIPT_PLACE_BELOW) break
+      height += sizes.get(shownRows[placeRows]!.message.id) ?? TRANSCRIPT_ROW_RESERVE
+    }
     rememberTranscript(
       loadedWorkspaceId,
       loadedAudienceEpoch,
@@ -620,8 +639,9 @@ export function ConversationSurface(props: {
       withoutUnlisted(history, unlisted),
       shownRows[0]?.message.sequence,
       liveReadingPosition,
-      rowSizes.snapshot(),
-      shownRows.length
+      sizes,
+      untrack(() => messagesWithDividers().length - transcriptWindow.hidden()),
+      placeRows
     )
   }
   // New conversation and the Agents page replace this view: without this the reader came back to
@@ -686,9 +706,9 @@ export function ConversationSurface(props: {
         // A reader following the newest message needs only the rows in view; a
         // reader parked higher up gets back the rows they had, so the saved offset
         // lands in the layout it was read from.
-        transcriptWindow.restart(
-          cached && !cached.readingPosition.following ? cached.shownRows : TRANSCRIPT_INITIAL_ROWS
-        )
+        if (cached && !cached.readingPosition.following)
+          transcriptWindow.restart(cached.shownRows, cached.placeRows)
+        else transcriptWindow.restart()
         history = { messages: cached?.messages ?? [], olderBefore: cached?.olderBefore }
         setMessages(history.messages)
         setOlderBefore(history.olderBefore)
@@ -1301,8 +1321,8 @@ export function ConversationSurface(props: {
       ? {}
       : (pickedChoices ?? requestedChoices())
     if (useLead)
-      leadAttempts.set(submission.idempotencyKey, {
-        ...leadAttempts.get(submission.idempotencyKey),
+      leadAttempts.set(submittedChannelId ?? '', submission.idempotencyKey, {
+        ...leadAttempts.get(submittedChannelId ?? '', submission.idempotencyKey),
         choices: leadRequestedChoicesKey(composed),
       })
     const groupAddressing = toGroup ? addressing() : undefined
@@ -1347,14 +1367,14 @@ export function ConversationSurface(props: {
       // A follow-up typed while the chat's lead turn runs joins that run, as in Pi: the run takes it
       // at its next step and answers both. The message is then only a transcript entry, never a
       // second turn. When the run does not take it, it goes as its own turn, which waits.
-      const attempt = leadAttempts.get(submission.idempotencyKey)
+      const attempt = leadAttempts.get(submittedChannelId ?? '', submission.idempotencyKey)
       const unsure = attempt?.unsure && { ...attempt.unsure, state: 'running' as const }
       const running = unsure ?? (useLead && !toGroup ? shownLeadTurn() : null)
       // A send the run took before its post failed stays taken once that run has ended.
       const sentAs = attempt?.as
       let steered = sentAs === 'joined'
       const sendingAs = (as: 'joined' | 'turn') =>
-        leadAttempts.set(submission.idempotencyKey, {
+        leadAttempts.set(submittedChannelId ?? '', submission.idempotencyKey, {
           choices: leadRequestedChoicesKey(composed),
           as,
         })
@@ -1367,7 +1387,7 @@ export function ConversationSurface(props: {
           unsure: { dispatchId: running.dispatchId, messageId: running.messageId },
         }
         // Before it goes: the page can go away while the answer is on its way.
-        leadAttempts.set(submission.idempotencyKey, asked)
+        leadAttempts.set(submittedChannelId ?? '', submission.idempotencyKey, asked)
         steered = await module.steerLeadFollowUp(
           submittedClient,
           submittedWorkspaceId,
@@ -1375,7 +1395,9 @@ export function ConversationSurface(props: {
           submission,
           unsure !== undefined
         )
-        leadAttempts.set(submission.idempotencyKey, { choices: asked.choices })
+        leadAttempts.set(submittedChannelId ?? '', submission.idempotencyKey, {
+          choices: asked.choices,
+        })
         if (steered) sendingAs('joined')
       } else if (sentAs !== 'turn' && !steered && running?.state === 'awaiting_input') {
         // The run waits on an answer, so this message is that answer, posted like a follow-up.
@@ -1438,7 +1460,7 @@ export function ConversationSurface(props: {
         ...(requestedModelSelections ? { requestedModelSelections } : {}),
         ...(requestedPayer ? { requestedPayer } : {}),
       })
-      leadAttempts.settle(submission.idempotencyKey)
+      leadAttempts.settle(submittedChannelId ?? '', submission.idempotencyKey)
       // The message is posted whether or not this view is still current, so its recipients are
       // addressed either way. Each request is keyed on (message, Agent, revision), so a repeat is safe.
       const receipt = created.groupAddressRequest
@@ -1506,7 +1528,7 @@ export function ConversationSurface(props: {
     } catch (error) {
       if (messageAlreadyArrived(error)) {
         if (toGroup) return { clearDraft: stillCurrent(), sent: true }
-        leadAttempts.settle(submission.idempotencyKey)
+        leadAttempts.settle(submittedChannelId ?? '', submission.idempotencyKey)
         // Its turn is prepared as a just-sent one is: the lost answer was what would have named it.
         const turn = useLead
           ? await submittedClient
@@ -1628,8 +1650,20 @@ export function ConversationSurface(props: {
     followPending = false
     transcriptWindow.follow(TRANSCRIPT_INITIAL_ROWS)
   }
+  // The rows below a restored place, a chunk after each frame drawn.
+  createEffect(transcriptWindow.filling, (waiting) => {
+    if (!waiting) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => transcriptWindow.fill(TRANSCRIPT_FILL_ROWS))
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+    }
+  })
   createEffect(
-    () => transcriptWindow.shown().at(-1)?.message.id,
+    () => messagesWithDividers().at(-1)?.message.id,
     () => {
       followPending = true
       if (!active() && liveReadingPosition.following) followNewest()

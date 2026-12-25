@@ -602,7 +602,7 @@ export function LeadTurnControls(props: {
   const tick = () => {
     if (!active() || document.visibilityState === 'hidden') return
     setNow(Date.now())
-    if (
+    const follows =
       leadTurnFollowed(currentTurn()?.state) ||
       leadTurnAnswerOwed(currentTurn(), Date.now()) ||
       settling() ||
@@ -615,8 +615,7 @@ export function LeadTurnControls(props: {
       view().payerUnanswered ||
       // A prepare queued for an offline machine is collected as soon as the machine answers.
       view().machineQueuedUntil
-    )
-      void controller.refresh()
+    if (follows && controller.readDue()) void controller.refresh()
     void followReplaced()
   }
   // A newer turn is only prepared once the one before it has ended, so its answer is there to read.

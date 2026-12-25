@@ -18,6 +18,8 @@ export type MessagingActivity =
   | 'public_bot'
   /** The agent has no model to answer with. */
   | 'model_needed'
+  /** This computer can no longer read the connection's record; it can only be disconnected. */
+  | 'damaged'
 
 /** The chat apps one shared gateway carries; each pairs, pauses and revokes on its own. */
 export type MessagingProvider = 'telegram' | 'slack' | 'discord'
@@ -25,7 +27,7 @@ export type MessagingProvider = 'telegram' | 'slack' | 'discord'
 export type MessagingConnection = Readonly<{
   id: string
   provider: MessagingProvider
-  /** The bot's name at the provider. */
+  /** The bot's name at the provider; empty while its record is `damaged`. */
   username: string
   /** Slack: the workspace the bot belongs to. */
   team?: string

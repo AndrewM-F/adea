@@ -1,7 +1,8 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
 import { createSignal } from 'solid-js'
-import { leadAttempts, submissionIdentity } from './composer-submission-identity'
+import { leadAttempts } from './composer-keep'
+import { submissionIdentity } from './composer-submission-identity'
 import { isWorkspaceLeadConversation } from './lead-conversation-model'
 import type { LeadRequestedChoices } from './lead-model-request'
 import type { ComposerSubmission } from './message-composer'
@@ -158,7 +159,7 @@ export async function sendOpeningAway(
   }
   const composed = opening.requestedChoices ?? {}
   // Its own view sends it again if this fails, and must ask for the same.
-  leadAttempts.set(submission.idempotencyKey, {
+  leadAttempts.set(channel.id, submission.idempotencyKey, {
     choices: leadRequestedChoicesKey(composed),
     as: 'turn',
   })
@@ -193,7 +194,7 @@ export async function sendOpeningAway(
     ...(requestedModelSelections ? { requestedModelSelections } : {}),
     ...(payer ? { requestedPayer: { fundingSource: payer } } : {}),
   })
-  leadAttempts.settle(submission.idempotencyKey)
+  leadAttempts.settle(channel.id, submission.idempotencyKey)
   submissionIdentity.reset(channel.id, submission.idempotencyKey)
   if (created.leadTurn && current())
     void client.prepareLeadTurn(workspaceId, created.leadTurn.intentId).catch(() => undefined)

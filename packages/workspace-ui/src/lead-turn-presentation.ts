@@ -153,11 +153,13 @@ export const LEAD_TURN_HOST_UNREACHABLE_COPY =
   'This computer’s agent host isn’t responding. Nothing ran.'
 
 /**
- * A started turn the machine left undecided because its model provider could not be reached: the
- * run holds no permission to run or spend again, and it ends at its deadline.
+ * A started turn the machine left undecided because its model provider failed: the run holds no
+ * permission to run or spend again, and it ends at its deadline. The machine does not say whether
+ * the provider refused (a bad key) or never answered, so the words claim neither.
  */
-export const LEAD_TURN_PROVIDER_UNREACHABLE_LABEL = 'Model provider unreachable'
-export const LEAD_TURN_PROVIDER_UNREACHABLE_COPY = 'Nothing more will run.'
+export const LEAD_TURN_PROVIDER_UNREACHABLE_LABEL = 'Model provider error'
+export const LEAD_TURN_PROVIDER_UNREACHABLE_COPY =
+  'It refused the request or didn’t answer. Nothing more will run.'
 
 /** What a turn that failed part way says, by its reason: something may have run. */
 const FAILURE_PRESENTATION: Readonly<
@@ -173,7 +175,7 @@ const FAILURE_PRESENTATION: Readonly<
   },
   PROVIDER_UNREACHABLE: {
     label: LEAD_TURN_PROVIDER_UNREACHABLE_LABEL,
-    text: 'Octy couldn’t get an answer. Send again, or check Settings › Octy.',
+    text: 'It refused the request or didn’t answer. Send again, or check its key in Settings › Octy.',
   },
   SPEND_CAP_REACHED: {
     label: 'Spend limit reached',
@@ -408,7 +410,7 @@ export function leadTurnPresentation(
       tone: 'warn',
       notice: { kind: 'read', text: 'Live status unavailable' },
     }
-  // The machine said why the run stopped: its model provider could not be reached. That reads as
+  // The machine said why the run stopped: its model provider failed. That reads as
   // the provider, never as an unknown state to refresh.
   if (turn.state === 'unknown' && providerUnreachable)
     return {

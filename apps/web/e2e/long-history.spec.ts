@@ -6,6 +6,7 @@ import {
 } from './helpers/bundled-harness-server'
 
 type LongHistoryWindow = Window & {
+  goAway: (away: boolean) => void
   openHit: (messageId: string) => void
   openThread: (messageId: string) => void
 }
@@ -67,4 +68,42 @@ test('a long thread opens at its newest reply and earlier replies land above', a
   await page.getByRole('button', { name: 'Load earlier replies' }).click()
   await expect(row(page, 'reply-51')).toBeAttached()
   await expect(reading).toBeInViewport()
+})
+
+test('coming back to a place far up shows it before the rows below it are drawn', async ({
+  page,
+}) => {
+  const transcript = page.locator('[data-conventional-transcript]')
+  const goAway = (away: boolean) =>
+    page.evaluate((next) => (window as unknown as LongHistoryWindow).goAway(next), away)
+  await openHit(page, 'row-300')
+  const reading = row(page, 'row-300')
+  await expect(reading).toBeInViewport({ ratio: 1, timeout: 15_000 })
+  await page.waitForTimeout(1_000)
+  const place = () => reading.evaluate((element) => Math.round(element.getBoundingClientRect().top))
+  const before = await place()
+  const rows = await transcript.locator('[data-message-id]').count()
+  expect(rows).toBeGreaterThan(290)
+
+  await goAway(true)
+  await expect(row(page, 'other-1')).toBeInViewport()
+  // How many rows the first drawing of the conversation holds.
+  await page.evaluate(() => {
+    const seen = window as unknown as { firstRows?: number }
+    new MutationObserver((_changes, observer) => {
+      const drawn = document.querySelectorAll('[data-message-id^="row-"]').length
+      if (!drawn) return
+      seen.firstRows = drawn
+      observer.disconnect()
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  await goAway(false)
+  await expect(reading).toBeInViewport({ ratio: 1 })
+  const first = await page.evaluate(
+    () => (window as unknown as { firstRows?: number }).firstRows ?? Infinity
+  )
+  expect(first).toBeLessThan(rows / 2)
+  // The rest follow below, and the reader stays where they were.
+  await expect(transcript.locator('[data-message-id]')).toHaveCount(rows)
+  expect(Math.abs((await place()) - before)).toBeLessThanOrEqual(2)
 })

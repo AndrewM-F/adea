@@ -65,6 +65,7 @@ export function channelLine(
       ? 'Not supported on this computer yet'
       : 'Needs Octy’s Pi host on this computer'
   }
+  if (row.activity === 'damaged') return messagingActivityLabel(provider, row.activity)
   const who = row.team ? `@${row.username} · ${row.team}` : `@${row.username}`
   if (messagingConnectionReady(row) && row.provedAt !== null)
     return `${who} · tested ${tested(row.provedAt, now)}`
