@@ -68,6 +68,7 @@ import { createNoticeToast, dismissNotice, notify } from '@adea-ai/app-ui/lib/no
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { CornerBadge, cornerBadgeLabel } from '@adea-ai/ui/components/ui/badge'
+import { closeSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from '@lucide/solid'
 import { DEVICE_LEAD_PROFILE_PIN, type WorkspaceSummary } from '@adea-ai/types'
@@ -3026,6 +3027,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // the open one switches to it first, as a link to it does.
   onSettled(() =>
     props.services.noticeOpens?.watch((target) => {
+      // What it opens would lie under these.
+      closeSideSheet()
+      if (settingsOpen() && target.kind !== 'machines') closeSettings()
       if (target.kind !== 'conversation') openHomeTarget(target)
       else if (target.workspaceId === props.activeWorkspace?.id)
         openHomeTarget({ kind: 'channel', channelId: target.channelId })

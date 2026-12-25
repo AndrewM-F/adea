@@ -781,10 +781,12 @@ export async function readHomeDevSources(
       projectId: session.projectId,
     })
 
+  const running = runs && homeRunningRows(runs, catalog, now, terminals ?? [])
   const sessionsSnapshot: HomeDevSnapshot = {
     targets,
     ...(runs && sessions && terminals ? {} : { sessionsFailed: true }),
-    running: runs ? homeRunningRows(runs, catalog, now, terminals ?? []) : undefined,
+    // An agent started in a terminal works there without a run: none found is not none running.
+    running: terminals || running?.length ? running : undefined,
     recent: runs ? homeRecentRows(runs, catalog, now, terminals ?? []) : undefined,
     // A guess would bring back a removed session's wait; unread, what was shown stays.
     attention:

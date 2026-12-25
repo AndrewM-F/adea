@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import {
   appLauncherPath,
   installShellExit,
+  killAfterQuit,
   stopDesktopOwnedProcesses,
 } from '../shell/src/shell-exit'
 
@@ -179,3 +180,25 @@ test('Pi host drain is still awaited when Cortana termination throws', async () 
   await stopping
   expect(settled).toBe(true)
 })
+
+test.skipIf(process.platform === 'win32')(
+  'after a native quit, what ignores the signal is ended and what stops is left to stop',
+  async () => {
+    const run = (script: string) =>
+      Bun.spawn(['/bin/sh', '-c', `${script}; echo up; while :; do sleep 0.1; done`], {
+        stdout: 'pipe',
+      })
+    const deaf = run("trap '' TERM")
+    const polite = run("trap 'exit 7' TERM")
+    const other = run(':')
+    for (const child of [deaf, polite, other]) await child.stdout.getReader().read()
+    for (const child of [deaf, polite]) child.kill('SIGTERM')
+    killAfterQuit([deaf.pid, polite.pid, undefined], 1)
+    expect(await polite.exited).toBe(7)
+    await deaf.exited
+    expect(deaf.signalCode).toBe('SIGKILL')
+    // Only what it was given: the terminals' own host has to outlive the app.
+    expect(other.exitCode).toBeNull()
+    other.kill('SIGKILL')
+  }
+)

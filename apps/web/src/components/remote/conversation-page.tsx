@@ -22,6 +22,7 @@ import {
 } from '@adea-ai/workspace-ui/conversation-surface'
 import { openingRetryDraft, type PendingOpening } from '@adea-ai/workspace-ui/pending-openings'
 
+import { loadRemoteApprovals } from '../../lib/remote-approvals'
 import { remoteOpenings } from '../../lib/remote-chat'
 import { remoteClient } from '../../lib/remote-client'
 import { useRemoteUserId } from '../../lib/remote-user'
@@ -41,6 +42,7 @@ import { isUnsent } from '../../lib/offline/unsent'
 import lazyComponent from '../lazy-component'
 import { AgentPicker } from './agents/agent-picker'
 import { useWorkspaceAccess } from './agents/workspace-access'
+import { createHomeMark } from './home-mark'
 import { UnsentMessages, useKeptDraft, useUnsentMessages } from './offline/unsent-messages'
 import { RoamConversationPage } from './roam/roam-conversation-page'
 import { SignedOut } from './signed-out'
@@ -95,8 +97,10 @@ function OwnerDecides(props: ConversationProps) {
     workspaceId: () => props.workspaceId,
     userId,
   })
+  const { setNavBadge } = useRemoteShell()
+  const onAnswered = createHomeMark(loadRemoteApprovals, (on) => setNavBadge('home', on))
   return (
-    <LeadApprovalAuthorityProvider value={() => ({ canDecide: ownsWorkspace() })}>
+    <LeadApprovalAuthorityProvider value={() => ({ canDecide: ownsWorkspace(), onAnswered })}>
       <Conversation workspaceId={props.workspaceId} channelId={props.channelId} userId={userId()} />
     </LeadApprovalAuthorityProvider>
   )

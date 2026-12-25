@@ -56,6 +56,10 @@ function settle(workspaceId: string, runId: string) {
 /** A post the conversation already has (the same occurrence, from here or another machine). */
 const alreadyPosted = (error: unknown) => error instanceof ApiClientError && error.status === 409
 
+/** A post the server will never take, whenever it is sent: its text or its key is not valid. */
+const refusedForGood = (error: unknown) =>
+  error instanceof ApiClientError && [400, 413, 422].includes(error.status)
+
 export type OctyProactiveRunnerOptions = Readonly<{
   client: AgentHqApiClient
   automations: () => AutomationsService | undefined
@@ -145,7 +149,8 @@ export function createOctyProactiveRunner(options: OctyProactiveRunnerOptions) {
                   proactive: delivery.ref,
                 })
               } catch (error) {
-                if (!alreadyPosted(error)) throw error
+                // One the server never takes is let go, so it does not hold back the newer ones.
+                if (!alreadyPosted(error) && !refusedForGood(error)) throw error
               }
             }
           }

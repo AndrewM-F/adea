@@ -214,6 +214,8 @@ function harness(options: {
   automations?: readonly Automation[]
   /** The workspace's server, where two computers share one: a key that is taken answers 409. */
   taken?: Set<string>
+  /** How the server answers a post it does not take. */
+  refuses?: (input: Record<string, unknown>) => number | undefined
 }) {
   globalThis.localStorage?.clear()
   const hold = { current: options.hold }
@@ -236,6 +238,8 @@ function harness(options: {
       channelId: string,
       input: Record<string, unknown>
     ) => {
+      const refused = options.refuses?.(input)
+      if (refused) throw new ApiClientError('Refused', refused, 'refused')
       const key = `${channelId}:${String(input.idempotencyKey)}`
       if (options.taken?.has(key))
         throw new ApiClientError('Message idempotency conflict', 409, 'conflict')
@@ -299,6 +303,33 @@ describe('the runner', () => {
     })
     await pass()
     expect(posted).toEqual([])
+  })
+
+  test.each([
+    [400, 1, 1],
+    [413, 1, 1],
+    [503, 0, 2],
+  ])('a post refused with %i lets %i newer ones through', async (status, through, tries) => {
+    let refused = 0
+    const { posted, pass } = harness({
+      hold: running,
+      // The newest is listed first; the older one is posted first.
+      runs: {
+        uwf_checks: [{ ...actionableCheckIn(false), runId: 'uwr_new' }, actionableCheckIn()],
+      },
+      refuses: (input) => {
+        if (!String(input.idempotencyKey).endsWith('uwr_loud')) return undefined
+        refused += 1
+        return status
+      },
+    })
+    await pass()
+    expect(
+      posted.filter(({ input }) => String(input.idempotencyKey).endsWith('uwr_new'))
+    ).toHaveLength(through)
+    // What will never be taken is not sent again; what may be later is.
+    await pass()
+    expect(refused).toBe(tries)
   })
 
   test('a quiet check-in creates nothing user-facing', async () => {

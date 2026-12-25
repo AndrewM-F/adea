@@ -28,3 +28,8 @@ export function exclusiveSideSheet(open: Accessor<boolean>, close: () => void): 
     if (untrack(holder) === id) setHolder(undefined)
   })
 }
+
+/** Closes the side sheet that is open, if one is: what opens next must not lie under it. */
+export function closeSideSheet(): void {
+  setHolder(Symbol('no-side-sheet'))
+}

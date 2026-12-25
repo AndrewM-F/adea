@@ -8,6 +8,8 @@ export type LeadApprovalAuthority = Readonly<{
   canDecide: boolean
   /** Makes the standing rule an approval proposes (#448). Absent, approvals offer no Always allow. */
   alwaysAllow?: (proposal: OctyRuleProposal, approvalId: string) => Promise<unknown>
+  /** Told of each approval the person answered here, for a host that marks elsewhere what waits. */
+  onAnswered?: (approvalId: string) => void
   /** Opens a child job's own session in Dev. Absent where the host has no Dev view. */
   openSession?: (runtimeSessionId: string) => void
 }>

@@ -1,12 +1,17 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto'
 import { promisify } from 'node:util'
+import { gunzip, gzip } from 'node:zlib'
 
 const MAGIC = 'adea-local-home'
-const VERSION = 1
-const MAX_TEXT_BYTES = 4 * 1024 * 1024
-const HOME_BACKUP_MAX_BYTES = 6 * 1024 * 1024
-export const HOME_BACKUP_MAX_ROWS = 10_000
+/** What fits is written as version 1, which every released app restores. */
+const SMALL = { version: 1, rows: 10_000, textBytes: 4 * 1024 * 1024 } as const
+/** A larger Home: the same payload, compressed before it is encrypted. */
+const LARGE = { version: 2, textBytes: 64 * 1024 * 1024 } as const
+export const HOME_BACKUP_MAX_BYTES = 32 * 1024 * 1024
+export const HOME_BACKUP_MAX_ROWS = 100_000
 const deriveKey = promisify(scrypt)
+const compress = promisify(gzip)
+const expand = promisify<Buffer, { maxOutputLength: number }, Buffer>(gunzip)
 const B64 = /^[A-Za-z0-9_-]+$/
 
 export class HomeBackupError extends Error {
@@ -56,25 +61,37 @@ function bytes(value: unknown, size?: number): Buffer {
   return result
 }
 
+/** Whether every list in the payload is short enough for version 1. */
+function shortLists(payload: unknown): boolean {
+  if (Array.isArray(payload)) return payload.length <= SMALL.rows && payload.every(shortLists)
+  if (typeof payload !== 'object' || payload === null) return true
+  return Object.values(payload).every(shortLists)
+}
+
 export async function encryptHomeBackup(payload: unknown, passphrase: unknown): Promise<string> {
   const secret = password(passphrase)
-  const clear = JSON.stringify(payload)
-  if (Buffer.byteLength(clear) > MAX_TEXT_BYTES) throw new HomeBackupError('too_large')
+  const clear = Buffer.from(JSON.stringify(payload))
+  if (clear.length > LARGE.textBytes) throw new HomeBackupError('too_large')
+  const small = clear.length <= SMALL.textBytes && shortLists(payload)
+  const { version } = small ? SMALL : LARGE
+  const content = small ? clear : await compress(clear)
   const salt = randomBytes(16)
   const nonce = randomBytes(12)
   const key = (await deriveKey(secret, salt, 32)) as Buffer
   try {
     const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 })
-    cipher.setAAD(Buffer.from(`${MAGIC}/${VERSION}`))
-    const data = Buffer.concat([cipher.update(clear, 'utf8'), cipher.final()])
-    return JSON.stringify({
+    cipher.setAAD(Buffer.from(`${MAGIC}/${version}`))
+    const data = Buffer.concat([cipher.update(content), cipher.final()])
+    const file = JSON.stringify({
       format: MAGIC,
-      version: VERSION,
+      version,
       salt: salt.toString('base64url'),
       nonce: nonce.toString('base64url'),
       data: data.toString('base64url'),
       tag: cipher.getAuthTag().toString('base64url'),
     })
+    if (file.length > HOME_BACKUP_MAX_BYTES) throw new HomeBackupError('too_large')
+    return file
   } finally {
     key.fill(0)
   }
@@ -91,19 +108,25 @@ export async function decryptHomeBackup(file: unknown, passphrase: unknown): Pro
     return invalid()
   }
   if (payload.format !== MAGIC || !Number.isSafeInteger(payload.version)) return invalid()
-  if (payload.version !== VERSION) throw new HomeBackupError('version')
+  const { version } = payload
+  if (version !== SMALL.version && version !== LARGE.version) throw new HomeBackupError('version')
   if (Object.keys(payload).length !== 6) return invalid()
   const salt = bytes(payload.salt, 16)
   const nonce = bytes(payload.nonce, 12)
   const data = bytes(payload.data)
   const tag = bytes(payload.tag, 16)
-  if (data.length > MAX_TEXT_BYTES) throw new HomeBackupError('too_large')
+  if (version === SMALL.version && data.length > SMALL.textBytes)
+    throw new HomeBackupError('too_large')
   const key = (await deriveKey(secret, salt, 32)) as Buffer
   try {
     const cipher = createDecipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 })
-    cipher.setAAD(Buffer.from(`${MAGIC}/${VERSION}`))
+    cipher.setAAD(Buffer.from(`${MAGIC}/${version}`))
     cipher.setAuthTag(tag)
-    const decoded = Buffer.concat([cipher.update(data), cipher.final()])
+    const content = Buffer.concat([cipher.update(data), cipher.final()])
+    const decoded =
+      version === SMALL.version
+        ? content
+        : await expand(content, { maxOutputLength: LARGE.textBytes })
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(decoded)) as unknown
   } catch {
     return invalid()

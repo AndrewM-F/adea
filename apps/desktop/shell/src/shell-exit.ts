@@ -60,6 +60,46 @@ export function stopAppLauncher(
   } catch {}
 }
 
+const QUIT_GRACE_SECONDS = 12
+/** Watches each process given as an argument, and kills what is still there after the grace. */
+const KILL_AFTER_QUIT = `for pid; do (
+  left=$GRACE
+  while kill -0 "$pid"; do
+    if [ "$left" -le 0 ]; then kill -9 "$pid"; exit; fi
+    left=$((left - 1))
+    sleep 1
+  done
+) & done`
+
+/**
+ * A native quit cannot wait for a process that ignores SIGTERM, so a small shell that outlives this
+ * one does. A process that ends meanwhile is not looked for again: its pid may be another's by then.
+ */
+export function killAfterQuit(
+  pids: readonly (number | undefined)[],
+  graceSeconds = QUIT_GRACE_SECONDS
+): void {
+  // Windows has no SIGTERM to ignore: a stop there ends the process at once.
+  if (process.platform === 'win32') return
+  const left = pids.filter((pid): pid is number => {
+    if (pid === undefined || pid <= 1) return false
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  })
+  if (left.length === 0) return
+  try {
+    Bun.spawn(['/bin/sh', '-c', KILL_AFTER_QUIT, 'sh', ...left.map(String)], {
+      cwd: '/',
+      env: { PATH: '/usr/bin:/bin', GRACE: String(graceSeconds) },
+      detached: true,
+      stdio: ['ignore', 'ignore', 'ignore'],
+    }).unref()
+  } catch {}
+}
+
 export type ShellExitOptions = Readonly<{
   /** Stops owned processes and resolves after their bounded drain. */
   stopOwned: () => void | Promise<unknown>

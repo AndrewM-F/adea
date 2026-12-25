@@ -20,6 +20,7 @@ import {
   decryptHomeBackup,
   encryptHomeBackup,
   HomeBackupError,
+  HOME_BACKUP_MAX_BYTES,
   HOME_BACKUP_MAX_ROWS,
   invalid,
   object,
@@ -370,6 +371,17 @@ type HomeBackupOptions = Readonly<{
 export function createHomeBackup(options: HomeBackupOptions) {
   const { store } = options
   let busy = false
+  /** A file on its way in: one call carries far less than a whole backup. */
+  let received: { parts: string[]; size: number } | undefined
+  function receive(part: number, content: string): void {
+    if (part === 0) received = { parts: [], size: 0 }
+    if (!received || part !== received.parts.length) return invalid()
+    received.parts.push(content)
+    received.size += content.length
+    if (received.size <= HOME_BACKUP_MAX_BYTES) return
+    received = undefined
+    throw new HomeBackupError('too_large')
+  }
   async function history(workspaceId: string): Promise<RestoredDevHistory> {
     const encoded = store.restoredHomeHistory(workspaceId)
     if (!encoded) return { projects: [], sessions: [] }
@@ -392,7 +404,7 @@ export function createHomeBackup(options: HomeBackupOptions) {
     try {
       const request = object(input)
       const workspaceId = id(request.workspaceId)
-      const operation = oneOf(request.operation, ['export', 'restore', 'history'])
+      const operation = oneOf(request.operation, ['export', 'send', 'restore', 'history'])
       const access = await options.authorize?.(workspaceId).catch(() => undefined)
       if (!access) throw new HomeBackupError('unavailable')
       access.assertCurrent()
@@ -400,6 +412,10 @@ export function createHomeBackup(options: HomeBackupOptions) {
         const data = await history(workspaceId)
         access.assertCurrent()
         return data
+      }
+      if (operation === 'send') {
+        receive(number(request.part, 0), text(request.content, HOME_BACKUP_MAX_BYTES))
+        return null
       }
       const device = options.deviceHistory?.(access.scope)
       if (operation === 'export') {
@@ -555,17 +571,19 @@ export function createHomeBackup(options: HomeBackupOptions) {
             })
           )
         }
-        const file = await encryptHomeBackup(
+        const exported = await encryptHomeBackup(
           decode({ projects, channels, messages, turns, sessions: [...sessions.values()] }),
           request.passphrase
         )
         access.assertCurrent()
         return {
-          file,
+          file: exported,
           ...(omittedChats > 0 ? { omittedChats } : {}),
           ...(unreadableMessages > 0 ? { unreadableMessages } : {}),
         }
       }
+      const file = request.file ?? received?.parts.join('')
+      received = undefined
       if (
         store.hasHomeBackupData(workspaceId) ||
         device?.projects.length ||
@@ -573,7 +591,7 @@ export function createHomeBackup(options: HomeBackupOptions) {
         (await options.roamHistory?.()?.chats(workspaceId))?.length
       )
         throw new HomeBackupError('not_empty')
-      const data = decode(await decryptHomeBackup(request.file, request.passphrase))
+      const data = decode(await decryptHomeBackup(file, request.passphrase))
       const restored: StoredMessage[] = []
       for (const row of data.messages) {
         const sender: MessageSenderRef =

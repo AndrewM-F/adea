@@ -19,7 +19,8 @@
 // Claude runs in its default permission mode, unless the person turned permission prompts off
 // (Settings › Harnesses › Skip permission prompts): then `bypassPermissions`. In the default mode
 // Claude asks this driver before a tool that needs approval (`--permission-prompt-tool stdio`: a
-// `can_use_tool` control request). While the host observes the connection the request is held and
+// `can_use_tool` control request); with prompts off only what needs the person still comes this way.
+// While the host observes the connection the request is held and
 // handed on as a `permission_request` update, as the ACP driver does, and the host's answer
 // (`answerPermission`) allows or denies that one use, unless Claude takes the request back first
 // (`control_cancel_request`, handed on as `permission_withdrawn`); unobserved, it is denied at once,
@@ -129,8 +130,10 @@ export function claudeStreamArgv(executable: string, launch: ClaudeLaunch): stri
     ...ARGV,
     '--permission-mode',
     launch.skipPermissions === true ? 'bypassPermissions' : 'default',
-    // Claude asks this driver before a tool that needs approval, instead of refusing it unasked.
-    ...(launch.skipPermissions === true ? [] : ['--permission-prompt-tool', 'stdio']),
+    // Claude asks this driver before a tool that needs approval, instead of refusing it unasked. Also
+    // with prompts skipped: tools then run unasked, but without it Claude drops `AskUserQuestion`.
+    '--permission-prompt-tool',
+    'stdio',
     ...claudeSettingsArgs(launch),
     ...claudeMcpArgs(launch),
     ...harnessLaunchArgs('claude-code', launch),

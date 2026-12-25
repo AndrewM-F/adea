@@ -148,6 +148,12 @@ describe.skipIf(!connectionUrl)('every job the lead spins off is a Task', () => 
         'task.cancelled',
       ])
     )
+
+    // An answer read before the job ended and landing after it moves nothing back.
+    expect(await record([job(1, 'running'), job(2, 'awaiting_input')])).toBe(0)
+    expect(
+      await getTaskForUser(connection.db, f.workspace.id, first.id, f.owner.principal)
+    ).toMatchObject({ job: { state: 'completed' }, lifecycleState: 'in_review' })
   })
 
   test('a task the person finished keeps its place while the job reports on', async () => {

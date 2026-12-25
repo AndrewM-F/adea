@@ -28,7 +28,7 @@ import { PromptTemplatesSettings } from './prompt-templates-ui'
 import { focusSettingsSection, keepSettingsFocus } from './settings-focus'
 import { keyedRows } from './keyed-rows'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
-import { notifyError } from '@adea-ai/app-ui/lib/notify'
+import { dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
 import {
   defaultWorkspacePreferences,
   type CapabilitySnapshot,
@@ -336,6 +336,8 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
   let disposed = false
   onCleanup(() => {
     disposed = true
+    // Its Try again reads for this panel only.
+    dismissNotice('settings-load')
   })
   let marker: HTMLDivElement | undefined
   onSettled(() => {
@@ -367,7 +369,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
     }
   }
 
-  onSettled(() => {
+  const loadSettings = () =>
     void props.services?.settings
       ?.load()
       .then((loaded) => {
@@ -375,8 +377,25 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       })
       .catch(() => {
         if (disposed) return
-        notifyError('Couldn’t load settings. Try again.', { key: 'settings-load' })
+        notifyError('Couldn’t load settings', {
+          key: 'settings-load',
+          action: () => (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                dismissNotice('settings-load')
+                loadSettings()
+              }}
+            >
+              Try again
+            </Button>
+          ),
+        })
       })
+
+  onSettled(() => {
+    loadSettings()
     if (props.section === 'machine-permissions') void refreshCapabilities(false)
     const privateContent = props.services?.privateContent
     const health = privateContent?.health?.bind(privateContent)

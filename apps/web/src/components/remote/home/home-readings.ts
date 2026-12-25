@@ -100,8 +100,11 @@ export function createHomeReadings() {
   }
   onNoticeArrived(refresh)
   const busy = createMemo(() => all.some((reading) => reading.busy()))
-  /** The oldest reading on the page: nothing shown is older than this. */
+  /** A list has not come in yet. */
+  const waiting = createMemo(() => all.some((entry) => entry.state() === 'loading'))
+  /** The oldest reading on the page: nothing shown is older than this. None until all came in. */
   const readAt = createMemo(() => {
+    if (waiting()) return undefined
     const times = all.flatMap((reading) => reading.readAt() ?? [])
     return times.length ? Math.min(...times) : undefined
   })
@@ -135,7 +138,7 @@ export function createHomeReadings() {
     }
   })
 
-  return { ...readings, now, refresh, busy, readAt, stale, signedOut }
+  return { ...readings, now, refresh, busy, waiting, readAt, stale, signedOut }
 }
 
 export type HomeReadings = ReturnType<typeof createHomeReadings>

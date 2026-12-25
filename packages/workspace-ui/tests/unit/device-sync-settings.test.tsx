@@ -491,7 +491,7 @@ describe('device sync settings', () => {
     await waitFor(() => recordedTitles().length > 0, 'the load failure')
     // Nothing was saved, so nothing is announced as a failed save.
     expect(text(unread)).not.toContain('could not be saved')
-    expect(recordedTitles()).toEqual(['Couldn’t load settings. Try again.'])
+    expect(recordedTitles()).toEqual(['Couldn’t load settings'])
     clearRecordedToasts()
 
     offline = false

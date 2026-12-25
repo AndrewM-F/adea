@@ -1295,11 +1295,16 @@ export type LeadJobObservation = Readonly<{
   title?: string
 }>
 
+/** States a job never leaves (`manual_intervention` it does: the person lets it go on). */
+const ENDED_JOB: ReadonlySet<TaskLeadJobState> = new Set(['completed', 'failed', 'cancelled'])
+
 /** What an observed job changes on its recorded task, or null when the task already says it. */
 function leadJobChange(
   row: typeof tasks.$inferSelect,
   job: LeadJobObservation
 ): Readonly<{ move: boolean; retitle: boolean }> | null {
+  // An answer read before the job ended and landing after it says nothing new.
+  if (row.leadJobState && ENDED_JOB.has(row.leadJobState) && !ENDED_JOB.has(job.state)) return null
   const target = leadJobLifecycle(job.state)
   // The same state again is no news: whoever moved the task since keeps it where they put it.
   const move =

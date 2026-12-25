@@ -716,13 +716,23 @@ describe('reading the sources', () => {
     )
     expect(read.sessionsFailed).toBe(true)
     expect(read.running).toBeUndefined()
-    // Without the terminals what runs is known, and what waits is not.
+    // An agent may be working in a terminal, so without them nothing found is not nothing running.
     const partly = await readHomeDevSources(
       fakeRuntime({ 'dev.terminal.list': () => failed('not_ready') }),
       { now: NOW }
     )
-    expect(partly).toMatchObject({ sessionsFailed: true, running: [] })
+    expect(partly.sessionsFailed).toBe(true)
+    expect(partly.running).toBeUndefined()
     expect(partly.attention).toBeUndefined()
+    const working = await readHomeDevSources(
+      fakeRuntime({
+        'dev.harness.runs': () => items([run('s1', 'working')]),
+        'dev.session.list': () => items(catalog.sessions),
+        'dev.terminal.list': () => failed('not_ready'),
+      }),
+      { now: NOW }
+    )
+    expect(working.running?.map((row) => row.id)).toEqual(['s1'])
     expect((await readHomeDevSources(fakeRuntime({}), { now: NOW })).sessionsFailed).toBeUndefined()
     const none = { ...fakeRuntime({}), state: () => ({ status: 'unavailable' }) } as never
     expect((await readHomeDevSources(none, { now: NOW })).sessionsFailed).toBeUndefined()
