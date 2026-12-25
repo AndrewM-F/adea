@@ -16,7 +16,7 @@
 //
 //   ADEA_CHAT_SOAK_DURATION_MS     wall clock (default 20000; 86400000 for the 24-hour record)
 //   ADEA_CHAT_SOAK_CONVERSATIONS   concurrent conversations (default 6)
-//   ADEA_CHAT_SOAK_SAMPLE_MS       sampling interval (default: duration / 120, at least 250)
+//   ADEA_CHAT_SOAK_SAMPLE_MS       sampling interval (default: duration / 120, from 250 to 600000)
 //   ADEA_CHAT_SOAK_SMALL_BOUNDS=1  hold 600 events (120 a session) instead of the production
 //                                  5,000 (1,000), so a short smoke run reaches its steady state;
 //                                  the summary names the bounds, and the 24-hour record must not
@@ -89,13 +89,15 @@ function envNumber(name: string, fallback: number, min: number, max: number): nu
   return value
 }
 
+// The default interval stays within the limit too: a 24-hour run divided by 120 is 720 s.
+const MAX_SAMPLE_MS = 600_000
 const durationMs = envNumber('ADEA_CHAT_SOAK_DURATION_MS', 20_000, 1_000, 86_400_000)
 const conversations = envNumber('ADEA_CHAT_SOAK_CONVERSATIONS', 6, 1, 64)
 const sampleMs = envNumber(
   'ADEA_CHAT_SOAK_SAMPLE_MS',
-  Math.max(250, Math.floor(durationMs / 120)),
+  Math.min(MAX_SAMPLE_MS, Math.max(250, Math.floor(durationMs / 120))),
   50,
-  600_000
+  MAX_SAMPLE_MS
 )
 const smallBounds = process.env.ADEA_CHAT_SOAK_SMALL_BOUNDS === '1'
 const eventBounds: EventBounds = smallBounds
