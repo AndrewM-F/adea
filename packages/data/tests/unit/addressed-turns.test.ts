@@ -10,6 +10,7 @@ import {
   addressedTurnMutationOptions,
   addressedTurnQueryKeys,
   addressedTurnQueryOptions,
+  addressedTurnRefetchInterval,
   advanceAddressedTurn,
   applyAddressedTurnReplay,
   foldAddressedTurnCache,
@@ -434,6 +435,53 @@ describe('turn predicates', () => {
 })
 
 const denied = (status = 404) => new ApiClientError('unavailable', status, 'unavailable')
+
+describe('how often live turns are read again', () => {
+  const running = () => turn({ state: 'dispatching', dispatched: true })
+  const answer = turn({ state: 'responded' })
+
+  test('the wait doubles from 3 to 30 seconds while nothing changes, and starts over on news', async () => {
+    const queryClient = new QueryClient()
+    let served = [running()]
+    const client = {
+      listAddressedTurns: async () => ({ nextAfter: null, turns: served }),
+    } as never
+    const options = addressedTurnQueryOptions.list(client, 'ws', 'channel-pace')
+    const read = async () => {
+      await queryClient.fetchQuery({ ...options, staleTime: 0 })
+      const data = queryClient.getQueryData<AddressedTurnReplay>(options.queryKey)
+      return options.refetchInterval({ state: { data, status: 'success' } })
+    }
+    const waits: (number | false)[] = []
+    for (let index = 0; index < 7; index += 1) waits.push(await read())
+    expect(waits).toEqual([3_000, 6_000, 12_000, 24_000, 30_000, 30_000, 30_000])
+    served = [...served, running()]
+    expect(await read()).toBe(3_000)
+    // A failed read waits longest: a database that refuses is not asked every three seconds.
+    const data = queryClient.getQueryData<AddressedTurnReplay>(options.queryKey)
+    expect(options.refetchInterval({ state: { data, status: 'error' } })).toBe(30_000)
+    served = [answer]
+    expect(await read()).toBe(false)
+  })
+
+  test('a window left open on a running turn reads it about 120 times an hour', () => {
+    let reads = 0
+    for (let elapsed = 0; elapsed < 3_600_000; reads += 1)
+      elapsed += addressedTurnRefetchInterval({
+        turns: [running()],
+        unchangedReads: reads,
+      }) as number
+    expect(reads).toBeLessThanOrEqual(125)
+  })
+
+  test('a turn that never started, or none live, is not read quickly', () => {
+    const unstarted = turn({ state: 'claimed', dispatched: false })
+    expect(addressedTurnRefetchInterval({ turns: [unstarted] })).toBe(30_000)
+    expect(addressedTurnRefetchInterval({ turns: [unstarted, running()] })).toBe(3_000)
+    expect(addressedTurnRefetchInterval({ turns: [answer] })).toBe(false)
+    expect(addressedTurnRefetchInterval(undefined)).toBe(false)
+  })
+})
 
 describe('addressedTurnQueryOptions.list', () => {
   const key = addressedTurnQueryKeys.list('ws', 'channel-1')

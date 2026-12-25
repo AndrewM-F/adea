@@ -6,6 +6,7 @@ import type {
   ApiAddressedTurnResponse,
   ApiAddressedTurnState,
 } from '@adea-ai/api-client'
+import { pageIdle } from '@adea-ai/state/visible-interval'
 import { type QueryClient, useQueryClient } from '@tanstack/solid-query'
 import { useMutation, useQuery } from './use-query'
 import { audienceEpochNow } from './audience-epoch'
@@ -34,8 +35,10 @@ let readClock = 0
 export const ADDRESSED_TURN_REPLAY_PAGE_CAP = 25
 const ADDRESSED_TURN_PAGE_SIZE = 200
 
-/** How often live turns are re-read when no event has arrived. */
+/** How soon live turns are read again after a read that found something new. */
 export const ADDRESSED_TURN_LIVE_REFETCH_INTERVAL_MS = 3_000
+/** The slowest that live turns are read again: nothing has changed for a while, or a read failed. */
+export const ADDRESSED_TURN_QUIET_REFETCH_INTERVAL_MS = 30_000
 
 /** A turn can still change: it was claimed or dispatched and has no outcome yet. */
 export function isLiveAddressedTurn(turn: Pick<ApiAddressedTurn, 'state'>): boolean {
@@ -50,6 +53,30 @@ export function isUnstartedAddressedTurn(
   turn: Pick<ApiAddressedTurn, 'dispatched' | 'state'>
 ): boolean {
   return turn.state === 'claimed' && !turn.dispatched
+}
+
+/**
+ * How long until the turns are read again, or false with none live. The channel's events (a message,
+ * an answer) read them at once, so this only catches what has no event. Every read costs the hosted
+ * database's daily quota, so the wait doubles while nothing changes, from 3 to 30 seconds: a turn
+ * that runs for long, waits for a person or never ends must not be read every three seconds for as
+ * long as a window is open. A turn that never started waits for a person from the start.
+ */
+export function addressedTurnRefetchInterval(
+  replay: Pick<AddressedTurnReplay, 'turns' | 'unchangedReads'> | undefined,
+  failed = false
+): number | false {
+  const live = replay?.turns.filter(isLiveAddressedTurn) ?? []
+  if (live.length === 0) return false
+  const wait =
+    failed || live.every(isUnstartedAddressedTurn)
+      ? ADDRESSED_TURN_QUIET_REFETCH_INTERVAL_MS
+      : Math.min(
+          ADDRESSED_TURN_LIVE_REFETCH_INTERVAL_MS * 2 ** Math.min(replay?.unchangedReads ?? 0, 10),
+          ADDRESSED_TURN_QUIET_REFETCH_INTERVAL_MS
+        )
+  // Nobody has touched the page for ten minutes: ten times slower, as every other list.
+  return pageIdle() ? wait * 10 : wait
 }
 
 const STATE_RANK: Readonly<Record<ApiAddressedTurnState, number>> = {
@@ -167,6 +194,8 @@ export type AddressedTurnReplay = Readonly<{
   unavailable?: boolean
   /** Order in which reads began (this module's counter); set on a fresh read. */
   readSeq?: number
+  /** How many reads in a row, up to this one, answered the turns already held. */
+  unchangedReads?: number
   /**
    * On an unavailable cache: reads that began at or before this point cannot restore turns, only a read
    * that began after the denial was recorded can. Set when the denial is written.
@@ -273,17 +302,35 @@ export function foldAddressedTurnCache(
     if (times.has(arrival.createdAt)) ambiguousOrder = true
     times.add(arrival.createdAt)
   }
+  const turns = incoming.complete
+    ? applyAddressedTurnReplay(current.turns, incoming.turns, heldAtStart)
+    : foldAddressedTurns(current.turns, incoming.turns)
+  // Only a read (it carries a number) can find nothing new; an answer to a request starts over.
+  const unchanged = incoming.readSeq !== undefined && sameAddressedTurns(current.turns, turns)
   return {
     appendOnly: incoming.appendOnly,
     complete: incoming.complete && !ambiguousOrder,
     conversationAudienceEpoch: incoming.conversationAudienceEpoch,
     heldAtStart: incoming.heldAtStart,
     unavailable: false,
-    turns: incoming.complete
-      ? applyAddressedTurnReplay(current.turns, incoming.turns, heldAtStart)
-      : foldAddressedTurns(current.turns, incoming.turns),
+    unchangedReads: unchanged ? (current.unchangedReads ?? 0) + 1 : 0,
+    turns,
   }
 }
+
+const sameAddressedTurns = (held: readonly ApiAddressedTurn[], next: readonly ApiAddressedTurn[]) =>
+  held.length === next.length &&
+  held.every((turn, index) => {
+    const other = next[index]!
+    return (
+      turn.causalId === other.causalId &&
+      turn.state === other.state &&
+      turn.dispatched === other.dispatched &&
+      turn.updatedAt === other.updatedAt &&
+      turn.leadTurnIntentId === other.leadTurnIntentId &&
+      turn.responseMessageId === other.responseMessageId
+    )
+  })
 
 export const addressedTurnQueryOptions = {
   list: (client: AgentHqApiClient, workspaceId?: string, channelId?: string) => ({
@@ -328,10 +375,9 @@ export const addressedTurnQueryOptions = {
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
     // Reads never start work, so polling live turns is safe; it stops the moment none are live.
-    refetchInterval: (query: { state: { data: AddressedTurnReplay | undefined } }) =>
-      query.state.data?.turns.some(isLiveAddressedTurn)
-        ? ADDRESSED_TURN_LIVE_REFETCH_INTERVAL_MS
-        : (false as const),
+    refetchInterval: (query: {
+      state: { data: AddressedTurnReplay | undefined; status?: string }
+    }) => addressedTurnRefetchInterval(query.state.data, query.state.status === 'error'),
   }),
 }
 

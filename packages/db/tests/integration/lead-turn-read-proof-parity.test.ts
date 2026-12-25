@@ -31,6 +31,7 @@ import {
   createLeadTurn,
   listRecentLeadTurnsForChannel,
   proveHistoricalLeadTurnReads,
+  readLeadTurnAtOnce,
   withHistoricalLeadTurn,
 } from '../../src/lead-turns'
 import * as schema from '../../src/schema'
@@ -134,6 +135,8 @@ describe.skipIf(!connectionUrl)('lead turn read proof: set proof parity', () => 
   }
 
   const seen = new Map<string, number>()
+  /** Turns read without the full proof, by conversation. */
+  const atOnceReads = new Map<string, number>()
 
   /**
    * Every principal's set proof of `channelIntents` matches the single read of each, and every id
@@ -155,6 +158,24 @@ describe.skipIf(!connectionUrl)('lead turn read proof: set proof parity', () => 
       for (const id of channelIntents) {
         const expected = await oracle(workspaceId, id, principal)
         expect([label, name, id, proved.get(id)]).toEqual([label, name, id, expected])
+        // The read without the full proof only ever agrees: it answers a turn the single read
+        // answers, and leaves everything else to it.
+        const atOnce = await readLeadTurnAtOnce(db(), workspaceId, id, principal)
+        if (atOnce) {
+          expect([label, name, id, expected]).toEqual([
+            label,
+            name,
+            id,
+            {
+              dispatchKey: atOnce.intent.dispatchKey,
+              intentId: atOnce.intent.id,
+              messageId: atOnce.intent.messageId,
+            },
+          ])
+          atOnceReads.set(channelId, (atOnceReads.get(channelId) ?? 0) + 1)
+        } else if (label === 'created')
+          // Every trigger is a top-level message here, so it leaves no readable turn out.
+          expect([label, name, id, expected]).toEqual([label, name, id, 'Lead turn unavailable'])
         const kind = typeof expected === 'string' ? expected : 'readable'
         seen.set(kind, (seen.get(kind) ?? 0) + 1)
       }
@@ -411,6 +432,8 @@ describe.skipIf(!connectionUrl)('lead turn read proof: set proof parity', () => 
     expect(seen.get('readable')).toBeGreaterThan(0)
     expect(seen.get('Lead turn unavailable')).toBeGreaterThan(0)
     expect(seen.get('Lead turn version conflict')).toBeGreaterThan(0)
+    expect(atOnceReads.get(topic.id)).toBeGreaterThan(0)
+    expect(atOnceReads.get(channelId)).toBeGreaterThan(0)
   }, 240_000)
 
   test('a full page of twenty turns costs a fixed few statements', async () => {

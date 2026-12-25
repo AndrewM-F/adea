@@ -1488,6 +1488,104 @@ export async function readDirectLeadTurnAtOnce(
 }
 
 /**
+ * The `read` proof of `withHistoricalLeadTurn` for an active group, in two statements: a turn on a
+ * top-level message, in a group outside any project. An open group polls its running turn, and the
+ * full proof costs fifteen statements each time. The first statement reads the turn with the
+ * reader's workspace membership and participant row; the second reads the reader's audience grant and
+ * join point (`groupHistoryAccessByUser`, which every group read uses) after it, so access taken
+ * away in between still refuses.
+ *
+ * Like `readDirectLeadTurnAtOnce` it only ever says yes, and only where the full proof would.
+ */
+async function readGroupLeadTurnAtOnce(
+  database: Database,
+  workspaceId: string,
+  intentId: string,
+  principal: UserPrincipalRef
+) {
+  const [row] = await database
+    .select({
+      intent: leadTurnIntents,
+      runtime: leadTurnRuntime,
+      controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId,
+      sequence: messages.sequence,
+      refused: sql<boolean>`exists (select 1 from ${leadPublicationRefusals} where ${leadPublicationRefusals.intentId} = ${leadTurnIntents.id})`,
+    })
+    .from(leadTurnIntents)
+    .innerJoin(
+      workspaces,
+      and(eq(workspaces.id, leadTurnIntents.workspaceId), isNull(workspaces.deletedAt))
+    )
+    .innerJoin(
+      workspaceMemberships,
+      and(
+        eq(workspaceMemberships.workspaceId, workspaces.id),
+        eq(workspaceMemberships.userId, principal.userId)
+      )
+    )
+    .innerJoin(
+      channels,
+      and(
+        eq(channels.id, leadTurnIntents.channelId),
+        eq(channels.workspaceId, workspaces.id),
+        eq(channels.kind, 'group'),
+        eq(channels.lifecycleState, 'active'),
+        isNull(channels.taskId),
+        isNull(channels.projectId)
+      )
+    )
+    .innerJoin(
+      channelParticipants,
+      and(
+        eq(channelParticipants.workspaceId, workspaces.id),
+        eq(channelParticipants.channelId, channels.id),
+        eq(channelParticipants.principalKind, 'user'),
+        eq(channelParticipants.userId, principal.userId)
+      )
+    )
+    .innerJoin(
+      messages,
+      and(
+        eq(messages.id, leadTurnIntents.messageId),
+        eq(messages.workspaceId, workspaces.id),
+        eq(messages.channelId, channels.id),
+        eq(messages.senderUserId, leadTurnIntents.actorUserId),
+        isNull(messages.deletedAt),
+        isNull(messages.replyToMessageId),
+        isNull(messages.threadRootMessageId)
+      )
+    )
+    .leftJoin(leadTurnRuntime, eq(leadTurnRuntime.intentId, leadTurnIntents.id))
+    .where(and(eq(leadTurnIntents.id, intentId), eq(leadTurnIntents.workspaceId, workspaceId)))
+    .limit(1)
+  if (!row) return undefined
+  const history = (
+    await groupHistoryAccessByUser(database, principal.userId, liveLeadClock(), workspaceId)
+  ).get(row.intent.channelId)
+  if (!history || !(history.includesEarlierHistory || row.sequence >= history.joinedSequence))
+    return undefined
+  return {
+    controlPlaneWorkspaceId: row.controlPlaneWorkspaceId,
+    intent: row.intent,
+    refused: row.refused,
+    runtime: row.runtime ?? undefined,
+  }
+}
+
+/** A polled turn without the full proof, where its conversation allows it: direct, or a group read. */
+export async function readLeadTurnAtOnce(
+  database: Database,
+  workspaceId: string,
+  intentId: string,
+  principal: UserPrincipalRef,
+  purpose: 'cancel' | 'effect' | 'read' = 'read'
+) {
+  const direct = await readDirectLeadTurnAtOnce(database, workspaceId, intentId, principal, purpose)
+  if (direct || purpose !== 'read') return direct
+  return readGroupLeadTurnAtOnce(database, workspaceId, intentId, principal)
+}
+
+/**
  * The `bind` proof of `withHistoricalLeadTurn` for a dispatched turn, as the condition of the one
  * statement that records what its machine observed: true only where `readDirectLeadTurnAtOnce`
  * answers `read` for a dispatched turn, which in a direct conversation is all that `bind` asks.

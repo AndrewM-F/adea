@@ -1,11 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import type { UserPrincipalRef } from '@adea-ai/types'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
-import {
-  readDirectLeadTurnAtOnce,
-  withAuthorizedLeadTurn,
-  withHistoricalLeadTurn,
-} from './lead-turns'
+import { readLeadTurnAtOnce, withAuthorizedLeadTurn, withHistoricalLeadTurn } from './lead-turns'
 import { leadTurnRuntime } from './schema/lead-turn-runtime'
 import { leadPublicationRefusals } from './schema/lead-publication-refusals'
 import { leadChildPublications } from './schema/lead-child-publications'
@@ -116,7 +112,7 @@ export async function readLeadPublicationRefusals(
   intentId: string,
   reader: UserPrincipalRef
 ) {
-  const direct = await readDirectLeadTurnAtOnce(database, workspaceId, intentId, reader)
+  const direct = await readLeadTurnAtOnce(database, workspaceId, intentId, reader)
   if (direct && !direct.refused) return []
   return withHistoricalLeadTurn(
     database,

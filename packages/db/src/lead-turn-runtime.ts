@@ -16,7 +16,7 @@ import { parseRequestedPayer, parseRequestedRoleModelSelections } from './lead-m
 import { assertLeadTurnNotFenced } from './lead-turn-rollback'
 import {
   directDispatchedTurnProof,
-  readDirectLeadTurnAtOnce,
+  readLeadTurnAtOnce,
   recentDirectLeadTurnsAtOnce,
   withAuthorizedLeadTurn,
   withHistoricalLeadTurn,
@@ -180,7 +180,7 @@ export async function resolveLeadTurnAuthority(
     intent: typeof leadTurnIntents.$inferSelect,
     controlPlaneWorkspaceId: string
   ) => leadTurnAuthority(workspaceId, intent, controlPlaneWorkspaceId)
-  const direct = await readDirectLeadTurnAtOnce(database, workspaceId, intentId, principal, purpose)
+  const direct = await readLeadTurnAtOnce(database, workspaceId, intentId, principal, purpose)
   if (direct) return authority(direct.intent, direct.controlPlaneWorkspaceId)
   return purpose === 'effect'
     ? withAuthorizedLeadTurn(
@@ -230,7 +230,7 @@ export async function readLeadTurnRuntime(
   principal: UserPrincipalRef,
   purpose: LeadTurnAuthorityPurpose = 'read'
 ) {
-  const direct = await readDirectLeadTurnAtOnce(database, workspaceId, intentId, principal, purpose)
+  const direct = await readLeadTurnAtOnce(database, workspaceId, intentId, principal, purpose)
   if (direct) return direct.runtime && summary(direct.runtime, direct.intent.messageId)
   return purpose === 'effect'
     ? withAuthorizedLeadTurn(database, workspaceId, intentId, principal, true, (tx, intent) =>
@@ -338,8 +338,9 @@ export async function readLeadTurnStatusRecord(
   intentId: string,
   principal: UserPrincipalRef
 ) {
-  // A polled turn in a direct conversation takes one statement; everything else the full proof.
-  const direct = await readDirectLeadTurnAtOnce(database, workspaceId, intentId, principal)
+  // A polled turn takes one statement in a direct conversation and three in a group; everything
+  // else takes the full proof.
+  const direct = await readLeadTurnAtOnce(database, workspaceId, intentId, principal)
   if (direct && !direct.refused)
     return {
       authority: leadTurnAuthority(workspaceId, direct.intent, direct.controlPlaneWorkspaceId),
