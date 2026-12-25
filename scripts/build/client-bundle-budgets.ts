@@ -1283,11 +1283,15 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // raw / +2,677 gzip / +4 files; startup +20 raw). Raw caps are the measured build; the total's gzip
   // adds the 459-byte macOS gap and rounds up to 256 bytes. A failed answer that comes back in Home
   // and Notifications, and the Runs list's reason for no Resume, add 891 raw / 307 gzip (startup +216).
+  // Why an explicit lead turn start ended (Dec 25, adea#454): a bounded record of the step and code,
+  // in the chat's diagnostics. Measured on Linux with `bun apps/desktop/scripts/client.ts` over main
+  // 3271605: Chat 357,483 raw (+425 over its cap); total, startup and Chat gzip stay within theirs.
+  // Chat's raw is set to the measured build.
   total: { rawBytes: 9_220_013, gzipBytes: 3_136_256, fileCount: 756 },
   startup: { rawBytes: 1_430_538, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
-    chat: { rawBytes: 357_058, gzipBytes: 135_321 },
+    chat: { rawBytes: 357_483, gzipBytes: 135_321 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
     devShell: { rawBytes: 516_890, gzipBytes: 189_850 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
