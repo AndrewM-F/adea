@@ -23,6 +23,7 @@
  * the database listing.
  */
 import type { UserPrincipalRef } from '@adea-ai/types'
+import { isRecord } from './is-record'
 
 /** Bounded reads: a candidate list never becomes an enumeration surface. */
 export const GROUP_AGENT_CANDIDATE_LIMITS = Object.freeze({
@@ -62,10 +63,6 @@ export type GroupAgentCandidateListing = Readonly<{
   grantsEnlistment: false
   status: 'available' | 'unavailable'
 }>
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /**
  * Parse an untrusted candidate-scope request.

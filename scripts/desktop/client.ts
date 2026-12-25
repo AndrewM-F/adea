@@ -17,6 +17,7 @@ import {
 } from '../../apps/desktop/scripts/cloud-config.ts'
 import { hostCommandEffect } from '../tooling/host-command.ts'
 import { type HostOperationFailure, hostSync, runHostMain } from '../tooling/host-effect.ts'
+import { leaveOutHomeScenes } from './desktop-home-scenes.ts'
 
 const repositoryRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 const webRoot = join(repositoryRoot, 'apps', 'web')
@@ -82,6 +83,8 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure> {
       process.exitCode = preloadStatus
       return
     }
+    // A client for the local dev server keeps the scenes: that server may not be running.
+    if (target.mode !== 'local') yield* hostSync(() => leaveOutHomeScenes(clientRoot))
     const simStatus = yield* runStepEffect(
       'node',
       ['scripts/checks/check-desktop-sim-payload.ts', '--client', 'apps/web/dist-desktop/client'],

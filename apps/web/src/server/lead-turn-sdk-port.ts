@@ -1,5 +1,5 @@
 import { ControlApiOperations, ControlPlaneClient } from '@adea-ai/sdk'
-import { isRecord } from './control-plane-client'
+import { isRecord } from './is-record'
 
 export const LEAD_SDK_METHODS = [
   'preparePiDurableLead',

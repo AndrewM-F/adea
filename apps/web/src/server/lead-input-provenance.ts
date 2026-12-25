@@ -1,4 +1,5 @@
-import { canonicalJson, isRecord } from './control-plane-client'
+import { canonicalJson } from './control-plane-client'
+import { isRecord } from './is-record'
 
 /** Internal, trusted producer port. No route, DB export or credential is added. */
 export type LeadInputComponentPort = Readonly<{

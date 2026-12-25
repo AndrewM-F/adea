@@ -585,6 +585,17 @@ capability. They omit agent memory and private profile instructions. The Pi host
 retrieved context and host tools. Each turn uses the existing model and budget authority.
 Removing the binding prevents new admission and withholds replies still in flight.
 
+A signed-in workspace's agents can be reached the same way from a desktop in it (#493). The
+connection belongs to that account in that workspace. Its bot token, delivery metadata and
+conversation stay on the computer that made it and never reach the hosted service, so the
+conversation does not appear in the workspace. The shell runs its turns on this computer's
+Pi host while the host is paired by the current session, sealed with the workspace content
+key that device was given. Adea's agent list, read as the signed-in person, decides whether
+the agent may still answer; a connection of an archived or deleted agent is removed.
+Signing out, or changing account or workspace, stops the connections at once, and another
+account neither sees nor can use them. The device workspace's connections stop while a
+signed-in workspace is in use and resume after it. One bot has one owner on a computer.
+
 ## External agents in signed-in workspaces (#387)
 
 A Grok Bot or OpenAI dot linked on a desktop can be a named agent of a signed-in workspace.

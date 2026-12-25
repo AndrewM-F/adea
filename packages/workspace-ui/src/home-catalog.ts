@@ -1,8 +1,9 @@
 /**
- * Home's bundled backgrounds: looping WebP scenes under `apps/web/public/home/`.
- * Each scene belongs to one theme, so dark and light each have their own list
- * and their own pick; the first scene of a theme is its default. Add the file
- * and one entry here.
+ * Home's backgrounds: looping WebP scenes under `apps/web/public/home/`, each with a still of its
+ * first frame beside it (`<id>-still.webp`). Each scene belongs to one theme, so dark and light
+ * each have their own list and their own pick; the first scene of a theme is its default. The
+ * desktop app ships only the stills and downloads a loop when it is first shown, checked against
+ * the file its build saw, so never change a published loop: add a new file and entry instead.
  */
 export type HomeTheme = 'dark' | 'light'
 
@@ -12,18 +13,23 @@ export type HomeCatalogEntry = Readonly<{
   theme: HomeTheme
   /** Served path of the looping WebP. */
   src: string
+  /** Served path of its first frame, always in the app. */
+  still: string
 }>
 
+const scene = (id: string, name: string, theme: HomeTheme): HomeCatalogEntry => ({
+  id,
+  name,
+  theme,
+  src: `/home/${id}.webp`,
+  still: `/home/${id}-still.webp`,
+})
+
 export const homeCatalog: readonly HomeCatalogEntry[] = Object.freeze([
-  { id: 'rainy-studio', name: 'Rainy studio', theme: 'dark', src: '/home/rainy-studio.webp' },
-  { id: 'moonlit-harbor', name: 'Moonlit harbor', theme: 'dark', src: '/home/moonlit-harbor.webp' },
-  { id: 'koi-garden', name: 'Koi garden', theme: 'light', src: '/home/koi-garden.webp' },
-  {
-    id: 'seaside-balcony',
-    name: 'Seaside balcony',
-    theme: 'light',
-    src: '/home/seaside-balcony.webp',
-  },
+  scene('rainy-studio', 'Rainy studio', 'dark'),
+  scene('moonlit-harbor', 'Moonlit harbor', 'dark'),
+  scene('koi-garden', 'Koi garden', 'light'),
+  scene('seaside-balcony', 'Seaside balcony', 'light'),
 ])
 
 /** The scenes drawn for a theme, default first. */

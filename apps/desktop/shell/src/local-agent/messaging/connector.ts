@@ -43,7 +43,11 @@ export type WorkerResult =
 
 type ConnectorOptions = Readonly<{
   store: LocalAgentStore
-  workspaceId: () => string
+  /**
+   * The owner whose connections run now (this computer's own workspace, or one account's signed-in
+   * workspace); undefined while it is not known. Every other owner's rows are invisible.
+   */
+  workspaceId: () => string | undefined
   eligible: (agentId: string) => boolean
   /** Admits one text as a canonical Pi turn of the bound agent (keyed by binding and message). */
   run: (
@@ -390,6 +394,10 @@ export function createMessagingConnector(options: ConnectorOptions) {
       for (const row of list()) launch(row)
       for (const row of channelList()) launch(row)
     },
+    /** Stops every connection; `start` runs the current owner's again. */
+    stopAll() {
+      for (const id of workers.keys()) stop(id)
+    },
     list(agentId: string) {
       return [
         ...list()
@@ -420,23 +428,26 @@ export function createMessagingConnector(options: ConnectorOptions) {
       ]
     },
     async connect(agentId: string, token: string, authorized: () => boolean) {
-      if (!authorized() || !options.eligible(agentId) || !open)
+      const owner = options.workspaceId()
+      if (!owner || !authorized() || !options.eligible(agentId) || !open)
         throw new MessagingRefusal('agent_unavailable')
       const api = createTelegramTransport(token, options.fetchImpl)
       const bot = await api.verify(AbortSignal.timeout(15_000))
-      if (!authorized() || !options.eligible(agentId) || !open)
+      // Signing out or switching account while the provider answered ends the attempt.
+      if (options.workspaceId() !== owner || !authorized() || !options.eligible(agentId) || !open)
         throw new MessagingRefusal('agent_unavailable')
       const rows = list()
       if (
         rows.length + channelList().length >= MAX_BINDINGS ||
-        rows.some((row) => row.agentId === agentId || row.botId === bot.id)
+        // One bot has one owner on this computer, whoever is signed in now.
+        store.messagingBindings().some((row) => row.agentId === agentId || row.botId === bot.id)
       )
         throw new MessagingRefusal('binding_conflict')
       const code = randomBytes(24).toString('base64url')
       const row: TelegramBinding = {
         id: crypto.randomUUID(),
         provider: 'telegram',
-        workspaceId: options.workspaceId(),
+        workspaceId: owner,
         agentId,
         botId: bot.id,
         username: bot.username,
@@ -470,18 +481,23 @@ export function createMessagingConnector(options: ConnectorOptions) {
       credentials: ChannelCredentials,
       authorized: () => boolean
     ) {
-      if (!authorized() || !options.eligible(agentId) || !open)
+      const owner = options.workspaceId()
+      if (!owner || !authorized() || !options.eligible(agentId) || !open)
         throw new MessagingRefusal('agent_unavailable')
       const account = await transport(provider, credentials).verify(AbortSignal.timeout(15_000))
-      if (!authorized() || !options.eligible(agentId) || !open)
+      // Signing out or switching account while the provider answered ends the attempt.
+      if (options.workspaceId() !== owner || !authorized() || !options.eligible(agentId) || !open)
         throw new MessagingRefusal('agent_unavailable')
       const rows = channelList()
       if (
         rows.length + list().length >= MAX_BINDINGS ||
-        rows.some(
-          (row) =>
-            row.provider === provider && (row.agentId === agentId || row.account.id === account.id)
-        )
+        store
+          .messagingChannelBindings()
+          .some(
+            (row) =>
+              row.provider === provider &&
+              (row.agentId === agentId || row.account.id === account.id)
+          )
       )
         throw new MessagingRefusal('binding_conflict')
       // Letters and digits only: a chat app may turn `_`, `*` or `--` into formatting.
@@ -489,7 +505,7 @@ export function createMessagingConnector(options: ConnectorOptions) {
       const row: ChannelBinding = {
         id: crypto.randomUUID(),
         provider,
-        workspaceId: options.workspaceId(),
+        workspaceId: owner,
         agentId,
         account: { id: account.id, name: account.name },
         teamId: account.teamId,

@@ -153,6 +153,12 @@ export function installFrameShims(
   define(win.navigator, 'clipboard', {
     readText: () => call('clipboardRead'),
     writeText: (text: string) => call('clipboardWrite', String(text)),
+    async write([item]: readonly ClipboardItem[]) {
+      if (item?.types.includes('image/png'))
+        return call('clipboardWriteImage', await (await item.getType('image/png')).arrayBuffer())
+      if (!item?.types.includes('text/plain')) throw new Error('only text or a PNG can be copied')
+      return call('clipboardWrite', await (await item.getType('text/plain')).text())
+    },
   })
   const openWeb = (href: string) => {
     if (init.external && isWebLink(href)) void call('openExternal', href).catch(() => undefined)
@@ -367,6 +373,7 @@ export function createFrameHost(init: FrameInit, call: Call, state: Accessor<Fra
     clipboard: {
       readText: () => call('clipboardRead'),
       writeText: (text) => call('clipboardWrite', text),
+      writeImage: async (png) => call('clipboardWriteImage', await png.arrayBuffer()),
     },
   })
 }

@@ -18,7 +18,14 @@ type Harness = Window & {
   }
 }
 
+/**
+ * Lets the page's own timers run through `ms`, on its clock instead of the wall's, so a write that
+ * must not happen has had every chance to. Needs mountEditor's installed clock.
+ */
+const pass = (page: Page, ms: number) => page.clock.runFor(ms)
+
 async function mountEditor(page: Page, preferences?: object) {
+  await page.clock.install()
   await page.addInitScript(
     ([key, value]) => {
       if (value) localStorage.setItem(key as string, value as string)
@@ -76,7 +83,7 @@ test('autosave off keeps the file as edited until Save', async ({ page }) => {
   const editor = await mountEditor(page)
   await typeAtEnd(page, editor, 'typed')
   await expect(editor.locator('.dev-files__badge')).toBeVisible()
-  await page.waitForTimeout(1600)
+  await pass(page, 1600)
   expect((await report(page)).writes).toHaveLength(0)
   await editor.getByRole('button', { name: 'Save file' }).click()
   await expect.poll(async () => (await report(page)).writes.length).toBe(1)
@@ -95,7 +102,7 @@ test('autosave after a pause writes the file once typing stops', async ({ page }
 test('autosave when focus leaves writes on blur only', async ({ page }) => {
   const editor = await mountEditor(page, { wordWrap: false, autosave: 'blur' })
   await typeAtEnd(page, editor, 'blur')
-  await page.waitForTimeout(1600)
+  await pass(page, 1600)
   expect((await report(page)).writes).toHaveLength(0)
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await expect.poll(async () => (await report(page)).writes.length).toBe(1)
@@ -116,7 +123,7 @@ test('autosave never overwrites a file that changed on disk: it stops at the con
       .getByRole('region', { name: 'Notifications' })
       .getByText('Changed on disk since it was opened.')
   ).toBeVisible({ timeout: 5000 })
-  await page.waitForTimeout(2500)
+  await pass(page, 2500)
   const { text, writes } = await report(page)
   expect(writes).toHaveLength(0)
   expect(text).toBe('changed elsewhere\n')

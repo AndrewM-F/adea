@@ -16,6 +16,7 @@ import {
   type OctySpendCapUsd,
 } from '../../../../../packages/types/src/octy-spend-cap'
 
+import type { ContentKey } from '@adea-ai/runtime-gateway-protocol/content-key'
 import { API_KEY_PROVIDER_IDS } from '@adea-ai/types/model-providers'
 
 import type {
@@ -96,6 +97,12 @@ export type PiDeviceLocalHost = Readonly<{
   ready: () => boolean
   /** A call to the host failed: re-check its readiness before the next one. */
   recheck: () => void
+  /** Set while it serves a signed-in workspace: the session it was paired by, and its keys. */
+  signedIn?: Readonly<{
+    sessionId: string
+    /** The workspace content keys this machine holds, newest first; empty before it was given any. */
+    contentKeys: () => Promise<readonly ContentKey[]>
+  }>
 }>
 
 export type LocalCredentialContext = Readonly<{

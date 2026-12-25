@@ -1,5 +1,5 @@
 import type { ApiAgentProfileInput } from '@adea-ai/api-client'
-import { isRecord } from './control-plane-client'
+import { isRecord } from './is-record'
 
 const PROFILE = /^prf_[0-9A-HJKMNP-TV-Z]{26}$/u
 const VERSION = /^pfv_[0-9A-HJKMNP-TV-Z]{26}$/u

@@ -28,6 +28,7 @@ import {
   controlPlaneOriginAllowed,
   controlPlaneSdkBaseUrl,
 } from './control-plane-transport'
+import { isRecord } from './is-record'
 
 /** Discovery and device sync use the pinned public SDK contract major 4. */
 const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
@@ -358,8 +359,4 @@ export function canonicalJson(value: unknown): string {
     .filter((key) => object[key] !== undefined)
     .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
     .join(',')}}`
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

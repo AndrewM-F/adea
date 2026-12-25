@@ -53,6 +53,8 @@ import type { UserPrincipalRef } from '@adea-ai/types'
 
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
+import { isRecord } from './is-record'
+import { onlyKeys, readLimitedJson } from './strict-json-body'
 
 /** The store calls the handlers make, already bound to the request's database. */
 export type ExternalAgentStore = Readonly<{
@@ -163,18 +165,7 @@ const invalid = (resolution: WorkspacePrincipalResolution, request: Request) =>
 const missing = (resolution: WorkspacePrincipalResolution, request: Request) =>
   answer(resolution, request, 404, { code: 'not_found', message: 'Not found' })
 
-async function readBody(request: Request, max = BODY_MAX_BYTES): Promise<unknown> {
-  if (Number(request.headers.get('content-length') ?? 0) > max) throw new RangeError()
-  const text = await request.text()
-  if (text.length > max) throw new RangeError()
-  return JSON.parse(text)
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
-  Object.keys(value).every((key) => keys.includes(key))
+const readBody = (request: Request, max = BODY_MAX_BYTES) => readLimitedJson(request, max)
 
 function connectionView(row: ExternalAgentConnectionRecord): ApiExternalAgentConnection {
   return {

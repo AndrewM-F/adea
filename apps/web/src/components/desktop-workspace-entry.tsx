@@ -999,7 +999,12 @@ function DesktopWorkspace(props: {
       // Agents that live with a provider are still linked from this machine: it carries the link,
       // and the workspace's chat with the agent is Adea's.
       client.useSignedInExternalAgents(createDesktopSignedInExternalAgents())
-      onCleanup(() => client.useSignedInExternalAgents(null))
+      // So are the bots that reach the workspace's agents from a chat app (adea#493).
+      client.useSignedInMessaging(createDesktopLocalAgentPort())
+      onCleanup(() => {
+        client.useSignedInExternalAgents(null)
+        client.useSignedInMessaging(null)
+      })
       return
     }
     client.useLocalAgent(workspaceId, createDesktopLocalAgentPort())

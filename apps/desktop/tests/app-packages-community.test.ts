@@ -10,7 +10,7 @@ import {
   verifyCatalog,
   type CatalogBody,
 } from '../shell/src/app-packages/catalog'
-import { frameResponse } from '../shell/src/app-packages/frame'
+import { allowOpaqueFrame, frameResponse } from '../shell/src/app-packages/frame'
 import {
   builtInAppSources,
   COMMUNITY_SOURCE_ID,
@@ -135,5 +135,35 @@ describe('framed app CSP', () => {
     expect(
       frameResponse({ ...base, allowLoopbackFrame: true }).headers.get('content-security-policy')
     ).toContain('frame-src http://127.0.0.1:*')
+  })
+})
+
+describe("Adea's files in an app's frame", () => {
+  const module = () =>
+    new Response('export {}', { headers: { 'content-type': 'text/javascript', vary: 'accept' } })
+  const from = (origin?: string, method = 'GET') =>
+    new Request('http://127.0.0.1:41234/assets/runtime.js', {
+      method,
+      headers: origin ? { origin } : {},
+    })
+
+  test('the frame may read them, and no other origin may', () => {
+    const allowed = (origin?: string) =>
+      allowOpaqueFrame(from(origin), module()).headers.get('access-control-allow-origin')
+    expect(allowed('null')).toBe('*')
+    expect(allowed()).toBeNull()
+    expect(allowed('https://example.dev')).toBeNull()
+  })
+
+  test("a copy cached for Adea's own page is never reused for the frame", () => {
+    for (const origin of [undefined, 'null'])
+      expect(allowOpaqueFrame(from(origin), module()).headers.get('vary')).toBe('accept, origin')
+  })
+
+  test('pages and writes are left as they are', () => {
+    const page = new Response('<p>', { headers: { 'content-type': 'text/html; charset=utf-8' } })
+    expect(allowOpaqueFrame(from('null'), page)).toBe(page)
+    const answer = module()
+    expect(allowOpaqueFrame(from('null', 'POST'), answer)).toBe(answer)
   })
 })

@@ -1090,12 +1090,14 @@ test.describe('earlier messages', () => {
   test('a failed load says so, keeps the control and does not retry on its own', async ({
     page,
   }) => {
+    await page.clock.install()
     await openCanvas(page, 'history-offline')
     await expect(historyFailure(page)).toBeVisible()
     await expect(page.getByRole('button', { name: 'Load earlier messages' })).toBeVisible()
     await expect(older(page)).toHaveCount(0)
     const settled = await attempts(page)
-    await page.waitForTimeout(1500)
+    // Any retry timer due in the next 10 s fires here, on the page's clock.
+    await page.clock.runFor(10_000)
     expect(await attempts(page)).toBe(settled)
     expect(settled).toBeLessThanOrEqual(2)
   })

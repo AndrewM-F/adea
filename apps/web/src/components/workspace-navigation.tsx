@@ -177,6 +177,7 @@ import {
 import {
   AppHostProvider,
   createAppHost,
+  fetchFromSidecar,
   type AppHost,
   type AppNotice,
   type AppProject,
@@ -1198,6 +1199,18 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           (stored) => setSettings(resolveSettings(fields, stored)),
           () => undefined
         )
+    const sidecar = (scope?: string): Accessor<AppSidecarState> => {
+      const key = scope ?? installedAppProject()?.id ?? ''
+      const existing = sidecars.get(key)
+      if (existing) return existing.state
+      const { entry } = sidecarFor(scope)
+      if (!appPackages) entry.set({ status: 'unavailable' })
+      else
+        void appPackages
+          .startSidecar(app.id, sidecarProject(key))
+          .then(entry.set, () => entry.set({ status: 'failed', message: 'start_failed' }))
+      return entry.state
+    }
     return {
       // Installed apps reach ADEA only through what they were granted: no Dev Runtime.
       services: {},
@@ -1213,18 +1226,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       ...(appPackages ? { storage: appPackages.storage(app.id) } : {}),
       granted,
       project: () => (granted('project-files') ? installedAppProject() : undefined),
-      sidecar: (scope?: string): Accessor<AppSidecarState> => {
-        const key = scope ?? installedAppProject()?.id ?? ''
-        const existing = sidecars.get(key)
-        if (existing) return existing.state
-        const { entry } = sidecarFor(scope)
-        if (!appPackages) entry.set({ status: 'unavailable' })
-        else
-          void appPackages
-            .startSidecar(app.id, sidecarProject(key))
-            .then(entry.set, () => entry.set({ status: 'failed', message: 'start_failed' }))
-        return entry.state
-      },
+      sidecar,
       // A fresh sidecar (new settings and secrets); views reading `sidecar()` follow it.
       restartSidecar: async (scope?: string): Promise<AppSidecarState> => {
         const { key, entry } = sidecarFor(scope)
@@ -1238,6 +1240,20 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           .catch((): AppSidecarState => ({ status: 'failed', message: 'start_failed' }))
         entry.set(next)
         return next
+      },
+      sidecarFetch: (path: string, init?: RequestInit, scope?: string) => {
+        const state = sidecar(scope)
+        const { key, entry } = sidecarFor(scope)
+        // Nothing answered: the sidecar may have exited. The shell says what runs now, and starts
+        // one again if it did.
+        return fetchFromSidecar(state, path, init, () => {
+          void appPackages?.startSidecar(app.id, sidecarProject(key)).then(
+            (next) => {
+              if (JSON.stringify(next) !== JSON.stringify(entry.state())) entry.set(next)
+            },
+            () => undefined
+          )
+        })
       },
       ...(appPackages ? { secrets: appPackages.secrets(app.id) } : {}),
       assetUrl: (path: string) => appPackages?.assetUrl(app.id, path),

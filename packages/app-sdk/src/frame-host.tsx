@@ -125,6 +125,11 @@ export function frameCallHandlers(
     secretDelete: (key) => host.secrets.delete(String(key)),
     clipboardRead: () => host.clipboard.readText(),
     clipboardWrite: (text) => host.clipboard.writeText(String(text)),
+    clipboardWriteImage(png) {
+      if (!(png instanceof ArrayBuffer) || png.byteLength > FRAME_SAVE_FILE_LIMIT)
+        throw new Error('the picture is too large to copy')
+      return host.clipboard.writeImage(new Blob([png], { type: 'image/png' }))
+    },
     async sidecarFetch(path: string, init: FrameRequest, scope?: string) {
       const response = await host.sidecarFetch(
         String(path),
@@ -215,6 +220,8 @@ type BootOptions = Readonly<{
   state: Accessor<FrameState>
   external: boolean
   theme: () => FrameTheme
+  /** Told each sidecar scope the frame starts reading, so the caller can follow its state. */
+  onWatchSidecar?: (scope: string) => void
 }>
 
 /** Opens the port to a frame whose document has loaded and boots it. */
@@ -229,6 +236,7 @@ export function bootFrame(options: BootOptions): FrameBridge {
   const handlers = frameCallHandlers(host, (scope) => {
     watched.add(scope ?? '')
     pushState()
+    options.onWatchSidecar?.(scope ?? '')
   })
   const reply = (message: WindowToFrame) => port.postMessage(message)
   port.addEventListener('message', (event: MessageEvent<FrameToWindow>) => {
@@ -327,6 +335,7 @@ export type AppFrameProps = Readonly<{ source: FrameSource; region: FrameRegion 
 export function AppFrame(props: AppFrameProps) {
   const host = useAppHost()
   const [failure, setFailure] = createSignal<string>()
+  const [watchedSidecars, setWatchedSidecars] = createSignal<readonly string[]>([])
   let iframe: HTMLIFrameElement | undefined
   let bridge: FrameBridge | undefined
   let booted = false
@@ -350,14 +359,20 @@ export function AppFrame(props: AppFrameProps) {
       state: () => hostState(host),
       external: host.openExternal !== undefined,
       theme: () => captureTheme(iframe?.ownerDocument),
+      onWatchSidecar: (scope) =>
+        setWatchedSidecars((scopes) => (scopes.includes(scope) ? scopes : [...scopes, scope])),
     })
     void bridge.settled.then((message) => {
       if (message.type === 'failed') setFailure(message.message)
     })
   }
-  // Settings, project, sidecars and the rest follow the host while the view shows.
+  // Settings, project, sidecars and the rest follow the host while the view shows. A sidecar
+  // answers after the frame asked for it, so each one the frame reads is followed here.
   createEffect(
-    () => hostState(host),
+    () => [
+      hostState(host),
+      ...watchedSidecars().map((scope) => host.sidecar(scope || undefined)()),
+    ],
     () => bridge?.pushState()
   )
   onCleanup(() => bridge?.dispose())

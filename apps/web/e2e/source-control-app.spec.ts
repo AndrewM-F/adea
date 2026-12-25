@@ -1009,6 +1009,7 @@ test.describe('source control app', () => {
     page,
   }) => {
     test.setTimeout(120_000)
+    await page.clock.install()
     await openHarness(page, '?scenario=gitlab-disconnected')
     await openProviders(page)
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
@@ -1052,7 +1053,9 @@ test.describe('source control app', () => {
     const [toastZ, dialogZ] = await Promise.all([layerZ(), dialogLayerZ()])
     expect(toastZ).toBeGreaterThan(dialogZ)
     // Errors are not dismiss-only: the toast leaves on its own timer.
-    await expect(toast).toBeHidden({ timeout: 10_000 })
+    // It has 10 s to do so, which the page's clock jumps instead of waiting out.
+    await page.clock.fastForward(10_000)
+    await expect(toast).toBeHidden()
   })
 
   test('keyboard reaches the inbox and opens a pull request', async ({ page }) => {

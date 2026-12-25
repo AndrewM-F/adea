@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { CurrentLeadTurnProduct } from '@adea-ai/db'
-import { canonicalJson, isRecord } from './control-plane-client'
+import { canonicalJson } from './control-plane-client'
+import { isRecord } from './is-record'
 
 const fenceReasons: ReadonlySet<string> = new Set(['operator_intervention', 'rollback_cohort'])
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/

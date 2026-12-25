@@ -121,3 +121,29 @@ test('local summary routing does not capture account settings or another workspa
   expect((await client.getWorkspace('other')).workspace.id).toBe('other')
   expect(network).toBe(1)
 })
+
+test('a signed-in workspace keeps its chat connections on this machine, never on Adea', async () => {
+  const asked: string[] = []
+  const machine = {
+    request: async (request: { method: string; path: string }) => {
+      asked.push(`${request.method} ${request.path}`)
+      return { handled: true as const, status: 200, body: { bindings: [] } }
+    },
+  }
+  const client = new AgentHqApiClient({
+    baseUrl: '/api',
+    fetchImpl: async () => {
+      throw new Error('chat connections must not reach the network')
+    },
+  })
+  expect(client.messagingConnections('ws-1')).toBeUndefined()
+  client.useSignedInMessaging(machine as never)
+  const service = client.messagingConnections('ws-1')!
+  await service.list('agent-1')
+  expect(asked).toEqual(['GET /v1/workspaces/ws-1/messaging-connections/agent-1'])
+  // Signing out drops it: a dialog left open cannot write through the earlier account's port.
+  client.useSignedInMessaging(null)
+  expect(client.messagingConnections('ws-1')).toBeUndefined()
+  await expect(service.revoke('agent-1', 'binding-1')).rejects.toThrow('messaging_unavailable')
+  expect(asked).toHaveLength(1)
+})

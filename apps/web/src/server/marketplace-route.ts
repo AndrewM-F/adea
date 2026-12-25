@@ -1,5 +1,5 @@
 // What the marketplace proxy routes share: the invalid-request answer, the mapping of a proxy
-// failure to an answer, and the plain-object check their input guards use. The Effect request
+// failure to an answer. The Effect request
 // boundary's expected failures of these routes are declared here too, with the one HTTP mapping
 // (`marketplaceRouteResponse`).
 import { Data, Effect } from 'effect'
@@ -8,11 +8,6 @@ import { guardDesktopWorkspaceRequest, withDesktopWorkspaceCors } from './deskto
 import { MarketplaceProxyError } from './marketplace-proxy'
 import { readJsonRequestEffect } from './bounded-request-body'
 import { workspaceUnavailableResponse } from './workspace-response'
-
-/** A non-array object, for reading untrusted request JSON. */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
 
 /** A 400 answer for a request body the route refuses. */
 function marketplaceInvalidRequest(request: Request, message = 'Invalid marketplace request') {

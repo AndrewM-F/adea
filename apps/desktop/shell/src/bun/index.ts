@@ -14,6 +14,7 @@ import {
   insertHeadScripts,
   serveDesktopClient,
 } from '../client-assets'
+import { HOME_SCENE_TIMEOUT_MS, createHomeScenes } from '../home-scenes'
 import {
   proxyClientDevRequest,
   resolveClientDevOrigin,
@@ -610,6 +611,13 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
             return allowOpaqueFrame(request, appPackages.serve(url.pathname, SHELL_ORIGIN))
           // An app's frame never loads one of Adea's own pages.
           if (isFramedPageRequest(request, url.pathname)) return new Response(null, { status: 404 })
+          // Home's looping backgrounds, which a release build downloads when one is first shown.
+          if (!CLIENT_DEV_ORIGIN && request.method === 'GET' && homeScenes.handles(url.pathname)) {
+            if (agentOwner === 'roam')
+              return Response.json({ code: 'roam_qualification_local_only' }, { status: 503 })
+            bunServer.timeout(request, HOME_SCENE_TIMEOUT_MS / 1000 + 30)
+            return await homeScenes.serve(url.pathname)
+          }
           // Adea's modules, styles and fonts, which an app's frame (opaque origin) may also load.
           const client = async () => {
             if (CLIENT_DEV_ORIGIN) {
@@ -819,6 +827,11 @@ const packagedManifest = loadPackagedManifestForEntry(import.meta.dir)
 // The cloud origin the loopback `/api` proxy forwards to: the one the client
 // was built for, from the target record next to it (see cloud-proxy.ts).
 const CLOUD_ORIGIN = resolveCloudOrigin(CLIENT_ROOT)
+const homeScenes = createHomeScenes({
+  clientRoot: CLIENT_ROOT,
+  directory: join(DATA_DIR, 'home-scenes'),
+  origin: CLOUD_ORIGIN,
+})
 // The sign-in callback this app receives. The developer app registers `adea-dev://`
 // (electrobun.config.ts), so its sign-in never lands in an installed Adea. A release
 // build always uses `adea://`.
@@ -1325,6 +1338,15 @@ function createLegacyLocalAgent() {
     authorizeMessaging: (workspaceId) =>
       identity.currentScope().workspaceId === workspaceId &&
       !workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }),
+    // The signed-in workspace this window is in. A credential store that fails throws, and then no
+    // chat connection runs rather than another account's.
+    signedInMessaging: () => {
+      if (identity.identityKind() === 'guest') return undefined
+      const session = loadDesktopSession()
+      return session
+        ? { workspaceId: identity.currentScope().workspaceId, sessionId: session.sessionId }
+        : undefined
+    },
     host: () => piDevice?.localHost(),
     hostControl: piHostControl,
     machineKeys: machineProviderKeys,
@@ -2399,6 +2421,8 @@ onUserSessionWritten = (write) => {
   if (line) shellLog(line)
   if (write.change === 'cleared') loggedSessionId = null
   else if (sessionId) loggedSessionId = sessionId
+  // Signing out stops that account's chat connections now, not at the next check.
+  localAgent?.messaging?.refresh()
   if (piDevice) void piDevice.reconcile()
 }
 // A quit by signal (logout, Activity Monitor, `kill`) stops the Pi host and the Cortana add-on in
@@ -2633,6 +2657,7 @@ identity.onBindingChanged((reason) => {
   appWindows.reloadAll()
   recomposeHost()
   queueBootSteps()
+  localAgent?.messaging?.refresh()
   if (piDevice) void piDevice.reconcile()
 })
 queueBootSteps()

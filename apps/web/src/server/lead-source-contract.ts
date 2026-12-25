@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { CurrentSourceLeadTurnProduct } from '@adea-ai/db'
-import { canonicalJson, isRecord } from './control-plane-client'
+import { canonicalJson } from './control-plane-client'
+import { isRecord } from './is-record'
 
 type ContextIdentity = Readonly<{
   host: Readonly<{ workspaceId: string; productWorkspaceId: string; conversationId: string }>

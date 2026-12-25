@@ -1,3 +1,4 @@
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -52,6 +53,7 @@ import {
   WidgetPlaceholder,
   type HomeWidgetEntry,
 } from './home-widget-kit'
+import { homeCatalog } from './home-catalog'
 import { readHomeUpload } from './home-upload-store'
 import { allocateHomeRows } from './home-allocate'
 
@@ -140,6 +142,51 @@ function useWindowWidth() {
     return () => window.removeEventListener('resize', change)
   })
   return width
+}
+
+/** Scenes whose failed download was already told, so an offline launch says it once. */
+const toldScenes = new Set<string>()
+
+/**
+ * Home's picture: an upload, or a catalog scene. The desktop app downloads a scene's loop the
+ * first time it shows it, so its still (always in the app) sits under the loop until then, and
+ * stays when the download fails. The loop is asked for again once the device is back online.
+ */
+function HomePicture(props: { src: string; picking: boolean }) {
+  // The loads so far, or `undefined` while the last one failed.
+  const [load, setLoad] = createSignal<number | undefined>(1)
+  let loads = 1
+  // Drawn once per scene: Home keys it by `src`.
+  const src = untrack(() => props.src)
+  const scene = homeCatalog.find((entry) => entry.src === src)
+  const retry = () => {
+    if (untrack(load) === undefined) setLoad((loads += 1))
+  }
+  onSettled(() => {
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  })
+  const fail = (event: Event) => {
+    // A picture already taken off the page has nothing to say.
+    if (!scene || !(event.currentTarget as HTMLElement).isConnected) return
+    setLoad(undefined)
+    if (toldScenes.has(src) && !props.picking) return
+    toldScenes.add(src)
+    notifyError(
+      `Couldn’t download ${scene.name}. Check your connection. Home shows a still picture until then.`,
+      { key: 'home-scene' }
+    )
+  }
+  return (
+    <>
+      <Show keyed when={load()}>
+        <img alt="" class="size-full object-cover" onError={fail} src={src} />
+      </Show>
+      <Show when={scene}>
+        <img alt="" class="absolute inset-0 -z-10 size-full object-cover" src={scene?.still} />
+      </Show>
+    </>
+  )
 }
 
 const launchSeed = Math.floor(Math.random() * 1_000_000)
@@ -626,10 +673,10 @@ export function HomeView(props: HomeViewProps) {
           ground() ? 'bg-(--home-ground)' : 'bg-background'
         )}
       >
-        <Show when={imageSrc()}>
+        <Show keyed when={imageSrc()}>
           {(src) => (
             <div aria-hidden="true" class="absolute inset-0 -z-10">
-              <img alt="" class="size-full object-cover" src={src()} />
+              <HomePicture src={src} picking={customizing()} />
               <div class={cn('absolute inset-0 bg-scrim', DIM_CLASSES[settings().dim])} />
               <div class="absolute inset-0 bg-gradient-to-r from-scrim/70 via-scrim/30 to-transparent" />
             </div>
