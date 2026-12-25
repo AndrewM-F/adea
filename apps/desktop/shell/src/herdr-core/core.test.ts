@@ -545,7 +545,7 @@ describe('real Herdr Core', () => {
         manualCredit: true,
       }
     )
-    await Bun.sleep(1_000)
+    await until(() => (received >= 256 * 1024 ? true : undefined), 'the initial window')
     const window = received
     await Bun.sleep(500)
     // The pinned core's initial window is 256 KiB (docs/specs/dev-runtime.md, Output and replay).
@@ -611,6 +611,8 @@ describe('real Herdr Core', () => {
       return entry?.state === 'finished' ? entry : undefined
     }, 'finished event')
     expect(finished.reason).toBe('killed')
+    // The preloaded child-process guard waits 3 s for a connection helper a test leaves open.
+    host.close()
   })
 
   test('terminals outlive the connection and the host reconnects with a fresh mirror', async () => {
@@ -636,6 +638,7 @@ describe('real Herdr Core', () => {
     const survivor = await until(() => host.terminals().get(created.address), 'resynced mirror')
     expect(survivor.state).toBe('live')
     await host.connection().request('terminal.kill', { terminal: created.address })
+    host.close()
   })
 
   test('Core persists the env a terminal is started with, which is why credentials never travel in it', async () => {
@@ -710,6 +713,7 @@ describe('real Herdr Core', () => {
     await until(() => (output.join('').includes('adopted-42') ? true : undefined), 'adopted shell')
     stream.detach()
     await host.connection().request('terminal.kill', { terminal: shell.address })
+    host.close()
   }, 120_000)
 
   test('a core that is not the pinned version leaves the host permanently unavailable', async () => {
