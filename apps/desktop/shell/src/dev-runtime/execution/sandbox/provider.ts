@@ -72,11 +72,14 @@ import {
   LOCKED_SOURCE_TARGET,
   LockedReviewError,
   lockedReviewCapability,
+  lockedNetworkDenies,
   proveLockedMounts,
+  proveLockedNetwork,
   readLockedGuestProbe,
   type LockedProofFailure,
   type LockedReviewCapability,
   type LockedReviewQualification,
+  type RunnerNetworkRule,
   type RunnerMount,
 } from '../../../../../../../packages/types/src/locked-review'
 import { SANDBOX_HARNESSES } from '../../../../../../../packages/types/src/sandbox-preferences'
@@ -264,11 +267,31 @@ export type SbxListEntry = Readonly<{
   mounts?: readonly RunnerMount[]
 }>
 
+/**
+ * One mount as sbx 0.56 lists it: `<source>:<target>`, with `:ro` when it is read-only. The guest
+ * path starts at the last `:/`, so a Windows drive letter stays in the source.
+ */
+function parseSbxMountText(text: string): RunnerMount | undefined {
+  const match = /^(.+):(\/[^:]*)(?::([a-z,]+))?$/.exec(text)
+  if (!match) return undefined
+  return {
+    source: match[1]!,
+    target: match[2]!,
+    readOnly: match[3]?.split(',').includes('ro') === true,
+  }
+}
+
 /** sbx's mount list, or undefined when any entry is not one it can be read as. */
 function parseSbxMounts(value: unknown): readonly RunnerMount[] | undefined {
   if (!Array.isArray(value)) return undefined
   const mounts: RunnerMount[] = []
   for (const item of value as unknown[]) {
+    if (typeof item === 'string') {
+      const mount = parseSbxMountText(item)
+      if (!mount) return undefined
+      mounts.push(mount)
+      continue
+    }
     if (typeof item !== 'object' || item === null) return undefined
     const mount = item as Record<string, unknown>
     const source = mount.source ?? mount.Source
@@ -278,6 +301,40 @@ function parseSbxMounts(value: unknown): readonly RunnerMount[] | undefined {
     mounts.push({ source, target, readOnly: readOnly === true })
   }
   return mounts
+}
+
+/**
+ * The network rules of `sbx policy ls --json` (sbx 0.56: `{ rules: [...] }`, several hosts to a
+ * rule), one per host, or undefined when any of it cannot be read. A scope that is not one
+ * sandbox's reaches every sandbox, and a rule that is not active still counts as an allow but
+ * never as a deny: what is unclear only ever narrows the lock.
+ */
+export function parseSbxNetworkPolicy(stdout: string): readonly RunnerNetworkRule[] | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    return undefined
+  }
+  const items = (parsed as { rules?: unknown } | null)?.rules
+  if (!Array.isArray(items)) return undefined
+  const rules: RunnerNetworkRule[] = []
+  for (const item of items as unknown[]) {
+    if (typeof item !== 'object' || item === null) return undefined
+    const rule = item as Record<string, unknown>
+    if (typeof rule.resource_type !== 'string') return undefined
+    if (rule.resource_type !== 'network') continue
+    const { decision, resources, scope } = rule
+    if (decision !== 'allow' && decision !== 'deny') return undefined
+    if (!Array.isArray(resources) || typeof scope !== 'string') return undefined
+    if (decision === 'deny' && rule.status !== 'active') continue
+    const sandbox = scope.startsWith('sandbox:') ? scope.slice('sandbox:'.length) : undefined
+    for (const resource of resources as unknown[]) {
+      if (typeof resource !== 'string' || resource === '') return undefined
+      rules.push({ decision, resource, ...(sandbox ? { sandbox } : {}) })
+    }
+  }
+  return rules
 }
 
 /** `sbx ls --json`: an array of sandboxes, or an object holding one. */
@@ -1199,11 +1256,19 @@ export function createSandboxExecutionProvider(
       throw new LockedReviewError(action)
   }
 
+  /** Docker Sandboxes' network policy as it stands, or undefined when it cannot be read. */
+  async function networkRules(): Promise<readonly RunnerNetworkRule[] | undefined> {
+    const result = await sbx(['policy', 'ls', '--json'], 30_000)
+    return result.exitCode === 0 ? parseSbxNetworkPolicy(result.stdout) : undefined
+  }
+
   /**
-   * Proves a new locked review's sandbox is locked before anything uses it: the runner lists every
-   * mount read-only with the project's source among them, and the guest's lock check finds the
-   * source unwritable and no credential. A sandbox that is not proven is removed and the start
-   * fails; it is never handed out unlocked.
+   * Locks a locked review's sandbox to its model provider and proves the lock before anything uses
+   * it: the runner lists every mount read-only with the project's source among them, every other
+   * host its policy allows is denied for this sandbox and the policy read again says so, and the
+   * guest's lock check finds the source unwritable, no credential and those hosts refused. A new
+   * sandbox that is not proven is removed and the start fails; a restarted one is stopped again.
+   * Neither is ever handed out unlocked.
    */
   async function proveLocked(record: SandboxRecord): Promise<void> {
     const fail = (reason: LockedProofFailure) =>
@@ -1212,7 +1277,19 @@ export function createSandboxExecutionProvider(
     const mounts = entry === 'missing' || entry === 'unknown' ? undefined : entry.mounts
     const mountFailure = proveLockedMounts(mounts)
     if (mountFailure) throw fail(mountFailure)
-    const probe = await guest(record.name, LOCKED_GUEST_PROBE, [LOCKED_SOURCE_TARGET], 30_000)
+    const wanted = lockedNetworkDenies(await networkRules(), record.name)
+    if ('failure' in wanted) throw fail(wanted.failure)
+    if (wanted.denies.length > 0) {
+      const denied = await sbx(
+        ['policy', 'deny', 'network', '--sandbox', record.name, wanted.denies.join(',')],
+        60_000
+      )
+      if (denied.exitCode !== 0) throw fail('network_open')
+    }
+    // Read again rather than trusted: what the policy says now, then what the guest can reach.
+    const networkFailure = proveLockedNetwork(await networkRules(), record.name)
+    if (networkFailure) throw fail(networkFailure)
+    const probe = await guest(record.name, LOCKED_GUEST_PROBE, [LOCKED_SOURCE_TARGET], 90_000)
     const probeFailure = readLockedGuestProbe(probe.exitCode, probe.stdout)
     if (probeFailure) throw fail(probeFailure)
   }
@@ -1425,7 +1502,22 @@ export function createSandboxExecutionProvider(
       // `sbx create` starts the sandbox, detached: it keeps running when every client is gone.
       const created = await sbx(
         record.source === 'clone'
-          ? ['create', '--clone', '--name', name, ...kitArgs, 'shell', record.basePath, ...shared]
+          ? [
+              'create',
+              '--clone',
+              '--name',
+              name,
+              ...kitArgs,
+              // sbx puts a placeholder GH_TOKEN in every guest, and a gateway through which the
+              // guest attaches any MCP server registered on this computer: outside the network
+              // policy, so only its creation can close it. A locked one gets neither.
+              ...(sessionAccessOf(record) === 'locked_read_only'
+                ? ['-e', 'GH_TOKEN=', '--static-mcp', 'none']
+                : []),
+              'shell',
+              record.basePath,
+              ...shared,
+            ]
           : ['create', '--name', name, ...kitArgs, 'shell', ...mounts, ...shared],
         600_000
       )
@@ -2054,6 +2146,15 @@ export function createSandboxExecutionProvider(
         if (started.exitCode !== 0)
           throw failure(classifySbxFailure(outputOf(started)), outputOf(started))
         await awaitSandboxRemote(record)
+        // The machine's network policy may have opened a host since: locked again before any use.
+        if (sessionAccessOf(record) === 'locked_read_only') {
+          try {
+            await proveLocked(record)
+          } catch (error) {
+            await sbx(['stop', record.name], 300_000).catch(() => undefined)
+            throw error
+          }
+        }
         record = save(running(record), { panes: [], generation: record.generation + 1 })
         return resume(contextOf(record, 'unknown'), true)
       })

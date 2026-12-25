@@ -10,6 +10,8 @@
  */
 import { LazyTooltip } from '@adea-ai/ui/components/ui/tooltip'
 import { EXECUTION_MODE_LABELS, type ExecutionMode } from '@adea-ai/types/execution-mode'
+import { LOCKED_REVIEW_LABEL } from '@adea-ai/types/locked-review'
+import { Lock } from '@lucide/solid'
 import { Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -43,12 +45,14 @@ export type ExecutionModeDescription = Readonly<{
   machine?: string | undefined
   /** The environment's own name: a branch, a worktree folder or a sandbox. */
   environment?: string | undefined
+  /** A locked review (adea#452): the mark is a lock, and its words say so. */
+  locked?: boolean | undefined
 }>
 
 /** "Worktree on This computer · feature-x": the mark's tooltip and accessible name. */
 export function executionModeText(description: ExecutionModeDescription): string {
   return [
-    `${EXECUTION_MODE_LABELS[description.mode]}${description.machine ? ` on ${description.machine}` : ''}`,
+    `${description.locked ? LOCKED_REVIEW_LABEL : EXECUTION_MODE_LABELS[description.mode]}${description.machine ? ` on ${description.machine}` : ''}`,
     description.environment,
   ]
     .filter(Boolean)
@@ -75,7 +79,12 @@ export function ExecutionModeMark(
       class="flex shrink-0 items-center text-muted-foreground"
       data-execution-mode={props.mode}
     >
-      <ExecutionModeIcon mode={props.mode} open={props.open} class="size-4" />
+      <Show
+        when={props.locked}
+        fallback={<ExecutionModeIcon mode={props.mode} open={props.open} class="size-4" />}
+      >
+        <Lock class="size-4" data-locked-review="" aria-hidden="true" />
+      </Show>
       <span class="visually-hidden">{text()}</span>
     </span>
   )

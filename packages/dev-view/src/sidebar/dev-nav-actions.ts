@@ -364,7 +364,9 @@ export async function startSessionOn(
   projectId: string,
   record: Pick<DevNavWorktreeRecord, 'id' | 'repoId'>,
   /** Recorded once on the session; Sandbox (adea#329) starts from the main checkout. */
-  executionMode?: 'sandbox'
+  executionMode?: 'sandbox',
+  /** A locked review (adea#452): the host refuses it where it cannot enforce the lock. */
+  access?: 'locked_read_only'
 ): Promise<
   DevNavActionResult<
     Readonly<{ id: string; generation: number; worktreeId: string; repoId: string }>
@@ -383,6 +385,7 @@ export async function startSessionOn(
         repoId,
         worktreeId: record.id,
         ...(executionMode ? { executionMode } : {}),
+        ...(access ? { access } : {}),
       },
       idempotencyKey: crypto.randomUUID(),
     }

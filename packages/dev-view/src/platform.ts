@@ -8,7 +8,7 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import { devOperationCapabilities } from '@adea-ai/types/dev-runtime-operation-metadata'
-import type { ExecutionMode } from '@adea-ai/types/execution-mode'
+import type { ExecutionMode, SessionAccess } from '@adea-ai/types/execution-mode'
 
 /** Which piece of the system keyring is missing, when that is why the runtime cannot start (Linux). */
 export type DevKeyringProblem =
@@ -90,6 +90,8 @@ export type DevWorkspaceProjection = Readonly<{
       hasActivity?: boolean
       /** How the session runs, as the host recorded it (`RuntimeSession.executionMode`). */
       executionMode?: ExecutionMode
+      /** `locked_read_only`: a locked review (`RuntimeSession.access`, adea#452). */
+      access?: SessionAccess
       /**
        * The session is asleep (`RuntimeSession.sleep`, adea#394): its agent's terminal ended and
        * opening the session reopens the conversation. `wakeFailure` is why the last wake failed.

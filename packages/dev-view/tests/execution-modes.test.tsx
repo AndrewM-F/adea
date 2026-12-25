@@ -39,9 +39,10 @@ const {
 } = await import('../src/machines/machine-execution')
 const { createPrerequisiteFleet, fleetMachinePrerequisites, machinePrerequisiteSnapshot } =
   await import('../src/prerequisites')
-const { newSessionExecution, sessionTabMode } = await import('../src/sidebar/session-execution')
-const { modeChoiceNote } = await import('../src/sidebar/new-session-menu')
-const { executionModeText } = await import('../src/execution-mode')
+const { newLockedReview, newSessionExecution, sessionTabMode } =
+  await import('../src/sidebar/session-execution')
+const { lockedChoiceDetail, modeChoiceNote } = await import('../src/sidebar/new-session-menu')
+const { ExecutionModeMark, executionModeText } = await import('../src/execution-mode')
 const { DevSessionTabs } = await import('../src/sidebar/session-tabs')
 
 afterAll(async () => {
@@ -588,5 +589,46 @@ describe('Setup and Settings read Sandbox as New session does (adea#336)', () =>
         machinePrerequisiteSnapshot(ssh!.id, sandboxReport('ready'))
       ).sandbox.state
     ).toBe('unsupported')
+  })
+})
+
+describe('Locked review in the New session menu (adea#452)', () => {
+  test('follows the rule the host applies, with its reason', () => {
+    expect(newLockedReview(undefined)).toBeUndefined()
+    const missing = newLockedReview(machinePrerequisiteSnapshot('local', prerequisiteReport()))!
+    expect(missing.state).toBe('unsupported')
+    expect(lockedChoiceDetail(missing)).toBe('Locked review needs Docker Sandboxes.')
+    const unqualified = newLockedReview({
+      machineId: 'local',
+      host: { platform: 'win32', arch: 'x64' },
+      observedAt: '2026-12-24T00:00:00.000Z',
+      items: [
+        {
+          id: 'docker-sandboxes',
+          label: 'Docker Sandboxes',
+          requiredFor: ['sandbox'],
+          state: 'ready',
+          version: '0.56.0',
+          installable: false,
+        },
+      ],
+    })!
+    expect(lockedChoiceDetail(unqualified)).toBe(
+      'Locked review is not qualified on this computer yet.'
+    )
+  })
+
+  test('a locked session is marked with a lock and named for it', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    dispose = render(
+      () => <ExecutionModeMark mode="sandbox" machine="This computer" locked tooltip={false} />,
+      host
+    )
+    flush()
+    expect(host.querySelector('[data-locked-review]')).not.toBeNull()
+    expect(host.querySelector('[data-execution-mode-icon]')).toBeNull()
+    expect(host.textContent).toContain('Locked review on This computer')
+    expect(executionModeText({ mode: 'sandbox' })).toBe('Sandbox')
   })
 })

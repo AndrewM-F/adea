@@ -38,7 +38,7 @@ import {
   type FolderHostId,
   type MachineKind,
 } from '@adea-ai/types/machine-host'
-import type { ExecutionMode } from '@adea-ai/types/execution-mode'
+import type { ExecutionMode, SessionAccess } from '@adea-ai/types/execution-mode'
 import { projectFolderAlsoOn, type ProjectFolder } from '@adea-ai/types/project-folders'
 import {
   sortProjectLeaves,
@@ -128,6 +128,8 @@ type DevNavSession = Readonly<{
   hasActivity?: boolean
   /** See `DevWorkspaceProjection`'s session `executionMode`. */
   executionMode?: ExecutionMode
+  /** See `DevWorkspaceProjection`'s session `access`. */
+  access?: SessionAccess
   /** Fixture-only presentation state; production reads harness runs instead. */
   badges?: DevSessionBadgeState
   /** The session is asleep (`RuntimeSession.sleep`, adea#394). */

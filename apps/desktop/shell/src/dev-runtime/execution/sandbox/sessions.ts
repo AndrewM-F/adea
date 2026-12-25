@@ -16,6 +16,7 @@ import {
   type SessionAccess,
   type SessionExecutionContext,
 } from '../../../../../../../packages/types/src/execution-mode'
+import { LOCKED_REVIEW_KIT } from '../../../../../../../packages/types/src/locked-review'
 import type { FolderHostId } from '../../../../../../../packages/types/src/machine-host'
 import type {
   SandboxSessionReport,
@@ -327,7 +328,9 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
             basePath,
             // A locked review is always a read-only clone, whatever new sandboxes use.
             source: session.access === 'locked_read_only' ? 'clone' : (input.source?.() ?? 'clone'),
-            kits: input.kits?.() ?? [],
+            // It has the one agent its lock was qualified with, whatever other sandboxes get.
+            kits:
+              session.access === 'locked_read_only' ? [LOCKED_REVIEW_KIT] : (input.kits?.() ?? []),
             ...(session.access === 'locked_read_only' ? { access: session.access } : {}),
           })
         } catch (error) {

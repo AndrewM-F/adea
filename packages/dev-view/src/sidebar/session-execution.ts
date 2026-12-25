@@ -16,6 +16,7 @@ import {
   type ExecutionModeCapability,
   type ExecutionModeSource,
 } from '@adea-ai/types/execution-mode'
+import { lockedReviewCapability, type LockedReviewCapability } from '@adea-ai/types/locked-review'
 import { LOCAL_FOLDER_HOST_ID, type FolderHostId } from '@adea-ai/types/machine-host'
 
 import type { MachinePrerequisiteSnapshot } from '@adea-ai/types/machine-prerequisites'
@@ -107,6 +108,25 @@ export function newSessionExecution(
       input.prerequisites
     ),
   }
+}
+
+/**
+ * Whether a locked review (adea#452) can start on This computer, by the rule its host applies
+ * again when the session is created. Undefined until the prerequisites answer.
+ */
+export function newLockedReview(
+  prerequisites: MachinePrerequisiteSnapshot | undefined
+): LockedReviewCapability | undefined {
+  if (!prerequisites) return undefined
+  const runner = prerequisites.items.find((item) => item.id === 'docker-sandboxes')
+  return lockedReviewCapability({
+    hostId: LOCAL_FOLDER_HOST_ID,
+    reachable: true,
+    mode: 'sandbox',
+    sandboxReady: runner?.state === 'ready',
+    ...prerequisites.host,
+    ...(runner?.version ? { runnerVersion: runner.version } : {}),
+  })
 }
 
 /**

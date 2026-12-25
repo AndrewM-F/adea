@@ -120,8 +120,13 @@ import {
   createSessionRoutedRuntime,
   readSessionExecutionContext,
 } from './execution/session-execution-context'
+import { LOCKED_REVIEW_AGENT } from '@adea-ai/types/locked-review'
 import { deviceFolderHostId } from '@adea-ai/types/machine-host'
-import type { ExecutionMode, SessionExecutionContext } from '@adea-ai/types/execution-mode'
+import type {
+  ExecutionMode,
+  SessionAccess,
+  SessionExecutionContext,
+} from '@adea-ai/types/execution-mode'
 import {
   sessionToolAvailability,
   type SessionRoutingAuthority,
@@ -2047,7 +2052,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       // On Chat UI too: chat is a view of the harness's own TUI, which starts here under it, so
       // Agent view flips between the two on the same live session.
       // The launch reads the layout and selection as it starts, like a click would.
-      void untrack(() => openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId))
+      // A locked review's guest has the one agent its lock was qualified with (adea#452).
+      const locked = untrack(selectedSessionRecord)?.access === 'locked_read_only'
+      void untrack(() =>
+        openFirstTerminal(
+          { scope, projectId, runtimeSessionId },
+          leafId,
+          locked ? LOCKED_REVIEW_AGENT : undefined
+        )
+      )
     }
   )
   /**
@@ -2817,6 +2830,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         repoId: string
         generation: number
         executionMode?: ExecutionMode
+        access?: SessionAccess
       }>
     }>
   ): void => {

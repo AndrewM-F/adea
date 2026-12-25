@@ -8,7 +8,7 @@
  */
 import { createSignal, type Accessor } from 'solid-js'
 
-import type { ExecutionMode } from '@adea-ai/types/execution-mode'
+import type { ExecutionMode, SessionAccess } from '@adea-ai/types/execution-mode'
 
 import type { DevNavBinding, DevNavCloudProject } from './dev-nav-model'
 
@@ -24,6 +24,8 @@ export type StartedSession = Readonly<{
   generation: number
   /** How it runs, as the create answered: a Sandbox session gets its own row at once. */
   executionMode?: ExecutionMode
+  /** A locked review (adea#452) reads as one from its first moment. */
+  access?: SessionAccess
   /** `Date.now()` when it was created; a start the projection never lists expires. */
   startedAt: number
 }>
@@ -73,6 +75,7 @@ export function withStartedSessions(
     state: 'preparing' as const,
     generation: session.generation,
     ...(session.executionMode ? { executionMode: session.executionMode } : {}),
+    ...(session.access ? { access: session.access } : {}),
   })
   const next = bindings.map((binding) => {
     const own = missing.filter((session) => session.projectId === binding.id)

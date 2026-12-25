@@ -11,6 +11,7 @@ import { deviceFolderHostId } from '../../../packages/types/src/machine-host'
 import {
   createSandboxExecutionProvider,
   parseSbxList,
+  parseSbxNetworkPolicy,
   sandboxName,
   type DockerSandboxesStatus,
 } from '../shell/src/dev-runtime/execution/sandbox/provider'
@@ -44,7 +45,9 @@ const qualification = {
 } as const
 
 /** The guest's lock check: `ok` unless a test makes it find something. */
-function lockProbe(answer: 'ok' | 'writable_source' | 'credential_present' = 'ok') {
+function lockProbe(
+  answer: 'ok' | 'writable_source' | 'credential_present' | 'network_open' = 'ok'
+) {
   return (script: string) =>
     script.includes('ADEA_LOCK=ok')
       ? {
@@ -60,7 +63,7 @@ function provider(
     qualified?: boolean
     status?: DockerSandboxesStatus
     warm?: boolean
-    probe?: 'ok' | 'writable_source' | 'credential_present'
+    probe?: 'ok' | 'writable_source' | 'credential_present' | 'network_open'
   } = {}
 ) {
   const { base } = repo()
@@ -140,6 +143,10 @@ describe('starting a locked review', () => {
       name,
       '--kit',
       CLAUDE_KIT,
+      '-e',
+      'GH_TOKEN=',
+      '--static-mcp',
+      'none',
       'shell',
       base,
     ])
@@ -167,10 +174,7 @@ describe('starting a locked review', () => {
   test('a writable mount, a missing source mount or no mount list removes the sandbox', async () => {
     for (const [mounts, message] of [
       [
-        [
-          { source: '/base', target: '/run/sandbox/source', read_only: true },
-          { source: '/home/me/notes', target: '/notes', read_only: false },
-        ],
+        ['/base:/run/sandbox/source:ro', '/home/me/notes:/notes'],
         'The sandbox has a writable folder from this computer.',
       ],
       [[], 'The project is not mounted read-only in the sandbox.'],
@@ -188,6 +192,65 @@ describe('starting a locked review', () => {
       expect(gitHost.calls).toContainEqual([base, 'remote', 'remove', `sandbox-${name}`])
       expect(store.get('review-1')).toBeUndefined()
     }
+  })
+
+  test('every host but its model provider is denied, for this sandbox only, before it is used', async () => {
+    const { made, sbx, base } = provider()
+    await made.prepare(locked(base))
+    expect(sbx.calls).toContainEqual([
+      'policy',
+      'deny',
+      'network',
+      '--sandbox',
+      name,
+      '**.github.com:443,mcp-proxy.anthropic.com:443',
+    ])
+    const denied = sbx.calls.findIndex((call) => call[1] === 'deny')
+    const probed = sbx.calls.findIndex((call) => call.some((arg) => arg.includes('ADEA_LOCK=ok')))
+    expect(denied).toBeGreaterThan(-1)
+    expect(probed).toBeGreaterThan(denied)
+  })
+
+  test('a network that cannot be locked removes the sandbox', async () => {
+    for (const [options, message] of [
+      [
+        { allowed: null },
+        'Docker Sandboxes did not list its network policy, so the lock is not proven.',
+      ],
+      [{ allowed: ['**'] }, 'The sandbox can reach more than its model provider.'],
+      [{ denies: 'refused' }, 'The sandbox can reach more than its model provider.'],
+      [{ denies: 'ignored' }, 'The sandbox can reach more than its model provider.'],
+      [{ probe: 'network_open' }, 'The sandbox can reach more than its model provider.'],
+    ] as const) {
+      const { made, sbx, base, store } = provider(options)
+      await expect(made.prepare(locked(base))).rejects.toMatchObject({
+        providerCode: 'lock_unproven',
+        message,
+      })
+      expect(sbx.sandboxes.has(name)).toBe(false)
+      expect(store.get('review-1')).toBeUndefined()
+    }
+  })
+
+  test('a restart locks again, and stops a sandbox that no longer passes', async () => {
+    const allowed = ['api.anthropic.com:443']
+    const { made, sbx, base } = provider({ allowed })
+    const context = await made.stop(await made.prepare(locked(base)))
+    allowed.push('new.example:443')
+    const again = await made.restart(context)
+    expect(again.state).toBe('ready')
+    expect(sbx.calls).toContainEqual([
+      'policy',
+      'deny',
+      'network',
+      '--sandbox',
+      name,
+      'new.example:443',
+    ])
+    const stopped = await made.stop(again)
+    allowed.push('**')
+    await expect(made.restart(stopped)).rejects.toMatchObject({ providerCode: 'lock_unproven' })
+    expect(sbx.sandboxes.get(name)?.state).toBe('stopped')
   })
 
   test('a guest that can write the source or sees a credential is removed', async () => {
@@ -287,10 +350,56 @@ test('sbx mount lists are read as given; an unreadable entry is no list', () => 
   expect(entry?.mounts).toEqual([
     { source: '/repo', target: '/run/sandbox/source', readOnly: true },
   ])
+  // sbx 0.56 lists each mount as text; no `:ro` is writable, and a drive letter is no separator.
+  const [text] = parseSbxList(
+    JSON.stringify([
+      {
+        name: 'adea-d',
+        status: 'running',
+        mounts: ['/repo:/run/sandbox/source:ro', '/home/me/a b:/notes', 'C:\\work\\r:/w:ro'],
+      },
+    ])
+  )
+  expect(text?.mounts).toEqual([
+    { source: '/repo', target: '/run/sandbox/source', readOnly: true },
+    { source: '/home/me/a b', target: '/notes', readOnly: false },
+    { source: 'C:\\work\\r', target: '/w', readOnly: true },
+  ])
+  const [odd] = parseSbxList(
+    JSON.stringify([{ name: 'adea-e', status: 'running', mounts: ['/repo'] }])
+  )
+  expect(odd?.mounts).toBeUndefined()
   const [bad] = parseSbxList(JSON.stringify([{ name: 'adea-b', status: 'running', mounts: [{}] }]))
   expect(bad?.mounts).toBeUndefined()
   const [none] = parseSbxList(JSON.stringify([{ name: 'adea-c', status: 'running' }]))
   expect(none?.mounts).toBeUndefined()
+})
+
+test('the network policy is read whole or not at all', () => {
+  const rule = {
+    scope: 'global',
+    resource_type: 'network',
+    decision: 'allow',
+    resources: ['a.example:443', '**.b.example:443'],
+    status: 'active',
+  }
+  const read = (...rules: unknown[]) => parseSbxNetworkPolicy(JSON.stringify({ rules }))
+  expect(
+    read(
+      rule,
+      { ...rule, decision: 'deny', resources: ['c.example'], scope: 'sandbox:adea-a' },
+      { ...rule, decision: 'deny', resources: ['off.example'], status: 'disabled' },
+      { ...rule, resource_type: 'filesystem' }
+    )
+  ).toEqual([
+    { decision: 'allow', resource: 'a.example:443' },
+    { decision: 'allow', resource: '**.b.example:443' },
+    { decision: 'deny', resource: 'c.example', sandbox: 'adea-a' },
+  ])
+  expect(read({ ...rule, decision: 'ask' })).toBeUndefined()
+  expect(read({ ...rule, resources: 'a.example' })).toBeUndefined()
+  expect(parseSbxNetworkPolicy('[]')).toBeUndefined()
+  expect(parseSbxNetworkPolicy('no policy')).toBeUndefined()
 })
 
 describe('the Dev view sessions service', () => {

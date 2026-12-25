@@ -71,7 +71,18 @@ export type FakeOptions = {
   guest?: (script: string, args: readonly string[]) => SbxResult | undefined
   /** The `mounts` `sbx ls --json` lists for every sandbox; `null` leaves the field out. */
   mounts?: unknown
+  /** The hosts Docker's own policy allows every sandbox; `null` makes the policy unreadable. */
+  allowed?: readonly string[] | null
+  /** Whether `sbx policy deny` is accepted, and then really in the policy. */
+  denies?: 'ok' | 'refused' | 'ignored'
 }
+
+const DEFAULT_ALLOWED = [
+  'api.anthropic.com:443',
+  'platform.claude.com:443',
+  'mcp-proxy.anthropic.com:443',
+  '**.github.com:443',
+]
 
 /** A scripted `sbx`: sandboxes, their states, guest panes and published ports. */
 export function fakeSbx(options: FakeOptions = {}) {
@@ -95,6 +106,8 @@ export function fakeSbx(options: FakeOptions = {}) {
     }
   >()
   const calls: string[][] = []
+  /** Hosts denied for one sandbox (`sbx policy deny network --sandbox`). */
+  const denied = new Map<string, string[]>()
   const guestScripts: { script: string; args: string[] }[] = []
   /** Interactive `sbx exec -it` runs: a pane's shell, with the environment it was given. */
   const panes: { name: string; env: string[]; command: string[] }[] = []
@@ -116,9 +129,7 @@ export function fakeSbx(options: FakeOptions = {}) {
             ...(options.mounts === null
               ? {}
               : {
-                  mounts: options.mounts ?? [
-                    { source: '/base', target: '/run/sandbox/source', read_only: true },
-                  ],
+                  mounts: options.mounts ?? ['/base:/run/sandbox/source:ro'],
                 }),
             workspaces: ['/base'],
             created_at: '2026-12-07T02:00:00Z',
@@ -126,6 +137,36 @@ export function fakeSbx(options: FakeOptions = {}) {
           }))
         )
       )
+    }
+    if (verb === 'policy') {
+      // The shape of `sbx policy ls --json` on a device (sbx 0.56.0).
+      const rule = (decision: string, resources: readonly string[], reach: string) => ({
+        id: `rule-${reach}`,
+        scope: reach,
+        applies_to: reach === 'global' ? 'all' : reach,
+        resource_type: 'network',
+        decision,
+        resources,
+        status: 'active',
+      })
+      if (rest[0] === 'ls') {
+        if (options.allowed === null) return fail('policy store is locked')
+        return ok(
+          JSON.stringify({
+            rules: [
+              rule('allow', options.allowed ?? DEFAULT_ALLOWED, 'global'),
+              { ...rule('allow', ['**'], 'global'), resource_type: 'filesystem' },
+              ...[...denied].map(([name, hosts]) => rule('deny', hosts, `sandbox:${name}`)),
+              rule('deny', ['**'], 'global'),
+            ],
+          })
+        )
+      }
+      if (options.denies === 'refused') return fail('policy is managed')
+      const name = rest[rest.indexOf('--sandbox') + 1]!
+      if (options.denies !== 'ignored')
+        denied.set(name, [...(denied.get(name) ?? []), ...rest.at(-1)!.split(',')])
+      return ok()
     }
     if (verb === 'create') {
       const name = rest[rest.indexOf('--name') + 1]!
