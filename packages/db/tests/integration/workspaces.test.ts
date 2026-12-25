@@ -677,6 +677,9 @@ describe.skipIf(!connectionUrl)('workspace archive presentation (#1175)', () => 
     )
     expect(ownerView?.canArchive).toBe(true)
     expect(memberView?.canArchive).toBe(false)
+    // Settings shows the member the workspace's name and mark, and takes no edits it would refuse.
+    expect(ownerView?.canEdit).toBeUndefined()
+    expect(memberView?.canEdit).toBe(false)
 
     const bootstrapped = await ensureBootstrapWorkspaces(connection.db, owner)
     const home = bootstrapped.find((candidate) => candidate.isPersonal)

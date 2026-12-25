@@ -13,6 +13,7 @@ import type {
   ResourcePreferences,
   ResourcePreferencesInput,
 } from '../../../../../../packages/types/src/dev-runtime'
+import { DevAuthorityError } from '../authority'
 import { createDurableJsonStore } from '../host-store'
 import { normalizeSearchFolders } from './janitor-model'
 import { HARNESS_EXECUTABLES } from './machine-inventory'
@@ -247,14 +248,15 @@ export function createResourcePreferenceStore(input: {
     label: 'resource preferences',
   })
   let cached: StoredPreferences | undefined
-  function load(): StoredPreferences {
+  /** Undefined while the file is there but cannot be read: its choices may be whole. */
+  function load(): StoredPreferences | undefined {
     if (cached) return cached
     let raw: unknown
     try {
       raw = store.load().records[0]
-    } catch {
-      // A corrupt file is preserved aside by the store; start from defaults.
-      raw = undefined
+    } catch (error) {
+      // A damaged file was kept aside by the store: start from defaults. Any other failure may pass.
+      if (!(error instanceof DevAuthorityError)) return undefined
     }
     const item = record(raw)
     cached = {
@@ -271,9 +273,16 @@ export function createResourcePreferenceStore(input: {
     return cached
   }
   return Object.freeze({
-    current: load,
+    // The defaults stand in until the file can be read, and are never remembered or saved.
+    current: () =>
+      load() ?? {
+        ...normalizeResourcePreferences(undefined),
+        version: 0,
+        updatedAt: new Date(now()).toISOString(),
+      },
     update(expectedVersion, value) {
       const current = load()
+      if (!current) throw devError('unavailable', 'resource settings could not be read', true)
       if (expectedVersion !== current.version)
         throw devError('stale_version', 'resource settings changed since they were read', true)
       const next: StoredPreferences = {

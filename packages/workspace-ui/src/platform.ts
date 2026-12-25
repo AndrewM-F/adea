@@ -1038,6 +1038,8 @@ export type ProviderProfilesService = Readonly<{
   add(family: ProviderProfileFamily, label: string): Promise<readonly ProviderProfile[]>
   /** Opens the tool's own browser sign-in for that account; resolves once it ends. */
   signIn(id: string): Promise<readonly ProviderProfile[]>
+  /** Ends that account's open sign-in; its `signIn` then resolves with nothing changed. */
+  cancelSignIn(id: string): Promise<void>
   /** The tool signs out of that account, then its folder is deleted. */
   remove(id: string): Promise<readonly ProviderProfile[]>
 }>
@@ -1350,6 +1352,8 @@ export type UsageLimitsService = Readonly<{
   ): Promise<readonly UsageLimitAccount[]>
   /** Has the provider's own tool renew its sign-in, or open its browser sign-in. */
   renew?(provider: UsageLimitProvider): Promise<readonly UsageLimitAccount[]>
+  /** Ends that provider's open renewal; its `renew` then resolves with nothing changed. */
+  cancelRenew?(provider: UsageLimitProvider): Promise<void>
   /**
    * The person's other machines this app may read and their latest usage-limit rows (adea#403).
    * Read while Settings › Providers › Usage limits is open; cached, never polled.

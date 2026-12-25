@@ -104,6 +104,11 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
     }
   }
 
+  /** Whether this account's browser sign-in is open; its button then cancels it. */
+  const signingIn = (profile: ProviderProfile) => busy() === `sign-in:${profile.id}`
+  const signInAction = (profile: ProviderProfile) =>
+    signingIn(profile) ? 'Cancel sign-in' : profile.signedIn ? 'Sign in again' : 'Sign in'
+
   let form: HTMLFormElement | undefined
   /** Closes the form; focus goes back to Add account, not to the whole Settings window. */
   const closeForm = () => {
@@ -184,18 +189,24 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                             <Button
                               size="sm"
                               variant="outline"
-                              aria-label={`${profile.signedIn ? 'Sign in again' : 'Sign in'}: ${profile.label}`}
-                              disabled={busy() !== undefined}
-                              onClick={() =>
+                              aria-label={`${signInAction(profile)}: ${profile.label}`}
+                              disabled={busy() !== undefined && !signingIn(profile)}
+                              onClick={() => {
+                                if (signingIn(profile)) {
+                                  void props.service
+                                    .cancelSignIn(profile.id)
+                                    .catch(() => setError("The sign-in couldn't be cancelled."))
+                                  return
+                                }
                                 void run(`sign-in:${profile.id}`, () =>
                                   props.service.signIn(profile.id)
                                 )
-                              }
+                              }}
                             >
-                              <Show when={busy() === `sign-in:${profile.id}`}>
+                              <Show when={signingIn(profile)}>
                                 <Spinner size="inline" label={false} />
                               </Show>
-                              {profile.signedIn ? 'Sign in again' : 'Sign in'}
+                              {signInAction(profile)}
                             </Button>
                             <Button
                               size="sm"

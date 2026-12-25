@@ -244,11 +244,34 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     return fence && devUtilityContextKey(fence.context) === key ? fence : undefined
   }
 
+  type ListRead<T> = Readonly<{
+    contextKey: string | undefined
+    items: readonly T[]
+    failure?: string | undefined
+  }>
+  /**
+   * What a failed read shows: the items last read in the same scope, and why the read failed. A
+   * list this runtime does not have at all is empty without a failure.
+   */
+  const failedRead = <T>(
+    previous: ListRead<T> | undefined,
+    key: string,
+    error: unknown,
+    fallback: string
+  ): ListRead<T> => ({
+    contextKey: key,
+    items: previous?.contextKey === key ? previous.items : [],
+    failure:
+      typedError(error)?.code === 'capability_unavailable' || isDevUtilityContextChanged(error)
+        ? undefined
+        : failureMessage(error, fallback),
+  })
+
   const [machines] = createShownResource(
     refetchKey,
-    async ({ key }) => {
+    async ({ key }, { value: previous }): Promise<ListRead<Machine> & { clientOnly?: boolean }> => {
       const fence = fenceFor(key)
-      if (!fence) return { contextKey: undefined, items: [] as readonly Machine[] }
+      if (!fence) return { contextKey: undefined, items: [] }
       try {
         const startedAt = Date.now()
         const page = await readDevUtilityCommand<{ items: readonly Machine[] }>(
@@ -264,12 +287,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
         const clientOnly =
           refusal?.code === 'capability_unavailable' &&
           refusal.remediation?.action === RESTART_DESKTOP_IN_FULL_MODE
-        return {
-          contextKey: key,
-          items: [] as readonly Machine[],
-          clientOnly,
-          failure: clientOnly ? undefined : failureMessage(error, "Couldn't read the machines."),
-        }
+        if (clientOnly) return { contextKey: key, items: [], clientOnly }
+        return failedRead(previous, key, error, "Couldn't read the machines.")
       }
     },
     sameKey
@@ -283,9 +302,9 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
   }
   const [roots] = createShownResource(
     fullModeRefetchKey,
-    async ({ key }) => {
+    async ({ key }, { value: previous }): Promise<ListRead<MachineRoot>> => {
       const fence = fenceFor(key)
-      if (!fence) return { contextKey: undefined, items: [] as readonly MachineRoot[] }
+      if (!fence) return { contextKey: undefined, items: [] }
       try {
         const page = await readDevUtilityCommand<{ items: readonly MachineRoot[] }>(
           fence,
@@ -293,8 +312,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
           {}
         )
         return { contextKey: key, items: page?.items ?? [] }
-      } catch {
-        return { contextKey: key, items: [] as readonly MachineRoot[] }
+      } catch (error) {
+        return failedRead(previous, key, error, "Couldn't read the allowed folders.")
       }
     },
     sameKey
@@ -302,9 +321,9 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
 
   const [direct] = createShownResource(
     refetchKey,
-    async ({ key }) => {
+    async ({ key }, { value: previous }): Promise<ListRead<DirectMachine>> => {
       const fence = fenceFor(key)
-      if (!fence) return { contextKey: undefined, items: [] as readonly DirectMachine[] }
+      if (!fence) return { contextKey: undefined, items: [] }
       try {
         const page = await readDevUtilityCommand<{ items: readonly DirectMachine[] }>(
           fence,
@@ -312,9 +331,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
           {}
         )
         return { contextKey: key, items: page?.items ?? [] }
-      } catch {
-        // A host without direct pairing lists none; SSH machines still show.
-        return { contextKey: key, items: [] as readonly DirectMachine[] }
+      } catch (error) {
+        return failedRead(previous, key, error, "Couldn't read the paired machines.")
       }
     },
     sameKey
@@ -323,9 +341,9 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
   // The person's account machines, for the directory (adea#331); direct ones come from directList.
   const [peers] = createShownResource(
     fullModeRefetchKey,
-    async ({ key }) => {
+    async ({ key }, { value: previous }): Promise<ListRead<PeerMachine>> => {
       const fence = fenceFor(key)
-      if (!fence) return { contextKey: undefined, items: [] as readonly PeerMachine[] }
+      if (!fence) return { contextKey: undefined, items: [] }
       try {
         const page = await readDevUtilityCommand<{ items: readonly PeerMachine[] }>(
           fence,
@@ -333,8 +351,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
           {}
         )
         return { contextKey: key, items: page?.items ?? [] }
-      } catch {
-        return { contextKey: key, items: [] as readonly PeerMachine[] }
+      } catch (error) {
+        return failedRead(previous, key, error, "Couldn't read the machines on your account.")
       }
     },
     sameKey
@@ -789,7 +807,10 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     pairNearby,
     refreshPeers,
     roots: currentRoots,
-    readError: () => currentMachineRead()?.failure,
+    readError: () =>
+      [machines(), direct(), roots(), peers()].find(
+        (read) => read?.failure !== undefined && read.contextKey === contextKey()
+      )?.failure,
     clientOnly: () => currentMachineRead()?.clientOnly === true,
     busy,
     actionError,

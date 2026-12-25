@@ -246,6 +246,8 @@ export type WorkspaceSummary = {
   canDelete?: boolean
   /** Presentation capability only; archive rechecks ownership and Home protection on the server. */
   canArchive?: boolean
+  /** Presentation capability only: false when this caller may not change the workspace's identity. */
+  canEdit?: boolean
   /** This caller's persistent personal workspace; independent of its presentation. */
   isPersonal?: boolean
   deletionPending?: boolean

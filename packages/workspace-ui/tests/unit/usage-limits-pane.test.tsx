@@ -215,6 +215,36 @@ test('an expired sign-in shows one button that has the tool renew it, then the n
   expect(buttons().some((button) => button.textContent?.includes('Renew sign-in'))).toBe(false)
 })
 
+const buttonNamed = (text: string) => buttons().find((entry) => entry.textContent?.trim() === text)
+
+test('a sign-in left open in the browser can be cancelled', async () => {
+  let ended: (() => void) | undefined
+  const accounts = [account({ needsConsent: false, state: 'missing', renew: 'sign_in' })]
+  const cancelled: string[] = []
+  const service = {
+    read: async () => accounts,
+    connect: async () => accounts,
+    renew: () =>
+      new Promise<readonly Account[]>((resolve) => {
+        ended = () => resolve(accounts)
+      }),
+    cancelRenew: async (provider: Account['provider']) => {
+      cancelled.push(provider)
+      ended?.()
+    },
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  dispose = render(() => <UsageLimitsPane service={service} />, host)
+  await settle()
+  buttonNamed('Sign in')!.click()
+  await settle()
+  buttonNamed('Cancel sign-in')!.click()
+  await settle()
+  expect(cancelled).toEqual(['claude'])
+  expect(buttonNamed('Sign in')).toBeDefined()
+})
+
 const missing = (provider: Account['provider'], label: string, acceptsKey = false) =>
   account({
     provider,

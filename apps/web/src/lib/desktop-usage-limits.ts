@@ -28,6 +28,9 @@ const localService: UsageLimitsService = Object.freeze({
       })
     ).accounts,
   renew: async (provider) => (await invoke<Reply>('usage_limits_renew', { provider })).accounts,
+  cancelRenew: async (provider) => {
+    await invoke<unknown>('usage_limits_cancel_renew', { provider })
+  },
 })
 
 /** This machine's usage limits, and the other machines' through `runtime`'s machine list. */

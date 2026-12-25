@@ -510,26 +510,45 @@ export function UsageLimitsPane(props: {
                       account().renew
                     }
                   >
-                    {(kind) => (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        data-usage-renew={account().provider}
-                        aria-disabled={renewing() !== undefined ? 'true' : undefined}
-                        aria-label={`${kind() === 'renew' ? 'Renew sign-in' : 'Sign in'}: ${account().label}`}
-                        title={
-                          kind() === 'renew'
-                            ? `${account().label} renews its sign-in by itself`
-                            : `Opens the ${account().label} sign-in in your browser`
-                        }
-                        onClick={() => void renew(account())}
-                      >
-                        <Show when={renewing() === account().provider}>
-                          <Spinner size="inline" label={false} />
-                        </Show>
-                        {kind() === 'renew' ? 'Renew sign-in' : 'Sign in'}
-                      </Button>
-                    )}
+                    {(kind) => {
+                      const cancels = () =>
+                        renewing() === account().provider && props.service.cancelRenew !== undefined
+                      const action = () =>
+                        cancels()
+                          ? 'Cancel sign-in'
+                          : kind() === 'renew'
+                            ? 'Renew sign-in'
+                            : 'Sign in'
+                      return (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          data-usage-renew={account().provider}
+                          aria-disabled={
+                            renewing() !== undefined && !cancels() ? 'true' : undefined
+                          }
+                          aria-label={`${action()}: ${account().label}`}
+                          title={
+                            cancels()
+                              ? undefined
+                              : kind() === 'renew'
+                                ? `${account().label} renews its sign-in by itself`
+                                : `Opens the ${account().label} sign-in in your browser`
+                          }
+                          onClick={() => {
+                            if (!cancels()) return void renew(account())
+                            void props.service
+                              .cancelRenew?.(account().provider)
+                              .catch(() => setError("The sign-in couldn't be cancelled."))
+                          }}
+                        >
+                          <Show when={renewing() === account().provider}>
+                            <Spinner size="inline" label={false} />
+                          </Show>
+                          {action()}
+                        </Button>
+                      )
+                    }}
                   </Show>
                   <Show
                     when={

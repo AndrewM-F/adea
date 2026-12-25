@@ -89,6 +89,58 @@ test('a list that cannot be read refuses a new account instead of dropping the o
   expect(profiles.sources()).toEqual([])
 })
 
+describe('a browser sign-in left open', () => {
+  /** A tool that waits on the browser until it is ended, and what is still open. */
+  function waitingAccounts() {
+    const root = join(mkdtempSync(join(tmpdir(), 'adea-profile-open-')), 'provider-profiles')
+    scratch.push(join(root, '..'))
+    const open: string[] = []
+    const profiles = createProviderProfiles({
+      root,
+      platform: 'linux',
+      findCli: () => '/bin/codex',
+      runCli: (_argv, env, _timeoutMs, signal) => {
+        const home = env.CODEX_HOME!
+        open.push(home)
+        return new Promise((resolve) =>
+          signal!.addEventListener('abort', () => {
+            open.splice(open.indexOf(home), 1)
+            resolve(143)
+          })
+        )
+      },
+    })
+    return { open, profiles, root }
+  }
+
+  test('is ended by Cancel, which is not a failure', async () => {
+    const { open, profiles } = waitingAccounts()
+    const { id } = await profiles.add({ family: 'codex', label: 'Work' })
+    const signIn = profiles.signIn(id)
+    await Bun.sleep(0)
+    expect(open).toHaveLength(1)
+    profiles.cancelSignIn('another')
+    expect(open).toHaveLength(1)
+    profiles.cancelSignIn(id)
+    expect(await signIn).toMatchObject({ id, signedIn: false })
+    expect(open).toEqual([])
+  })
+
+  test('is ended by the next sign-in, which starts only once its callback port is free', async () => {
+    const { open, profiles, root } = waitingAccounts()
+    const first = await profiles.add({ family: 'codex', label: 'Work' })
+    const second = await profiles.add({ family: 'codex', label: 'Personal' })
+    const abandoned = profiles.signIn(first.id)
+    await Bun.sleep(0)
+    const next = profiles.signIn(second.id)
+    expect(await abandoned).toMatchObject({ signedIn: false })
+    await Bun.sleep(0)
+    expect(open).toEqual([join(root, second.id)])
+    profiles.cancelSignIn(second.id)
+    await next
+  })
+})
+
 test('a sign-in the person gave up on is refused, and the account stays signed out', async () => {
   const root = join(mkdtempSync(join(tmpdir(), 'adea-profile-refused-')), 'provider-profiles')
   scratch.push(join(root, '..'))

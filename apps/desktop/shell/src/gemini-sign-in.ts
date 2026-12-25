@@ -29,13 +29,14 @@ type Json = Record<string, unknown>
 /**
  * Starts `argv` (the CLI and `--acp`), asks it to sign in with Google, and resolves 0 once it says
  * it did; 1 when it refused or offers no Google sign-in; -1 when it could not start, ended, or
- * `timeoutMs` passed. The process is always stopped before this resolves.
+ * `timeoutMs` passed or `signal` aborted. The process is always stopped before this resolves.
  */
 export async function runAcpGoogleSignIn(input: {
   argv: readonly string[]
   env: Readonly<Record<string, string | undefined>>
   cwd: string
   timeoutMs: number
+  signal?: AbortSignal
 }): Promise<number> {
   let child: ReturnType<typeof Bun.spawn>
   try {
@@ -103,6 +104,9 @@ export async function runAcpGoogleSignIn(input: {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timedOut = new Promise<Json>((resolve) => {
     timer = setTimeout(() => resolve({ error: { message: 'timed out' } }), input.timeoutMs)
+    input.signal?.addEventListener('abort', () => resolve({ error: { message: 'ended' } }), {
+      once: true,
+    })
   })
   const within = (asked: Promise<Json>) => Promise.race([asked, ended, timedOut])
   let code = -1
@@ -152,7 +156,8 @@ export async function runAcpGoogleSignIn(input: {
 export function runGeminiSignIn(
   cli: string,
   extra: Readonly<Record<string, string>>,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): Promise<number> {
   const inherited: Record<string, string | undefined> = { ...process.env }
   for (const name of LEFT_OUT) delete inherited[name]
@@ -163,5 +168,6 @@ export function runGeminiSignIn(
     env: withTelemetryOptOut(withPath(env, prependPath(interpreterDirs(cli), envPath(env)))),
     cwd: extra['GEMINI_CLI_HOME'] ?? homedir(),
     timeoutMs,
+    ...(signal ? { signal } : {}),
   })
 }

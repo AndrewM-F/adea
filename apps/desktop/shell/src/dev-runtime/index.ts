@@ -159,7 +159,7 @@ import { createCleanupWorktreeFacts, type OwnedResourceRef } from './resources/c
 import { createHarnessUsageAdapter, createTypedUnavailableUsageAdapter } from './usage/on-device'
 import { RUN_TERMINAL_STATES } from './harness/status'
 import { createUsageService, type UsageService } from './usage/service'
-import { ccusageStatePath, createCcusageHost } from './usage/ccusage'
+import { ccusageStatePath, createCcusageHost, type UsageAccountHome } from './usage/ccusage'
 import { createOnlinePrices } from './usage/online-prices'
 import { nonessentialTrafficDisabled } from '../network-policy'
 import { registerUsageRuntime } from './usage/register'
@@ -332,6 +332,8 @@ export type CreateDevRuntimeHostInput = {
     profileId: string,
     family: string | undefined
   ) => Promise<Readonly<Record<string, string>>>
+  /** The other provider accounts, whose sessions the Usage app counts too. */
+  usageAccountHomes?: () => readonly UsageAccountHome[]
   /**
    * This machine's latest usage-limit rows for the person's other machines (adea#403): answers
    * `peer.usage.limits` over a direct pairing and the account relay. Absent, neither offers it.
@@ -2324,6 +2326,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       }),
       statePath: ccusageStatePath(input.dataDir),
       scanDir: join(input.dataDir, 'usage', 'scans'),
+      ...(input.usageAccountHomes ? { accountHomes: input.usageAccountHomes } : {}),
       onlinePrices: createOnlinePrices({
         cachePath: join(input.dataDir, 'usage', 'models-dev.json'),
         offline: nonessentialTrafficDisabled(),

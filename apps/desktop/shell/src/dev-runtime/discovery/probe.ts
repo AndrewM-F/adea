@@ -11,7 +11,7 @@
 // 10 seconds): the version probe runs one fixed-argv child of the resolved
 // absolute path — no shell text — and kills it on timeout or output overflow.
 // Probe output never enters diagnostics; only a classified code does.
-import { envPath, joinPathList, splitPathList } from '../../env-path'
+import { envPath, executableCandidates, joinPathList, splitPathList } from '../../env-path'
 import { isPathInside, samePath } from '../../path-contains'
 import { spawn } from 'node:child_process'
 import { dirname } from 'node:path'
@@ -175,8 +175,9 @@ export function resolveExecutable(options: {
   }
   env: DiscoveryEnv
   probe: PathProbe
+  platform?: NodeJS.Platform
 }): ResolvedExecutable {
-  const { spec, env, probe } = options
+  const { spec, env, probe, platform = process.platform } = options
   const home = env.HOME
   const override = env[spec.envOverride]
   if (override && override.length > 0) {
@@ -190,7 +191,7 @@ export function resolveExecutable(options: {
     }
   }
 
-  const pathDirs = splitPathList(envPath(env))
+  const pathDirs = splitPathList(envPath(env, platform), platform)
   const homeDirs = home ? spec.homeRelativePaths.map((relative) => `${home}/${relative}`) : []
   const absoluteDirs = [...spec.absolutePaths]
   const managerDirs = toolInstallBins(env, home, probe)
@@ -200,8 +201,11 @@ export function resolveExecutable(options: {
   ]
 
   for (const directory of searched) {
-    for (const name of spec.executableNames) {
-      const candidate = `${directory}/${name}`
+    // Windows runs `gemini.cmd`, never the shell script of the bare name npm puts beside it.
+    const candidates = spec.executableNames.flatMap((name) =>
+      executableCandidates(directory, name, env, platform).map((candidate) => ({ name, candidate }))
+    )
+    for (const { name, candidate } of candidates) {
       // An unreadable directory must not abort the whole search: skip and
       // keep probing the remaining locations.
       let present: boolean

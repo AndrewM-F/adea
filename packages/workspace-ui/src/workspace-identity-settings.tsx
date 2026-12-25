@@ -52,7 +52,8 @@ export function WorkspaceIdentitySettings(props: {
     if (logo.kind === 'home' || logo.kind === 'box') return logo.kind
     return undefined
   }
-  const editable = () => Boolean(props.onUpdate)
+  // The server refuses a member's change, so their fields show the workspace and take no edits.
+  const editable = () => Boolean(props.onUpdate) && props.workspace.canEdit !== false
   // Saves run one at a time, each on the version the one before it left: two quick changes used to
   // carry the same version, and the second was refused.
   let version = 0
@@ -60,7 +61,7 @@ export function WorkspaceIdentitySettings(props: {
   let queued = 0
   const save = (update: WorkspaceUpdate) => {
     const { onUpdate } = props
-    if (!onUpdate) return
+    if (!onUpdate || !editable()) return
     const workspaceId = props.workspace.id
     const readVersion = () => {
       const { id, version: stored } = props.workspace

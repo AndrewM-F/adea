@@ -524,6 +524,30 @@ describe('approved folders', () => {
       expect(controller.machines()).toEqual([])
     })
   })
+
+  test('a failed read of folders or paired machines says so and keeps the ones shown', async () => {
+    const state = world()
+    await withController(state, async (controller) => {
+      await controller.pairDirect('adea-pair:RIGHT-CODE@100.88.1.2:3290', 'nas')
+      await controller.addRoot('lab', '/srv/app')
+      await settle()
+      const folders = controller.roots()
+      expect(folders).toHaveLength(1)
+      expect(controller.readError()).toBeUndefined()
+      for (const operation of ['dev.machine.directList', 'dev.machine.roots']) {
+        state.failing.add(operation)
+        controller.reload()
+        await settle()
+        expect(controller.readError()).toBe('it is down')
+        expect(controller.direct().map((machine) => machine.name)).toEqual(['nas'])
+        expect(controller.roots()).toEqual(folders)
+        state.failing.clear()
+        controller.reload()
+        await settle()
+        expect(controller.readError()).toBeUndefined()
+      }
+    })
+  })
 })
 
 const question = (id: string, kind: AskpassPrompt['kind']): AskpassPrompt => ({

@@ -583,8 +583,44 @@ export function createRootBookmarkAuthority(options: {
     return loadRecords().filter((entry) => sameScope(entry.scope, scope))
   }
 
+  /**
+   * The folder at `canonicalRoot` for this workspace, when the person already approved it in
+   * another of their workspaces on this computer: a choice saved for the whole computer (the
+   * worktree folder) holds in each of them. Never a folder approved by another account, one that
+   * was replaced on disk since, or one the person removed from this workspace.
+   */
+  function carry(input: {
+    scope: DevScope
+    canonicalRoot: string
+    label: string
+  }): RootBookmarkRecord | undefined {
+    const known = loadRecords().filter((entry) => entry.canonicalRoot === input.canonicalRoot)
+    const own = known.filter((entry) => sameScope(entry.scope, input.scope))
+    const active = own.find((entry) => entry.state === 'active')
+    if (active) return active
+    if (own.length > 0) return undefined
+    const approved = known.find(
+      (entry) =>
+        entry.state === 'active' &&
+        entry.scope.accountId === input.scope.accountId &&
+        entry.scope.runtimeNodeId === input.scope.runtimeNodeId
+    )
+    if (!approved) return undefined
+    try {
+      validate({ scope: approved.scope, bookmarkId: approved.id })
+      return authorize({
+        scope: input.scope,
+        absolutePath: input.canonicalRoot,
+        label: input.label,
+      })
+    } catch (error) {
+      if (error instanceof DevAuthorityError) return undefined
+      throw error
+    }
+  }
+
   mkdirSync(storeDir, { recursive: true, mode: 0o700 })
-  return Object.freeze({ mint, authorize, revoke, validate, resolvePath, list, listAll })
+  return Object.freeze({ mint, authorize, carry, revoke, validate, resolvePath, list, listAll })
 }
 
 export type RootBookmarkAuthority = ReturnType<typeof createRootBookmarkAuthority>

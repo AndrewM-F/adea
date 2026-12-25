@@ -8,7 +8,8 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
-const { ComposerEffortPill, ComposerMenuPill } = await import('../src/chat/composer-controls')
+const { ComposerEffortPill, ComposerMenuPill, ComposerPill } =
+  await import('../src/chat/composer-controls')
 const { InputGroup, InputGroupAddon, InputGroupTextarea } =
   await import('@adea-ai/ui/components/ui/input-group')
 const { isHiddenChatEventKind } = await import('../src/chat/model/lifecycle')
@@ -96,6 +97,34 @@ test('a pick in a pill’s menu leaves focus alone, so the composer never closes
   flush()
   expect(picked).toEqual(['high'])
   expect(focused).toBe(0)
+})
+
+test('a pill with a long list opens with a search field', async () => {
+  const picked: string[] = []
+  const options = Array.from({ length: 12 }, (_, index) => ({
+    value: `agent-${index}`,
+    label: index === 7 ? 'Zoé' : `Agent ${index}`,
+  }))
+  const root = mount(() => (
+    <ComposerPill
+      label="Agent"
+      value="agent-0"
+      options={options}
+      onChange={(value) => picked.push(value)}
+    />
+  ))
+  root.querySelector<HTMLElement>('[aria-label="Agent: Agent 0"]')!.click()
+  flush()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search"]')!
+  search.value = 'zoe'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  flush()
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+  expect(rows.map((row) => row.textContent?.trim())).toEqual(['Zoé'])
+  rows[0]!.click()
+  flush()
+  expect(picked).toEqual(['agent-7'])
 })
 
 test('run and session bookkeeping is hidden from chat; failures are not', () => {

@@ -219,6 +219,23 @@ describe('harness family registry', () => {
     expect(harnessFamilySpec('claude-code')?.displayName).toBe('Claude Code')
   })
 
+  test('on Windows finds the launcher npm makes, not the shell script beside it', () => {
+    const folder = 'C:\\Users\\a\\AppData\\Roaming\\npm'
+    const files = new Set([`${folder}\\gemini`, `${folder}/gemini`, `${folder}\\gemini.cmd`])
+    const found = resolveExecutable({
+      spec: {
+        executableNames: ['gemini'],
+        envOverride: 'ADEA_GEMINI',
+        homeRelativePaths: [],
+        absolutePaths: [],
+      },
+      env: { Path: `C:\\Windows;${folder}` },
+      probe: { isRegularFile: (path) => files.has(path), realPath: (path) => path },
+      platform: 'win32',
+    })
+    expect(found).toMatchObject({ found: true, identity: `${folder}\\gemini.cmd`, source: 'path' })
+  })
+
   test('resolves executables in override, PATH, and known-location order', () => {
     const home = tempDirectory()
     try {

@@ -189,7 +189,8 @@ export type ProviderProfilesInput = Readonly<{
   runCli: (
     argv: readonly string[],
     env: Readonly<Record<string, string>>,
-    timeoutMs: number
+    timeoutMs: number,
+    signal?: AbortSignal
   ) => Promise<number>
   /**
    * Gemini CLI's sign-in: its ACP server started with the extra environment, asked to
@@ -198,7 +199,8 @@ export type ProviderProfilesInput = Readonly<{
   runAcpSignIn?: (
     cli: string,
     env: Readonly<Record<string, string>>,
-    timeoutMs: number
+    timeoutMs: number,
+    signal?: AbortSignal
   ) => Promise<number>
   /** Whether a macOS Keychain item exists, without reading its secret (no prompt). */
   keychainHas?: (service: string) => Promise<boolean>
@@ -215,7 +217,10 @@ export type ProviderProfilesHost = Readonly<{
   /** Every profile with its config home, for the usage reader; empty when the store is unreadable. */
   sources(): readonly (ProviderProfileRecord & Readonly<{ home: string }>)[]
   add(input: Readonly<{ family: string; label: string }>): Promise<ProviderProfileView>
+  /** One at a time: a new sign-in ends the one still waiting on the browser. */
   signIn(id: string): Promise<ProviderProfileView>
+  /** Ends the account's open sign-in, which then resolves with the account as it was. */
+  cancelSignIn(id: string): void
   remove(id: string): Promise<void>
   /** The config home a profile's CLI runs in (host-internal; never sent to a renderer). */
   homeOf(id: string): string
@@ -408,18 +413,35 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
   }
   const deleteHome = (id: string) => rmSync(homeOf(id), { recursive: true, force: true })
 
+  /** Nothing says that a person closed the browser, so an abandoned sign-in stays open until then. */
+  let openSignIn: { id: string; abort: AbortController; ended: Promise<void> } | undefined
+  const cancelSignIn = (id: string) => {
+    if (openSignIn?.id === id) openSignIn.abort.abort()
+  }
+
   /** Runs the family's sign-in; an account removed meanwhile keeps nothing of it. */
-  async function whileKept(profile: ProviderProfileRecord, run: () => Promise<number>) {
-    let exitCode: number
+  async function whileKept(
+    profile: ProviderProfileRecord,
+    run: (signal: AbortSignal) => Promise<number>
+  ) {
+    const before = openSignIn
+    before?.abort.abort()
+    const abort = new AbortController()
+    const ended = Promise.withResolvers<void>()
+    openSignIn = { id: profile.id, abort, ended: ended.promise }
+    let exitCode = 0
     try {
-      exitCode = await run()
+      // The tool's local callback port is free again only once it has ended.
+      if (before) await before.ended
+      if (!abort.signal.aborted) exitCode = await run(abort.signal)
     } finally {
+      ended.resolve()
       if (!get(profile.id)) {
         await signOutHome(profile)
         deleteHome(profile.id)
       }
     }
-    if (exitCode !== 0 && get(profile.id))
+    if (exitCode !== 0 && !abort.signal.aborted && get(profile.id))
       fail('auth_required', 'The sign-in did not finish. Try again.')
   }
 
@@ -432,13 +454,13 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     if (profile.family === 'gemini') {
       if (!input.runAcpSignIn)
         fail('capability_unavailable', 'Gemini CLI sign-in is not available on this machine')
-      await whileKept(profile, () =>
-        input.runAcpSignIn!(cli!, { ...env, ...GEMINI_PROFILE_ENV }, SIGN_IN_TIMEOUT_MS)
+      await whileKept(profile, (signal) =>
+        input.runAcpSignIn!(cli!, { ...env, ...GEMINI_PROFILE_ENV }, SIGN_IN_TIMEOUT_MS, signal)
       )
       return view(id)
     }
     const argv = profile.family === 'codex' ? [cli!, 'login'] : [cli!, 'auth', 'login']
-    await whileKept(profile, () => input.runCli(argv, env, SIGN_IN_TIMEOUT_MS))
+    await whileKept(profile, (signal) => input.runCli(argv, env, SIGN_IN_TIMEOUT_MS, signal))
     return view(id)
   }
 
@@ -448,6 +470,7 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
       fail('invalid_state', 'a session is still running under this account; end it first')
     refuseWhileRemoving(id)
     removing.add(id)
+    cancelSignIn(id)
     try {
       await signOutHome(profile)
       // The home first: stopped in between, or refused (a file still open on Windows), the account
@@ -490,6 +513,7 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     },
     add,
     signIn,
+    cancelSignIn,
     remove,
     homeOf,
     launchEnv,

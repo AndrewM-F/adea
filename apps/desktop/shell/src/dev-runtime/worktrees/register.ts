@@ -272,6 +272,13 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
 
   function worktreeBaseDir(repoCanonicalRoot: string): string {
     const location = input.worktreeLocation?.()
+    // The folder is chosen for the whole computer, and approved in the workspace it was chosen in.
+    if (location?.location === 'custom' && location.folder)
+      input.roots.carry({
+        scope: input.scope,
+        canonicalRoot: location.folder,
+        label: 'Worktrees',
+      })
     return ensureWorktreeBaseDir({
       roots: input.roots,
       scope: input.scope,

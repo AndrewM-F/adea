@@ -51,6 +51,11 @@ function workspaceLogo(row: typeof workspaces.$inferSelect): WorkspaceLogo {
   })
 }
 
+/** Whether a role may change the workspace's name, mark, accent and world. */
+function mayUpdateWorkspace(role: WorkspaceRole): boolean {
+  return new Set<WorkspacePermission>(workspaceRolePermissions[role]).has('workspace.update')
+}
+
 function workspaceSummary(
   row: typeof workspaces.$inferSelect,
   sortOrder: number,
@@ -67,6 +72,7 @@ function workspaceSummary(
   return Object.freeze({
     canDelete: owned && !isPersonalWorkspace(row) && lifecycleOpen,
     canArchive: owned && !isPersonalWorkspace(row) && lifecycleOpen,
+    ...(role && !mayUpdateWorkspace(role) ? { canEdit: false } : {}),
     isPersonal: row.isPersonal && row.ownerUserId === userId,
     ...(row.deletionRequestedAt ? { deletionPending: true } : {}),
     accent: (row.accent as WorkspaceAccent | null) ?? null,
@@ -1062,12 +1068,7 @@ export async function updateWorkspace(
     // Membership alone is not authority to rename. The same role matrix the
     // management gateway applies decides here, so a direct database caller
     // cannot reach past it.
-    if (
-      !new Set<WorkspacePermission>(workspaceRolePermissions[membership.role]).has(
-        'workspace.update'
-      )
-    )
-      throw new Error('Workspace unavailable')
+    if (!mayUpdateWorkspace(membership.role)) throw new Error('Workspace unavailable')
 
     const { update } = input
     const [workspace] = await transaction

@@ -100,6 +100,15 @@ function mount() {
   }
 }
 
+test('a member who may not change the workspace sees its identity without fields to edit', () => {
+  const view = mount()
+  expect(view.name().disabled).toBe(false)
+  view.refresh({ canEdit: false })
+  expect(view.name().disabled).toBe(true)
+  expect(view.name().value).toBe('Studio')
+  expect(view.host.textContent).not.toContain('Changes save as you make them.')
+})
+
 test('Escape puts the saved name back and saves nothing', async () => {
   const view = mount()
   view.type('Half typed')

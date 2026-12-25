@@ -56,6 +56,7 @@ export const workspaceSummary = obj(
   {
     canDelete: bool,
     canArchive: bool,
+    canEdit: bool,
     tasksReadOnly: bool,
     isPersonal: bool,
     deletionPending: bool,

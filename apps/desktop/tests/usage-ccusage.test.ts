@@ -9,6 +9,7 @@ import {
   type RunInstall,
 } from '../shell/src/ccusage/install'
 import {
+  accountHomesEnv,
   createCcusageHost,
   parseBlocksReport,
   parseUnifiedReport,
@@ -687,5 +688,51 @@ describe('installing the pinned ccusage', () => {
     expect(() => ccusage.verified()).toThrow(/changed after ADEA verified it/)
     ccusage.remove()
     expect(existsSync(root)).toBe(false)
+  })
+})
+
+describe('other provider accounts', () => {
+  test('are read beside the default folders, and an account that never ran is left out', () => {
+    const root = tempDir()
+    const claude = join(root, 'claude')
+    mkdirSync(join(claude, 'projects'), { recursive: true })
+    const accounts = [
+      { family: 'claude-code' as const, home: claude },
+      { family: 'claude-code' as const, home: join(root, 'never-ran') },
+      { family: 'codex' as const, home: join(root, 'codex') },
+      { family: 'gemini' as const, home: join(root, 'gemini') },
+    ]
+    const home = join(root, 'home')
+    expect(accountHomesEnv(accounts, {}, home)).toEqual({
+      CLAUDE_CONFIG_DIR: [join(home, '.config', 'claude'), join(home, '.claude'), claude].join(','),
+      CODEX_HOME: [join(home, '.codex'), join(root, 'codex')].join(','),
+      GEMINI_DATA_DIR: [join(home, '.gemini'), join(root, 'gemini', '.gemini')].join(','),
+    })
+    // The person's own setting stays, instead of the defaults.
+    expect(accountHomesEnv(accounts.slice(0, 1), { CLAUDE_CONFIG_DIR: '/own' }, home)).toEqual({
+      CLAUDE_CONFIG_DIR: `/own,${claude}`,
+    })
+    expect(accountHomesEnv([], {}, home)).toEqual({})
+  })
+
+  test('reach the scan, and the consent sheet names them', async () => {
+    const codex = join(tempDir(), 'codex')
+    const seen: (string | undefined)[] = []
+    const created = createCcusageHost({
+      installer: fakeInstaller(),
+      statePath: join(tempDir(), 'usage', 'ccusage.json'),
+      run: async (_binary, _args, _signal, env) => {
+        seen.push(env?.CODEX_HOME)
+        return { exitCode: 0, stdout: sections, stderr: '' }
+      },
+      accountHomes: () => [
+        { family: 'codex', home: codex },
+        { family: 'codex', home: join(codex, 'second') },
+      ],
+    })
+    expect(created.status().sources.at(-1)).toBe('Your other Codex accounts')
+    await created.setEnabled(true)
+    await created.report({ granularity: 'daily' })
+    expect(seen[0]).toContain(codex)
   })
 })
