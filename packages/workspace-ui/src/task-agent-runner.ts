@@ -71,12 +71,19 @@ const RETRY_MS = 30_000
  */
 export const TASK_RETRY_MAX_MS = 600_000
 /** A card held by paused background work is looked at again this often, to start soon on resume. */
-const HELD_RETRY_MS = 10_000
+const HELD_RETRY_MS = 30_000
 /**
  * A fired follow-up whose task has not moved since is another machine's to finish for this long
  * (it starts the turn right after firing); then any machine may.
  */
 const UNFINISHED_CHECK_MS = 60_000
+/**
+ * How long one start or read of a turn may take. The runner does one task at a time, so a machine
+ * that never answers (seen Dec 25, adea#438) would otherwise hold every other task and follow-up
+ * until the window reloads. A start is the same command each time, so trying again starts nothing
+ * twice.
+ */
+export const TASK_TURN_CALL_MS = 60_000
 /** Adea and a machine stamp a fire and its task write together, a few milliseconds apart at most. */
 const SAME_WRITE_MS = 1_000
 /** The runs this machine started, so a reload resumes them and never adopts a person's task. */
@@ -97,7 +104,16 @@ type Run = Readonly<{
    * the turn on it the way a recorded start does.
    */
   followUpId?: string
+  /** The turn ended without an answer: kept so a reload still says so, and never followed again. */
+  stopped?: true
 }>
+
+/** What a task says once its run ended without an answer. */
+const STOPPED_NOTE: TaskRunNote = {
+  tone: 'blocked',
+  text: 'Octy stopped. Open its conversation.',
+  stopped: true,
+}
 
 /** Whether a run's task is still the lead's; a check may also be on a task nobody holds. */
 const leadHolds = (run: Run, task: TaskSummary, leadId: string | undefined) =>
@@ -356,6 +372,8 @@ export function createTaskAgentRunner(options: {
   /** Shares what the runner says about each task with the rest of the window. */
   onNotes?: (notes: ReadonlyMap<string, TaskRunNote>) => void
   sleep?: (ms: number) => Promise<void>
+  /** How long one start or read of a turn may take ({@link TASK_TURN_CALL_MS}). */
+  turnCallMs?: number
   now?: () => number
 }) {
   const sleep = options.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)))
@@ -403,6 +421,26 @@ export function createTaskAgentRunner(options: {
     generation += 1
     options.onNotes?.(new Map())
   })
+
+  /** One start or read of a turn, given up on when it takes too long. */
+  async function answeredInTime<Answer>(call: Promise<Answer>): Promise<Answer> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_answer, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('The lead turn did not answer in time.')),
+        options.turnCallMs ?? TASK_TURN_CALL_MS
+      )
+    })
+    try {
+      return await Promise.race([call, late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const readTurn = async (workspaceId: string, intentId: string) =>
+    (await answeredInTime(options.client.getLeadTurnStatus(workspaceId, intentId))).leadTurn
+  const startTurn = async (workspaceId: string, intentId: string) =>
+    (await answeredInTime(options.client.dispatchLeadTurn(workspaceId, intentId))).leadTurn
 
   const live = (run: number) => !disposed && run === generation && options.enabled()
 
@@ -497,7 +535,8 @@ export function createTaskAgentRunner(options: {
     let turn: ApiLeadTurnStatus | undefined
     let reads = 0
     while (live(epoch)) {
-      turn = (await options.client.getLeadTurnStatus(workspaceId, run.intentId)).leadTurn
+      turn = await readTurn(workspaceId, run.intentId)
+      if (turn.dispatchId) attempts.delete(run.taskId)
       if (TERMINAL.has(turn.state)) break
       // Claimed, but the dispatch did not land (a reload or a failed call): start it now, only if
       // the runner's own start landed and the task is still the lead's and In progress.
@@ -514,7 +553,7 @@ export function createTaskAgentRunner(options: {
           note(run.taskId, undefined)
           return
         }
-        turn = (await options.client.dispatchLeadTurn(workspaceId, run.intentId)).leadTurn
+        turn = await startTurn(workspaceId, run.intentId)
         continue
       }
       note(run.taskId, {
@@ -549,11 +588,13 @@ export function createTaskAgentRunner(options: {
       if (moved?.task) settle(workspaceId, moved.task)
       if (!live(epoch)) return
       note(run.taskId, undefined)
-    } else if (turn.state !== 'completed')
-      note(run.taskId, { tone: 'blocked', text: 'Octy stopped. Open its conversation.' })
+    } else if (turn.state !== 'completed') note(run.taskId, STOPPED_NOTE)
     else note(run.taskId, undefined)
     // A failed review write must leave this run available after reload or retry.
     forget(workspaceId, run.taskId)
+    // One that stopped stays on record while its task is In progress, so a reload says so too.
+    if (turn.state !== 'completed')
+      saveRuns(workspaceId, [...storedRuns(workspaceId), { ...run, stopped: true }])
     options.refresh()
   }
 
@@ -580,7 +621,7 @@ export function createTaskAgentRunner(options: {
       `task-follow-up:${followUp.id}`,
       followUpPrompt(task, followUp)
     )
-    const read = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+    const read = await readTurn(workspaceId, intentId)
     const turn = await admitted(workspaceId, task, intentId, read, epoch, followUp)
     if (!turn || !live(epoch)) return
     const current = await latest(workspaceId, task.id)
@@ -618,7 +659,7 @@ export function createTaskAgentRunner(options: {
       throw error
     }
     if (!turn.dispatchId && !TERMINAL.has(turn.state) && live(epoch))
-      await options.client.dispatchLeadTurn(workspaceId, intentId)
+      await startTurn(workspaceId, intentId)
     attempts.delete(task.id)
     options.refresh()
     await follow(workspaceId, run, epoch)
@@ -637,7 +678,7 @@ export function createTaskAgentRunner(options: {
     intentId: string,
     epoch: number
   ): Promise<boolean> {
-    const read = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+    const read = await readTurn(workspaceId, intentId)
     const channelId = task.conversation.channelId
     if (!live(epoch)) return true
     if (!channelId || (read.dispatchId && !TERMINAL.has(read.state))) {
@@ -646,7 +687,7 @@ export function createTaskAgentRunner(options: {
     }
     if (TERMINAL.has(read.state) && read.state !== 'completed') {
       stoppedFollowUps.add(followUp.id)
-      note(task.id, { tone: 'blocked', text: 'Octy stopped. Open its conversation.' })
+      note(task.id, STOPPED_NOTE)
       return false
     }
     const turn = await admitted(workspaceId, task, intentId, read, epoch, followUp)
@@ -663,8 +704,7 @@ export function createTaskAgentRunner(options: {
       ...storedRuns(workspaceId).filter((stored) => stored.taskId !== task.id),
       run,
     ])
-    if (!turn.dispatchId && !TERMINAL.has(turn.state))
-      await options.client.dispatchLeadTurn(workspaceId, intentId)
+    if (!turn.dispatchId && !TERMINAL.has(turn.state)) await startTurn(workspaceId, intentId)
     try {
       await follow(workspaceId, run, epoch)
     } catch (error) {
@@ -768,7 +808,7 @@ export function createTaskAgentRunner(options: {
     // The person may have started it from the conversation while the dialog was open: read the
     // turn again, so a started turn is followed rather than started twice. A preparation that
     // lapsed meanwhile is refused at dispatch, and the task is tried again later.
-    return (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+    return await readTurn(workspaceId, intentId)
   }
 
   /** The task's conversation, made (once) when it has none yet. */
@@ -826,7 +866,7 @@ export function createTaskAgentRunner(options: {
       `task-run:${task.id}`,
       taskPrompt(current)
     )
-    const read = (await options.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+    const read = await readTurn(workspaceId, intentId)
     const turn = await admitted(workspaceId, current, intentId, read, epoch)
     if (!turn || !live(epoch)) return
     // Claim the task before Octy starts: it must still be queued and the lead's or nobody's, and
@@ -876,7 +916,7 @@ export function createTaskAgentRunner(options: {
       (await options.client.startTask(workspaceId, current.id, claimed.start!)).task
     )
     if (!turn.dispatchId && !TERMINAL.has(turn.state) && live(epoch))
-      await options.client.dispatchLeadTurn(workspaceId, intentId)
+      await startTurn(workspaceId, intentId)
     attempts.delete(task.id)
     options.refresh()
     await follow(workspaceId, claimed, epoch)
@@ -900,13 +940,25 @@ export function createTaskAgentRunner(options: {
         return !state || state === 'queued' || state === 'in_progress'
       })
       if (open.length !== runs.length) saveRuns(workspaceId, open)
-      const resumed = open.find((run) => byId.get(run.taskId)?.lifecycleState === 'in_progress')
+      for (const run of open)
+        if (
+          run.stopped &&
+          byId.get(run.taskId)?.lifecycleState === 'in_progress' &&
+          !said.has(run.taskId)
+        )
+          note(run.taskId, STOPPED_NOTE)
+      const waiting = new Set([...retryAt].filter(([, at]) => at > now()).map(([taskId]) => taskId))
+      const resumed = open.find(
+        (run) =>
+          !run.stopped &&
+          !waiting.has(run.taskId) &&
+          byId.get(run.taskId)?.lifecycleState === 'in_progress'
+      )
       if (resumed) {
         target = byId.get(resumed.taskId)
         await follow(workspaceId, resumed, epoch)
         return
       }
-      const waiting = new Set([...retryAt].filter(([, at]) => at > now()).map(([taskId]) => taskId))
       const left = unfinishedFollowUp(tasks, lead.id, now(), waiting, stoppedFollowUps)
       if (left) {
         target = left.task

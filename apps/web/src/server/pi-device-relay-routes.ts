@@ -19,7 +19,10 @@ import {
 import {
   isPiRelaySenderKeyId,
   isPiRelayDeviceDenialSignature,
+  isBackgroundAgentRef,
   isPiDeviceOctyHostChoice,
+  parsePiDeviceBackgroundChange,
+  parsePiDeviceBackgroundHold,
   parsePiDeviceOctyHost,
   parsePiDeviceRelayPresence,
   parsePiRelaySessionApproval,
@@ -404,6 +407,79 @@ export function handlePiDeviceRelayOctyHost(
 ): Promise<Response> {
   const program = provideRequestDatabase(
     handlePiDeviceRelayOctyHostProgram(request, params, dependencies)
+  )
+  const mapping = (error: RelayFailure) => relayFailureResponse(error, request)
+  return request.method === 'PUT'
+    ? runWriteRequest(program, { request, mapping })
+    : runRequest(program, { request, mapping })
+}
+/**
+ * Whether one agent's background work is on across the workspace (adea#442): GET `?agent=`, or a
+ * pause or resume (PUT `{ agentId, state, expectedRevision }`). Every member reads it, so each
+ * machine holds the same work; only a member who manages the workspace changes it. A change
+ * decided against an older revision is refused with 409.
+ */
+export const handlePiDeviceRelayBackgroundProgram = (
+  request: Request,
+  params: Readonly<{ workspaceId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Effect.Effect<Response, RelayFailure, RequestDatabase | RuntimeConfig> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const access = yield* relayAccessRoute(
+        request,
+        params.workspaceId,
+        dependencies,
+        'workspace.read',
+        undefined,
+        { cacheable: request.method === 'GET' }
+      )
+      const noStore = { headers: { 'cache-control': 'private, no-store' } }
+      let answer: Response
+      if (request.method === 'PUT') {
+        if (!(yield* managesWorkspaceEffect(access, params.workspaceId)))
+          return yield* Effect.fail(new WorkspaceRouteUnavailable())
+        const body = yield* readBoundedRequestBytesEffect(request, 512)
+        const change = body
+          ? parsePiDeviceBackgroundChange(routingFields(new TextDecoder().decode(body)))
+          : null
+        if (!change) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        answer = yield* relayObjectResponseEffect(
+          access.namespace,
+          access.workspaceId,
+          '/background',
+          { method: 'PUT', body: JSON.stringify(change) }
+        )
+        if (answer.status === 409)
+          return workspaceJsonResponse(
+            { code: 'background_revision_conflict' },
+            access.resolution,
+            request,
+            { ...noStore, status: 409 }
+          )
+      } else {
+        const agentId = new URL(request.url).searchParams.get('agent')
+        if (!isBackgroundAgentRef(agentId))
+          return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        answer = yield* relayObjectResponseEffect(
+          access.namespace,
+          access.workspaceId,
+          `/background?agent=${agentId}`
+        )
+      }
+      if (answer.status !== 200) return yield* Effect.fail(new RelayServiceUnavailable())
+      const hold = parsePiDeviceBackgroundHold(yield* settledStep(() => answer.json()))
+      if (!hold) return yield* Effect.fail(new RelayServiceUnavailable())
+      return workspaceJsonResponse(hold, access.resolution, request, noStore)
+    })
+  )
+export function handlePiDeviceRelayBackground(
+  request: Request,
+  params: Readonly<{ workspaceId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Promise<Response> {
+  const program = provideRequestDatabase(
+    handlePiDeviceRelayBackgroundProgram(request, params, dependencies)
   )
   const mapping = (error: RelayFailure) => relayFailureResponse(error, request)
   return request.method === 'PUT'

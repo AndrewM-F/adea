@@ -29,7 +29,7 @@ import {
 import type { AutomationsService } from './platform'
 
 /** How often an open card reads the hold again, so another device's change shows up. */
-const REFRESH_MS = 15_000
+const REFRESH_MS = 30_000
 const time = (iso: string) =>
   new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 

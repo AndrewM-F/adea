@@ -835,6 +835,43 @@ test('each prepare step that never answers is refused with its own code (adea#45
   expect(await turn.queued(intentId)).toBe(false)
 })
 
+const bareAnswer = async () => ({ data: {}, answer: { operation: 'answered' } })
+
+test('a start whose funding read or dispatch never answers is refused with its own code (adea#454)', async () => {
+  const handover = {
+    intent: { intentId, workspaceId: 'wsp', projectId: null, ...DEVICE_LEAD_PROFILE_PIN },
+    admittedAt,
+  }
+  const request = async <T>(path: string) =>
+    (path.endsWith('/relay-intent') ? handover : { leadTurn: base }) as T
+  const start = (lead: unknown) =>
+    createRelayLeadTurn({
+      request,
+      workspaceId,
+      lead: lead as never,
+      stepTimeoutMs: { adea: 15, store: 15, machine: 15 },
+    })
+      .start(intentId, prepared)
+      .then(
+        () => 'started',
+        (error: unknown) => (error as { code?: string }).code
+      )
+  // The funding read: the dispatch is never sent.
+  let dispatched = false
+  expect(
+    await start({
+      funding: never,
+      dispatch: async () => {
+        dispatched = true
+        return bareAnswer()
+      },
+    })
+  ).toBe('RELAY_FUNDING_TIMEOUT')
+  expect(dispatched).toBe(false)
+  // The dispatch itself.
+  expect(await start({ funding: bareAnswer, dispatch: never })).toBe('RELAY_DISPATCH_TIMEOUT')
+})
+
 const preparation = (funding: Record<string, unknown>) => ({
   schemaVersion: 'pi-lead-preparation/v1',
   preparationRef: `prep_${'a'.repeat(32)}`,

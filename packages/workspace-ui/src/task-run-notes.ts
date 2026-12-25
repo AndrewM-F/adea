@@ -1,7 +1,12 @@
 import { createSignal } from 'solid-js'
 
 /** What the runner is doing with a task, as its card and its row say it. */
-export type TaskRunNote = Readonly<{ tone: 'progress' | 'blocked'; text: string }>
+export type TaskRunNote = Readonly<{
+  tone: 'progress' | 'blocked'
+  text: string
+  /** The task's run ended without an answer (failed or cancelled): it waits for the person. */
+  stopped?: true
+}>
 
 /*
  * The runner lives in the shell; the Tasks sidebar is its own app. This is the one place both reach,

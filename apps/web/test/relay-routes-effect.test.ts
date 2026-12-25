@@ -423,6 +423,7 @@ const load = async (path: string) => (await import(path)).Route.options.server.h
 const base = '../src/start/routes/api/v1/workspaces/$workspaceId'
 const presenceRoute = await load(`${base}/relay/presence`)
 const octyHostRoute = await load(`${base}/relay/octy-host`)
+const backgroundRoute = await load(`${base}/relay/background`)
 const queuedRoute = await load(`${base}/relay/queued/$commandId`)
 const keyringRoute = await load(`${base}/relay/keyring`)
 const contentKeysRoute = await load(`${base}/relay/content-keys/index`)
@@ -575,6 +576,81 @@ describe('relay Octy host', () => {
       expect(await snapshot(response)).toMatchObject({ body: invalid, status: 400 })
       expect(names()).not.toContain('relayObject')
     }
+  })
+})
+
+describe('background work across the workspace', () => {
+  const kept = { state: 'paused', revision: 4, changedAt: '2026-12-25T00:20:42.000Z' }
+  const change = { agentId: 'agent-octy', state: 'paused', expectedRevision: 3 }
+
+  test('every member reads it, with private no-store caching', async () => {
+    objectReply = () => json(200, kept)
+    const shot = await snapshot(
+      await backgroundRoute.GET!({
+        request: send('GET', `${relayPath}/background`, { search: '?agent=agent-octy' }),
+        params,
+      })
+    )
+    expect(shot).toMatchObject({ body: kept, cacheControl: 'private, no-store', status: 200 })
+    expect(callsNamed('authorizeWorkspace').map(({ args }) => args[0])).toEqual(['workspace.read'])
+    expect(callsNamed('relayObject')[0]!.args).toEqual([
+      CP_WORKSPACE,
+      '/background?agent=agent-octy',
+      'GET',
+    ])
+  })
+
+  test('a manager pauses it; a change decided against an older revision is 409', async () => {
+    let sent: unknown
+    objectReply = (_path, init) => {
+      sent = JSON.parse(String(init?.body))
+      return json(200, kept)
+    }
+    const put = () =>
+      backgroundRoute.PUT!({
+        request: send('PUT', `${relayPath}/background`, { body: change }),
+        params,
+      })
+    expect(await snapshot(await put())).toMatchObject({ body: kept, status: 200 })
+    expect(sent).toEqual(change)
+    objectReply = () => new Response(null, { status: 409 })
+    expect(await snapshot(await put())).toMatchObject({
+      body: { code: 'background_revision_conflict' },
+      status: 409,
+    })
+  })
+
+  test('a member who does not manage the workspace cannot change it', async () => {
+    failures.set('denyUpdate', true)
+    const response = await backgroundRoute.PUT!({
+      request: send('PUT', `${relayPath}/background`, { body: change }),
+      params,
+    })
+    expect(await snapshot(response)).toMatchObject({ body: unavailable, status: 404 })
+    expect(names()).not.toContain('relayObject')
+  })
+
+  test('malformed reads and changes never reach the relay', async () => {
+    for (const search of ['', '?agent=', '?agent=a%2Fb']) {
+      const response = await backgroundRoute.GET!({
+        request: send('GET', `${relayPath}/background`, { search }),
+        params,
+      })
+      expect(response.status).toBe(400)
+    }
+    for (const body of [
+      { ...change, state: 'stopped' },
+      { ...change, expectedRevision: -1 },
+      { ...change, extra: 1 },
+      'nope',
+    ]) {
+      const response = await backgroundRoute.PUT!({
+        request: send('PUT', `${relayPath}/background`, { body }),
+        params,
+      })
+      expect(response.status).toBe(400)
+    }
+    expect(names()).not.toContain('relayObject')
   })
 })
 

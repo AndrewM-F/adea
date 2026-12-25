@@ -64,6 +64,7 @@ export const DEV_SCOPE_KEY_PREFIXES: readonly string[] = [
 
 const ACCOUNT_PREFIXES: readonly string[] = [
   ...DEV_SCOPE_KEY_PREFIXES,
+  'adea.background-work-applied.v1',
   'adea.dev.new-session-folder.',
   'adea.octy-payer.',
   'adea.provider-key.',

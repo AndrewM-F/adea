@@ -3,7 +3,10 @@ import { keepAliveUntil } from './background-task'
 import { runEffectPromise, settledStep } from './effect/promise-boundary'
 import { createSyncRateLimiter } from './device-sync-rate-limit'
 import {
+  isBackgroundAgentRef,
   isPiDeviceOctyHostChoice,
+  parsePiDeviceBackgroundChange,
+  parsePiDeviceBackgroundHold,
   parsePiDeviceOctyHost,
   parsePiDeviceRelayFrame,
   parsePiDeviceRelayResponse,
@@ -20,6 +23,7 @@ import {
   PI_DEVICE_RELAY_QUEUE_LIMIT,
   PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS,
   PI_DEVICE_RELAY_RESULT_TTL_MS,
+  type PiDeviceBackgroundHold,
   type PiDeviceOctyHost,
   type PiDeviceRelayEnvelopeFrame,
   type PiDeviceRelayFrame,
@@ -109,6 +113,8 @@ const CONTENT_KEYS_KEY = 'content-key-wraps'
 const PRESENCE_KEY = 'machine-presence'
 /** The workspace's Octy host choice (Settings › Octy, "Runs on"): {@link PiDeviceOctyHost}. */
 const OCTY_HOST_KEY = 'octy-host'
+/** One agent's background work, by its Adea id: {@link PiDeviceBackgroundHold} (adea#442). */
+const BACKGROUND_PREFIX = 'background:'
 const QUEUE_PREFIX = 'queue:'
 const RESULT_PREFIX = 'result:'
 /** A queued command that is out to its machine now, by command id, until its answer is kept. */
@@ -599,6 +605,38 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       const chosen: PiDeviceOctyHost = { host, updatedAt: new Date(this.now()).toISOString() }
       yield* settledStep(async () => this.state.storage?.put(OCTY_HOST_KEY, chosen))
       return chosen
+    })
+  }
+  /** Whether one agent's background work is on across the workspace; revision 0 before any change. */
+  backgroundEffect(agentId: string): Effect.Effect<PiDeviceBackgroundHold> {
+    return Effect.gen({ self: this }, function* () {
+      return (
+        parsePiDeviceBackgroundHold(
+          yield* settledStep(async () => this.state.storage?.get(BACKGROUND_PREFIX + agentId))
+        ) ?? { state: 'running', revision: 0, changedAt: null }
+      )
+    })
+  }
+  /**
+   * Pauses or resumes it against the revision the person saw; undefined when it has moved on. The
+   * first change takes any revision: until then the person saw their own machine's hold, which
+   * counts separately, and the count goes on from there.
+   */
+  setBackgroundEffect(
+    agentId: string,
+    state: 'running' | 'paused',
+    expectedRevision: number
+  ): Effect.Effect<PiDeviceBackgroundHold | undefined> {
+    return Effect.gen({ self: this }, function* () {
+      const kept = yield* this.backgroundEffect(agentId)
+      if (kept.revision > 0 && kept.revision !== expectedRevision) return undefined
+      const next: PiDeviceBackgroundHold = {
+        state,
+        revision: expectedRevision + 1,
+        changedAt: new Date(this.now()).toISOString(),
+      }
+      yield* settledStep(async () => this.state.storage?.put(BACKGROUND_PREFIX + agentId, next))
+      return next
     })
   }
   #presenceEffect(): Effect.Effect<Record<string, string>> {
@@ -1243,6 +1281,28 @@ export function handleRelayObjectRequestEffect<Socket extends RelaySocket>(
           : undefined
       if (!isPiDeviceOctyHostChoice(host)) return new Response(null, { status: 400 })
       return Response.json(yield* hub.setOctyHostEffect(host))
+    }
+    if (url.pathname === '/background' && request.method === 'GET') {
+      const agentId = url.searchParams.get('agent')
+      if (!isBackgroundAgentRef(agentId)) return new Response(null, { status: 400 })
+      return Response.json(yield* hub.backgroundEffect(agentId))
+    }
+    if (url.pathname === '/background' && request.method === 'PUT') {
+      const text = yield* settledStep(async () => request.text())
+      const change = yield* Effect.sync(() => {
+        try {
+          return parsePiDeviceBackgroundChange(JSON.parse(text))
+        } catch {
+          return null
+        }
+      })
+      if (!change) return new Response(null, { status: 400 })
+      const saved = yield* hub.setBackgroundEffect(
+        change.agentId,
+        change.state,
+        change.expectedRevision
+      )
+      return saved ? Response.json(saved) : new Response(null, { status: 409 })
     }
     if (url.pathname === '/queued') {
       const principalId = url.searchParams.get('principal') ?? ''
