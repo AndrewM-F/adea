@@ -36,9 +36,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@adea-ai/ui/components/ui/alert-dialog'
-import { TerminalSquare, PanelRightClose, PanelRightOpen, ArrowRight } from '@lucide/solid'
+import { PanelRightClose, PanelRightOpen } from '@lucide/solid'
 import {
-  For,
   Loading,
   Show,
   createEffect,
@@ -100,6 +99,7 @@ import {
 } from './layout/operations'
 import { chooseSplitPlacement } from './layout/placement'
 import type { DevPaneActionHandlers } from './layout/layout-view'
+import type { RunningPane } from './layout/close-running-panes'
 import { AgentPaneSurface } from './layout/agent-pane-surface'
 import { agentTerminalMarks, paneAgentSurface, paneAgentTerminal } from './layout/pane-agents'
 import type { EndedPaneAgent } from './terminal/toolbar-menus'
@@ -208,8 +208,6 @@ import {
 } from './sidebar/dev-workspace-sidebar'
 import { filesSection, filesSectionWorktreeId, setFilesSection } from './sidebar/files-section'
 import { agentPathMention, dispatchInsertText, findInsertTextReceiver } from './insert-text'
-import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
-import { Popover, PopoverContent, PopoverTitle } from '@adea-ai/ui/components/ui/popover'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   runningSessionAgent,
@@ -219,8 +217,6 @@ import {
   runningTerminalProgram,
   sessionHarnessAgent,
 } from './terminal/running-agents'
-import { HarnessMark } from './harness-mark'
-import type { CliAgent } from './terminal/agents'
 import { markNeedsYouSeen, needsYouUnseen } from './layout/needs-you'
 import { pendingDevOpen, requestDevSessionOpen, settleDevOpen } from './layout/open-request'
 import { layoutOwnerAfterEdit, reportSessionPanes, type SessionPane } from './layout/session-panes'
@@ -243,6 +239,9 @@ const DevNameDialog = lazy(() =>
 // Shown only when this computer's keyring cannot be used (Linux), so its copy loads then (adea#364).
 const SessionWakeNotice = lazy(() =>
   import('./sleep/session-wake-notice').then((module) => ({ default: module.SessionWakeNotice }))
+)
+const CloseRunningPanes = lazy(() =>
+  import('./sidebar/dev-nav-dialogs').then((module) => ({ default: module.CloseRunningPanes }))
 )
 const KeyringNotice = lazy(() =>
   import('./keyring-notice').then((module) => ({ default: module.KeyringNotice }))
@@ -3300,7 +3299,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * Closing a terminal pane ends its terminal and whatever runs in it (an agent, a server). When
    * one of the panes is running something, the close asks first; an idle prompt closes at once.
    */
-  type RunningPane = Readonly<{ leafId: string; running: string; agent?: CliAgent }>
   const [pendingClose, setPendingClose] = createCurrentSignal<
     Readonly<{
       panes: readonly RunningPane[]
@@ -3771,9 +3769,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       })
     },
   }
+  /** Direct hosts keep the view's actions in a header of its own. */
+  const ownToolbar = () =>
+    !props.toolbarMount && !props.utilityHostOwnedByShell && !props.sidebarActionMount
   return (
     <main
       class={cn('dev-workspace', {
+        'dev-workspace--toolbar': ownToolbar(),
         'dev-workspace--focus': focusMode(),
         'dev-workspace--right-full': !props.utilityHostOwnedByShell && rightFullWidth(),
       })}
@@ -3783,7 +3785,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       <Show
         when={props.toolbarMount}
         fallback={
-          <Show when={!props.utilityHostOwnedByShell && !props.sidebarActionMount}>
+          <Show when={ownToolbar()}>
             <header class="dev-toolbar">
               <div class="dev-toolbar__actions">
                 <Toolbar aria-label="Developer workspace actions">
@@ -4526,80 +4528,20 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           </Loading>
         )}
       </Show>
-      {/* Closing a pane that runs something asks first, in a small card at its close button
-          rather than a dialog over the whole view. */}
       <Show when={pendingClose()} keyed>
         {(pending) => (
-          <Popover
-            open
-            onOpenChange={(open) => {
-              if (!open) setPendingClose(undefined)
-            }}
-            {...(pending.anchor ? { anchor: pending.anchor } : {})}
-            placement="bottom-end"
-          >
-            <PopoverContent class="w-72" data-dev-close-confirm="">
-              <div class="flex flex-col gap-3">
-                <PopoverTitle>
-                  {pending.panes.length === 1
-                    ? 'Did you mean to close this pane?'
-                    : 'Did you mean to close these panes?'}
-                </PopoverTitle>
-                <ul class="flex flex-col gap-1">
-                  <For each={pending.panes}>
-                    {(pane) => (
-                      <li class="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-                        <EntityIcon
-                          name={pane.agent?.name ?? 'Terminal'}
-                          size="xs"
-                          tone="bare"
-                          icon={
-                            pane.agent ? (
-                              <HarnessMark harnessId={pane.agent.id} name={pane.agent.name} />
-                            ) : (
-                              <TerminalSquare aria-hidden="true" />
-                            )
-                          }
-                        />
-                        <span class="min-w-0 truncate">{`${pane.running} is still running`}</span>
-                        <ActionButton
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          tooltip="Show pane"
-                          aria-label={`Show ${pane.running}`}
-                          onClick={() => showRunningPane(pane.leafId)}
-                        >
-                          <ArrowRight aria-hidden="true" />
-                        </ActionButton>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-                <div class="grid grid-cols-2 gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setPendingClose(undefined)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => {
-                      setPendingClose(undefined)
-                      pending.run()
-                    }}
-                  >
-                    {pending.panes.length === 1 ? 'Close Pane' : 'Close Panes'}
-                  </Button>
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
+          <Loading>
+            <CloseRunningPanes
+              panes={pending.panes}
+              anchor={pending.anchor}
+              onShow={showRunningPane}
+              onCancel={() => setPendingClose(undefined)}
+              onClose={() => {
+                setPendingClose(undefined)
+                pending.run()
+              }}
+            />
+          </Loading>
         )}
       </Show>
     </main>

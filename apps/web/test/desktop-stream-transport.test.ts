@@ -611,6 +611,80 @@ describe('desktop stream relay backlog and disposal', () => {
     expect(socket.bufferedAmount).toBe(0)
     expect(fake.listenerCount()).toBe(0)
   })
+  test('text typed during a round trip leaves in one frame, and Enter or a reply keeps its own', async () => {
+    const grant = makeGrant('write', 'terminal-bytes-v1')
+    const fake = fakeShell([grant])
+    fake.serveWrite(grant.grantId, 1024)
+    const releases: (() => void)[] = []
+    const bridge: DesktopShell = {
+      ...fake.bridge,
+      invoke: (async (command, args) => {
+        if (command === 'desktop_file_stream_frame')
+          await new Promise<void>((resolve) => releases.push(resolve))
+        return fake.bridge.invoke(command, args)
+      }) as DesktopShell['invoke'],
+    }
+    const socket = createDesktopStreamTransport({ bridge })!.connect(grant, {
+      onFrame: () => {},
+      onClose: () => {},
+    })
+    await Bun.sleep(0)
+    let sequence = 0
+    for (const data of ['l', 's', ' ', '-', 'é', '\r', '\x1b[I', 'a', 'b', '\x7f', 'c']) {
+      const bytes = new TextEncoder().encode(data)
+      socket.send({ type: 'input', sequence: String(sequence), generation: 4, bytes })
+      sequence += bytes.byteLength
+    }
+    for (let turn = 0; turn < 20 && socket.bufferedAmount > 0; turn += 1) {
+      releases.shift()?.()
+      await Bun.sleep(0)
+    }
+    const sent = fake.clientFrames.map(
+      ({ frame }) => frame as unknown as { sequence: string; bytes: string }
+    )
+    expect(sent.map(({ bytes }) => new TextDecoder().decode(fromBase64(bytes)))).toEqual([
+      'l',
+      's -é',
+      '\r',
+      '\x1b[I',
+      'ab',
+      '\x7f',
+      'c',
+    ])
+    expect(sent.map((frame) => frame.sequence)).toEqual(['0', '1', '6', '7', '10', '12', '13'])
+    expect(socket.bufferedAmount).toBe(0)
+    socket.close(1000, 'test complete')
+  })
+
+  test('joined text stays within the frame limit, and file bytes are never joined', async () => {
+    for (const [protocol, expected] of [
+      ['terminal-bytes-v1', [1, 65536, 2]],
+      ['file-bytes-v1', [1, 65535, 1, 2]],
+    ] as const) {
+      const grant = makeGrant('write', protocol)
+      const fake = fakeShell([grant])
+      fake.serveWrite(grant.grantId, 1 << 20)
+      const socket = createDesktopStreamTransport({ bridge: fake.bridge })!.connect(grant, {
+        onFrame: () => {},
+        onClose: () => {},
+      })
+      await Bun.sleep(0)
+      let sequence = 0
+      for (const size of [1, 65535, 1, 2]) {
+        const bytes = new Uint8Array(size).fill(0x61)
+        socket.send({ type: 'input', sequence: String(sequence), generation: 4, bytes })
+        sequence += size
+      }
+      await Bun.sleep(5)
+      expect(
+        fake.clientFrames.map(
+          ({ frame }) => fromBase64((frame as unknown as { bytes: string }).bytes).byteLength
+        )
+      ).toEqual([...expected])
+      socket.close(1000, 'test complete')
+    }
+  })
+
   test('zero-byte terminal inputs cannot create an unbounded pre-attach relay queue', async () => {
     const grant = makeGrant('write', 'terminal-bytes-v1')
     const fake = fakeShell([grant])
