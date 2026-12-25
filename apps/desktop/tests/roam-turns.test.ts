@@ -258,6 +258,32 @@ async function answered(context: Context, channelId: string) {
   return Promise.all(agents.map((message: any) => context.local.content.open(message.bodySealed)))
 }
 
+/** A group of the lead and one more agent, with a first message to both. */
+async function askGroup(context: Context) {
+  const { lead } = (await call(context, 'GET', '/agents/lead')).body
+  const { agent } = (
+    await call(context, 'POST', '/agents', { name: 'Researcher', roleSummary: 'Finds sources.' })
+  ).body
+  const agents = [lead, agent].map(({ id }) => ({ agentId: id, workspaceId: 'wrk_personal' }))
+  const { channel } = (
+    await call(
+      context,
+      'POST',
+      '/channels',
+      { kind: 'group', title: 'Launch', selection: { humans: [], agents } },
+      'group-1'
+    )
+  ).body
+  await send(context, channel.id, 'ask', 'Who starts?', {
+    leadTurn: undefined,
+    groupAddressRequest: {
+      schemaVersion: 'group-address/v1',
+      agentIds: agents.map(({ agentId }) => agentId),
+    },
+  })
+  return channel
+}
+
 describe("an agent's turn on Pi Roam", () => {
   test('is sent once and its answer joins the conversation', async () => {
     const context = setup()
@@ -449,27 +475,7 @@ describe('which engine a conversation uses', () => {
 
   test("a group's agents each have a session of their own", async () => {
     const context = setup()
-    const { lead } = (await call(context, 'GET', '/agents/lead')).body
-    const { agent } = (
-      await call(context, 'POST', '/agents', { name: 'Researcher', roleSummary: 'Finds sources.' })
-    ).body
-    const agents = [lead, agent].map(({ id }) => ({ agentId: id, workspaceId: 'wrk_personal' }))
-    const { channel } = (
-      await call(
-        context,
-        'POST',
-        '/channels',
-        { kind: 'group', title: 'Launch', selection: { humans: [], agents } },
-        'group-1'
-      )
-    ).body
-    await send(context, channel.id, 'ask', 'Who starts?', {
-      leadTurn: undefined,
-      groupAddressRequest: {
-        schemaVersion: 'group-address/v1',
-        agentIds: agents.map(({ agentId }) => agentId),
-      },
-    })
+    const channel = await askGroup(context)
     const turns = context.store.channelLeadTurns(channel.id, 10)
     expect(turns).toHaveLength(2)
     for (const { intentId, host } of turns.toReversed()) {
@@ -561,4 +567,22 @@ describe('a turn on a paired machine', () => {
     expect(leadTurn.state).toBe('blocked')
     expect(context.roam.messages.size + context.there.messages.size).toBe(0)
   })
+
+  test("a group's agents answer there in order, the second told what the first said", async () => {
+    const context = onMachine()
+    const channel = await askGroup(context)
+    const [first, second] = context.store.channelLeadTurns(channel.id, 10).toReversed()
+    expect([first!.host, second!.host]).toEqual([HOST, HOST])
+    const there = { ...context, roam: context.there }
+    await run(there, first!.intentId)
+    const { leadTurn } = await step(context, 'prepare', second!.intentId)
+    await step(context, 'start', second!.intentId, leadTurn)
+    expect(context.there.messages.size).toBe(1)
+    context.there.tell(first!.intentId, { state: 'answered', text: 'Me, at nine.', entry: 1 })
+    await until(async () => (await read(context, first!.intentId)).state === 'completed')
+    await until(() => context.there.messages.get(second!.intentId))
+    expect(context.there.messages.get(second!.intentId)!.text).toContain('Me, at nine.')
+    context.there.tell(second!.intentId, { state: 'answered', text: 'Then I follow.', entry: 1 })
+    await until(async () => (await read(context, second!.intentId)).state === 'completed')
+  }, 20_000)
 })

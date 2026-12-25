@@ -1,11 +1,11 @@
-// A group whose agents answer from this machine's Pi Roam. Each agent has a Roam session of its own,
+// A group whose agents answer from Pi Roam, here or on paired machines. Each has its own session,
 // and Roam knows nothing of the group, so what makes them one conversation is kept here: whose turn
 // is next, and what the others said since an agent's last answer.
 //
 // The agents one message addresses answer in the order it names them, each reading the answers
 // before its own. Turns for different messages run side by side unless they are the same agent's.
 import type { LocalAgentStore, StoredLeadTurn, StoredMessage } from './store'
-import { ROAM_TURN_HOST } from './roam-turns'
+import { isRoamHost } from './turn-host'
 
 /** How long a message's agents wait for each other. Past it the rest answer side by side: a turn
  * can only start within half an hour of its message, and one slow agent must not cost the others. */
@@ -37,9 +37,7 @@ export function createRoamGroup(options: RoamGroupOptions) {
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
 
   const applies = (turn: StoredLeadTurn) =>
-    turn.host === ROAM_TURN_HOST &&
-    !turn.restored &&
-    store.channel(turn.channelId)?.kind === 'group'
+    isRoamHost(turn.host) && !turn.restored && store.channel(turn.channelId)?.kind === 'group'
 
   /** The group's turns in Roam that have not ended, in the order they were asked. */
   const open = (channelId: string) => store.openLeadTurns(channelId).filter(applies)

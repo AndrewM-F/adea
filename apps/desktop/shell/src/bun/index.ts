@@ -287,6 +287,7 @@ import { localActivityScopeKey } from '../local-agent/service'
 import { requestLocalServeInvite } from '../cli/direct'
 import { cliDataDir } from '../cli/state'
 import { createDeviceDirectMachines } from '../pi-device/direct-machines'
+import { createPairedRoamTurns } from '../pi-device/direct-roam'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
 import { createProjectConversationAuthorization } from '../local-agent/project-conversations'
 import {
@@ -1602,6 +1603,11 @@ function createLegacyLocalAgent() {
               log: shellLog,
             }),
             on: roamTurnsOn,
+            paired: createPairedRoamTurns({
+              machines: directMachines,
+              dir: join(DATA_DIR, 'roam-turns-paired'),
+              log: shellLog,
+            }),
           },
         }
       : {}),
