@@ -1,0 +1,321 @@
+// The old conversations of this machine, read from a closed copy with nothing else running.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
+import { createDeviceLocalAgent } from '../shell/src/local-agent'
+import { createDeviceLegacyArchive } from '../shell/src/local-agent/archive-host'
+import { localAgentStorePath, openLocalAgentStore } from '../shell/src/local-agent/store'
+
+const WORKSPACE = 'wrk_personal'
+const base = `/v1/workspaces/${WORKSPACE}`
+const STAMP = '2026-11-03T00:00:00.000Z'
+const scope = { accountId: 'owner', workspaceId: WORKSPACE, runtimeNodeId: 'node' }
+const folders: string[] = []
+
+afterEach(() => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
+})
+
+function machine() {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-archive-')))
+  folders.push(dataDir)
+  const credentialStore = createInMemoryVaultKeyStore()
+  return { dataDir, credentialStore }
+}
+type Machine = ReturnType<typeof machine>
+
+const archiveOf = (
+  { dataDir, credentialStore }: Machine,
+  options: Partial<Parameters<typeof createDeviceLegacyArchive>[0]> = {}
+) =>
+  createDeviceLegacyArchive({
+    dataDir,
+    credentialStore,
+    assertReadable: () => {},
+    projects: async () => ({ scope, assertCurrent: () => {} }),
+    ...options,
+  })
+
+async function read(archive: ReturnType<typeof archiveOf>, path: string, method = 'GET') {
+  const answer = await archive.request({ method, path: `${base}${path}` })
+  if (!answer.handled) throw new Error('unhandled')
+  return answer as { status: number; body: any }
+}
+
+/** Conversations as the live service leaves them: sealed with this device's own key. */
+async function converse(on: Machine) {
+  const local = createDeviceLocalAgent({ ...on, host: () => undefined })
+  const store = openLocalAgentStore(localAgentStorePath(on.dataDir))
+  const channel = (id: string, more = {}) => ({
+    id,
+    kind: 'direct_agent' as const,
+    title: `Title ${id}`,
+    agentId: 'agent',
+    version: 1,
+    lifecycleState: 'active' as const,
+    visibility: 'participants' as const,
+    sortOrder: 0,
+    createdAt: STAMP,
+    updatedAt: STAMP,
+    idempotencyKey: null,
+    ...more,
+  })
+  const message = (id: string, more: object) =>
+    store.appendMessage({
+      id,
+      channelId: 'chat',
+      sender: { kind: 'user', userId: 'owner' },
+      bodySealed: null,
+      bodyStatus: null,
+      mentions: [],
+      replyToMessageId: null,
+      threadRootMessageId: null,
+      createdAt: STAMP,
+      updatedAt: STAMP,
+      idempotencyKey: null,
+      ...more,
+    } as never)
+  store.insertChannel(channel('chat') as never)
+  store.insertChannel(channel('done', { lifecycleState: 'archived' }) as never)
+  message('ask', { bodySealed: await local.content.seal('ask', 'prompt', 'What is new?') })
+  const answer = await local.content.seal('ask', 'prompt', 'unused')
+  message('reply', {
+    sender: { kind: 'agent', agentId: 'agent' },
+    bodySealed: {
+      workspaceId: answer.workspaceId,
+      messageId: 'ask',
+      field: 'answer',
+      ...(await local.content.sealField('ask', 'answer', 'Nothing yet.')),
+    },
+  })
+  message('restored', {
+    sender: { kind: 'agent', agentId: 'agent' },
+    bodySealed: {
+      workspaceId: answer.workspaceId,
+      messageId: 'restored',
+      field: 'answer',
+      ...(await local.content.sealField('restored', 'answer', 'From a backup.')),
+    },
+  })
+  message('note', { bodySealed: await local.content.seal('note', 'body', 'A note.') })
+  return { store, channel, message }
+}
+
+const texts = (body: any) => body.value.messages.map((each: any) => [each.id, each.text])
+
+describe('old conversations on this machine', () => {
+  test('are listed and opened with their own IDs, in order, with nothing else running', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    const archive = archiveOf(on)
+    const list = await read(archive, '/channels')
+    expect(list.status).toBe(200)
+    expect(list.body.value.map((each: any) => [each.id, each.lifecycleState])).toEqual([
+      ['chat', 'active'],
+      ['done', 'archived'],
+    ])
+    const first = await read(archive, '/channels/chat/messages?limit=2')
+    expect(texts(first.body)).toEqual([
+      ['ask', 'What is new?'],
+      ['reply', 'Nothing yet.'],
+    ])
+    expect(first.body.value.more).toBe(true)
+    const after = first.body.value.messages.at(-1).sequence
+    const rest = await read(archive, `/channels/chat/messages?afterSequence=${after}`)
+    expect(texts(rest.body)).toEqual([
+      ['restored', 'From a backup.'],
+      ['note', 'A note.'],
+    ])
+    expect((await read(archive, '/messages/reply')).body.value.text).toBe('Nothing yet.')
+    expect(JSON.stringify(rest.body)).not.toContain('ciphertext')
+  })
+
+  test('keep the name of each agent and count the replies under a message', async () => {
+    const on = machine()
+    const { store, message } = await converse(on)
+    store.insertAgent({
+      id: 'agent',
+      name: 'Release helper',
+      roleSummary: null,
+      lifecycleState: 'archived',
+      revision: 1,
+      createdAt: STAMP,
+      updatedAt: STAMP,
+      idempotencyKey: null,
+    } as never)
+    message('under', { threadRootMessageId: 'ask', sender: { kind: 'agent', agentId: 'lead' } })
+    store.close()
+    const archive = archiveOf(on)
+    const { value } = (await read(archive, '/channels/chat/messages')).body
+    expect(value.messages.map((each: any) => [each.id, each.senderName, each.replies])).toEqual([
+      ['ask', undefined, 1],
+      ['reply', 'Release helper', 0],
+      ['restored', 'Release helper', 0],
+      ['note', undefined, 0],
+    ])
+    // The lead never had a record of its own.
+    expect((await read(archive, '/messages/under')).body.value.senderName).toBe('Octy')
+  })
+
+  test('never write to the store, and refuse every change', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    const path = localAgentStorePath(on.dataDir)
+    const before = readFileSync(path)
+    const archive = archiveOf(on)
+    await read(archive, '/channels')
+    expect((await read(archive, '/channels', 'POST')).status).toBe(405)
+    expect((await read(archive, '/messages/ask', 'DELETE')).status).toBe(405)
+    expect(readFileSync(path).equals(before)).toBe(true)
+  })
+
+  test('copy again only after the store changed, and keep one copy', async () => {
+    const on = machine()
+    const { store, message } = await converse(on)
+    const folder = join(on.dataDir, 'local-agent', 'archive')
+    const copies = () => readdirSync(folder).filter((name) => name.endsWith('.sqlite'))
+    const archive = archiveOf(on)
+    await read(archive, '/channels')
+    const [made] = copies()
+    await read(archiveOf(on), '/channels')
+    expect(copies()).toEqual([made!])
+    // Still only in the store's write-ahead log, since the writer is open.
+    message('late', {})
+    expect((await read(archive, '/messages/late')).status).toBe(404)
+    archive.refresh()
+    expect((await read(archive, '/messages/late')).status).toBe(200)
+    expect(copies()).toHaveLength(1)
+    expect(copies()).not.toEqual([made!])
+    store.close()
+  })
+
+  test('are not copied again by reading a store that nobody has open', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    const folder = join(on.dataDir, 'local-agent', 'archive')
+    await read(archiveOf(on), '/channels')
+    const made = readdirSync(folder).toSorted()
+    await read(archiveOf(on), '/channels')
+    expect(readdirSync(folder).toSorted()).toEqual(made)
+  })
+
+  test('from an older layout are brought up to date in the copy alone', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    const path = localAgentStorePath(on.dataDir)
+    const old = new Database(path)
+    old.exec('DROP TABLE message_addresses; DROP TABLE read_state')
+    old.close()
+    expect(texts((await read(archiveOf(on), '/channels/chat/messages')).body)).toHaveLength(4)
+    const still = new Database(path, { readonly: true })
+    expect(still.query("SELECT 1 FROM sqlite_master WHERE name = 'read_state'").get()).toBeNull()
+    still.close()
+  })
+
+  test('stay closed when the copy was changed, and say so without falling back', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    const archive = archiveOf(on)
+    await read(archive, '/channels')
+    const folder = join(on.dataDir, 'local-agent', 'archive')
+    const copy = join(
+      folder,
+      readdirSync(folder).find((name) => name.endsWith('.sqlite'))!
+    )
+    chmodSync(copy, 0o600)
+    const changed = new Database(copy)
+    changed.exec("UPDATE channels SET title = 'Changed'")
+    changed.close()
+    expect(await read(archive, '/channels')).toMatchObject({
+      status: 503,
+      body: { code: 'archive_unavailable' },
+    })
+  })
+
+  test('show a message that does not open without hiding the others', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    const stranger = archiveOf({ ...on, credentialStore: createInMemoryVaultKeyStore() })
+    // Another device's key: nothing here was sealed for it.
+    expect((await read(stranger, '/channels/chat/messages')).status).toBe(503)
+    const path = localAgentStorePath(on.dataDir)
+    const db = new Database(path)
+    const { body_sealed } = db
+      .query("SELECT body_sealed FROM messages WHERE id = 'note'")
+      .get() as {
+      body_sealed: string
+    }
+    const seal = JSON.parse(body_sealed)
+    seal.ciphertext = (seal.ciphertext[0] === 'A' ? 'B' : 'A') + seal.ciphertext.slice(1)
+    db.query("UPDATE messages SET body_sealed = ? WHERE id = 'note'").run(JSON.stringify(seal))
+    db.close()
+    expect(texts((await read(archiveOf(on), '/channels/chat/messages')).body).at(-1)).toEqual([
+      'note',
+      null,
+    ])
+  })
+
+  test('hide project conversations of anyone but their owner, and close with the workspace', async () => {
+    const on = machine()
+    const { store, channel } = await converse(on)
+    store.insertProjectChannel(channel('work', { kind: 'project', agentId: null }) as never, {
+      scope,
+      projectId: 'project',
+      primary: false,
+    })
+    store.close()
+    const signedOut = archiveOf(on, {
+      projects: async () => {
+        throw new Error('unavailable')
+      },
+    })
+    const names = (await read(signedOut, '/channels')).body.value.map((each: any) => each.id)
+    expect(names).toEqual(['chat', 'done'])
+    const removing = archiveOf(on, {
+      assertReadable: () => {
+        throw new Error('workspace_cleanup_pending')
+      },
+    })
+    expect((await read(removing, '/channels')).status).toBe(403)
+  })
+
+  test('of a new machine are simply absent, and nothing is made for them', async () => {
+    const on = machine()
+    expect((await read(archiveOf(on), '/channels')).status).toBe(404)
+    expect(existsSync(join(on.dataDir, 'local-agent'))).toBe(false)
+  })
+
+  test('are reached through the explicit archive address of the local agent', async () => {
+    const on = machine()
+    const { store } = await converse(on)
+    store.close()
+    const local = createDeviceLocalAgent({
+      ...on,
+      host: () => undefined,
+      legacyArchive: archiveOf(on),
+    })
+    const answer = await local.request({
+      method: 'GET',
+      path: `${base}/legacy-archive/channels/chat/messages?limit=1`,
+    })
+    expect(answer).toMatchObject({ status: 200, body: { source: 'legacy_archive' } })
+  })
+})

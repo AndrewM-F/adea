@@ -5,8 +5,8 @@
 // machine can later copy them to Adea without ever holding plaintext there.
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
-import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { closeSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import type {
   ChannelBinding,
   ChannelDelivery,
@@ -786,6 +786,10 @@ function channelDeliveryFromRow(row: Row): ChannelDelivery {
 // still use the live initialization path and receive the same inferred store API.
 const ARCHIVE_OPEN = Symbol('legacy-archive-open')
 type ArchiveOpen = Readonly<{ key: typeof ARCHIVE_OPEN; db: Database }>
+
+/** Where the personal workspace's conversations live on this machine. */
+export const localAgentStorePath = (dataDir: string) =>
+  join(dataDir, 'local-agent', 'conversations.sqlite')
 
 /** Opens (and creates) the store at `path`; `:memory:` keeps it in memory for tests. */
 export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
@@ -1770,37 +1774,52 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
 export type LocalAgentStore = ReturnType<typeof openLocalAgentStore>
 
 // An archive is a closed, owner-provided copy with a verified digest, not a
-// second local writer or a live database path. The projection is deliberately
-// bounded until large archives are qualified. None of the create/migrate/WAL
+// second local writer or a live database path. None of the create/migrate/WAL
 // setup above runs here.
-const ARCHIVE_MAX_BYTES = 64 * 1024 * 1024
-function archiveDigest(path: string): string {
-  const stat = lstatSync(path)
-  if (
-    !stat.isFile() ||
-    stat.nlink !== 1 ||
-    realpathSync(path) !== path ||
-    stat.size > ARCHIVE_MAX_BYTES
-  )
+const ARCHIVE_CHUNK = 4 * 1024 * 1024
+/** A file changed this recently could change again without its times showing it. */
+const ARCHIVE_SETTLED_MS = 2_000
+// Every read checks the copy before and after. A file whose identity, size and times are unchanged
+// has unchanged bytes, so a long history is hashed once, not twice for each page.
+const digests = new Map<string, Readonly<{ stat: string; sha256: string }>>()
+
+export function archiveDigest(path: string): string {
+  const stat = lstatSync(path, { bigint: true })
+  if (!stat.isFile() || stat.nlink !== 1n || realpathSync(path) !== path)
     throw new Error('legacy_archive_unavailable')
   for (const suffix of ['-wal', '-shm', '-journal']) {
-    try {
-      lstatSync(path + suffix)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
-      throw error
-    }
-    throw new Error('legacy_archive_unavailable')
+    if (lstatSync(path + suffix, { throwIfNoEntry: false }))
+      throw new Error('legacy_archive_unavailable')
   }
-  const bytes = readFileSync(path)
-  // A rollback-journal snapshot doesn't create or recover WAL sidecars on read.
-  if (
-    bytes.subarray(0, 16).toString('ascii') !== 'SQLite format 3\0' ||
-    bytes[18] !== 1 ||
-    bytes[19] !== 1
-  )
-    throw new Error('legacy_archive_unavailable')
-  return createHash('sha256').update(bytes).digest('hex')
+  const identity = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
+  const known = digests.get(path)
+  if (known?.stat === identity) return known.sha256
+  digests.delete(path)
+  const hash = createHash('sha256')
+  const chunk = Buffer.allocUnsafe(ARCHIVE_CHUNK)
+  const file = openSync(path, 'r')
+  try {
+    for (let first = true; ; first = false) {
+      const size = readSync(file, chunk, 0, ARCHIVE_CHUNK, null)
+      // A rollback-journal snapshot doesn't create or recover WAL sidecars on read.
+      if (
+        first &&
+        (chunk.subarray(0, 16).toString('ascii') !== 'SQLite format 3\0' ||
+          size < 100 ||
+          chunk[18] !== 1 ||
+          chunk[19] !== 1)
+      )
+        throw new Error('legacy_archive_unavailable')
+      if (size === 0) break
+      hash.update(chunk.subarray(0, size))
+    }
+  } finally {
+    closeSync(file)
+  }
+  const sha256 = hash.digest('hex')
+  if (Date.now() - Number(stat.ctimeMs) > ARCHIVE_SETTLED_MS)
+    digests.set(path, { stat: identity, sha256 })
+  return sha256
 }
 
 export function openLocalAgentArchiveSnapshot(file: string, expectedSha256: string) {
@@ -1826,6 +1845,15 @@ export function openLocalAgentArchiveSnapshot(file: string, expectedSha256: stri
       latestSequence: store.latestSequence,
       channelAgents: store.channelAgents,
       messageAddress: store.messageAddress,
+      agentName: (id: string) => store.agent(id)?.name,
+      threadReplies: (channelId: string, rootId: string): number =>
+        (
+          db
+            .query(
+              'SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND thread_root_message_id = ?'
+            )
+            .get(channelId, rootId) as { n: number }
+        ).n,
       project: store.project,
       projectChannelBinding: store.projectChannelBinding,
       projectChannelOwner: store.projectChannelOwner,
