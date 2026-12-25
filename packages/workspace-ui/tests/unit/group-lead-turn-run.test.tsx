@@ -109,7 +109,13 @@ test('a re-read of the group’s turns keeps the controls the person is using', 
     qualify: () => ({ label: 'Octy' }),
     readAddressRequest: async () => {
       reads += 1
-      return { outcomes: [{ agentId: 'octy', status: 'admitted', turnId: 'turn-1' }] }
+      return {
+        outcomes: [
+          { agentId: 'octy', status: 'admitted', turnId: 'turn-1' },
+          // Still pending, so the next poll reads the request again.
+          { agentId: 'other', status: 'pending', turnId: 'turn-2' },
+        ],
+      }
     },
     refresh: () => undefined,
     requestRevision: revision,
@@ -136,7 +142,7 @@ test('a re-read of the group’s turns keeps the controls the person is using', 
   expect(controls()).toBe(shown)
 })
 
-test('a poll of the group’s turns reads a message’s request only until all its agents are admitted', async () => {
+test('a poll of the group’s turns reads a message’s request only until none of its agents is pending', async () => {
   const [polls, setPolls] = createSignal(0)
   let status = 'pending'
   let reads = 0
@@ -149,10 +155,16 @@ test('a poll of the group’s turns reads a message’s request only until all i
     qualify: () => ({ label: 'Octy' }),
     readAddressRequest: async () => {
       reads += 1
-      return { outcomes: [{ agentId: 'octy', status, turnId: 'turn-1' }] }
+      return {
+        outcomes: [
+          { agentId: 'octy', status, turnId: 'turn-1' },
+          { agentId: 'other', status: 'not_lead', turnId: 'turn-2' },
+        ],
+      }
     },
     refresh: () => undefined,
-    requestRevision: () => 0,
+    // Another message's request changes this too.
+    requestRevision: polls,
     turns: () => [],
     // Every poll hands over a new page, which this reads.
     unavailable: () => polls() < 0,

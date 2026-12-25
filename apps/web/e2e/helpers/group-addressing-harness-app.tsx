@@ -58,6 +58,8 @@ type Harness = {
     address: number
     cancel: number
     list: number
+    /** Reads of one message's address request. */
+    requests: number
     mentions: string[][]
     messages: number
     /** Each address request's payer pick, null when none was sent. */
@@ -115,6 +117,7 @@ function build() {
     address: 0,
     cancel: 0,
     list: 0,
+    requests: 0,
     mentions: [] as string[][],
     messages: 0,
     payers: [] as (string | null)[],
@@ -248,6 +251,7 @@ function build() {
     }
     if (path.endsWith('/turns') && request.method === 'GET') {
       if (url.searchParams.has('requestMessageId')) {
+        calls.requests += 1
         if (readerRevoked) return json({ code: 'unavailable', message: 'Unavailable' }, 404)
         return json({
           groupAddressRequest:

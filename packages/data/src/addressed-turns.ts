@@ -60,21 +60,19 @@ export function isUnstartedAddressedTurn(
  * an answer) read them at once, so this only catches what has no event. Every read costs the hosted
  * database's daily quota, so the wait doubles while nothing changes, from 3 to 30 seconds: a turn
  * that runs for long, waits for a person or never ends must not be read every three seconds for as
- * long as a window is open. A turn that never started waits for a person from the start.
+ * long as a window is open.
  */
 export function addressedTurnRefetchInterval(
   replay: Pick<AddressedTurnReplay, 'turns' | 'unchangedReads'> | undefined,
   failed = false
 ): number | false {
-  const live = replay?.turns.filter(isLiveAddressedTurn) ?? []
-  if (live.length === 0) return false
-  const wait =
-    failed || live.every(isUnstartedAddressedTurn)
-      ? ADDRESSED_TURN_QUIET_REFETCH_INTERVAL_MS
-      : Math.min(
-          ADDRESSED_TURN_LIVE_REFETCH_INTERVAL_MS * 2 ** Math.min(replay?.unchangedReads ?? 0, 10),
-          ADDRESSED_TURN_QUIET_REFETCH_INTERVAL_MS
-        )
+  if (!replay?.turns.some(isLiveAddressedTurn)) return false
+  const wait = failed
+    ? ADDRESSED_TURN_QUIET_REFETCH_INTERVAL_MS
+    : Math.min(
+        ADDRESSED_TURN_LIVE_REFETCH_INTERVAL_MS * 2 ** Math.min(replay.unchangedReads ?? 0, 10),
+        ADDRESSED_TURN_QUIET_REFETCH_INTERVAL_MS
+      )
   // Nobody has touched the page for ten minutes: ten times slower, as every other list.
   return pageIdle() ? wait * 10 : wait
 }
