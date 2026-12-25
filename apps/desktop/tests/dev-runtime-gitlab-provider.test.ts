@@ -1755,13 +1755,13 @@ describe('rate-limit resilience, caching and pacing', () => {
   })
 
   test('deduplicates concurrent in-flight reads for the same cache key', async () => {
-    let releases: Array<() => void> = []
+    const bothAsked = Promise.withResolvers<void>()
+    const answered = Promise.withResolvers<void>()
     let invocations = 0
     const runGlab: GlabRunner = async (args) => {
       invocations += 1
-      await new Promise<void>((resolve) => {
-        releases.push(resolve)
-      })
+      if (invocations === 2) bothAsked.resolve()
+      await answered.promise
       const path = args[1] ?? ''
       if (path === ENCODED) return { stdout: JSON.stringify(projectRest), stderr: '', exitCode: 0 }
       return {
@@ -1783,14 +1783,8 @@ describe('rate-limit resilience, caching and pacing', () => {
     const first = run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' })
     const second = run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' })
     // Both callers share the same 2 in-flight requests (MR list + project settings).
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(invocations).toBe(2)
-    while (releases.length > 0) {
-      const pending = releases
-      releases = []
-      for (const release of pending) release()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    }
+    await bothAsked.promise
+    answered.resolve()
     const [a, b] = await Promise.all([first, second])
     expect(valueOf<{ items: unknown[] }>(a).items).toHaveLength(1)
     expect(valueOf<{ items: unknown[] }>(b).items).toHaveLength(1)

@@ -33,6 +33,9 @@ const buttonNamed = (name: string) =>
     (button) => button.textContent?.trim() === name || button.getAttribute('aria-label') === name
   )
 
+// One moment for every task: two made a millisecond apart would be listed newest first, not by id.
+const UPDATED_AT = new Date().toISOString()
+
 function task(overrides: Partial<TaskSummary> & Pick<TaskSummary, 'id'>): TaskSummary {
   return {
     title: `Task ${overrides.id}`,
@@ -41,7 +44,7 @@ function task(overrides: Partial<TaskSummary> & Pick<TaskSummary, 'id'>): TaskSu
     priority: 'normal',
     conversation: { channelId: `c-${overrides.id}` },
     createdAt: '2026-12-19T10:00:00.000Z',
-    updatedAt: new Date().toISOString(),
+    updatedAt: UPDATED_AT,
     version: 1,
     ...overrides,
   } as TaskSummary
