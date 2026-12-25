@@ -15,7 +15,13 @@ import { join } from 'node:path'
 
 import type { PeerDevAnswer } from '../../../packages/types/src/peer-dev-answer'
 import type { RoamHostStatus } from '../../../packages/types/src/roam/host'
-import { copyRoamKeys, followRoam, startHeadlessRoam } from '../shell/src/cli/roam'
+import {
+  copyRoamKeys,
+  followRoam,
+  roamModelsPath,
+  startHeadlessRoam,
+  useRoamModel,
+} from '../shell/src/cli/roam'
 import { runRoamCommand } from '../shell/src/cli/roam-command'
 import { controlService, servicePlan } from '../shell/src/cli/service'
 import { readCliConfig, writeCliConfig, writeServeStatus } from '../shell/src/cli/state'
@@ -52,10 +58,23 @@ function memoryStore() {
 function stand() {
   const providers = new Map<string, { type: string; key: string }>()
   const asked: string[] = []
+  const chosen: unknown[] = []
   let made = 0
   const roam: RoamSession = {
     async call(op, input) {
       asked.push(op)
+      if (op === 'setup.models')
+        return {
+          ok: [...providers].map(([provider, { type }]) => ({
+            provider,
+            name: type,
+            models: [
+              { model: 'big/one', name: 'Big', reasoning: true, contextWindow: 1 },
+              { model: 'small', name: 'Small', reasoning: false, contextWindow: 1 },
+            ],
+          })),
+        }
+      if (op === 'setup.setModel') return { ok: void chosen.push(input) }
       const { type, key, replace, provider } = input as Record<string, string>
       if (op === 'providers.remove')
         return providers.delete(provider!) ? { ok: null } : { error: { code: 'not_found' } }
@@ -73,7 +92,7 @@ function stand() {
       return () => {}
     },
   }
-  return { roam, providers, asked }
+  return { roam, providers, asked, chosen }
 }
 const saved = (credentialId: string, provider: string, secret: string, revision = 1) =>
   ({ credentialId, provider, secret, revision }) as never
@@ -110,10 +129,35 @@ describe('the operator’s keys in Pi Roam', () => {
   })
 })
 
+test('the model of new chats is the operator’s choice, and never another', async () => {
+  const { roam, providers, chosen } = stand()
+  providers.set('p1', { type: 'openai', key: 'one' })
+  const file = join(scratch(), 'models.json')
+  const log: string[] = []
+  const use = (model?: string) => useRoamModel({ roam, model, file, log: (line) => log.push(line) })
+  expect(await use()).toBe(true)
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(['openai/big/one', 'openai/small'])
+  expect(chosen).toEqual([])
+  expect(await use('openai/big/one')).toBe(true)
+  expect(await use('openai/small')).toBe(true)
+  expect(chosen).toEqual([
+    { provider: 'p1', model: 'big/one' },
+    { provider: 'p1', model: 'small', thinking: 'off' },
+  ])
+  expect(await use('openai/gone')).toBe(false)
+  expect(chosen).toHaveLength(2)
+  expect(log).toEqual(['model openai/gone: no provider here offers it (adea roam model list)'])
+})
+
 describe('serve follows the choice', () => {
   function follow() {
     const { roam, asked } = stand()
-    const now = { on: false, state: 'off' as RoamHostStatus['state'], version: 'none' }
+    const now = {
+      on: false,
+      state: 'off' as RoamHostStatus['state'],
+      version: 'none',
+      model: undefined as string | undefined,
+    }
     const calls: string[] = []
     const followed = followRoam({
       owner: {
@@ -130,6 +174,8 @@ describe('serve follows the choice', () => {
       keys: () => ({ secrets: () => [saved('a', 'openai', 'one')] }),
       keysVersion: () => now.version,
       file: join(scratch(), 'roam-keys.json'),
+      model: () => now.model,
+      modelsFile: join(scratch(), 'roam-models.json'),
       log: () => {},
       checkMs: 60_000,
       retryMs: 1,
@@ -146,7 +192,11 @@ describe('serve follows the choice', () => {
     await followed.check()
     await followed.check()
     expect(followed.session()).toBeDefined()
-    expect(asked).toEqual(['providers.setKey'])
+    expect(asked).toEqual(['providers.setKey', 'setup.models'])
+    now.model = 'openai/small'
+    await followed.check()
+    await followed.check()
+    expect(asked.slice(2)).toEqual(['setup.models', 'setup.setModel'])
     now.on = false
     await followed.check()
     expect(followed.session()).toBeUndefined()
@@ -204,11 +254,18 @@ test('adea roam keeps the other choices, and a key only sealed', async () => {
       readSecret: async () => secret,
     })
   expect(await roam([])).toBe(0)
-  expect(lines.pop()).toContain('off')
+  expect(lines[0]).toContain('off')
   expect(await roam(['on'])).toBe(0)
   expect(readCliConfig(dataDir)).toEqual({ updateChannel: 'daily', roamTurns: true })
   expect(await roam(['off'])).toBe(0)
   expect(readCliConfig(dataDir)).toEqual({ updateChannel: 'daily' })
+  expect(await roam(['model', 'use', 'openai/big/one'])).toBe(0)
+  expect(readCliConfig(dataDir)).toEqual({ updateChannel: 'daily', roamModel: 'openai/big/one' })
+  mkdirSync(join(dataDir, 'cli'), { recursive: true })
+  writeFileSync(roamModelsPath(dataDir), JSON.stringify(['openai/big/one', 'openai/small']))
+  lines.length = 0
+  expect(await roam(['model', 'list'])).toBe(0)
+  expect(lines).toEqual(['openai/big/one  (chosen)', 'openai/small'])
   expect(await roam(['key', 'add', 'openai'], 'sk-first\n')).toBe(0)
   expect(await roam(['key', 'add', 'openai'], 'sk-second')).toBe(0)
   const file = join(dataDir, 'pi-device', 'machine-provider-keys.json')
@@ -220,7 +277,14 @@ test('adea roam keeps the other choices, and a key only sealed', async () => {
   expect(await roam(['key', 'remove', 'openai'])).toBe(0)
   expect(await roam(['key', 'remove', 'openai'])).toBe(1)
   expect(existsSync(file)).toBe(false)
-  for (const wrong of [['maybe'], ['on', 'now'], ['key'], ['key', 'add'], ['key', 'add', '../x']])
+  for (const wrong of [
+    ['maybe'],
+    ['on', 'now'],
+    ['key'],
+    ['key', 'add'],
+    ['key', 'add', '../x'],
+    ['model', 'use', 'x'],
+  ])
     expect(await roam(wrong, 'sk')).toBe(2)
   expect(lines.join('\n')).not.toContain('sk-')
 })
