@@ -9399,6 +9399,11 @@ and an open one stops the page: an `alert` and a `beforeunload` are accepted, a
 `confirm` or `prompt` is answered Cancel. Each but `beforeunload` adds a console
 row with its text.
 
+A site that asks for a name and password (HTTP Basic or Digest) is answered as if
+Cancel was pressed, so the page never waits, and the pane shows its own sign-in form
+naming the site. What the person types is used once, for that site only, on a reload,
+and is kept nowhere. Only a page or a frame asks; a picture or a script never does.
+
 A lane shows one page, so a page never gets a second window. A window opened by a
 person's click or key (a `target=_blank` link, `window.open`) opens its http or
 https address in the lane instead, through the page's navigation gate. Any other
@@ -9696,7 +9701,9 @@ and the date, time, datetime-local, month, week and colour inputs, whose
 popups a headless page cannot show, it keeps the native popup closed and
 reports the control and its options. The pane draws the popup as an ADEA
 popover; the choice returns as a `popup` input event, and the agent sets the
-value and fires `input` and `change` as a person's choice would. Only reports
+value and fires `input` and `change` as a person's choice would. A text field's
+`datalist` suggestions and a form's validation message, which a headless page does
+not draw either, are reported the same way and drawn by the pane. Only reports
 from the agent's own worlds are taken. A page's file input is
 intercepted (`Page.setInterceptFileChooserDialog`): within 10 s of a press or
 key in the pane, the shell's open dialog is shown and the chosen paths are set
@@ -9708,8 +9715,11 @@ Copy and cut read the page selection in the agent world and send it to the
 pane's clipboard, a long one in several control messages (`more: true` on all but
 the last, 1 MiB of text at most); paste sends the text as `Input.insertText`, a long one in
 parts of at most 3,000 bytes and 480,000 bytes in all, past which the pane says only
-the start was pasted. Keys reach the
-page only while its canvas is focused; app shortcuts stay with ADEA, and on
+the start was pasted. A page's own copy button (`navigator.clipboard.writeText` or
+`execCommand('copy')`) reaches the person's clipboard only within 5 s of a press or
+key in the pane; a page never reads it. Keys go through a hidden text field over the
+canvas, so an input method can compose there and only its finished text is sent;
+they reach the page only while that field is focused; app shortcuts stay with ADEA, and on
 macOS editing shortcuts carry their editing commands, which headless Chrome
 does not map itself.
 The engine enables CDP `Fetch.requestPaused` for document requests before

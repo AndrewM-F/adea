@@ -674,6 +674,13 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     }
   }
 
+  function closeLane(lane: BrowserLaneRecord): BrowserLaneRecord {
+    const closed = input.lanes.close(lane.id, lane.generation)
+    engine?.close?.(closed)
+    diagnostics.delete(lane.id)
+    return closed
+  }
+
   const providers: Partial<
     Record<string, (command: DevCommand, identity?: ChannelIdentity) => unknown | Promise<unknown>>
   > = {
@@ -683,6 +690,12 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       const kind = requireString(req.kind, 'kind') as LaneKind
       if (!['human_embedded', 'task_owned', 'user_context'].includes(kind))
         throw new DevCommandProviderError('invalid_state', 'unknown lane kind')
+      // Lanes of one kind in a session share a profile, which one browser at a time can hold: a
+      // second one would never open, so asking again answers with the first.
+      const open = input.lanes
+        .list({ scope: command.scope, runtimeSessionId, kind }, { limit: 500 })
+        .items.find((lane) => lane.state !== 'closed' && lane.state !== 'closing')
+      if (open) return open
       const lane = input.lanes.create({
         scope: command.scope,
         runtimeSessionId,
@@ -716,10 +729,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       const lane = laneFor(command)
       const expected = expectedGeneration(command)
       assertGeneration(lane, expected)
-      const closed = input.lanes.close(lane.id, expected)
-      engine?.close?.(closed)
-      diagnostics.delete(lane.id)
-      return closed
+      return closeLane(lane)
     },
     'dev.browser.navigate': async (command) => {
       const lane = laneFor(command)
@@ -1104,6 +1114,11 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
   return {
     providers: mapped,
     diagnosticsFor,
+    /** Closes the lanes of a session that was closed, archived or deleted, and their browsers. */
+    closeSession(runtimeSessionId: string): void {
+      for (const lane of input.lanes.list({ runtimeSessionId }, { limit: 500 }).items)
+        if (lane.state !== 'closed') closeLane(lane)
+    },
     /** Registrar composition seam: installs (or clears) the live lane engine. */
     setEngine(next: LaneEngine | undefined): void {
       engine = next

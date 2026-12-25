@@ -32,6 +32,8 @@ export type PaneInputEvent =
       loc: number
     }>
   | Readonly<{ t: 'text'; text: string }>
+  | Readonly<{ t: 'compose'; text: string }>
+  | Readonly<{ t: 'sign-in'; id: string; username: string; password: string }>
   | Readonly<{ t: 'copy'; id: number; cut: boolean }>
   | Readonly<{ t: 'popup'; id: string; choice: Readonly<{ index: number } | { value: string }> }>
 

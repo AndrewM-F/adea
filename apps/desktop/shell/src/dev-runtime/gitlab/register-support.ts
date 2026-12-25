@@ -82,7 +82,7 @@ export function encodeCursor(text: string): string {
 }
 
 /** GitLab global ids (`gid://gitlab/Ci::Build/123`) to their trailing id. */
-function gidTail(value: unknown, path: string): string {
+export function gidTail(value: unknown, path: string): string {
   const text = str(value, path, 256)
   return text.slice(text.lastIndexOf('/') + 1)
 }
@@ -268,7 +268,7 @@ export const DISCUSSIONS_QUERY = `query($path: ID!, $iid: String!, $after: Strin
         pageInfo { hasNextPage endCursor }
         nodes {
           id resolved resolvable
-          notes(first: 100) { nodes { id body system createdAt author { ${ACTOR} } position { newPath oldPath newLine oldLine diffRefs { headSha } } } }
+          notes(first: 100) { pageInfo { hasNextPage } nodes { id body system createdAt author { ${ACTOR} } position { newPath oldPath newLine oldLine diffRefs { headSha } } } }
         }
       }
     }

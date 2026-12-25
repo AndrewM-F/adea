@@ -178,11 +178,17 @@ export const createViewAdapter = (options: ViewAdapterOptions = {}): ViewAdapter
       ? { text: project.name, hint: MACHINE_CONNECTION_LABEL[connection] }
       : { text: project.name }
   },
+  // A worktree the person renamed is called what they called it; its branch is the hover text.
   leafLabel: (leaf) =>
-    leaf.branchRef
+    leaf.branchRef && !(leaf.title && leaf.kind === 'worktree')
       ? { text: leaf.branchRef, mono: true }
       : { text: leaf.title ?? 'Untitled', mono: false },
-  leafSecondary: (leaf) => (leaf.branchRef ? leaf.title : undefined),
+  leafSecondary: (leaf) =>
+    leaf.branchRef && leaf.title && leaf.kind === 'worktree'
+      ? leaf.branchRef
+      : leaf.branchRef
+        ? leaf.title
+        : undefined,
   // A cloud task with no worktree yet is still a task, not a worktree.
   leafNoun: (leaf) => (leaf.kind === 'task' ? 'Task' : 'Worktree'),
   createLeafLabel: () => 'New session',

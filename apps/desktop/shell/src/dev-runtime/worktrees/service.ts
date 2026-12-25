@@ -323,6 +323,21 @@ const includeRequest = (repo: RepoRecord, input: CreateWorktreeInput) => ({
   ...(input.copyEnvFiles ? { copyEnvFiles: true } : {}),
 })
 
+/** A branch is a file of git's: `calm-otter` and `calm-otter/x` can't both exist. Names the one in
+ *  the way, which git itself reports as `cannot lock ref`. */
+async function branchFolderClash(cwd: string, branchName: string): Promise<string | undefined> {
+  const parts = branchName.split('/')
+  const parents = parts.slice(1).map((_, at) => `refs/heads/${parts.slice(0, at + 1).join('/')}`)
+  const refs = await runGit(
+    ['for-each-ref', '--format=%(refname)', `refs/heads/${branchName}/`, ...parents],
+    { cwd }
+  )
+  return refs.stdout
+    .split('\n')
+    .find((ref) => ref.startsWith(`refs/heads/${branchName}/`) || parents.includes(ref))
+    ?.slice('refs/heads/'.length)
+}
+
 /** The `<name>` of every `adea/<name>` branch, here and on the remotes as last fetched: made on
  *  another machine, by a teammate, or kept from a worktree removed long ago. */
 async function adeaBranchNames(repoRoot: string): Promise<string[]> {
@@ -1570,6 +1585,12 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     if (branchExists) {
       throw new WorktreeError('name_collision', `branch already exists: ${branchName}`)
     }
+    const clash = await branchFolderClash(repo.canonicalRoot, branchName)
+    if (clash !== undefined)
+      throw new WorktreeError(
+        'name_collision',
+        `git can't keep a branch "${branchName}" beside the branch "${clash}". Choose another name`
+      )
 
     const worktreePath = join(baseDir, name)
     if (lstatSync(worktreePath, { throwIfNoEntry: false })) {

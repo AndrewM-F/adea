@@ -10,7 +10,17 @@
 // browser. The install record keeps the executable's digest; every later use checks it again.
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, readFileSync, statSync } from 'node:fs'
-import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, isAbsolute, join, normalize, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { createInflateRaw } from 'node:zlib'
@@ -241,6 +251,16 @@ async function unzip(archivePath: string, into: string): Promise<void> {
   }
 }
 
+/**
+ * Removes the versions pinned before, about 200 MB each. One that can't go yet (Windows locks the
+ * files of a browser that runs) goes the next time a lane starts.
+ */
+async function removeOtherVersions(root: string, version: string): Promise<void> {
+  for (const name of await readdir(root).catch(() => []))
+    if (!name.startsWith(version) && !name.startsWith('.staging-'))
+      await rm(join(root, name), { recursive: true, force: true }).catch(() => undefined)
+}
+
 /** One install at a time per install folder, shared by every lane that asks while it runs. */
 const installs = new Map<string, Promise<string>>()
 
@@ -275,7 +295,10 @@ export function ensureHeadlessShell(
   if (running) return running
   const task = (async () => {
     const ready = verifiedHeadlessShell(options.dataDir, platformName, shellPin)
-    if (ready) return ready
+    if (ready) {
+      await removeOtherVersions(root, shellPin.version)
+      return ready
+    }
     const expected = shellPin.platforms[platformName]!
     await mkdir(root, { recursive: true, mode: 0o700 })
     const part = join(root, `${shellPin.version}-${platformName}.zip.part`)
@@ -339,6 +362,7 @@ export function ensureHeadlessShell(
     await rm(part, { force: true })
     const installed = verifiedHeadlessShell(options.dataDir, platformName, shellPin)
     if (!installed) throw new Error('the installed browser did not verify')
+    await removeOtherVersions(root, shellPin.version)
     return installed
   })()
   installs.set(key, task)

@@ -2,7 +2,15 @@
 // on Windows, else the pinned headless shell, downloaded, verified and installed in one step.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
@@ -388,6 +396,25 @@ describe('headless shell install', () => {
     })
     expect(again).toBe(path)
     expect(requests).toHaveLength(1)
+  })
+
+  test('versions this Adea does not run are removed', async () => {
+    const dir = dataDir()
+    const { fetch } = servingFetch(shellZip)
+    const old = join(headlessShellRoot(dir), '1.0.0.0', 'linux64')
+    mkdirSync(old, { recursive: true })
+    const options = {
+      dataDir: dir,
+      platform: 'linux' as const,
+      arch: 'x64',
+      pin: testPin(shellZip),
+      fetch,
+    }
+    await ensureHeadlessShell(options)
+    expect(readdirSync(headlessShellRoot(dir))).toEqual(['1.2.3.4'])
+    mkdirSync(old, { recursive: true })
+    await ensureHeadlessShell(options)
+    expect(readdirSync(headlessShellRoot(dir))).toEqual(['1.2.3.4'])
   })
 
   test('a dropped download resumes from where it stopped', async () => {

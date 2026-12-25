@@ -311,7 +311,11 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
       ...(installation.state === 'installed' && installation.supported
         ? { metrics: persisted.metrics }
         : {}),
-      sessionBranches: sessions.list().map((r) => ({ sessionId: r.sessionId, branch: r.branch })),
+      sessionBranches: sessions.list().map((r) => ({
+        sessionId: r.sessionId,
+        branch: r.branch,
+        ...(r.problem !== undefined ? { problem: r.problem } : {}),
+      })),
     }
   }
 

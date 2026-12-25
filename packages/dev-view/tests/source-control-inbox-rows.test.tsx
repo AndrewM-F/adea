@@ -11,6 +11,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { ProjectInbox } = await import('../src/source-control-app/components/inbox')
+const { emptyInboxFilter } = await import('../src/source-control-app/model/inbox')
 const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
@@ -53,6 +54,18 @@ function pr(number: number) {
   }
 }
 
+/** The list's scope and filter as the app's state keeps them. */
+function inboxViews() {
+  const [views, setViews] = createSignal<ReadonlyMap<string, object>>(new Map())
+  const inboxView = (repoId: string) =>
+    views().get(repoId) ?? { scope: 'inbox', filter: emptyInboxFilter, historyPages: 1 }
+  return {
+    inboxView,
+    setInboxView: (repoId: string, change: object) =>
+      setViews(new Map(views()).set(repoId, { ...inboxView(repoId), ...change })),
+  }
+}
+
 test('a sync of another repository keeps the inbox rows', async () => {
   const open = [pr(1), pr(2)]
   const [pulls, setPulls] = createSignal(new Map([['repo-1', { items: open }]]))
@@ -66,6 +79,7 @@ test('a sync of another repository keeps the inbox rows', async () => {
     link: (value: unknown) => value,
     client: {},
     loadRepo: async () => {},
+    ...inboxViews(),
   }
   const host = document.createElement('div')
   document.body.append(host)
@@ -112,6 +126,7 @@ test('the merged and closed lists filter by their own people and show their own 
     link: (value: unknown) => value,
     client: { summaries: async () => ({ items: [closed] }) },
     loadRepo: async () => {},
+    ...inboxViews(),
   }
   const host = document.createElement('div')
   document.body.append(host)
@@ -162,6 +177,7 @@ test('a long label filter has a search field', async () => {
     link: (value: unknown) => value,
     client: {},
     loadRepo: async () => {},
+    ...inboxViews(),
   }
   const host = document.createElement('div')
   document.body.append(host)
@@ -185,6 +201,58 @@ test('a long label filter has a search field', async () => {
   field.dispatchEvent(new InputEvent('input', { bubbles: true }))
   await until(() => menuRows().length === 1, 'the match')
   expect(menuRows()[0]!.textContent).toContain('label 11')
+  dispose()
+  host.remove()
+})
+
+const closed = (number: number) => ({ ...pr(number), state: 'closed' })
+
+test('going back from a closed request keeps the list, and older ones can be shown', async () => {
+  const state = {
+    pulls: () => new Map([['repo-1', { items: [] }]]),
+    repoMeta: () => new Map(),
+    openPulls: () => [],
+    viewerFor: () => 'sam',
+    tick: () => Date.parse(NOW),
+    link: (value: unknown) => value,
+    client: {
+      summaries: async (_repo: string, _state: string, cursor?: string) =>
+        cursor ? { items: [closed(3)] } : { items: [closed(4)], nextCursor: 'older' },
+    },
+    loadRepo: async () => {},
+    ...inboxViews(),
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const open = () =>
+    render(
+      () => (
+        <ProjectInbox
+          project={{ key: 'repo-1', repoId: 'repo-1', owner: 'acme', name: 'widgets' } as never}
+          state={state as never}
+          actions={{} as never}
+        />
+      ),
+      host
+    )
+  const older = () =>
+    [...host.querySelectorAll('button')].find((button) =>
+      button.textContent?.trim().startsWith('Show older')
+    )
+  const rows = () =>
+    [...host.querySelectorAll('[data-pr]')].map((row) => row.getAttribute('data-pr'))
+  state.setInboxView('repo-1', { scope: 'closed' })
+  let dispose = open()
+  await until(() => rows().length === 1 && older() !== undefined, 'the first page')
+  older()!.click()
+  await until(() => rows().length === 2, 'the older page')
+  expect(older()).toBeUndefined()
+
+  // Opening one takes the list off the screen; going back draws it anew.
+  dispose()
+  dispose = open()
+  await until(() => rows().length === 2, 'the same list')
+  expect(rows()).toEqual(['4', '3'])
   dispose()
   host.remove()
 })

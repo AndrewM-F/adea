@@ -34,8 +34,12 @@ describe('dev adapter', () => {
   test('nouns and labels', () => {
     expect(dev.nouns).toEqual({ project: 'Project', leaf: 'worktree' })
     expect(dev.showCheckoutRow).toBe(true)
-    expect(dev.leafLabel(worktree)).toEqual({ text: 'sidebar-ux-redesign', mono: true })
-    expect(dev.leafSecondary(worktree)).toBe('Redesign the sidebar')
+    // A renamed worktree shows its name, with its branch on hover; any other row its branch.
+    expect(dev.leafLabel(worktree)).toEqual({ text: 'Redesign the sidebar', mono: false })
+    expect(dev.leafSecondary(worktree)).toBe('sidebar-ux-redesign')
+    expect(dev.leafLabel(branchOnly)).toEqual({ text: 'sidebar-ux-redesign', mono: true })
+    expect(dev.leafLabel(checkout)).toEqual({ text: 'main', mono: true })
+    expect(dev.leafSecondary(checkout)).toBe('Redesign the sidebar')
     expect(dev.leafLabel(titleOnly)).toEqual({ text: 'Redesign the sidebar', mono: false })
     expect(dev.leafSecondary(titleOnly)).toBeUndefined()
   })

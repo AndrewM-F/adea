@@ -251,6 +251,37 @@ test('Overwrite brings back a file that was deleted under unsaved edits', async 
   expect(editor.dirty()).toBe(false)
 })
 
+const says = () => document.body.textContent!.includes('deleted on disk')
+
+test('a file deleted on disk says so, is not brought back unasked, and Save puts it back', async () => {
+  setEditorPreferences({ ...DEFAULT_EDITOR_PREFERENCES, autosave: 'delay' })
+  const file = disk('one\n')
+  const editor = await open(file)
+  expect(says()).toBe(false)
+  file.change(undefined)
+  file.push()
+  await until(says, 'the note')
+  expect(editor.text()).toBe('one')
+  await editor.type('mine ')
+  editor.press('Save file')
+  await until(() => file.text() === 'mine one\n', 'the file')
+  await until(() => !says(), 'no note')
+  expect(editor.conflicted()).toBe(false)
+  expect(editor.dirty()).toBe(false)
+})
+
+test('a deleted file that is made again is shown as it is now', async () => {
+  const file = disk('one\n')
+  const editor = await open(file)
+  file.change(undefined)
+  file.push()
+  await until(() => document.body.textContent!.includes('deleted on disk'), 'the note')
+  file.change('again\n')
+  file.push()
+  await until(() => editor.text() === 'again', 'the new text')
+  expect(document.body.textContent).not.toContain('deleted on disk')
+})
+
 test('Reload of a file that is gone keeps the unsaved edits', async () => {
   const file = disk('one\n')
   const editor = await open(file)

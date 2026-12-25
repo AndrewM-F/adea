@@ -123,6 +123,23 @@ describe('Dev NavTree builder: cloud join', () => {
 })
 
 describe('Dev NavTree builder: leaves', () => {
+  test('a worktree whose folder is gone is listed only while a session is open in it', () => {
+    const worktrees = [
+      worktree('wt-primary', 'p', 'primary', { headRef: 'main' }),
+      worktree('wt-gone', 'p', 'managed', { branchRef: 'feature/x', unusable: true }),
+    ]
+    const leavesWith = (sessions: DevNavBinding['sessions']) =>
+      activeProjects(
+        buildDevNavSource(input({ bindings: [binding('p', sessions)], worktrees }))
+      )[0]!.leaves
+    expect(leavesWith([]).map((leaf) => leaf.id)).toEqual(['wt-primary'])
+    expect(
+      leavesWith([{ id: 's', title: 'Fix x', worktreeId: 'wt-gone', state: 'active' }]).find(
+        (leaf) => leaf.id === 'wt-gone'
+      )
+    ).toMatchObject({ branchRef: 'feature/x', secondaryLine: 'Folder missing' })
+  })
+
   test('the primary record is the checkout leaf labelled with the branch it has checked out', () => {
     const source = buildDevNavSource(
       input({

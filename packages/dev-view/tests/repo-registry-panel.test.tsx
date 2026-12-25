@@ -93,6 +93,26 @@ describe('Repository registry panel', () => {
     dispose()
   })
 
+  test('the settings of one project show nothing of another', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <RepoRegistryPanel
+          scope={SCOPE}
+          execute={execute}
+          announce={() => undefined}
+          projectId="00000000-0000-4000-8000-000000000021"
+        />
+      ),
+      container
+    )
+    ;(container.querySelector('button') as HTMLElement).click()
+    await until(() => container.textContent!.includes('No repository'), 'the empty list')
+    expect(container.querySelector('[data-project-id]')).toBeNull()
+    dispose()
+  })
+
   test('a stale repository refusal reloads, so the retry binds the new version', async () => {
     const repoId = '00000000-0000-4000-8000-000000000030'
     let version = 1

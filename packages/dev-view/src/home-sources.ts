@@ -18,7 +18,7 @@ import { buildDevCommand } from './browser/command'
 import type { DevRuntimeService } from './platform'
 import { endNeedsYou } from './layout/needs-you'
 import { ACTIVITY_STATE_LABELS } from './resources/activity-model'
-import { createScmClient, readOpenPullRequests, refused } from './source-control-app/client'
+import { createScmClient, OPEN_PAGES, readRequestPages, refused } from './source-control-app/client'
 import { cliAgentNamed, detectCliAgent, type CliAgent } from './terminal/agents'
 import { rememberedTerminalAgent } from './terminal/running-agents'
 import { approvalCount, changesRequested, sameLogin } from './source-control-app/model/status'
@@ -854,7 +854,7 @@ async function readPullRequests(
       .filter(([, provider]) => viewers.has(provider))
       .map(async ([repoId]) => {
         try {
-          last.open.set(repoId, (await readOpenPullRequests(scm, repoId)).items)
+          last.open.set(repoId, (await readRequestPages(scm, repoId, 'open', OPEN_PAGES)).items)
         } catch (error) {
           if (refused(error)) last.open.delete(repoId)
           else if (!last.open.has(repoId)) unread = true

@@ -82,6 +82,8 @@ export function PeerPreviewPorts(props: { runtime: DevRuntimeService; session: P
             item.runtimeSessionId === sessionId &&
             sameScope(item.scope, scope) &&
             item.owner === 'adea' &&
+            // The machine forwards to 127.0.0.1, which a server on `::1` alone does not answer.
+            item.host !== '::1' &&
             item.state === 'observed'
         )
       )

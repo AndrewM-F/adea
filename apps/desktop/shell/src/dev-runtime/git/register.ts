@@ -39,7 +39,12 @@ import { devOperationDecoders } from '../../../../../../packages/types/src/dev-r
 import type { ChannelAuthority } from '../channel/authority'
 import { httpCredentialRefusal } from '../connections/transport-env'
 import { classifyPushFailure } from '../github/register'
-import { GIT_CHILD_TIMEOUT_MS, runGit, runGitChecked } from '../worktrees/git-run'
+import {
+  GIT_CHILD_TIMEOUT_MS,
+  GIT_HOOKED_TIMEOUT_MS,
+  runGit,
+  runGitChecked,
+} from '../worktrees/git-run'
 import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
 import {
   createWorktreeStatusWatcher,
@@ -567,6 +572,16 @@ function splitFileSections(diffText: string): RawFileSection[] {
   return sections
 }
 
+/** A renamed file's header without its rename: undoing one hunk must not undo the rename as well. */
+function inPlace(header: readonly string[]): readonly string[] {
+  if (!header.some((line) => line.startsWith('rename from '))) return header
+  const target = header.find((line) => line.startsWith('+++ '))?.slice(4)
+  if (target === undefined) return header
+  const source = target.replace(/^("?)b\//, '$1a/')
+  const name = (side: string) => side.replace(/\t$/, '')
+  return [`diff --git ${name(source)} ${name(target)}`, `--- ${source}`, `+++ ${target}`]
+}
+
 /** Build the exact `git apply --cached` patch for the selected hunks by
  *  slicing git's own unified-diff output. Selections name hunks (path plus
  *  the `@@` header quadruple); the patch text is never taken from the client.
@@ -610,7 +625,8 @@ export function buildHunkPatch(
         ...hunk.body
       )
     }
-    if (wanted.length > 0) out.push(...section.header, ...wanted)
+    if (wanted.length > 0)
+      out.push(...(reverse ? inPlace(section.header) : section.header), ...wanted)
   }
   if (remaining.size > 0)
     throw devError(
@@ -907,7 +923,6 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         value.split('/').some((part) => part.length === 0 || part === '.' || part === '..'))
     )
       throw devError('invalid_state', 'git pathspec must be a normalized worktree-relative path')
-    if (value.startsWith(':')) throw devError('invalid_state', 'git pathspec magic is not allowed')
     return value
   }
 
@@ -1035,7 +1050,45 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     if (mode === 'staged') return [...PATHSAFE_CONFIG, 'diff', '--cached', ...DIFF_FORMAT]
     if (ref === undefined || ref.length === 0)
       throw devError('invalid_state', 'commit diff requires a ref')
-    return [...PATHSAFE_CONFIG, 'diff-tree', ...DIFF_FORMAT, '-p', '--root', safeGitRef(ref)]
+    // A merge is compared with its first parent: what it brought into the branch.
+    return [
+      ...PATHSAFE_CONFIG,
+      'diff-tree',
+      ...DIFF_FORMAT,
+      '-p',
+      '--root',
+      '--diff-merges=first-parent',
+      safeGitRef(ref),
+    ]
+  }
+
+  /** The path a staged file was renamed from, when git pairs the two. */
+  async function stagedRenameOf(canonicalRoot: string, spec: string): Promise<string | undefined> {
+    const added = await runGitChecked(
+      [
+        LITERAL_PATHS,
+        'diff',
+        '--cached',
+        '--no-renames',
+        '--name-only',
+        '--diff-filter=A',
+        '-z',
+        '--',
+        spec,
+      ],
+      { cwd: canonicalRoot }
+    )
+    if (added.stdout !== `${spec}${NUL}`) return undefined
+    // `R<score>` NUL old NUL new NUL
+    const renames = (
+      await runGitChecked(['diff', '--cached', '-M', '--name-status', '--diff-filter=R', '-z'], {
+        cwd: canonicalRoot,
+        maxOutputBytes: REPO_LISTING_BUDGET,
+      })
+    ).stdout.split(NUL)
+    for (let at = 0; at + 2 < renames.length; at += 3)
+      if (renames[at + 2] === spec) return renames[at + 1]
+    return undefined
   }
 
   /** A new file as all added lines: `git diff` says nothing of a file the index does not hold. */
@@ -1135,8 +1188,12 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         body.ref !== undefined ? String(body.ref) : undefined
       )
       if (body.path !== undefined) {
+        const spec = workspaceRelativeSpec(worktreeId, body.path, rootIdentity)
         args.unshift(LITERAL_PATHS)
-        args.push('--', workspaceRelativeSpec(worktreeId, body.path, rootIdentity))
+        // Asked for the new name alone, git can't pair a staged rename and calls every line new.
+        const from = body.mode === 'staged' ? await stagedRenameOf(canonicalRoot, spec) : undefined
+        args.push(...(from === undefined ? [] : ['-M']), '--', spec)
+        if (from !== undefined) args.push(from)
       }
       const result = await runGit(args, {
         cwd: canonicalRoot,
@@ -1183,7 +1240,23 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const body = devOperationDecoders['dev.git.stage'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
       const specs = pathspecsOf(worktreeId, body.paths, rootIdentity)
-      await runGitChecked([LITERAL_PATHS, 'add', '-A', '--', ...specs], { cwd: canonicalRoot })
+      if (specs.includes('.')) {
+        // Everything at once never says that a conflict is resolved: a conflicted file, markers and
+        // all, is staged only by its own name.
+        const unmerged = await runGitChecked(
+          ['diff', '--name-only', '--no-relative', '--diff-filter=U', '-z'],
+          { cwd: canonicalRoot, maxOutputBytes: REPO_LISTING_BUDGET }
+        )
+        const conflicts = new Set(unmerged.stdout.split(NUL).filter((path) => path.length > 0))
+        if (conflicts.size > PATHSPEC_MAX)
+          throw devError('limit_exceeded', 'too many conflicted files to stage the others at once')
+        await runGitChecked(
+          ['add', '-A', '--', '.', ...[...conflicts].map((path) => `:(exclude,literal)${path}`)],
+          { cwd: canonicalRoot }
+        )
+      } else {
+        await runGitChecked([LITERAL_PATHS, 'add', '-A', '--', ...specs], { cwd: canonicalRoot })
+      }
       invalidateStatusWatcher(worktreeId)
       return statusFromPorcelain(
         worktreeId,
@@ -1257,7 +1330,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
           'diff',
           ...(direction === 'unstage' ? ['--cached'] : []),
           ...DIFF_FORMAT,
-          ...(oldPaths.length > 0 ? [] : ['--no-renames']),
+          oldPaths.length > 0 ? '-M' : '--no-renames',
           '--',
           ...new Set([...selections.map((selection) => selection.relativePath), ...oldPaths]),
         ],
@@ -1469,7 +1542,16 @@ export function registerGitRuntime(input: GitRegistrarInput): {
 
         const args = ['commit', '-q', '-m', message]
         if (body.sign === true) args.push('-S')
-        const committed = await runGit(args, { cwd: canonicalRoot, env })
+        const committed = await runGit(args, {
+          cwd: canonicalRoot,
+          env,
+          timeoutMs: GIT_HOOKED_TIMEOUT_MS,
+        })
+        if (/because you have unmerged files/.test(committed.stderr))
+          throw devError(
+            'invalid_state',
+            'Some files still have conflicts. Resolve them, stage each one, then commit.'
+          )
         if (committed.exitCode !== 0)
           throw devError(
             'invalid_state',
@@ -1714,7 +1796,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       })
       const pushed = await runGit(args, {
         cwd: canonicalRoot,
-        timeoutMs: GIT_CHILD_TIMEOUT_MS,
+        timeoutMs: GIT_HOOKED_TIMEOUT_MS,
         maxOutputBytes: 1024 * 1024,
         ...(pushEnv ? { env: pushEnv } : {}),
       }).catch((error: unknown) => ({ stdout: '', exitCode: 128, stderr: String(error) }))
@@ -2223,8 +2305,6 @@ function workspaceRelativeSpec(
     !pinMatches(candidate.rootIdentity, rootIdentity)
   )
     throw devError('identity_mismatch', 'diff path is not bound to this worktree')
-  if (candidate.relativePath.startsWith(':'))
-    throw devError('invalid_state', 'git pathspec magic is not allowed')
   if (
     candidate.relativePath !== '.' &&
     (candidate.relativePath.includes('\0') ||

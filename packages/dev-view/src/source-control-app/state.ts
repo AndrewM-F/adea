@@ -16,8 +16,8 @@ import { createCurrentSignal } from '../current-signal'
 import { devProjectDisplayName, type DevProjectNames } from '../platform'
 import { createPoll } from '../polling'
 
-import { errorText, readOpenPullRequests, refused, type ScmClient } from './client'
-import { classifyPullRequest, needsViewer } from './model/inbox'
+import { errorText, OPEN_PAGES, readRequestPages, refused, type ScmClient } from './client'
+import { classifyPullRequest, emptyInboxFilter, needsViewer, type InboxView } from './model/inbox'
 import type { AppPreferences, AppStorage, PrTab, Selection } from './model/persistence'
 import { keepEqual } from './model/keep-equal'
 import { indexSessions, linkPullRequest } from './model/sessions'
@@ -176,7 +176,14 @@ export function createSourceControlState(options: {
     storage.loadPreferences()
   )
   const [route, setRoute] = createCurrentSignal<Route>({ view: 'inbox' })
+  const [inboxViews, setInboxViews] = createCurrentSignal<ReadonlyMap<string, InboxView>>(new Map())
   const [tick, setTick] = createCurrentSignal(options.now())
+
+  /** Where the person left a repository's list: its scope and filter, each repository its own. */
+  const inboxView = (repoId: string): InboxView =>
+    inboxViews().get(repoId) ?? { scope: 'inbox', filter: emptyInboxFilter, historyPages: 1 }
+  const setInboxView = (repoId: string, change: Partial<InboxView>) =>
+    setInboxViews((current) => new Map(current).set(repoId, { ...inboxView(repoId), ...change }))
 
   const setPreferences = (update: (current: AppPreferences) => AppPreferences) => {
     const next = update(preferences())
@@ -433,6 +440,8 @@ export function createSourceControlState(options: {
    *  newer answer must not put back what that answer replaced. */
   let order = 0
   const landedLists = new Map<string, number>()
+  /** How many pages of a repository's open list to read, once the person asked for older ones. */
+  const openPages = new Map<string, number>()
   const absorbed = new Map<string, { at: number; summary: GitHubPullRequestSummary }>()
 
   /** Read one repository's open list and facts. `fresh` reads past the host's caches: a fresh
@@ -442,7 +451,7 @@ export function createSourceControlState(options: {
     const facts = client.repository(repoId, fresh)
     if (fresh) await facts.catch(() => undefined)
     const [summaries, meta] = await Promise.allSettled([
-      readOpenPullRequests(client, repoId),
+      readRequestPages(client, repoId, 'open', openPages.get(repoId) ?? OPEN_PAGES),
       facts,
     ])
     if ((landedLists.get(repoId) ?? 0) > started) return
@@ -469,6 +478,12 @@ export function createSourceControlState(options: {
     })
     if (meta.status === 'fulfilled')
       setRepoMeta((current) => new Map(current).set(repoId, meta.value))
+  }
+
+  /** Reads further back in a repository's open list, and keeps doing so on every sync. */
+  function loadOlder(repoId: string): Promise<void> {
+    openPages.set(repoId, (openPages.get(repoId) ?? OPEN_PAGES) + OPEN_PAGES)
+    return loadRepo(repoId)
   }
 
   async function loadCatalog(): Promise<void> {
@@ -891,6 +906,9 @@ export function createSourceControlState(options: {
     sync,
     checkProvider,
     loadRepo,
+    loadOlder,
+    inboxView,
+    setInboxView,
     cloneRemote,
     adoptLocal,
     absorb,

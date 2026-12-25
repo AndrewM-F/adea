@@ -159,8 +159,8 @@ const STREAM_FRAME_BYTES = 64 * 1024
 const STREAM_CREDIT_HIGH_WATER = 1024 * 1024
 
 // Recursive delete/copy plan bounds: bounded depth, bounded item count (each
-// enumerated item becomes one plan step), bounded copy volume. Any symlink
-// inside the tree refuses the whole plan — links are never followed out.
+// enumerated item becomes one plan step), bounded copy volume. A link is never
+// followed out: a copy refuses the whole plan, a delete removes the link itself.
 const TREE_DEPTH_MAX = 64
 const TREE_ITEM_MAX = 5000
 const TREE_COPY_TOTAL_MAX = 256 * 1024 * 1024
@@ -192,8 +192,8 @@ function identityFactLine(identity: unknown): string {
   return `${String(candidate?.mtimeNs ?? '0')}:${String(candidate?.size ?? '0')}`
 }
 
-/** The per-item identity facts a tree plan records (lstat-based, so symlink
- *  rows can never appear here). */
+/** The per-item identity facts a tree plan records, of the entry itself: a link counts as the file
+ *  it is, never as what it points at. */
 function plannedItemOf(relativePath: string, stats: BigStats): PlannedTreeItem {
   return {
     relativePath,
@@ -1009,14 +1009,33 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
     return { ...base, generation: record.generation }
   }
 
-  /** Bounded pre-order enumeration of a directory tree. Symlinks anywhere
-   *  inside refuse the whole enumeration (links are never followed out),
-   *  special files refuse, and the depth/item budgets are hard caps. */
+  /** The guard for removing a link: where it points does not matter, so the folder it sits in and
+   *  its own name are proven instead. */
+  function guardLink(absolute: string, guardPath: GuardedWorktreeRoot['guardPath']): void {
+    guardPath(dirname(absolute))
+    const verdict = evaluateDenyPolicy(absolute, { protectedRoots: denyProtectedRoots })
+    if (verdict.denied) throw devError('path_denied', `${verdict.reason} (${verdict.rule})`)
+  }
+
+  /** Removes a file, or a link without touching what it points at. */
+  function removeEntry(absolute: string): void {
+    try {
+      unlinkSync(absolute)
+    } catch (error) {
+      // Windows removes a link to a folder as a folder.
+      if (!lstatSync(absolute, { throwIfNoEntry: false })?.isSymbolicLink()) throw error
+      rmdirSync(absolute)
+    }
+  }
+
+  /** Bounded pre-order enumeration of a directory tree. A link inside refuses
+   *  the whole enumeration unless `links` lists it as an item (it is never
+   *  followed out), special files refuse, and the depth/item budgets are hard caps. */
   function enumerateTree(
     canonicalRoot: string,
     relativePath: string,
     guardPath: GuardedWorktreeRoot['guardPath'],
-    options: { maxItems?: number } = {}
+    options: { maxItems?: number; links?: boolean } = {}
   ): { items: PlannedTreeItem[]; totalBytes: bigint } {
     const maxItems = options.maxItems ?? TREE_ITEM_MAX
     const rootAbsolute = resolveTargetPath(canonicalRoot, relativePath)
@@ -1046,6 +1065,11 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         const childStats = bigintLstat(childAbsolute)
         if (!childStats)
           throw devError('not_found', 'the tree changed while it was being enumerated')
+        if (childStats.isSymbolicLink() && options.links) {
+          guardLink(childAbsolute, guardPath)
+          items.push(plannedItemOf(`${relativeChild}/${entry}`, childStats))
+          continue
+        }
         if (childStats.isSymbolicLink())
           throw devError(
             'symlink_rejected',
@@ -1105,7 +1129,9 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
     guardPath: GuardedWorktreeRoot['guardPath']
   ): void {
     const items = entry.items ?? []
-    const fresh = enumerateTree(canonicalRoot, entry.rootRelative as string, guardPath)
+    const fresh = enumerateTree(canonicalRoot, entry.rootRelative as string, guardPath, {
+      links: entry.kind === 'delete_tree',
+    })
     if (
       fresh.items.length !== items.length ||
       fresh.items.some((item, index) => {
@@ -1583,15 +1609,16 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       const body = devOperationDecoders['dev.files.delete'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
-      const absolute = resolveTargetPath(canonicalRoot, relativePath)
-      guardPath(absolute)
+      const absolute = resolveTargetPath(canonicalRoot, relativePath, { allowFinalSymlink: true })
       const stats = bigintLstat(absolute)
+      if (stats?.isSymbolicLink()) guardLink(absolute, guardPath)
+      else guardPath(absolute)
       if (!stats) throw devError('not_found', 'path does not exist inside the worktree')
       assertExpectedIdentity(absolute, body.expectedIdentity as FileIdentity)
       if (stats.isDirectory()) {
         rmdirSync(absolute)
       } else {
-        unlinkSync(absolute)
+        removeEntry(absolute)
       }
       fsyncDirectory(dirname(absolute))
       const result: FileMutationResult = {
@@ -1603,7 +1630,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
     },
 
     // Recursive deletes ride an explicit bounded plan: the dry run
-    // enumerates every item (bounded depth/items, symlinks refused outright)
+    // enumerates every item (bounded depth/items, a link as itself)
     // into per-item steps with identity facts, and the confirmed commit
     // re-proves the whole tree before deleting anything.
     'dev.files.deleteTreePlan': (command) => {
@@ -1615,7 +1642,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         throw devError('invalid_state', 'the worktree root itself is not a delete target')
       if (typeof body.confirmationId !== 'string' || body.confirmationId.length < 6)
         throw devError('invalid_state', 'recursive delete requires an explicit confirmation id')
-      const { items } = enumerateTree(canonicalRoot, relativePath, guardPath)
+      const { items } = enumerateTree(canonicalRoot, relativePath, guardPath, { links: true })
       const digest = sha256Text(
         JSON.stringify({ kind: 'delete_tree', worktreeId, generation: gate.generation, items })
       )
@@ -1677,9 +1704,11 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       // parent directories.
       for (const item of entry.items.toReversed()) {
         const absolute = join(canonicalRoot, item.relativePath)
-        guardPath(absolute)
+        if (lstatSync(absolute, { throwIfNoEntry: false })?.isSymbolicLink())
+          guardLink(absolute, guardPath)
+        else guardPath(absolute)
         if (item.kind === 'directory') rmdirSync(absolute)
-        else unlinkSync(absolute)
+        else removeEntry(absolute)
       }
       fsyncDirectory(dirname(join(canonicalRoot, entry.rootRelative)))
       consumeFilePlan(planId)

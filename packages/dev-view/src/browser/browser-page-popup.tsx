@@ -4,10 +4,12 @@
  * control and its options (lane-agent.ts); the choice goes back as an input event and the agent
  * sets it in the page, firing `input` and `change` as a person's choice would.
  */
-import { Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { Listbox, ListboxItem } from '@adea-ai/ui/components/ui/listbox'
 import { Popover, PopoverContent } from '@adea-ai/ui/components/ui/popover'
 import {
   Select,
@@ -45,7 +47,6 @@ const text = (value: unknown) => (typeof value === 'string' ? value : '')
 export function pagePopupFrom(message: Readonly<Record<string, unknown>>): PagePopup | undefined {
   if (message.kind !== 'popup' || typeof message.id !== 'string') return undefined
   if (typeof message.control !== 'string') return undefined
-  const rect = message.rect as Record<string, unknown> | undefined
   const options = Array.isArray(message.options)
     ? message.options.flatMap((entry) => {
         if (!entry || typeof entry !== 'object') return []
@@ -64,12 +65,7 @@ export function pagePopupFrom(message: Readonly<Record<string, unknown>>): PageP
   return {
     id: message.id,
     control: message.control,
-    rect: {
-      x: number(rect?.x),
-      y: number(rect?.y),
-      width: number(rect?.width),
-      height: number(rect?.height),
-    },
+    rect: rectFrom(message.rect),
     ...(options ? { options } : {}),
     ...(typeof message.selectedIndex === 'number' ? { selectedIndex: message.selectedIndex } : {}),
     value: text(message.value),
@@ -77,6 +73,53 @@ export function pagePopupFrom(message: Readonly<Record<string, unknown>>): PageP
     max: text(message.max),
     step: text(message.step),
   }
+}
+
+/** What a text field's `<datalist>` offers for what is typed; no options closes the list. */
+export type PageSuggestions = Readonly<{
+  id: string
+  rect: PagePopup['rect']
+  options: readonly Readonly<{ value: string; label: string }>[]
+}>
+
+const rectFrom = (value: unknown): PagePopup['rect'] => {
+  const rect = value as Record<string, unknown> | undefined
+  return {
+    x: number(rect?.x),
+    y: number(rect?.y),
+    width: number(rect?.width),
+    height: number(rect?.height),
+  }
+}
+
+/** A suggestions message from the lane, checked, or undefined when the list is to close. */
+export function pageSuggestionsFrom(
+  message: Readonly<Record<string, unknown>>
+): PageSuggestions | undefined {
+  if (typeof message.id !== 'string' || !message.id || !Array.isArray(message.options))
+    return undefined
+  const options = message.options.map((entry) => {
+    const option = (entry ?? {}) as Record<string, unknown>
+    return { value: text(option.value), label: text(option.label) }
+  })
+  return options.length > 0 ? { id: message.id, rect: rectFrom(message.rect), options } : undefined
+}
+
+/** The bubble that says why a form was not sent, at its field. */
+export type PageNotice = Readonly<{ rect: PagePopup['rect']; text: string }>
+
+export function pageNoticeFrom(message: Readonly<Record<string, unknown>>): PageNotice | undefined {
+  const said = text(message.text)
+  return said ? { rect: rectFrom(message.rect), text: said } : undefined
+}
+
+/** A page asking for a name and password (Basic sign-in), which Chrome's own window would ask. */
+export type PageSignIn = Readonly<{ id: string; origin: string; wrong: boolean }>
+
+export function pageSignInFrom(message: Readonly<Record<string, unknown>>): PageSignIn | undefined {
+  return typeof message.id === 'string' && typeof message.origin === 'string'
+    ? { id: message.id, origin: message.origin, wrong: message.wrong === true }
+    : undefined
 }
 
 type Box = Readonly<{ x: number; y: number; width: number; height: number }>
@@ -213,5 +256,149 @@ export function BrowserPagePopup(props: {
         </Select>
       </div>
     </Show>
+  )
+}
+
+/** Places an element over a box of the page through custom properties, as the select's trigger. */
+function followBox(element: () => HTMLElement | undefined, box: () => Box | undefined): void {
+  createEffect(box, (at) => {
+    const target = element()
+    if (!target || !at) return
+    target.style.setProperty('--popup-left', `${at.x}px`)
+    target.style.setProperty('--popup-top', `${at.y + at.height}px`)
+    target.style.setProperty('--popup-width', `${Math.max(1, at.width)}px`)
+  })
+}
+
+/**
+ * A field's suggestions under it. The keyboard stays with the page, which keeps taking what is
+ * typed; the viewport moves the active one with the arrow keys and chooses it with Enter.
+ */
+export function BrowserPageSuggestions(props: {
+  suggestions: PageSuggestions
+  active: number
+  listId: string
+  anchorInViewport: () => Box | undefined
+  onChoose: (index: number) => void
+}) {
+  let list: HTMLDivElement | undefined
+  followBox(
+    () => list,
+    () => props.anchorInViewport()
+  )
+  createEffect(
+    () => props.active,
+    (active) =>
+      list?.querySelectorAll('[role="option"]')[active]?.scrollIntoView?.({ block: 'nearest' })
+  )
+  return (
+    <div ref={(element) => (list = element)} class="dev-browser__suggestions">
+      <Listbox
+        id={props.listId}
+        aria-label="Suggestions"
+        virtualFocus
+        activation="manual"
+        value={null}
+        onValueChange={(value) => props.onChoose(Number(value))}
+      >
+        <For each={props.suggestions.options}>
+          {(option, index) => (
+            <ListboxItem
+              id={`${props.listId}-${index()}`}
+              value={String(index())}
+              index={index()}
+              // The page's highlight, drawn as the list's own while the keyboard stays there.
+              data-highlighted={props.active === index() ? '' : undefined}
+              // A press takes the focus from the page before the click comes.
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <span class="min-w-0 flex-1 truncate">{option.value}</span>
+              <Show when={option.label}>
+                <span class="dev-terminal-muted">{option.label}</span>
+              </Show>
+            </ListboxItem>
+          )}
+        </For>
+      </Listbox>
+    </div>
+  )
+}
+
+export function BrowserPageNotice(props: {
+  notice: PageNotice
+  anchorInViewport: () => Box | undefined
+}) {
+  let bubble: HTMLDivElement | undefined
+  followBox(
+    () => bubble,
+    () => props.anchorInViewport()
+  )
+  return (
+    <div ref={(element) => (bubble = element)} class="dev-browser__notice" role="status">
+      {props.notice.text}
+    </div>
+  )
+}
+
+export function BrowserPageSignIn(props: {
+  signIn: PageSignIn
+  onSubmit: (credentials: Readonly<{ username: string; password: string }>) => void
+  onCancel: () => void
+}) {
+  const [username, setUsername] = createSignal('')
+  const [password, setPassword] = createSignal('')
+  let form: HTMLFormElement | undefined
+  onSettled(() => {
+    form?.querySelector('input')?.focus()
+  })
+  return (
+    <div class="dev-browser__sign-in">
+      <form
+        ref={(element) => (form = element)}
+        class="grid w-full max-w-sm grid-cols-1 gap-2 rounded-lg border border-border bg-card p-4 text-card-foreground shadow-lg"
+        aria-label={`Sign in to ${props.signIn.origin}`}
+        onSubmit={(event) => {
+          event.preventDefault()
+          props.onSubmit({ username: username(), password: password() })
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          props.onCancel()
+        }}
+      >
+        <p class="wrap-anywhere">{props.signIn.origin} asks for a name and password.</p>
+        <FormField label="Name">
+          <Input
+            type="text"
+            value={username()}
+            maxlength={512}
+            autocomplete="off"
+            onInput={(event) => setUsername(event.currentTarget.value)}
+          />
+        </FormField>
+        <FormField
+          label="Password"
+          error={props.signIn.wrong ? 'That name or password was not accepted.' : undefined}
+        >
+          <Input
+            type="password"
+            value={password()}
+            maxlength={512}
+            autocomplete="off"
+            onInput={(event) => setPassword(event.currentTarget.value)}
+          />
+        </FormField>
+        <div class="flex justify-end gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => props.onCancel()}>
+            Cancel
+          </Button>
+          <Button type="submit" size="sm">
+            Sign in
+          </Button>
+        </div>
+      </form>
+    </div>
   )
 }

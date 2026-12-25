@@ -45,6 +45,8 @@ export type GitRunResult = Readonly<{
 }>
 
 export const GIT_CHILD_TIMEOUT_MS = 60_000
+/** A commit or a push runs the person's own hooks (a whole test suite, say) and can send gigabytes. */
+export const GIT_HOOKED_TIMEOUT_MS = 10 * 60_000
 const GIT_CHILD_MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 /** After a timeout/cancel SIGTERM, how long the runner waits before SIGKILL. */
 const GIT_CHILD_TERM_GRACE_MS = 1_000

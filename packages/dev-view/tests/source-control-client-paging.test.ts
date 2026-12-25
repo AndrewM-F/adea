@@ -1,4 +1,4 @@
-// Paged provider reads follow the cursor up to their page cap: timeline 10
+// Paged provider reads follow the cursor up to their page cap: timeline 100
 // pages, sorted oldest first; changed files 30.
 import { expect, test } from 'bun:test'
 
@@ -14,7 +14,7 @@ function endlessRuntime() {
         ok: true,
         value: {
           items: [
-            { id: `item-${page}`, createdAt: `2026-11-${String(31 - page).padStart(2, '0')}` },
+            { id: `item-${page}`, createdAt: new Date(1_800_000_000_000 - page).toISOString() },
           ],
           nextCursor: `cursor-${page}`,
         },
@@ -26,15 +26,15 @@ function endlessRuntime() {
 
 const scope = { kind: 'local' } as never
 
-test('the timeline reads at most 10 pages and sorts them oldest first', async () => {
+test('the timeline reads at most 100 pages and sorts them oldest first', async () => {
   const { calls, runtime } = endlessRuntime()
   const items = await createScmClient(runtime as never, scope).timeline('gh:acme/widgets#7')
-  expect(calls).toHaveLength(10)
+  expect(calls).toHaveLength(100)
   expect(calls[0]!.cursor).toBeUndefined()
   expect(calls[1]!.cursor).toBe('cursor-1')
   expect(calls[0]!.operation).toBe('dev.github.timeline')
   expect(items.map((item) => item.id)).toEqual(
-    Array.from({ length: 10 }, (_, index) => `item-${10 - index}`)
+    Array.from({ length: 100 }, (_, index) => `item-${100 - index}`)
   )
 })
 

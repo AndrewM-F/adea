@@ -1642,15 +1642,15 @@ describe('real repositories', () => {
       direction: 'unstage',
       hunks: await repo.diff('new.txt', 'staged'),
     })
-    expect(await repo.status()).toEqual(['D. old.txt', '?? new.txt'])
+    // Only the edit leaves the index: the rename stays staged.
+    expect(await repo.status()).toEqual(['RM new.txt'])
 
     git(repo.root, ['reset', '-q', '--hard'])
-    rmSync(join(repo.root, 'new.txt'))
     renameWithEdit()
     const whole = (await repo.call('dev.git.diff', { mode: 'staged' })).items as DiffHunk[]
     expect(whole[0]?.oldPath?.relativePath).toBe('old.txt')
     await repo.planned('hunkStaging', { direction: 'unstage', hunks: whole })
-    expect(await repo.status()).toEqual(['.D old.txt', '?? new.txt'])
+    expect(await repo.status()).toEqual(['RM new.txt'])
   })
 
   test('one hunk of repeated text is staged and unstaged where it was picked', async () => {

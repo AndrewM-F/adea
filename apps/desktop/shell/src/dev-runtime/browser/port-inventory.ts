@@ -26,6 +26,8 @@ export type DiscoveredLoopbackService = Readonly<{
   port: number
   processName: string | null
   pid: number | null
+  /** It listens on `[::1]` alone, so 127.0.0.1 does not reach it. */
+  ipv6Only?: true
 }>
 
 /**
@@ -55,10 +57,18 @@ export function parseLsofOutput(
     }
     if (tag === 'n') {
       const port = parsePortFromLsofName(value)
-      if (port === null || (ipv4Reachable && /^(\[::1\]|::1):/.test(value))) continue
+      const ipv6Only = /^(\[::1\]|::1):/.test(value)
+      if (port === null || (ipv4Reachable && ipv6Only)) continue
       const key = distinguishProcesses ? `${port}:${pid}` : String(port)
-      if (seen.has(key)) continue
-      seen.set(key, { host: 'localhost', port, processName, pid })
+      const known = seen.get(key)
+      if (known && !(known.ipv6Only && !ipv6Only)) continue
+      seen.set(key, {
+        host: 'localhost',
+        port,
+        processName,
+        pid,
+        ...(ipv6Only ? { ipv6Only } : {}),
+      })
     }
   }
   return [...seen.values()].toSorted((left, right) => left.port - right.port)

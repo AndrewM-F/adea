@@ -25,6 +25,7 @@ import {
 import {
   LaneCookieStoreError,
   createChromiumLaneCookieStore,
+  createSessionCookieHold,
   createLiveLaneCookieStore,
   encryptChromiumValue,
 } from '../shell/src/dev-runtime/browser/lane-cookie-store'
@@ -241,6 +242,36 @@ describe('lane cookie store (#610)', () => {
       ).rejects.toBeInstanceOf(LaneCookieStoreError)
       // The profile was never populated: a denied key cannot leave a row.
       expect(rowsIn(profile)).toEqual([])
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('session cookies written before the browser runs are held for it, once', async () => {
+    const { root, cleanup } = scratch()
+    try {
+      const profile = join(root, 'profile')
+      const hold = createSessionCookieHold()
+      const store = hold.store(profile, laneStore(profile, 'secret'))
+      const cookie = {
+        domain: 'example.com',
+        name: 'session',
+        value: 'v',
+        path: '/',
+        secure: true,
+        httpOnly: false,
+        sameSite: 'lax' as const,
+      }
+      const rolledBack = { ...cookie, name: 'gone' }
+      await store.write([
+        cookie,
+        rolledBack,
+        { ...cookie, name: 'kept-by-chrome', expiresAt: '2099-01-01T00:00:00.000Z' },
+      ])
+      await store.remove([rolledBack])
+      expect(rowsIn(profile)).toHaveLength(2)
+      expect(hold.take(profile)).toEqual([cookie])
+      expect(hold.take(profile)).toEqual([])
     } finally {
       cleanup()
     }

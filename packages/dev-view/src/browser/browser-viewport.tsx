@@ -13,12 +13,26 @@ import { Show, createEffect, createSignal, createUniqueId, onCleanup, untrack } 
 import { type JSX } from '@solidjs/web'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import type { DevStreamTransport } from '../platform'
 import { createFrameDecoder } from './browser-frame-decoder'
 import { createInputCoalescer, pasteParts, type PaneInputEvent } from './browser-input-coalescer'
 import { createLatencyTracker, type StreamStats } from './browser-latency'
-import { BrowserPagePopup, pagePopupFrom, type PagePopup } from './browser-page-popup'
+import {
+  BrowserPageNotice,
+  BrowserPagePopup,
+  BrowserPageSignIn,
+  BrowserPageSuggestions,
+  pageNoticeFrom,
+  pagePopupFrom,
+  pageSignInFrom,
+  pageSuggestionsFrom,
+  type PageNotice,
+  type PagePopup,
+  type PageSignIn,
+  type PageSuggestions,
+} from './browser-page-popup'
 import { createScrollPredictor, type ScrollOffset } from './browser-scroll-prediction'
 import {
   connectBrowserViewportStream,
@@ -49,6 +63,8 @@ const RESIZE_SETTLE_MS = 200
 const STATS_INTERVAL_MS = 500
 /** A paste whose clipboard event never came is read from the clipboard API after this long. */
 const PASTE_FALLBACK_MS = 80
+/** How long the page's word about a wrong field stays, as Chrome's own bubble does. */
+const NOTICE_MS = 5000
 
 const pixelRatio = () =>
   deviceScaleFor(typeof window === 'undefined' ? undefined : window.devicePixelRatio)
@@ -179,6 +195,32 @@ const mouseButtons = (event: MouseEvent) => event.buttons & 7
 /** A wheel delta within the lane's bound. */
 const clampWheel = (value: number) => Math.max(-10_000, Math.min(10_000, value))
 
+/**
+ * The page copied by itself (its own Copy button). Where the browser lets only a press write the
+ * clipboard, the text is one more press away instead of lost.
+ */
+const pageCopied = (text: string) => {
+  void (async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      toast.show({
+        title: 'The page copied text.',
+        action: () => (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void navigator.clipboard?.writeText(text).catch(() => undefined)}
+          >
+            Copy
+          </Button>
+        ),
+      })
+    }
+  })()
+}
+
 export function BrowserViewport(props: {
   lane: BrowserLane
   streams: DevStreamTransport | undefined
@@ -236,6 +278,11 @@ export function BrowserViewport(props: {
   const [attempt, setAttempt] = createSignal(0)
   const [install, setInstall] = createSignal<InstallState>()
   const [popup, setPopup] = createSignal<PagePopup>()
+  const [suggestions, setSuggestions] = createSignal<PageSuggestions>()
+  /** The suggestion the arrow keys are on; -1 is none, as when the list opens. */
+  const [suggested, setSuggested] = createSignal(-1)
+  const [notice, setNotice] = createSignal<PageNotice>()
+  const [signIn, setSignIn] = createSignal<PageSignIn>()
   let stream: BrowserViewportStream | undefined
 
   // ── Input ────────────────────────────────────────────────────────────────────
@@ -270,8 +317,15 @@ export function BrowserViewport(props: {
   })
   onCleanup(() => coalescer.dispose())
   const push = (event: PaneInputEvent) => {
+    if (event.t !== 'move' && event.t !== 'up' && !(event.t === 'key' && event.type === 'up'))
+      setNotice(undefined)
     if (stream) coalescer.push(event)
   }
+  createEffect(notice, (shown) => {
+    if (!shown) return
+    const timer = setTimeout(() => setNotice(undefined), NOTICE_MS)
+    return () => clearTimeout(timer)
+  })
 
   // ── Drawing ──────────────────────────────────────────────────────────────────
   const decoder = createFrameDecoder()
@@ -373,7 +427,29 @@ export function BrowserViewport(props: {
         resolve(text)
         return
       }
+      case 'copied': {
+        if (typeof message.id !== 'number' || typeof message.text !== 'string') return
+        // Its own ids, apart from the ones the pane asks with.
+        const key = -message.id
+        const text = (copyParts.get(key) ?? '') + message.text
+        copyParts.delete(key)
+        if (message.more === true) copyParts.set(key, text)
+        else pageCopied(text)
+        return
+      }
+      case 'suggest':
+        setSuggested(-1)
+        setSuggestions(pageSuggestionsFrom(message))
+        return
+      case 'notice':
+        setNotice(pageNoticeFrom(message))
+        return
+      case 'sign-in':
+        setSignIn(pageSignInFrom(message))
+        return
       case 'location':
+        setSuggestions(undefined)
+        setNotice(undefined)
         if (typeof message.url === 'string') props.onLocation?.(message.url)
         return
       case 'download':
@@ -406,6 +482,9 @@ export function BrowserViewport(props: {
       setState('connecting')
       setInstall(undefined)
       setPopup(undefined)
+      setSuggestions(undefined)
+      setNotice(undefined)
+      setSignIn(undefined)
       predictor.reset()
       latency.reset()
       let disposed = false
@@ -624,17 +703,17 @@ export function BrowserViewport(props: {
   }
 
   /** The open popup's control in client pixels, for the popover to sit under. */
-  const popupAnchor = () => {
-    const open = popup()
+  const popupAnchor = () => anchorOf(popup()?.rect)
+  const anchorOf = (rect: PagePopup['rect'] | undefined) => {
     const size = frameSize()
     const drawn = drawnPage()
-    if (!open || !size || !drawn) return undefined
+    if (!rect || !size || !drawn) return undefined
     const box = paneBoxFor(
       {
-        left: open.rect.x,
-        top: open.rect.y,
-        width: open.rect.width,
-        height: open.rect.height,
+        left: rect.x,
+        top: rect.y,
+        width: rect.width,
+        height: rect.height,
       },
       drawn,
       size,
@@ -643,8 +722,8 @@ export function BrowserViewport(props: {
     return { x: box.left, y: box.top, width: box.width, height: box.height }
   }
   /** The same box inside the viewport element, which the select's trigger is placed in. */
-  const popupAnchorInViewport = () => {
-    const box = popupAnchor()
+  const popupAnchorInViewport = () => inViewport(popupAnchor())
+  const inViewport = (box: ReturnType<typeof popupAnchor>) => {
     const origin = frameBox?.getBoundingClientRect()
     if (!box || !origin) return undefined
     return {
@@ -725,8 +804,87 @@ export function BrowserViewport(props: {
     held.clear()
   }
 
+  // ── Input methods ────────────────────────────────────────────────────────────
+  // A canvas is no text field, so nothing can be composed on it (Japanese, a dead key, the emoji
+  // panel). An unseen field holds the keyboard for it: keys still go to the page one by one, and
+  // what an input method composes is shown there as it grows and typed when it is done.
+  let field: HTMLTextAreaElement | undefined
+  const focusPage = () => (field ?? canvas)?.focus({ preventScroll: true })
+  /** The candidates open where the person last pressed, which is where they type. */
+  const placeField = (event: MouseEvent) => {
+    const box = frameBox?.getBoundingClientRect()
+    const holder = field?.parentElement
+    if (!holder || !box) return
+    holder.style.setProperty('--popup-left', `${event.clientX - box.left}px`)
+    holder.style.setProperty('--popup-top', `${event.clientY - box.top}px`)
+  }
+
+  /** Whether an open suggestion list took the key. */
+  const suggestionKey = (event: KeyboardEvent) => {
+    const open = suggestions()
+    if (!open || event.metaKey || event.ctrlKey || event.altKey) return false
+    const count = open.options.length
+    if (event.key === 'ArrowDown') setSuggested((at) => (at + 1) % count)
+    else if (event.key === 'ArrowUp') setSuggested((at) => (at <= 0 ? count : at) - 1)
+    else if (event.key === 'Enter' && suggested() >= 0) chooseSuggestion(suggested())
+    else return false
+    event.preventDefault()
+    return true
+  }
+  const chooseSuggestion = (index: number) => {
+    const open = suggestions()
+    if (!open) return
+    setSuggestions(undefined)
+    push({ t: 'popup', id: open.id, choice: { index } })
+  }
+
+  const onPageKeyDown = (event: KeyboardEvent) => {
+    // 229: an input method has the key, also where the composition itself is not under way yet.
+    if (props.picker || event.isComposing || event.keyCode === 229) return
+    if (suggestionKey(event)) return
+    const mac = isMac()
+    const primary = mac ? event.metaKey : event.ctrlKey
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+    if (primary && !event.altKey && key === 'v') {
+      // The pane's clipboard is typed into the page: the clipboard event carries it.
+      clearTimeout(pastePending)
+      pastePending = setTimeout(() => {
+        pastePending = undefined
+        void navigator.clipboard
+          ?.readText()
+          .then(pasteText)
+          .catch(() => undefined)
+      }, PASTE_FALLBACK_MS)
+      return
+    }
+    if (!pageTakesKey(event, mac) || leavesPage(event)) return
+    event.preventDefault()
+    if (primary && !event.altKey && (key === 'c' || key === 'x')) copyFromPage(key === 'x')
+    held.set(event.code || event.key, {
+      key: event.key,
+      code: event.code,
+      kc: keyCodeOf(event),
+    })
+    sendKey(event, 'down')
+  }
+  const onPageKeyUp = (event: KeyboardEvent) => {
+    const id = event.code || event.key
+    if (!held.has(id)) return
+    held.delete(id)
+    event.preventDefault()
+    sendKey(event, 'up')
+  }
+  const onPagePaste = (event: ClipboardEvent) => {
+    if (props.picker) return
+    event.preventDefault()
+    clearTimeout(pastePending)
+    pastePending = undefined
+    pasteText(event.clipboardData?.getData('text/plain') ?? '')
+  }
+
   const leavesPage = createPageExit()
   const keysHintId = createUniqueId()
+  const suggestionsId = createUniqueId()
 
   onCleanup(() => props.canvasRef?.(undefined))
 
@@ -789,14 +947,14 @@ export function BrowserViewport(props: {
           props.canvasRef?.(element)
         }}
         class="dev-browser__page"
-        tabindex={0}
+        tabindex={-1}
         role="img"
-        aria-label="Browser page"
-        aria-roledescription="live page"
-        aria-describedby={keysHintId}
+        aria-label="Live page"
+        onFocus={focusPage}
         hidden={state() !== 'live'}
         onMouseDown={(event) => {
-          event.currentTarget.focus()
+          placeField(event)
+          focusPage()
           if (props.picker) return
           setPopup(undefined)
           const point = pagePoint(event)
@@ -877,49 +1035,43 @@ export function BrowserViewport(props: {
             m: modifiersOf(event),
           })
         }}
-        onKeyDown={(event) => {
-          if (props.picker || event.isComposing) return
-          const mac = isMac()
-          const primary = mac ? event.metaKey : event.ctrlKey
-          const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
-          if (primary && !event.altKey && key === 'v') {
-            // The pane's clipboard is typed into the page: the clipboard event carries it.
-            clearTimeout(pastePending)
-            pastePending = setTimeout(() => {
-              pastePending = undefined
-              void navigator.clipboard
-                ?.readText()
-                .then(pasteText)
-                .catch(() => undefined)
-            }, PASTE_FALLBACK_MS)
-            return
-          }
-          if (!pageTakesKey(event, mac) || leavesPage(event)) return
-          event.preventDefault()
-          if (primary && !event.altKey && (key === 'c' || key === 'x')) copyFromPage(key === 'x')
-          held.set(event.code || event.key, {
-            key: event.key,
-            code: event.code,
-            kc: keyCodeOf(event),
-          })
-          sendKey(event, 'down')
-        }}
-        onKeyUp={(event) => {
-          const id = event.code || event.key
-          if (!held.has(id)) return
-          held.delete(id)
-          event.preventDefault()
-          sendKey(event, 'up')
-        }}
-        onPaste={(event) => {
-          if (props.picker) return
-          event.preventDefault()
-          clearTimeout(pastePending)
-          pastePending = undefined
-          pasteText(event.clipboardData?.getData('text/plain') ?? '')
-        }}
-        onBlur={releaseHeld}
       />
+      <div class="dev-browser__keys">
+        <Textarea
+          ref={(element) => (field = element)}
+          resize="none"
+          tabindex={state() === 'live' ? 0 : -1}
+          rows={1}
+          aria-label="Browser page"
+          aria-describedby={keysHintId}
+          aria-controls={suggestions() ? suggestionsId : undefined}
+          aria-activedescendant={
+            suggestions() && suggested() >= 0 ? `${suggestionsId}-${suggested()}` : undefined
+          }
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck={false}
+          onKeyDown={onPageKeyDown}
+          onKeyUp={onPageKeyUp}
+          onPaste={onPagePaste}
+          onCompositionUpdate={(event) => push({ t: 'compose', text: event.data.slice(0, 512) })}
+          onCompositionEnd={(event) => {
+            push(event.data ? { t: 'text', text: event.data } : { t: 'compose', text: '' })
+            event.currentTarget.value = ''
+          }}
+          onInput={(event) => {
+            // Text no key and no composition brought: an emoji panel, dictation.
+            if (event.isComposing || !event.currentTarget.value) return
+            const typed = event.currentTarget.value
+            event.currentTarget.value = ''
+            if (event.inputType !== 'insertCompositionText' && !props.picker) pasteText(typed)
+          }}
+          onBlur={() => {
+            releaseHeld()
+            setSuggestions(undefined)
+          }}
+        />
+      </div>
       <Show when={state() === 'live'}>
         <p id={keysHintId} class="sr-only">
           Keys go to the page. Press Escape, then Tab, to leave it.
@@ -951,7 +1103,42 @@ export function BrowserViewport(props: {
             onChoose={(choice) => push({ t: 'popup', id: open.id, choice })}
             onClose={() => {
               setPopup(undefined)
-              canvas?.focus()
+              focusPage()
+            }}
+          />
+        )}
+      </Show>
+      <Show when={suggestions()}>
+        {(open) => (
+          <BrowserPageSuggestions
+            suggestions={open()}
+            active={suggested()}
+            listId={suggestionsId}
+            anchorInViewport={() => inViewport(anchorOf(open().rect))}
+            onChoose={chooseSuggestion}
+          />
+        )}
+      </Show>
+      <Show when={notice()}>
+        {(shown) => (
+          <BrowserPageNotice
+            notice={shown()}
+            anchorInViewport={() => inViewport(anchorOf(shown().rect))}
+          />
+        )}
+      </Show>
+      <Show when={signIn()} keyed>
+        {(asked) => (
+          <BrowserPageSignIn
+            signIn={asked}
+            onSubmit={(credentials) => {
+              setSignIn(undefined)
+              push({ t: 'sign-in', id: asked.id, ...credentials })
+              focusPage()
+            }}
+            onCancel={() => {
+              setSignIn(undefined)
+              focusPage()
             }}
           />
         )}

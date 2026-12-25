@@ -104,6 +104,8 @@ export type RepoRegistryPanelProps = Readonly<{
   announce(message: string): void
   /** Cloud project names keyed by project id; absent names show the short id. */
   projectNames?: DevProjectNames
+  /** The one project to show, as its settings do; absent, every project and repository. */
+  projectId?: string
 }>
 
 /** The lifecycle tone drawn with the published badge rung: success stays
@@ -193,8 +195,15 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
       ])
       setBookmarks(roots)
       setCredentials(refs)
+      const listed = repoRows(projectBindings(projects, props.projectNames), repos)
+      const only = props.projectId
       setState(
-        registryReady(repoRows(projectBindings(projects, props.projectNames), repos), projects)
+        only === undefined
+          ? registryReady(listed, projects)
+          : registryReady(
+              listed.filter((row) => row.projects.some((project) => project.id === only)),
+              projects.filter((project) => project.id === only)
+            )
       )
     } catch (error) {
       if (error instanceof TypeError) {

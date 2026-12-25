@@ -432,6 +432,51 @@ function bindings(values: CookieBindings): CookieBindings {
   ) as CookieBindings
 }
 
+export type SessionCookieHold = Readonly<{
+  /** The lane's file store, remembering the session cookies written into it. */
+  store(profileDirectory: string, store: LaneCookieStore): LaneCookieStore
+  /** The cookies held for a profile, once: the browser that starts on it takes them. */
+  take(profileDirectory: string): readonly ImportedCookie[]
+}>
+
+/**
+ * A cookie without an end lasts as long as its browser, so Chrome drops every one it finds in its
+ * file when it starts. The ones imported before a lane's browser runs are held here until it does.
+ */
+export function createSessionCookieHold(): SessionCookieHold {
+  const held = new Map<string, Map<string, ImportedCookie>>()
+  const keyOf = (cookie: ImportedCookie) =>
+    JSON.stringify([
+      cookie.domain,
+      cookie.name,
+      cookie.path || '/',
+      cookie.partitionKey?.topLevelSite ?? '',
+    ])
+  return {
+    store: (profileDirectory, store) => ({
+      list: () => store.list(),
+      async remove(cookies) {
+        await store.remove(cookies)
+        for (const cookie of cookies) held.get(profileDirectory)?.delete(keyOf(cookie))
+      },
+      async write(cookies) {
+        await store.write(cookies)
+        const kept = held.get(profileDirectory) ?? new Map<string, ImportedCookie>()
+        for (const cookie of cookies)
+          if (cookie.expiresAt) kept.delete(keyOf(cookie))
+          else kept.set(keyOf(cookie), cookie)
+        if (kept.size > 0) held.set(profileDirectory, kept)
+        else held.delete(profileDirectory)
+      },
+    }),
+    take(profileDirectory) {
+      const cookies = [...(held.get(profileDirectory)?.values() ?? [])]
+      held.delete(profileDirectory)
+      return cookies
+    },
+  }
+}
+
 const CDP_SAME_SITE = { None: 'no_restriction', Lax: 'lax', Strict: 'strict' } as const
 
 /**

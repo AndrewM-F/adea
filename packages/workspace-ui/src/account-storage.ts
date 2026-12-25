@@ -33,6 +33,9 @@ const SIGNED_OUT = ''
 const ACCOUNT_KEYS: ReadonlySet<string> = new Set([
   'adea.dev-layout-recent.v1',
   'adea.dev-onboarding.v1',
+  // Unsaved source text, and which project was open.
+  'adea.dev.editor-unsaved.v1',
+  'adea.dev.last-selection.v1',
   'adea.dev.sessionLineage.v1',
   'adea.dev.terminal-agents.v1',
   'adea.guest-share-keys.v1',

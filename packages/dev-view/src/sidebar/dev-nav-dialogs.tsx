@@ -394,7 +394,7 @@ export function DevProjectSettingsDialog(
     /** Save the cloud identity; absent when the member cannot change it. */
     onSaveIdentity?: (identity: DevProjectIdentity) => Outcome
     /**
-     * Open the authorize-and-import flow that binds or replaces the directory:
+     * Open the authorize-and-import flow that binds a project with no directory yet:
      * Browse opens it empty, a typed path opens it with that path filled in.
      */
     onChangeDirectory: (typedPath?: string) => void
@@ -558,19 +558,19 @@ export function DevProjectSettingsDialog(
                 id={directoryId}
                 class="flex-1"
                 aria-label="Project directory"
-                readonly={props.remote}
+                readonly={props.remote || props.bound}
                 placeholder="No directory on this device yet"
                 value={shownDirectory()}
                 onValueChange={setTypedDirectory}
                 browse={browseDirectories}
-                {...(props.remote ? {} : { pick: pickDirectory })}
-                browseLabel={props.bound ? 'Browse for a folder' : 'Choose a folder'}
+                {...(props.remote || props.bound ? {} : { pick: pickDirectory })}
+                browseLabel="Choose a folder"
                 onCommit={(path) => {
                   const typed = path.trim()
-                  if (typed && typed !== props.directory) props.onChangeDirectory(typed)
+                  if (typed && !props.bound) props.onChangeDirectory(typed)
                 }}
               />
-              <Show when={!props.remote && directoryChanged()}>
+              <Show when={!props.remote && !props.bound && directoryChanged()}>
                 <Button
                   type="button"
                   variant="outline"
@@ -581,9 +581,9 @@ export function DevProjectSettingsDialog(
               </Show>
             </div>
             <Text variant="caption" tone="muted">
-              Browse for a folder, or type its path. Either way the folder is authorized and its
-              repository imported before it replaces the directory; existing sessions keep the
-              directory they started in.
+              {props.bound
+                ? 'A project keeps the folder it was added with. To work in another folder on this computer, add that folder as its own project.'
+                : 'Browse for a folder, or type its path. The folder is authorized and its repository imported.'}
             </Text>
           </section>
           <section class="flex flex-col gap-3" aria-label="Defaults for new sessions">
@@ -704,6 +704,7 @@ export function DevProjectSettingsDialog(
                 execute={props.execute!}
                 announce={props.announce ?? (() => {})}
                 projectNames={props.projectNames}
+                projectId={props.projectId}
               />
             </Loading>
           </section>

@@ -7,7 +7,9 @@
 import {
   EMPTY_EDITOR_TABS,
   activeEditorTab,
+  renameEditorTabs,
   requiresEditorDiscard,
+  type EditorFileRename,
   type EditorTab,
   type EditorTabsState,
 } from './editor-tabs'
@@ -34,6 +36,17 @@ export function updateEditorPane(
   const after = change(before)
   if (after === before && leafId in state.panes) return state
   return { ...state, panes: { ...state.panes, [leafId]: after } }
+}
+
+/** Every pane's tabs follow a file or folder renamed in the Files tree. */
+export function renameEditorPanes(
+  state: EditorPanesState,
+  rename: EditorFileRename
+): EditorPanesState {
+  let next = state
+  for (const leafId of Object.keys(state.panes))
+    next = updateEditorPane(next, leafId, (tabs) => renameEditorTabs(tabs, rename))
+  return next
 }
 
 /** Forgets a pane whose leaf closed. */

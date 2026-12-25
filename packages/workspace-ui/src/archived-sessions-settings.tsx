@@ -3,6 +3,7 @@
 // Delete removes it for good, one session, one project or the whole archive at a time.
 import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import {
+  archivedProjectNames,
   archivedSessionOutcome,
   archivedSessionProjects,
   archivedWorkFolders,
@@ -169,7 +170,7 @@ function ArchivedSessionsPanel(props: {
   const names = createMemo(() => {
     const merged = new Map(localNames())
     for (const [id, name] of props.projectNames ?? []) if (name.trim()) merged.set(id, name)
-    return merged
+    return archivedProjectNames(items(), merged)
   })
 
   const load = async () => {

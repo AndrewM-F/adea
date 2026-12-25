@@ -53,6 +53,7 @@ import {
   CHROMIUM_LANE_KEYCHAIN_SERVICE,
   CHROMIUM_LANE_KINDS,
   createChromiumLaneCookieStore,
+  createSessionCookieHold,
 } from './lane-cookie-store'
 import {
   basicLaneCipher,
@@ -174,6 +175,7 @@ type LiveBrowserEngine = LaneEngine & {
 export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
   const lanes = createBrowserLaneRegistry()
   const cookies = createCookieImportService()
+  const sessionCookies = createSessionCookieHold()
   const screenshots: ScreenshotStore = createScreenshotStore({
     scope: input.scope ?? LOCAL_SCOPE,
   })
@@ -408,12 +410,15 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
           )
         const profileDirectory = browserLaneProfileDirectory(lane, input.dataDir)
         const cipher = laneCipher(profileDirectory)
-        return createChromiumLaneCookieStore({
+        return sessionCookies.store(
           profileDirectory,
-          keychainService: input.cookieImport?.keychainService ?? CHROMIUM_LANE_KEYCHAIN_SERVICE,
-          ...(input.keychainSecret ? { keychainSecret: input.keychainSecret } : {}),
-          ...(cipher ? { cipher } : {}),
-        })
+          createChromiumLaneCookieStore({
+            profileDirectory,
+            keychainService: input.cookieImport?.keychainService ?? CHROMIUM_LANE_KEYCHAIN_SERVICE,
+            ...(input.keychainSecret ? { keychainSecret: input.keychainSecret } : {}),
+            ...(cipher ? { cipher } : {}),
+          })
+        )
       },
       assertTargetIdle: (lane) => {
         // Asked only when no browser of the engine's runs the lane: one that does takes the
@@ -439,6 +444,7 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
       ...(input.dataDir ? { dataDir: input.dataDir } : {}),
       ...(input.webViewBackendProbe ? { webViewBackendProbe: input.webViewBackendProbe } : {}),
       ...(input.pickFiles ? { pickFiles: input.pickFiles } : {}),
+      startCookies: (lane) => sessionCookies.take(browserLaneProfileDirectory(lane, input.dataDir)),
       laneLookup: (laneId) => {
         try {
           return lanes.get(laneId)
@@ -576,6 +582,7 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
     deviceSessions,
     navigation: evaluateNavigation,
     diagnosticsFor: browser.diagnosticsFor,
+    closeSession: browser.closeSession,
     registeredCommandCount: browserCount + deviceCount,
     /** Composition seam: installs (or clears) the live browser lane engine. */
     attachBrowserEngine(engine: LaneEngine | undefined): void {

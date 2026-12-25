@@ -27,6 +27,7 @@ import { hostBrowserResolveDeps, resolveLaneBrowser } from './browser-resolve'
 import { desktopDataDir } from '../../desktop-profile'
 import { createPipeWebView, PipeUnsupportedError } from './chrome-pipe'
 import { laneCookieKeyArgv } from './lane-cookie-cipher'
+import type { ImportedCookie } from './cookie-import'
 import { createLiveLaneCookieStore } from './lane-cookie-store'
 import { ensureHeadlessShell, type HeadlessShellProgress } from './headless-shell'
 import { hostLogWriter } from './host-log'
@@ -35,6 +36,7 @@ import {
   LANE_AGENT_BINDING,
   LANE_AGENT_SCRIPT,
   LANE_AGENT_WORLD,
+  LANE_COPY_SCRIPT,
   parseLaneAgentReport,
   popupChoice,
   type LaneAgentReport,
@@ -173,6 +175,8 @@ export type BunWebViewLaneEngineOptions = Readonly<{
   hostLog?: (line: string) => void
   /** How long a page may answer nothing before its script is stopped; tests shorten it. */
   pageStuckMs?: number
+  /** Cookies a lane's browser takes as it starts: Chrome drops those without an end from its file. */
+  startCookies?: (lane: BrowserLaneRecord) => readonly ImportedCookie[]
   onEscape?: (laneId: string) => void
   now?: () => number
   /**
@@ -233,6 +237,8 @@ type NavigationState = {
   requestIds?: Set<string>
   /** Chrome moved within the document it shows (only the `#` differs), so nothing was requested. */
   withinDocument?: boolean
+  /** The page wants a name and password: the pane asks, and the answer opens the page. */
+  signIn?: boolean
 }
 
 type Subscriber = {
@@ -267,6 +273,13 @@ type LaneState = {
   /** The open popup's agent and the id that agent gave it, by the id the pane knows it by. */
   popupContexts: Map<string, { context: AgentContext; agentId: string }>
   popupSequence: number
+  /** The page's open question for a name and password, and the answer until Chrome asks again. */
+  signIn?: Readonly<{ id: string; origin: string }>
+  /** The origin the last answer went to: asked again at once, it was wrong. */
+  signInTried?: string
+  credentials?: Readonly<{ origin: string; username: string; password: string }>
+  signInSequence: number
+  copySequence: number
   /** Out-of-process frames attached as sessions: each one's frame and the session it hangs from. */
   frameSessions: Map<string, { frameId: string; parent?: string }>
   /** The newest pane batches Chrome has handled, with when (wall clock), for latency. */
@@ -316,6 +329,8 @@ type AgentContext = Readonly<{
 const WINDOWS_SESSION = 'windows'
 
 const MAX_AGENT_CONTEXTS = 256
+/** How long after a person's press or key a page may still copy for them, as in Chrome itself. */
+const COPY_AFTER_INPUT_MS = 5000
 const MAX_FRAME_DEPTH = 8
 
 function agentKey(session: string | undefined, contextId: number): string {
@@ -491,6 +506,7 @@ async function prepareBrowserView(view: BrowserWebView, metrics: () => LaneMetri
   await view.cdp('DOM.enable')
   await view.cdp('Network.enable')
   await view.cdp('Fetch.enable', {
+    handleAuthRequests: true,
     patterns: [{ requestStage: 'Request', resourceType: 'Document' }],
   })
   // Downloads are default denied for a lane. Full Chrome would save them to the person's own
@@ -513,6 +529,7 @@ async function prepareBrowserView(view: BrowserWebView, metrics: () => LaneMetri
     worldName: LANE_AGENT_WORLD,
     runImmediately: true,
   })
+  await optional('Page.addScriptToEvaluateOnNewDocument', { source: LANE_COPY_SCRIPT })
   // Browser-side messages (an intervention, a deprecation, a CSP refusal) for the console list.
   await optional('Log.enable')
   await optional('Page.setInterceptFileChooserDialog', { enabled: true })
@@ -550,12 +567,14 @@ async function prepareFrameSession(frames: LaneFrameSessions, session: string): 
     worldName: LANE_AGENT_WORLD,
     runImmediately: true,
   })
+  await optional('Page.addScriptToEvaluateOnNewDocument', { source: LANE_COPY_SCRIPT })
   await optional('Runtime.enable')
   await optional('DOM.enable')
   await optional('Network.enable')
   await optional('Log.enable')
   // A link followed inside the frame is a navigation of the frame's own target: it is gated here.
   await optional('Fetch.enable', {
+    handleAuthRequests: true,
     patterns: [{ requestStage: 'Request', resourceType: 'Document' }],
   })
   await optional('Target.setAutoAttach', FRAME_AUTO_ATTACH)
@@ -1343,9 +1362,17 @@ export function createBunWebViewLaneEngine(
     )
     const framed = answers.find((answer, index) => answer && !contexts[index]!.main)
     const text = framed ?? answers.find((answer, index) => answer && contexts[index]!.main) ?? ''
-    const copied = text.slice(0, CLIPBOARD_TEXT_MAX)
+    sendText(state, { kind: 'clipboard', id: event.id }, text.slice(0, CLIPBOARD_TEXT_MAX))
+  }
+
+  /** Sends text to the pane, in parts when it is longer than one message holds. */
+  function sendText(
+    state: LaneState,
+    message: Readonly<{ kind: string; id: number }>,
+    copied: string
+  ): void {
     // Whole when it fits: a pane of an older Adea takes the first part for all of it.
-    const whole = { kind: 'clipboard', id: event.id, text: copied }
+    const whole = { ...message, text: copied }
     if (encodeCbor(whole).byteLength <= CONTROL_FRAME_BYTES_MAX) {
       sendControl(state, whole)
       return
@@ -1356,8 +1383,7 @@ export function createBunWebViewLaneEngine(
       // A character of two code units stays in one part.
       if (/[\ud800-\udbff]/.test(copied[end - 1] ?? '')) end += 1
       sendControl(state, {
-        kind: 'clipboard',
-        id: event.id,
+        ...message,
         text: copied.slice(at, end),
         ...(end < copied.length ? { more: true } : {}),
       })
@@ -1381,6 +1407,59 @@ export function createBunWebViewLaneEngine(
       expression: `globalThis.__adeaLaneCommit(${JSON.stringify(open.agentId)}, ${JSON.stringify(choice)})`,
       returnByValue: true,
     }).catch((error: unknown) => inputFailed(state, error))
+  }
+
+  /**
+   * A page (or a frame in it) wants a name and password. The answer the person gave is used once:
+   * asked again, it was wrong. Without one the load ends as if Cancel was pressed, so nothing waits
+   * on the person, and the pane asks; the answer then loads the page again.
+   */
+  function handleAuthRequired(state: LaneState, value: unknown, session?: string): void {
+    const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+    const challenge = (record.authChallenge ?? {}) as Record<string, unknown>
+    if (typeof record.requestId !== 'string') return
+    const origin = typeof challenge.origin === 'string' ? challenge.origin : ''
+    const document = record.resourceType === undefined || record.resourceType === 'Document'
+    const given = state.credentials?.origin === origin ? state.credentials : undefined
+    if (given) state.credentials = undefined
+    const answer = given
+      ? { response: 'ProvideCredentials', username: given.username, password: given.password }
+      : { response: 'CancelAuth' }
+    void cdpIn(state, session, 'Fetch.continueWithAuth', {
+      requestId: record.requestId,
+      authChallengeResponse: answer,
+    }).catch(() => undefined)
+    if (given) {
+      state.signInTried = origin
+      return
+    }
+    if (!document || !origin) return
+    state.signInSequence = (state.signInSequence % 999_999_999) + 1
+    state.signIn = { id: `s${state.signInSequence}`, origin }
+    if (state.navigation && session === undefined) state.navigation.signIn = true
+    sendControl(state, {
+      kind: 'sign-in',
+      id: state.signIn.id,
+      origin: origin.slice(0, 300),
+      realm: typeof challenge.realm === 'string' ? challenge.realm.slice(0, 200) : '',
+      wrong: state.signInTried === origin,
+    })
+    state.signInTried = undefined
+  }
+
+  async function signIn(
+    state: LaneState,
+    event: Extract<LaneInputEvent, { t: 'sign-in' }>
+  ): Promise<void> {
+    const asked = state.signIn
+    if (!asked || asked.id !== event.id) return
+    state.signIn = undefined
+    state.credentials = {
+      origin: asked.origin,
+      username: event.username,
+      password: event.password,
+    }
+    await state.view.cdp('Page.reload').catch((error: unknown) => inputFailed(state, error))
   }
 
   function dragTo(state: LaneState, type: string, data: unknown): Promise<unknown> {
@@ -1441,6 +1520,10 @@ export function createBunWebViewLaneEngine(
       if (event.t === 'wheel') state.metricsAt = 0
       if (event.t === 'popup') {
         last = commitPopup(state, event)
+        return
+      }
+      if (event.t === 'sign-in') {
+        last = signIn(state, event)
         return
       }
       const dragged = dragEvent(state, event)
@@ -1784,10 +1867,30 @@ export function createBunWebViewLaneEngine(
       sendControl(state, pointer as unknown as Record<string, unknown>)
       return
     }
+    if (report.kind === 'copied') {
+      // Only what the person's own press or key led to: a page may not fill the clipboard alone.
+      if (now() - state.lastHumanInputAt > COPY_AFTER_INPUT_MS) return
+      state.copySequence += 1
+      sendText(state, { kind: 'copied', id: state.copySequence }, report.text)
+      return
+    }
+    if (report.kind === 'suggest' && report.options.length === 0) {
+      sendControl(state, { kind: 'suggest', id: '', options: [] })
+      return
+    }
     void (async () => {
       const offset = context.main ? { x: 0, y: 0 } : await frameOffset(state, context)
       // A frame that cannot be placed on the page gets no popover rather than a misplaced one.
       if (!offset || !state.agentContexts.has(agentKey(session, contextId))) return
+      const rect = {
+        ...report.rect,
+        x: report.rect.x + offset.x,
+        y: report.rect.y + offset.y,
+      }
+      if (report.kind === 'notice') {
+        sendControl(state, { ...report, rect })
+        return
+      }
       state.popupSequence = (state.popupSequence % 999_999_999) + 1
       const id = `p${state.popupSequence}`
       state.popupContexts.clear()
@@ -1795,11 +1898,7 @@ export function createBunWebViewLaneEngine(
       sendControl(state, {
         ...report,
         id,
-        rect: {
-          ...report.rect,
-          x: report.rect.x + offset.x,
-          y: report.rect.y + offset.y,
-        },
+        rect,
       } as unknown as Record<string, unknown>)
     })()
   }
@@ -1833,12 +1932,16 @@ export function createBunWebViewLaneEngine(
     // Chrome's own error page stands in for a refused or failed load: the address stays put.
     if (url.length === 0 || url.length > 8192 || url.startsWith('chrome-error:')) return
     state.location = url
+    state.signInTried = undefined
     sendControl(state, { kind: 'location', url })
   }
 
   function wireEvents(state: LaneState): void {
     state.view.addEventListener('Fetch.requestPaused', (event) => {
       void handlePausedRequest(state, event.data)
+    })
+    state.view.addEventListener('Fetch.authRequired', (event) => {
+      handleAuthRequired(state, event.data)
     })
     state.view.addEventListener('Page.screencastFrame', (event) => {
       const data = event.data
@@ -1986,6 +2089,9 @@ export function createBunWebViewLaneEngine(
     frames.addEventListener('Runtime.bindingCalled', (event) =>
       handleAgentReport(state, event.data, event.sessionId)
     )
+    frames.addEventListener('Fetch.authRequired', (event) => {
+      handleAuthRequired(state, event.data, event.sessionId)
+    })
     frames.addEventListener('Fetch.requestPaused', (event) => {
       void handlePausedRequest(state, event.data, event.sessionId)
     })
@@ -2410,6 +2516,8 @@ export function createBunWebViewLaneEngine(
       agentContexts: new Map(),
       popupContexts: new Map(),
       popupSequence: 0,
+      signInSequence: 0,
+      copySequence: 0,
       frameSessions: new Map(),
       handledInputs: [],
       lastHumanInputAt: 0,
@@ -2428,11 +2536,16 @@ export function createBunWebViewLaneEngine(
     view.onGone?.((reason) => viewGone(created, reason))
     // Preparation reads the lane's metrics as they are when it applies them, so a viewport fit that
     // lands meanwhile is not undone by the preparation's own first resize.
-    created.ready = prepareBrowserView(created.view, () => created.metrics).then(() =>
-      created.view.windows?.gateDocuments((event) => {
+    created.ready = (async () => {
+      await prepareBrowserView(created.view, () => created.metrics)
+      await created.view.windows?.gateDocuments((event) => {
         void handlePausedRequest(created, event.data, WINDOWS_SESSION)
       })
-    )
+      const store = createLiveLaneCookieStore((method, params) => created.view.cdp(method, params))
+      // One this Chrome refuses leaves the person signed out of its site; the others still go in.
+      for (const cookie of options.startCookies?.(lane) ?? [])
+        await store.write([cookie]).catch(() => undefined)
+    })()
     try {
       await created.ready
       // Prepared: later callers (and a stream attach) take the lane at once.
@@ -2627,12 +2740,14 @@ export function createBunWebViewLaneEngine(
             { code: 'navigation_blocked' }
           )
         const failure = /ERR_[A-Z_0-9]+/.exec(reason)?.[0]
-        throw Object.assign(
-          new Error(
-            failure ? `the page could not be opened (${failure})` : 'browser navigation failed'
-          ),
-          { code: 'crash_loop', cause: error }
-        )
+        // Not a failure to tell the person about: they are being asked to sign in.
+        if (!navigation.signIn)
+          throw Object.assign(
+            new Error(
+              failure ? `the page could not be opened (${failure})` : 'browser navigation failed'
+            ),
+            { code: 'crash_loop', cause: error }
+          )
       } finally {
         if (state.navigation === navigation) state.navigation = undefined
       }

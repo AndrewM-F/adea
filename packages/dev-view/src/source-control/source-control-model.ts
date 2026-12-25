@@ -136,6 +136,18 @@ export function changeEntries(status: Pick<GitStatus, 'entries'>): readonly Chan
   return rows
 }
 
+/** The paths Stage All names. A conflicted file is left out: staging it says that it is resolved.
+ *  `.` stands for everything where the list is only the first page of the changes, or holds a name
+ *  that no path can carry (a backslash); the host leaves conflicted files out of it too. A guest's
+ *  index takes named files only. */
+export function stageAllPaths(
+  rows: readonly ChangeEntry[],
+  list: Readonly<{ partial: boolean; namedOnly: boolean }>
+): readonly string[] {
+  if (!list.namedOnly && (list.partial || rows.some((row) => row.path.includes('\\')))) return ['.']
+  return rows.filter((row) => !row.conflicted && row.check !== 'checked').map((row) => row.path)
+}
+
 /** The list's own stage box: checked when every row is staged in full. */
 export function listCheckState(rows: readonly ChangeEntry[]): CheckState {
   if (rows.length === 0) return 'unchecked'

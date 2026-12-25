@@ -230,11 +230,15 @@ export const handlePiDeviceRelayEnvelopeProgram = (
       const sealedUnder = query.get('keyring')
       if (sealedUnder !== null && !/^[1-9]\d{0,11}$/.test(sealedUnder))
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const wait = query.get('wait')
+      if (wait !== null && wait !== 'long')
+        return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const outcome = yield* relayEnvelopeEffect(namespace, scope.workspaceId, {
         targetDeviceId,
         principalId: `user:${resolution.principal.userId}`,
         envelope,
         queue,
+        ...(wait === null ? {} : { long: true }),
         ...(sealedUnder === null ? {} : { keyringRevision: Number(sealedUnder) }),
       }).pipe(
         Effect.map((value) => ({ value })),

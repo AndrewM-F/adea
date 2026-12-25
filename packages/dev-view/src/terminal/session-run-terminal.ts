@@ -8,6 +8,7 @@ import type { DevCommand, DevReply, HarnessRun, PaneLeaf, Scope } from '@adea-ai
 import {
   devOperationMetadataFor_dev_harness_inventory,
   devOperationMetadataFor_dev_harness_runs,
+  devOperationMetadataFor_dev_terminal_list,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
@@ -73,6 +74,34 @@ export async function readSessionRunTerminal(options: {
       : undefined
   } catch {
     return undefined
+  }
+}
+
+/** The ids of the session's terminals whose process still runs, oldest first as the host lists them. */
+export async function readSessionLiveTerminals(options: {
+  execute: (command: DevCommand) => Promise<DevReply>
+  scope: Scope
+  runtimeSessionId: string
+}): Promise<string[]> {
+  try {
+    const reply = await options.execute(
+      buildDevCommandFromMetadata(devOperationMetadataFor_dev_terminal_list, {
+        scope: options.scope,
+        body: { runtimeSessionId: options.runtimeSessionId, limit: 50 },
+      })
+    )
+    const items = reply.ok ? (reply.value as { items?: unknown }).items : undefined
+    if (!Array.isArray(items)) return []
+    return (items as { id?: unknown; runtimeSessionId?: unknown; state?: unknown }[]).flatMap(
+      (item) =>
+        typeof item.id === 'string' &&
+        item.runtimeSessionId === options.runtimeSessionId &&
+        (item.state === 'running' || item.state === 'detached')
+          ? [item.id]
+          : []
+    )
+  } catch {
+    return []
   }
 }
 

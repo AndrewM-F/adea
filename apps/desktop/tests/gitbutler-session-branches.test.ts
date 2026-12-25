@@ -430,10 +430,13 @@ describe('session branch coordinator', () => {
     expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
       kind: 'failed',
     })
+    // The person hears why until the work is on the branch.
+    expect(coordinator.list()[0]?.problem).toBe('but failed')
     failing = false
     await coordinator.turnStarted('a')
     await coordinator.observe('a', { sessionUpdate: 'prompt_response' })
     expect(commits).toEqual([{ branch: 'adea/retry', paths: ['new.ts'] }])
+    expect(coordinator.list()[0]).not.toHaveProperty('problem')
   })
 
   test('a file on another session’s lines does not hold back the rest of the turn', async () => {

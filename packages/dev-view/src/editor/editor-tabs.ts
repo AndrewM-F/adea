@@ -116,6 +116,37 @@ export function pinEditorTab(state: EditorTabsState, key: string): EditorTabsSta
   }
 }
 
+/** The path `path` has after `from` (a file or a folder) was renamed to `to`; undefined when the
+ *  rename did not touch it. */
+export function renamedPath(path: string, from: string, to: string): string | undefined {
+  if (path === from) return to
+  return path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}` : undefined
+}
+
+/** A file or folder renamed in the Files tree. `ownerId`: its worktree, or the guest that holds it. */
+export type EditorFileRename = Readonly<{ ownerId: string; from: string; to: string }>
+
+/** Tabs of renamed files show the new names. A tab open on the file the rename replaced goes. */
+export function renameEditorTabs(
+  state: EditorTabsState,
+  rename: EditorFileRename
+): EditorTabsState {
+  const moved = new Map<string, EditorTab>()
+  for (const tab of state.tabs) {
+    if ((tab.file.guestSessionId ?? tab.file.worktreeId) !== rename.ownerId) continue
+    const relativePath = renamedPath(tab.file.relativePath, rename.from, rename.to)
+    if (relativePath === undefined) continue
+    const file = { ...tab.file, relativePath }
+    moved.set(tab.key, { ...tab, key: editorTabKey(file), file })
+  }
+  if (moved.size === 0) return state
+  const taken = new Set([...moved.values()].map((tab) => tab.key))
+  return {
+    tabs: state.tabs.flatMap((tab) => moved.get(tab.key) ?? (taken.has(tab.key) ? [] : [tab])),
+    activeKey: (state.activeKey && moved.get(state.activeKey)?.key) ?? state.activeKey,
+  }
+}
+
 /** Records unsaved edits. The first edit pins a preview tab. */
 export function setEditorTabDirty(
   state: EditorTabsState,

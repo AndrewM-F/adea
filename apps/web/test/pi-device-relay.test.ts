@@ -248,6 +248,31 @@ test('a revoked machine is disconnected at once and told why; other machines sta
   expect(malformed.status).toBe(400)
 })
 
+test('a command that takes long is waited for past the usual limit', async () => {
+  const hub = new PiDeviceRelayHub(state(), 20, () => 0)
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, 60_000)
+  const send = (id: string, headers: Record<string, string>) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request('https://relay.invalid/envelope', {
+        method: 'POST',
+        headers: {
+          'x-pi-relay-device': runtimeNodeRefId,
+          'x-pi-relay-principal': 'user:alice',
+          ...headers,
+        },
+        body: JSON.stringify(frame(id.repeat(32))),
+      }),
+      accept
+    )
+  const slow = send('a', { 'x-pi-relay-wait': 'long' })
+  // Without it the same silence ends the wait.
+  expect((await send('b', {})).status).not.toBe(200)
+  hub.message(socket, answerTo('a'))
+  expect((await slow).status).toBe(200)
+})
+
 test('the relay object accepts only verified connects, and carries no plaintext request', async () => {
   const hub = new PiDeviceRelayHub(state(), 50, () => 0)
   const connect = (headers: Record<string, string>) =>

@@ -88,14 +88,15 @@ describe('breadcrumbsFor', () => {
     expect(crumbs[0]!.target).toEqual({ projectId: 'launch', leafId: 'general' })
   })
 
-  test('Dev: project › branch in mono, the checkout its own leaf', () => {
+  test('Dev: project › the worktree by its name, or its branch in mono, the checkout its own leaf', () => {
     const worktreeCrumbs = breadcrumbsFor(tree, { leafId: 'wt' }, dev)
-    expect(texts(worktreeCrumbs)).toEqual(['Launch', 'feat/launch-page'])
-    expect(worktreeCrumbs[1]!.label.mono).toBe(true)
+    expect(texts(worktreeCrumbs)).toEqual(['Launch', 'Launch page'])
+    expect(worktreeCrumbs[1]!.label.mono).toBe(false)
     expect(worktreeCrumbs[1]!.noun).toBe('Worktree')
 
     const checkoutCrumbs = breadcrumbsFor(tree, { leafId: 'general' }, dev)
     expect(texts(checkoutCrumbs)).toEqual(['Launch', 'main'])
+    expect(checkoutCrumbs[1]!.label.mono).toBe(true)
     // The project's default leaf is already open: the project crumb is not a no-op link.
     expect(checkoutCrumbs[0]!.target).toBeUndefined()
   })

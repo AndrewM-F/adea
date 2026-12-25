@@ -138,8 +138,8 @@ export function fileErrorText(reply: unknown): string {
   if (code === 'symlink_rejected') {
     const inside = message?.match(/through symlink (.+)$/)?.[1]
     return inside
-      ? `It holds a link, ${inside}. Links cannot be opened or changed here.`
-      : 'This is a link. Links cannot be opened or changed here.'
+      ? `It holds a link, ${inside}. Links cannot be opened, copied or renamed here.`
+      : 'This is a link. Links cannot be opened, copied or renamed here.'
   }
   if (code === 'unauthorized_root' && message?.endsWith('is not a real directory'))
     return 'The folder of these files is gone. It was moved or deleted.'

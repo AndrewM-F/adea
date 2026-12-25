@@ -47,6 +47,7 @@ import {
   SUMMARIES_QUERY,
   SUMMARY_QUERY,
   THREADS_QUERY,
+  THREAD_COMMENTS_QUERY,
   THREAD_QUERY,
   TIMELINE_QUERY,
   UNRESOLVE_THREAD_MUTATION,
@@ -73,7 +74,9 @@ import { arr, bool, gitSha, num, obj, optStr, str } from './untrusted'
 const PLAN_TTL_MS = 10 * 60_000
 const LOG_TAIL_MAX = 524_288
 /** Pages of 100 review threads one timeline read follows: a reply page holds 500 items in all. */
-const THREAD_PAGES_MAX = 4
+const THREAD_PAGES_MAX = 20
+/** Pages of comments read past a thread's first 50 (100 each). */
+const THREAD_COMMENT_PAGES_MAX = 50
 const LOG_READ_BUDGET = 32 * 1024 * 1024
 const LOGIN_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/
 const TEAM_PATTERN = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
@@ -363,6 +366,26 @@ export function createCollaborationHandlers(
     return all.length > 0 ? Math.min(Math.max(...all), 100) : undefined
   }
 
+  /** A thread with all its comments: a page holds the oldest 50, so a long one lacked its newest. */
+  async function wholeThread(node: unknown): Promise<unknown> {
+    const thread = obj(node, 'thread')
+    const comments = obj(thread.comments ?? {}, 'thread.comments')
+    const read = [...arr(comments.nodes ?? [], 'thread.comments.nodes')]
+    let info = obj(comments.pageInfo ?? {}, 'thread.comments.pageInfo')
+    if (info.hasNextPage !== true) return node
+    for (let page = 0; info.hasNextPage === true && page < THREAD_COMMENT_PAGES_MAX; page += 1) {
+      const data = await graphql(
+        THREAD_COMMENTS_QUERY,
+        { id: str(thread.id, 'thread.id', 128), after: str(info.endCursor, 'endCursor', 512) },
+        { operation: 'review thread read' }
+      )
+      const next = obj(obj(data.node, 'node').comments, 'node.comments')
+      read.push(...arr(next.nodes ?? [], 'node.comments.nodes'))
+      info = obj(next.pageInfo ?? {}, 'node.comments.pageInfo')
+    }
+    return { ...thread, comments: { nodes: read } }
+  }
+
   async function readThread(threadId: string, parts: Parts) {
     const data = await graphql(THREAD_QUERY, { id: threadId }, { operation: 'review thread read' })
     const node = data.node
@@ -372,7 +395,7 @@ export function createCollaborationHandlers(
       obj(node, 'node')[TYPENAME] !== 'PullRequestReviewThread'
     )
       throw ctx.devError('not_found', 'the review thread was not found')
-    const mapped = mapThread(node, 'thread')
+    const mapped = mapThread(await wholeThread(node), 'thread')
     if (
       mapped.owner.owner.toLowerCase() !== parts.owner.toLowerCase() ||
       mapped.owner.repo.toLowerCase() !== parts.repo.toLowerCase() ||
@@ -504,9 +527,9 @@ export function createCollaborationHandlers(
       let threads = pr.reviewThreads
       for (let page = 1; threads !== undefined && threads !== null; page += 1) {
         const connection = obj(threads, 'reviewThreads')
-        arr(connection.nodes ?? [], 'reviewThreads.nodes').forEach((node, index) => {
-          if (node !== null) items.push(mapThread(node, `reviewThreads.nodes[${index}]`).item)
-        })
+        for (const [index, node] of arr(connection.nodes ?? [], 'reviewThreads.nodes').entries())
+          if (node !== null)
+            items.push(mapThread(await wholeThread(node), `reviewThreads.nodes[${index}]`).item)
         const pageInfo = obj(connection.pageInfo ?? {}, 'reviewThreads.pageInfo')
         if (pageInfo.hasNextPage !== true || page >= THREAD_PAGES_MAX) break
         // Oldest first: without the later pages the newest conversations would be missing.

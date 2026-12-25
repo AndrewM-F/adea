@@ -103,6 +103,8 @@ export type DevNavWorktreeRecord = Readonly<{
   title?: string
   taskId?: string
   archived?: boolean
+  /** Its folder is gone, or it is waiting to be recovered: nothing can start in it. */
+  unusable?: true
   generation?: number
   version?: number
   canonicalRoot?: string
@@ -627,6 +629,8 @@ function bindingLeaves(
       covered.add(record.id)
       const sessions = sessionsOn(record.id)
       const checkout = record.kind === 'primary'
+      // Its folder is gone: only sessions still open in it keep its row and tab.
+      if (record.unusable && !checkout && sessions.length === 0) return
       // The checkout is labelled with what it actually has checked out.
       const rawBranchRef = checkout
         ? (record.headRef ?? record.branchRef)
@@ -647,6 +651,7 @@ function bindingLeaves(
         ...(record.taskId ? { taskId: record.taskId } : {}),
         ...(record.title ? { title: record.title } : folderTitle ? { title: folderTitle } : {}),
         ...(branchRef ? { branchRef } : {}),
+        ...(record.unusable && !checkout ? { secondaryLine: 'Folder missing' } : {}),
         ...leafStatus(input.runs, sessions, record.taskId, input.taskStates),
         ...(diff ? { diff: { added: diff.added, removed: diff.removed } } : {}),
         lastActivityAt: orderTimestamp(index),
@@ -770,6 +775,7 @@ function checkoutSessionLeaves(
       (record) =>
         kept.has(record.id) &&
         record.kind === 'managed' &&
+        !record.unusable &&
         !liveSessions.some((session) => session.worktreeId === record.id)
     )
     .forEach((record, index) => {

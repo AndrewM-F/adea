@@ -25,7 +25,10 @@ import '@adea-ai/app-ui/dev-view.css'
 import { dismissNotice, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PEER_FILE_MAX_WRITE_BYTES } from '@adea-ai/types/peer-dev'
-import { isSandboxGuestOperation } from '@adea-ai/types/sandbox-guest-operations'
+import {
+  isSandboxGuestOperation,
+  type SandboxGitIndexInput,
+} from '@adea-ai/types/sandbox-guest-operations'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -173,6 +176,7 @@ import {
   sameDevSelection,
   type DevSelection,
 } from './selection'
+import { lastDevSelection, rememberDevSelection } from './last-selection'
 import { archivedSessionsRevision } from './archived-sessions'
 import { projectOverridesRevision } from './machines/machine-execution'
 import {
@@ -194,6 +198,7 @@ import {
   closeEditorTab,
   openEditorTab,
   pinEditorTab,
+  renameEditorTabs,
   rememberRecentFile,
   setEditorTabDirty,
 } from './editor/editor-tabs'
@@ -204,14 +209,21 @@ import {
   editorPaneTabs,
   focusEditorPane,
   pruneEditorPanes,
+  renameEditorPanes,
   splitEditorPane,
   targetEditorLeaf,
   unsavedOnlyIn,
   updateEditorPane,
   type EditorPanesState,
 } from './editor/editor-panes'
-import { keepEditorPanes, keptEditorPanes } from './editor/editor-drafts'
-import type { EditorTabsState } from './editor/editor-tabs'
+import {
+  keepEditorPanes,
+  keptEditorPanes,
+  renameEditorDrafts,
+  restoreUnsavedText,
+} from './editor/editor-drafts'
+import { editorDocumentKey } from './editor/editor-sync'
+import type { EditorFileRename, EditorTabsState } from './editor/editor-tabs'
 import {
   DevWorkspaceSidebar,
   type DevSessionTabsApi,
@@ -936,6 +948,21 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     else next.delete(context.sessionId)
     setStoppedSandboxes(next)
   })
+  /**
+   * Files and Source control show a sandbox's checkout: its files are staged and committed in the
+   * guest, and what the guest cannot do (new, renamed and deleted files, discard, push) is left out.
+   */
+  const showsSandboxFiles = () =>
+    !browseCheckoutId() &&
+    !fixtureMode() &&
+    Boolean(selectedSession()) &&
+    sandboxGuestFor(selectedSession()) !== undefined
+  const changeSandboxIndex = async (request: SandboxGitIndexInput) => {
+    const context = sessionExecution()
+    if (context?.mode !== 'sandbox' || context.state !== 'ready')
+      throw new Error('Refresh the Sandbox session and try again.')
+    await sandboxGuest.gitIndex(context.sessionId, context.generation, request)
+  }
   /** Starts a stopped Sandbox session's sandbox again, then reads its context afresh. */
   const restartSandboxSession = (sessionId: string) => {
     const scope = props.runtime.preferenceScope?.()
@@ -1154,35 +1181,44 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // archived, revoked, or cross-project ID recovers visibly and is corrected
   // once. Fixture selections resolve against the fixture projection.
   const selection = createMemo(
-    (): DevSelection =>
-      resolveDevSelection({
-        // Only what the sidebar lists: a hidden binding is never selected or recovered to.
-        // A project whose last start failed resolves to no session, so its center says why.
-        projects: withoutFailedStartSessions(
-          selectableDevProjects(
-            projects().map((project) => ({
-              id: project.id,
-              sessions: project.sessions.map((session) => ({
-                id: session.id,
-                archived: session.state === 'archived',
-                generation: session.generation,
-              })),
+    (): DevSelection => {
+      // Only what the sidebar lists: a hidden binding is never selected or recovered to.
+      // A project whose last start failed resolves to no session, so its center says why.
+      const listed = withoutFailedStartSessions(
+        selectableDevProjects(
+          projects().map((project) => ({
+            id: project.id,
+            sessions: project.sessions.map((session) => ({
+              id: session.id,
+              archived: session.state === 'archived',
+              generation: session.generation,
             })),
-            fixtureMode()
-              ? undefined
-              : selectableProjectIds(
-                  props.workspaceNav?.projects?.map((project) => project.id),
-                  pendingStarts.projects()
-                )
-          ),
-          pendingStarts.failures()
+          })),
+          fixtureMode()
+            ? undefined
+            : selectableProjectIds(
+                props.workspaceNav?.projects?.map((project) => project.id),
+                pendingStarts.projects()
+              )
         ),
-        requestedProjectId: requestedProjectId(),
-        requestedSessionId: requestedSessionId(),
-        scope: activeScope(),
+        pendingStarts.failures()
+      )
+      const scope = activeScope()
+      const requested = { projectId: requestedProjectId(), sessionId: requestedSessionId() }
+      // Nothing is asked for yet (the app just started): what this workspace last showed.
+      const last =
+        requested.projectId || requested.sessionId || fixtureMode() || !scope
+          ? undefined
+          : lastDevSelection(scope.workspaceId, listed)
+      return resolveDevSelection({
+        projects: listed,
+        requestedProjectId: last?.projectId ?? requested.projectId,
+        requestedSessionId: last?.sessionId ?? requested.sessionId,
+        scope,
         observedAt: projection()?.observedAt,
         staleAfterMs: PROJECTION_FRESHNESS_MS,
-      }),
+      })
+    },
     { equals: sameDevSelection }
   )
   const selectedProject = () => {
@@ -1607,6 +1643,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       if (!resolved) return
       const { projectId, sessionId } = resolved
       if (projectId) shownProjects.add(projectId)
+      const scope = untrack(activeScope)
+      if (projectId && scope && !untrack(fixtureMode))
+        rememberDevSelection(scope.workspaceId, {
+          projectId,
+          ...(sessionId ? { sessionId } : {}),
+        })
       // The store is compared as last written, not tracked: this effect is its writer. A fresh
       // snapshot for each test, since a new project clears the session in the same tick.
       const store = workspaceStore.getState()
@@ -1914,6 +1956,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     void (async () => {
       for (const leafId of leafIds) {
         if (selectedSession() !== sessionId) return
+        if (!listLeaves(untrack(layout).center).some((leaf) => leaf.id === leafId)) continue
         await startTerminal('device-default', leafId)
       }
     })()
@@ -2578,6 +2621,19 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
   )
   onCleanup(() => keepEditorPanes(layoutSessionId(), editorPanes()))
+  onCleanup(restoreUnsavedText(() => ({ sessionId: layoutSessionId(), panes: editorPanes() })))
+  /** The Files tree renamed a file or folder: its tabs, with their unsaved text, go to the new name. */
+  const renameEditorFiles = (rename: EditorFileRename) => {
+    const scope = props.runtime.preferenceScope?.()
+    const tabs = Object.values(editorPanes().panes).flatMap((pane) => pane.tabs)
+    renameEditorDrafts(rename, {
+      sessionId: layoutSessionId(),
+      documentKeys: tabs.map((tab) => editorDocumentKey(scope, tab.file)),
+    })
+    for (const [leafId, closed] of closedEditorTabs)
+      closedEditorTabs.set(leafId, renameEditorTabs(closed, rename))
+    setEditorPanes((state) => renameEditorPanes(state, rename))
+  }
   /** The open editor file's path, when it belongs to the given worktree —
    *  the Files tree marks that row with the shared selected affordance. */
   const openEditorPathFor = (worktreeId: string | undefined): string | undefined => {
@@ -2595,6 +2651,52 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     setAnnouncement(`Right utility slot ${wasOpen ? 'collapsed' : 'opened'}`)
   }
 
+  /**
+   * Gives every terminal still running in the session a pane, as far as the panes go: a layout that
+   * could not be read names none of them.
+   */
+  const showRunningTerminals = async (scope: Scope, runtimeSessionId: string) => {
+    const { readSessionLiveTerminals } = await loadSessionRunTerminal()
+    const terminalIds = await readSessionLiveTerminals({
+      execute: (command) => props.runtime.execute(command),
+      scope,
+      runtimeSessionId,
+    })
+    if (selectedSession() !== runtimeSessionId || layoutSessionId() !== runtimeSessionId) return
+    updateLayout((state) => {
+      const primaryTerminalId = selectedSessionRecord()?.terminalId
+      let next = state
+      for (const terminalId of terminalIds) {
+        const leaves = listLeaves(next.center)
+        const shown = leaves.some(
+          (leaf) =>
+            leaf.pane === 'terminal' && (leaf.resourceId ?? primaryTerminalId) === terminalId
+        )
+        if (shown) continue
+        const leaf: PaneLeaf = {
+          kind: 'leaf',
+          id: `dev-terminal-${++nextPaneId}`,
+          pane: 'terminal',
+          resourceId: terminalId,
+        }
+        const empty = leaves.find(
+          (candidate) =>
+            isTerminalPlaceholderLeaf(candidate) ||
+            (candidate.pane === 'terminal' && !candidate.resourceId && !primaryTerminalId)
+        )
+        if (empty) next = replacePane(next, empty.id, leaf)
+        else if (!splitPaneDisabled(leaves.length, selectedProject()))
+          next = splitPaneFrom(next, {
+            leaf,
+            askedFrom: next.focusedLeafId,
+            splitId: `dev-split-${nextPaneId}`,
+            centerWidth: centerWidth(),
+          })
+      }
+      return next
+    })
+  }
+
   let restoredPreferenceRevision = 0
   createEffect(
     () => {
@@ -2610,14 +2712,19 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         saved.runtimeSessionId !== selectedSession()
       )
         return undefined
-      return { revision, saved, loadState: utilityOwner.layoutLoadState() }
+      return { revision, saved, scope, loadState: utilityOwner.layoutLoadState() }
     },
     (restore) => {
       if (!restore || restore.revision === restoredPreferenceRevision) return
-      const { revision, saved, loadState } = restore
+      const { revision, saved, scope, loadState } = restore
       restoredPreferenceRevision = revision
-      if (loadState === 'corrupt' || loadState === 'unsupported')
-        setAnnouncement('Stored Dev layout was unreadable and is kept for recovery.')
+      if (loadState === 'corrupt' || loadState === 'unsupported') {
+        const notice =
+          'The saved pane layout of this session could not be read, so its terminals are shown again.'
+        notifyInfo(notice, { key: 'dev-layout-unreadable' })
+        setAnnouncement(notice)
+        if (scope) void showRunningTerminals(scope, saved.runtimeSessionId)
+      }
       const restored = normalizeLayout(createLayoutState<PaneLeaf>(saved.center))
       nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(restored))
       // The files open in the session leaving the screen wait for it to come back.
@@ -4006,6 +4113,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       }
                       guestPath={browseCheckoutId() ? undefined : sandboxGuestPath()}
                       guestPending={!browseCheckoutId() && sandboxGuestPending()}
+                      manageFileEntries={!showsSandboxFiles()}
+                      indexOnly={showsSandboxFiles()}
+                      allowStagedCommit
+                      changeGuestIndex={showsSandboxFiles() ? changeSandboxIndex : undefined}
                       sessionWorktreeId={filesWorktreeId()}
                       projectSelected={Boolean(selectedProject()) && !fixtureMode()}
                       location={browseCheckoutId() ? undefined : selectedLocation()}
@@ -4022,6 +4133,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         const sessionId = selectedSession()
                         const guest = !browseCheckoutId() && sandboxGuestFor(sessionId)
                         openFileInEditorLeaf(guest ? { ...file, guestSessionId: sessionId } : file)
+                      }}
+                      onRenamed={({ worktreeId, from, to }) => {
+                        const sessionId = selectedSession()
+                        const guest = !browseCheckoutId() && sandboxGuestFor(sessionId)
+                        renameEditorFiles({
+                          ownerId: guest && sessionId ? sessionId : worktreeId,
+                          from,
+                          to,
+                        })
                       }}
                       onCollapse={() => setFilesSection({ open: false })}
                       parts={fileSourceControlParts}

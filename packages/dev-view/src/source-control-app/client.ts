@@ -239,7 +239,8 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
           op('timeline', pullRequestId),
           { pullRequestId, limit: 100 },
           pr(pullRequestId),
-          10
+          // Oldest first: stopping early would leave out the newest.
+          100
         )
       ).toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
     commits: (pullRequestId: string) =>
@@ -404,27 +405,29 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
 
 export type ScmClient = ReturnType<typeof createScmClient>
 
-/** The most pages of open pull requests one repository read follows (50 each). */
-const OPEN_PAGES = 4
+/** The pages of open pull requests one repository read follows (50 each) until older are asked for. */
+export const OPEN_PAGES = 4
 
 /**
- * A repository's open pull requests, most recently updated first, across pages: one page alone
+ * A repository's pull requests in one state, most recently updated first, across pages: one page alone
  * leaves the viewer's older ones and the reviews asked of them out of every list. `more` says the
  * list is a lower bound, because the cap was reached or a later page failed; a failed first page
  * rejects.
  */
-export async function readOpenPullRequests(
+export async function readRequestPages(
   client: Pick<ScmClient, 'summaries'>,
-  repoId: string
+  repoId: string,
+  state: 'open' | 'closed' | 'merged',
+  pages: number
 ): Promise<Readonly<{ items: readonly GitHubPullRequestSummary[]; more: boolean }>> {
-  const first = await client.summaries(repoId, 'open')
+  const first = await client.summaries(repoId, state)
   // By id: one updated between two page reads can be on both.
   const items = new Map(first.items.map((item) => [item.id, item]))
   let cursor = first.nextCursor
-  for (let page = 1; cursor && page < OPEN_PAGES; page += 1) {
+  for (let page = 1; cursor && page < pages; page += 1) {
     let next
     try {
-      next = await client.summaries(repoId, 'open', cursor)
+      next = await client.summaries(repoId, state, cursor)
     } catch {
       break
     }

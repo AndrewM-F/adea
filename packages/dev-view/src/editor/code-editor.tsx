@@ -62,8 +62,16 @@ import {
   type TextPreviewKind,
 } from './file-preview'
 import { FilePreview } from './file-preview-view'
-import { dropEditorDraft, editorDraft, keepEditorDraft } from './editor-drafts'
 import {
+  dropEditorDraft,
+  editorDraft,
+  editorDraftKey,
+  keepEditorDraft,
+  storeSoon,
+  trackOpenEditor,
+} from './editor-drafts'
+import {
+  editorDocumentKey,
   joinDocument,
   savesSettled,
   saveInTurn,
@@ -155,15 +163,18 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     untrack(() => initialEditorCas(props.identity))
   )
   // The same file open in another pane is the same document (editor-sync.ts).
-  const documentScope = props.runtime.preferenceScope?.()
-  const documentKey =
-    `${documentScope?.accountId ?? ''}\u0000${documentScope?.workspaceId ?? ''}\u0000` +
-    `${documentScope?.runtimeNodeId ?? ''}\u0000${props.guestSessionId ?? props.worktree.worktreeId}\u0000${props.relativePath}`
-  const draftKey = untrack(() => `${props.sessionId ?? ''}\u0000${documentKey}`)
+  const documentKey = editorDocumentKey(props.runtime.preferenceScope?.(), {
+    worktreeId: props.worktree.worktreeId,
+    relativePath: props.relativePath,
+    guestSessionId: props.guestSessionId,
+  })
+  const draftKey = untrack(() => editorDraftKey(props.sessionId, documentKey))
   /** The text kept when this tab's session left the screen, until an editor shows it. */
   const keptDraft = () => (untrack(() => props.restoreUnsaved) ? editorDraft(draftKey) : undefined)
   const [dirty, setDirty] = createCurrentSignal(keptDraft() !== undefined)
   const [readOnlyReason, setReadOnlyReason] = createCurrentSignal<string>()
+  /** The file is gone from the disk; the text shown is all there is of it here. */
+  const [deleted, setDeleted] = createCurrentSignal(false)
   const [notice, setNotice] = createSignal<string | undefined>()
   const [status, setStatus] = createCurrentSignal<'loading' | 'ready' | 'failed'>('loading')
   const [previewText, setPreviewText] = createSignal<string | undefined>()
@@ -211,15 +222,19 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       setDirty(mirror()?.getText() !== text)
       // Another pane saved this file and recorded its own evidence.
       savedText = text
+      setDeleted(false)
     },
   })
+  const stopTracking = trackOpenEditor({ draftKey, held })
 
   // Autosave follows the Settings choice live; it never writes a file with nothing to save, one in
   // a conflict (that needs the person's choice), or one that is read-only.
   const autosave: AutosaveController = createAutosave({
     mode: editorPreferences().autosave,
     delayMs: AUTOSAVE_DELAY_MS,
-    canSave: () => dirty() && !cas().conflict && !readOnlyReason() && mirror() !== undefined,
+    canSave: () =>
+      // Writing would bring a deleted file back, which is the person's to decide.
+      dirty() && !deleted() && !cas().conflict && !readOnlyReason() && mirror() !== undefined,
     save: () => save(),
   })
 
@@ -264,6 +279,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     disposed = true
     autosave.dispose()
     membership.leave()
+    stopTracking()
     // Another pane that shows the file still has the text. A draft no editor has shown yet stays.
     const mine = held()
     if (mine?.dirty && !membership.existing()) keepEditorDraft(draftKey, mine)
@@ -406,6 +422,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       if (!current()) return
       if (!read) return await mount(undefined, current)
       if (purpose === 'follow' && (dirty() || cas().conflict)) return
+      setDeleted(false)
       if (isMediaPreview(previewKind)) {
         setCas(editorCasAfterReload(read.entry.identity))
         revokeMedia()
@@ -494,6 +511,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       onDocChanged: (edited, local) => {
         setDirty(edited)
         setTextVersion((version) => version + 1)
+        storeSoon()
         // Only the pane typed in saves on its own; the other follows its save.
         if (local) autosave.edited()
       },
@@ -626,6 +644,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       savedText = text
       // Typing during the write leaves the file edited: only a still-matching text is clean.
       setDirty(mirror()?.getText() !== text)
+      setDeleted(false)
       setNotice(undefined)
       membership.saved(text, savedIdentity)
       // The tab left the screen during the write: its draft now builds on what was written.
@@ -713,8 +732,20 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   async function followDisk(): Promise<void> {
     await savesSettled(documentKey)
     if (disposed || cas().conflict || status() !== 'ready') return
-    const live = await liveIdentity()
+    const live = await liveIdentity().catch((reply: unknown) => {
+      const code = (reply as { error?: { code?: string } } | undefined)?.error?.code
+      if (code === 'not_found') return undefined
+      throw reply
+    })
     if (disposed) return
+    if (!live) {
+      setDeleted(true)
+      // Saving puts the file back, as it would write a new one; not over one made there since.
+      if (!props.requireContentIdentity) setCas(editorCasAfterOverwritePin(ABSENT_IDENTITY))
+      return
+    }
+    // Back as the person knows it, or made anew: with edits here, the save finds out.
+    setDeleted(false)
     const pinned = cas().pinnedIdentity
     const handle = mirror()
     if (live.mtimeNs !== pinned.mtimeNs || live.size !== pinned.size) {
@@ -744,6 +775,11 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         <Show when={dirty() && !props.onDirtyChange}>
           <span class="dev-files__badge">edited</span>
         </Show>
+        <Show when={deleted()}>
+          <span class="dev-terminal-muted" role="status">
+            {readOnlyReason() ? 'deleted on disk' : 'deleted on disk, Save puts it back'}
+          </span>
+        </Show>
         <Show when={readOnlyReason()}>
           <span class="dev-terminal-muted">read-only — {readOnlyReason()}</span>
         </Show>
@@ -771,7 +807,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
             size="icon-sm"
             tooltip="Save file"
             aria-label="Save file"
-            disabled={!dirty() || !!readOnlyReason()}
+            disabled={(!dirty() && !deleted()) || !!readOnlyReason()}
             onClick={() => void save()}
           >
             <Save aria-hidden="true" />

@@ -14,6 +14,7 @@ import {
   openEditorTab,
   pinEditorTab,
   rememberRecentFile,
+  renameEditorTabs,
   setEditorTabDirty,
   type EditorTabFile,
 } from '../src/editor/editor-tabs'
@@ -108,4 +109,17 @@ describe('editor tabs', () => {
     for (const path of ['a', 'b', 'a', 'c']) recent = rememberRecentFile(recent, path, 2)
     expect(recent).toEqual(['c', 'a'])
   })
+})
+
+test('a renamed file keeps its tab, and the tab of the file it replaced goes', () => {
+  let state = openEditorTab(EMPTY_EDITOR_TABS, file('src/a.ts'), { pin: true })
+  state = openEditorTab(state, file('src/b.ts'), { pin: true })
+  state = openEditorTab(state, file('src2/a.ts'), { pin: true })
+  state = activateEditorTab(state, key('src/a.ts'))
+  state = renameEditorTabs(state, { ownerId: 'wt-1', from: 'src/a.ts', to: 'src/b.ts' })
+  expect(paths(state)).toEqual(['src/b.ts', 'src2/a.ts'])
+  expect(state.activeKey).toBe(key('src/b.ts'))
+  state = renameEditorTabs(state, { ownerId: 'wt-1', from: 'src', to: 'lib' })
+  expect(paths(state)).toEqual(['lib/b.ts', 'src2/a.ts'])
+  expect(renameEditorTabs(state, { ownerId: 'wt-2', from: 'lib', to: 'x' })).toBe(state)
 })

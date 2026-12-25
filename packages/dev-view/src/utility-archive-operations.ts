@@ -57,6 +57,15 @@ async function executeArchiveOperation<T>(
   return reply.value as T
 }
 
+/** The name of the project folder a session's own folder is, or is a worktree of. */
+function projectFolderOf(folderPath: unknown, executionMode: unknown): string | undefined {
+  if (typeof folderPath !== 'string') return undefined
+  const [project, worktree] = folderPath.split(/[\\/]\.adea[\\/]worktrees[\\/]/)
+  // A worktree kept anywhere else says nothing of its project.
+  if (worktree === undefined && executionMode === 'worktree') return undefined
+  return project?.split(/[\\/]/).findLast(Boolean)
+}
+
 function runtimeSessionFromArchiveRow(
   value: unknown,
   expectedScope: Scope
@@ -74,6 +83,7 @@ function runtimeSessionFromArchiveRow(
     !matchesArchiveScope(value.scope, expectedScope)
   )
     return undefined
+  const folder = projectFolderOf(value.folderPath, value.executionMode)
   return {
     id: value.id,
     projectId: value.projectId,
@@ -88,6 +98,7 @@ function runtimeSessionFromArchiveRow(
       ? { lifecycle: value.lifecycle }
       : {}),
     ...(typeof value.branch === 'string' && value.branch ? { branch: value.branch } : {}),
+    ...(folder ? { projectFolder: folder } : {}),
   }
 }
 

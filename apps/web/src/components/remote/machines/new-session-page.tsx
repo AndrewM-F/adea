@@ -12,7 +12,7 @@ import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
-import { createOnce } from '@adea-ai/workspace-ui/kept-request-keys'
+import { createOnce, keptRequestKeys } from '@adea-ai/workspace-ui/kept-request-keys'
 import {
   readRemoteAgents,
   readRemoteCheckouts,
@@ -210,10 +210,14 @@ function StartOn(props: { host: Host; onStarted: (sessionId: string) => void }) 
         newWorktree: worktree() && canWorktree(),
         ...(wanted === 'shell' ? {} : { prompt: written }),
       }
-      const started = await createOnce(
-        'remote-session',
-        [workspaceId, machine.machineId, { ...wants, checkout: checkout.worktreeId }],
-        (requestKey) => startRemoteSession(workspaceId, machine, { ...wants, requestKey })
+      const content = [workspaceId, machine.machineId, { ...wants, checkout: checkout.worktreeId }]
+      const started = await createOnce('remote-session', content, (requestKey) =>
+        startRemoteSession(workspaceId, machine, {
+          ...wants,
+          requestKey,
+          // The next try is a new session: the machine would answer this key with the one it lost.
+          onTakenBack: () => keptRequestKeys.done('remote-session', content),
+        })
       )
       clearSent(written)
       props.onStarted(started.runtimeSessionId)

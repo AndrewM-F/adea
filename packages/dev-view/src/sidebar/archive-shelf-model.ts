@@ -21,6 +21,8 @@ export type ArchivedSessionSummary = Readonly<{
   worktreeId?: string
   /** The session's own branch when its worktree's is not it (a Sandbox session's guest branch). */
   branch?: string
+  /** The project folder it worked in, by name: what a removed project is still called. */
+  projectFolder?: string
   /** How the session last stood before it was archived (`completed`, `failed`, ...). */
   lifecycle?: string
 }>

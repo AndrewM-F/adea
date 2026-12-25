@@ -10,6 +10,7 @@ import {
   parsePiDeviceOctyHost,
   parsePiDeviceRelayFrame,
   parsePiDeviceRelayResponse,
+  PI_DEVICE_RELAY_LONG_TIMEOUT_MS,
   PI_DEVICE_RELAY_TIMEOUT_MS,
   PI_RELAY_CONTENT_KEY_VERSIONS,
   PI_RELAY_SESSION_APPROVAL_LIMIT,
@@ -720,7 +721,8 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
    */
   forwardEffect(
     request: PiDeviceRelayFrame,
-    deviceId: string
+    deviceId: string,
+    waitMs?: number
   ): Effect.Effect<
     | {
         status: number
@@ -732,12 +734,13 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return Effect.gen({ self: this }, function* () {
       const socket = this.current(deviceId)
       if (!socket) return undefined
-      return yield* this.#sendEffect(socket, request)
+      return yield* this.#sendEffect(socket, request, waitMs)
     })
   }
   #sendEffect(
     socket: Socket,
-    request: PiDeviceRelayFrame
+    request: PiDeviceRelayFrame,
+    waitMs: number = this.timeoutMs
   ): Effect.Effect<{ status: number; body: string } | null> {
     return Effect.scoped(
       Effect.gen({ self: this }, function* () {
@@ -773,7 +776,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         })
         return yield* Deferred.await(answer).pipe(
           Effect.timeoutOrElse({
-            duration: this.timeoutMs,
+            duration: waitMs,
             orElse: () => Effect.succeed(null),
           })
         )
@@ -1307,7 +1310,13 @@ export function handleRelayObjectRequestEffect<Socket extends RelaySocket>(
         if (newest === undefined || String(keyringRevision(newest)) !== sealedUnder)
           return Response.json({ code: RELAY_KEYRING_STALE }, { status: 409 })
       }
-      const answer = yield* hub.forwardEffect(frame, device)
+      const answer = yield* hub.forwardEffect(
+        frame,
+        device,
+        request.headers.get('x-pi-relay-wait') === 'long'
+          ? PI_DEVICE_RELAY_LONG_TIMEOUT_MS
+          : undefined
+      )
       if (answer !== undefined || request.headers.get('x-pi-relay-queue') !== '1')
         return answered(frame.id, answer)
       const kept = yield* hub.enqueueEffect({ deviceId: device, principalId, frame })
@@ -1603,6 +1612,8 @@ export function relayEnvelopeEffect(
     principalId: string
     envelope: string
     queue: boolean
+    /** The session says the command takes long, so its answer is waited for longer. */
+    long?: boolean
     /** Send it only while this is still the newest keyring's revision. */
     keyringRevision?: number
   }>
@@ -1621,6 +1632,7 @@ export function relayEnvelopeEffect(
           'x-pi-relay-device': input.targetDeviceId,
           'x-pi-relay-principal': input.principalId,
           ...(input.queue ? { 'x-pi-relay-queue': '1' } : {}),
+          ...(input.long ? { 'x-pi-relay-wait': 'long' } : {}),
           ...(input.keyringRevision === undefined
             ? {}
             : { 'x-pi-relay-keyring-revision': String(input.keyringRevision) }),
