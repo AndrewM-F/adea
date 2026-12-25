@@ -636,12 +636,8 @@ describe('channel gateway', () => {
       body,
       duplex: 'half',
     } as RequestInit)
-    const result = await Promise.race([
-      gateway.handle(request, () => false),
-      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 100)),
-    ])
-    expect(result).not.toBe('timeout')
-    if (result === 'timeout') return
+    // A handler that waits for the rest of the body never answers, and the test times out.
+    const result = await gateway.handle(request, () => false)
     expect(result.status).toBe(413)
     expect(cancelled).toBe(true)
     expect(pulls).toBe(1)
@@ -667,12 +663,8 @@ describe('channel gateway', () => {
       body,
       duplex: 'half',
     } as RequestInit)
-    const result = await Promise.race([
-      gateway.handle(request, () => false),
-      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 100)),
-    ])
-    expect(result).not.toBe('timeout')
-    if (result === 'timeout') return
+    // A handler that waits for the rest of the body never answers, and the test times out.
+    const result = await gateway.handle(request, () => false)
     expect(result.status).toBe(413)
     expect(cancelled).toBe(true)
   })
@@ -1471,7 +1463,11 @@ describe('channel gateway', () => {
       { event: 'desktop_file_stream', payload: { n: 5 } },
     ])
     disposers[10]!()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    const channelId = new URL(sources[0]!.url, origin).searchParams.get('channel')!
+    await until(
+      () => !gateway.isListening('desktop_file_stream', channelId),
+      'the stream to drop the event'
+    )
     gateway.publish('desktop_file_stream', { n: 6 })
     gateway.publish('git.statusInvalidated', { n: 7 })
     expect(await readFrames(reader, 1)).toEqual([
@@ -1829,6 +1825,11 @@ describe('channel gateway', () => {
     await expect(
       bridge.invoke('local_content_rotate_key', { workspaceId: 'workspace-1' })
     ).rejects.toThrow('local_content_rotation_unavailable')
+    const { reply } = await handshake(bootstrap())
+    const identity = reply as { channelId: string; clientCredentialId: string }
+    authority.registerCommandProvider('dev.capability.snapshot', (command) =>
+      authority.capabilitySnapshot(command.scope, identity)
+    )
     const devReply = await bridge.devExecute({
       schemaVersion: 1,
       operation: 'dev.capability.snapshot',

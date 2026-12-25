@@ -19,6 +19,7 @@ import { join } from 'node:path'
 import { coreTarget, socketSafeTempBase, stageHerdrCore } from '../../scripts/herdr-core.ts'
 import { connectCore } from '../../shell/src/herdr-core/connection'
 import { createCoreHost, type CoreHost } from '../../shell/src/herdr-core/host'
+import type { CoreTerminal } from '../../shell/src/herdr-core/types'
 import pin from '../../shell/src/herdr-core/pin.json' with { type: 'json' }
 import { ADEA_CORE_SESSION, spawnCoreTransport } from '../../shell/src/herdr-core/transport'
 
@@ -121,6 +122,34 @@ export async function startTestCore(options: { shell?: string } = {}): Promise<T
       rmSync(root, { recursive: true, force: true })
     },
   }
+}
+
+/**
+ * Waits out Core's delay before it gives a lost kept terminal a fresh shell: loses a kept terminal
+ * of its own and waits for its fresh shell. Any terminal lost before the call would have its fresh
+ * shell by then too, however slow the machine is.
+ */
+export async function outlastShellRecovery(host: CoreHost): Promise<void> {
+  const connection = host.connection()
+  const { address } = await connection.request<CoreTerminal>('terminal.run', {
+    argv: ['sleep', '600'],
+    cwd: tmpdir(),
+    keep: true,
+  })
+  const pidOtherThan = async (lost: number | undefined) => {
+    const deadline = Date.now() + 20_000
+    for (;;) {
+      const pid = host.terminals().get(address)?.pid
+      if (pid != null && pid !== lost) return pid
+      if (Date.now() > deadline) throw new Error('timed out waiting for the control terminal')
+      await Bun.sleep(10)
+    }
+  }
+  const lost = await pidOtherThan(undefined)
+  process.kill(lost, 'SIGKILL')
+  await pidOtherThan(lost)
+  await connection.request('terminal.kill', { terminal: address })
+  await connection.request('terminal.rm', { terminal: address })
 }
 
 /**

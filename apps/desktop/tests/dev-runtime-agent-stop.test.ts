@@ -15,6 +15,7 @@ import { createAutomationStepWorker } from '../shell/src/pi-device/automation-st
 import { createStdioAcpDriver } from '../shell/src/dev-runtime/harness/acp-stdio-driver'
 import { endProcessTree, processTree } from '../shell/src/dev-runtime/harness/process-tree'
 import { commandFor, okValue } from './fixtures/dev-runtime-commands'
+import { outlastShellRecovery } from './fixtures/real-core'
 import {
   SCOPE,
   addProject,
@@ -34,7 +35,6 @@ const processAlive = (pid: number) => {
 }
 
 const RUN = 'uwr_01K9Z4M2Q8W6T3N5R7V1X0B2CD'
-const OUTLAST_RESTART_MS = 3_000
 
 /**
  * An agent mid-turn that will not leave on a hangup: it runs one command as its child, and one in a
@@ -90,12 +90,14 @@ function workerOn(
   const settings = options.settings ?? {
     value: { v: 1, workspaces: { [SCOPE.workspaceId]: { worktreeId } } } as unknown,
   }
-  const state = { run: 'running' }
+  // The worker asks the host for the run's state every five seconds of its clock.
+  const state = { run: 'running', clockAheadMs: 0 }
   const reports: AutomationStepReport[] = []
   const cancelled: string[] = []
   const logs: string[] = []
   const commands: DevCommand[] = []
   const worker = createAutomationStepWorker({
+    now: () => Date.now() + state.clockAheadMs,
     host: () =>
       ({ workspaceId: SCOPE.workspaceId, ready: () => true }) as unknown as PiDeviceLocalHost,
     log: (line) => logs.push(line),
@@ -143,6 +145,11 @@ describe('stopping an agent ends its processes (adea#446)', () => {
       const pids = await waitFor(() => rig.starts()[0], 'the agent to start', 30_000)
       expect(pids.every(processAlive)).toBe(true)
       step.state.run = 'cancelled'
+      await waitFor(
+        () => step.commands.find((command) => command.operation === 'dev.harness.runs'),
+        'the worker to watch the agent'
+      )
+      step.state.clockAheadMs = 5_000
       await gone(pids, 'the agent and its commands to end')
       await pass
       expect(step.logs.filter((line) => line.includes('did not stop'))).toEqual([])
@@ -153,7 +160,7 @@ describe('stopping an agent ends its processes (adea#446)', () => {
       ).toEqual(['cancelled'])
       expect(step.reports).toEqual([])
       await step.worker.tick()
-      await new Promise((resolve) => setTimeout(resolve, OUTLAST_RESTART_MS))
+      await outlastShellRecovery(rig.app.core.host)
       expect(rig.starts()).toHaveLength(1)
     } finally {
       await rig.dispose()

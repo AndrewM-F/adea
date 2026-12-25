@@ -27,7 +27,12 @@ import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDevRuntimeHost } from '../shell/src/dev-runtime'
 import { channelExecutor, commandFor, okValue } from './fixtures/dev-runtime-commands'
-import { startTestCore, testShellDetection, type TestCore } from './fixtures/real-core'
+import {
+  outlastShellRecovery,
+  startTestCore,
+  testShellDetection,
+  type TestCore,
+} from './fixtures/real-core'
 
 const SHELL_HOST = '127.0.0.1'
 const SHELL_ORIGIN = `http://${SHELL_HOST}:4792`
@@ -306,9 +311,6 @@ function processAlive(pid: number): boolean {
   }
 }
 
-/** Longer than Core's grace delay before it gives a lost kept terminal a fresh shell. */
-const OUTLAST_RESTART_MS = 3_000
-
 async function openShell(shell: Shell, session: { id: string }, primary: Listed) {
   const created = okValue(await createTerminal(shell, session, primary)) as { id: string }
   return { terminalId: created.id, pid: await livePid(shell, created.id) }
@@ -344,7 +346,7 @@ describe('Remove project ends its terminals', () => {
           () => (shell.coreRecord(ended.terminalId) === undefined ? true : undefined),
           `terminal ${ended.terminalId} to be removed from Core`
         )
-      await new Promise((resolve) => setTimeout(resolve, OUTLAST_RESTART_MS))
+      await outlastShellRecovery(shell.core.host)
       // Still gone: no restarted shell in the removed folder, and nothing Core runs there.
       for (const ended of [harness, login]) {
         expect(processAlive(ended.pid)).toBe(false)
@@ -397,7 +399,7 @@ describe('Remove project ends its terminals', () => {
       const otherShell = await openShell(shell, otherSession, removed.primary)
 
       await removeProject(shell, removed, [session])
-      await new Promise((resolve) => setTimeout(resolve, OUTLAST_RESTART_MS))
+      await outlastShellRecovery(shell.core.host)
 
       expect(processAlive(removedShell.pid)).toBe(false)
       expect(shell.coreRecord(removedShell.terminalId)).toBeUndefined()
