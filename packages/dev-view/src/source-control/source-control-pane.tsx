@@ -56,6 +56,7 @@ import { isMacPlatform } from '../keyboard'
 
 import type { DevRuntimeService } from '../platform'
 import { createDebouncedRefresh, createLatest } from '../polling'
+import { createChangeWindow } from './change-window'
 import {
   branchLabel,
   keepStatusEntries,
@@ -151,6 +152,7 @@ import {
 } from '@adea-ai/ui/components/ui/alert-dialog'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
+import { VirtualWindow } from '@adea-ai/ui/components/layout/virtual-window'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import {
   ContextMenu,
@@ -1160,6 +1162,17 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   // List keys (adapted from Terax): the arrows walk the rows, S stages or unstages the focused
   // row and D asks to discard it. Enter and Space stay the row button's own (open the diff).
   let list: HTMLUListElement | undefined
+  // The row that holds focus, by path: a refresh can move it.
+  const [focusedPath, setFocusedPath] = createSignal<string>()
+  const changes = createChangeWindow({
+    count: () => rows().length,
+    pin: () => {
+      const path = focusedPath()
+      return path === undefined ? -1 : rows().findIndex((row) => row.path === path)
+    },
+    scroller: '.dev-sc__scroll',
+  })
+  const mountedRows = createMemo(() => rows().slice(changes.range().start, changes.range().end))
   const rowButtons = () =>
     [...(list?.querySelectorAll<HTMLElement>('[data-sc-row]') ?? [])] as HTMLElement[]
   function onListKeyDown(event: KeyboardEvent): void {
@@ -1169,7 +1182,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const buttons = rowButtons()
     const index = buttons.indexOf(event.target as HTMLElement)
     if (index < 0) return
-    const row = rows()[index]
+    const row = mountedRows()[index]
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       buttons[moveChangeFocus(buttons.length, index, event.key === 'ArrowDown' ? 1 : -1)]?.focus()
@@ -1378,29 +1391,39 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                   <span>{listCheck() === 'checked' ? 'All staged' : 'Stage all'}</span>
                 </div>
               </Show>
-              <ul
-                class="dev-sc__rows"
-                aria-label="Changed files"
-                ref={(element) => {
-                  list = element
-                }}
-                onKeyDown={onListKeyDown}
+              <VirtualWindow
+                class="shrink-0"
+                totalSize={changes.totalSize()}
+                offset={changes.offset()}
               >
-                <For each={rows()}>
-                  {(row) => (
-                    <ChangeRow
-                      row={row}
-                      selected={diffTarget() === row.path}
-                      busy={busy() === 'stage'}
-                      onDiff={() => void showDiff(row.path, row.diffMode)}
-                      onToggleStage={
-                        props.stageFiles === false ? undefined : () => void toggleStage(row)
-                      }
-                      onDiscard={props.indexOnly ? undefined : () => setDiscardTarget(row)}
-                    />
-                  )}
-                </For>
-              </ul>
+                <ul
+                  class="dev-sc__rows"
+                  aria-label="Changed files"
+                  ref={(element) => {
+                    list = element
+                    changes.attach(element)
+                  }}
+                  onKeyDown={onListKeyDown}
+                >
+                  <For each={mountedRows()}>
+                    {(row, index) => (
+                      <ChangeRow
+                        row={row}
+                        position={changes.range().start + index() + 1}
+                        count={rows().length}
+                        selected={diffTarget() === row.path}
+                        busy={busy() === 'stage'}
+                        onFocus={(focused) => setFocusedPath(focused ? row.path : undefined)}
+                        onDiff={() => void showDiff(row.path, row.diffMode)}
+                        onToggleStage={
+                          props.stageFiles === false ? undefined : () => void toggleStage(row)
+                        }
+                        onDiscard={props.indexOnly ? undefined : () => setDiscardTarget(row)}
+                      />
+                    )}
+                  </For>
+                </ul>
+              </VirtualWindow>
             </Show>
           </Show>
           <Show when={notes().length > 0}>
@@ -1774,8 +1797,12 @@ function SectionHead(props: {
  */
 function ChangeRow(props: {
   row: ChangeEntry
+  /** Its place in the whole list, which can hold more rows than are mounted. */
+  position: number
+  count: number
   selected: boolean
   busy: boolean
+  onFocus(focused: boolean): void
   onDiff(): void
   onToggleStage?(): void
   onDiscard?(): void
@@ -1784,6 +1811,10 @@ function ChangeRow(props: {
   return (
     <li
       class="dev-sc__row"
+      onFocusIn={() => props.onFocus(true)}
+      onFocusOut={() => props.onFocus(false)}
+      aria-posinset={props.position}
+      aria-setsize={props.count}
       data-status={props.row.code}
       data-selected={props.selected ? '' : undefined}
     >
