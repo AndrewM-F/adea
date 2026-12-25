@@ -1,8 +1,14 @@
 import { createMemo, createSignal, Match, onCleanup, Switch } from 'solid-js'
 import { useNavigate } from '@tanstack/solid-router'
-import { useAgentListQuery, useArtifactListQuery, useProjectListQuery } from '@adea-ai/data'
+import {
+  useAgentListQuery,
+  useArtifactListQuery,
+  useBoundMessageSend,
+  useProjectListQuery,
+} from '@adea-ai/data'
 import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import {
@@ -14,6 +20,7 @@ import {
   newConversationDraftAfterStart,
   newConversationTitle,
 } from '@adea-ai/workspace-ui/new-conversation-model'
+import { openingRetryDraft, sendOpeningAway } from '@adea-ai/workspace-ui/pending-openings'
 import { DEFAULT_DIRECT_TITLE } from '@adea-ai/workspace-ui/workspace-model'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
@@ -24,6 +31,7 @@ import { RemoteSignedOutError } from '../../../lib/remote-machines'
 import { queueUnsent, useKeptDraft } from '../offline/unsent-messages'
 import { RemotePage } from '../shell/remote-page'
 import { useRemoteShell } from '../shell/remote-shell-context'
+import { keepUnsent } from '../offline/unsent-messages'
 import { AgentPicker } from './agent-picker'
 import { useWorkspaceAccess } from './workspace-access'
 
@@ -81,7 +89,14 @@ function NewConversation(props: Chosen) {
   // One text, whoever it ends up going to: picking another agent keeps it.
   useKeptDraft({ workspaceId: 'any', channelId: NEW_CONVERSATION_DRAFT })
 
-  async function start(workspace: string, started: NewConversationStart) {
+  let made: Readonly<{ workspaceId: string; channelId: string }> | undefined
+  const bindSend = useBoundMessageSend(
+    client,
+    () => made?.workspaceId ?? '',
+    () => made?.channelId ?? ''
+  )
+
+  async function start(workspace: string, started: NewConversationStart, left: () => boolean) {
     const { submission } = started
     const known = everyone.latest?.find(
       (entry) => entry.workspaceId === workspace && entry.agent.id === started.agentId
@@ -106,12 +121,42 @@ function NewConversation(props: Chosen) {
       submission.bodyText
     )
     if (next !== undefined) store.setDraft(NEW_CONVERSATION_DRAFT, next)
-    remoteOpenings.start({
+    const opening = {
       channelId: channel.id,
       requestedChoices: started.requestedChoices,
       submission,
-    })
+    }
+    remoteOpenings.start(opening)
     refetchConversations()
+    // The person went elsewhere meanwhile: they stay there, and the message goes out all the same.
+    if (left()) {
+      remoteOpenings.taken(channel.id)
+      const conversation = { workspaceId: workspace, channelId: channel.id }
+      made = conversation
+      try {
+        await sendOpeningAway({
+          agent: known?.agent,
+          channel,
+          client,
+          current: () => true,
+          opening,
+          post: bindSend(),
+        })
+        remoteOpenings.settle(channel.id)
+      } catch (error) {
+        // Without a network it waits here, as it would have in its conversation.
+        if (await keepUnsent(conversation, opening, error)) return remoteOpenings.settle(channel.id)
+        const now = workspaceStore.getState()
+        const retry = openingRetryDraft(now.drafts[channel.id] ?? '', submission)
+        if (retry !== undefined) now.setDraft(channel.id, retry)
+        remoteOpenings.returned(channel.id)
+        notifyError('Not sent. Your draft is kept.', {
+          key: `composer-not-sent:${channel.id}`,
+          description: known?.agent.name ?? channel.title,
+        })
+      }
+      return
+    }
     await navigate({
       to: '/agents/$workspaceId/$channelId',
       params: { workspaceId: workspace, channelId: channel.id },
@@ -184,7 +229,7 @@ function NewConversation(props: Chosen) {
                 onDraftChange={(value) =>
                   workspaceStore.getState().setDraft(NEW_CONVERSATION_DRAFT, value)
                 }
-                onStart={(started) => start(workspace, started)}
+                onStart={(started, left) => start(workspace, started, left)}
                 projects={projects.data ?? []}
                 workspaceId={workspace}
               />

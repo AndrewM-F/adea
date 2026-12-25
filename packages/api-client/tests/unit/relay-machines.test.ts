@@ -13,6 +13,7 @@ import {
   soleServingMachine,
   writeOctyHost,
 } from '../../src/relay-machines'
+import { RelaySessionError } from '../../src/relay-session'
 
 const desk = `rnr_${'1'.repeat(26)}`
 const laptop = `rnr_${'2'.repeat(26)}`
@@ -445,5 +446,39 @@ test('a queued command the relay no longer holds is expired and forgotten', asyn
   const queued = await call.call({ method: 'GET', path: '/v1/status' }, { tag: 't' })
   if (queued.state !== 'queued') throw new Error('expected queued')
   await expect(queued.collect()).rejects.toThrow('RELAY_COMMAND_EXPIRED')
+  expect(store.records.size).toBe(0)
+})
+
+test('an answer the network cut off before it opened is collected the next time', async () => {
+  const store = memoryQueue()
+  const session = keepingSession()
+  let online = false
+  let answered: unknown
+  const call = createRelayQueuedDeviceCall({
+    ...options(async () =>
+      Response.json({ queued: true, expiresAt: '2026-10-31T12:15:00.000Z' }, { status: 202 })
+    ),
+    // Opening an answer reads the newest keyring first.
+    session: {
+      ...session,
+      openKept: async (...input: Parameters<typeof session.openKept>) => {
+        if (!online) throw new RelaySessionError('RELAY_KEYRING_UNAVAILABLE')
+        return session.openKept(...input)
+      },
+    } as never,
+    store,
+    respond: async () =>
+      Response.json({ state: 'answered', deviceId: desk, status: 200, result: answered }),
+  })
+  const queued = await call.call({ method: 'GET', path: '/v1/status' }, { tag: 't' })
+  if (queued.state !== 'queued') throw new Error('expected queued')
+  answered = {
+    inReplyTo: queued.commandId,
+    issuedAt: '2026-10-31T12:09:00.000Z',
+    plaintext: JSON.stringify({ status: 200, body: { done: 1 } }),
+  }
+  await expect(queued.collect()).rejects.toThrow('RELAY_UNAVAILABLE')
+  online = true
+  expect((await (await call.resume('t'))?.collect())?.body).toEqual({ done: 1 })
   expect(store.records.size).toBe(0)
 })

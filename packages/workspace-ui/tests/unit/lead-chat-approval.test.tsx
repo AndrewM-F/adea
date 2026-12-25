@@ -557,3 +557,92 @@ test('a child job of the chat’s turn opens in Dev where the host has one', asy
   openInDev()!.click()
   expect(opened).toEqual(['ses_1'])
 })
+
+const stop = () =>
+  document.querySelector<HTMLButtonElement>('[aria-label="Stop the current reply"]')
+
+// Nothing but the queued message was on show, so a stuck reply held the chat until its deadline.
+for (const state of ['running', 'unknown'])
+  test(`a queued message leaves a Stop for the ${state} reply it waits behind`, async () => {
+    const { client } = await queuedChat('local', () => [])
+    dispose?.()
+    document.body.innerHTML = ''
+    const { getLeadTurnStatus } = client as unknown as Record<string, (...args: string[]) => any>
+    const stopped: string[] = []
+    const earlier = () =>
+      turnOf('intent-1', HOST_MESSAGE, stopped.length ? 'cancelling' : state) as never
+    Object.assign(client, {
+      getChannelLeadTurns: async () => ({
+        leadTurns: [
+          { ...turnOf('intent-2', 'message-2', 'blocked'), dispatchId: undefined },
+          earlier(),
+        ],
+      }),
+      getLeadTurnStatus: async (workspace: string, intentId: string) =>
+        intentId === 'intent-1' ? { leadTurn: earlier() } : getLeadTurnStatus!(workspace, intentId),
+      cancelLeadTurn: async (_workspace: string, intentId: string) => {
+        stopped.push(intentId)
+        return { leadTurn: earlier() }
+      },
+    })
+    open(client, { canDecide: true })
+    await until(() => document.body.textContent!.includes('Queued'), 'the queued follow-up')
+    await until(() => stop() !== null, 'the Stop of the earlier turn')
+    stop()!.click()
+    await until(() => stopped.length > 0, 'the stop')
+    expect(stopped).toEqual(['intent-1'])
+  })
+
+test('an undecided reply a message waits behind is read rarely: it asks the person nothing', async () => {
+  const native = { set: globalThis.setInterval, clear: globalThis.clearInterval }
+  const ticks = new Map<unknown, () => void>()
+  globalThis.setInterval = ((run: () => void, ms: number) => {
+    const handle = native.set(() => undefined, 1_000_000)
+    if (ms === 5_000) ticks.set(handle, run)
+    return handle
+  }) as typeof setInterval
+  globalThis.clearInterval = ((handle: Parameters<typeof clearInterval>[0]) => {
+    ticks.delete(handle)
+    native.clear(handle)
+  }) as typeof clearInterval
+  const now = Date.now
+  try {
+    const { client } = await queuedChat('signed-in', undefined, 'EXECUTION_UNAVAILABLE')
+    dispose?.()
+    document.body.innerHTML = ''
+    ticks.clear()
+    const { getLeadTurnStatus } = client as unknown as Record<string, (...args: string[]) => any>
+    const undecided = turnOf('intent-1', HOST_MESSAGE, 'unknown') as never
+    let reads = 0
+    Object.assign(client, {
+      getChannelLeadTurns: async () => ({ leadTurns: [undecided] }),
+      getLeadTurnStatus: async (workspace: string, intentId: string) => {
+        if (intentId !== 'intent-1') return getLeadTurnStatus!(workspace, intentId)
+        reads += 1
+        return { leadTurn: undecided }
+      },
+      cancelLeadTurn: async () => ({ leadTurn: turnOf('intent-1', HOST_MESSAGE, 'cancelling') }),
+    })
+    open(client, { canDecide: true })
+    await until(() => stop() !== null, 'the Stop of the undecided reply')
+    const before = reads
+    const tick = async () => {
+      for (const run of ticks.values()) run()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    for (let count = 0; count < 5; count += 1) await tick()
+    expect(reads).toBe(before)
+    Date.now = () => now() + 31_000
+    await tick()
+    expect(reads).toBe(before + 1)
+    // Once stopped it ends soon, and the message behind it goes: it is read at the usual pace.
+    stop()!.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await tick()
+    expect(reads).toBe(before + 2)
+  } finally {
+    Date.now = now
+    globalThis.setInterval = native.set
+    globalThis.clearInterval = native.clear
+  }
+})

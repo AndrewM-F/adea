@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { LeadTurnEventsError, RelayLeadError } from '@adea-ai/api-client/relay-lead'
+import { MAX_RELAY_INTENT_LIFETIME_MS } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../packages/types/src/device-lead-profile'
 import { recordLeadStep } from '../shell/src/local-agent/lead-record'
@@ -69,6 +70,7 @@ function setup() {
   }
   const logged: string[] = []
   const clock = { now: Date.now() }
+  const paired = [{ id: 'this-mac', name: 'This Mac', usable: true }]
   const delivered: string[] = []
   const prompts = new Map<string, any>()
   const lead = {
@@ -101,6 +103,7 @@ function setup() {
     now: () => new Date(clock.now),
     direct: {
       chosen: () => ({ kind: 'direct', id: 'this-mac' }),
+      machines: () => paired,
       open: async () =>
         ({
           workspaceId: pairing.controlPlaneWorkspaceId,
@@ -119,7 +122,7 @@ function setup() {
     if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
     return result as { handled: true; status: number; body: any }
   }
-  return { local, store, call, host, delivered, prompts, logged, clock }
+  return { local, store, call, host, delivered, prompts, logged, clock, paired }
 }
 
 /**
@@ -692,6 +695,41 @@ test('a follow-up is not held behind a turn whose own host was replaced by a sig
   expect(await local.invoke('turns', 'queued', [second.intentId])).toBe(false)
   // What became of the first turn is not known here, so nothing is said of it.
   expect(store.leadTurn(first.intentId)!.status).toMatchObject({ state: 'running' })
+})
+
+test('a follow-up is not held behind a turn no host can still be running', async () => {
+  // The computer it ran on never came back, and the turn's time has passed.
+  const late = setup()
+  const { channel } = await heldBehindQuestion(late)
+  late.clock.now += MAX_RELAY_INTENT_LIFETIME_MS + 1_000
+  await late.call('POST', `/channels/${channel.id}/messages`, {
+    messageId: 'msg-3',
+    bodySealed: await late.local.content.seal('msg-3', 'prompt', 'say msg-3'),
+    leadTurn: true,
+  })
+  const third = late.store.leadTurnForMessage('msg-3')!
+  await late.local.invoke('turns', 'prepare', [third.intentId]).catch(() => undefined)
+  expect(late.delivered).toEqual([third.intentId])
+
+  // The clock ran a day ahead when the turn was sent, and was set right since.
+  const ahead = setup()
+  const { channel: aheadChannel } = await heldBehindQuestion(ahead)
+  ahead.clock.now -= 24 * 60 * 60_000
+  await ahead.call('POST', `/channels/${aheadChannel.id}/messages`, {
+    messageId: 'msg-3',
+    bodySealed: await ahead.local.content.seal('msg-3', 'prompt', 'say msg-3'),
+    leadTurn: true,
+  })
+  const afterwards = ahead.store.leadTurnForMessage('msg-3')!
+  await ahead.local.invoke('turns', 'prepare', [afterwards.intentId]).catch(() => undefined)
+  expect(ahead.delivered).toContain(afterwards.intentId)
+
+  // The computer it ran on was removed or revoked this one: nothing can read it any more.
+  const removed = setup()
+  const { second } = await heldBehindQuestion(removed)
+  removed.paired[0]!.usable = false
+  await pollFollowUp(removed, second.intentId)
+  expect(removed.delivered).toEqual([second.intentId])
 })
 
 test("a turn is under way on this machine's own host until it ends or its time has passed", async () => {

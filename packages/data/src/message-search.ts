@@ -1,4 +1,4 @@
-import type { OpenedMessage } from '@adea-ai/types'
+import { octyProactiveKindOf, type OpenedMessage } from '@adea-ai/types'
 import type { QueryClient } from '@tanstack/solid-query'
 import { messageKeyChannel } from './query-keys'
 
@@ -64,15 +64,28 @@ export function searchOpenedMessages(
 ): readonly OpenedMessageMatch[] {
   const term = query.trim().normalize('NFC').toLocaleLowerCase()
   if (term.length < 2) return []
-  // The same message can sit in several cached pages; only its newest version counts.
+  // The same message can sit in several cached pages; only its newest version counts, and of that
+  // the copy with its text: a page read before the machine's key arrived can still hold it sealed.
   const latest = new Map<string, OpenedMessage>()
   for (const message of cachedMessages(queryClient, workspaceId)) {
     if (message.workspaceId !== workspaceId) continue
-    if ((latest.get(message.id)?.version ?? -1) < message.version) latest.set(message.id, message)
+    const held = latest.get(message.id)
+    if (
+      !held ||
+      held.version < message.version ||
+      (held.version === message.version && !held.bodyText && message.bodyText)
+    )
+      latest.set(message.id, message)
   }
   const matches: OpenedMessageMatch[] = []
   for (const message of latest.values()) {
     if (message.deleted || !message.bodyText) continue
+    // A suggested task waits in the Tasks list: its text is data, and no transcript row shows it.
+    if (
+      message.sender.kind === 'system' &&
+      octyProactiveKindOf(message.sender.systemId) === 'suggestion'
+    )
+      continue
     if (options.channelId && message.channelId !== options.channelId) continue
     if (options.inChannel && !options.inChannel(message.channelId)) continue
     // An accent can be stored as one code point or two (macOS filenames); both spell one letter.

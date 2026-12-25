@@ -76,6 +76,55 @@ export function mergeChangedReadState(
   return { ...previous, readState }
 }
 
+/** Whether an entry left the server before the cached one: a message or a mark came in between. */
+function olderEntry(
+  answer: ReadStateResponse['readState'][number],
+  cached: ReadStateResponse['readState'][number]
+): boolean {
+  return (
+    cached.latestTopLevelSequence > answer.latestTopLevelSequence ||
+    (cached.updatedAt ?? '') > (answer.updatedAt ?? '') ||
+    (cached.threads ?? []).some((thread) => {
+      const answered = answer.threads.find(
+        ({ threadRootMessageId }) => threadRootMessageId === thread.threadRootMessageId
+      )
+      return (
+        thread.latestSequence > (answered?.latestSequence ?? 0) ||
+        (thread.updatedAt ?? '') > (answered?.updatedAt ?? '')
+      )
+    })
+  )
+}
+
+/**
+ * A read mark's answer, merged into a read state that changed while the mark was out. The answer
+ * may be from before that change, so only the marked conversation is taken from it (every one, for
+ * Mark all read), and not even that when the cached entry is newer: `outdated` then asks for a
+ * read, which alone can say what both the mark and the change left.
+ */
+export function mergeMarkAnswer(
+  previous: ReadStateResponse,
+  channelId: string | undefined,
+  answer: ReadStateResponse
+): Readonly<{ merged: ReadStateResponse; outdated: boolean }> {
+  const cached = new Map(previous.readState.map((entry) => [entry.channelId, entry] as const))
+  const named =
+    channelId === undefined ? answer.readState.map((entry) => entry.channelId) : [channelId]
+  const newer = new Set(
+    answer.readState
+      .filter((entry) => {
+        const known = cached.get(entry.channelId)
+        return known !== undefined && olderEntry(entry, known)
+      })
+      .map((entry) => entry.channelId)
+  )
+  const taken = named.filter((id) => !newer.has(id))
+  return {
+    merged: mergeChangedReadState(previous, taken, answer),
+    outdated: taken.length < named.length,
+  }
+}
+
 function settledIdle(queryClient: QueryClient, workspaceId: string) {
   const query = queryClient
     .getQueryCache()

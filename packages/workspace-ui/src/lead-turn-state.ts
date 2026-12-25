@@ -530,6 +530,9 @@ const queueCode = (machineQueue: ApiLeadTurnMachineQueue) =>
 
 /** What a turn whose status could not be read says. */
 export const LEAD_TURN_READ_FAILED_COPY = 'Status unavailable. Draft kept.'
+/** What a Start, or a Stop, that got no answer says. */
+const START_FAILED_COPY = 'Couldn’t start this turn. Try again.'
+const STOP_FAILED_COPY = 'Couldn’t stop this turn. Try again.'
 
 /** The waits before a start asks for its payer again, after a read that failed at once. */
 export const LEAD_TURN_START_WAITS_MS: readonly number[] = [1_000, 2_000]
@@ -654,7 +657,7 @@ export function createLeadTurnViewController(options: {
       })
     }
   }
-  const fail = (error?: unknown) => {
+  const fail = (error?: unknown, otherwise = LEAD_TURN_READ_FAILED_COPY) => {
     const refusal = leadTurnRefusalState(error)
     update({
       funding: null,
@@ -668,7 +671,7 @@ export function createLeadTurnViewController(options: {
               ? leadTurnMessageConflictCopy(chosenMachineName(options.scope().workspaceId))
               : refusal === LEAD_TURN_MACHINE_AUTHORITY_INVALID
                 ? leadTurnMachineAuthorityCopy(chosenMachineName(options.scope().workspaceId))
-                : LEAD_TURN_READ_FAILED_COPY,
+                : otherwise,
     })
   }
 
@@ -683,7 +686,11 @@ export function createLeadTurnViewController(options: {
       // A turn under way keeps its payer line; one still to start drops it until it is read again.
       funding: leadTurnFollowed(view.turn?.state) ? view.funding : null,
       notice:
-        view.notice === LEAD_TURN_READ_FAILED_COPY || view.machineQueuedUntil ? view.notice : null,
+        view.notice === LEAD_TURN_READ_FAILED_COPY ||
+        view.notice === STOP_FAILED_COPY ||
+        view.machineQueuedUntil
+          ? view.notice
+          : null,
     })
     // Which read failed, and how, for the console and the diagnostics (adea#454: a refresh after a
     // prepare read "Status unavailable" with no trace of why).
@@ -790,7 +797,13 @@ export function createLeadTurnViewController(options: {
       } else if (view.funding || view.payerUnanswered)
         update({ funding: null, payerUnanswered: false })
       readFailures = 0
-      if (view.notice === LEAD_TURN_READ_FAILED_COPY) update({ notice: null })
+      if (
+        view.notice === LEAD_TURN_READ_FAILED_COPY ||
+        // The stop did arrive, or the turn ended by itself.
+        (view.notice === STOP_FAILED_COPY &&
+          (view.turn?.state === 'cancelling' || !leadTurnCanStop({ turn: view.turn, busy: false })))
+      )
+        update({ notice: null })
     } catch (error) {
       if (current(scope)) {
         if (view.payerUnread) update({ payerUnread: false })
@@ -1008,7 +1021,7 @@ export function createLeadTurnViewController(options: {
       if (!current(scope)) return ended('START_SUPERSEDED')
       if (!accepts(started.leadTurn, turn.intentId)) {
         ended('START_ANSWER_REJECTED')
-        fail()
+        fail(undefined, START_FAILED_COPY)
         return
       }
       ended(
@@ -1020,15 +1033,28 @@ export function createLeadTurnViewController(options: {
     } catch (error) {
       const refusal = leadTurnRefusalState(error)
       ended(refusal ?? leadTurnSetupFailure(error, 'START_FAILED'))
-      if (current(scope)) fail(error)
-      // The machine may have started the turn though its answer never came back.
-      if (step === 'start' && refusal === null) lost = error
+      // The machine may have started the turn though its answer never came back: the read below says.
+      if (step === 'start' && refusal === null) {
+        lost = error
+        if (current(scope)) update({ funding: null, notice: null })
+      } else if (current(scope)) fail(error, START_FAILED_COPY)
     } finally {
       finishAction(scope)
     }
     if (lost === undefined || !current(scope)) return
     await refresh()
-    if (current(scope) && view.turn?.state === 'prepared' && !view.notice) fail(lost)
+    if (!current(scope) || view.turn?.state !== 'prepared') return
+    // The read failed as well: whether the turn began is not known.
+    if (readFailures > 0) {
+      if (!view.notice) fail()
+      return
+    }
+    // It did not. The payer just read stays, so the turn can be started again.
+    if (!view.notice) {
+      const { funding } = view
+      fail(lost, START_FAILED_COPY)
+      update({ funding })
+    }
   }
 
   async function cancel() {
@@ -1042,12 +1068,12 @@ export function createLeadTurnViewController(options: {
       const result = await read(() => options.port.cancel(scope, turn.intentId))
       if (!current(scope)) return
       if (!accepts(result.leadTurn, turn.intentId)) {
-        fail()
+        fail(undefined, STOP_FAILED_COPY)
         return
       }
       accept(result.leadTurn)
     } catch (error) {
-      if (current(scope)) fail(error)
+      if (current(scope)) fail(error, STOP_FAILED_COPY)
     } finally {
       finishAction(scope)
     }

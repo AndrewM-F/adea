@@ -73,7 +73,7 @@ const eventsOf = (id: string, ended: boolean) =>
 type Session = { id: string; generation: number; ended: boolean }
 
 /** ChatView over a host that keeps each session's draft, its revision and its generation. */
-function mount(first: Session, other?: Session) {
+function mount(first: Session, other?: Session, uploadAnswer?: Promise<void>) {
   const sessions = new Map([first, ...(other ? [other] : [])].map((entry) => [entry.id, entry]))
   const drafts = new Map<string, string>()
   const revisions = new Map<string, number>()
@@ -132,16 +132,19 @@ function mount(first: Session, other?: Session) {
       upload: async (
         identity: { runtimeSessionId: string; generation: number },
         input: { upload: { name: string; mediaType: string } }
-      ) => ({
-        ...identity,
-        attachmentId: FILE_ID,
-        name: input.upload.name,
-        mediaType: input.upload.mediaType,
-        byteLength: 5,
-        state: 'available',
-        digestSha256: 'a'.repeat(64),
-        createdAt: '2026-12-04T00:00:00.000Z',
-      }),
+      ) => {
+        await uploadAnswer
+        return {
+          ...identity,
+          attachmentId: FILE_ID,
+          name: input.upload.name,
+          mediaType: input.upload.mediaType,
+          byteLength: 5,
+          state: 'available',
+          digestSha256: 'a'.repeat(64),
+          createdAt: '2026-12-04T00:00:00.000Z',
+        }
+      },
       remove: async () => {},
     },
     draftRevision: (id: string) => revisions.get(id) ?? 0,
@@ -268,15 +271,52 @@ test('text written over a sent message in another visit is kept', async () => {
   expect(view.field().value).toBe('run the tests, then lint')
 })
 
-test('a message with a file goes to the session it was written in, though its restart took a while', async () => {
-  const view = mount(ended('session-a'), live('session-b'))
-  await settle()
-  const picker = view.host.querySelector<HTMLInputElement>('input[type="file"]')!
+const chooseFile = (host: HTMLElement) => {
+  const picker = host.querySelector<HTMLInputElement>('input[type="file"]')!
   Object.defineProperty(picker, 'files', {
     configurable: true,
     value: [new File(['notes'], 'notes.txt', { type: 'text/plain' })],
   })
   picker.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+test('a message sent right after choosing its file waits for the file', async () => {
+  const upload = Promise.withResolvers<void>()
+  const view = mount(live('session-a'), live('session-b'), upload.promise)
+  await settle()
+  view.type('read this')
+  // In the same moment, before the file was even read.
+  chooseFile(view.host)
+  view.enter()
+  await settle()
+  expect(view.sends).toEqual([])
+  view.show('session-b')
+  await settle()
+  upload.resolve()
+  await settle()
+  expect(view.sends).toEqual([{ id: 'session-a', text: 'read this', files: [FILE_ID] }])
+})
+
+test('a message whose file could not be stored is not sent without it', async () => {
+  const upload = Promise.withResolvers<void>()
+  const view = mount(live('session-a'), undefined, upload.promise)
+  await settle()
+  chooseFile(view.host)
+  await settle()
+  view.type('read this')
+  view.enter()
+  await settle()
+  upload.reject(new Error('The connection dropped.'))
+  await settle()
+  expect(view.sends).toEqual([])
+  expect(view.field().value).toBe('read this')
+  expect(view.field().readOnly).toBe(false)
+})
+
+test('a message with a file goes to the session it was written in, though its restart took a while', async () => {
+  const view = mount(ended('session-a'), live('session-b'))
+  await settle()
+  chooseFile(view.host)
   await settle()
   view.type('read this')
   view.enter()

@@ -44,6 +44,11 @@ import { ModelMetadataUnavailable } from '@adea-ai/api-client/model-projections'
 import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
 import { HomeBackupError } from './local-agent/home-backup-format'
 import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
+import {
+  CONTENT_ID_PATTERN,
+  dropDeletedRecords,
+  keptContentRecords,
+} from './content-index-recovery'
 import { removeDeadTemporaries } from './dead-temporaries'
 import { readJsonStateForUpdate } from './json-state-file'
 import { readStateFile } from './state-file'
@@ -131,8 +136,6 @@ const PACKAGE_VERSION = process.env.ADEA_APP_VERSION ?? packagedVersion
 // already mints 128-bit hex ids, so the guard accepts exactly those two
 // shapes. Every handler that turns an id into a filename re-checks the shape
 // first, so a hostile id cannot escape the content directory.
-const CONTENT_ID_PATTERN =
-  /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/
 /** A picker that found no chooser answers `chooserMissing`; any other failure stays a failure. */
 function chooserMissing(error: unknown): { paths: readonly string[]; chooserMissing: true } {
   if (error instanceof FileChooserMissingError) return { paths: [], chooserMissing: true }
@@ -544,6 +547,11 @@ export function createCommandSurface(
      */
     piSpend?: Readonly<{ alert(): unknown }>
     /**
+     * Where the damaged chats store was kept, when this start replaced it (`local_agent_kept_store`).
+     * Told once. Absent, or when nothing was replaced, the command answers null.
+     */
+    keptChats?: () => string | undefined
+    /**
      * Settings › Open at login (`login_item_status`, `login_item_set`, login-item.ts). Absent,
      * status answers unsupported and a change is refused with `login_item_unavailable`.
      */
@@ -874,7 +882,9 @@ export function createCommandSurface(
   }
   function contentIndex(): Record<string, ContentRef> {
     // An index that cannot be read throws: read as empty, the next write would drop every record.
-    const index = (readJsonStateForUpdate(contentIndexFile) ?? {}) as Record<string, ContentRef>
+    // A damaged one is kept aside, and the records still whole in it are used.
+    const index = (readJsonStateForUpdate(contentIndexFile) ??
+      keptContentRecords(contentDir)) as Record<string, ContentRef>
     // Refs written before the rename say `agent_hq_e2ee_sync`; they read as `adea_e2ee_sync`.
     for (const ref of Object.values(index)) {
       const policy = normalizeContentSynchronizationPolicy(ref?.synchronizationPolicy)
@@ -884,6 +894,15 @@ export function createCommandSurface(
   }
   function writeContentIndex(index: Record<string, ContentRef>): void {
     writeFileAtomicSync(contentIndexFile, JSON.stringify(index))
+  }
+  // The app can be stopped between a delete's two writes. Finish it, or the record fails every read.
+  try {
+    const index = contentIndex()
+    if (dropDeletedRecords(contentDir, index)) writeContentIndex(index)
+  } catch (error) {
+    console.warn(
+      `[local-content] unfinished deletes stay until the next start: ${error instanceof Error ? error.message : 'unreadable'}`
+    )
   }
 
   // Workspace memory (docs/specs/local-content.md "Workspace memory"): the
@@ -1435,7 +1454,7 @@ export function createCommandSurface(
       if (!ref) throw new Error('local_content_revision_conflict')
       localContentRefInWorkspace(ref, workspaceId)
       requireContentRevision(ref, input.expectedRevision)
-      // The file first: stopped in between, its record still names it and the delete can be repeated.
+      // The file first: stopped in between, its record still names it and the next start drops it.
       rmSync(join(contentDir, `${id}.sealed`), { force: true })
       delete index[id]
       writeContentIndex(index)
@@ -1716,6 +1735,7 @@ export function createCommandSurface(
       return options.selfRelaySessions.register(fingerprint)
     },
     pi_spend_alert: () => options?.piSpend?.alert() ?? null,
+    local_agent_kept_store: () => options?.keptChats?.() ?? null,
     // The personal workspace's conversations, served by this machine (local-agent/service.ts).
     local_agent_request: async (args) => {
       const agent = localAgent

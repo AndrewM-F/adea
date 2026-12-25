@@ -19,6 +19,7 @@ import {
   type PiRelaySessionApproval,
 } from '@adea-ai/types/pi-device-relay'
 
+import { isRecord } from './record.js'
 import { unwrapSyncContentKeys, type SyncContentKey } from './device-sync.js'
 
 /** This browser's relay signing key. The private half is a non-extractable WebCrypto key. */
@@ -98,7 +99,12 @@ export const KEPT_KEYRING_MS = 60_000
 const URGENT_READ = { method: 'GET', priority: 'high' } as const
 
 export class RelaySessionError extends Error {
-  constructor(readonly code: 'RELAY_PRIMARY_CHANGED' | 'RELAY_SESSION_NOT_APPROVED') {
+  constructor(
+    readonly code:
+      | 'RELAY_PRIMARY_CHANGED'
+      | 'RELAY_SESSION_NOT_APPROVED'
+      | 'RELAY_KEYRING_UNAVAILABLE'
+  ) {
     super(code)
     this.name = 'RelaySessionError'
   }
@@ -518,12 +524,20 @@ export function createRelaySession(options: {
     /**
      * Opens the machine's answer to a kept command, after a reload too: the return key unwraps only
      * under this session's key and command id, and the answer must come from the target machine in
-     * the newest keyring this session trusts.
+     * the newest keyring this session trusts. `RELAY_KEYRING_UNAVAILABLE` when that keyring could
+     * not be read, which says nothing about the answer; a refusal to read it is thrown as it came.
      */
     async openKept(kept: RelayKeptCommand, result: unknown): Promise<RelayKeptAnswer> {
       const current = await record()
       if (!current.primary) throw new RelaySessionError('RELAY_SESSION_NOT_APPROVED')
-      const keyring = await trusted(current, await storedKeyring())
+      const stored = await storedKeyring().catch((error: unknown) => {
+        const status = isRecord(error) && typeof error.status === 'number' ? error.status : 0
+        // Asked again, a refusal stays one, and each time costs the server a read. Signed out or
+        // too soon is not one.
+        if (status >= 400 && status < 500 && status !== 401 && status !== 429) throw error
+        throw new RelaySessionError('RELAY_KEYRING_UNAVAILABLE')
+      })
+      const keyring = await trusted(current, stored)
       const unwrapped = JSON.parse(
         new TextDecoder().decode(
           await crypto.subtle.decrypt(

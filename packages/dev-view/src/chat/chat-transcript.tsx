@@ -106,7 +106,7 @@ import {
   ChatHistoryRail,
   type ChatHistoryRailItem,
 } from './chat-history-rail'
-import { CallAlert, CallLine, kindIcon } from './chat-calls'
+import { CallAlert, CallLine, createLineOpen, kindIcon } from './chat-calls'
 import { ResultLine } from './chat-results'
 import { chatTranscriptActionDisabledReason } from './transcript-availability'
 import { observeVisibleReply, type ReplyPaintTarget } from './model/renderer-first-reply'
@@ -183,7 +183,7 @@ export type ChatTranscriptProps = Readonly<{
    * step on its own line. Approvals, questions, results and errors show at every detail.
    */
   detail?: OutputDetail
-  /** Leave each turn's answer out: the host shows the reply as a message of its own. */
+  /** Leave the answer out: the host shows the reply as a message of its own. */
   hideAnswer?: boolean
   /**
    * Hold a long finished reply to its first lines behind "Show more", for a narrow thread where
@@ -746,7 +746,7 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
     planTurnWork(props.turn().entries as readonly WorkEntry[], {
       detail: props.chat.detail ?? 'detailed',
       live: live(),
-      ...(props.chat.hideAnswer ? { hideAnswer: true } : {}),
+      ...(props.chat.hideAnswer ? { hideAnswer: true, continued: !props.last() } : {}),
     })
   )
   const span = createMemo(() => turnWorkSpan(props.turn(), props.occurredAt))
@@ -1338,6 +1338,7 @@ function ActivityLine(props: {
   open?: boolean
   live: () => boolean
 }): JSX.Element {
+  const line = createLineOpen(() => props.open === true)
   return (
     <Show when={props.item()}>
       {(item) => {
@@ -1360,7 +1361,8 @@ function ActivityLine(props: {
           description: inline(),
           status: activityStatus(item()),
           meta: item().state ? STATE_WORDS[item().state!] : undefined,
-          defaultOpen: props.open === true,
+          open: line.open(),
+          onOpenChange: line.set,
           'data-entry-id': item().id,
           'data-event-id': item().id,
           'data-kind': item().kind,

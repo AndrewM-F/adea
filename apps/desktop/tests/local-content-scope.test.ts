@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { afterEach, expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCommandSurface } from '../shell/src/commands'
@@ -169,4 +169,85 @@ test('a ref stored with the pre-Adea synchronized policy reads as adea_e2ee_sync
   expect(JSON.parse(readFileSync(indexFile, 'utf8'))[id].synchronizationPolicy).toBe(
     'adea_e2ee_sync'
   )
+})
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+function start(dir: string) {
+  let active = ''
+  const surface = createCommandSurface(dir, { authorizedWorkspaceId: () => active })
+  return (command: string, args: { input: { workspaceId: string; [key: string]: unknown } }) => {
+    active = args.input.workspaceId
+    return surface(command, args)
+  }
+}
+const createdIn = async (
+  invoke: ReturnType<typeof start>,
+  contentId: string,
+  workspaceId: string
+) =>
+  expect(
+    await invoke('local_content_create', {
+      input: { ...createInput, contentId, workspaceId, plaintext: `text of ${contentId[0]}` },
+    })
+  ).toMatchObject({ ok: true })
+
+test('a delete stopped after its sealed file went is finished at the next start', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-content-scope-'))
+  dirs.push(dir)
+  const kept = 'b'.repeat(32)
+  const before = start(dir)
+  await createdIn(before, id, 'workspace-a')
+  await createdIn(before, kept, 'workspace-a')
+  rmSync(join(dir, 'local-content', `${id}.sealed`))
+
+  const invoke = start(dir)
+  expect(
+    await invoke('local_content_read', { input: { contentId: id, workspaceId: 'workspace-a' } })
+  ).toEqual({ ok: true, value: null })
+  expect(
+    await invoke('local_content_read', { input: { contentId: kept, workspaceId: 'workspace-a' } })
+  ).toMatchObject({ ok: true, value: { plaintext: 'text of b' } })
+  await createdIn(invoke, id, 'workspace-a')
+})
+
+test('a damaged index gives back the records still whole in it, each to its own workspace', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-content-scope-'))
+  dirs.push(dir)
+  const other = 'b'.repeat(32)
+  const cut = 'c'.repeat(32)
+  const gone = 'd'.repeat(32)
+  const before = start(dir)
+  await createdIn(before, id, 'workspace-a')
+  await createdIn(before, gone, 'workspace-a')
+  await createdIn(before, other, 'workspace-b')
+  await createdIn(before, cut, 'workspace-a')
+  const contentDir = join(dir, 'local-content')
+  const text = readFileSync(join(contentDir, 'index.json'), 'utf8')
+  writeFileSync(join(contentDir, 'index.json'), text.slice(0, text.indexOf(`"${cut}"`) + 60))
+  rmSync(join(contentDir, `${gone}.sealed`))
+
+  const invoke = start(dir)
+  const read = (contentId: string, workspaceId: string) =>
+    invoke('local_content_read', { input: { contentId, workspaceId } })
+  expect(await read(id, 'workspace-a')).toMatchObject({
+    ok: true,
+    value: { plaintext: 'text of a' },
+  })
+  expect(await read(other, 'workspace-b')).toMatchObject({
+    ok: true,
+    value: { plaintext: 'text of b' },
+  })
+  // Another workspace's record stays its own, a lost record is nobody's, a deleted one stays gone.
+  expect(await read(other, 'workspace-a')).toMatchObject({ ok: false })
+  expect(await read(cut, 'workspace-a')).toEqual({ ok: true, value: null })
+  expect(await read(gone, 'workspace-a')).toEqual({ ok: true, value: null })
+  expect(existsSync(join(contentDir, `${cut}.sealed`))).toBe(true)
+  // The next change saves them with it.
+  await createdIn(invoke, 'e'.repeat(32), 'workspace-a')
+  expect(
+    Object.keys(JSON.parse(readFileSync(join(contentDir, 'index.json'), 'utf8'))).toSorted()
+  ).toEqual([id, other, 'e'.repeat(32)].toSorted())
 })

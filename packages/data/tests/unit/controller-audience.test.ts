@@ -28,6 +28,10 @@ const channel = (id: string): ChannelSummary => ({
   isPrimaryProjectChannel: false,
 })
 
+const refuse = (status: number) => async () => {
+  throw Object.assign(new Error('Workspace unavailable'), { status })
+}
+
 function mount(
   initialChannels: readonly ChannelSummary[],
   overrides: Partial<Record<keyof AgentHqApiClient, unknown>> = {}
@@ -323,6 +327,32 @@ if (isServer) {
       await tick()
       await tick()
       await mounted.controller.channelActions.rename(mounted.controller.channels[0]!, 'New name')
+    } finally {
+      mounted.close()
+    }
+  })
+
+  test('deleting a conversation another window already deleted is done, not failed', async () => {
+    let read: () => Promise<unknown> = refuse(404)
+    const mounted = mount([channel('topic')], {
+      // As the server answers both once a conversation is archived.
+      archiveChannel: refuse(404),
+      getChannel: () => read(),
+    })
+    const remove = () =>
+      mounted.controller.channelActions.archive(mounted.controller.channels[0]!).then(
+        () => 'deleted',
+        () => 'failed'
+      )
+    try {
+      await tick()
+      await tick()
+      expect(await remove()).toBe('deleted')
+      // Still there, or not known to be gone: the delete did fail.
+      read = async () => ({ channel: channel('topic') })
+      expect(await remove()).toBe('failed')
+      read = refuse(503)
+      expect(await remove()).toBe('failed')
     } finally {
       mounted.close()
     }

@@ -156,8 +156,10 @@ async function sendWhileRunning(
   steer: 'delivered' | 'refused' | 'lost',
   failPosts = 0,
   opened: Accessor<boolean> = () => true,
+  over: Record<string, unknown> = {},
   host = workspace(steer, failPosts)
 ) {
+  Object.assign(host.client, over)
   const [draft, setDraft] = createSignal('')
   const surface = () => (
     <ConversationSurface
@@ -245,7 +247,7 @@ test('a message sent while the turn waits on a question answers it and starts no
       return {}
     },
   })
-  await sendWhileRunning('delivered', 0, () => true, host)
+  await sendWhileRunning('delivered', 0, () => true, {}, host)
   expect(answered).toHaveLength(1)
   expect(answered[0]).toMatchObject({
     requestId,
@@ -331,6 +333,76 @@ test('that holds when the conversation was left and opened again in between', as
   await wait(50)
   await send()
   expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: false }])
+})
+
+const choice = (hex: string) => ({
+  connectionRef: `mconn_${hex.repeat(32)}`,
+  providerModel: `model-${hex}`,
+})
+const connection = (hex: string) => ({
+  ...choice(hex),
+  revision: 1,
+  provider: 'test',
+  accountRef: 'test-account',
+  authKind: 'api_key',
+  fundingSource: 'byo_api',
+  status: 'active',
+  models: [
+    {
+      providerModel: `model-${hex}`,
+      readiness: { ready: true, reasonCode: 'READY', remedy: null },
+    },
+  ],
+})
+
+test('a message whose answer was lost is sent again with the model it asked for', async () => {
+  const target = {
+    location: 'local_device',
+    harness: 'pi_durable',
+    harnessVersion: '1.1.0',
+    providerBinding: 'pi_durable_models',
+  }
+  let defaultHex = 'a'
+  const requested: unknown[] = []
+  const [opened, setOpened] = createSignal(true)
+  const host = await sendWhileRunning('refused', 0, opened, {
+    listModelConnections: async () => ({
+      availability: 'available',
+      target,
+      canManage: true,
+      connections: [connection('a'), connection('b')],
+    }),
+    getWorkspaceModelDefaults: async () => ({
+      availability: 'available',
+      defaults: { revision: 1, lead: choice(defaultHex) },
+    }),
+    resolveWorkspaceModelSelection: async (
+      _workspaceId: string,
+      { override }: { override: { connectionRef: string } }
+    ) => ({
+      selection: {
+        ...override,
+        target,
+        selectionRef: override.connectionRef.replace('mconn_', 'msel_'),
+        selectionRevision: 1,
+      },
+    }),
+    // The server keeps the message, and its answer never arrives.
+    createMessage: async (_w: string, _c: string, body: { requestedModelSelections?: unknown }) => {
+      requested.push(body.requestedModelSelections)
+      throw new Error('offline')
+    },
+  })
+  host.endRun()
+  setOpened(false)
+  await settle()
+  // Another window sets another default model before the draft is sent again.
+  defaultHex = 'b'
+  setOpened(true)
+  await wait(50)
+  await send()
+  const first = { lead: { selectionRef: `msel_${'a'.repeat(32)}`, selectionRevision: 1 } }
+  expect(requested).toEqual([first, first])
 })
 
 /** Voice mode on this computer, whose engine the test speaks through. */

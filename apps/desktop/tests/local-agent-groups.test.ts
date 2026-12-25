@@ -98,13 +98,15 @@ function setup(options: { sessions?: boolean; unanswered?: () => boolean } = {})
   dirs.push(dir)
   const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
   const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
-  const store = openLocalAgentStore(join(dir, 'groups.sqlite'))
+  const storeFile = join(dir, 'groups.sqlite')
+  const store = openLocalAgentStore(storeFile)
   const { relay, cloud, answer } = fakeRelay()
   const received: any[] = []
+  const webhook = { answer: async () => 200 }
   const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
     expect(String(url)).toBe(WEBHOOK)
     received.push(JSON.parse(String(init?.body)))
-    return new Response('{}', { status: 200 })
+    return new Response('{}', { status: await webhook.answer() })
   }) as typeof fetch
   const secrets = new Map<string, string>()
   // The Pi host: a session that keeps each conversation (or an older one that does not), and
@@ -168,7 +170,19 @@ function setup(options: { sessions?: boolean; unanswered?: () => boolean } = {})
     await local.externalAgents!.tick()
     await local.externalAgents!.tick()
   }
-  return { local, store, call, settle, relay, answer, received, delivered, pairing }
+  return {
+    storeFile,
+    local,
+    store,
+    call,
+    settle,
+    relay,
+    answer,
+    received,
+    webhook,
+    delivered,
+    pairing,
+  }
 }
 
 /** Octy, a named Pi agent and a linked Grok Bot, and a group with all three. */
@@ -523,6 +537,37 @@ describe('a group on this machine', () => {
     expect((await messagesOf(context, group.id)).map((message) => message.id)).toEqual(['msg-1'])
   })
 
+  test('a message to a linked agent that could not be handed over is not kept without it', async () => {
+    const context = setup()
+    const { grok, group } = await groupOfThree(context)
+    const direct = (
+      await context.call('POST', '/channels', { kind: 'direct_agent', agentId: grok.id })
+    ).body.channel
+    const inGroup = () => post(context, group.id, 'msg-g', 'In the group', [grok.id])
+    const alone = async () =>
+      context.call(
+        'POST',
+        `/channels/${direct.id}/messages`,
+        {
+          messageId: 'msg-d',
+          bodySealed: await context.local.content.seal('msg-d', 'prompt', 'On its own'),
+          leadTurn: true,
+        },
+        { 'Idempotency-Key': 'msg-d' }
+      )
+    // The app stops, or the disk is full, between the message and its hand-over.
+    const file = new Database(context.storeFile)
+    file.exec(
+      "CREATE TRIGGER full BEFORE INSERT ON external_agent_deliveries BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+    )
+    for (const send of [inGroup, alone]) await expect(send()).rejects.toThrow('disk full')
+    file.exec('DROP TRIGGER full')
+    file.close()
+    for (const send of [inGroup, alone]) expect((await send()).status).toBe(201)
+    await context.settle()
+    expect(context.received.map(({ text }) => text)).toEqual(['In the group', 'On its own'])
+  })
+
   test('a send repeated while the first still waits on the machine is the same message', async () => {
     const context = setup()
     const { octy, group } = await groupOfThree(context)
@@ -578,6 +623,59 @@ describe('a group on this machine', () => {
     })
     await context.local.invoke('turns', 'prepare', [octySecond!.intentId]).catch(() => null)
     expect(await context.local.invoke('turns', 'queued', [octySecond!.intentId])).toBe(false)
+  })
+
+  test('one damaged address or fact does not close a conversation or stop its agent', async () => {
+    const context = setup()
+    const { octy, researcher, group } = await groupOfThree(context)
+    for (const text of ['Cites primary sources', 'Writes in French'])
+      await context.call(
+        'POST',
+        `/agents/${researcher.id}/memory`,
+        { text },
+        { 'Idempotency-Key': text }
+      )
+    await post(context, group.id, 'msg-1', 'Kick off', [octy.id])
+    await post(context, group.id, 'msg-2', 'Your view?', [researcher.id])
+    const file = new Database(context.storeFile)
+    file.exec("UPDATE message_addresses SET agent_ids = '[\"half' WHERE message_id = 'msg-1'")
+    file.exec(
+      "UPDATE agent_memory SET text_sealed = substr(text_sealed, 1, 9) WHERE idempotency_key = 'Writes in French'"
+    )
+    file.close()
+    expect((await messagesOf(context, group.id)).map(({ id }) => id)).toEqual(['msg-1', 'msg-2'])
+    expect((await context.call('GET', `/channels/${group.id}/turns`)).body.turns).toHaveLength(1)
+    const { memory } = (await context.call('GET', `/agents/${researcher.id}/memory`)).body
+    expect(memory.map(({ text }: { text: string }) => text)).toEqual(['Cites primary sources'])
+    const [turn] = context.store.messageLeadTurns('msg-2')
+    await context.local.invoke('turns', 'prepare', [turn!.intentId]).catch(() => null)
+    expect(context.delivered.map(({ intentId }) => intentId)).toEqual([turn!.intentId])
+  })
+
+  test('a damaged message beside an answer does not hide the answer', async () => {
+    const context = setup()
+    const { grok, group } = await groupOfThree(context)
+    await post(context, group.id, 'msg-1', 'Kick off', [grok.id])
+    await context.settle()
+    await context.answer(context.received[0]!.claim, 'Ready.', 'r-1')
+    await context.settle()
+    await context.call(
+      'POST',
+      `/channels/${group.id}/messages`,
+      {
+        messageId: 'msg-2',
+        bodySealed: await context.local.content.seal('msg-2', 'body', 'And then?'),
+        replyToMessageId: 'msg-1',
+      },
+      { 'Idempotency-Key': 'msg-2' }
+    )
+    const file = new Database(context.storeFile)
+    file.exec("UPDATE messages SET sender = '{\"kind\":' WHERE id = 'msg-2'")
+    file.close()
+    const { turns } = (await context.call('GET', `/channels/${group.id}/turns`)).body
+    expect(turns).toMatchObject([{ state: 'responded', responseMessageId: expect.any(String) }])
+    // Sent again after its response was lost, it is still that message.
+    expect((await post(context, group.id, 'msg-2', 'And then?', [])).status).toBe(200)
   })
 
   test("a host that does not answer keeps the turn waiting, never out of its conversation's session", async () => {
@@ -776,6 +874,45 @@ describe('a group on this machine', () => {
     })
     // Its delivery is keyed by the message and the agent, and the relay was given that key.
     expect([...context.relay.deliveries.keys()].some((key) => key.startsWith('group:'))).toBe(true)
+  })
+
+  test('stopping a message to a linked agent holds while an earlier one is being sent', async () => {
+    const context = setup()
+    const { grok, group } = await groupOfThree(context)
+    // Each request waits for its answer. The second and third are queued while the first is out.
+    let reply = (_status: number) => {}
+    context.webhook.answer = () => new Promise((resolve) => (reply = resolve))
+    const sent = async (count: number) => {
+      const deadline = Date.now() + 2_000
+      while (context.received.length < count && Date.now() < deadline) await Bun.sleep(5)
+    }
+    for (const id of ['msg-1', 'msg-2', 'msg-3']) await post(context, group.id, id, id, [grok.id])
+    await sent(1)
+    const first = context.local.externalAgents!.tick()
+    await Bun.sleep(5)
+    reply(200)
+    await first
+    const second = context.local.externalAgents!.tick()
+    await sent(2)
+    await Bun.sleep(5)
+    const read = async () => (await context.call('GET', `/channels/${group.id}/turns`)).body.turns
+    for (const turn of (await read()).slice(1))
+      await context.call(
+        'POST',
+        `/channels/${group.id}/turns/${encodeURIComponent(turn.id)}/cancel`,
+        {}
+      )
+    // The provider refuses the second, already on its way when it was stopped.
+    context.webhook.answer = async () => 200
+    reply(429)
+    await second
+    await context.settle()
+    expect(context.received.map(({ text }) => text)).toEqual(['msg-1', 'msg-2'])
+    expect((await read()).map(({ state }: any) => state)).toEqual([
+      'dispatching',
+      'cancelled',
+      'cancelled',
+    ])
   })
 
   test('a direct message is kept with its turn or its delivery, or not at all, so a retry is answered', async () => {

@@ -1486,7 +1486,9 @@ export function createRelayLeadClient(
         try {
           delivered = await collected(handover)
         } catch (error) {
-          await prepare.withdraw().catch(() => false)
+          // Still kept, it was only not read this time: both go on waiting for the machine.
+          if (!(await options.queued.resume(intentTag(intentId))))
+            await prepare.withdraw().catch(() => false)
           throw error
         }
         if (delivered.state === 'queued') return { state: 'queued', expiresAt: prepare.expiresAt }

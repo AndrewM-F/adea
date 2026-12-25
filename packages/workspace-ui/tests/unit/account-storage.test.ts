@@ -349,6 +349,7 @@ const DEVICE_KEYS: ReadonlySet<string> = new Set([
   'adea.dev.terminal.toolbar.v1',
   'adea.guest-link.v1',
   'adea.octy-welcome',
+  'adea:pane-focus-mode:v1',
   'adea.remote.dev.alerts',
   // About this computer's own workspace, whoever signs in.
   'adea.roam.usable-once',

@@ -7,6 +7,7 @@
 //   ADEA. The person's own `sbx` settings still apply to sandboxes they start themselves.
 // - Only stable verbs are used: create, run -d, exec, stop, rm --force, port, cp, inspect, ls.
 import { spawn } from 'node:child_process'
+import { homedir } from 'node:os'
 
 import {
   findExecutable,
@@ -89,6 +90,9 @@ export function findSbx(facts: HostFacts = readHostFacts()): string | undefined 
 /** Starts a Sandbox CLI command with the same restricted environment for streaming and bounded calls. */
 export function spawnSbx(executable: string, args: readonly string[], facts: HostFacts) {
   return spawn(executable, args, {
+    // The first call can start Docker's own background service, which outlives the app: in the
+    // app's folder it would stop updates on Windows.
+    cwd: homedir(),
     env: sbxChildEnv(facts),
     stdio: ['pipe', 'pipe', 'pipe'],
     shell: false,

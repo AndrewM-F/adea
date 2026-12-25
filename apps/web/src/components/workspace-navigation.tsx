@@ -2002,11 +2002,17 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // The workspace switcher in the top bar switches through the same helper the
   // `?workspace=` links use, so a click and a link authorize and reset context
   // identically. The sidebar only reports its breadcrumb path.
-  const breadcrumbHostFor = (id: WorkspaceAppId) =>
-    breadcrumbHost(
-      () => appBreadcrumbs()[id],
-      (crumbs) => setAppBreadcrumbs((previous) => ({ ...previous, [id]: crumbs }))
-    )
+  const breadcrumbHostFor = (id: WorkspaceAppId): WorkspaceNavHost => {
+    const { promptLinks } = props.services
+    return {
+      ...breadcrumbHost(
+        () => appBreadcrumbs()[id],
+        (crumbs) => setAppBreadcrumbs((previous) => ({ ...previous, [id]: crumbs }))
+      ),
+      // Links go where prompt links do: the cloud origin, never the desktop window's loopback one.
+      ...(promptLinks ? { linkOrigin: () => new URL(promptLinks.webUrl('')).origin } : {}),
+    }
+  }
 
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
   const newConversationOpen = useWorkspaceState((state) => state.newConversationOpen)
@@ -2725,6 +2731,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   onSettled(() => {
     const requested = currentSearch()
     if (requested.app || requested.view || typeof window === 'undefined') return
+    // A link to a conversation or a task asks for it, though it names no view; Home would drop it.
+    if (requested.channel || requested.task) return
     if (homeOpensOnLaunch(() => window.localStorage)) openHome(true)
   })
 

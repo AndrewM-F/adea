@@ -285,6 +285,19 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       const read = await channels.refetch({ cancelRefetch: false })
       return currentSelectionAuthority(authority) ? settledData(read) : undefined
     },
+    /** When the conversation list was last read. */
+    get channelsReadAt() {
+      return channels.dataUpdatedAt
+    },
+    /**
+     * Reads the conversation list again. Nothing when that read failed, or the workspace or who is
+     * in it changed meanwhile.
+     */
+    rereadChannels: async (): Promise<readonly ChannelSummary[] | undefined> => {
+      const authority = selectionAuthority()
+      const read = await channels.refetch()
+      return read.isSuccess && currentSelectionAuthority(authority) ? settledData(read) : undefined
+    },
     client: client(),
     createAgent: (input: Parameters<typeof createAgent.mutateAsync>[0]) =>
       createAgent.mutateAsync(input).then((response) => response.agent),

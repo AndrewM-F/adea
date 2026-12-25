@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnCoreTransport } from './transport'
 
@@ -70,3 +70,26 @@ for (const { name, setup, afterWrite } of disconnectCases) {
     7_000
   )
 }
+
+// Core inherits the helper's working folder and outlives the app. On Windows a folder that a process
+// works in can't be renamed, so Core in the app's folder made every update fail as "still in use".
+test.skipIf(process.platform === 'win32')('Core does not start in the app folder', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'adea-core-transport-'))
+  const binary = join(directory, 'helper')
+  writeFileSync(binary, '#!/bin/sh\nprintf "%s|" "$(pwd -P)"\nexec sleep 30\n', { mode: 0o700 })
+  const transport = spawnCoreTransport({ binary, env: { PATH: '/usr/bin:/bin' } })
+  try {
+    const printed = Promise.withResolvers<void>()
+    let stdout = ''
+    const decoder = new TextDecoder()
+    transport.onData((bytes) => {
+      stdout += decoder.decode(bytes, { stream: true })
+      if (stdout.endsWith('|')) printed.resolve()
+    })
+    await waitFor(printed.promise, 'printed its folder')
+    expect(stdout).toBe(`${realpathSync(homedir())}|`)
+  } finally {
+    transport.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

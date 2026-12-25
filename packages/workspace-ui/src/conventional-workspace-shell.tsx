@@ -80,14 +80,14 @@ import type { RoamChatHost, RoamChatOps } from './roam/chat-host'
 import { RoamPane } from './roam/pane-surface'
 import { createReplacedChats } from './roam/replaced-chats'
 import { RoamRouteProvider, type RoamRoute } from './roam/route'
-import { createRoamHost, openRoamSession, type RoamOpened } from './roam/session-host'
+import { createRoamHost, type RoamOpened } from './roam/session-host'
 import {
   createPendingOpenings,
   openingRetryDraft,
   sendOpeningAway,
   type PendingOpening,
 } from './pending-openings'
-import { composerFailureMessage } from './message-composer'
+import { composerFailureMessage, WorkspaceSwitchedError } from './message-composer'
 import { WorkspaceError } from './workspace-states'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { useViewActive, ViewActiveProvider } from './view-active'
@@ -717,6 +717,13 @@ export function ConventionalWorkspaceShell(props: {
   const [deletingIds, setDeletingIds] = createSignal<ReadonlySet<string>>(new Set())
   const notDeleted = (channels: readonly ChannelSummary[]) =>
     channels.filter(({ id }) => !deletingIds().has(id))
+  // The details close with their conversation, or they would open again over the next one.
+  createEffect(
+    () => dialog() === 'details' && !controller.selectedChannel,
+    (gone) => {
+      if (gone) setDialog(null)
+    }
+  )
   /** An Agent card's Open chat: its ongoing conversation, or a new one addressed to it. */
   const openAgentChat = async (agentId: string) => {
     // Before the list has loaded there is no telling whether the Agent has a conversation.
@@ -753,7 +760,8 @@ export function ConventionalWorkspaceShell(props: {
       () => openings.settle(channel.id),
       (error: unknown) => {
         openings.failed(channel.id)
-        notifyError(composerFailureMessage(error), {
+        const switched = controller.workspaceId !== channel.workspaceId
+        notifyError(composerFailureMessage(switched ? new WorkspaceSwitchedError() : error), {
           key: `composer-not-sent:${channel.id}`,
           description: agent?.name ?? channel.title,
         })
@@ -792,17 +800,25 @@ export function ConventionalWorkspaceShell(props: {
     if (!octyRunsHere(workspaceId)) return false
     const { createChatHost } = await import('./roam/chat-host')
     chatHost ??= createChatHost(undefined, keptHost)
-    const started = await chatHost.start(
-      workspaceId,
-      roam as unknown as RoamConnection<RoamChatOps>,
-      start
-    )
+    const stayed = () => controller.workspaceId === workspaceId
+    const started = await chatHost
+      .start(workspaceId, roam as unknown as RoamConnection<RoamChatOps>, start)
+      .catch((error: unknown) => {
+        throw stayed() ? error : new WorkspaceSwitchedError()
+      })
     // The workspace changed meanwhile: nothing may start in the one now shown.
-    if (controller.workspaceId !== workspaceId) return true
+    if (!stayed()) {
+      if (started) return true
+      throw new WorkspaceSwitchedError()
+    }
     if (!started) return false
     clearStartedDraft(true, start)
-    // Who has gone elsewhere finds it in the list.
-    if (!left()) openRoamSession(workspaceId, started)
+    // Who has gone elsewhere finds it in the list. Not left, the page already shows; if it is kept
+    // behind Kanban, Kanban stays.
+    if (!left() && roamHost.roam()) {
+      setNewConversation(false)
+      roamHost.open({ kind: 'session', ...started })
+    }
     return true
   }
   const startConversation = async (start: NewConversationStart, left: () => boolean) => {
@@ -817,23 +833,32 @@ export function ConventionalWorkspaceShell(props: {
       return
     }
     if (await startOnRoam(start, left)) return
-    const channel = start.groupAgentIds
-      ? await controller.startGroup(start.groupAgentIds, {
-          requestId: `group:${start.submission.idempotencyKey}`,
-          title: newConversationTitle(start.submission.bodyText),
-        })
-      : await controller.startAgentTopic(
-          start.agentId,
-          {
-            ...topicFor(start),
-            ...(start.projectId ? { projectId: start.projectId } : {}),
-          },
-          () => !left()
-        )
-    // Nothing returned means the workspace changed while the topic was created: the draft now
-    // shown belongs to the new workspace, so it is left alone.
-    clearStartedDraft(Boolean(channel), start)
-    if (!channel) return
+    const home = controller.workspaceId
+    const channel = await (
+      start.groupAgentIds
+        ? controller.startGroup(start.groupAgentIds, {
+            requestId: `group:${start.submission.idempotencyKey}`,
+            title: newConversationTitle(start.submission.bodyText),
+          })
+        : controller.startAgentTopic(
+            start.agentId,
+            {
+              ...topicFor(start),
+              ...(start.projectId ? { projectId: start.projectId } : {}),
+            },
+            () => !left()
+          )
+    ).catch((error: unknown) => {
+      throw controller.workspaceId === home ? error : new WorkspaceSwitchedError()
+    })
+    // Nothing returned means the workspace, or who is in it, changed while the topic was created:
+    // the message has not gone, so the person is told. In the same workspace the draft stays, and
+    // sending it again asks for the same conversation.
+    if (!channel)
+      throw controller.workspaceId === home
+        ? new Error('Who is in the workspace changed before the message was sent.')
+        : new WorkspaceSwitchedError()
+    clearStartedDraft(true, start)
     changeAttachments(NEW_CONVERSATION_DRAFT, (ids) =>
       ids.filter((id) => !start.submission.artifactIds.includes(id))
     )
@@ -910,15 +935,21 @@ export function ConventionalWorkspaceShell(props: {
         event.target instanceof HTMLInputElement ||
         event.target instanceof HTMLTextAreaElement ||
         (event.target instanceof HTMLElement && event.target.isContentEditable)
+      const targetDialog =
+        event.target instanceof HTMLElement
+          ? event.target.closest('[role="dialog"], [role="alertdialog"]')
+          : null
+      const targetInOpenDialog = targetDialog?.hasAttribute('data-open') === true
       const targetInClosingDialog =
-        dialog() === null &&
-        event.target instanceof HTMLElement &&
-        Boolean(event.target.closest('[role="dialog"]'))
+        dialog() === null && targetDialog !== null && !targetInOpenDialog
       const editable = editableTarget && !targetInClosingDialog
       if (!event.defaultPrevented && matchShortcut(event, 'app.search')) {
         event.preventDefault()
         setDialog('search')
       }
+      // The rest act on the conversation, which an open dialog covers. The narrow window's sheet
+      // shows the list they walk.
+      if (targetInOpenDialog && !targetDialog?.querySelector('.workspace-agent-sidebar')) return
       if (matchShortcut(event, 'agent.search-conversation') && shownConversation() && !editable) {
         event.preventDefault()
         setDialog('conversation-search')
@@ -1037,6 +1068,30 @@ export function ConventionalWorkspaceShell(props: {
       url.searchParams.delete(key)
     window.history.replaceState(null, '', url)
   }
+  // A linked conversation the list does not name: the list may be older than the conversation, so it
+  // is read once more before the link is called stale. After a failed read the link waits for the
+  // next answered one.
+  let linkLookup: string | undefined
+  let lookingUpLink = false
+  const lookUpLinked = async (channelId: string, readAt: number): Promise<void> => {
+    const lookup = `${channelId} ${readAt}`
+    if (lookingUpLink || linkLookup === lookup) return
+    linkLookup = lookup
+    lookingUpLink = true
+    const listed = await controller.rereadChannels().finally(() => {
+      lookingUpLink = false
+    })
+    const query: WorkspaceDeepLink = untrack(() => (active() ? deepLinkQuery() : {}))
+    // Another link came while this one was looked up.
+    if (query.channel && query.channel !== channelId)
+      return lookUpLinked(query.channel, controller.channelsReadAt)
+    if (!listed) return
+    linkLookup = undefined
+    if (!query.channel || listed.some(({ id }) => id === channelId)) return
+    if (query.workspace && query.workspace !== controller.workspaceId) return
+    notifyError('This conversation is no longer available', { key: 'conversation-link' })
+    consumeDeepLink()
+  }
   createEffect(
     () =>
       // A hidden view leaves links to the one showing; it applies them when shown.
@@ -1046,6 +1101,7 @@ export function ConventionalWorkspaceShell(props: {
             workspaceId: controller.workspaceId,
             channels: controller.channels,
             channelsLoaded: controller.channelsLoaded,
+            channelsReadAt: controller.channelsReadAt,
             tasks: boardTasks(),
             taskFailure: unlistedTask()?.read
               ? unlistedTaskFailure({
@@ -1104,7 +1160,10 @@ export function ConventionalWorkspaceShell(props: {
         notifyError('This conversation is no longer available', { key: 'channel-link' })
       } else if (taskId && !channelId && taskFailure) {
         notifyError(taskFailure, { key: 'task-link' })
-      } else return
+      } else {
+        if (channelId) void lookUpLinked(channelId, input.channelsReadAt)
+        return
+      }
       // Consume the deep link: it applies once. Leaving the params in the URL
       // would re-select the stale destination every time the channel list
       // changes and re-runs this effect.
@@ -1545,6 +1604,7 @@ export function ConventionalWorkspaceShell(props: {
                         }
                         onStart={startConversation}
                         projects={controller.projects}
+                        refreshAgents={controller.refreshAgents}
                         promptLinkUrl={promptLinkUrl()}
                         voice={services()?.voice}
                         workspaceId={controller.workspaceId!}
@@ -1749,7 +1809,7 @@ export function ConventionalWorkspaceShell(props: {
             <WorkspaceSearchDialog
               agents={controller.agents}
               artifacts={controller.artifacts}
-              channels={controller.channels}
+              channels={notDeleted(controller.channels)}
               client={controller.client}
               onChannelIntent={prefetchChannelMessages}
               onClose={() => setDialog(null)}

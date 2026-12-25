@@ -10,6 +10,7 @@ import {
   type DevRuntimeStatus,
 } from '../shell/src/dev-runtime/channel/identity-commands'
 import { DevAuthorityError } from '../shell/src/dev-runtime/authority'
+import { createFullDiskRetry } from '../shell/src/dev-runtime/full-disk-retry'
 import type { DesktopIdentityAuthority } from '../shell/src/dev-runtime/channel/identity'
 
 const identity = { onBindingChanged: () => () => undefined } as unknown as DesktopIdentityAuthority
@@ -70,5 +71,35 @@ describe('desktop_dev_runtime_status', () => {
     )
     expect(localDataProblem(new DevAuthorityError('not_found', 'store'))).toBeUndefined()
     expect(localDataProblem(new Error('corrupt_state'))).toBeUndefined()
+  })
+
+  test('a start on a full disk is tried again once there is room, a damaged store never', () => {
+    let room = false
+    let starts = 0
+    let failure: unknown = new DevAuthorityError('unavailable', 'disk full')
+    const retry = createFullDiskRetry({
+      directory: '/unused',
+      hasRoom: () => room,
+      compose: () => {
+        starts += 1
+        retry.ended(failure)
+      },
+    })
+    retry.ended(failure)
+    retry.retry()
+    expect([starts, retry.waiting()]).toEqual([0, true])
+    room = true
+    // Still failing with room to spare: another cause, so it stops.
+    for (let asked = 0; asked < 10; asked += 1) retry.retry()
+    expect([starts, retry.waiting()]).toEqual([3, false])
+
+    retry.ended()
+    retry.ended(failure)
+    failure = undefined
+    retry.retry()
+    expect([starts, retry.waiting()]).toEqual([4, false])
+    retry.ended(new DevAuthorityError('corrupt_state', 'store'))
+    retry.retry()
+    expect([starts, retry.waiting()]).toEqual([4, false])
   })
 })

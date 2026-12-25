@@ -458,6 +458,25 @@ describe('selection generation fencing', () => {
   )
 })
 
+test('a shell waiting for room on a full disk is asked again until its runtime starts', async () => {
+  const answers: unknown[] = [
+    { status: 'unavailable', reason: 'corrupt_state', retrying: true },
+    { status: 'unavailable', reason: 'corrupt_state', retrying: true },
+    { status: 'ready' },
+  ]
+  let asked = 0
+  install(flakyShell('unused', 0, () => answers[asked++]).bridge)
+  const runtime = createDesktopDevRuntimeService({
+    expectedWorkspaceId: WORKSPACE_A,
+    faultRetryMs: 1,
+  })
+  await runtime.ready
+  expect(runtime.state()).toEqual({ status: 'unavailable', reason: 'corrupt_state' })
+  await until(() => runtime.state().status === 'ready')
+  await settle(10)
+  expect(asked).toBe(3)
+})
+
 test('startup refuses paired cloud identity and never clears its binding', async () => {
   const calls: string[] = []
   const selector = createDesktopDevScopeSelector({

@@ -36,7 +36,7 @@ import { roamSessionAt } from '../../lib/remote-roam-conversations'
 import { remoteTaskPath, remoteTasksSignedOut } from '../../lib/remote-tasks'
 import { useViewerOwnsWorkspace } from '../../lib/workspace-owner'
 import { onReconnect } from '../../lib/offline/refetch'
-import { isOffline } from '../../lib/offline/status'
+import { isOffline, offlineNow, reconnectCount } from '../../lib/offline/status'
 import { isUnsent } from '../../lib/offline/unsent'
 import lazyComponent from '../lazy-component'
 import { AgentPicker } from './agents/agent-picker'
@@ -147,7 +147,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
   onReconnect(() => void queryClient.invalidateQueries())
   // Read settled: a list still on its way would take the whole frame with it (`settledData`).
   const channel = () => settledData(channels)?.find((entry) => entry.id === props.channelId)
-  const { workspace, refetchWorkspace, access, ready } = useWorkspaceAccess(
+  const { workspace, refetchWorkspace, access, ready, machineRead } = useWorkspaceAccess(
     () => props.workspaceId,
     () => channel() !== undefined
   )
@@ -173,6 +173,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
       access() !== 'needs_approval' &&
       channel() !== undefined &&
       !remoteOpenings.pending(props.channelId),
+    machineRead,
     () =>
       remoteOpenings.pending(props.channelId)
         ? (remoteOpenings.toSend(props.channelId) ?? remoteOpenings.unacknowledged(props.channelId))
@@ -228,10 +229,18 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
     }
   )
   createEffect(
+    // A list kept from before says nothing about a newer conversation: looked for again once back.
     () =>
-      channels.isSuccess && !channel() && looked() !== props.channelId ? props.channelId : null,
+      channels.isSuccess && !channel() && looked() !== props.channelId
+        ? `${reconnectCount()} ${props.channelId}`
+        : null,
     (missing) => {
-      if (missing) void channels.refetch().finally(() => setLooked(missing))
+      if (!missing) return
+      const { channelId } = props
+      // Back online, everything is read again already: this waits for that read, not for another.
+      void channels.refetch({ cancelRefetch: false }).finally(() => {
+        if (!offlineNow()) setLooked(channelId)
+      })
     }
   )
 
@@ -289,7 +298,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
           when={
             workspace.error ||
             channels.isLoadingError ||
-            (isOffline() && !channel() && channels.failureCount > 0)
+            (isOffline() && !channel() && (channels.isSuccess || channels.failureCount > 0))
           }
         >
           <EmptyState

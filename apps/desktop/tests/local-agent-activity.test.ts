@@ -102,11 +102,17 @@ function setup(now?: () => Date) {
         }) as never,
     },
   })
-  const call = async (method: string, path: string, body?: unknown) => {
+  const call = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    headers?: Record<string, string>
+  ) => {
     const result = await local.request({
       method,
       path: `${base}${path}`,
       ...(body === undefined ? {} : { body }),
+      ...(headers ? { headers } : {}),
     })
     if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
     return result as { handled: true; status: number; body: any }
@@ -131,8 +137,29 @@ async function runningTurn(context: ReturnType<typeof setup>) {
     state: 'running',
     dispatchId: 'dsp-1',
   })
+  context.changed.length = 0
   return { channel, turn }
 }
+
+test('a message sent in one window is announced to the others, and a retry of it is not', async () => {
+  const context = setup()
+  const octy = (await context.call('GET', '/agents/lead')).body.lead
+  const channel = (
+    await context.call('POST', '/channels', { kind: 'direct_agent', agentId: octy.id })
+  ).body.channel
+  const path = `/channels/${channel.id}/messages`
+  const body = {
+    messageId: 'msg-1',
+    bodySealed: await context.local.content.seal('msg-1', 'prompt', 'go'),
+    leadTurn: true,
+  }
+  const headers = { 'idempotency-key': 'key-1' }
+  expect((await context.call('POST', path, body, headers)).status).toBe(201)
+  expect(context.changed).toEqual([channel.id])
+  expect((await context.call('POST', path, body, headers)).status).toBe(200)
+  expect((await context.call('POST', path, { messageId: 'msg-2' })).status).toBe(400)
+  expect(context.changed).toEqual([channel.id])
+})
 
 describe('Octy turn updates', () => {
   test('a failed turn is announced once, with its agent and conversation and no content', async () => {
@@ -213,6 +240,59 @@ describe('Octy turn updates', () => {
     )
   })
 
+  test('a turn goes on to its end after its question is answered and its conversation left', async () => {
+    const context = setup()
+    const { channel, turn } = await runningTurn(context)
+    const waiting = { ...context.store.leadTurn(turn.intentId)!.status, state: 'awaiting_input' }
+    context.store.saveLeadTurnStatus(turn.intentId, waiting)
+    const sealed = await context.local.content.sealField('msg-1', 'answer', 'Blue it is.')
+    context.host.answerQuestion = async () => ({ status: 'accepted' }) as never
+    // The host still says it waits just after the answer, then runs, then finishes.
+    let reads = 0
+    context.host.status = async () => {
+      reads += 1
+      const status =
+        reads === 1
+          ? { state: 'awaiting_input' }
+          : { state: 'completed', result: { output: { sealed } } }
+      return { data: status, answer: answerOf('pi-durable.lead.status', 200, { data: { status } }) }
+    }
+    const pages = [
+      { events: [{ kind: 'question.requested' }, { kind: 'question.resolved' }], nextSeq: 2 },
+      { events: [], nextSeq: 2, complete: true },
+    ]
+    context.host.events = async () => ({ complete: false, ...pages.shift() })
+    await context.local.invoke('events', 'answerQuestion', [
+      { dispatchId: 'dsp-1', messageId: 'msg-1', requestId: 'q-1', answers: ['Blue'] },
+    ])
+    const deadline = Date.now() + 4_000
+    while (!context.changed.length && Date.now() < deadline) await Bun.sleep(5)
+    expect(context.changed).toEqual([channel.id])
+    expect(context.store.leadTurn(turn.intentId)!.status.state).toBe('completed')
+  })
+
+  test('an answered turn that asks again is left to the person', async () => {
+    const context = setup()
+    const { turn } = await runningTurn(context)
+    const waiting = { ...context.store.leadTurn(turn.intentId)!.status, state: 'awaiting_input' }
+    context.store.saveLeadTurnStatus(turn.intentId, waiting)
+    context.host.answerQuestion = async () => ({ status: 'accepted' }) as never
+    context.host.status = async () => {
+      const status = { state: 'awaiting_input' }
+      return { data: status, answer: answerOf('pi-durable.lead.status', 200, { data: { status } }) }
+    }
+    let pages = 0
+    context.host.events = async () => {
+      pages += 1
+      return { events: [], nextSeq: 0, complete: false }
+    }
+    await context.local.invoke('events', 'answerQuestion', [
+      { dispatchId: 'dsp-1', messageId: 'msg-1', requestId: 'q-1', answers: ['Blue'] },
+    ])
+    await Bun.sleep(1_300)
+    expect(pages).toBe(1)
+  })
+
   test('a turn left running at the last quit fails when its host can no longer serve it', async () => {
     const context = setup()
     const { channel, turn } = await runningTurn(context)
@@ -227,6 +307,40 @@ describe('Octy turn updates', () => {
     expect(context.events.map(({ kind, link }) => [kind, link?.channelId])).toEqual([
       ['failed', channel.id],
     ])
+  })
+
+  test('a question answered just before the app quit is not still asked after it opens', async () => {
+    const context = setup()
+    const { channel, turn } = await runningTurn(context)
+    context.store.saveLeadTurnStatus(turn.intentId, {
+      ...context.store.leadTurn(turn.intentId)!.status,
+      state: 'awaiting_input',
+    })
+    const sealed = await context.local.content.sealField('msg-1', 'answer', 'Blue it is.')
+    let pages = 0
+    context.host.events = async () => {
+      pages += 1
+      return { events: [], nextSeq: 0, complete: true }
+    }
+    context.host.status = async () => {
+      const status = { state: 'completed', result: { output: { sealed } } }
+      return { data: status, answer: answerOf('pi-durable.lead.status', 200, { data: { status } }) }
+    }
+    await context.call('GET', '/channels')
+    const deadline = Date.now() + 1_000
+    while (!context.changed.length && Date.now() < deadline) await Bun.sleep(5)
+    expect(context.changed).toEqual([channel.id])
+    expect((await context.call('GET', '/lead-turns?state=awaiting_input')).body.leadTurns).toEqual(
+      []
+    )
+    // Once: a question that still waits is not read on every list.
+    context.store.saveLeadTurnStatus(turn.intentId, {
+      ...context.store.leadTurn(turn.intentId)!.status,
+      state: 'awaiting_input',
+    })
+    await context.call('GET', '/channels')
+    await Bun.sleep(20)
+    expect(pages).toBe(1)
   })
 
   test('a conversation archived while its turn runs announces nothing', async () => {
@@ -348,6 +462,42 @@ describe('Octy turn updates', () => {
     await read('awaiting_input', 60_000)
     await read('awaiting_input', 60_000)
     expect(new Set(context.events.map(({ id }) => id)).size).toBe(2)
+  })
+
+  test('a question answered before the app quit is read once its machine is back', async () => {
+    const context = setup()
+    const { channel, turn } = await runningTurn(context)
+    context.store.saveLeadTurnStatus(turn.intentId, {
+      ...context.store.leadTurn(turn.intentId)!.status,
+      state: 'awaiting_input',
+    })
+    let away = 0
+    context.host.events = async () => {
+      away += 1
+      throw new Error('offline')
+    }
+    const wait = globalThis.setTimeout
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) =>
+      wait(run, 0)) as never)
+    try {
+      await context.call('GET', '/channels')
+      await new Promise((resolve) => wait(resolve, 100))
+      // A machine that stays away is not asked for ever.
+      expect(away).toBeGreaterThan(1)
+      expect(away).toBeLessThan(10)
+    } finally {
+      timers.mockRestore()
+    }
+    const sealed = await context.local.content.sealField('msg-1', 'answer', 'Blue it is.')
+    context.host.events = async () => ({ events: [], nextSeq: 0, complete: true })
+    context.host.status = async () => {
+      const status = { state: 'completed', result: { output: { sealed } } }
+      return { data: status, answer: answerOf('pi-durable.lead.status', 200, { data: { status } }) }
+    }
+    await context.call('GET', '/channels')
+    const deadline = Date.now() + 1_000
+    while (!context.changed.length && Date.now() < deadline) await Bun.sleep(5)
+    expect(context.changed).toEqual([channel.id])
   })
 
   test('a slow read from before the turn finished does not set it running again', async () => {

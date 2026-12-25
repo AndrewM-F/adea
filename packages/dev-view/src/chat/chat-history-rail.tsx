@@ -42,14 +42,19 @@ const READING_LINE = 0.3
 const PREVIEW_CHARS = 280
 
 function preview(text: string | undefined): string | undefined {
-  // Plain words: the markdown marks a message's prose carries are not shown in the preview.
-  const flat = text
-    ?.replace(/[`*_#>]+/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim()
+  const flat = text?.replace(/\s+/gu, ' ').trim()
   if (!flat) return undefined
-  return flat.length > PREVIEW_CHARS ? `${flat.slice(0, PREVIEW_CHARS - 1)}…` : flat
+  return flat.length > PREVIEW_CHARS
+    ? `${flat.slice(0, PREVIEW_CHARS - 1).replace(/[\uD800-\uDBFF]$/, '')}…`
+    : flat
 }
+
+/** Markdown marks, not the same characters inside words and sums (`user_id`, `C#`, `a > b`). */
+const MARKS =
+  /`+|\*+(?=\S)|(?<=\S)\*+|(?<![\p{L}\p{N}_])_+(?=\S)|(?<=\S)_+(?![\p{L}\p{N}_])|^\s*(?:#{1,6}|>+)\s/gmu
+
+/** A reply's preview: plain words, without the markdown marks its prose carries. */
+const replyPreview = (text: string | undefined) => preview(text?.replace(MARKS, ''))
 
 function findTarget(scroller: HTMLElement, item: ChatHistoryRailItem): HTMLElement | undefined {
   return (
@@ -226,7 +231,7 @@ export function ChatHistoryRail(props: {
                           {item().kind === 'checkpoint' ? 'Checkpoint' : 'You'}
                         </span>
                         <span class="line-clamp-3 font-medium">{preview(item().text) ?? '…'}</span>
-                        <Show when={preview(item().reply)}>
+                        <Show when={replyPreview(item().reply)}>
                           {(reply) => (
                             <span class="line-clamp-2 text-xs text-muted-foreground">
                               {reply()}

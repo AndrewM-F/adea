@@ -21,6 +21,7 @@ import {
   createTemporaryUserSession,
   createUserWithAuthIdentity,
 } from '../../src/identity'
+import { postGroupChannelMessage } from '../../src/group-channels'
 import { resolveLeadTurnAuthority } from '../../src/lead-turn-runtime'
 import { createLeadTurn, getLatestLeadTurnForChannel } from '../../src/lead-turns'
 import {
@@ -132,6 +133,9 @@ function countingStatements<T extends object>(target: T, tally: { statements: nu
     },
   })
 }
+
+const backendOf = async (transaction: Pick<DatabaseConnection['db'], 'execute'>) =>
+  Number((await transaction.execute(sql`select pg_backend_pid() as pid`))[0]!.pid)
 
 describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () => {
   let connection: DatabaseConnection
@@ -1124,6 +1128,88 @@ describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () =
       .where(eq(temporaryUserSessions.userId, temporary.principal.userId))
     expect(claimed?.by).toBe(account.userId)
   })
+
+  /** Waits until `work` has ended or waits for a lock the backend `holder` has. */
+  async function endedOrWaitingFor(holder: number, work: Promise<unknown>) {
+    let ended = false
+    void work.catch(() => undefined).then(() => (ended = true))
+    for (;;) {
+      if (ended) return 'ended'
+      const [blocked] = await connection.db.execute(
+        sql`select 1 from pg_stat_activity where ${holder}::int = any(pg_blocking_pids(pid)) limit 1`
+      )
+      if (blocked) return 'waiting'
+    }
+  }
+  for (const kind of ['message', 'lead turn', 'group message'] as const)
+    test(`a ${kind} on its way while its guest signs in ends up with the account`, async () => {
+      const { db } = connection
+      const account = (await registered()).principal
+      const start = async () => {
+        const temporary = await guest()
+        const [home] = await ensureBootstrapWorkspaces(db, temporary.principal)
+        const lead = await ensureWorkspaceLead(db, home!.id, temporary.principal)
+        const channel =
+          kind === 'group message'
+            ? await createGroupChannel(db, home!.id, temporary.principal, {
+                idempotencyKey: crypto.randomUUID(),
+                title: 'Guest group',
+              })
+            : await createDirectAgentTopic(db, home!.id, lead.id, temporary.principal, {
+                idempotencyKey: crypto.randomUUID(),
+                title: 'Guest topic',
+              })
+        const idempotencyKey = crypto.randomUUID()
+        const body = sealedBody('note', kind === 'lead turn' ? 'prompt' : 'body')
+        const write = (database: DatabaseConnection['db'], author: UserPrincipalRef) =>
+          kind === 'lead turn'
+            ? createLeadTurn(database, home!.id, channel.id, author, { ...body, idempotencyKey })
+            : kind === 'message'
+              ? createMessage(database, home!.id, channel.id, author, {
+                  ...body,
+                  idempotencyKey,
+                  sender: author,
+                })
+              : postGroupChannelMessage(database, home!.id, channel.id, author, author, {
+                  message: { ...body, idempotencyKey },
+                  mode: 'direct',
+                })
+        const claim = (database: DatabaseConnection['db']) =>
+          claimTemporaryUserSessionForUser(database, {
+            credentialDigest: temporary.credentialDigest,
+            target: account,
+          })
+        const senders = async () =>
+          (await listMessagesForUser(db, home!.id, channel.id, account)).messages.map(
+            ({ sender }) => sender
+          )
+        return { claim, guest: temporary.principal, senders, write }
+      }
+
+      // The message comes first: the sign-in waits for it and takes it along.
+      const first = await start()
+      let claiming: Promise<unknown> | undefined
+      await db.transaction(async (writing) => {
+        await first.write(writing as never, first.guest)
+        claiming = first.claim(db)
+        await endedOrWaitingFor(await backendOf(writing), claiming)
+      })
+      await claiming
+      expect(await first.senders()).toEqual([account])
+
+      // The sign-in comes first: the message is told to ask again, and is saved as the account's.
+      const second = await start()
+      let writing: Promise<unknown> | undefined
+      await db.transaction(async (signingIn) => {
+        await second.claim(signingIn as never)
+        writing = second.write(db, second.guest)
+        await endedOrWaitingFor(await backendOf(signingIn), writing)
+      })
+      await expect(writing!).rejects.toMatchObject({ code: '40001' })
+      expect(await second.senders()).toEqual([])
+      await second.write(db, account)
+      expect(await second.senders()).toEqual([account])
+    })
 
   test('a guest claim moves project, mention and group standing and keeps the account rows', async () => {
     const { db } = connection

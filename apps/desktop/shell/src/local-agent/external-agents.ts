@@ -10,6 +10,8 @@
 // (Standard Webhooks), so message text never passes through Adea's server.
 //
 // Sent is never shown as answered: a provider's 200 means a run started, not that it answered.
+import { randomBytes } from 'node:crypto'
+
 import {
   EXTERNAL_AGENT_CAPABILITIES,
   EXTERNAL_AGENT_CLAIM_LIFETIME_MS,
@@ -31,11 +33,20 @@ import {
 
 import type { ExternalAgentTables, StoredExternalDelivery, StoredExternalLink } from './store'
 
+/** What one connect sends: the key pair its replies are sealed to, and the request's own key. */
+const newConnectRequest = async () => ({
+  keys: await newExternalAgentRecipientKeyPair(),
+  requestKey: randomBytes(32).toString('base64url'),
+})
+type ConnectRequest = Awaited<ReturnType<typeof newConnectRequest>>
+
 /** One authorized call to Adea as the signed-in person; undefined while signed out. */
 export type ExternalAgentCloud = (
   method: 'GET' | 'POST' | 'DELETE',
   path: string,
-  body?: unknown
+  body?: unknown,
+  /** Names the request: sent again under the same key, a create answers what it made. */
+  requestKey?: string
 ) => Promise<Readonly<{ status: number; body: unknown }>>
 
 /** The OS credential store, for the link's reply key and the provider's webhook key. */
@@ -177,8 +188,10 @@ const subscriptionCheckMs = (waitedMs: number) =>
  * first, when answers come, then ever more rarely. An agent may never answer, and a link asked every
  * 3 s all day is more database statements than octy.ink has for everyone.
  */
-const collectEveryMs = (waitedMs: number) =>
-  waitedMs < 10 * MINUTE_MS
+const collectEveryMs = (waited: number) => {
+  // Less than nothing on a clock that was set back: as far off counts as as long.
+  const waitedMs = Math.abs(waited)
+  return waitedMs < 10 * MINUTE_MS
     ? 0
     : waitedMs < HOUR_MS
       ? 15_000
@@ -187,6 +200,11 @@ const collectEveryMs = (waitedMs: number) =>
         : waitedMs < EXTERNAL_AGENT_CLAIM_LIFETIME_MS
           ? 5 * MINUTE_MS
           : HOUR_MS
+}
+
+/** Time since `at`; an instant ahead of a clock that was set back is long ago, never a long wait. */
+const since = (at: number | undefined, now: number) =>
+  at === undefined || at > now ? Infinity : now - at
 
 const replyKeyAccount = (connectionId: string) => `${connectionId}:reply-key`
 const webhookAccount = (connectionId: string) => `${connectionId}:webhook`
@@ -216,8 +234,10 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   const iso = () => now().toISOString()
   const doFetch = options.fetchImpl ?? fetch
   const log = options.log ?? (() => {})
-  /** When a delivery that could not be sent may be tried again. */
-  const retryAt = new Map<string, number>()
+  /** When a delivery could not be sent, and how long to wait before it is tried again. */
+  const retries = new Map<string, Readonly<{ failedAt: number; waitMs: number }>>()
+  /** Messages their provider took whose record could not be written yet: never sent to it again. */
+  const taken = new Set<string>()
   /** Since when the relay could not take a delivery. */
   const relayDownSince = new Map<string, number>()
   /** When each waiting dot was last looked for a subscription. */
@@ -270,11 +290,28 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     ).catch(() => undefined)
   }
 
+  /** Whether a delivery still waits to be sent: the person can stop it while one is being sent. */
+  const stillQueued = (delivery: StoredExternalDelivery) =>
+    store.externalDelivery(delivery.deliveryKey)?.state === 'queued'
+
   async function fail(delivery: StoredExternalDelivery, failureCode: string) {
-    retryAt.delete(delivery.deliveryKey)
+    const queued = stillQueued(delivery)
+    if (queued) settleLocal(delivery, { state: 'failed', failureCode })
+    retries.delete(delivery.deliveryKey)
     relayDownSince.delete(delivery.deliveryKey)
-    settleLocal(delivery, { state: 'failed', failureCode })
+    if (!queued) return
     await settleRemote(delivery, { state: 'failed', failureCode })
+  }
+
+  /** The provider has the message. An answer may already have landed: answered stays answered. */
+  async function sent(delivery: StoredExternalDelivery) {
+    const { deliveryKey } = delivery
+    taken.add(deliveryKey)
+    const current = store.externalDelivery(deliveryKey)
+    if (current?.state === 'queued') settleLocal(current, { state: 'sent' })
+    taken.delete(deliveryKey)
+    retries.delete(deliveryKey)
+    await settleRemote(delivery, { state: 'sent' })
   }
 
   /** Not sent this time: tried again later, until it has been tried too often. */
@@ -282,16 +319,19 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     const attempts = delivery.attempts + 1
     if (attempts >= MAX_ATTEMPTS) return fail({ ...delivery, attempts }, failureCode)
     store.updateExternalDelivery(delivery.deliveryKey, { attempts }, iso())
-    retryAt.set(delivery.deliveryKey, now().getTime() + 2 ** attempts * 1000)
+    retries.set(delivery.deliveryKey, {
+      failedAt: now().getTime(),
+      waitMs: 2 ** attempts * 1000,
+    })
   }
 
   /** The provider was not asked yet: a short outage never fails the message. */
   async function awaitRelay(delivery: StoredExternalDelivery) {
     const at = now().getTime()
-    const since = relayDownSince.get(delivery.deliveryKey) ?? at
-    if (at - since >= RELAY_WAIT_MS) return fail(delivery, 'RELAY_UNAVAILABLE')
-    relayDownSince.set(delivery.deliveryKey, since)
-    retryAt.set(delivery.deliveryKey, at + RELAY_RETRY_MS)
+    const downSince = relayDownSince.get(delivery.deliveryKey) ?? at
+    if (at - downSince >= RELAY_WAIT_MS) return fail(delivery, 'RELAY_UNAVAILABLE')
+    relayDownSince.set(delivery.deliveryKey, downSince)
+    retries.set(delivery.deliveryKey, { failedAt: at, waitMs: RELAY_RETRY_MS })
   }
 
   async function payloadOf(
@@ -340,6 +380,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       settleLocal(delivery, { state: 'cancelled' })
       return
     }
+    if (taken.has(delivery.deliveryKey)) return sent(delivery)
     const cloud = options.cloud()
     if (!cloud) return fail(delivery, 'SIGNED_OUT')
     const group =
@@ -376,7 +417,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     // answered since, so handing the message over again would only run it a second time.
     const known = isRecord(recorded.body) ? recorded.body.delivery : undefined
     if (isRecord(known) && known.state === 'answered') {
-      retryAt.delete(delivery.deliveryKey)
+      retries.delete(delivery.deliveryKey)
       relayDownSince.delete(delivery.deliveryKey)
       settleLocal(delivery, { state: 'sent' })
       return
@@ -419,6 +460,13 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         body: payload,
       }
     }
+    if (!stillQueued(delivery)) return
+    // Until what becomes of it is recorded: a store that takes no write (a full disk) must not have
+    // the provider asked again on every pass.
+    retries.set(delivery.deliveryKey, {
+      failedAt: now().getTime(),
+      waitMs: Math.min((retries.get(delivery.deliveryKey)?.waitMs ?? 1_000) * 2, 5 * MINUTE_MS),
+    })
     relayDownSince.delete(delivery.deliveryKey)
     let response: Response
     try {
@@ -438,14 +486,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     if (link.provider === 'openai_dot' && response.status === 410)
       return fail(delivery, 'SUBSCRIPTION_GONE')
     if (response.status === 413) return fail(delivery, 'MESSAGE_TOO_LARGE')
-    if (response.ok) {
-      retryAt.delete(delivery.deliveryKey)
-      // An answer may already have landed (the run was quick): answered stays answered.
-      const current = store.externalDelivery(delivery.deliveryKey)
-      if (current?.state === 'queued') settleLocal(current, { state: 'sent' })
-      await settleRemote(delivery, { state: 'sent' })
-      return
-    }
+    if (response.ok) return sent(delivery)
     if (response.status === 429) return fail(delivery, 'RATE_LIMITED')
     if (response.status >= 500) return later(delivery, 'WEBHOOK_UNAVAILABLE')
     return fail(delivery, 'WEBHOOK_REFUSED')
@@ -494,7 +535,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   async function watchSubscription(link: StoredExternalLink, cloud: ExternalAgentCloud) {
     const due = now().getTime()
     if (
-      due - (subscriptionCheckedAt.get(link.connectionId) ?? 0) <
+      since(subscriptionCheckedAt.get(link.connectionId), due) <
       subscriptionCheckMs(due - Date.parse(link.createdAt))
     )
       return
@@ -540,7 +581,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   }
 
   function completeReply(delivery: StoredExternalDelivery, replyId: string, late: boolean) {
-    retryAt.delete(delivery.deliveryKey)
+    retries.delete(delivery.deliveryKey)
     changed(store.completeExternalReply(delivery.deliveryKey, replyId, late, iso()))
   }
 
@@ -585,12 +626,14 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       } else if (options.holdReplies) {
         // Acknowledged once the window put it in the chat; until then the relay keeps it, so a
         // restart in between opens it again.
-        if (delivery.state !== 'cancelled')
+        if (delivery.state !== 'cancelled') {
+          // Its hand-over was not confirmed, but it is answered: it is not sent again meanwhile.
+          if (delivery.state === 'queued') settleLocal(delivery, { state: 'sent' })
           await options.appendReply(delivery, opened.text, opened.replyId, {
             relayReplyId: reply.id,
             late: reply.late,
           })
-        else store.rememberReplyAcknowledgement(link.connectionId, reply.id)
+        } else store.rememberReplyAcknowledgement(link.connectionId, reply.id)
         continue
       } else if (delivery.state !== 'cancelled') {
         await options.appendReply(delivery, opened.text, opened.replyId)
@@ -626,6 +669,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
   /** Links being made right now, by connection. */
   const connecting = new Set<string>()
+  /** What each connect whose answer was lost sent, by what the person asked for. */
+  const unanswered = new Map<string, ConnectRequest>()
 
   /** Takes back a link that got no agent: nobody can chat with it, and it counts to the limit. */
   async function takeBack(connectionId: string, cloud: ExternalAgentCloud) {
@@ -644,7 +689,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     for (const delivery of open)
       if (
         delivery.state === 'queued' &&
-        (retryAt.get(delivery.deliveryKey) ?? 0) <= due &&
+        since(retries.get(delivery.deliveryKey)?.failedAt, due) >=
+          (retries.get(delivery.deliveryKey)?.waitMs ?? 0) &&
         (options.canSend?.(delivery) ?? true)
       )
         await send(delivery).catch((error: unknown) =>
@@ -662,10 +708,11 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         await watchSubscription(link, cloud).catch((error: unknown) =>
           log(`external agent: checking a dot's subscription failed: ${String(error)}`)
         )
-    // How long each link's newest message has waited for its answer.
+    // How long each link's newest message has waited for its answer. One tried before may have
+    // reached its agent though this machine never heard so (it slept, or the request timed out).
     const waiting = new Map<string, number>()
     for (const delivery of store.openExternalDeliveries())
-      if (delivery.state === 'sent')
+      if (delivery.state === 'sent' || delivery.attempts > 0)
         waiting.set(
           delivery.connectionId,
           Math.min(
@@ -678,7 +725,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       const waited = waiting.get(link.connectionId)
       if (
         waited !== undefined &&
-        due - (collectedAt.get(link.connectionId) ?? 0) >= collectEveryMs(waited)
+        since(collectedAt.get(link.connectionId), due) >= collectEveryMs(waited)
       ) {
         collectedAt.set(link.connectionId, due)
         await collect(link, cloud).catch((error: unknown) =>
@@ -763,12 +810,37 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       }>
     > {
       const cloud = cloudOrRefuse()
-      const keys = await newExternalAgentRecipientKeyPair()
-      const created = await cloud('POST', '/api/v1/account/external-agents', {
-        provider: input.provider,
-        label: input.label,
-        recipientKey: keys.publicKey,
-      }).catch(() => undefined)
+      const what = JSON.stringify([input.provider, input.label, input.workspaceId])
+      const ask = (request: ConnectRequest) =>
+        cloud(
+          'POST',
+          '/api/v1/account/external-agents',
+          {
+            provider: input.provider,
+            label: input.label,
+            recipientKey: request.keys.publicKey,
+          },
+          request.requestKey
+        ).catch(() => undefined)
+      // A link asked for before may have been made though its answer was lost: the same request
+      // answers it. One revoked since is over, so a new one is asked for.
+      const before = unanswered.get(what)
+      let request = before ?? (await newConnectRequest())
+      unanswered.delete(what)
+      let created = await ask(request)
+      if (
+        before &&
+        created?.status === 201 &&
+        isRecord(created.body) &&
+        (created.body as unknown as ApiExternalAgentConnectionCreated).connection.state ===
+          'revoked'
+      ) {
+        request = await newConnectRequest()
+        created = await ask(request)
+      }
+      if (!created || created.status >= 500 || (created.status === 201 && !isRecord(created.body)))
+        unanswered.set(what, request)
+      const { keys } = request
       if (created?.status === 409) throw new ExternalAgentRefusal(409, 'external_agent_limit')
       if (created?.status !== 201 || !isRecord(created.body)) {
         options.log?.(
@@ -853,7 +925,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
     /**
      * Hands a message posted in the agent's chat to it. Keyed by the message (in a group, by the
-     * message and the agent), so once only.
+     * message and the agent), so once only. It is recorded here, so that it can commit with its
+     * message, and sent by `sendNow` or the next pass.
      */
     deliver(
       agentId: string,
@@ -862,7 +935,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       deliveryKey: string = messageId
     ): ExternalAgentDeliveryView {
       const link = linkOrRefuse(agentId)
-      const delivery = queue(link, {
+      const delivery = record(link, {
         deliveryKey,
         purpose: 'message',
         channelId,

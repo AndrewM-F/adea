@@ -21,7 +21,7 @@ import {
 import { besideDraft, changeAttachments } from '@adea-ai/workspace-ui/composer-keep'
 import { machineSelection } from '@adea-ai/workspace-ui/machine-selection'
 
-import { offlineStore } from '../../../lib/offline/current'
+import { offlineStore, outboxChanges } from '../../../lib/offline/current'
 import { isOffline } from '../../../lib/offline/status'
 import { alreadyArrived, isUnsent } from '../../../lib/offline/unsent'
 import { unsentVerdict, type Submission, type UnsentMessage } from '../../../lib/offline/store'
@@ -48,6 +48,19 @@ export const queueUnsent = (workspaceId: string, channelId: string, typed: Submi
     })
     .catch(() => false)
 
+const isMessage = (message: UnsentMessage) => (entry: UnsentMessage) =>
+  entry.submission.idempotencyKey === message.submission.idempotencyKey
+
+/** Keeps a message that never got an answer, to go out later. False when it was refused or not kept. */
+export async function keepUnsent(
+  { workspaceId, channelId }: Conversation,
+  typed: Submission,
+  error: unknown
+): Promise<boolean> {
+  if (!isUnsent(error)) return false
+  return queueUnsent(workspaceId, channelId, typed)
+}
+
 /**
  * One conversation's messages written without a network (adea#432). Each keeps the key it was first
  * sent with, so one that arrived though its answer was lost is never posted twice. They go out in
@@ -59,6 +72,8 @@ export const queueUnsent = (workspaceId: string, channelId: string, typed: Submi
 export function useUnsentMessages(
   conversation: Conversation,
   ready: () => boolean,
+  /** The workspace's machine was asked for with the server there, so having none means none. */
+  machineRead: () => boolean = () => true,
   opening: () => string | undefined = () => undefined
 ) {
   const { workspaceId, channelId } = conversation
@@ -69,33 +84,50 @@ export function useUnsentMessages(
   const [sending, setSending] = createSignal<UnsentMessage>()
   const [held, setHeld] = createSignal(false)
 
+  /** Sent or taken back, though the store may still answer with them. */
+  const gone = new Set<string>()
+
   const reload = async () => {
     const all = await offlineStore()
       .unsent()
       .catch(() => [])
-    setKept(all.filter((message) => message.channelId === channelId))
+    setKept(
+      all.filter(
+        (message) => message.channelId === channelId && !gone.has(message.submission.idempotencyKey)
+      )
+    )
   }
-  onSettled(() => void reload())
+  // One can be kept for this conversation elsewhere too, such as its first when it was left at once.
+  createEffect(outboxChanges, () => void reload())
 
   const drop = (id: string) =>
-    setKept((list) => list.filter(({ submission }) => submission.idempotencyKey !== id))
+    void setKept((list) => list.filter(({ submission }) => submission.idempotencyKey !== id))
 
   async function remove(message: UnsentMessage) {
     const { idempotencyKey } = message.submission
-    await offlineStore().dequeue(idempotencyKey)
-    // Off the list in the same step that lets the next one go, or this one would go again.
+    // Off the list at once: the one before it may arrive while the store takes this one off, and
+    // whatever is first on the list then is sent.
+    gone.add(idempotencyKey)
     drop(idempotencyKey)
-    setSending(undefined)
+    await offlineStore().dequeue(idempotencyKey)
+    // One taken back while another is on its way leaves that one to finish.
+    setSending((current) =>
+      current?.submission.idempotencyKey === idempotencyKey ? undefined : current
+    )
     await reload()
   }
 
+  /** The keys given back to the composer: no longer to send, whatever was read before that. */
+  const takenBack = new Set<string>()
   async function backToDraft(message: UnsentMessage) {
+    const { artifactIds, bodyText, idempotencyKey } = message.submission
+    if (takenBack.has(idempotencyKey)) return
+    takenBack.add(idempotencyKey)
     const key = `${workspaceId}/${channelId}`
     const store = offlineStore()
     // The composer may not have its own kept text back yet.
     const before = await store.readDraft(key).catch(() => undefined)
     const draft = (workspaceStore.snapshot().drafts[channelId] ?? before)?.trim()
-    const { bodyText, artifactIds } = message.submission
     const text = draft ? `${bodyText}\n\n${draft}` : bodyText
     workspaceStore.getState().setDraft(channelId, text)
     changeAttachments(channelId, (ids) => [...new Set([...artifactIds, ...ids])])
@@ -116,6 +148,30 @@ export function useUnsentMessages(
     return () => clearTimeout(timer)
   })
 
+  /** Sends or gives back the next one, unless another tab did while this one still listed it. */
+  let turn = 0
+  async function goOn(next: UnsentMessage | undefined) {
+    const current = ++turn
+    if (!next) return
+    const stored = await offlineStore()
+      .unsent()
+      .catch(() => [next])
+    if (current !== turn) return
+    if (takenBack.has(next.submission.idempotencyKey) || !stored.some(isMessage(next)))
+      return drop(next.submission.idempotencyKey)
+    const machineId = untrack(() => machineOf(workspaceId))
+    const verdict = unsentVerdict(next, machineId, Date.now())
+    // Opened without a network, the page does not know the machine yet: that is not another one.
+    // `ready` turns once more when the workspace has connected again.
+    if (verdict === 'machine-changed' && machineId === null && !untrack(machineRead)) return
+    if (verdict === 'send') return void setSending(() => next)
+    notifyInfo(
+      verdict === 'expired' ? 'An old message was not sent' : 'Octy moved to another machine',
+      { key: 'octy-unsent-returned', description: 'Your message is back in the composer.' }
+    )
+    await backToDraft(next)
+  }
+
   /** Which machine Octy runs on was read: until then nobody can say that it moved. */
   const machineKnown = (message: UnsentMessage) =>
     message.machineId === null || machineSelection(workspaceId) !== undefined
@@ -125,20 +181,7 @@ export function useUnsentMessages(
       const next = ready() && !isOffline() && !held() && !sending() ? waiting()[0] : undefined
       return next && machineKnown(next) ? next : undefined
     },
-    (next) => {
-      if (!next) return
-      const verdict = unsentVerdict(
-        next,
-        untrack(() => machineOf(workspaceId)),
-        Date.now()
-      )
-      if (verdict === 'send') return void setSending(() => next)
-      notifyInfo(
-        verdict === 'expired' ? 'An old message was not sent' : 'Octy moved to another machine',
-        { key: 'octy-unsent-returned', description: 'Your message is back in the composer.' }
-      )
-      void backToDraft(next)
-    }
+    (next) => void goOn(next)
   )
 
   // One object per message: the conversation sends again whenever it is handed another.
@@ -154,13 +197,18 @@ export function useUnsentMessages(
   })
 
   return {
-    waiting,
     /** The conversation's first message was taken, or given back to the composer. */
     openingSettled: (id: string) => {
+      gone.add(id)
       drop(id)
       return offlineStore()
         .dequeue(id)
         .catch(() => undefined)
+    },
+    /** Those that wait. The one being sent shows in the conversation, too late to edit. */
+    waiting: () => {
+      const message = sending()
+      return message ? waiting().filter((entry) => !isMessage(message)(entry)) : waiting()
     },
     backToDraft: (message: UnsentMessage) => void backToDraft(message),
     /** What the conversation sends now. */
@@ -177,8 +225,14 @@ export function useUnsentMessages(
         void remove(message)
         return true
       }
-      // Refused for good: the person sees why, and gets the text back.
-      if (error instanceof ApiClientError && error.status < 500 && error.status !== 429) {
+      // Refused for good: the person sees why, and gets the text back. After the sign-in ended a draft
+      // is no longer kept here, so the message waits for the same person to sign in again.
+      if (
+        error instanceof ApiClientError &&
+        error.status < 500 &&
+        error.status !== 401 &&
+        error.status !== 429
+      ) {
         void backToDraft(message)
         return false
       }
@@ -190,8 +244,13 @@ export function useUnsentMessages(
     hold: async (typed: Submission): Promise<boolean> =>
       untrack(waiting).length > 0 && (await queue(typed)),
     /** Keeps a typed message that could not be sent. */
-    keep: async (typed: Submission, error: unknown): Promise<boolean> =>
-      isUnsent(error) && (await queue(typed)),
+    keep: async (typed: Submission, error: unknown): Promise<boolean> => {
+      if (!isUnsent(error)) return false
+      // Sent again as it was, it waits again.
+      takenBack.delete(typed.submission.idempotencyKey)
+      gone.delete(typed.submission.idempotencyKey)
+      return queue(typed)
+    },
   }
 }
 
@@ -202,29 +261,18 @@ export function useUnsentMessages(
 export function useKeptDraft(conversation: Conversation): void {
   const { workspaceId, channelId } = conversation
   const beside = besideDraft(channelId)
+  // A draft already open in this window is newer than its kept copy.
+  const open = workspaceStore.getState().drafts[channelId] !== undefined
   let restored = false
   const recordOf = (at: string) => `${workspaceId}/${at}`
-  onSettled(() => {
-    const reads = [channelId, ...beside].map((at) =>
-      offlineStore()
-        .readDraft(recordOf(at))
-        .catch(() => undefined)
-    )
-    void Promise.all(reads).then(([text, ...others]) => {
-      restored = true
-      // An empty composer that was used says its text was sent.
-      if (!text || workspaceStore.getState().drafts[channelId] !== undefined) return
-      beside.forEach((at, index) => workspaceStore.getState().setDraft(at, others[index] ?? ''))
-      workspaceStore.getState().setDraft(channelId, text)
-    })
-  })
   const keep = (at: string, restMs: number) => {
     const value = useWorkspaceState((state) => state.drafts[at])
     let resting: ReturnType<typeof setTimeout> | undefined
     let unsaved: string | undefined
     const save = () => {
       clearTimeout(resting)
-      if (unsaved === undefined) return
+      // Saved before the kept draft was read, what is typed now would replace it.
+      if (!restored || unsaved === undefined) return
       void offlineStore()
         .saveDraft(recordOf(at), unsaved)
         .catch(() => undefined)
@@ -232,7 +280,7 @@ export function useKeptDraft(conversation: Conversation): void {
     }
     createEffect(value, (text) => {
       // Until the kept draft was read, an empty composer says nothing about it.
-      if (text === undefined || (!restored && !text)) return
+      if (text === undefined || (!restored && !text && unsaved === undefined)) return
       unsaved = text
       clearTimeout(resting)
       // Sent text goes at once: kept any longer it would come back and could be sent twice.
@@ -240,9 +288,37 @@ export function useKeptDraft(conversation: Conversation): void {
       else save()
     })
     onCleanup(save)
+    return {
+      save,
+      /** Puts `text` in the composer, and saves it if what is there was not saved yet. */
+      restore: (text: string) => {
+        if (unsaved !== undefined) unsaved = text
+        workspaceStore.getState().setDraft(at, text)
+      },
+    }
   }
-  keep(channelId, DRAFT_REST_MS)
-  for (const at of beside) keep(at, 0)
+  const text = keep(channelId, DRAFT_REST_MS)
+  const others = beside.map((at) => keep(at, 0))
+  onSettled(() => {
+    const reads = [channelId, ...beside].map((at) =>
+      offlineStore()
+        .readDraft(recordOf(at))
+        .catch(() => undefined)
+    )
+    void Promise.all(reads).then(([kept, ...keptBeside]) => {
+      restored = true
+      if (kept && !open) {
+        const { drafts } = workspaceStore.getState()
+        beside.forEach((at, index) => {
+          if (drafts[at] === undefined) others[index]!.restore(keptBeside[index] ?? '')
+        })
+        // Text typed while this was read joins what was left last time.
+        const typed = drafts[channelId]?.trim()
+        text.restore(typed ? `${kept}\n\n${typed}` : kept)
+      }
+      for (const { save } of [text, ...others]) save()
+    })
+  })
 }
 
 /** What a Pi Roam chat keeps beside its text; a change of it means a message is on its way. */

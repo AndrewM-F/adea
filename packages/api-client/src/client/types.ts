@@ -402,7 +402,11 @@ export type ApiContentRefUpdateInput = Readonly<{
   revision: number
 }>
 export type ApiContentRefResponse = Readonly<{ contentRef: ContentRefSummary }>
-export type ApiReadStateResponse = Readonly<{ readState: readonly ChannelReadStateSummary[] }>
+export type ApiReadStateResponse = Readonly<{
+  readState: readonly ChannelReadStateSummary[]
+  /** Set on a mark's answer that holds the marked conversation alone, not the whole read state. */
+  partial?: true
+}>
 /** Counts-only unread status for every workspace the caller belongs to. */
 export type ApiAccountSummaryResponse = AccountSummary
 /**

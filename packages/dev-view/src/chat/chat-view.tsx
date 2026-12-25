@@ -947,9 +947,11 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     const tray = currentAttachments
     // The session the message is for: another may be shown by the time a restart answers.
     const target = conversation().runtimeSessionId
-    const attachmentIds = tray?.stored() ?? []
     const relaunch = restartLaunch()
     const ended = endedRun()
+    const arriving = tray?.arriving()
+    if (arriving && !(await arriving)) throw new Error('Not sent. A file could not be attached.')
+    const attachmentIds = tray?.stored() ?? []
     if (relaunch && ended && props.model?.launch) {
       setRestartError(undefined)
       // Only text rides the launch; files go through the session's queue once the harness runs.

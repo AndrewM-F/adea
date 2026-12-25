@@ -31,6 +31,7 @@ import { trustedDesktopWorkspaceRequest } from './desktop-workspace'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
 import { isRecord } from './is-record'
+import { repeatableToken } from './repeatable-token'
 import { onlyKeys, readLimitedJson } from './strict-json-body'
 
 export type GuestShareStore = Readonly<{
@@ -254,8 +255,8 @@ export const guestShareAccountRequired = (
 
 /**
  * POST …/channels/:channelId/guest-shares: the owner shares a snapshot their window already sealed.
- * The capability token is made here, answered once, and kept only as its digest. The route has
- * already refused a temporary session and checked that the owner can write the conversation.
+ * The capability token is made here, answered once, and kept only as its digest; the same request
+ * sent again under its `Idempotency-Key` is answered with the link it made. The route has already refused a temporary session and checked that the owner can write the conversation.
  */
 export async function guestShareCreateResponse(
   request: Request,
@@ -263,7 +264,7 @@ export async function guestShareCreateResponse(
   resolution: WorkspacePrincipalResolution,
   workspaceId: string,
   channelId: string,
-  token: string,
+  freshToken: string,
   now = new Date(),
   linkOrigin?: string
 ): Promise<Response> {
@@ -285,6 +286,16 @@ export async function guestShareCreateResponse(
   )
     return invalid(resolution, request)
   const seconds = GUEST_SHARE_LIFETIMES[body.lifetime as keyof typeof GUEST_SHARE_LIFETIMES]
+  const token = repeatableToken(request, freshToken, [
+    'guest-share',
+    resolution.principal.userId,
+    workspaceId,
+    channelId,
+    body.sealed,
+    body.lifetime,
+    body.allowFeedback === true,
+  ])
+  if (!token) return invalid(resolution, request)
   try {
     const row = await store.create(resolution.principal, {
       workspaceId,

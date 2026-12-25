@@ -37,7 +37,7 @@ const inventory = {
       connectionRef,
       revision: 1,
       provider: 'anthropic',
-      accountRef: 'account',
+      accountRef: `anthropic-key:${'0f'.repeat(16)}`,
       authKind: 'api_key',
       fundingSource: 'byo_api',
       status: 'active',
@@ -113,6 +113,10 @@ test('a picked model stays picked, and is sent, when the models cannot be read a
   await until(() => model() !== null && !model()!.disabled, 'the model pill')
   press(model()!)
   await until(() => row('Model Picked') !== undefined, 'the models')
+  // By name, never the provider's id or the key's internal reference.
+  const menu = row('Model Picked')!.parentElement!.textContent!
+  expect(menu).toContain('Anthropic')
+  expect(menu).not.toContain('anthropic')
   press(row('Model Picked')!)
   await until(() => model()!.textContent!.includes('Model Picked'), 'the pick')
 

@@ -18,6 +18,24 @@ export function payerLabel(source: ApiModelFundingSource | undefined): string {
   return source ? FUNDING_LABELS[source] : 'Any payer'
 }
 
+/**
+ * The account a model is paid from, for a person: nothing for a key saved on this machine, which the
+ * machine names only by an internal reference (`openai-key:` and a digest).
+ */
+export function accountLabel({ accountRef }: Readonly<{ accountRef: string }>): string | undefined {
+  return /-key:[0-9a-f]{32}$/.test(accountRef) ? undefined : accountRef
+}
+
+/** Who pays, by name. The machine writes the provider's id into the name of a key it holds. */
+export function payerName(
+  funding: Readonly<{ provider: string; fundingOwner: Readonly<{ displayName: string }> }>
+): string {
+  const { provider, fundingOwner } = funding
+  return fundingOwner.displayName === `Your ${provider} API key`
+    ? `Your ${providerName(provider)} API key`
+    : fundingOwner.displayName
+}
+
 export type PayerOption = Readonly<{
   fundingSource: ApiModelFundingSource
   label: string
@@ -36,7 +54,9 @@ export function payerOptions(models: readonly SelectableModel[]): readonly Payer
       ...new Set(
         models
           .filter((model) => model.fundingSource === fundingSource)
-          .map((model) => `${providerName(model.provider)} · ${model.accountRef}`)
+          .map((model) =>
+            [providerName(model.provider), accountLabel(model)].filter(Boolean).join(' · ')
+          )
       ),
     ]
     return accounts.length

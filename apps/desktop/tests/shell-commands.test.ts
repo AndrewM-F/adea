@@ -234,6 +234,23 @@ describe('desktop shell command surface', () => {
     }
   })
 
+  test('answers where a damaged chats store was kept, or null when none was', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      expect(await createCommandSurface(dataDir)('local_agent_kept_store')).toEqual({
+        ok: true,
+        value: null,
+      })
+      const wired = createCommandSurface(dataDir, { keptChats: () => '/data/chats.corrupt-1' })
+      expect(await wired('local_agent_kept_store')).toEqual({
+        ok: true,
+        value: '/data/chats.corrupt-1',
+      })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
   test('answers the Pi host spend alert, or null before one is reported', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {

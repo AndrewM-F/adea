@@ -190,10 +190,12 @@ export function neighbourConversation(
   return shown[(at + step + shown.length) % shown.length]
 }
 
+const errorStatus = (error: unknown): unknown =>
+  typeof error === 'object' && error !== null ? (error as { status?: unknown }).status : undefined
+
 /** A write refused because the record changed since it was read (409 or 412). */
 function isVersionConflict(error: unknown): boolean {
-  const status =
-    typeof error === 'object' && error !== null ? (error as { status?: unknown }).status : undefined
+  const status = errorStatus(error)
   return status === 409 || status === 412
 }
 
@@ -206,14 +208,21 @@ export async function writeAtCurrentVersion(
   channel: ChannelSummary,
   read: () => Promise<ChannelSummary>,
   write: (expectedVersion: number) => Promise<unknown>,
-  /** The write already happened elsewhere (deleted on another device): nothing is left to do. */
-  done: (current: ChannelSummary) => boolean = () => false
+  /**
+   * The write already happened elsewhere (deleted on another device): nothing is left to do. Given
+   * for a delete only: a conversation that neither takes it nor can be read any more is deleted.
+   */
+  done?: (current: ChannelSummary) => boolean
 ): Promise<void> {
   try {
     await write(channel.version)
   } catch (error) {
+    if (done && errorStatus(error) === 404) {
+      const gone = await read().then(done, (reason: unknown) => errorStatus(reason) === 404)
+      if (gone) return
+    }
     if (!isVersionConflict(error)) throw error
     const current = await read()
-    if (!done(current)) await write(current.version)
+    if (!done?.(current)) await write(current.version)
   }
 }

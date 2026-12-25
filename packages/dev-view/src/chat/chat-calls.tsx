@@ -13,7 +13,7 @@ import {
   SquareTerminal,
   Wrench,
 } from '@lucide/solid'
-import { createMemo, For, Match, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { CodeBlock, InlineCode } from '@adea-ai/ui/components/ui/code-block'
@@ -43,7 +43,6 @@ import {
 } from './model/call-output'
 import type { ChatTurnCall } from './model/turns'
 import {
-  parseCallInput,
   titleWords,
   workTitle,
   type ToolCallFacts,
@@ -97,6 +96,30 @@ function dataNote(label: string, data: ChatCallData | undefined): string | undef
       data.byteLength !== undefined ? ` (${data.byteLength} bytes)` : ''
     } and is not shown here.`
   return data.truncated ? `${label} is shortened for display.` : undefined
+}
+
+/**
+ * Whether a line is open, for its `open` and `onOpenChange`: `byItself` until the reader turns it,
+ * then as they left it. The shared line forgets that whenever any of its props changes, which for
+ * work under way is every event. A line they closed opens again when something new opens it (a
+ * failure, a request).
+ */
+export function createLineOpen(byItself: () => boolean) {
+  const opens = createMemo(byItself)
+  const [chosen, setChosen] = createSignal<boolean>()
+  createEffect(opens, (open) => {
+    if (open) setChosen((current) => current || undefined)
+  })
+  return { open: () => chosen() ?? opens(), set: (next: boolean) => void setChosen(next) }
+}
+
+/** A call's data as the structure it is, or, when its end was cut, the text as held. */
+function heldValue(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return text
+  }
 }
 
 const inlineText = (data: ChatCallData | undefined): string | undefined =>
@@ -158,7 +181,7 @@ function SubagentInput(props: { input: ChatCallData }): JSX.Element {
 function SubagentResult(props: { output: ChatCallData }): JSX.Element {
   return (
     <>
-      <Show when={inlineText(props.output)}>
+      <Show when={callOutputText(inlineText(props.output))}>
         {(text) => (
           <CodeBlock code={text()} language="text" size="sm" wrap maxHeight="12rem" complete />
         )}
@@ -373,8 +396,7 @@ export function CallLine(props: {
   const title = createMemo(() => workTitle(step().facts, step().status))
   const heading = createMemo(() => callHeading(step().facts, title()))
   const body = createMemo(() => callBodyKind(call(), step()))
-  // Only a change in approval state should update Tool's default disclosure state.
-  const openForApproval = createMemo(() => status() === 'awaiting-approval')
+  const line = createLineOpen(() => status() === 'awaiting-approval' || props.open === true)
   const common = () => ({
     'data-entry-id': props.entry().id,
     'data-event-id': props.entry().id,
@@ -391,14 +413,15 @@ export function CallLine(props: {
   const drawsOutput = () => body() !== undefined || step().status === 'failed'
   const shownInput = () => {
     const text = inlineText(call().input)
-    return text === undefined || drawsInput() ? undefined : parseCallInput(text)
+    return text === undefined || drawsInput() ? undefined : heldValue(text)
   }
   const shownOutput = () => {
     const raw = inlineText(call().output)
     if (raw === undefined || drawsOutput()) return undefined
     const text = callOutputText(raw)
     // Output with no text of its own is shown as the structure it is, pretty-printed.
-    return text === raw ? parseCallInput(raw) : text
+    if (text === '') return undefined
+    return text === raw ? heldValue(raw) : text
   }
   const notes = () =>
     dataNote('Input', call().input) !== undefined || dataNote('Output', call().output) !== undefined
@@ -411,7 +434,8 @@ export function CallLine(props: {
           name={call().name ?? 'Subagent'}
           status={callStatus(call(), props.live()) as TraceStatus | undefined}
           meta={callMeta(call(), props.live(), false)}
-          defaultOpen={props.open}
+          open={line.open()}
+          onOpenChange={line.set}
           duration={
             isTerminalPhase(call().phase) && call().durationMs !== undefined
               ? call().durationMs! / 1000
@@ -438,7 +462,8 @@ export function CallLine(props: {
             ) : undefined
           }
           status={status()}
-          defaultOpen={openForApproval() || props.open === true}
+          open={line.open()}
+          onOpenChange={line.set}
           meta={callMeta(call(), props.live())}
           input={shownInput()}
           output={shownOutput()}

@@ -53,7 +53,12 @@ export type DevRuntimeStatus =
       keyringProblem?: KeyringProblem
     }>
   /** A local store the host needs is damaged, or was written by a newer Adea. It was kept as it is. */
-  | Readonly<{ status: 'unavailable'; reason: LocalDataProblem }>
+  | Readonly<{
+      status: 'unavailable'
+      reason: LocalDataProblem
+      /** The disk was full. The shell starts the host itself once asked again with room. */
+      retrying?: true
+    }>
 
 export type LocalDataProblem = 'corrupt_state' | 'unsupported_version'
 

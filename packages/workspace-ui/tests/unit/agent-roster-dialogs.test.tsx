@@ -341,6 +341,17 @@ test('a retry of one topic reuses its request, and another topic gets its own', 
   expect(asked[2]!.requestId).not.toBe(asked[0]!.requestId)
 })
 
+test('the keyboard follows a card into its topic field, and back when it is cancelled', async () => {
+  mount()
+  const open = () => button('New conversation with Ada')
+  open()!.click()
+  await promisesSettled()
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Topic for Ada')
+  button('Cancel')!.click()
+  await promisesSettled()
+  expect(document.activeElement).toBe(open()!)
+})
+
 test('a topic of only spaces is asked for again', async () => {
   let started = 0
   mount({ agents: [ada], onNewConversation: async () => void started++ })
@@ -442,6 +453,15 @@ test('Enable saves what was changed on the draft first', async () => {
     ['save', 4, 'Ada Two', 'Finds'],
     ['enable', 4],
   ])
+})
+
+test('Enable names the draft as it was just saved', async () => {
+  mount(draftSetup().props)
+  await openCustomize('Ada')
+  nameField()!.value = 'Ada Two'
+  pressEnable()
+  await until(() => recordedTitles().length > 0, 'enabled')
+  expect(recordedTitles()).toEqual(['Ada Two is on'])
 })
 
 test('a draft whose changes could not be saved is not enabled', async () => {
@@ -575,6 +595,34 @@ test('an image this device refuses to keep is reported', async () => {
     setAgentAvatar('agent-ben', '')
   }
   expect(recordedTitles()).toEqual(['Couldn’t keep the image change on this device.'])
+})
+
+test('an image changed in a save that is refused stays as it was', async () => {
+  const { setAgentAvatar, uploadedAgentAvatar } = await import('../../src/agent-avatars')
+  const PHOTO = 'data:image/webp;base64,UklGRg=='
+  setAgentAvatar('agent-ada', PHOTO)
+  let refused = true
+  mount({
+    onUpdate: async () => {
+      if (refused) throw Object.assign(new Error('conflict'), { code: 'version_conflict' })
+    },
+  })
+  try {
+    await openCustomize('Ada')
+    await until(() => button('Remove') !== undefined, 'the image')
+    button('Remove')!.click()
+    await until(() => button('Remove') === undefined, 'removed in the form')
+    submit(CUSTOMIZE)
+    await until(() => recordedTitles().length > 0, 'the refusal')
+    expect(uploadedAgentAvatar('agent-ada')).toBe(PHOTO)
+    // The form still holds the change, so the next try keeps it with the rest.
+    refused = false
+    submit(CUSTOMIZE)
+    await until(() => dialogTitled('Customize Ada') === undefined, 'saved')
+    await until(() => uploadedAgentAvatar('agent-ada') === '', 'the image removed')
+  } finally {
+    setAgentAvatar('agent-ada', '')
+  }
 })
 
 test('a name of only spaces is asked for again, not sent', async () => {

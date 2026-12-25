@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { createMemorySyncIndex } from '../../../packages/api-client/src/device-sync-store'
 import { syncWorld } from '../../../packages/api-client/tests/unit/support/device-sync-server'
 import { createPiSyncEngine } from '../shell/src/pi-device/sync/engine'
+import { SYNC_FOLDER_MARK } from '../shell/src/pi-device/sync/folder'
 
 const directories: string[] = []
 afterEach(() => {
@@ -90,6 +91,6 @@ test('off and on again while a round runs sends every file once', async () => {
   await releaseLate()
   expect(await next).toEqual({ status: 'synced' })
   expect(await second.syncOnce()).toEqual({ status: 'synced' })
-  expect(readdirSync(root).toSorted()).toEqual(NAMES)
+  expect(readdirSync(root).toSorted()).toEqual([SYNC_FOLDER_MARK, ...NAMES])
   expect(w.server.log).toHaveLength(NAMES.length)
 })

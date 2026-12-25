@@ -11,6 +11,7 @@ import {
 import { newSyncItemId } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import { createPiSyncEngine } from '../shell/src/pi-device/sync/engine'
+import { SYNC_FOLDER_MARK } from '../shell/src/pi-device/sync/folder'
 import { openPiSyncOutbox, piSyncOutboxPath } from '../shell/src/pi-device/sync/outbox'
 import {
   syncWorld,
@@ -55,7 +56,10 @@ async function desktops() {
         mkdirSync(join(root, path, '..'), { recursive: true })
         writeFileSync(join(root, path), text)
       },
-      list: () => readdirSync(root).toSorted(),
+      list: () =>
+        readdirSync(root)
+          .filter((entry) => entry !== SYNC_FOLDER_MARK)
+          .toSorted(),
       read: (path: string) => readFileSync(join(root, path), 'utf8'),
     }
   }

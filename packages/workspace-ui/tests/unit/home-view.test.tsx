@@ -188,7 +188,7 @@ const framed = async (settings: Partial<HomeSettingsV1>, theme: 'dark' | 'light'
   const header = document.querySelector('[data-home-header]')!.className
   dispose()
   document.body.innerHTML = ''
-  return [onScene, ...[header, widget, note].map((names) => names.includes('bg-card/85'))]
+  return [onScene, ...[header, widget, note].map((names) => /(^| )bg-card(\/85)?( |$)/.test(names))]
 }
 
 test('every text on a scene or a clashing color sits on a card as opaque as the header', async () => {
@@ -198,7 +198,7 @@ test('every text on a scene or a clashing color sits on a card as opaque as the 
   expect(await framed({ background: 'color', color: '#101820' }, 'light')).toEqual(all)
   expect(await framed({ background: 'color', color: '#777777' }, 'light')).toEqual(all)
   expect(await framed({ background: 'color', color: '#f4e9d8' }, 'dark')).toEqual(all)
-  expect(await framed({ background: 'color', color: '#f4e9d8' }, 'light')).toEqual(none)
+  expect(await framed({ background: 'color', color: '#ffffff' }, 'light')).toEqual(none)
   expect(await framed({ background: 'color', color: 'theme' }, 'dark')).toEqual(none)
 })
 

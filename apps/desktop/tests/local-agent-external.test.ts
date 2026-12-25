@@ -73,17 +73,26 @@ function fakeRelay() {
     subscriptions: [] as unknown[],
     /** Adea cannot be reached. */
     down: false,
+    /** What each connect sent, and how many of the next ones lose their answer. */
+    connects: [] as { requestKey?: string; recipientKey: string }[],
+    loseConnectAnswers: 0,
+    /** The link was revoked before the connect was asked for again. */
+    connectRevoked: false,
   }
-  const cloud: ExternalAgentCloud = async (method, path, body) => {
+  const cloud: ExternalAgentCloud = async (method, path, body, requestKey) => {
     relay.calls.push(`${method} ${path}`)
     if (relay.down) throw new Error('offline')
     const input = (body ?? {}) as Record<string, any>
     if (method === 'POST' && path === '/api/v1/account/external-agents') {
       relay.recipientKey = input.recipientKey
+      relay.connects.push({ requestKey, recipientKey: input.recipientKey })
+      if (relay.loseConnectAnswers-- > 0) throw new Error('timed out')
+      const state = relay.connectRevoked ? 'revoked' : 'pending'
+      relay.connectRevoked = false
       return {
         status: 201,
         body: {
-          connection: { id: CONNECTION, provider: input.provider, state: 'pending' },
+          connection: { id: CONNECTION, provider: input.provider, state },
           token: `xat_${'t'.repeat(43)}`,
           mcpUrl: 'https://adea.test/api/mcp/external-agents',
         },
@@ -321,6 +330,30 @@ describe('connecting an agent that lives with a provider', () => {
     expect(context.relay.acknowledged).toHaveLength(1)
   })
 
+  test('connecting again after the answer was lost asks for the same link, not a second one', async () => {
+    const context = setup()
+    const connect = () =>
+      context.call('POST', '/external-agents', { provider: 'grok_bot', label: 'Research Bot' })
+    context.relay.loseConnectAnswers = 1
+    expect((await connect()).status).toBe(503)
+    await linkedGrok(context)
+    const [lost, again] = context.relay.connects
+    expect(lost!.requestKey).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(again).toEqual(lost!)
+
+    // A connect that was answered is done: the same words again are another link.
+    context.relay.loseConnectAnswers = 1
+    expect((await connect()).status).toBe(503)
+    const another = context.relay.connects[2]!
+    expect(another.requestKey).not.toBe(lost!.requestKey)
+    // Revoked in the meantime, that one is over, and a new one is asked for.
+    context.relay.connectRevoked = true
+    await connect()
+    expect(context.relay.connects[3]).toEqual(another)
+    expect(context.relay.connects).toHaveLength(5)
+    expect(context.relay.connects[4]!.requestKey).not.toBe(another.requestKey)
+  })
+
   test('a check the provider refused says why, until another one is on its way', async () => {
     const context = setup()
     const created = await linkedGrok(context)
@@ -476,6 +509,116 @@ describe('chatting with a linked agent', () => {
     expect(context.relay.deliveries.get('msg-1')!.state).toBe('failed')
     expect(context.hook.received).toHaveLength(2)
   })
+
+  test('an answer to a message whose hand-over was never confirmed lands, and is not asked for again', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    context.hook.losesAnswers = true
+    await post(context, channel.id, 'msg-1', 'hi')
+    await context.settle()
+    expect(context.hook.received).toHaveLength(2)
+    await context.answer(context.hook.received[1]!.body.claim, 'Hello.', 'r-1')
+    await context.settle()
+    const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
+      .body.deliveries
+    expect(delivery).toMatchObject({ state: 'answered' })
+    const later = Date.now() + 60_000
+    setSystemTime(later)
+    stops.push(() => setSystemTime())
+    await context.settle()
+    expect(context.hook.received).toHaveLength(2)
+    expect(
+      (await context.call('GET', `/channels/${channel.id}/messages?limit=10`)).body.messages
+    ).toHaveLength(2)
+  })
+
+  test('an answer still lands after the clock is set back', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    await post(context, channel.id, 'msg-1', 'hi')
+    await context.settle()
+    setSystemTime(Date.now() - 3 * 3_600_000)
+    stops.push(() => setSystemTime())
+    await context.answer(context.hook.received[1]!.body.claim, 'Hello.', 'r-1')
+    await context.settle()
+    const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
+      .body.deliveries
+    expect(delivery).toMatchObject({ state: 'answered' })
+  })
+
+  test('after the clock is set far back an unanswered message is not asked about on every pass', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    await post(context, channel.id, 'msg-1', 'hi')
+    await context.settle()
+    const start = Date.now() - 3 * 3_600_000
+    stops.push(() => setSystemTime())
+    const asked = () => context.relay.calls.filter((call) => call.endsWith('/replies')).length
+    const before = asked()
+    // Ten minutes of passes, 3 s apart.
+    for (let pass = 0; pass < 200; pass += 1) {
+      setSystemTime(start + pass * 3_000)
+      await context.local.externalAgents!.tick()
+    }
+    expect(asked() - before).toBeGreaterThan(0)
+    expect(asked() - before).toBeLessThanOrEqual(11)
+  })
+
+  test('a message not sent yet goes soon after the clock is set back', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    context.hook.status = 503
+    await post(context, channel.id, 'msg-1', 'hi')
+    await context.settle()
+    context.hook.status = 200
+    setSystemTime(Date.now() - 3 * 3_600_000)
+    stops.push(() => setSystemTime())
+    await context.settle()
+    const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
+      .body.deliveries
+    expect(delivery).toMatchObject({ state: 'sent' })
+  })
+
+  test.each([
+    ['taken', 200],
+    ['refused for now', 503],
+  ])(
+    'a full disk does not hand a message that was %s to the provider on every pass',
+    async (_how, status) => {
+      const context = setup()
+      const { channel } = await readyChat(context)
+      await post(context, channel.id, 'msg-0', 'first')
+      await context.settle()
+      const file = new Database(localAgentStorePath(context.dir))
+      file.exec(
+        "CREATE TRIGGER full BEFORE UPDATE ON external_agent_deliveries BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+      )
+      context.hook.status = status
+      const before = context.hook.received.length
+      const handed = () => context.hook.received.length - before
+      await post(context, channel.id, 'msg-1', 'hi')
+      const start = Date.now()
+      stops.push(() => setSystemTime())
+      // Ten minutes of passes, 3 s apart.
+      for (let pass = 0; pass < 200; pass += 1) {
+        setSystemTime(start + pass * 3_000)
+        await context.local.externalAgents!.tick()
+      }
+      if (status === 200) expect(handed()).toBe(1)
+      else expect(handed()).toBeLessThanOrEqual(30)
+      // Room again: what became of it is recorded, without another copy.
+      file.exec('DROP TRIGGER full')
+      file.close()
+      const sent = handed()
+      setSystemTime(start + 700_000)
+      await context.settle()
+      const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
+        .body.deliveries
+      if (status !== 200) return
+      expect(handed()).toBe(sent)
+      expect(delivery).toMatchObject({ messageId: 'msg-1', state: 'sent' })
+    }
+  )
 
   test('a message too large for the provider says so', async () => {
     const context = setup()
@@ -943,6 +1086,29 @@ describe('a link made from this machine in a signed-in workspace', () => {
       device.agents.stop()
       device.store.close()
     }
+  })
+
+  test('a message whose hand-over was not confirmed is not sent again while its answer waits for the window', async () => {
+    const context = signedInSetup()
+    await context.agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Bot' })
+    await context.agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    await context.agents.tick()
+    context.hook.losesAnswers = true
+    context.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, 'msg-1', 'What changed?', [])
+    await context.agents.tick()
+    const sends = context.hook.received.length
+    await context.answer(context.hook.received.at(-1)!.body.claim, 'Two merges.', 'reply-1')
+    await context.agents.tick()
+    expect(context.agents.held(CLOUD_WORKSPACE)).toHaveLength(1)
+    // The window that posts the answer is closed: nothing acknowledges it yet.
+    setSystemTime(Date.now() + 60_000)
+    stops.push(() => setSystemTime())
+    await context.agents.tick()
+    expect(context.hook.received).toHaveLength(sends)
+    expect(context.agents.deliveries(CLOUD_WORKSPACE, CHANNEL)[0]?.state).toBe('sent')
   })
 
   /** A linked device whose clock the test moves. */

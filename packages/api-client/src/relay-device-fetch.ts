@@ -412,15 +412,21 @@ export function createRelayQueuedDeviceCall(options: RelayQueuedOptions) {
         if (read.status !== 200) throw new RelayDeviceError('RELAY_UNAVAILABLE', read.status)
         const value = (await read.json()) as { state?: unknown; status?: unknown; result?: unknown }
         if (value.state === 'queued') return null
-        await options.store.delete(tag)
-        if (value.state !== 'answered' || value.status !== 200)
+        if (value.state !== 'answered' || value.status !== 200) {
+          await options.store.delete(tag)
           throw new RelayDeviceError(relayCode(value.result), Number(value.status) || 502)
+        }
         let opened: Awaited<ReturnType<RelayQueuedOptions['session']['openKept']>>
         try {
           opened = await options.session.openKept(kept, value.result)
-        } catch {
+        } catch (error) {
+          // The relay holds the answer for a day: one the network kept closed is collected again.
+          if (isRecord(error) && error.code === 'RELAY_KEYRING_UNAVAILABLE')
+            throw new RelayDeviceError('RELAY_UNAVAILABLE', 0)
+          await options.store.delete(tag)
           throw new RelayDeviceError('RELAY_RESULT_INVALID', 200)
         }
+        await options.store.delete(tag)
         const answer = await openAnswer(async () => opened.plaintext, value.result, 200)
         return { ...answer, answeredAt: opened.answeredAt, context: opened.context }
       },

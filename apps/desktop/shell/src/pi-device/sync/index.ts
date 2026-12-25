@@ -248,6 +248,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       // The queue stays open: a round still running may yet record a delivery in it.
     },
     status: () => engine?.status() ?? { state: stopped ? 'stopped' : 'starting', conflicts: 0 },
+    chooseAgain: () => engine?.chooseAgain(),
     usage: async () => engine?.usage(),
     synced: () => library,
     async syncNow() {

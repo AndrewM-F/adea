@@ -24,6 +24,7 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
+import { writeFileDurably } from '../../durable-file'
 import { isIgnoredName, resolveInRoot, syncPathSegments, SYNC_TEMP_PREFIX } from './paths'
 
 export type LocalFile = Readonly<{ path: string; size: number; mtimeMs: number; metadata: string }>
@@ -84,6 +85,46 @@ export async function scanFolder(
     }
   }
   return files
+}
+
+/**
+ * The folder's own mark: a random id inside a directory no scan enters (nor an older version's, nor
+ * a folder bundle's). It says that this is the synced folder and not the empty place a drive that is
+ * not connected leaves behind, or a network drive that lists nothing.
+ */
+export const SYNC_FOLDER_MARK = '.adea-sync-folder'
+const markPath = (root: string) => join(root, SYNC_FOLDER_MARK, `${SYNC_TEMP_PREFIX}id`)
+
+/** The id of the folder's mark, or undefined when it has none. */
+export function readFolderMark(root: string): string | undefined {
+  try {
+    return readFileSync(markPath(root), 'utf8').trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Marks the folder and answers the id; undefined when it cannot be written there. */
+export function writeFolderMark(root: string): string | undefined {
+  const id = randomBytes(16).toString('hex')
+  try {
+    mkdirSync(join(root, SYNC_FOLDER_MARK), { recursive: true })
+    writeFileDurably(markPath(root), id)
+    return id
+  } catch {
+    return undefined
+  }
+}
+
+/** The device number of `path`, or of the nearest directory above it that exists. */
+export function deviceOf(path: string): string {
+  for (let at = path; ; at = dirname(at)) {
+    try {
+      return String(statSync(at, { bigint: true }).dev)
+    } catch (error) {
+      if (dirname(at) === at) throw error
+    }
+  }
 }
 
 /** The file's size and modification time, or undefined when no regular file is there. */

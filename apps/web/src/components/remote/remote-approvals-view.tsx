@@ -52,15 +52,20 @@ export function ApprovalRow(props: {
   onDecided: () => void
 }) {
   const [busy, setBusy] = createSignal<'approve' | 'deny'>()
+  // Decided stays decided until the list is read again, which leaves the request out.
+  const [decided, setDecided] = createSignal<RemoteApproval>()
+  const closed = () => busy() !== undefined || decided() === props.approval
   const [failure, setFailure] = createSignal<string>()
   createNoticeToast(failure, { key: `remote-approval-${remoteApprovalKey(props.approval)}` })
   const decide = async (decision: 'approve' | 'deny') => {
-    if (busy()) return
+    if (closed()) return
+    const { approval } = props
     setBusy(decision)
     setFailure(undefined)
     try {
-      await decideRemoteApproval(props.approval, decision)
-      // Answered: the row takes nothing more and goes with the next read.
+      await decideRemoteApproval(approval, decision)
+      setDecided(() => approval)
+      setBusy(undefined)
       props.onDecided()
     } catch (error) {
       setFailure(leadApprovalErrorMessage(error))
@@ -81,7 +86,7 @@ export function ApprovalRow(props: {
             variant="outline"
             size="sm"
             touchTarget="comfortable"
-            disabled={busy() !== undefined}
+            disabled={closed()}
             aria-label={`Deny: ${props.approval.prompt.slice(0, 80)}`}
             onClick={() => void decide('deny')}
           >
@@ -91,7 +96,7 @@ export function ApprovalRow(props: {
             variant="default"
             size="sm"
             touchTarget="comfortable"
-            disabled={busy() !== undefined}
+            disabled={closed()}
             aria-label={`Approve: ${props.approval.prompt.slice(0, 80)}`}
             onClick={() => void decide('approve')}
           >

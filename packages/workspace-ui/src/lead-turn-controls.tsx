@@ -3,7 +3,7 @@ import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { createNoticeToast, notifyInfo } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
@@ -45,7 +45,9 @@ import {
   sameFundingDisclosure,
   type LeadTurnView,
 } from './lead-turn-state'
+import { unpreparedTurns } from './composer-submission-identity'
 import { blockedFundingMessage } from './lead-model-state'
+import { payerName } from './lead-payer'
 import {
   LEAD_TURN_NEW_ADMISSION_COPY,
   LEAD_TURN_SETTLE_MS,
@@ -146,6 +148,11 @@ export function LeadTurnControls(props: {
    * started a turn on another device: the conversation's latest turn is then read, once, and shown.
    */
   newestUserMessageId?: string
+  /**
+   * The message the newest agent answer here replies to. When that is the shown turn's and the turn
+   * still reads as not started, it was started in another window: it is then read once.
+   */
+  answeredMessageId?: string
   /** When a message was sent, so a turn opened long after it does not read as just sent. */
   sentAt?: (messageId: string) => string | undefined
   onTimelineChange: () => void
@@ -227,6 +234,25 @@ export function LeadTurnControls(props: {
   }
   /** The turn the shown one waits behind, while `EarlierTurnRequests` reads it: once is enough. */
   let readBelow: string | undefined
+  /** That turn as it was last read. The shown one starts only once it ends, so it can be stopped. */
+  const [below, setBelow] = createSignal<ApiLeadTurnStatus | null>(null)
+  const [stopping, setStopping] = createSignal(false)
+  const stopBelow = async () => {
+    const turn = below()
+    if (!turn || stopping()) return
+    const { client, workspaceId } = props
+    setStopping(true)
+    try {
+      const { leadTurn } = await client.cancelLeadTurn(workspaceId, turn.intentId)
+      setBelow((shown) => (shown?.intentId === leadTurn.intentId ? leadTurn : shown))
+    } catch {
+      notifyError('Couldn’t stop the current reply. Try again.', {
+        key: `lead-turn-stop:${workspaceId}`,
+      })
+    } finally {
+      setStopping(false)
+    }
+  }
   let readingReplaced = false
   const followReplaced = async () => {
     // A machine can take longer to answer than the poll waits: reads never stack up on it.
@@ -293,6 +319,24 @@ export function LeadTurnControls(props: {
       )
     }
   )
+  let answerRead: string | undefined
+  createEffect(
+    () => {
+      const turn = currentTurn()
+      return turn &&
+        turn.messageId === props.answeredMessageId &&
+        (turn.state === 'blocked' || turn.state === 'prepared') &&
+        !view().loading &&
+        !view().busy
+        ? turn.intentId
+        : undefined
+    },
+    (intentId) => {
+      if (!intentId || intentId === answerRead) return
+      answerRead = intentId
+      void controller.refresh()
+    }
+  )
   createEffect(
     () => currentTurn(),
     (turn) => {
@@ -321,7 +365,10 @@ export function LeadTurnControls(props: {
     }
     sentSkip = null
     reviewed.add(intentId)
-    if (!(await controller.prepare())) reviewed.delete(intentId)
+    // Asked for again after a reload, it is this page that waits for it.
+    if (unpreparedTurns.leftBehind(intentId)) unpreparedTurns.sent(intentId)
+    if (await controller.prepare()) unpreparedTurns.settle(intentId)
+    else reviewed.delete(intentId)
   }
   onCleanup(
     publishLeadTurnDiagnostics(props.workspaceId, () => {
@@ -355,13 +402,15 @@ export function LeadTurnControls(props: {
   createEffect(
     () => {
       const turn = currentTurn()
-      return props.sent &&
-        props.receipt &&
-        turn?.intentId === props.receipt.intentId &&
-        !view().loading &&
-        !view().busy
-        ? turn.intentId
-        : undefined
+      if (!turn || view().loading || view().busy) return undefined
+      const sent = props.sent && turn.intentId === props.receipt?.intentId
+      // Sent from here before a reload, and still the newest message: nothing else would prepare it.
+      const leftBehind =
+        turn.state === 'blocked' &&
+        !turn.dispatchId &&
+        turn.messageId === props.newestUserMessageId &&
+        unpreparedTurns.leftBehind(turn.intentId)
+      return sent || leftBehind ? turn.intentId : undefined
     },
     (intentId) => {
       if (intentId) void reviewSent(intentId)
@@ -558,6 +607,8 @@ export function LeadTurnControls(props: {
       leadTurnAnswerOwed(currentTurn(), Date.now()) ||
       settling() ||
       Date.now() < answerWaitUntil ||
+      // A payer that could not be read is read again: without it the turn has no Start.
+      (currentTurn()?.state === 'prepared' && !view().funding && preparationCurrent()) ||
       // A turn not started yet is not followed, so a failed read of it was never tried again.
       view().notice === LEAD_TURN_READ_FAILED_COPY ||
       // Nor was a payer its machine gave no answer about, so the turn could not be started.
@@ -616,6 +667,18 @@ export function LeadTurnControls(props: {
     !view().requiresNewAdmission &&
     (currentTurn()?.state !== 'prepared' || preparationCurrent()) &&
     (currentTurn()?.state === 'blocked' || currentTurn()?.state === 'prepared')
+  /** Nothing has tried to prepare it, or not any more, and nobody waits for it: the person may. */
+  const neverPrepared = () => {
+    const turn = currentTurn()
+    return (
+      turn?.state === 'blocked' &&
+      !settling() &&
+      !view().setupFailure &&
+      !view().notice &&
+      !view().lastRefusal &&
+      (!turn.reasonCode || turn.reasonCode === 'ADMISSION_SERVICE_UNAVAILABLE')
+    )
+  }
   // Review always answers: a prepare that runs ends in the turn's state or a named failure (toasted
   // below), and one that cannot run now says why. It used to be disabled, or do nothing, while a
   // read that never answered held the view (adea#454).
@@ -691,6 +754,8 @@ export function LeadTurnControls(props: {
   }
   const answerQuestion: NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']> = (...input) =>
     answerLeadTurnQuestion(props.client, props.workspaceId, questionTurn(), ...input)
+  /** The run stopped at its model provider. Its host closes its events only at its deadline. */
+  const providerStopped = () => Boolean(view().providerUnreachable)
   const shown = () => Boolean(currentTurn() || view().notice || view().requiresNewAdmission)
   const live = () => LIVE_STATES.has(currentTurn()?.state ?? '')
   /**
@@ -828,7 +893,7 @@ export function LeadTurnControls(props: {
               </Button>
             )}
           </Show>
-          <Show when={view().hostUnreachable && reviewable()}>
+          <Show when={(view().hostUnreachable || neverPrepared()) && reviewable()}>
             <Button
               variant="outline"
               size="sm"
@@ -863,6 +928,19 @@ export function LeadTurnControls(props: {
               <CircleStop aria-hidden="true" />
             </ActionButton>
           </Show>
+          <Show when={heldIntent() && leadTurnCanStop({ turn: below(), busy: false })}>
+            <ActionButton
+              variant="outline"
+              size="icon-sm"
+              aria-label="Stop the current reply"
+              tooltip="Stop the current reply"
+              tooltipSide="top"
+              disabled={stopping()}
+              onClick={() => void stopBelow()}
+            >
+              <CircleStop aria-hidden="true" />
+            </ActionButton>
+          </Show>
           <ActionButton
             variant="outline"
             size="icon-sm"
@@ -885,7 +963,7 @@ export function LeadTurnControls(props: {
                 <div
                   aria-label="Current model and payer"
                   class="flex max-w-full min-w-0 items-center gap-2 self-start text-xs text-muted-foreground"
-                  title={`Paid by ${value().fundingOwner.displayName}`}
+                  title={`Paid by ${payerName(value())}`}
                 >
                   <ModelMark provider={value().provider} small />
                   <span class="truncate">{modelDisplayName(value().providerModel)}</span>
@@ -896,7 +974,7 @@ export function LeadTurnControls(props: {
             <div
               aria-label="Current model and payer"
               class="flex min-w-0 flex-wrap items-center gap-2.5 rounded-md bg-foreground/4 px-3 py-2.5"
-              title={`${providerName(value().provider)} · paid with ${fundingLabels[value().fundingSource]} · payer ${value().fundingOwner.displayName}`}
+              title={`${providerName(value().provider)} · paid with ${fundingLabels[value().fundingSource]} · payer ${payerName(value())}`}
             >
               <ModelMark provider={value().provider} />
               <div class="flex min-w-0 flex-1 basis-40 flex-col">
@@ -904,7 +982,7 @@ export function LeadTurnControls(props: {
                   {modelDisplayName(value().providerModel)}
                 </span>
                 <span class="truncate text-xs text-muted-foreground">
-                  {value().fundingOwner.displayName} · {authLabels[value().authKind]}
+                  {payerName(value())} · {authLabels[value().authKind]}
                 </span>
               </div>
               <div class="flex min-w-0 flex-wrap gap-1.5">
@@ -951,10 +1029,15 @@ export function LeadTurnControls(props: {
             channelId={props.channelId}
             heldIntentId={intentId()}
             held={currentTurn()?.reasonCode === LEAD_TURN_HELD_REASON}
+            undecided={below()?.state === 'unknown'}
             canDecide={authority()?.canDecide === true}
             onAlwaysAllow={alwaysAllow()}
-            onFollow={(followed) => (readBelow = followed)}
+            onFollow={(followed) => {
+              readBelow = followed
+              if (!followed) setBelow(null)
+            }}
             onRead={(earlier) => {
+              setBelow(earlier)
               // Also one this view never showed: its answer is missing here all the same.
               if (leadTurnFollowed(earlier.state))
                 replacedTurns.set(earlier.intentId, { workspaceId: props.workspaceId })
@@ -974,10 +1057,10 @@ export function LeadTurnControls(props: {
         <div data-lead-turn-work="" class="min-w-0">
           <LeadTurnTranscript
             events={transcriptEvents()}
-            state={turnEvents.state()}
+            state={providerStopped() ? 'complete' : turnEvents.state()}
             onAnswerQuestion={questionTurn() ? answerQuestion : undefined}
             inline
-            showAnswer={UNPOSTED_STATES.has(currentTurn()?.state ?? '')}
+            showAnswer={providerStopped() || UNPOSTED_STATES.has(currentTurn()?.state ?? '')}
           />
         </div>
       </Show>
@@ -1004,6 +1087,8 @@ export function LeadTurnControls(props: {
 
 /** How many of the conversation's newest turns to look at for the one a follow-up waits behind. */
 const EARLIER_TURNS = 5
+/** How often one left undecided is read again: it asks the person nothing, and may stay so for good. */
+const UNDECIDED_READ_MS = 30_000
 
 /**
  * What the turn a follow-up waits behind asks the person: its approvals and its questions. The
@@ -1017,6 +1102,8 @@ function EarlierTurnRequests(props: {
   heldIntentId: string
   /** Its machine says it waits behind another turn. */
   held: boolean
+  /** The turn it waits behind was left undecided, and no stop was asked for since. */
+  undecided: boolean
   canDecide: boolean
   onAlwaysAllow?: (approval: PendingLeadApproval, proposal: OctyRuleProposal) => Promise<unknown>
   /** Names the turn read here from now on, or nothing once none is. */
@@ -1031,9 +1118,11 @@ function EarlierTurnRequests(props: {
   // The turn waited behind, while it goes on: the conversation's turns are listed only to find it.
   let followed: string | undefined
   let reading = false
+  let readAt = 0
   const refresh = async () => {
     const read = ++reads
     reading = true
+    readAt = Date.now()
     const { client, workspaceId, channelId, heldIntentId } = props
     try {
       let intentId = followed
@@ -1043,7 +1132,7 @@ function EarlierTurnRequests(props: {
         })
         intentId = leadTurns.find(
           (entry) =>
-            entry.intentId !== heldIntentId && entry.dispatchId && LIVE_STATES.has(entry.state)
+            entry.intentId !== heldIntentId && entry.dispatchId && leadTurnFollowed(entry.state)
         )?.intentId
         if (read !== reads) return
         props.onFollow(intentId)
@@ -1054,7 +1143,7 @@ function EarlierTurnRequests(props: {
         : null
       if (read !== reads) return
       if (observed) props.onRead(observed)
-      followed = observed && LIVE_STATES.has(observed.state) ? intentId : undefined
+      followed = observed && leadTurnFollowed(observed.state) ? intentId : undefined
       setTurn(observed)
       setBehind(Boolean(intentId))
     } catch {
@@ -1066,7 +1155,9 @@ function EarlierTurnRequests(props: {
   }
   /** The poll waits for the read under way: a newer read would drop its answer. */
   const poll = () => {
-    if (!reading) void refresh()
+    if (reading) return
+    if (untrack(() => props.undecided) && Math.abs(Date.now() - readAt) < UNDECIDED_READ_MS) return
+    void refresh()
   }
   createEffect(
     () => [props.workspaceId, props.channelId, props.heldIntentId] as const,

@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import type { RelaySigningKeyPair } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { newSyncItemId } from '@adea-ai/runtime-gateway-protocol/device-sync'
@@ -20,6 +20,7 @@ import { newSyncItemId } from '@adea-ai/runtime-gateway-protocol/device-sync'
 import { createMemorySyncIndex } from '../../../packages/api-client/src/device-sync-store'
 import { syncWorld } from '../../../packages/api-client/tests/unit/support/device-sync-server'
 import { createPiSyncEngine } from '../shell/src/pi-device/sync/engine'
+import { SYNC_FOLDER_MARK } from '../shell/src/pi-device/sync/folder'
 import type { PiSyncState } from '../shell/src/pi-device/sync/state'
 
 const directories: string[] = []
@@ -84,7 +85,7 @@ async function desktops() {
       /** Every file's text, sorted, temporary and recovery files included. */
       texts: () =>
         readdirSync(root, { recursive: true, withFileTypes: true })
-          .filter((entry) => entry.isFile())
+          .filter((entry) => entry.isFile() && basename(entry.parentPath) !== SYNC_FOLDER_MARK)
           .map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
           .toSorted(),
     }

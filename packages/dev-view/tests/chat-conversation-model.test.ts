@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import { expandAll, formatToken } from '@adea-ai/ui/components/conversation/paste-tokens'
+
 import {
   encodeCbor,
   type DevReply,
@@ -439,6 +441,32 @@ describe('ChatConversationModel', () => {
     ])
     expect(calls.some((operation) => operation.includes('launch'))).toBe(false)
     expect(calls.some((operation) => operation === 'dev.session.create')).toBe(false)
+  })
+
+  test('a paste added to a draft kept from before a restart does not lose either paste', async () => {
+    const current = session({ displayName: 'Kept draft' })
+    const service = fakeService(async (command) => {
+      const hierarchy = hierarchyReply(command.operation)
+      if (hierarchy) return hierarchy
+      return ok(command.operation, { items: [current], observedAt: '2026-09-22T10:00:00Z' })
+    })
+    const paste = (model: ReturnType<typeof createChatConversationModel>, seq: number) => ({
+      id: model.createPasteBlockId(current.id, current.generation),
+      seq,
+      lines: 1,
+      content: `pasted text ${seq}`,
+    })
+    const before = createChatConversationModel(service, SCOPE)
+    await before.list()
+    const kept = paste(before, 1)
+
+    const after = createChatConversationModel(service, SCOPE)
+    await after.list()
+    after.setDraft(current.id, { text: formatToken(kept), blocks: [kept] })
+    const added = paste(after, 2)
+    expect(expandAll(`${formatToken(kept)} ${formatToken(added)}`, [kept, added])).toBe(
+      'pasted text 1 pasted text 2'
+    )
   })
 
   test('allocates unique paste IDs for the current generation and preserves blocks across resume', async () => {

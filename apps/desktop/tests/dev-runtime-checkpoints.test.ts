@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
@@ -157,6 +157,28 @@ function adapter(run?: CheckpointRestoreAdapter['restore']): CheckpointRestoreAd
 }
 
 describe('conversation checkpoint restore authority', () => {
+  test('a damaged audit refuses restores and leaves input open only where none can be under way', async () => {
+    const s = setup()
+    await expect(s.runtime.restore(command(s.checkpoint.eventId))).rejects.toMatchObject({
+      code: 'capability_unavailable',
+    })
+    const audits = join(s.options.dataDir, 'dev-runtime', 'harness', 'checkpoint-restores')
+    const audit = join(
+      audits,
+      readdirSync(audits).find((name) => name.endsWith('.sqlite3'))!
+    )
+    writeFileSync(audit, readFileSync(audit).fill(7, 0, 200))
+
+    const restarted = createConversationCheckpointRuntime(s.options)
+    expect(() => restarted.assertInputAvailable(original.id)).not.toThrow()
+    await expect(
+      restarted.restore(command(s.checkpoint.eventId, { idempotencyKey: 'restore-key-2' }))
+    ).rejects.toMatchObject({ code: 'corrupt_state' })
+    expect(() => createConversationCheckpointRuntime({ ...s.options, adapter: adapter() })).toThrow(
+      'corrupt_state'
+    )
+  })
+
   test('unsupported production capability emits one failed outcome and never pretends to restore', async () => {
     const s = setup()
     expect(s.checkpoint.payload).toMatchObject({

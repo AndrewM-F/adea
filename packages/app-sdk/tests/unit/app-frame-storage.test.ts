@@ -108,6 +108,7 @@ async function openFrame(): Promise<{
   // The parts of a frame's own window the shims touch.
   const win = {
     navigator: {},
+    addEventListener() {},
     HTMLAnchorElement: class {
       click() {}
     },

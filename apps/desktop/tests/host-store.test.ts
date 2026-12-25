@@ -666,6 +666,71 @@ describe('durable SQLite host store', () => {
     }
   })
 
+  test('a damaged ledger is kept aside when the database holds its own scope and records', () => {
+    for (const damage of ['', '{"formatVersion":1,"sche', '\0'.repeat(200)]) {
+      const root = mkdtempSync(join(tmpdir(), 'adea-sqlite-store-'))
+      try {
+        const ledgerFile = join(root, 'state', 'records.sqlite3.migration.json')
+        sqliteStore(root).save([{ value: 'safe' }])
+        const whole = readFileSync(ledgerFile, 'utf8')
+        writeFileSync(ledgerFile, damage)
+
+        expect(sqliteStore(root).load().records).toEqual([{ value: 'safe' }])
+        expect(readFileSync(ledgerFile, 'utf8')).toBe(whole)
+        const kept = readdirSync(join(root, 'state')).filter((name) => name.includes('.corrupt-'))
+        expect(kept).toHaveLength(1)
+        expect(readFileSync(join(root, 'state', kept[0]!), 'utf8')).toBe(damage)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+  })
+
+  test('a damaged ledger stays refused when the database holds no records or the ledger names another', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-sqlite-store-'))
+    try {
+      const file = join(root, 'state', 'records.sqlite3')
+      const ledgerFile = `${file}.migration.json`
+      sqliteStore(root).save([{ value: 'safe' }])
+      const ledger = JSON.parse(readFileSync(ledgerFile, 'utf8')) as object
+      writeFileSync(ledgerFile, JSON.stringify({ ...ledger, databaseId: 'f'.repeat(36) }))
+      expect(() => sqliteStore(root).load()).toThrow('corrupt_state')
+      writeFileSync(ledgerFile, JSON.stringify({ ...ledger, scopeKey: 'another scope' }))
+      expect(() => sqliteStore(root).load()).toThrow('corrupt_state')
+      // The database is gone and only its damaged ledger says it was there.
+      for (const suffix of ['', '-wal', '-shm']) rmSync(`${file}${suffix}`, { force: true })
+      writeFileSync(ledgerFile, '{cut')
+      expect(() => sqliteStore(root).load()).toThrow('corrupt_state')
+      expect(readFileSync(ledgerFile, 'utf8')).toBe('{cut')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('keeps one copy of a damaged database however often it is opened', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-sqlite-store-'))
+    try {
+      const file = join(root, 'state', 'records.sqlite3')
+      const copies = () =>
+        readdirSync(join(root, 'state')).filter((name) => name.includes('.corrupt-'))
+      sqliteStore(root).save([{ value: 'safe' }])
+      const db = new Database(file)
+      db.query('UPDATE durable_store_records SET payload = ? WHERE id = 1').run('{bad')
+      db.close()
+      for (let start = 0; start < 4; start += 1)
+        expect(() => sqliteStore(root).load()).toThrow('corrupt_state')
+      expect(copies()).toHaveLength(1)
+
+      writeFileSync(file, readFileSync(file).fill(7, 0, 200))
+      for (const name of copies()) rmSync(join(root, 'state', name))
+      for (let start = 0; start < 4; start += 1)
+        expect(() => sqliteStore(root).load()).toThrow('corrupt_state')
+      expect(copies()).toHaveLength(1)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test('rejects a foreign scope before returning records', () => {
     const root = mkdtempSync(join(tmpdir(), 'adea-sqlite-store-'))
     try {

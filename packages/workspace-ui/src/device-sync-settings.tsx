@@ -54,6 +54,8 @@ function deviceSyncBadge(
           : 'Storage full',
         variant: 'destructive',
       }
+    case 'folder_missing':
+      return { label: 'Paused', variant: 'warning' }
     case 'offline':
       return { label: 'Offline', variant: 'secondary' }
     case 'failed':
@@ -375,7 +377,8 @@ function DeviceSyncControls(props: {
 
 /** A device whose sync is stopped by the network or a problem, which Try again can restart. */
 const retryable = (current: DeviceSyncStatus) =>
-  current.enabled && (current.state === 'offline' || current.state === 'failed')
+  current.enabled &&
+  (current.state === 'offline' || current.state === 'failed' || current.state === 'folder_missing')
 
 const withAction = (toast: StandingToast, action: (() => JSX.Element) | undefined) =>
   action ? { ...toast, action } : toast
@@ -431,6 +434,14 @@ function deviceSyncStateToast(
       return withAction(
         { tone: 'error', title: 'Storage full. Changes stay local until space frees up.' },
         actions.revealAction
+      )
+    case 'folder_missing':
+      return withAction(
+        {
+          tone: 'warning',
+          title: "The synced folder isn't there. Connect its drive, or choose the folder again.",
+        },
+        actions.retryAction
       )
     case 'offline':
       return withAction(

@@ -55,6 +55,7 @@ import { readBoundedRequestBytes } from './bounded-request-body'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
 import { isRecord } from './is-record'
+import { repeatableToken } from './repeatable-token'
 import { onlyKeys, readLimitedJson } from './strict-json-body'
 
 /** The store calls the handlers make, already bound to the request's database. */
@@ -225,7 +226,8 @@ export async function externalAgentListResponse(
 
 /**
  * POST /api/v1/account/external-agents: links a provider's agent. The connector token is made here,
- * answered once for the person to paste into the provider, and kept only as its hash.
+ * answered once for the person to paste into the provider, and kept only as its hash. The same
+ * request sent again under its `Idempotency-Key` is answered with the link it made.
  */
 export async function externalAgentCreateResponse(
   request: Request,
@@ -248,7 +250,16 @@ export async function externalAgentCreateResponse(
     !isExternalAgentRecipientKey(body.recipientKey)
   )
     return invalid(resolution, request)
-  const token = newExternalAgentToken()
+  const prefix = 'xat_'
+  const secret = repeatableToken(request, newExternalAgentToken().slice(prefix.length), [
+    'external-agent',
+    resolution.principal.userId,
+    body.provider,
+    body.label.trim(),
+    body.recipientKey,
+  ])
+  if (!secret) return invalid(resolution, request)
+  const token = `${prefix}${secret}`
   try {
     const row = await store.create(resolution.principal, {
       provider: body.provider,

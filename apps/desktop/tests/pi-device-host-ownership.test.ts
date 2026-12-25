@@ -589,6 +589,34 @@ describe('Pi host store ownership', () => {
     }
   })
 
+  test('a restart whose files cannot be written, as on a full disk, is tried again', async () => {
+    const { host, dataDir, launches, timers, states } = harness()
+    const guard = piHostParentGuardPath(dataDir)
+    try {
+      expect(launches).toHaveLength(1)
+      launches[0]!.exit()
+      await settle()
+      // A directory in its place refuses the write as a full disk does.
+      rmSync(guard)
+      mkdirSync(guard)
+      const restart = timers.at(-1)!
+      restart.callback()
+      await settle()
+      expect(launches).toHaveLength(1)
+      // Another try is scheduled, not only the one that just failed.
+      expect(timers.at(-1)).not.toBe(restart)
+      expect(host.notReadyReason?.()).toBe('PI_HOST_START_FAILED')
+      // There is room again: the next try starts the host.
+      rmSync(guard, { recursive: true })
+      timers.at(-1)!.callback()
+      await settle()
+      expect(launches).toHaveLength(2)
+      expect(states.at(-1)).toBe('running')
+    } finally {
+      await host.stop()
+    }
+  })
+
   test('stop is idempotent and resolves only after the host exits', async () => {
     const { host, launches, dataDir, timers, killAttempts } = harness({ killDoesNotExit: true })
     const stopping = host.stop()

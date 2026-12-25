@@ -13,6 +13,8 @@ import {
 
 const json = (value: unknown) => JSON.stringify(value, null, 2)
 
+const cut = (value: unknown) => json(value).slice(0, 4_096)
+
 describe('call output', () => {
   test('reads the text from a string, a stdout record or MCP content', () => {
     expect(callOutputText(json('ok\n'))).toBe('ok\n')
@@ -27,6 +29,67 @@ describe('call output', () => {
     ).toBe('a\nb')
     expect(callOutputText(json({ rows: 3 }))).toBe(json({ rows: 3 }))
     expect(callOutputText(undefined)).toBeUndefined()
+  })
+
+  test('a command that printed nothing has empty text, not its record', () => {
+    for (const nothing of [
+      { stdout: '', stderr: '', exit_code: 0 },
+      { stdout: '', stderr: '', interrupted: false, isImage: false },
+      { content: [] },
+      { content: [{ type: 'text', text: '' }] },
+    ])
+      expect(callOutputText(json(nothing))).toBe('')
+    // Anything else it holds is still shown.
+    const image = json({ content: [{ type: 'image', data: 'AAAA' }] })
+    expect(callOutputText(image)).toBe(image)
+    for (const more of [{ rows: [1] }, { reason: 'Denied' }]) {
+      const record = json({ output: '', ...more })
+      expect(callOutputText(record)).toBe(record)
+    }
+  })
+
+  test('text a producer repeats in several fields is shown once', () => {
+    expect(
+      callOutputText(
+        json({
+          stdout: 'out\n',
+          stderr: 'err\n',
+          aggregated_output: 'out\nerr\n',
+          formatted_output: 'out\nerr\n',
+          exit_code: 1,
+        })
+      )
+    ).toBe('out\nerr\n')
+    expect(callOutputText(json({ stdout: 'same', output: 'same' }))).toBe('same')
+  })
+
+  test('output cut for display still reads as text', () => {
+    const long = Array.from({ length: 400 }, (_, line) => `"line" ${line}`).join('\n')
+    for (const value of [
+      long,
+      { stdout: long, stderr: '', exit_code: 0 },
+      [{ type: 'text', text: long }],
+      { content: [{ type: 'text', text: long }] },
+    ]) {
+      const text = callOutputText(cut(value))!
+      expect(text.startsWith('"line" 0\n"line" 1\n')).toBe(true)
+      expect(long.startsWith(text)).toBe(true)
+      expect(text.length).toBeGreaterThan(3_000)
+    }
+    // Cut inside an escape, or before any value.
+    expect(callOutputText('"a\\n\\')).toBe('a\n')
+    expect(callOutputText('"a\\u00')).toBe('a')
+    expect(callOutputText('{"stdout": "a", "std')).toBe('a')
+    // Text that is not JSON stays as it is.
+    expect(callOutputText('log "message": "hi" and\nmore')).toBe('log "message": "hi" and\nmore')
+  })
+
+  test('a list cut for display keeps only its whole results', () => {
+    const list = `[{"title":"A","url":"https://a.example/one"},{"title":"B","url":"https://b.exam`
+    expect(callOutputSources(list).map((source) => source.url)).toEqual(['https://a.example/one'])
+    expect(
+      callOutputSearchResults(`[{"path":"src/a.ts","line":3,"text":"x"},{"path":"src/b`)
+    ).toEqual([{ path: 'src/a.ts', line: 3, preview: 'x' }])
   })
 
   test('an exit code only when the output reports one', () => {

@@ -67,7 +67,8 @@ async function advance(ms: number) {
 
 async function mount(
   status: () => Promise<{ leadTurn: ApiLeadTurnStatus }>,
-  extra: Record<string, unknown> = {}
+  extra: Record<string, unknown> = {},
+  answered: () => string | undefined = () => undefined
 ) {
   jest.useFakeTimers()
   jest.setSystemTime(Date.parse('2026-10-08T10:00:00Z'))
@@ -104,6 +105,7 @@ async function mount(
         workspaceId="w-controls"
         channelId="c-controls"
         audienceEpoch={0}
+        answeredMessageId={answered()}
         onTimelineChange={() => {
           seen.timeline += 1
         }}
@@ -493,6 +495,79 @@ test('a question the turn was stopped on no longer shows a form nobody can fill 
   expect(document.body.textContent).toContain('Which season?')
 })
 
+test('a turn whose model provider stopped answering is not drawn as still working', async () => {
+  await import('@adea-ai/dev-view/chat/lead-turn-transcript')
+  const stopped = { ...running, state: 'unknown' } as const
+  await mount(async () => ({ leadTurn: stopped }), {
+    getLeadTurnProgress: async () => ({
+      leadTurn: stopped,
+      events: [
+        { sequence: 1, type: 'status', state: 'unknown', causeCode: 'provider_error' },
+      ] as never,
+      nextSequence: 1,
+      availability: 'available',
+    }),
+    // The host closes the events only when the run reaches its deadline.
+    leadTurnEvents: () => ({
+      events: async (afterSeq: number) => ({
+        events:
+          afterSeq === 0
+            ? [
+                {
+                  ...fixtureEvent(
+                    '1',
+                    'turn.assistant_delta',
+                    { text: 'Half an answer', messageId: 'reply', deltaIndex: 0 },
+                    'lead-1'
+                  ),
+                  runtimeSessionId: `pi-lead:${running.dispatchId}`,
+                  generation: 1,
+                  classification: 'workspace_metadata',
+                },
+              ]
+            : [],
+        nextSeq: 1,
+        complete: false,
+      }),
+    }),
+  })
+  await advance(6_000)
+  jest.useRealTimers()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  flush()
+  const text = document.body.textContent
+  expect(text).toContain('Nothing more will run.')
+  expect(text).toContain('Half an answer')
+  expect(document.querySelector('[data-lead-turn-transcript]')!.textContent).not.toContain(
+    'Working'
+  )
+})
+
+test('a prepared turn whose payer could not be read once can still be started', async () => {
+  const prepared = {
+    ...running,
+    dispatchId: undefined,
+    state: 'prepared',
+    preparationRef: `prep_${'c'.repeat(32)}`,
+    preparationExpiresAt: '2026-10-08T10:30:00Z',
+  } as unknown as ApiLeadTurnStatus
+  let reads = 0
+  await mount(async () => ({ leadTurn: prepared }), {
+    getModelSelectionFunding: async () => {
+      reads += 1
+      if (reads === 1) throw new Error('Failed to fetch')
+      return { funding }
+    },
+  })
+  await advance(1_000)
+  expect(document.body.textContent).not.toContain('Confirm payer')
+  await advance(6_000)
+  expect(document.body.textContent).toContain('Confirm payer')
+  // Once it is read, a turn that waits for the person is not polled.
+  await advance(20_000)
+  expect(reads).toBe(2)
+})
+
 /** The chat while a turn runs in it, then the turn of a newer message on show. */
 async function mountReplaced(how: 'sent here' | 'read for a newer message', first = running) {
   jest.useFakeTimers()
@@ -580,4 +655,38 @@ test('a finished turn replaced before its answer was posted is still followed', 
   seen.earlier = { ...withheld, publishedMessageId: 'message-answer' }
   await advance(5_000)
   expect(seen.timeline).toBe(before + 1)
+})
+
+const start = () =>
+  [...document.querySelectorAll('button')].find(({ textContent }) => textContent?.includes('Start'))
+
+test('a turn started in another window reads as finished once its answer is here', async () => {
+  const waiting = {
+    ...running,
+    state: 'prepared',
+    dispatchId: undefined,
+    preparationRef: `prep_${'a'.repeat(32)}`,
+    preparationExpiresAt: '2026-10-08T11:00:00Z',
+  } as ApiLeadTurnStatus
+  let turn = waiting
+  const [answered, setAnswered] = createSignal<string>()
+  const seen = await mount(
+    async () => ({ leadTurn: turn }),
+    { getChannelLeadTurn: async () => ({ leadTurn: turn }) },
+    answered
+  )
+  expect(start()).toBeDefined()
+  // Started, run and answered from the other window; only the answer's message reaches this one.
+  turn = { ...running, state: 'completed', publishedMessageId: 'message-answer' }
+  await advance(30_000)
+  const reads = seen.reads
+  setAnswered('message-of-another-turn')
+  await land()
+  expect(seen.reads).toBe(reads)
+  setAnswered(waiting.messageId)
+  await land()
+  expect(start()).toBeUndefined()
+  expect(document.body.textContent).toContain('Completed')
+  await advance(30_000)
+  expect(seen.reads).toBe(reads + 1)
 })

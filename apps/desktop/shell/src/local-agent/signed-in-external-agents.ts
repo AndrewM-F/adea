@@ -200,7 +200,9 @@ export function createSignedInExternalAgents(
         late: existing.late,
       }
     }
-    return relay.deliver(agentId, channelId, messageId, deliveryKey)
+    const delivery = relay.deliver(agentId, channelId, messageId, deliveryKey)
+    relay.sendNow()
+    return delivery
   }
 
   return {

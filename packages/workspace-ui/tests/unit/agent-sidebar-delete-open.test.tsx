@@ -129,6 +129,22 @@ test('deleting the last open conversation leaves for the Agents page', async () 
   expect(agentsOpened).toBe(1)
 })
 
+test('the keyboard goes to the next row after a delete, and to New conversation after the last', async () => {
+  renderSidebar(2, 'c0')
+  await settle()
+  for (const [title, next] of [
+    ['Topic 1', 'Topic 0'],
+    ['Topic 0', ''],
+  ] as const) {
+    control(`Delete conversation ${title}`).focus()
+    await settle()
+    document.activeElement!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await settle()
+    expect(document.activeElement!.textContent).toBe(next)
+  }
+  expect(document.activeElement).toBe(control('New conversation'))
+})
+
 test('deleting another conversation leaves the open one where it is', async () => {
   renderSidebar(3, 'c0')
   await settle()

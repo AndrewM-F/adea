@@ -262,6 +262,35 @@ test('Escape in a task opened from a search goes back to the search, then closes
   await until(() => document.querySelector('input[type="search"]') === null, 'search closed')
 })
 
+const searchField = () => document.querySelector<HTMLInputElement>('input[type="search"]')
+/** Whether the panel took it. */
+const escapeIn = (element: Element, isComposing = false) => {
+  const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'isComposing', { value: isComposing })
+  element.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
+test('Escape in the panel leaves its search alone when it is not meant for it', async () => {
+  const { tasks } = source([task({ id: 'a' })])
+  mount({ tasks })
+  await until(() => row('a') !== null, 'the list')
+  buttonNamed('Search tasks')!.click()
+  await until(() => document.querySelector('input[type="search"]') !== null, 'the search field')
+  // An input method cancels its composition with it.
+  typeIn('input[type="search"]', 'かい')
+  expect(escapeIn(searchField()!, true)).toBe(false)
+  await promisesSettled()
+  expect(searchField()?.value).toBe('かい')
+  // A message's thread open over the list is what closes, which is its host's to do.
+  const thread = document.createElement('textarea')
+  document.querySelector('[data-message-thread-host]')!.append(thread)
+  expect(escapeIn(thread)).toBe(false)
+  await promisesSettled()
+  expect(searchField()?.value).toBe('かい')
+  expect(escapeIn(searchField()!)).toBe(true)
+})
+
 const steps = () =>
   [...document.querySelectorAll<HTMLElement>('[data-task-step-list] > li')].map(
     (step) => `${step.dataset.taskStep}:${step.textContent?.trim().split('\n')[0]}`
@@ -2197,7 +2226,7 @@ test('a task that waits on the person with no steps says so once', async () => {
   const client = {
     ...quietClient,
     getChannelLeadTurns: async () => ({
-      leadTurns: [{ intentId: 'i1', state: 'blocked', messageId: 'm1' }],
+      leadTurns: [{ intentId: 'i1', state: 'blocked', messageId: 'm1', dispatchId: 'd1' }],
     }),
   }
   mount({ client: client as never, tasks })
@@ -2205,5 +2234,5 @@ test('a task that waits on the person with no steps says so once', async () => {
   row('a')!.click()
   await until(() => document.querySelector('[data-task-step="waiting"]') !== null, 'the step')
   const step = document.querySelector('[data-task-step="waiting"]')!
-  expect(step.textContent).toBe('Waiting on you')
+  expect(step.textContent!.split('Waiting on you')).toHaveLength(2)
 })

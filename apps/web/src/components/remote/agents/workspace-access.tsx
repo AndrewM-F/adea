@@ -1,10 +1,11 @@
-import { createEffect, onCleanup } from 'solid-js'
+import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 import { Link } from '@tanstack/solid-router'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import { chosenMachine } from '@adea-ai/workspace-ui/machine-selection'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
-import { reconnectCount } from '../../../lib/offline/status'
+import { onReconnect } from '../../../lib/offline/refetch'
+import { offlineNow, reconnectCount } from '../../../lib/offline/status'
 import { remoteClient } from '../../../lib/remote-client'
 import { connectRemoteWorkspace } from '../../../lib/remote-relay'
 
@@ -17,8 +18,20 @@ export function useWorkspaceAccess(workspaceId: () => string | undefined, shown:
   const client = remoteClient()
   const [workspace, { refetch: refetchWorkspace }] = createAsyncResource(
     workspaceId,
-    async (id) => (await client.listWorkspaces()).find((entry) => entry.id === id) ?? null
+    async (id) => {
+      const found = (await client.listWorkspaces()).find((entry) => entry.id === id)
+      // The list kept here may be older than the workspace: only the server says it is gone.
+      if (!found && offlineNow()) throw new Error('The workspace could not be looked for')
+      return found ?? null
+    }
   )
+  // Not found without the server: looked for again once it is back.
+  onReconnect(() => {
+    if (untrack(() => workspace.error || workspace() === null)) refetchWorkspace()
+  })
+  // Only the newest connection, made with the server there throughout, says which machine there is.
+  const [machineRead, setMachineRead] = createSignal(false)
+  let connecting = 0
   const [access] = createAsyncResource(
     () => {
       const entry = workspace()
@@ -27,7 +40,23 @@ export function useWorkspaceAccess(workspaceId: () => string | undefined, shown:
         ? { entry, deviceId: chosenMachine(entry.id), reconnects: reconnectCount() }
         : undefined
     },
-    ({ entry }) => connectRemoteWorkspace(entry).catch(() => 'no_machine' as const)
+    ({ entry }) => {
+      const connection = ++connecting
+      const online = !offlineNow()
+      const read = (machine: boolean) => {
+        if (connection === connecting) setMachineRead(machine && online && !offlineNow())
+      }
+      return connectRemoteWorkspace(entry).then(
+        (connected) => {
+          read(true)
+          return connected
+        },
+        () => {
+          read(false)
+          return 'no_machine' as const
+        }
+      )
+    }
   )
 
   let approvalToast: number | undefined
@@ -60,5 +89,5 @@ export function useWorkspaceAccess(workspaceId: () => string | undefined, shown:
    */
   const ready = () =>
     access() !== undefined || workspace() === null || Boolean(workspace.error ?? access.error)
-  return { workspace, refetchWorkspace, access, ready }
+  return { workspace, refetchWorkspace, access, ready, machineRead }
 }

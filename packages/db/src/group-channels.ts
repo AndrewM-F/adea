@@ -78,6 +78,7 @@ import type { LeadTurnRuntimeBinding } from './lead-turn-runtime'
 import { parseRequestedPayer } from './lead-model-selections'
 import type { RequestedPayer, RequestedRoleModelSelections } from './lead-model-selections'
 import { createMessageInGroupFence, getMessageForUser, listMessagesForUser } from './conversations'
+import { holdMessageAuthor } from './conversations/shared'
 import { evaluateGroupGrantWindow, validateGroupCreation } from './group-participation-policy'
 import {
   admissionForParticipant,
@@ -472,6 +473,7 @@ export async function postGroupChannelMessageInTransaction<T extends GroupChanne
   T extends Readonly<{ mode: 'lead' }> ? Awaited<ReturnType<typeof createLeadTurn>> : MessageSummary
 > {
   const readNow = () => options.clock?.() ?? options.now ?? liveGroupClock()
+  if (sender.kind === 'user') await holdMessageAuthor(transaction, sender.userId)
   // ONE lock order everywhere (channel before admission/grant): the roster
   // rewrite locks the channel row first too, so a concurrent post and
   // rewrite serialize instead of deadlocking.

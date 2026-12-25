@@ -130,23 +130,27 @@ export function createDeviceLocalAgent(
     storePath?: string
     /** Background updates for delivery (adea#439), and whether a question still waits. */
     activity?: (event: ActivityEvent, waiting: () => boolean) => void
-    /** An agent's message joined this conversation (`LOCAL_CONVERSATION_CHANGED_EVENT`). */
+    /** A message joined this conversation (`LOCAL_CONVERSATION_CHANGED_EVENT`). */
     conversationChanged?: LocalAgentOptions['conversationChanged']
   }>
 ) {
   let scope: LocalContentScope | undefined
   let opened: LocalAgentStore | undefined
+  let keptStore: string | undefined
   // Opened on first use, so a store that cannot open never stops the app from starting.
+  const openStore = () =>
+    (opened ??= openDeviceAgentStore(
+      options.storePath ?? localAgentStorePath(options.dataDir),
+      options.log,
+      (kept) => (keptStore = kept)
+    ))
   const store = new Proxy({} as LocalAgentStore, {
     get(_target, key) {
-      opened ??= openDeviceAgentStore(
-        options.storePath ?? localAgentStorePath(options.dataDir),
-        options.log
-      )
-      return Reflect.get(opened, key, opened)
+      const current = openStore()
+      return Reflect.get(current, key, current)
     },
   })
-  return createLocalAgent({
+  const agent = createLocalAgent({
     store,
     messagingSecrets: options.messagingSecrets,
     trustedTaskWorkspaceId: options.trustedTaskWorkspaceId,
@@ -186,5 +190,14 @@ export function createDeviceLocalAgent(
           },
         }
       : {}),
+  })
+  return Object.assign(agent, {
+    /** Where a damaged store was kept when a new one took its place, told once. */
+    takeKeptStore(): string | undefined {
+      openStore()
+      const kept = keptStore
+      keptStore = undefined
+      return kept
+    },
   })
 }

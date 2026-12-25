@@ -27,7 +27,16 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { Bot, Folder, Link } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  flush,
+  For,
+  onCleanup,
+  Show,
+  untrack,
+} from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { readCostLatencyPreference } from './cost-latency-preference'
@@ -35,6 +44,7 @@ import { HarnessMark } from './harness-mark'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { octyDefaultPayer } from './octy-payer'
 import { rankSelectableModels } from './lead-model-ranking'
+import { accountLabel } from './lead-payer'
 import {
   leadEffortLevel,
   pickedModel,
@@ -43,6 +53,7 @@ import {
 } from './lead-model-state'
 import { WorkspaceMachinePicker } from './machine-picker'
 import {
+  AgentGoneError,
   composerFailureMessage,
   MessageComposer,
   type ComposerSubmission,
@@ -68,11 +79,11 @@ const DEFAULT_MODEL = 'workspace-default'
 const NO_PROJECT = ''
 
 /** The lead conversation's marks: the workspace default runs on Pi Durable, so it wears Pi's. */
-const providerIcon = (provider: string) =>
+const providerIcon = (provider: string, providerId = provider) =>
   provider === 'Automatic' ? (
     <HarnessMark harnessId="pi" name="Pi Durable" class="size-4" />
   ) : (
-    <ProviderMark providerId={provider} name={providerName(provider)} class="size-4" />
+    <ProviderMark providerId={providerId} name={provider} class="size-4" />
   )
 
 export type NewConversationStart = Readonly<{
@@ -135,6 +146,8 @@ export function NewConversationSurface(props: {
   onDraftChange: (value: string) => void
   /** `left` tells whether the person has gone elsewhere since they sent the first message. */
   onStart: (start: NewConversationStart, left: () => boolean) => Promise<void>
+  /** Reads the Agents again, once, after a first message was refused. */
+  refreshAgents?: () => Promise<void>
   projects: readonly ProjectSummary[]
   /** The shareable web URL for a prompt link payload; absent hides Copy prompt link. */
   promptLinkUrl?: (payload: string) => string
@@ -150,10 +163,15 @@ export function NewConversationSurface(props: {
     () => props.start,
     () => setChosenAgentId(undefined)
   )
-  const agent = createMemo(
-    () =>
-      choices().find(({ id }) => id === (chosenAgentId() ?? props.start?.agentId)) ?? choices()[0]
-  )
+  // The Agents talked to here. One archived meanwhile leaves nobody until the person picks again:
+  // what was written for it never goes to another Agent.
+  const talkedTo = new Set<string>()
+  const agent = createMemo(() => {
+    const asked = chosenAgentId() ?? props.start?.agentId
+    const found = choices().find(({ id }) => id === asked)
+    if (found) talkedTo.add(found.id)
+    return found ?? (asked && talkedTo.has(asked) ? undefined : choices()[0])
+  })
   // This machine's own workspace can start a group: several of its Agents in one conversation.
   const groupChoices = createMemo(() =>
     props.client.hasLocalAgent(props.workspaceId)
@@ -176,6 +194,10 @@ export function NewConversationSurface(props: {
     const action = isLead() ? setup.block()?.action : undefined
     return action ? { label: action.label, onSelect: () => void setup.run(action.kind) } : undefined
   }
+  /** Provider names back to ids, for the marks. */
+  const providerIds = createMemo(
+    () => new Map(models().map((model) => [providerName(model.provider), model.provider]))
+  )
   const modelOptions = createMemo<ModelOption[]>(() => [
     {
       id: DEFAULT_MODEL,
@@ -186,8 +208,8 @@ export function NewConversationSurface(props: {
     ...models().map((model) => ({
       id: modelChoiceId(model.choice),
       label: modelDisplayName(model.choice.providerModel),
-      provider: model.provider,
-      description: model.accountRef,
+      provider: providerName(model.provider),
+      description: accountLabel(model),
     })),
     ...(setup.block()
       ? [
@@ -302,10 +324,37 @@ export function NewConversationSurface(props: {
   onCleanup(() => {
     left = true
   })
-  const start = (input: NewConversationStart) =>
-    props
+  /** Why a first message failed: a refused one may be for an Agent archived in another window. */
+  const startFailure = async (
+    error: unknown,
+    agentId: string,
+    asked: readonly AgentSummary[],
+    refresh: (() => Promise<void>) | undefined
+  ) => {
+    const status = (error as { status?: unknown } | undefined)?.status
+    if (!refresh || typeof status !== 'number' || status < 400 || status >= 500) return error
+    const home = props.workspaceId
+    await refresh().catch(() => undefined)
+    if (props.workspaceId !== home) return error
+    flush()
+    const listed = newConversationAgents(props.agents)
+    const gone = asked.find(({ id }) => !listed.some((entry) => entry.id === id))
+    if (!gone || !listed.length) return error
+    // The default Agent was not picked by name: it is held here all the same.
+    if (gone.id === agentId) {
+      talkedTo.add(gone.id)
+      setChosenAgentId(gone.id)
+    }
+    return new AgentGoneError(gone.name)
+  }
+  const start = (input: NewConversationStart) => {
+    const ids = input.groupAgentIds ?? [input.agentId]
+    const asked = props.agents.filter(({ id }) => ids.includes(id))
+    const refresh = props.refreshAgents
+    return props
       .onStart(input, () => left)
-      .catch((error: unknown) => {
+      .catch(async (cause: unknown) => {
+        const error = await startFailure(cause, input.agentId, asked, refresh)
         // The composer says why while it is shown; once it was left nothing would.
         if (left)
           notifyError(composerFailureMessage(error), {
@@ -314,6 +363,7 @@ export function NewConversationSurface(props: {
           })
         throw error
       })
+  }
 
   const name = () =>
     agent() ? [agent()!, ...also()].map((entry) => entry.name).join(', ') : 'an Agent'
@@ -477,7 +527,7 @@ export function NewConversationSurface(props: {
                 <WorkspaceMachinePicker workspaceId={props.workspaceId} />
                 <ModelSelector
                   label="Lead model"
-                  providerIcon={providerIcon}
+                  providerIcon={(provider) => providerIcon(provider, providerIds().get(provider))}
                   models={modelOptions()}
                   value={leadChoice()}
                   footer={setupFooter()}

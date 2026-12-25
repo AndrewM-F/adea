@@ -17,11 +17,23 @@ export type LeadRequestedChoices = Readonly<{
   payer?: ApiModelFundingSource
 }>
 
+type KeptRefs = Readonly<{ refs: ApiRequestedRoleModelSelections; choices: string }>
+
+/**
+ * The refs each recent message was sent with, by workspace and retry key. Outside any one resolver,
+ * as the composer's keys are: a draft whose answer was lost can be sent again after its page was
+ * left, and the server refuses that key with any other refs.
+ */
+const keptRefs = new WeakMap<AgentHqModelConnectionsClient, Map<string, KeptRefs>>()
+const KEPT_REFS_LIMIT = 64
+
 /** Resolve at save, retain the same refs across an ambiguous message retry, never infer authority. */
 export function createLeadModelRequestResolver(client: AgentHqModelConnectionsClient) {
   let retained:
     | { workspaceId: string; key: string; refs: ApiRequestedRoleModelSelections; choices: string }
     | undefined
+  const kept = keptRefs.get(client) ?? new Map<string, KeptRefs>()
+  keptRefs.set(client, kept)
   /** The workspace default's lead choice, when one is configured and ready here. */
   const defaultLead = async (
     workspaceId: string,
@@ -42,11 +54,22 @@ export function createLeadModelRequestResolver(client: AgentHqModelConnectionsCl
       choices: LeadRequestedChoices,
       current: () => boolean
     ) {
-      if (retained?.workspaceId === workspaceId && retained.key === key) {
-        if (retained.choices !== leadRequestedChoicesKey(choices))
-          throw new Error('Lead model retry changed')
+      // Asked with other choices than before (another payer, or the Agent's profile changed), it is
+      // resolved again: a message that did not arrive goes with them, and the server refuses one
+      // that did, which then counts as sent.
+      if (
+        retained?.workspaceId === workspaceId &&
+        retained.key === key &&
+        retained.choices === leadRequestedChoicesKey(choices)
+      ) {
         if (!current()) throw new Error('Lead model scope changed')
         return retained.refs
+      }
+      const earlier = kept.get(`${workspaceId}:${key}`)
+      if (earlier?.choices === leadRequestedChoicesKey(choices)) {
+        if (!current()) throw new Error('Lead model scope changed')
+        retained = { workspaceId, key, ...earlier }
+        return earlier.refs
       }
       // A turn on "Default" with nothing to resolve (no default yet, models unreadable) is sent as
       // before, for the machine to answer; only an explicit pick fails the send.
@@ -121,6 +144,8 @@ export function createLeadModelRequestResolver(client: AgentHqModelConnectionsCl
       refs: Object.freeze(refs),
       choices: leadRequestedChoicesKey(choices),
     }
+    kept.set(`${workspaceId}:${key}`, { refs: retained.refs, choices: retained.choices })
+    if (kept.size > KEPT_REFS_LIMIT) kept.delete(kept.keys().next().value!)
     return retained.refs
   }
 }

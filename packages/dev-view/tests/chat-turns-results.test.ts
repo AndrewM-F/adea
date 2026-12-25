@@ -104,6 +104,18 @@ const terminalText = (entries: readonly ChatTurnEntry[]) => {
 }
 
 describe('structured results', () => {
+  test('a line ending split between two chunks is one line ending', () => {
+    const { turns } = build([
+      prompt('u1'),
+      chunk('k1', 1, 'one\r'),
+      chunk('k2', 2, '\ntwo\r'),
+      chunk('k3', 1, 'three\n', { stream: 'stderr' }),
+      chunk('k4', 3, '\nfour\n'),
+      chunk('k5', 4, '\nfive\n'),
+    ])
+    expect(terminalText(turns[0]!.entries)).toBe('one\ntwo\nthree\nfour\n\nfive\n')
+  })
+
   test('terminal chunks extend one entry by sequence and the finish closes its state', () => {
     const { turns, entryByEventId } = build([
       prompt('u1'),

@@ -398,6 +398,59 @@ test('each refusal the owner can act on is told apart', async () => {
   expect(await refusedWith(403, 'guest_shares_disabled')).toBe('disabled')
 })
 
+test('a link asked for again after its answer was lost is the same request, until it is known', async () => {
+  const sent: { key: string | null; sealed: string }[] = []
+  let answers: 'lost' | 'live' | 'revoked' = 'lost'
+  const client = {
+    async relayJson<T>(_path: string, init: RequestInit): Promise<T> {
+      sent.push({
+        key: new Headers(init.headers).get('idempotency-key'),
+        sealed: (JSON.parse(String(init.body)) as { sealed: string }).sealed,
+      })
+      if (answers === 'lost') throw new TypeError('connection lost')
+      const share = {
+        id: `00000000-0000-4000-8000-00000000000${sent.length}`,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        revokedAt: answers === 'revoked' ? new Date().toISOString() : null,
+      }
+      // Only what was made before can have been revoked since.
+      answers = 'live'
+      return { share, token: 'A'.repeat(43) } as T
+    },
+  }
+  const create = () =>
+    createGuestShare(client, {
+      workspaceId: 'workspace',
+      channelId: 'channel',
+      origin: 'https://adea.example',
+      snapshot: guestSnapshot('Lost answer', 'Sam', []),
+      lifetime: '1h',
+      allowFeedback: false,
+      keys: guestShareKeys(localStorage),
+    })
+  await expect(create()).rejects.toThrow('connection lost')
+  answers = 'live'
+  const { link } = await create()
+  expect(sent[0]!.key).toMatch(/^[A-Za-z0-9_-]{43}$/)
+  expect(sent[1]).toEqual(sent[0]!)
+  // The key in the link opens what was sealed the first time.
+  const { key } = parseGuestLinkHash(new URL(link).hash)!
+  expect(JSON.parse((await openGuestText(key, 'snapshot', sent[1]!.sealed))!)).toMatchObject({
+    title: 'Lost answer',
+  })
+
+  // Made for good: the same messages again are another link. One lost, then revoked in the list,
+  // is over: asking again makes a new one.
+  answers = 'lost'
+  await expect(create()).rejects.toThrow('connection lost')
+  expect(sent[2]!.key).not.toBe(sent[0]!.key)
+  answers = 'revoked'
+  const { share } = await create()
+  expect(sent[3]).toEqual(sent[2]!)
+  expect(sent[4]!.key).not.toBe(sent[2]!.key)
+  expect(share.id).toBe('00000000-0000-4000-8000-000000000005')
+})
+
 /** The origin a created link opens on, given what the relay answered. */
 const linkFor = async (linkOrigin: unknown) => {
   const client = {

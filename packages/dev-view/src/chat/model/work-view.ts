@@ -193,10 +193,12 @@ export type PlanTurnOptions = Readonly<{
   /** The turn is the newest one and its session is working. */
   live: boolean
   /**
-   * Leave the turn's answer (its prose after the last step) out: a host that shows the reply as a
+   * Leave the turn's answer (the message after its last step) out: a host that shows the reply as a
    * message of its own. Prose between steps stays.
    */
   hideAnswer?: boolean
+  /** A message of the person's joined the run after this turn, so the answer comes later. */
+  continued?: boolean
 }>
 
 function stepsOf<E extends WorkEntry>(entries: readonly E[], live: boolean): WorkStep[] {
@@ -284,8 +286,18 @@ export function planTurnWork<E extends WorkEntry>(
   options: PlanTurnOptions
 ): readonly WorkNode<E>[] {
   const answerStart = finalTextStart(all)
+  // A run that took a message while it answered wrote two answers: only the last one is posted, so
+  // the finished one before it stays.
+  const posted = options.continued
+    ? all.length
+    : all.findLastIndex((entry) => entry.type === 'text')
   const entries = options.hideAnswer
-    ? all.filter((entry, index) => entry.type !== 'text' || index < answerStart)
+    ? all.filter(
+        (entry, index) =>
+          entry.type !== 'text' ||
+          index < answerStart ||
+          (index < posted && entry.source === 'message')
+      )
     : all
   const { detail, live } = options
   if (detail === 'detailed') return detailedNodes(entries, live)

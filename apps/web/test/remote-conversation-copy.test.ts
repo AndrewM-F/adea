@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { OpenedMessage } from '@adea-ai/types'
+import { encodeOctySuggestion, octyProactiveSenderId, type OpenedMessage } from '@adea-ai/types'
 
 import {
   conversationMarkdown,
@@ -96,6 +96,25 @@ describe('a copy of a conversation', () => {
     expect(text).toContain('Text 1')
     expect(text).toMatch(/\*\*Octy\*\* · .* · in a thread\n\nText 4\n$/u)
     expect(text).not.toContain('Removed')
+  })
+
+  test('leaves out what Octy suggests as a task, which the conversation does not show', () => {
+    const text = conversationMarkdown(
+      'Octy',
+      {
+        whole: true,
+        messages: [
+          message(1),
+          message(2, {
+            bodyText: encodeOctySuggestion({ title: 'Reply to Sam', why: 'It waits.' }),
+            sender: { kind: 'system', systemId: octyProactiveSenderId('suggestion') },
+          }),
+        ],
+      },
+      (sender) => (sender.kind === 'system' ? 'Octy' : 'You')
+    )!
+    expect(text).toContain('Text 1')
+    expect(text).not.toContain('Reply to Sam')
   })
 
   test('nothing readable makes no copy', () => {

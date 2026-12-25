@@ -472,6 +472,9 @@ CREATE TABLE IF NOT EXISTS read_state (
 
 type Row = Record<string, unknown>
 
+/** Where the person is in one conversation, and what it holds (`channelReads`). */
+type ChannelRead = StoredReadState &
+  Readonly<{ latestSequence: number; latestActivityAt?: string; unread: number }>
 // One damaged record never hides the ones beside it. It is read as what is left of it, or left out
 // of a list, and its row stays as it is.
 /** A JSON column, or `damaged` when it no longer parses. */
@@ -716,6 +719,14 @@ const bindingOf = (row: Row): ProjectChannelBinding | undefined => {
 }
 const UNKNOWN_OWNER = { accountId: '', runtimeNodeId: '' }
 
+/** One field of a turn's status in SQL: null for a damaged status, which would fail the whole read. */
+const turnField = (path: string, status = 'status') =>
+  `CASE WHEN json_valid(${status}) THEN json_extract(${status}, '${path}') END`
+
+/** The lead_turns_unfinished index's own condition: a query that repeats it word for word reads it. */
+const unfinished = (status = 'status') =>
+  `${turnField('$.state', status)} NOT IN ('completed', 'failed', 'cancelled')`
+
 export class LocalStoreConflict extends Error {
   constructor(readonly code: 'VERSION_CONFLICT' | 'NOT_FOUND') {
     super(code)
@@ -889,13 +900,15 @@ function externalAgentTables(
       late: boolean,
       now: string
     ): StoredExternalDelivery | undefined {
-      return db.transaction(() => {
-        const delivery = externalDelivery(deliveryKey)
-        if (!delivery) return undefined
-        rememberReplyAcknowledgement(delivery.connectionId, replyId)
-        if (delivery.state === 'answered' || delivery.state === 'cancelled') return delivery
-        return updateExternalDelivery(deliveryKey, { state: 'answered', late }, now)
-      })()
+      return db
+        .transaction(() => {
+          const delivery = externalDelivery(deliveryKey)
+          if (!delivery) return undefined
+          rememberReplyAcknowledgement(delivery.connectionId, replyId)
+          if (delivery.state === 'answered' || delivery.state === 'cancelled') return delivery
+          return updateExternalDelivery(deliveryKey, { state: 'answered', late }, now)
+        })
+        .immediate()
     },
     pendingReplyAcknowledgements(connectionId: string): string[] {
       return all(
@@ -1006,11 +1019,14 @@ function prepareStore(db: Database): void {
       updated_at: 'TEXT',
     })
     // Only the few turns still open are in the first; both match their query's own expressions.
-    db.exec(`CREATE INDEX IF NOT EXISTS lead_turns_open ON lead_turns (channel_id, created_seq)
-      WHERE restored = 0 AND json_extract(${STATUS}, '$.state') NOT IN ('completed', 'failed', 'cancelled')`)
+    // Older ones could not be made, or written to, beside a turn whose status is damaged.
+    db.exec('DROP INDEX IF EXISTS lead_turns_open; DROP INDEX IF EXISTS lead_turns_by_dispatch')
+    db.exec(`CREATE INDEX IF NOT EXISTS lead_turns_unfinished ON lead_turns (channel_id, created_seq)
+      WHERE restored = 0 AND ${unfinished()}`)
     db.exec(
-      `CREATE INDEX IF NOT EXISTS lead_turns_by_dispatch ON lead_turns (json_extract(${STATUS}, '$.dispatchId'))`
+      `CREATE INDEX IF NOT EXISTS lead_turns_dispatched ON lead_turns (json_extract(${STATUS}, '$.dispatchId'))`
     )
+    db.exec('CREATE INDEX IF NOT EXISTS lead_turns_by_sequence ON lead_turns (created_seq)')
   }).immediate()
 }
 
@@ -1123,9 +1139,11 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         JSON.stringify(project)
       )
     },
+    /** Saves a project. A damaged record is kept as it is, so that it can still be repaired. */
     saveProject(project: ProjectSummary, deleted = false): void {
       db.query(
-        'UPDATE projects SET summary = ?, deleted = ? WHERE workspace_id = ? AND id = ?'
+        `UPDATE projects SET summary = CASE WHEN json_valid(summary) THEN ? ELSE summary END,
+           deleted = ? WHERE workspace_id = ? AND id = ?`
       ).run(JSON.stringify(project), Number(deleted), project.workspaceId, project.id)
     },
 
@@ -1138,7 +1156,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     /** A task on this machine by id alone: this machine keeps one workspace's board. */
     taskById(id: string): TaskSummary | undefined {
       const row = one('SELECT summary FROM tasks WHERE id = ? LIMIT 1', id)
-      return row ? (JSON.parse(row.summary as string) as TaskSummary) : undefined
+      return row ? summariesOf<TaskSummary>([row])[0] : undefined
     },
     /** The task whose conversation a channel is, if any: never a job, which names the chat that asked. */
     taskOfChannel(channelId: string): TaskSummary | undefined {
@@ -1152,7 +1170,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         workspaceId,
         id
       )
-      return row ? (JSON.parse(row.summary as string) as TaskSummary) : undefined
+      return row ? summariesOf<TaskSummary>([row])[0] : undefined
     },
     taskByKey(workspaceId: string, key: string): TaskSummary | undefined {
       const row = one(
@@ -1160,8 +1178,13 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         workspaceId,
         key
       )
-      return row ? (JSON.parse(row.summary as string) as TaskSummary) : undefined
+      return row ? summariesOf<TaskSummary>([row])[0] : undefined
     },
+    /** Whether a task was recorded under `key`, also one whose record is damaged. */
+    taskKeyTaken: (workspaceId: string, key: string): boolean =>
+      Boolean(
+        one('SELECT 1 FROM tasks WHERE workspace_id = ? AND idempotency_key = ?', workspaceId, key)
+      ),
     insertTask(task: TaskSummary, idempotencyKey: string | null): TaskSummary {
       db.query(
         'INSERT INTO tasks (workspace_id, id, summary, idempotency_key) VALUES (?, ?, ?, ?)'
@@ -1195,7 +1218,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       expectedVersion: number,
       receipt?: Readonly<{ key: string; command: string }>
     ): TaskSummary {
-      return db.transaction(() => {
+      return this.transaction(() => {
         const current = this.task(task.workspaceId, task.id)
         if (!current) throw new LocalStoreConflict('NOT_FOUND')
         if (current.version !== expectedVersion) throw new LocalStoreConflict('VERSION_CONFLICT')
@@ -1209,7 +1232,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
             'INSERT INTO task_mutations (workspace_id, idempotency_key, task_id, command, result) VALUES (?, ?, ?, ?, ?)'
           ).run(task.workspaceId, receipt.key, task.id, receipt.command, JSON.stringify(task))
         return task
-      })()
+      })
     },
 
     projectChannelBinding(channelId: string): ProjectChannelBinding | undefined {
@@ -1231,7 +1254,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       return bound?.scope ?? (rows.length ? { ...UNKNOWN_OWNER, workspaceId } : undefined)
     },
     insertProjectChannel(channel: StoredChannel, binding: ProjectChannelBinding): StoredChannel {
-      return db.transaction(() => {
+      return this.transaction(() => {
         const owner = this.projectChannelOwner(binding.scope.workspaceId, binding.projectId)
         if (
           owner &&
@@ -1244,7 +1267,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
           'INSERT INTO project_channel_bindings (channel_id, workspace_id, project_id, binding) VALUES (?, ?, ?, ?)'
         ).run(channel.id, binding.scope.workspaceId, binding.projectId, JSON.stringify(binding))
         return channel
-      })()
+      })
     },
 
     messagingBindings(): TelegramBinding[] {
@@ -1252,7 +1275,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     },
     messagingBinding(id: string): TelegramBinding | undefined {
       const row = one('SELECT body FROM messaging_bindings WHERE id = ?', id)
-      return row ? (JSON.parse(row.body as string) as TelegramBinding) : undefined
+      return row ? parsedRows<TelegramBinding>([row], 'body')[0] : undefined
     },
     insertMessagingBinding(binding: TelegramBinding): void {
       db.query(
@@ -1284,7 +1307,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     },
     messagingChannelBinding(id: string): ChannelBinding | undefined {
       const row = one('SELECT body FROM messaging_channel_bindings WHERE id = ?', id)
-      return row ? (JSON.parse(row.body as string) as ChannelBinding) : undefined
+      return row ? parsedRows<ChannelBinding>([row], 'body')[0] : undefined
     },
     insertMessagingChannelBinding(binding: ChannelBinding): void {
       db.query(
@@ -1537,33 +1560,6 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         .immediate()
     },
     /**
-     * How many of the first `limit` top-level messages after `afterSequence` are unread: not
-     * deleted and not the person's own. Counted in SQL, so no row is decoded.
-     */
-    unreadCount(channelId: string, afterSequence: number, limit: number): number {
-      return (
-        (one(
-          `SELECT COUNT(*) AS n FROM (
-             SELECT deleted, sender FROM messages
-             WHERE channel_id = ? AND thread_root_message_id IS NULL AND sequence > ?
-             ORDER BY sequence ASC LIMIT ?
-           ) WHERE deleted = 0 AND CASE WHEN json_valid(sender) THEN json_extract(sender, '$.kind') END IS NOT 'user'`,
-          channelId,
-          afterSequence,
-          limit
-        )?.n as number | null) ?? 0
-      )
-    },
-    /** When the newest top-level message still there was sent; undefined for an empty channel. */
-    latestActivityAt(channelId: string): string | undefined {
-      return one(
-        `SELECT created_at FROM messages
-         WHERE channel_id = ? AND thread_root_message_id IS NULL AND deleted = 0
-         ORDER BY sequence DESC LIMIT 1`,
-        channelId
-      )?.created_at as string | undefined
-    },
-    /**
      * A page of a channel's messages, ascending: forward, backward from a sequence, or the tail. A
      * thread's page holds its replies, not the message the thread is about, as on Adea.
      */
@@ -1757,23 +1753,40 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
      * group's agents take their turns side by side, each one at a time).
      */
     openLeadTurns(channelId: string, agentId?: string): StoredLeadTurn[] {
-      // The first state condition is the lead_turns_open index's own, word for word, so SQLite uses it.
       return all(
         `SELECT * FROM lead_turns WHERE channel_id = ? AND restored = 0
-           AND json_extract(${STATUS}, '$.state') NOT IN ('completed', 'failed', 'cancelled')
-           AND json_extract(${STATUS}, '$.state') <> 'timed_out'
+           AND ${unfinished()}
+           AND ${turnField('$.state')} <> 'timed_out'
            ${agentId === undefined ? '' : 'AND agent_id = ?'}
            ORDER BY created_seq`,
         ...(agentId === undefined ? [channelId] : [channelId, agentId])
       ).map(turnOf)
     },
+    /** The conversations with a turn at work or waiting on the person, whichever turn came last. */
+    liveTurnChannels(): ReadonlySet<string> {
+      return new Set(
+        all(
+          `SELECT channel_id FROM lead_turns WHERE restored = 0 AND ${unfinished()}
+             AND ${turnField('$.state')} IN ('running', 'awaiting_input')`
+        ).map((row) => row.channel_id as string)
+      )
+    },
     /** The turns under way in conversations of this machine's own, by intent. */
     runningLeadTurns(): string[] {
       return all(
         `SELECT t.intent_id FROM lead_turns t JOIN channels c ON c.id = t.channel_id
-         WHERE t.restored = 0 AND c.lifecycle_state = 'active'
+         WHERE t.restored = 0 AND ${unfinished('t.status')} AND c.lifecycle_state = 'active'
            AND (c.idempotency_key IS NULL OR c.idempotency_key NOT GLOB 'messaging:*')
-           AND json_extract(CASE WHEN json_valid(t.status) THEN t.status END, '$.state') IN ('dispatch_pending', 'starting', 'running', 'cancelling')`
+           AND ${turnField('$.state', 't.status')} IN ('dispatch_pending', 'starting', 'running', 'cancelling')`
+      ).map((row) => String(row.intent_id))
+    },
+    /** The turns waiting on the person in conversations of this machine's own, by intent. */
+    waitingLeadTurns(): string[] {
+      return all(
+        `SELECT t.intent_id FROM lead_turns t JOIN channels c ON c.id = t.channel_id
+         WHERE t.restored = 0 AND ${unfinished('t.status')} AND c.lifecycle_state = 'active'
+           AND (c.idempotency_key IS NULL OR c.idempotency_key NOT GLOB 'messaging:*')
+           AND ${turnField('$.state', 't.status')} = 'awaiting_input'`
       ).map((row) => String(row.intent_id))
     },
     /** The turns a host (null: this machine's own) was given since then that may still hold budget. */
@@ -1793,9 +1806,9 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       return Boolean(
         one(
           `SELECT 1 AS found FROM lead_turns
-           WHERE restored = 0 AND host IS NULL AND admitted_at > ?
-             AND json_extract(${STATUS}, '$.runtimeNodeRefId') = ?
-             AND json_extract(${STATUS}, '$.state')
+           WHERE restored = 0 AND ${unfinished()} AND host IS NULL AND admitted_at > ?
+             AND ${turnField('$.runtimeNodeRefId')} = ?
+             AND ${turnField('$.state')}
                IN ('dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling')
            LIMIT 1`,
           since,
@@ -2013,6 +2026,47 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
           }
         : { channelId, lastReadSequence: 0, manuallyUnread: false, readAt: null, updatedAt: null }
     },
+    /**
+     * Every conversation's read mark with its newest sequence, when its newest top-level message
+     * still there was sent, and how many of the first hundred top-level messages after the mark are
+     * unread: not deleted and not the person's own. One statement for all of them (or for `only`),
+     * counted in SQL, so no message is decoded.
+     */
+    channelReads(only?: string): ReadonlyMap<string, ChannelRead> {
+      const rows = all(
+        `SELECT c.id, r.last_read_sequence, r.manually_unread, r.read_at, r.updated_at,
+           (SELECT MAX(sequence) FROM messages WHERE channel_id = c.id) AS latest,
+           (SELECT created_at FROM messages
+             WHERE channel_id = c.id AND thread_root_message_id IS NULL AND deleted = 0
+             ORDER BY sequence DESC LIMIT 1) AS activity_at,
+           (SELECT COUNT(*) FROM (
+               SELECT deleted, sender FROM messages
+               WHERE channel_id = c.id AND thread_root_message_id IS NULL
+                 AND sequence > COALESCE(r.last_read_sequence, 0)
+               ORDER BY sequence ASC LIMIT 100
+             ) WHERE deleted = 0
+               AND CASE WHEN json_valid(sender) THEN json_extract(sender, '$.kind') END IS NOT 'user'
+           ) AS unread
+         FROM channels c LEFT JOIN read_state r ON r.channel_id = c.id
+         ${only === undefined ? '' : 'WHERE c.id = ?'}`,
+        ...(only === undefined ? [] : [only])
+      )
+      return new Map(
+        rows.map((row) => [
+          row.id as string,
+          {
+            channelId: row.id as string,
+            lastReadSequence: (row.last_read_sequence as number | null) ?? 0,
+            manuallyUnread: row.manually_unread === 1,
+            readAt: (row.read_at as string | null) ?? null,
+            updatedAt: (row.updated_at as string | null) ?? null,
+            latestSequence: (row.latest as number | null) ?? 0,
+            ...(row.activity_at ? { latestActivityAt: row.activity_at as string } : {}),
+            unread: row.unread as number,
+          },
+        ])
+      )
+    },
     saveReadState(state: StoredReadState): void {
       db.query(
         `INSERT INTO read_state (channel_id, last_read_sequence, manually_unread, read_at, updated_at)
@@ -2039,7 +2093,11 @@ export type LocalAgentStore = ReturnType<typeof openLocalAgentStore>
  * would otherwise refuse every chat, project and task on every start. Any other failure (a full
  * disk, a lock, no permission) says nothing about what is saved, so it is thrown.
  */
-export function openDeviceAgentStore(path: string, log?: (line: string) => void): LocalAgentStore {
+export function openDeviceAgentStore(
+  path: string,
+  log?: (line: string) => void,
+  replaced?: (kept: string) => void
+): LocalAgentStore {
   try {
     return openLocalAgentStore(path)
   } catch (error) {
@@ -2051,6 +2109,7 @@ export function openDeviceAgentStore(path: string, log?: (line: string) => void)
     for (const suffix of ['-wal', '-shm'])
       if (existsSync(path + suffix)) renameSync(path + suffix, kept + suffix)
     log?.(`local agent: the conversation store was damaged (${code}) and kept as ${basename(kept)}`)
+    replaced?.(kept)
     return openLocalAgentStore(path)
   }
 }

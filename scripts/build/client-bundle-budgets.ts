@@ -1310,11 +1310,13 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // safety and sandboxes. Measured on Linux with `bun apps/desktop/scripts/client.ts`: 9,971,772 /
   // 3,442,286 / 898; startup 518,622 gzip; Chat 347,640 / 134,200; editor 950,644 / 337,606. The
   // caps that grow leave under 1% of room.
+  // The Agent View and folder sync fixes on top: startup 1,432,321 / 521,228; Virtual 155,025 /
+  // 61,353; Chat 352,672 / 135,739.
   total: { rawBytes: 9_995_000, gzipBytes: 3_450_000, fileCount: 905 },
-  startup: { rawBytes: 1_430_538, gzipBytes: 520_000 },
+  startup: { rawBytes: 1_440_000, gzipBytes: 523_500 },
   views: {
-    virtual: { rawBytes: 155_000, gzipBytes: 61_300 },
-    chat: { rawBytes: 349_500, gzipBytes: 135_000 },
+    virtual: { rawBytes: 156_000, gzipBytes: 61_900 },
+    chat: { rawBytes: 355_000, gzipBytes: 136_900 },
     appLibrary: { rawBytes: 17_800, gzipBytes: 6_450 },
     devShell: { rawBytes: 544_700, gzipBytes: 201_700 },
     devUtilityPanes: { rawBytes: 625_700, gzipBytes: 225_500 },

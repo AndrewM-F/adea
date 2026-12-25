@@ -59,6 +59,7 @@ import {
   resolveInRoot,
   syncPathSegments,
 } from '../shell/src/pi-device/sync/paths'
+import { SYNC_FOLDER_MARK } from '../shell/src/pi-device/sync/folder'
 import { readPiSyncState, writePiSyncState } from '../shell/src/pi-device/sync/state'
 import {
   createPiSyncPublisher,
@@ -304,6 +305,7 @@ async function world(
         const out: string[] = []
         const walk = (at: string, prefix: string) => {
           for (const item of readdirSync(at, { withFileTypes: true })) {
+            if (item.name === SYNC_FOLDER_MARK) continue
             const path = prefix ? `${prefix}/${item.name}` : item.name
             if (item.isDirectory()) walk(join(at, item.name), path)
             else out.push(path)
@@ -885,7 +887,7 @@ describe('desktop synced folder', () => {
     })
     expect((await moved.syncOnce()).status).toBe('synced')
     expect(readFileSync(join(root, 'docs/plan.txt'), 'utf8')).toBe('plan v1')
-    expect(readdirSync(root).toSorted()).toEqual(['docs', 'notes.md'])
+    expect(readdirSync(root).toSorted()).toEqual([SYNC_FOLDER_MARK, 'docs', 'notes.md'])
     expect(w.server.log).toHaveLength(2)
     await w.b.sync()
     expect(w.b.list()).toEqual(['docs/plan.txt', 'notes.md'])

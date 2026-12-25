@@ -12,6 +12,7 @@ import {
   piRelayEncryptionKeySigningInput,
   piRelayKeyFingerprint,
 } from '@adea-ai/types/pi-device-relay'
+import { ApiClientError } from '../../src/client/errors'
 import { createRelayDeviceFetch, RelayDeviceError } from '../../src/relay-device-fetch'
 import {
   createRelaySession,
@@ -437,6 +438,31 @@ test('a kept command opens after a reload, holds nothing readable, and opens und
   expect(new TextDecoder().decode(answer.plaintext)).toBe('{"ok":true}')
   expect(answer.answeredAt).toBe(answeredAt)
   expect(answer.context).toEqual({ requestId: 'req_1' })
+
+  // Without the newest keyring nothing is said about the answer: it opens at the next read.
+  const cutOff = createRelaySession({
+    request: async () => {
+      throw new TypeError('Failed to fetch')
+    },
+    workspaceId: adeaWorkspaceId,
+    store,
+    now: later,
+  })
+  await expect(cutOff.openKept(record, result)).rejects.toMatchObject({
+    code: 'RELAY_KEYRING_UNAVAILABLE',
+  })
+
+  // A refusal of the keyring is an answer: the same read would only be refused again.
+  const refused = new ApiClientError('Forbidden', 403)
+  const shutOut = createRelaySession({
+    request: async () => {
+      throw refused
+    },
+    workspaceId: adeaWorkspaceId,
+    store,
+    now: later,
+  })
+  await expect(shutOut.openKept(record, result)).rejects.toBe(refused)
 
   // The wrapped key is bound to its command id, and to this session's key.
   await expect(

@@ -3,12 +3,62 @@
 // chat keeps a call's output as redacted JSON text (see `presentation.ts`); a producer may send a
 // plain string, `{ stdout, stderr, exit_code }` or MCP `[{ type: 'text', text }]` content, and each
 // reads the same here. Nothing is guessed: a shape this module does not know stays raw text.
-import { parseCallInput } from './work-log'
 
 const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Readonly<Record<string, unknown>>)
     : undefined
+
+/**
+ * JSON whose end was cut (a call's output is held to its first 4,096 characters), closed where it
+ * stops. `leaf` keeps the string the cut fell in, for text; without it only whole values stay.
+ */
+function closeCutJson(text: string, leaf: boolean): unknown {
+  const closers: string[] = []
+  const closing = () => closers.toReversed().join('')
+  let inString = false
+  // The text up to the last whole value, with what was open there closed.
+  let end = 0
+  let wholeClosing = ''
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index]!
+    if (inString) {
+      if (character === '\\') index += 1
+      else if (character === '"') inString = false
+    } else if (character === '"') inString = true
+    else if (character === '}' || character === ']') closers.pop()
+    else if (character === '{' || character === '[' || character === ',') {
+      if (character !== ',') closers.push(character === '{' ? '}' : ']')
+      end = character === ',' ? index : index + 1
+      wholeClosing = closing()
+    }
+  }
+  const candidates = [text.slice(0, end) + wholeClosing]
+  if (leaf && inString) {
+    // An odd run of backslashes ends in an escape that was cut.
+    const escape = /(\\+)(?:u[\da-fA-F]{0,3})?$/u.exec(text)
+    const kept = escape && escape[1]!.length % 2 ? escape.index + escape[1]!.length - 1 : undefined
+    candidates.unshift(`${text.slice(0, kept)}"${closing()}`)
+  }
+  for (const candidate of candidates)
+    try {
+      return JSON.parse(candidate) as unknown
+    } catch {
+      // The cut fell in a key, or the text was never JSON.
+    }
+  return undefined
+}
+
+/** A call's output as a value, and whether its end was cut. Text that is not JSON is itself. */
+function outputValue(output: string | undefined, leaf = false): { value: unknown; cut: boolean } {
+  if (output === undefined) return { value: undefined, cut: false }
+  try {
+    return { value: JSON.parse(output) as unknown, cut: false }
+  } catch {
+    const value = /^\s*["[{]/u.test(output) ? closeCutJson(output, leaf) : undefined
+    return value === undefined ? { value: output, cut: false } : { value, cut: true }
+  }
+}
 
 const TEXT_KEYS = [
   'stdout',
@@ -34,24 +84,46 @@ function textOf(value: unknown, depth = 0): string | undefined {
   }
   const record = asRecord(value)
   if (!record) return undefined
+  // Codex reports a command's streams, then the two together, then both formatted: the same text.
+  const joined = ['aggregated_output', 'formatted_output'].find((key) => trimmedText(record[key]))
   const parts: string[] = []
   for (const key of TEXT_KEYS) {
+    if (joined !== undefined && key !== joined && OUTPUT_KEYS.has(key)) continue
     const part = textOf(record[key], depth + 1)
-    if (part !== undefined && part.length > 0) parts.push(part)
+    if (part !== undefined && part.length > 0 && !parts.includes(part)) parts.push(part)
   }
-  return parts.length > 0 ? parts.join('\n') : undefined
+  if (parts.length > 0) return parts.join('\n')
+  return printedNothing(record) ? '' : undefined
+}
+
+const OUTPUT_KEYS = new Set(['stdout', 'stderr', 'aggregated_output', 'formatted_output', 'output'])
+const trimmedText = (value: unknown) => typeof value === 'string' && value.trim().length > 0
+
+const isEmpty = (value: unknown) =>
+  value === '' ||
+  (Array.isArray(value) && value.every((entry) => (asRecord(entry)?.['text'] ?? entry) === ''))
+
+/** The record of a call that returned no text: its output fields are empty and it holds no data. */
+function printedNothing(record: Readonly<Record<string, unknown>>): boolean {
+  const entries = Object.entries(record)
+  return (
+    entries.some(([key, value]) => (key === 'content' || OUTPUT_KEYS.has(key)) && isEmpty(value)) &&
+    entries.every(
+      ([, value]) =>
+        isEmpty(value) || value === null || typeof value === 'number' || typeof value === 'boolean'
+    )
+  )
 }
 
 /** The text a call printed or returned, or its JSON as held when no text field is found. */
 export function callOutputText(output: string | undefined): string | undefined {
   if (output === undefined) return undefined
-  const value = parseCallInput(output)
-  return textOf(value) ?? output
+  return textOf(outputValue(output, true).value) ?? output
 }
 
 /** A command's exit code, when its output reports one. */
 export function callExitCode(output: string | undefined): number | undefined {
-  const record = asRecord(parseCallInput(output))
+  const record = asRecord(outputValue(output).value)
   for (const key of ['exit_code', 'exitCode', 'returncode', 'code', 'status']) {
     const value = record?.[key]
     if (typeof value === 'number' && Number.isInteger(value)) return value
@@ -88,7 +160,7 @@ export function callOutputSources(output: string | undefined): readonly CallSour
     }
     for (const entry of Object.values(record)) visit(entry, depth + 1)
   }
-  visit(parseCallInput(output), 0)
+  visit(outputValue(output).value, 0)
   return sources
 }
 
@@ -148,12 +220,14 @@ export function callOutputSearchResults(
   output: string | undefined
 ): readonly CallSearchResult[] | undefined {
   if (output === undefined) return undefined
-  const value = parseCallInput(output)
-  const list = Array.isArray(value)
+  const { value, cut } = outputValue(output)
+  const found = Array.isArray(value)
     ? value
     : (['matches', 'results', 'files'] as const)
         .map((key) => asRecord(value)?.[key])
         .find(Array.isArray)
+  // The result the cut fell in lost some of its fields, or all of them.
+  const list = cut && structuredResult(found?.at(-1)) === undefined ? found?.slice(0, -1) : found
   if (list && list.length > 0 && list.every((entry) => structuredResult(entry) !== undefined))
     return list.slice(0, MAX_SEARCH_RESULTS).map((entry) => structuredResult(entry)!)
 

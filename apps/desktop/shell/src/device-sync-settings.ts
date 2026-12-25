@@ -40,6 +40,7 @@ export type DeviceSyncStatusReply = Readonly<{
     | 'waiting_for_key'
     | 'waiting_for_approval'
     | 'storage_full'
+    | 'folder_missing'
     | 'offline'
     | 'failed'
   lastSyncedAt?: string
@@ -280,6 +281,7 @@ export function createDeviceSyncSettings(
         isPathInside(state, folder)
       )
         throw new Error('device_sync_folder_refused')
+      if (picked === root()) options.running()?.handle.chooseAgain?.()
       return save({ root: picked })
     },
     device_sync_reveal: () => {

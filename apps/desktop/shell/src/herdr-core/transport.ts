@@ -3,6 +3,8 @@
 // know a socket path and the same code works over a Unix socket or a Windows
 // pipe. Closing the connection ends only this helper process; the core and the
 // terminals it holds keep running.
+import { homedir } from 'node:os'
+
 import { ACTIVE_DESKTOP_PROFILE, activeCoreSessionName } from '../desktop-profile'
 import type { CoreTransport } from './connection'
 
@@ -22,6 +24,9 @@ export function spawnCoreTransport(options: {
     stdin: 'pipe',
     stdout: 'pipe',
     stderr: 'ignore',
+    // Core starts from here and outlives the app. Windows can't rename a folder that a process
+    // works in, so from the app's own folder it would refuse every update while a terminal is open.
+    cwd: homedir(),
     env: { ...options.env, HC_SESSION: options.sessionName ?? ADEA_CORE_SESSION },
   })
   let dataCallback: ((bytes: Uint8Array) => void) | undefined

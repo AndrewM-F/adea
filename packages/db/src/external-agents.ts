@@ -152,6 +152,17 @@ export async function createExternalAgentConnection(
     await transaction.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${`external-agents:${principal.userId}`}, 0))`
     )
+    // The same request sent again carries the same token: it is answered with the link it made.
+    const [made] = await transaction
+      .select(connectionColumns)
+      .from(externalAgentConnections)
+      .where(
+        and(
+          eq(externalAgentConnections.tokenDigest, input.tokenDigest),
+          eq(externalAgentConnections.userId, principal.userId)
+        )
+      )
+    if (made) return made
     const [{ count } = { count: 0 }] = await transaction
       .select({ count: sql<number>`count(*)::int` })
       .from(externalAgentConnections)
