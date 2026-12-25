@@ -49,7 +49,7 @@ import {
 import { appWindowIdOf, createAppWindows, type AppWindowFrame } from '../app-windows'
 import { createPickerRunner, createWindowCaptureHost } from '../window-capture'
 import { electrobunDisplays, electrobunGlobalShortcuts } from '../app-window-native'
-import { createWindowEventRate, electrobunWindowEventTimer } from '../linux-window-events'
+import { createWindowEventRate, electrobunWindowEventTimer } from '../window-event-rate'
 import { createMacPermissionService } from '../desktop-permissions'
 import { envPath } from '../env-path'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
@@ -735,7 +735,7 @@ const windowOpacity = createWindowOpacityHost({
   log: (line) => console.error(`desktop shell: ${line}`),
 })
 void windowOpacity.refresh()
-// Linux: read window events less often while no Adea window has the focus.
+// Linux and Windows: poll for events less often while no Adea window has the focus.
 const windowEventRate = createWindowEventRate(electrobunWindowEventTimer(shellLog))
 windowEventRate.setFocused(false)
 nativeWindow.on('focus', () => {

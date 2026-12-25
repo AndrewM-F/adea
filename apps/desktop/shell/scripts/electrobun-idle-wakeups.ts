@@ -6,7 +6,8 @@
 //   the descriptor, which Bun never reports as readable, so Electrobun polls there. Bun streams
 //   the same pipe through `Bun.file(fd).stream()`, so this waits on it. A one-second drain stays
 //   as a backstop, and an ended or failed stream goes back to Electrobun's polling. Windows has
-//   no pipe and keeps polling.
+//   no pipe and keeps polling, at the interval src/window-event-rate.ts sets: every 16 ms, and
+//   less often while no Adea window has the focus.
 // - Global shortcuts on Linux: setting the callback starts a thread that looks for X11 events
 //   every 10 ms, even with no shortcut registered. The callback is now set with the first
 //   registration. macOS and Windows deliver shortcuts without polling and are left alone.
@@ -35,6 +36,17 @@ const EDITS: readonly (readonly [stock: string, patched: string])[] = [
         })().then(() => startHostMessagePolling(), startHostMessagePolling);
       }
     } else`,
+  ],
+  [
+    `  setInterval(drainQueuedHostMessages, 16);
+  drainQueuedHostMessages();
+`,
+    `  const pollHostMessages = () => {
+    setTimeout(pollHostMessages, Math.max(16, globalThis.adeaHostMessagePollMs ?? 16));
+    drainQueuedHostMessages();
+  };
+  pollHostMessages();
+`,
   ],
   [
     `    native_.symbols.setGlobalShortcutCallback(globalShortcutCallback);
