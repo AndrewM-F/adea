@@ -300,7 +300,7 @@ function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; dra
             <ActionButton
               variant="ghost"
               size="sm"
-              class="min-w-0 justify-start"
+              class="max-w-full min-w-0 shrink justify-start"
               tooltip={current().opens}
               onClick={() => current().onOpen?.()}
             >
@@ -671,7 +671,7 @@ export function HomeView(props: HomeViewProps) {
         ref={setHomeRoot}
         data-home-ground={groundKind()}
         class={cn(
-          'relative isolate size-full min-h-0 overflow-hidden',
+          'relative isolate flex size-full min-h-0 flex-col overflow-hidden',
           ground() ? 'bg-(--home-ground)' : 'bg-background'
         )}
       >
@@ -685,7 +685,13 @@ export function HomeView(props: HomeViewProps) {
           )}
         </Show>
 
-        <div class="absolute end-4 top-4 flex items-center gap-1">
+        {/* In one column the header takes the full width, so the actions sit above it. */}
+        <div
+          class={cn(
+            'me-4 mt-4 flex shrink-0 items-center gap-1 self-end min-[900px]:absolute min-[900px]:end-4 min-[900px]:top-4 min-[900px]:m-0',
+            { 'rounded-lg bg-card/85 text-card-foreground backdrop-blur-xl': onScene() }
+          )}
+        >
           <ActionButton
             variant="ghost"
             size="icon-sm"
@@ -714,7 +720,7 @@ export function HomeView(props: HomeViewProps) {
         <div
           data-home-page
           data-home-columns={count()}
-          class="flex h-full flex-col overflow-y-auto ps-14 pe-6 pt-6 pb-6 min-[900px]:overflow-hidden"
+          class="flex min-h-0 w-full flex-1 flex-col overflow-y-auto ps-14 pe-6 pt-2 pb-6 min-[900px]:overflow-hidden min-[900px]:pt-6"
         >
           {/* On a scene the header sits on the widgets' frosted card, a little more opaque, so the
             clock, greeting and focus read over any art, light or dark. */}
@@ -729,7 +735,7 @@ export function HomeView(props: HomeViewProps) {
             )}
           >
             <Show when={settings().clock !== 'off'}>
-              <p class="shrink-0 text-7xl leading-none font-light tracking-tight tabular-nums min-[900px]:pe-7">
+              <p class="shrink-0 text-5xl leading-none font-light tracking-tight whitespace-nowrap tabular-nums sm:text-7xl min-[900px]:pe-7">
                 {formatHomeClock(now(), settings().clock)}
               </p>
             </Show>
@@ -746,7 +752,7 @@ export function HomeView(props: HomeViewProps) {
                 </h1>
               </Show>
               <Show when={settings().focus}>
-                <div class="flex h-9 min-w-0 items-center gap-3">
+                <div class="flex min-h-9 min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                   <Label for={focusSet() ? undefined : 'home-focus'} class="shrink-0">
                     Today’s focus
                   </Label>
@@ -758,7 +764,7 @@ export function HomeView(props: HomeViewProps) {
                           focusInput = element
                         }}
                         id="home-focus"
-                        class="min-w-0 flex-1"
+                        class="min-w-40 flex-1"
                         placeholder="One thing for today"
                         enterkeyhint="done"
                         value={focusText()}
@@ -781,7 +787,7 @@ export function HomeView(props: HomeViewProps) {
                   >
                     <span
                       data-home-focus
-                      class="group/focus flex min-w-0 flex-1 items-center gap-1 transition-all duration-300 ease-out motion-reduce:transition-none starting:scale-95 starting:opacity-0"
+                      class="group/focus flex min-w-40 flex-1 items-center gap-1 transition-all duration-300 ease-out motion-reduce:transition-none starting:scale-95 starting:opacity-0"
                     >
                       {/* The accent, drawn 30% toward the card text: AA (4.5:1) on the header's card
                         for every accent in both themes, whatever the scene behind it. */}
@@ -848,7 +854,7 @@ export function HomeView(props: HomeViewProps) {
                 {(column) => (
                   <div
                     data-home-column
-                    class="flex min-w-0 flex-col gap-3.5 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden"
+                    class="flex min-w-0 flex-col gap-3.5 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-x-hidden min-[900px]:overflow-y-auto"
                     onDragOver={(event) => {
                       if (!dragging()) return
                       event.preventDefault()

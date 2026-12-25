@@ -9,9 +9,11 @@ import {
   findWorkspaceMembership,
   isMembersProjectEditorForConversation,
   recordWorkspaceAuthorizationDecision,
+  type WorkspaceAuthorizationRecord,
 } from '@adea-ai/db'
 import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 import { and, eq } from 'drizzle-orm'
+import { takeWorkspaceAccess } from './workspace-access-read'
 export type WorkspaceMembership = Awaited<ReturnType<typeof findWorkspaceMembership>>
 export function authorizeWorkspaceEffect(
   principal: UserPrincipalRef,
@@ -32,20 +34,37 @@ export function authorizeWorkspaceEffect(
      * check in the same request as `membership`. Not called when `membership` was given.
      */
     observeMembership?: (membership: WorkspaceMembership) => void
+    /** The permission whose grant the statement that read `membership` already recorded. */
+    auditedGrant?: WorkspacePermission
+    /**
+     * Given the record of an allowed decision instead of it being written here. The caller must
+     * write it in the statement that uses the grant.
+     */
+    recordGrant?: (record: WorkspaceAuthorizationRecord) => void
   }>
 ) {
   return Effect.gen(function* () {
-    const { database, membership, observeMembership } = options
+    const { database, membership, observeMembership, recordGrant } = options
+    let { auditedGrant } = options
     return yield* settledStep(async () =>
       authorizeWorkspaceAction(
         { permission, principal, workspaceId },
         {
-          audit: (record) => recordWorkspaceAuthorizationDecision(database, record),
+          audit: async (record) => {
+            if (record.decision === 'allowed' && record.permission === auditedGrant) return
+            if (record.decision === 'allowed' && recordGrant) return recordGrant(record)
+            await recordWorkspaceAuthorizationDecision(database, record)
+          },
           findMembership: async ({ principal: member, workspaceId: id }) => {
             if (membership !== undefined) return membership
-            const read = await findWorkspaceMembership(database, id, member, {
-              includeArchived: options.includeArchived,
-            })
+            // Read with the principal a moment ago, for this check (live workspaces only).
+            const resolved = options.includeArchived ? undefined : takeWorkspaceAccess(member, id)
+            auditedGrant = resolved?.auditedGrant
+            const read = resolved
+              ? resolved.membership
+              : await findWorkspaceMembership(database, id, member, {
+                  includeArchived: options.includeArchived,
+                })
             observeMembership?.(read)
             return read
           },
@@ -78,9 +97,10 @@ export function authorizeConversationWriteEffect(
 ): Effect.Effect<boolean> {
   return Effect.gen(function* () {
     // One membership read serves all three checks; they used to read it three times.
-    const membership = yield* settledStep(async () =>
-      findWorkspaceMembership(database, workspaceId, principal)
-    )
+    const resolved = takeWorkspaceAccess(principal, workspaceId)
+    const membership = resolved
+      ? resolved.membership
+      : yield* settledStep(async () => findWorkspaceMembership(database, workspaceId, principal))
     if (membership?.deletionPending) return false
     if (
       (yield* authorizeWorkspaceEffect(principal, 'workspace.update', workspaceId, {

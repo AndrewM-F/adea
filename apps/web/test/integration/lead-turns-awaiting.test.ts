@@ -118,12 +118,12 @@ describe.skipIf(!connectionUrl)('awaiting lead turns across a workspace', () => 
 
     const owners = () =>
       counted(() => listAwaitingLeadTurnsForUser(db, workspace.id, owner.principal))
-    // Nothing waits: one transaction of a few statements, however many conversations there are.
+    // Nothing waits: one statement and no transaction, however many conversations there are.
     await turn(quiet.id, owner.principal)
     const none = await owners()
     expect(none.result).toEqual([])
-    expect(none.transactions).toBe(1)
-    expect(none.statements).toBeLessThanOrEqual(6)
+    expect(none.transactions).toBe(0)
+    expect(none.statements).toBe(1)
 
     const awaited = await turn(waiting.id, owner.principal, 'awaiting_input')
     await turn(running.id, owner.principal, 'running')

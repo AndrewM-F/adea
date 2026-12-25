@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { ApiClientError } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
 import { createRoot } from 'solid-js'
 
@@ -211,6 +212,8 @@ function harness(options: {
   runs: Readonly<Record<string, readonly AutomationRun[]>>
   hold: BackgroundWorkHold | Error
   automations?: readonly Automation[]
+  /** The workspace's server, where two computers share one: a key that is taken answers 409. */
+  taken?: Set<string>
 }) {
   globalThis.localStorage?.clear()
   const hold = { current: options.hold }
@@ -233,6 +236,10 @@ function harness(options: {
       channelId: string,
       input: Record<string, unknown>
     ) => {
+      const key = `${channelId}:${String(input.idempotencyKey)}`
+      if (options.taken?.has(key))
+        throw new ApiClientError('Message idempotency conflict', 409, 'conflict')
+      options.taken?.add(key)
       posted.push({ channelId, input })
       return { message: {} }
     },
@@ -337,6 +344,34 @@ describe('the runner', () => {
     expect(taskWrites).toEqual([])
     await pass()
     expect(posted).toHaveLength(3)
+  })
+
+  test('two computers with their own hosts post one brief for the same morning', async () => {
+    // Each computer runs the brief on its own host, so the run ids and the words differ.
+    const taken = new Set<string>()
+    const computer = (runId: string, brief: string) => {
+      const run = briefRun()
+      return harness({
+        hold: running,
+        taken,
+        runs: {
+          uwf_brief: [
+            {
+              ...run,
+              runId,
+              steps: run.steps?.map((step) => ({ ...step, output: { connected: true, brief } })),
+            },
+          ],
+        },
+      })
+    }
+    const first = computer('uwr_laptop', 'Two things need you.')
+    const second = computer('uwr_desktop', 'Three things need you.')
+    await Promise.all([first.pass(), second.pass()])
+    await second.pass()
+    await first.pass()
+    const posts = [...first.posted, ...second.posted]
+    expect(posts.map((post) => post.input.idempotencyKey)).toEqual(['octy-brief:2026-12-19'])
   })
 
   test('proposes the built-ins the host is missing, by name', async () => {

@@ -243,6 +243,47 @@ export async function readVisibleTopLevelFrontiers(
   return frontiers
 }
 
+/**
+ * The reader's unread top-level mentions counted per channel, as a CTE body for a statement that
+ * lists channels. The reader's mentions are read once for the statement, not once per channel; and
+ * a materialized CTE runs only when a row asks for its count (`unreadMentionCount`), so a reader
+ * with nothing unread pays nothing. It decides no access: the outer statement picks the channels,
+ * and `visible` limits a group's messages (aliased `message`) to what the reader may count.
+ */
+export function unreadMentionCounts(
+  options: Readonly<{ channelId?: string; userId: string; visible: SQL }>
+): SQL {
+  return sql`
+    select message.channel_id, count(*) as count
+    from ${messageMentions} as mentioned
+    inner join ${messages} as message on message.id = mentioned.message_id
+    inner join ${channels} as mentioned_channel on mentioned_channel.id = message.channel_id
+    left join ${channelReadStates} as mentioned_read_state
+      on mentioned_read_state.workspace_id = mentioned_channel.workspace_id
+      and mentioned_read_state.user_id = ${options.userId}
+      and mentioned_read_state.channel_id = mentioned_channel.id
+    where mentioned.principal_kind = 'user'
+      and mentioned.user_id = ${options.userId}
+      ${options.channelId ? sql`and message.channel_id = ${options.channelId}::uuid` : sql``}
+      and message.thread_root_message_id is null
+      and message.deleted_at is null
+      and message.sequence > coalesce(mentioned_read_state.last_read_sequence, 0)
+      and ${options.visible}
+    group by message.channel_id
+  `
+}
+
+/** One `channel` row's count from the `unread_mention` CTE, read only past its read frontier. */
+export const unreadMentionCount = sql`(
+      case when channel.latest_message_sequence > coalesce(read_state.last_read_sequence, 0) then
+        coalesce((
+          select unread_mention.count from unread_mention
+          where unread_mention.channel_id = channel.id
+        ), 0)
+      else 0
+      end
+    )`
+
 type UnreadReplyScope = Readonly<{
   channelIds?: readonly string[]
   groupHistory?: ReadonlyMap<string, GroupHistoryAccess>

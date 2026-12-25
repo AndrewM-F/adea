@@ -1,6 +1,7 @@
 import { readLeadChildren } from './lead-child-reads'
 import type { ComponentProps, JSX } from '@solidjs/web'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
+import { ApiClientError, type ApiFollowedLeadTurnsResponse } from '@adea-ai/api-client'
 import type { TaskFollowUpCommand, TaskSummary } from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { PixelResizeHandle } from '@adea-ai/ui/components/layout/pixel-resize-handle'
@@ -121,7 +122,7 @@ export type AgentTasksAutomations = Readonly<{
 }>
 
 /** A tab that may shrink below its label's width, so its label truncates instead of overflowing. */
-const TAB_TRIGGER_FIT = 'min-w-0 shrink'
+const TAB_TRIGGER_FIT = 'min-w-0 shrink not-first:-ms-1'
 
 // Results loads on first open too.
 const AgentResults = lazy(() =>
@@ -190,10 +191,31 @@ const TURN_POLL_MS = 30_000
 /** How often a turn that still waits is read on its machine, to notice that its time ran out. */
 const AWAITING_SETTLE_MS = 60_000
 const FOLLOWED_TASKS = 24
+/** Timers run a little early or late; a tick this close to the period counts as on time. */
+const TICK_SLACK_MS = 1_000
+/** The most active turns one read lists; past it, one that waits may be missing from it. */
+const ACTIVE_TURNS_MAX = 20
+
+/** The turns that wait on the person, from the active turns just read. */
+async function awaitingOf(
+  client: AgentTasksPort,
+  workspaceId: string,
+  active: ApiFollowedLeadTurnsResponse['leadTurns']
+): Promise<readonly Readonly<{ channelId: string; intentId: string }>[]> {
+  return active.length < ACTIVE_TURNS_MAX
+    ? active.filter((turn) => turn.state === 'awaiting_input')
+    : (await client.getAwaitingLeadTurns(workspaceId)).leadTurns
+}
 
 function observeWhileAttended(tick: () => void, period: number): () => void {
   tick()
   return visibleInterval(tick, period)
+}
+
+/** The workspace and the conversations of a follow key. */
+const followed = (key: string) => {
+  const [workspaceId, joined] = key.split('\u0001') as [string, string]
+  return { workspaceId, channels: joined ? joined.split('\u0000') : [] }
 }
 
 /** Whether what had the keyboard's focus was removed or hidden: the browser puts it on the page. */
@@ -274,8 +296,11 @@ export function AgentTasks(props: {
   const hasTabs = () => props.automations !== undefined || props.results !== undefined
 
   // ---- What each task's lead turn says ------------------------------------------------------
-  // One workspace read names the conversations whose latest turn waits on the person, so a task
-  // that asked something reads Needs input before its record moves.
+  // One workspace read answers everything an open sidebar follows, in one request a tick:
+  // - the conversations whose latest turn waits on the person, so a task that asked something reads
+  //   Needs input before its record moves;
+  // - and, on every other tick, each In progress task's latest turn: one that finished makes the
+  //   task Ready for review, and one that stopped makes it Needs input.
   const [awaiting, setAwaiting] = createSignal<ReadonlySet<string>>(new Set())
   // The list is Adea's record, and a request that ran out on its machine changes nothing there until
   // somebody reads the turn. Each waiting turn is read once as it appears, then now and then, which
@@ -298,35 +323,22 @@ export function AgentTasks(props: {
     )
     return new Set(due.filter((_id, index) => states[index] !== 'awaiting_input'))
   }
-  const readAwaiting = async () => {
-    const workspaceId = props.workspaceId
-    if (!workspaceId) return
-    try {
-      const { leadTurns } = await props.client.getAwaitingLeadTurns(workspaceId)
-      if (workspaceId !== props.workspaceId || !Array.isArray(leadTurns)) return
-      const over = await settleAwaiting(
-        workspaceId,
-        leadTurns.map((turn) => turn.intentId)
-      )
-      if (workspaceId !== props.workspaceId) return
+  /** Marks the conversations that wait on the person, from the waiting turns just listed. */
+  const showAwaiting = async (
+    workspaceId: string,
+    waiting: readonly Readonly<{ channelId: string; intentId: string }>[]
+  ) => {
+    const over = await settleAwaiting(
+      workspaceId,
+      waiting.map((turn) => turn.intentId)
+    )
+    if (workspaceId === props.workspaceId)
       setAwaiting(
-        new Set(leadTurns.filter((turn) => !over.has(turn.intentId)).map((turn) => turn.channelId))
+        new Set(waiting.filter((turn) => !over.has(turn.intentId)).map((turn) => turn.channelId))
       )
-    } catch {
-      // Keep what was last read: a dropped poll is no news.
-    }
   }
-  const active = useViewActive()
-  const awaitingWorkspace = createMemo(() => (active() ? props.workspaceId : undefined))
-  createEffect(awaitingWorkspace, (workspaceId) => {
-    if (!workspaceId) return
-    return observeWhileAttended(readAwaiting, AWAITING_POLL_MS)
-  })
-
-  // Each In progress task's latest turn, read while the sidebar shows: a turn that finished makes
-  // the task Ready for review, and one that stopped makes it Needs input. Keyed on the channels
-  // (a memo, so a re-read list with the same tasks keeps the poll it has).
   const [turnSignals, setTurnSignals] = createSignal<ReadonlyMap<string, TaskTurnSignal>>(new Map())
+  // A memo, so a re-read list with the same tasks keeps the poll it has.
   const followedChannels = createMemo(() =>
     (props.tasks?.list() ?? [])
       .filter(
@@ -337,68 +349,137 @@ export function AgentTasks(props: {
       .slice(0, FOLLOWED_TASKS)
       .join('\u0000')
   )
-  let turnReads = 0
-  const readTurns = async (workspaceId: string, channels: readonly string[]) => {
-    const asked = ++turnReads
-    const read = await Promise.all(
-      channels.map(async (channel) => {
-        try {
-          const { leadTurns } = await props.client.getChannelLeadTurns(workspaceId, channel, {
-            limit: 1,
-          })
-          const state = Array.isArray(leadTurns) ? leadTurns[0]?.state : undefined
-          return [channel, taskTurnSignal(state)] as const
-        } catch {
-          return [channel, turnSignals().get(channel)] as const
-        }
-      })
-    )
-    // A slower read never replaces what a later one said.
-    if (workspaceId !== props.workspaceId || asked !== turnReads) return
-    const next = new Map(read)
+  const follow = (states: ReadonlyMap<string, string | undefined>) => {
     const current = turnSignals()
+    const next = new Map(
+      (followedChannels() ? followedChannels().split('\u0000') : []).map(
+        // A conversation that could not be read keeps what it said last.
+        (channel) =>
+          [
+            channel,
+            states.has(channel) ? taskTurnSignal(states.get(channel)) : current.get(channel),
+          ] as const
+      )
+    )
     if (next.size !== current.size || [...next].some(([key, value]) => current.get(key) !== value))
       setTurnSignals(next)
   }
-  const followKey = createMemo(() =>
-    active() && props.workspaceId && followedChannels()
-      ? `${props.workspaceId}\u0001${followedChannels()}`
-      : undefined
-  )
-  const readFollowed = (key: string | undefined) => {
-    if (!key) return
-    const [workspaceId, joined] = key.split('\u0001') as [string, string]
-    void readTurns(workspaceId, joined.split('\u0000'))
-  }
-  createEffect(followKey, (key) =>
-    key ? observeWhileAttended(() => readFollowed(key), TURN_POLL_MS) : undefined
-  )
 
-  // ---- Jobs the lead spins off ---------------------------------------------------------------
-  // Every job is a Task, recorded when Adea observes it. While Tasks shows, each conversation whose
-  // latest turn is live has its jobs observed (the same single-flight read the chat's job block
-  // makes), so a job appears here, and on the board, without opening its conversation.
-  const observeJobs = async (workspaceId: string) => {
-    try {
-      const { leadTurns } = await props.client.getActiveLeadTurns(workspaceId)
-      if (workspaceId !== props.workspaceId || !Array.isArray(leadTurns)) return
-      await Promise.all(
-        leadTurns.map((turn) => readLeadChildren(props.client, workspaceId, turn.intentId))
-      )
-      // A local turn may finish between sweeps, leaving a task only the conversation observed.
-      if (
-        workspaceId === props.workspaceId &&
-        (leadTurns.length || props.client.hasLocalAgent?.(workspaceId))
-      )
-        props.tasks?.refresh()
-    } catch {
-      // A dropped poll is no news; the next one observes the same jobs.
-    }
+  // Every job the lead spins off is a Task, recorded when Adea observes it. While Tasks shows, each
+  // conversation whose latest turn is live has its jobs observed (the same single-flight read the
+  // chat's job block makes), so a job appears here, and on the board, without opening its
+  // conversation.
+  const observeJobs = async (workspaceId: string, intentIds: readonly string[]) => {
+    await Promise.all(
+      intentIds.map((intentId) => readLeadChildren(props.client, workspaceId, intentId))
+    )
+    // A local turn may finish between sweeps, leaving a task only the conversation observed.
+    if (
+      workspaceId === props.workspaceId &&
+      (intentIds.length || props.client.hasLocalAgent?.(workspaceId))
+    )
+      props.tasks?.refresh()
   }
-  createEffect(awaitingWorkspace, (workspaceId) => {
-    if (!workspaceId) return
-    return observeWhileAttended(() => void observeJobs(workspaceId), TURN_POLL_MS)
+
+  // Adea before `getFollowedLeadTurns` refuses it (400): this window then asks the older way.
+  let asksEach = false
+  let turnReads = 0
+  let jobsObserved = { workspaceId: '', at: 0 }
+  const readTurns = async (workspaceId: string, channels: readonly string[], sweep: boolean) => {
+    const now = Date.now()
+    const observes =
+      jobsObserved.workspaceId !== workspaceId ||
+      now - jobsObserved.at >= TURN_POLL_MS - TICK_SLACK_MS
+    if (observes) jobsObserved = { workspaceId, at: now }
+    const current = () => workspaceId === props.workspaceId
+    // A slower read never replaces what a later one said.
+    const asked = sweep ? ++turnReads : turnReads
+    const newest = () => current() && asked === turnReads
+    if (!asksEach && props.client.getFollowedLeadTurns)
+      try {
+        const read = await props.client.getFollowedLeadTurns(workspaceId, sweep ? channels : [])
+        const waiting = await awaitingOf(props.client, workspaceId, read.leadTurns)
+        if (!current()) return
+        if (sweep && newest())
+          follow(new Map(read.latest.map(({ channelId, turn }) => [channelId, turn?.state])))
+        await Promise.all([
+          showAwaiting(workspaceId, waiting),
+          observes &&
+            observeJobs(
+              workspaceId,
+              read.leadTurns.map((turn) => turn.intentId)
+            ),
+        ])
+        return
+      } catch (error) {
+        // Keep what was last read: a dropped poll is no news, and the next one asks the same.
+        if (!(error instanceof ApiClientError && error.status === 400)) return
+        asksEach = true
+      }
+    await Promise.all([
+      (async () => {
+        const { leadTurns } = await props.client.getAwaitingLeadTurns(workspaceId)
+        if (current() && Array.isArray(leadTurns)) await showAwaiting(workspaceId, leadTurns)
+      })().catch(() => undefined),
+      (async () => {
+        if (!sweep) return
+        const states = new Map<string, string | undefined>()
+        await Promise.all(
+          channels.map(async (channel) => {
+            try {
+              const { leadTurns } = await props.client.getChannelLeadTurns(workspaceId, channel, {
+                limit: 1,
+              })
+              states.set(channel, Array.isArray(leadTurns) ? leadTurns[0]?.state : undefined)
+            } catch {
+              // Not read: it keeps what it said last.
+            }
+          })
+        )
+        if (newest()) follow(states)
+      })(),
+      (async () => {
+        if (!observes) return
+        const { leadTurns } = await props.client.getActiveLeadTurns(workspaceId)
+        if (current() && Array.isArray(leadTurns))
+          await observeJobs(
+            workspaceId,
+            leadTurns.map((turn) => turn.intentId)
+          )
+      })().catch(() => undefined),
+    ])
+  }
+  /** Reads at once, while the sidebar follows a workspace: the connection is back. */
+  let readTurnsNow: (() => void) | undefined
+  const active = useViewActive()
+  const followKey = createMemo(() =>
+    active() && props.workspaceId ? `${props.workspaceId}\u0001${followedChannels()}` : undefined
+  )
+  createEffect(followKey, (key) => {
+    if (!key) return
+    const { workspaceId, channels } = followed(key)
+    // Other tasks, or another workspace, are read at once.
+    let sweptAt = -Infinity
+    const tick = () => {
+      const now = Date.now()
+      const sweep = now - sweptAt >= TURN_POLL_MS - TICK_SLACK_MS
+      if (sweep) sweptAt = now
+      void readTurns(workspaceId, channels, sweep)
+    }
+    readTurnsNow = tick
+    const stop = observeWhileAttended(tick, AWAITING_POLL_MS)
+    return () => {
+      stop()
+      readTurnsNow = undefined
+    }
   })
+  /** Every followed conversation's latest turn, read now: a reply just started one. */
+  const readFollowed = () => {
+    const key = followKey()
+    if (!key) return
+    const { workspaceId, channels } = followed(key)
+    void readTurns(workspaceId, channels, true)
+  }
 
   // ---- The list ------------------------------------------------------------------------------
   const [now, setNow] = createSignal(Date.now())
@@ -543,7 +624,7 @@ export function AgentTasks(props: {
       await props.tasks!.reply(item.task, text)
       setReplyDraft(item.id, '')
       // The reply started a turn: a task that was Ready for review or stopped is Working again.
-      readFollowed(followKey())
+      readFollowed()
     } finally {
       setSendingReplies((current) => new Set([...current].filter((id) => id !== item.id)))
     }
@@ -638,6 +719,19 @@ export function AgentTasks(props: {
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
   })
+  // The width it is drawn at: a narrow window gives the view beside it room first
+  // (conventional-workspace.css), so the edge is dragged from there, not from the kept width.
+  const [drawnWidth, setDrawnWidth] = createSignal(0)
+  onSettled(() => {
+    if (!panel || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => setDrawnWidth(panel?.offsetWidth ?? 0))
+    observer.observe(panel)
+    return () => observer.disconnect()
+  })
+  const shownWidth = () => {
+    const kept = clampAgentTasksWidth(width(), viewportWidth())
+    return drawnWidth() > 0 && !fullSize() ? Math.min(kept, drawnWidth()) : kept
+  }
   createEffect(
     () => clampAgentTasksWidth(width(), viewportWidth()),
     (shown) => {
@@ -656,7 +750,7 @@ export function AgentTasks(props: {
   )
   const reconnect = () => {
     props.tasks?.refresh()
-    void readAwaiting()
+    readTurnsNow?.()
   }
   onSettled(() => {
     window.addEventListener('online', reconnect)
@@ -738,13 +832,14 @@ export function AgentTasks(props: {
   }
 
   const header = () => (
-    <header class="flex items-center gap-1 py-2 ps-3 pe-2">
+    <header class="flex flex-wrap items-center gap-1 py-2 ps-3 pe-2">
       <Show
         when={hasTabs()}
         fallback={<h2 class="m-0 flex-1 truncate text-sm font-medium">Tasks</h2>}
       >
-        {/* In a narrow sidebar the labels truncate inside the strip; the tools never move under it. */}
-        <Tabs class="min-w-0 flex-1" value={panelTab()} onChange={choosePanelTab}>
+        {/* In a narrow sidebar the tools take a second row, so the tab labels stay whole; still too
+            narrow, the labels truncate inside the strip. The tools never move under it. */}
+        <Tabs class="min-w-0 flex-auto" value={panelTab()} onChange={choosePanelTab}>
           <TabsList
             aria-label="Agent work"
             class="min-w-0 max-w-full shrink"
@@ -776,13 +871,13 @@ export function AgentTasks(props: {
         </Tabs>
       </Show>
       <Show when={showsTasks()}>
-        <div class="flex shrink-0 items-center gap-1" data-tasks-header-tools="">
+        <div class="ms-auto flex shrink-0 items-center gap-1" data-tasks-header-tools="">
           {taskTools()}
         </div>
       </Show>
       <Show when={showsAutomations()}>
         <ActionButton
-          class="shrink-0"
+          class="ms-auto shrink-0"
           type="button"
           variant="ghost"
           size="icon-sm"
@@ -834,7 +929,7 @@ export function AgentTasks(props: {
             />
           </Show>
         </DropdownMenuTrigger>
-        <DropdownMenuContent hideArrow class="w-56">
+        <DropdownMenuContent hideArrow class="min-w-56">
           <Show when={props.channelId}>
             <DropdownMenuCheckboxItem
               checked={conversationOnly()}
@@ -929,7 +1024,7 @@ export function AgentTasks(props: {
           <X aria-hidden="true" />
         </ActionButton>
       </div>
-      <div class="flex gap-1.5 overflow-x-auto" role="group" aria-label="Filter by status">
+      <div class="flex flex-wrap gap-1.5" role="group" aria-label="Filter by status">
         <For each={TASK_OVERVIEW_FILTERS}>
           {(status) => (
             <Button
@@ -954,14 +1049,14 @@ export function AgentTasks(props: {
         as={Button}
         variant="ghost"
         size="sm"
-        class="self-start"
+        class="max-w-full min-w-0 self-start"
         data-task-project-picker=""
       >
         <FolderGit2 aria-hidden="true" />
-        {projectName(projectFilter()) ?? 'All projects'}
+        <span class="min-w-0 truncate">{projectName(projectFilter()) ?? 'All projects'}</span>
         <ChevronDown aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent hideArrow class="w-56">
+      <DropdownMenuContent hideArrow class="min-w-56">
         <DropdownMenuRadioGroup
           value={projectFilter() ?? ''}
           onChange={(value: unknown) => typeof value === 'string' && setProject(value || undefined)}
@@ -972,7 +1067,9 @@ export function AgentTasks(props: {
           <For each={projects()} keyed={(project) => project.id}>
             {(project) => (
               <DropdownMenuRadioItem value={project().id} closeOnSelect>
-                {project().name}
+                <span class="block max-w-64 truncate" title={project().name}>
+                  {project().name}
+                </span>
               </DropdownMenuRadioItem>
             )}
           </For>
@@ -994,7 +1091,7 @@ export function AgentTasks(props: {
               workspaceId={props.workspaceId}
               agent={automations().agent}
               header={automations().header ?? backgroundWorkCard(automations())}
-              layout={automationsExpanded() ? 'split' : 'stack'}
+              layout={automationsExpanded() && viewportWidth() > 768 ? 'split' : 'stack'}
               onAutomations={setAutomationList}
               onOpenSession={props.onOpenSession}
             />
@@ -1224,7 +1321,7 @@ export function AgentTasks(props: {
           <PixelResizeHandle
             side="right"
             grip="rung"
-            value={clampAgentTasksWidth(width(), viewportWidth())}
+            value={shownWidth()}
             minimum={AGENT_TASKS_MIN_WIDTH}
             maximum={agentTasksMaxWidth(viewportWidth())}
             step={16}
@@ -1243,7 +1340,11 @@ export function AgentTasks(props: {
       />
       {/* Sidebar: the list, or the open task in its place. Full size: both, side by side. */}
       <div class="workspace-tasks__body">
-        <div class="workspace-tasks__list" data-hidden={!expanded() && openItem() ? '' : undefined}>
+        <div
+          class="workspace-tasks__list"
+          data-hidden={!expanded() && openItem() ? '' : undefined}
+          data-task-open={openItem() ? '' : undefined}
+        >
           {list()}
         </div>
         {/* Keyed by the task's id, not its row: a re-read of the list keeps the open detail (its

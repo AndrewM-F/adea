@@ -114,9 +114,10 @@ export function MergeDockView(props: {
         <Show
           when={merge().kind === 'auto_enabled'}
           fallback={
-            <ButtonGroup label="Merge">
+            <ButtonGroup label="Merge" class="max-w-full">
               <ActionButton
                 type="button"
+                class="min-w-0 shrink"
                 variant="default"
                 size="md"
                 busy={props.busy === 'merge'}
@@ -126,7 +127,9 @@ export function MergeDockView(props: {
                   merge().kind === 'merge_when_ready' ? props.onAutoMerge(true) : props.onMerge()
                 }
               >
-                {merge().label}
+                <span class="min-w-0 truncate" title={merge().label}>
+                  {merge().label}
+                </span>
               </ActionButton>
               <Show when={methods().length > 1 && merge().kind !== 'disabled'}>
                 <DropdownMenu placement="top-start">

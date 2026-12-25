@@ -110,7 +110,7 @@ export function ApprovalRequests(props: {
               <li>
                 <Item variant="outline" size="sm" class="items-start">
                   <div class="flex min-w-0 flex-col gap-1.5">
-                    <p class="text-sm">{requestLine(row.item())}</p>
+                    <p class="text-sm wrap-anywhere">{requestLine(row.item())}</p>
                     <Show when={row.item().access === 'content'}>
                       <p class="text-muted-foreground text-xs">Read history only.</p>
                     </Show>
@@ -123,7 +123,7 @@ export function ApprovalRequests(props: {
                       Approve only if their screen shows{' '}
                       <code class="font-mono text-foreground">{row.item().code}</code>
                     </p>
-                    <div class="flex gap-2">
+                    <div class="flex flex-wrap gap-2">
                       <Button
                         size="sm"
                         disabled={busy() !== undefined}

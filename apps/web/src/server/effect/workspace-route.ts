@@ -1,7 +1,7 @@
 import 'server-only'
 
 import { resolveDesktopSessionWithMembershipAndScope } from '@adea-ai/db'
-import { parseWorkspaceId } from '@adea-ai/types'
+import { parseWorkspaceId, type WorkspacePermission } from '@adea-ai/types'
 import { Cause, Effect } from 'effect'
 
 import type { DesktopSessionRead } from '../desktop-auth'
@@ -58,13 +58,15 @@ export const guardWorkspaceRoute = (request: Request) =>
 
 export const resolveWorkspaceRoutePrincipal = (
   request: Request,
-  desktopSessionRead?: DesktopSessionRead
+  desktopSessionRead?: DesktopSessionRead,
+  auditGrant?: 'runtime.invoke'
 ) =>
   Effect.gen(function* () {
     const authority = yield* RequestAuthority
     const database = yield* requestDatabaseClient
     const resolution = yield* requestPrincipalEffect(authority, request, {
       database,
+      ...(auditGrant ? { auditGrant } : {}),
       ...(desktopSessionRead ? { desktopSessionRead } : {}),
     })
     if (!resolution) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())
@@ -78,7 +80,8 @@ export const authorizeWorkspaceRoute = (
   workspaceId: string,
   pathIsValid = true,
   /** The membership this request already read for the principal and workspace (adea#324). */
-  membership?: WorkspaceMembership
+  membership?: WorkspaceMembership,
+  auditedGrant?: WorkspacePermission
 ) =>
   Effect.gen(function* () {
     const authority = yield* RequestAuthority
@@ -95,6 +98,7 @@ export const authorizeWorkspaceRoute = (
       {
         database,
         ...(membership !== undefined ? { membership } : {}),
+        ...(auditedGrant !== undefined ? { auditedGrant } : {}),
       }
     )
     if (!decision.allowed) return yield* Effect.fail(new WorkspaceRouteUnavailable())
@@ -115,20 +119,33 @@ export const admitWorkspaceRoute = (
     if (!pathIsValid) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     // A desktop session is read in the same statement as the caller's membership of the workspace
     // (adea#292, adea#324): one round trip fewer on every desktop request to these routes, which run
-    // close to the Workers Free CPU limit. A cookie session, or a path id that is not a UUID, reads
-    // the membership separately exactly as before.
+    // close to the Workers Free CPU limit. Any other session reads it with its own lookup
+    // (`workspace-access-read.ts`); a path id that is not a UUID reads it separately. A permission
+    // whose grant is audited has it recorded by that same statement.
+    const auditGrant = permission === 'runtime.invoke' ? permission : undefined
     const companion = isUuidV1ToV8(workspaceId)
-      ? desktopSessionCompanion((db, lookup) =>
-          resolveDesktopSessionWithMembershipAndScope(db, lookup, workspaceId)
+      ? desktopSessionCompanion((db, lookup, allowedEmails) =>
+          resolveDesktopSessionWithMembershipAndScope(
+            db,
+            lookup,
+            workspaceId,
+            auditGrant ? { allowedEmails, permission: auditGrant } : undefined
+          )
         )
       : undefined
-    const resolution = yield* resolveWorkspaceRoutePrincipal(request, companion?.desktopSessionRead)
+    const resolution = yield* resolveWorkspaceRoutePrincipal(
+      request,
+      companion?.desktopSessionRead,
+      auditGrant
+    )
+    const read = companion?.for(resolution.principal)
     yield* authorizeWorkspaceRoute(
       resolution,
       permission,
       workspaceId,
       true,
-      companion?.for(resolution.principal)?.membership
+      read?.membership,
+      read?.auditedGrant
     )
     return resolution
   })

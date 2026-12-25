@@ -7,6 +7,7 @@ import type {
 } from '@adea-ai/api-client/model-connections'
 import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { createSignal, For } from 'solid-js'
 import { render } from '@solidjs/web'
@@ -179,6 +180,7 @@ render(
           )}
         </For>
         <LeadModelPane client={activeClient()} workspaceId={WORKSPACE_ID} />
+        <Toaster />
       </QueryClientProvider>
     </ThemeProvider>
   ),

@@ -176,7 +176,9 @@ export function TerminalToolbarChips() {
       <For each={ZONES}>
         {(zone) => (
           <div class="flex min-w-0 items-center gap-2">
-            <span class="w-12 shrink-0 text-xs text-muted-foreground">{ZONE_LABELS[zone]}</span>
+            <span class="w-16 shrink-0 text-xs whitespace-nowrap text-muted-foreground">
+              {ZONE_LABELS[zone]}
+            </span>
             <ul
               ref={(element) => zoneElements.set(zone, element)}
               aria-label={`Toolbar, ${ZONE_LABELS[zone].toLowerCase()}`}

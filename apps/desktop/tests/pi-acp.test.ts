@@ -96,6 +96,35 @@ describe('Pi behind pi-acp', () => {
     ).toEqual(['/x/opencode', 'acp'])
   })
 
+  test('a harness that sends its own server password gets a fresh one each launch', () => {
+    const environment = (family: string, version?: string) =>
+      acpLaunchFor(
+        { family, executableIdentity: '/x/harness', ...(version ? { version } : {}) },
+        { PATH: '/usr/bin' }
+      )?.env
+    const names = { opencode: 'OPENCODE_SERVER_PASSWORD', kilo: 'KILO_SERVER_PASSWORD' }
+    for (const [family, versions] of [
+      ['opencode', ['1.14.34', '1.19.6', 'opencode v1.15.0']],
+      ['kilo', ['7.4.0', '7.11.3']],
+    ] as const)
+      for (const version of versions) {
+        const password = environment(family, version)?.[names[family]]
+        expect(password).toMatch(/^[\w-]{32}$/)
+        expect(environment(family, version)?.[names[family]]).not.toBe(password)
+      }
+    for (const [family, version] of [
+      ['opencode', undefined],
+      ['opencode', '1.14.33'],
+      ['opencode', '2.0.0'],
+      ['kilo', '7.3.63'],
+      ['kilo', '8.0.0'],
+      ['kiro', '7.4.0'],
+    ] as const) {
+      const env = environment(family, version) ?? {}
+      expect(Object.keys(env).filter((name) => name.endsWith('_SERVER_PASSWORD'))).toEqual([])
+    }
+  })
+
   test('the driver starts pi-acp, sets the launch model, and streams the reply', async () => {
     const home = device()
     const log = join(home, 'requests.jsonl')

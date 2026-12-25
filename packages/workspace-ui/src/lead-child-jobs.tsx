@@ -6,7 +6,12 @@ import type { TaskSummary } from '@adea-ai/types'
 import { RefreshCw } from '@lucide/solid'
 import { slowerWhenIdle } from '@adea-ai/state/visible-interval'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import {
+  createNoticeToast,
+  dismissNotice,
+  notifyError,
+  notifyInfo,
+} from '@adea-ai/app-ui/lib/notify'
 import {
   LEAD_CHILD_JOBS_NOT_STARTED,
   leadChildCancelMessage,
@@ -78,7 +83,6 @@ export function LeadChildJobs(props: {
   const read = (): LeadChildJobsRead | null =>
     leadChildSharedRead(props.workspaceId, props.intentId)
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
-  const [notice, setNotice] = createSignal<string | null>(null)
   // The lead turn a read is for: the effect below tracks it, a tick or a handler reads it as is.
   const lead = () => ({
     client: props.client,
@@ -89,7 +93,6 @@ export function LeadChildJobs(props: {
     readLeadChildren(client, workspaceId, intentId)
   createEffect(lead, (input) => {
     setPending(new Set<string>())
-    setNotice(null)
     void refresh(input)
   })
   // The turn moved on (a step such as delegate_child, or its end): read the jobs again. The first
@@ -156,16 +159,19 @@ export function LeadChildJobs(props: {
       return new Set([...current, delegationId])
     })
     if (!claimed) return
-    setNotice(null)
+    // The outcome is a toast: the block keeps its rows and its height.
+    const key = `lead-child-cancel:${props.workspaceId}:${props.intentId}`
+    dismissNotice(key)
     try {
       const response = await props.client.cancelLeadTurnChild(
         props.workspaceId,
         props.intentId,
         delegationId
       )
-      setNotice(leadChildCancelMessage(role, response.childCancel))
+      const notify = response.childCancel.availability === 'unavailable' ? notifyError : notifyInfo
+      notify(leadChildCancelMessage(role, response.childCancel), { key })
     } catch {
-      setNotice(leadChildCancelMessage(role, 'request_failed'))
+      notifyError(leadChildCancelMessage(role, 'request_failed'), { key })
     } finally {
       setPending((current) => {
         const next = new Set(current)
@@ -204,7 +210,6 @@ export function LeadChildJobs(props: {
         notStarted={notStarted()?.message}
         available={available()}
         pending={pending()}
-        notice={notice()}
         onRefresh={() => void refresh()}
         onCancel={(delegationId, role) => void cancel(delegationId, role)}
         {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
@@ -223,14 +228,12 @@ function LeadChildJobsBlock(props: {
   notStarted: string | undefined
   available: Extract<LeadChildJobsRead, { availability: 'available' }> | undefined
   pending: ReadonlySet<string>
-  notice: string | null
   onRefresh: () => void
   onCancel: (delegationId: string, role: string) => void
   onOpenSession?: (runtimeSessionId: string) => void
 }) {
   const available = () => props.available
   const pending = () => props.pending
-  const notice = () => props.notice
   const refresh = () => props.onRefresh()
   const cancel = (delegationId: string, role: string) => props.onCancel(delegationId, role)
   return (
@@ -262,7 +265,9 @@ function LeadChildJobsBlock(props: {
                 {(row) => (
                   <li class="flex min-h-7 flex-wrap items-center gap-2">
                     <TaskStatusRing kind={childTaskStatus(row.state)} size="sm" />
-                    <span class="text-sm">{row.role}</span>
+                    <span class="max-w-full truncate text-sm" title={row.role}>
+                      {row.role}
+                    </span>
                     <span class={cn('text-xs', TASK_STATUS_TEXT[childTaskStatus(row.state)])}>
                       {leadChildStateLabel(row.state)}
                     </span>
@@ -299,9 +304,6 @@ function LeadChildJobsBlock(props: {
             </Show>
           </>
         )}
-      </Show>
-      <Show when={notice()}>
-        {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
       </Show>
     </section>
   )

@@ -61,6 +61,11 @@
       "development": "./src/group-lead-context.ts",
       "import": "./dist/group-lead-context.js"
     },
+    "./lead-turn-observation": {
+      "types": "./dist/lead-turn-observation.d.ts",
+      "development": "./src/lead-turn-observation.ts",
+      "import": "./dist/lead-turn-observation.js"
+    },
     "./relay-lead": {
       "types": "./dist/relay-lead.d.ts",
       "development": "./src/relay-lead.ts",

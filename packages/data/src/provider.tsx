@@ -1,4 +1,5 @@
 import { workspaceStore } from '@adea-ai/state'
+import { onAttentionChange, pageIdle } from '@adea-ai/state/visible-interval'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/solid-query'
 import {
   createEffect,
@@ -14,6 +15,7 @@ import { type JSX } from '@solidjs/web'
 import { type MaybeAccessor, resolveAccessor } from './accessor'
 import { setWorkspaceEventStreamStatus } from './event-stream-status'
 import { type CursorStorage, createWorkspaceEventSubscription } from './events'
+import { accountQueryKeys } from './query-keys'
 
 // Equal to `workspaceQueryKeys.bootstrap`; imported there it would pull the whole
 // data module (and its query hooks) into this provider.
@@ -70,6 +72,23 @@ export const WORKSPACE_QUERY_CLIENT_DEFAULTS = {
 } as const satisfies NonNullable<ConstructorParameters<typeof QueryClient>[0]>['defaultOptions']
 
 /**
+ * Reads the account's lists when someone touches a page nobody had used for ten minutes: their
+ * polls slow down meanwhile (`attendedRefetchInterval`). Returns the stop function.
+ */
+export function refetchAccountOnReturn(queryClient: Pick<QueryClient, 'refetchQueries'>) {
+  let wasIdle = pageIdle()
+  return onAttentionChange(() => {
+    const returned = wasIdle && !pageIdle()
+    wasIdle = pageIdle()
+    if (returned)
+      void queryClient.refetchQueries(
+        { queryKey: accountQueryKeys.all, type: 'active' },
+        { cancelRefetch: false }
+      )
+  })
+}
+
+/**
  * As above, for a host whose transport answers without a network (Octy's kept answers) and keeps
  * unsent messages itself. Query's own default holds every request while the browser says it is
  * offline, so neither would ever be asked.
@@ -102,6 +121,7 @@ function createWorkspaceQueryClient(worksOffline: boolean): QueryClient {
     }
   )
 
+  onCleanup(refetchAccountOnReturn(queryClient))
   onCleanup(() => queryClient.clear())
 
   return queryClient

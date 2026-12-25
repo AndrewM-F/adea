@@ -57,7 +57,7 @@ export function ReviewNoteComposer(props: {
           <Input
             type="number"
             size="sm"
-            class="w-16"
+            data-review-line-field=""
             aria-label="First line"
             min={props.bounds!.min}
             max={props.range!.end}
@@ -70,7 +70,7 @@ export function ReviewNoteComposer(props: {
           <Input
             type="number"
             size="sm"
-            class="w-16"
+            data-review-line-field=""
             aria-label="Last line"
             min={props.range!.start}
             max={props.bounds!.max}
@@ -160,7 +160,7 @@ export function ReviewNoteCard(props: {
             type="button"
             variant="link"
             size="sm"
-            class="min-w-0 justify-start"
+            class="min-w-0 shrink justify-start"
             title={where()}
             onClick={() => props.onOpen?.()}
           >
@@ -169,8 +169,13 @@ export function ReviewNoteCard(props: {
         </Show>
         <Show when={stateLabel()}>
           {(label) => (
-            <Badge size="sm" variant={props.state?.kind === 'stale' ? 'warning' : 'info'}>
-              {label()}
+            <Badge
+              size="sm"
+              variant={props.state?.kind === 'stale' ? 'warning' : 'info'}
+              class="max-w-full"
+              title={label()}
+            >
+              <span class="min-w-0 truncate">{label()}</span>
             </Badge>
           )}
         </Show>
@@ -463,7 +468,7 @@ export function AttributionBar(props: {
           <Show
             when={props.onOpenSession}
             fallback={
-              <span class="dev-sc__attribution-session">
+              <span class="dev-sc__attribution-session truncate" title={session.title}>
                 {`${session.title} · ${linesWord(session.lines)}`}
               </span>
             }
@@ -472,11 +477,11 @@ export function AttributionBar(props: {
               type="button"
               variant="link"
               size="sm"
-              class="min-w-0"
+              class="max-w-full min-w-0 shrink"
               title={`Open ${session.title}`}
               onClick={() => props.onOpenSession?.(session.id)}
             >
-              {`${session.title} · ${linesWord(session.lines)}`}
+              <span class="truncate">{`${session.title} · ${linesWord(session.lines)}`}</span>
             </Button>
           </Show>
         )}

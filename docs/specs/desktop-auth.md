@@ -548,6 +548,8 @@ keyring.
   so a page reload or a second window can never leave a retired credential in the vault. One
   refresh runs at a time; a window that presents a credential the vault has since replaced gets
   the replacement, and a session this shell refreshed in the last ten minutes is not rotated again.
+  A sign-out, or another sign-in, while a refresh is waiting for its answer stands: the refreshed
+  credential is not saved over it. The shell waits for the vault's queued writes before it looks.
 - Every save or clear of the signed-in session (a sign-in, a refresh, a sign-out) reconciles the
   machine's Pi device manager once the store has it (`desktop-session-writes.ts`), so its relay
   rounds present the rotated credential at once; Adea refuses the retired one.
@@ -718,7 +720,9 @@ be removed before sending.
 - `apps/desktop/tests/local-agent-live.test.ts` (gated on `ADEA_PI_HOST_BUNDLE`, a pi-host bundle
   of workspace-v9.0.0 or later): with no account, a provider key, a connection and default models
   are stored, a durable turn completes with its answer sealed, and a question the lead asks is
-  answered and the turn resumes. A delegated child needs the host's managed child runtime, which
+  answered and the turn resumes. Telegram, Slack and Discord bots answer through a local server
+  that speaks their bot APIs (`tests/support/chat-provider-servers.ts`), in this machine's own
+  workspace and in a signed-in one. A delegated child needs the host's managed child runtime, which
   is not in CI, so it is a Mac check.
 - `apps/web/e2e/agent-view-local.spec.ts` (`bun run test:e2e:agent-view-local`, with
   `ADEA_PI_HOST_BUNDLE` set; skipped without it): the production Agent view host at 1280x720 on the

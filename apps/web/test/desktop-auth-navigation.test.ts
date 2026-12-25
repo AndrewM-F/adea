@@ -30,6 +30,8 @@ describe('desktop browser authentication navigation', () => {
     expect(normalizeDesktopAuthorizationReturnTo('https://evil.example/steal')).toBeNull()
     expect(normalizeDesktopAuthorizationReturnTo('//evil.example/steal')).toBeNull()
     expect(normalizeDesktopAuthorizationReturnTo('/api/auth/sign-out')).toBeNull()
+    expect(normalizeDesktopAuthorizationReturnTo('/.//evil.example/steal')).toBeNull()
+    expect(normalizeDesktopAuthorizationReturnTo('/a/..//evil.example/steal')).toBeNull()
   })
 
   test('keeps the one-time desktop callback in a validated completion-page fragment', () => {

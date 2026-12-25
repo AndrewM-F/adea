@@ -101,7 +101,7 @@ export function AddFolderDialog(props: {
       description="Each project runs on one machine, in one folder there."
     >
       <form
-        class="flex flex-col gap-4"
+        class="flex min-w-0 flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault()
           submitPath()
@@ -172,17 +172,23 @@ export function AddFolderDialog(props: {
                   <Button
                     type="button"
                     variant="outline"
+                    class="w-full min-w-0"
+                    title={root.path}
                     disabled={busy()}
                     onClick={() => run(() => props.addRoot(root.id))}
                   >
-                    {`${root.label}  ${root.path}`}
+                    <span class="max-w-1/2 shrink-0 truncate">{root.label}</span>
+                    {'  '}
+                    <span class="truncate">{root.path}</span>
                   </Button>
                 )}
               </For>
             </div>
           </Show>
           <div class="flex flex-col gap-2">
-            <Label for={pathId}>Or a path on {chosen()?.title ?? 'the machine'}</Label>
+            <Label for={pathId}>
+              <span class="truncate">Or a path on {chosen()?.title ?? 'the machine'}</span>
+            </Label>
             {/* The shared path field: typing inside an approved folder lists the folders there;
                 any other path is approved on the machine when it is added. */}
             <PathPicker

@@ -257,10 +257,12 @@ function ExternalProviderCard(props: {
       data-provider-card=""
       class="min-w-0"
     >
-      <span data-agent-corner="end">
-        <Badge variant="outline">Not connected</Badge>
-      </span>
       <CardHeader>
+        <div data-agent-corners="">
+          <span data-agent-corner="end">
+            <Badge variant="outline">Not connected</Badge>
+          </span>
+        </div>
         <div class="flex min-w-0 flex-col items-center gap-3 text-center">
           <AgentLogo provider={props.provider} />
           <CardTitle id={titleId()} role="heading" aria-level="2" class="max-w-full">
@@ -324,31 +326,33 @@ function AgentRosterCard(props: {
       data-agent-card=""
       class="min-w-0"
     >
-      <Show when={agent().isWorkspaceLead === true}>
-        <span data-agent-corner="start">
-          <Badge
-            variant="subtle"
-            title="Workspace lead: made for you, works across all projects, and answers voice and the Virtual view"
-          >
-            Lead
-          </Badge>
-        </span>
-      </Show>
-      <span data-agent-corner="end">
-        <Show when={agent().external} fallback={<AgentStatusBadge agent={agent()} short />}>
-          {(external) => {
-            const state = () => EXTERNAL_STATES[external().state]
-            return (
-              <StatusChip
-                tone={state().tone}
-                label={state().label}
-                detail={`${EXTERNAL_PROVIDER_LABELS[external().provider]}: ${state().detail}`}
-              />
-            )
-          }}
-        </Show>
-      </span>
       <CardHeader>
+        <div data-agent-corners="">
+          <Show when={agent().isWorkspaceLead === true}>
+            <span data-agent-corner="start">
+              <Badge
+                variant="subtle"
+                title="Workspace lead: made for you, works across all projects, and answers voice and the Virtual view"
+              >
+                Lead
+              </Badge>
+            </span>
+          </Show>
+          <span data-agent-corner="end">
+            <Show when={agent().external} fallback={<AgentStatusBadge agent={agent()} short />}>
+              {(external) => {
+                const state = () => EXTERNAL_STATES[external().state]
+                return (
+                  <StatusChip
+                    tone={state().tone}
+                    label={state().label}
+                    detail={`${EXTERNAL_PROVIDER_LABELS[external().provider]}: ${state().detail}`}
+                  />
+                )
+              }}
+            </Show>
+          </span>
+        </div>
         <div class="flex min-w-0 flex-col items-center gap-3 text-center">
           <AgentLogo src={agentAvatarSrc(agent())} provider={agent().external?.provider} />
           <CardTitle
@@ -381,7 +385,10 @@ function AgentRosterCard(props: {
         <Show
           when={naming()}
           fallback={
-            <div class="flex min-w-0 flex-1 items-center gap-1.5">
+            <div
+              class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5"
+              data-agent-actions={draft() ? undefined : ''}
+            >
               <Show
                 when={!draft()}
                 fallback={
@@ -389,7 +396,7 @@ function AgentRosterCard(props: {
                   <Button
                     type="button"
                     variant="outline"
-                    class="min-w-0 flex-1 basis-0"
+                    class="max-w-full flex-1"
                     onClick={() => props.onCustomize(agent())}
                   >
                     <span class="truncate">Review draft</span>
@@ -399,12 +406,14 @@ function AgentRosterCard(props: {
                 <Button
                   type="button"
                   variant="outline"
-                  class="min-w-0 flex-1 basis-0"
+                  class="max-w-full flex-1"
                   onClick={() => props.onMessage(agent())}
                 >
                   <MessageCircle aria-hidden="true" />
                   <span class="truncate">Open chat</span>
                 </Button>
+              </Show>
+              <Show when={!draft()}>
                 <ActionButton
                   type="button"
                   variant="outline"
@@ -458,8 +467,8 @@ function AgentRosterCard(props: {
               aria-label={`Topic for ${agent().name}`}
               placeholder={`Topic for ${agent().name}`}
             />
-            <div class="flex min-w-0 flex-1 items-center gap-1.5">
-              <Button type="submit" class="min-w-0 flex-1 basis-0" disabled={starting()}>
+            <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <Button type="submit" class="max-w-full flex-1" disabled={starting()}>
                 <Show when={starting()}>
                   <Spinner size="inline" label={false} />
                 </Show>
@@ -582,7 +591,7 @@ export function AgentRoster(props: Props) {
         <Heading as="h1" size="title" id="agent-roster-title">
           Agents
         </Heading>
-        <div class="flex items-center gap-2">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
           <Show when={setup()?.importing}>
             <Button type="button" variant="outline" onClick={() => setImporting(true)}>
               <FileUp aria-hidden="true" />
@@ -782,7 +791,7 @@ function AgentCustomizationForm(props: {
       open
       onClose={() => props.onCancel()}
       title={`Customize ${props.agent.name}`}
-      class="max-w-xl"
+      class="max-w-xl grid-cols-1"
     >
       <form
         class="conventional-agent-customization flex min-w-0 flex-col gap-4"
@@ -945,10 +954,12 @@ function AgentCustomizationForm(props: {
             <AlertDialogTrigger as={Button} type="button" variant="outline" disabled={props.busy}>
               {draft() ? 'Discard draft' : 'Archive Agent'}
             </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
+            <AlertDialogContent class="grid-cols-1">
+              <AlertDialogHeader class="min-w-0">
                 <AlertDialogTitle>
-                  {draft() ? `Discard ${props.agent.name}` : `Archive ${props.agent.name}`}
+                  <span class="block truncate" title={props.agent.name}>
+                    {draft() ? `Discard ${props.agent.name}` : `Archive ${props.agent.name}`}
+                  </span>
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   {draft()
@@ -1132,8 +1143,8 @@ function AgentProfileSelect(props: {
         itemComponent={(item) => (
           <SelectItem item={item.item} class="[&>div]:min-w-0">
             <span class="flex min-w-0 items-baseline gap-2">
-              <span class="truncate">{item.item.rawValue.label}</span>
-              <span class="shrink-0 text-xs text-muted-foreground">
+              <span class="max-w-full shrink-0 truncate">{item.item.rawValue.label}</span>
+              <span class="min-w-0 truncate text-xs text-muted-foreground">
                 {item.item.rawValue.detail}
               </span>
             </span>
@@ -1150,8 +1161,10 @@ function AgentProfileSelect(props: {
               const option = () => state.selectedOption() as AgentProfileOption
               return (
                 <span class="flex min-w-0 items-baseline gap-2">
-                  <span class="truncate">{option().label}</span>
-                  <span class="shrink-0 text-xs text-muted-foreground">{option().detail}</span>
+                  <span class="max-w-full shrink-0 truncate">{option().label}</span>
+                  <span class="min-w-0 truncate text-xs text-muted-foreground">
+                    {option().detail}
+                  </span>
                 </span>
               )
             }}
@@ -1161,7 +1174,7 @@ function AgentProfileSelect(props: {
       </Select>
       <Show when={props.manage}>
         {(manage) => (
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <Button type="button" variant="ghost" size="xs" onClick={() => setDialog('new')}>
               <Plus aria-hidden="true" />
               New profile

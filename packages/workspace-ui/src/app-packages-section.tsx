@@ -1,5 +1,10 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import {
+  createNoticeToast,
+  dismissNotice,
+  notifyInfo,
+  notifyWarning,
+} from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -115,7 +120,9 @@ function AppPackageTile(props: {
           </ActionButton>
         </Show>
       </div>
-      <span class="workspace-app-library__tile-name">{props.app().name}</span>
+      <span class="workspace-app-library__tile-name" title={props.app().name}>
+        {props.app().name}
+      </span>
       <span class="workspace-app-library__tile-caption">{caption(props.app())}</span>
       {/* A discovery heading says once that its apps are unreviewed, not on every tile. */}
       <Show when={!props.app().verified && !props.inDiscovery}>
@@ -367,13 +374,22 @@ function AppPackageIcon(props: { app: AppPackage; size: 'tile' | 'summary' }) {
  */
 function AppPackageSummary(props: { app: AppPackage; version?: string; bytes?: number }) {
   return (
-    <div class="flex items-center gap-3" data-app-summary="">
+    <div class="flex min-w-0 items-center gap-3" data-app-summary="">
       <AppPackageIcon app={props.app} size="summary" />
       <div class="flex min-w-0 flex-col">
-        <Text variant="label">
-          {props.app.name}
+        <Text variant="label" class="flex min-w-0 max-w-full">
+          <span class="truncate" title={props.app.name}>
+            {props.app.name}
+          </span>
           <Show when={props.version}>
-            {(version) => <span class="ms-1.5 font-normal text-muted-foreground">{version()}</span>}
+            {(version) => (
+              <span
+                class="ms-1.5 max-w-1/2 shrink-0 truncate font-normal text-muted-foreground"
+                title={version()}
+              >
+                {version()}
+              </span>
+            )}
           </Show>
         </Text>
         <Text variant="caption">
@@ -434,6 +450,8 @@ export function AppPackagesSection(props: {
   const [accessId, setAccessId] = createSignal<string>()
   const [failure, setFailure] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
+  const unavailableSources = () =>
+    (state()?.sources ?? []).filter((source) => source.id !== 'adea' && source.status !== 'ready')
   createNoticeToast(() => unreadable() && "Couldn't read your app sources.", {
     key: 'app-packages-unreadable',
   })
@@ -442,6 +460,30 @@ export function AppPackagesSection(props: {
     () => state()?.safeMode?.on && 'Safe mode is on: apps you added or downloaded are off.',
     { key: 'app-packages-safe-mode' }
   )
+  // Removals and sources that didn't answer are toasts: the library keeps its layout.
+  const removals = createMemo(() =>
+    (state()?.revoked ?? [])
+      .map((entry) =>
+        entry.removedByAdea
+          ? `Adea removed ${entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
+          : `${entry.id} was removed by its publisher: ${entry.reason}. Its data was kept.`
+      )
+      .join(' ')
+  )
+  const sourceProblems = createMemo(() =>
+    unavailableSources()
+      .map((source) => `${source.name} ${SOURCE_COPY[source.status] ?? source.status}.`)
+      .join(' ')
+  )
+  createEffect(removals, (description) => {
+    if (description) notifyWarning('App removed', { description, key: 'app-packages-revoked' })
+    else dismissNotice('app-packages-revoked')
+  })
+  createEffect(sourceProblems, (description) => {
+    if (description)
+      notifyInfo('App source not ready', { description, key: 'app-packages-sources' })
+    else dismissNotice('app-packages-sources')
+  })
   createNoticeToast(notice, { key: 'app-packages-notice', tone: 'success' })
   let poll: ReturnType<typeof setInterval> | undefined
   const stopPolling = () => {
@@ -709,8 +751,6 @@ export function AppPackagesSection(props: {
         !isAdeaSource(app) &&
         !DISCOVERY_SECTIONS.some((section) => section.kind === appSourceKind(app))
     )
-  const unavailableSources = () =>
-    (state()?.sources ?? []).filter((source) => source.id !== 'adea' && source.status !== 'ready')
   const listed = () => props.listed !== false
   const sectionShown = (kind: string) =>
     listed() &&
@@ -754,7 +794,7 @@ export function AppPackagesSection(props: {
     )
 
   const linkButton = () => (
-    <div class="ms-auto flex items-center gap-2">
+    <div class="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
       <Show when={props.service.setUpWindowsSandbox && state()?.windowsSandbox === 'needs-setup'}>
         <ActionButton
           variant="outline"
@@ -799,7 +839,7 @@ export function AppPackagesSection(props: {
   )
 
   const sectionHeading = (input: { id: string; title: string; about?: string; kind: string }) => (
-    <div class="flex items-center gap-1">
+    <div class="flex flex-wrap items-center gap-1">
       <Heading as="h2" size="section" id={input.id}>
         {input.title}
       </Heading>
@@ -824,29 +864,11 @@ export function AppPackagesSection(props: {
     <div class="flex flex-col gap-8" data-app-packages="">
       <Show
         when={
-          (state()?.revoked.length ?? 0) > 0 ||
-          unavailableSources().length > 0 ||
           (listed() && state() && apps().length === 0 && query()) ||
           (listed() && state() && !linkHost())
         }
       >
-        <div class="flex flex-col gap-1" data-app-packages-messages="">
-          <For each={state()?.revoked ?? []}>
-            {(entry) => (
-              <Text variant="caption" role="status">
-                {entry.removedByAdea
-                  ? `Adea removed ${entry.id}. ${entry.reason.replace(/\.$/, '')}. Its data was kept.`
-                  : `${entry.id} was removed by its publisher: ${entry.reason}. Its data was kept.`}
-              </Text>
-            )}
-          </For>
-          <For each={unavailableSources()}>
-            {(source) => (
-              <Text variant="caption">
-                {source.name} {SOURCE_COPY[source.status] ?? source.status}.
-              </Text>
-            )}
-          </For>
+        <div class="flex min-w-0 flex-col gap-1 wrap-anywhere" data-app-packages-messages="">
           <Show when={listed() && state() && apps().length === 0 && query()}>
             <Text variant="caption">No apps to install match this search.</Text>
           </Show>
@@ -936,7 +958,7 @@ export function AppPackagesSection(props: {
               </>
             }
           >
-            <div class="flex flex-col gap-3" data-step="consent">
+            <div class="flex min-w-0 flex-col gap-3 wrap-anywhere" data-step="consent">
               <AppPackageSummary
                 app={app}
                 version={app.available?.version}
@@ -1025,7 +1047,7 @@ export function AppPackagesSection(props: {
               </>
             }
           >
-            <div class="flex flex-col gap-3" data-step="update-permissions">
+            <div class="flex min-w-0 flex-col gap-3 wrap-anywhere" data-step="update-permissions">
               <AppPackageSummary app={app} version={app.available?.version} />
               <div class="flex flex-col gap-1">
                 <Text variant="caption">The new version also asks to:</Text>
@@ -1056,7 +1078,7 @@ export function AppPackagesSection(props: {
             size="fit"
             class="max-w-lg"
           >
-            <div class="flex flex-col gap-3" data-step="access">
+            <div class="flex min-w-0 flex-col gap-3 wrap-anywhere" data-step="access">
               <AppPackageSummary app={app} version={app.installed?.version} />
               <Show
                 when={(app.installed?.grants.length ?? 0) > 0}
@@ -1130,7 +1152,7 @@ export function AppPackagesSection(props: {
               </>
             }
           >
-            <div class="flex flex-col gap-3" data-step="uninstall">
+            <div class="flex min-w-0 flex-col gap-3 wrap-anywhere" data-step="uninstall">
               <AppPackageSummary app={app} version={app.installed?.version} />
               <Text variant="caption">
                 Uninstall keeps its data, so a reinstall picks up where it left off.
@@ -1156,7 +1178,7 @@ export function AppPackagesSection(props: {
         >
           <Input
             aria-label="App or catalog link"
-            class="min-w-0 flex-1"
+            class="min-w-48 flex-1"
             type="url"
             autocomplete="off"
             spellcheck={false}

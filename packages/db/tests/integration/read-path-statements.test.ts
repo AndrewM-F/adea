@@ -220,14 +220,20 @@ describe.skipIf(!connectionUrl)('read path statement counts', () => {
     const marked = await counted((database) =>
       markChannelReadState(database, workspaceId, target, member, 'read')
     )
-    // The access gate lists accessible channel ids; for a mark it asks about the target only,
-    // so its statement carries the channel id rather than returning all thirteen channels.
-    const gate = marked.statements.findIndex(
-      (statement) =>
-        statement.startsWith('select "id" from "app"."channels"') && statement.includes('order by')
+    // The access gate is the accessible-channel rule asked about the target only, so its statement
+    // carries the channel id rather than returning all thirteen channels.
+    const gate = marked.statements.findIndex((statement) =>
+      statement.startsWith('select "kind" from "app"."channels"')
     )
     expect(gate).toBeGreaterThanOrEqual(0)
     expect(marked.parameters[gate]).toContain(target)
+    // Begin, the project scope, the gate, the newest message, the stored mark, commit; a channel
+    // that is not a group reads no admission and takes no group lock. Then the read state's own
+    // snapshot: begin, scope, admissions, channels, threads, commit. The first mark also writes
+    // the watermark and its event.
+    const firstRead = marked.statements.findIndex((statement) => /read only/.test(statement))
+    expect(firstRead).toBeGreaterThan(gate)
+    expect(marked.statements.slice(0, firstRead).join('\n')).not.toContain('group_admissions')
     // The narrowed gate still refuses a channel the member cannot see.
     await expect(
       markChannelReadState(connection.db, workspaceId, ownerTopic.id, member, 'read')

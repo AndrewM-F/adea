@@ -428,7 +428,7 @@ function ProviderAccountRow(props: {
           </span>
           <div class="dev-scm-provider-row__text">
             <span class="font-medium">{name()}</span>
-            <span class="dev-scm-caption dev-scm-truncate">
+            <span class="dev-scm-caption">
               <Show
                 when={connected()}
                 fallback={

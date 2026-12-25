@@ -91,18 +91,21 @@ function IconAction(props: {
 function ArchivedSessionDetail(props: { branch?: string; outcome?: string }) {
   return (
     <span
-      class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+      // Its width comes from what the title leaves on the line, so it never squeezes the title.
+      class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-muted-foreground contain-inline-size"
       data-archived-session-detail
     >
       <Show when={props.branch}>
         {(branch) => (
-          <span class="flex min-w-0 items-center gap-1" title={branch()}>
+          <span class="flex min-w-0 shrink-1000 items-center gap-1" title={branch()}>
             <GitBranch class="size-3 shrink-0" aria-hidden="true" />
             <span class="truncate">{branch()}</span>
           </span>
         )}
       </Show>
-      <Show when={props.outcome}>{(outcome) => <span class="shrink-0">{outcome()}</span>}</Show>
+      <Show when={props.outcome}>
+        {(outcome) => <span class="min-w-0 truncate">{outcome()}</span>}
+      </Show>
     </span>
   )
 }
@@ -343,13 +346,17 @@ function ArchivedSessionsPanel(props: {
             optionValue="value"
             optionTextValue="label"
             itemComponent={(item) => (
-              <SelectItem item={item.item}>{item.item.rawValue.label}</SelectItem>
+              <SelectItem item={item.item}>
+                <span class="block truncate" title={item.item.rawValue.label}>
+                  {item.item.rawValue.label}
+                </span>
+              </SelectItem>
             )}
           >
             <SelectTrigger class="w-44 max-w-full" aria-label="Project">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent />
+            <SelectContent class="w-max min-w-(--anchor-width) max-w-(--available-width)" />
           </Select>
           <Button
             type="button"
@@ -394,11 +401,14 @@ function ArchivedSessionsPanel(props: {
             <For each={row.item().items}>
               {(item) => (
                 <div
-                  class="flex min-h-11 items-center gap-2 px-4 py-1.5"
+                  class="flex min-h-11 flex-wrap items-center gap-x-2 px-4 py-1.5"
                   data-archived-session={item.id}
                 >
-                  <span class="flex min-w-0 flex-1 items-baseline gap-2">
-                    <span class="min-w-0 shrink truncate text-sm">{item.title}</span>
+                  {/* Too narrow for a readable title beside the date and actions, they take the next line. */}
+                  <span class="flex min-w-0 grow basis-48 items-baseline gap-2">
+                    <span class="min-w-0 shrink truncate text-sm" title={item.title}>
+                      {item.title}
+                    </span>
                     <ArchivedSessionDetail
                       // A Sandbox session names its own branch: its worktree is the main checkout.
                       branch={
@@ -408,21 +418,23 @@ function ArchivedSessionsPanel(props: {
                       outcome={archivedSessionOutcome(item.lifecycle)}
                     />
                   </span>
-                  <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    {archiveTimeText(item.archivedAt)}
+                  <span class="ms-auto flex max-w-full min-w-0 items-center gap-2">
+                    <span class="min-w-0 truncate text-xs text-muted-foreground tabular-nums">
+                      {archiveTimeText(item.archivedAt)}
+                    </span>
+                    <IconAction
+                      label="Unarchive"
+                      icon={ArchiveRestore}
+                      disabled={busy().has(item.id)}
+                      onClick={() => void unarchive(item)}
+                    />
+                    <IconAction
+                      label="Delete"
+                      icon={Trash2}
+                      disabled={busy().has(item.id)}
+                      onClick={() => askDelete({ kind: 'session', item })}
+                    />
                   </span>
-                  <IconAction
-                    label="Unarchive"
-                    icon={ArchiveRestore}
-                    disabled={busy().has(item.id)}
-                    onClick={() => void unarchive(item)}
-                  />
-                  <IconAction
-                    label="Delete"
-                    icon={Trash2}
-                    disabled={busy().has(item.id)}
-                    onClick={() => askDelete({ kind: 'session', item })}
-                  />
                 </div>
               )}
             </For>

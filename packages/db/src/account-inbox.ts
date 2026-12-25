@@ -26,11 +26,12 @@ import {
   readHiddenUnreadMentionCounts,
   readHiddenUnreadCounts,
   readVisibleTopLevelFrontiers,
+  unreadMentionCount,
+  unreadMentionCounts,
 } from './message-visibility-frontier'
 import {
   channelReadStates,
   channels,
-  messageMentions,
   messages,
   projectMembers,
   projects,
@@ -168,9 +169,9 @@ type InboxRow = {
 // Unread state reuses the counts-only account summary's contract (ADR 0011):
 // the denormalized `channels.latest_message_sequence` frontier gates the
 // top-level count, so a read conversation costs no message access; the
-// mention lateral runs only for channels unread by sequence. A top-level reply
-// is counted and exposed only while its whole ancestry is visible, applied to
-// the page's own rows. Thread unread
+// reader's mentions are counted once, and only when a channel is unread by
+// sequence. A top-level reply is counted and exposed only while its whole
+// ancestry is visible, applied to the page's own rows. Thread unread
 // follows the canonical workspace read-state semantics exactly — the sum of
 // live replies past each thread's frontier, plus one per manually-unread
 // thread — so an inbox row and the workspace read state can never disagree.
@@ -281,21 +282,7 @@ const inboxSelection = (groupHistory: ReadonlyMap<string, GroupHistoryAccess>) =
           thread_state.manually_unread
       ) as thread_entry
     ) as "threadUnreadCount",
-    /* A select-list subquery, not a lateral join: it runs for the page's rows after the sort
-       and limit, not for every conversation the principal can see. */
-    (
-      select count(*)
-      from ${messageMentions} as mentioned
-      inner join ${messages} as message on message.id = mentioned.message_id
-      where channel.latest_message_sequence > coalesce(read_state.last_read_sequence, 0)
-        and mentioned.principal_kind = 'user'
-        and mentioned.user_id = membership.user_id
-        and message.channel_id = channel.id
-        and message.thread_root_message_id is null
-        and message.deleted_at is null
-        and message.sequence > coalesce(read_state.last_read_sequence, 0)
-        and ${groupHistoryVisible('message', groupHistory)}
-    ) as "unreadMentions"
+    ${unreadMentionCount} as "unreadMentions"
   `
 
 const inboxAuthorization = (userId: string, inForceGroupIds: readonly string[]) => sql`
@@ -425,6 +412,10 @@ async function accountConversationInboxInSnapshot(
     ? sql`and (channel.updated_at, channel.id) < (${after.updatedAt}::timestamptz, ${after.id}::uuid)`
     : sql``
   const rows = await database.execute<InboxRow>(sql`
+    with unread_mention as materialized (${unreadMentionCounts({
+      userId: principal.userId,
+      visible: groupHistoryVisible('message', groupHistory),
+    })})
     select ${inboxSelection(groupHistory)}
     ${inboxAuthorization(principal.userId, inForce)}
     and ${lifecycle}
@@ -487,6 +478,11 @@ async function findAccountConversationInSnapshot(
   const lifecycle =
     options.includeArchived === false ? sql`channel.lifecycle_state = 'active'` : sql`true`
   const [row] = await database.execute<InboxRow>(sql`
+    with unread_mention as materialized (${unreadMentionCounts({
+      channelId: conversationId,
+      userId: principal.userId,
+      visible: groupHistoryVisible('message', groupHistory),
+    })})
     select ${inboxSelection(groupHistory)}
     ${inboxAuthorization(principal.userId, inForce)}
     and ${lifecycle}

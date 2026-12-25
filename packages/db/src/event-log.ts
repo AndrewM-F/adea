@@ -5,12 +5,13 @@
 // cursor in `workspace_sequence` order. Nothing here consults a transport, and
 // nothing here returns private content — payloads were validated on the way in.
 
-import { and, asc, count, eq, gt, inArray, lte, sql } from 'drizzle-orm'
+import { and, asc, count, eq, gt, inArray, lte, type SQL, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase } from './connection'
 import type { WorkspaceEventActorKind } from './event-contract'
 import type { JsonObject } from './schema'
 import { workspaceEventDispatches, workspaceEvents } from './schema'
+import { statementParameters } from './statement-parameters'
 
 /** One event as a client or replay consumer sees it. */
 export type WorkspaceEventView = Readonly<{
@@ -99,6 +100,21 @@ export function prepareWorkspaceEventsAfter(
     .limit(Math.max(1, Math.min(limit, WORKSPACE_EVENT_PAGE_LIMIT)))
     .prepare('workspace_events_after')
   return async (afterSequence) => (await query.execute({ afterSequence })).map(toView)
+}
+
+/**
+ * Whether the log holds anything after `afterSequence`, as a column of another read. It reads the
+ * same index range as {@link prepareWorkspaceEventsAfter}, so false means that read is empty.
+ */
+export function workspaceEventsWaiting(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  afterSequence: number
+): SQL<boolean> {
+  return sql<boolean>`exists (select 1 from ${workspaceEvents} where ${and(
+    sql`${workspaceEvents}."workspace_id" = ${statementParameters(database).uuid(workspaceId)}`,
+    sql`${workspaceEvents}."workspace_sequence" > ${afterSequence}`
+  )})`
 }
 
 /**

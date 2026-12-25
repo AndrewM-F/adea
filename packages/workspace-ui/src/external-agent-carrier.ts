@@ -20,6 +20,20 @@ const POLL_MS = 3_000
 /** With nothing linked from this machine the workspace is looked at again rarely. */
 const IDLE_POLL_MS = 30_000
 const CHANNELS_REFRESH_MS = 30_000
+/**
+ * A pass looks at this machine every time, but reads a chat from Adea only when a message arrived in
+ * the workspace (`activity`), and this often whatever happened: the window hears of no message while
+ * nobody uses it, and a chat read on every pass all day is more database statements than octy.ink
+ * has for everyone.
+ */
+const READ_ANYWAY_MS = 60_000
+/**
+ * A chat with something still to hand over (its text is not opened yet, a call failed) is read again
+ * this soon, then half as often each time.
+ */
+const READ_AGAIN_MS = 10_000
+/** The longest an answer Adea keeps refusing waits before it is posted again. */
+const POST_AGAIN_MAX_MS = 600_000
 const PAGE = 20
 /** A message older than this was never this machine's to deliver (it predates the link). */
 const DELIVER_WITHIN_MS = 24 * 60 * 60 * 1000
@@ -112,6 +126,8 @@ export function startExternalAgentCarrier(
     channels?: () => readonly ChannelSummary[]
     /** The workspace's agents, to name them to a provider in a group. */
     agents?: () => readonly AgentSummary[]
+    /** Changes with every message in the workspace the window hears of; without it each pass reads. */
+    activity?: () => unknown
     now?: () => number
   }>
 ): () => void {
@@ -122,15 +138,41 @@ export function startExternalAgentCarrier(
   let channels: readonly ChannelSummary[] = []
   let channelsReadAt = 0
 
+  // When each chat was last read, what `activity` said then, and how many reads in a row left something to do.
+  const reads = new Map<string, { at: number; activity: unknown; left: number }>()
+  const due = (channelId: string) => {
+    const last = reads.get(channelId)
+    if (!last || !options.activity) return true
+    const age = now() - last.at
+    return (
+      last.activity !== options.activity() ||
+      age >= READ_ANYWAY_MS ||
+      (last.left > 0 && age >= READ_AGAIN_MS * 2 ** (last.left - 1))
+    )
+  }
+  /** Reads a chat if it is due; `read` answers whether something in it is left for a later pass. */
+  const readWhenDue = async (channelId: string, read: () => Promise<boolean>) => {
+    if (!due(channelId)) return
+    // Taken before the read, so a message that arrives during it is read on the next pass.
+    const left = (reads.get(channelId)?.left ?? 0) + 1
+    const state = { at: now(), activity: options.activity?.(), left }
+    reads.set(channelId, state)
+    if (!(await read())) state.left = 0
+  }
+
   const directChannel = async (agentId: string) => {
     const find = () =>
-      channels.find(
+      [
+        ...(options.channels?.() ?? []).filter((channel) => channel.workspaceId === workspaceId),
+        ...channels,
+      ].find(
         (channel) =>
           channel.kind === 'direct_agent' &&
           channel.agentId === agentId &&
           channel.lifecycleState === 'active'
       )
-    if (!find() || now() - channelsReadAt > CHANNELS_REFRESH_MS) {
+    // The window's own list follows the workspace's events; Adea is asked only for a chat it lacks.
+    if (!find() && now() - channelsReadAt > CHANNELS_REFRESH_MS) {
       channels = await client.listChannels(workspaceId)
       channelsReadAt = now()
     }
@@ -140,25 +182,37 @@ export function startExternalAgentCarrier(
   const deliverNew = async (link: ApiExternalAgentLink) => {
     const channel = await directChannel(link.agentId)
     if (!channel) return
-    const [page, delivered] = await Promise.all([
-      client.listMessages(workspaceId, channel.id, { tail: true, limit: PAGE }),
-      client.channelExternalDeliveries(workspaceId, channel.id),
-    ])
-    const handedOut = new Map(
-      delivered.deliveries.flatMap((delivery) =>
-        delivery.messageId ? [[delivery.messageId, delivery.state] as const] : []
+    await readWhenDue(channel.id, async () => {
+      const [page, delivered] = await Promise.all([
+        client.listMessages(workspaceId, channel.id, { tail: true, limit: PAGE }),
+        client.channelExternalDeliveries(workspaceId, channel.id),
+      ])
+      const handedOut = new Map(
+        delivered.deliveries.flatMap((delivery) =>
+          delivery.messageId ? [[delivery.messageId, delivery.state] as const] : []
+        )
       )
-    )
-    for (const message of messagesToDeliver(page.messages, handedOut, now())) {
-      if (stopped) return
-      await client.deliverExternalAgentMessage(workspaceId, {
-        agentId: link.agentId,
-        channelId: channel.id,
-        messageId: message.id,
-        text: message.bodyText!,
-        history: historyBefore(page.messages, message),
-      })
-    }
+      for (const message of messagesToDeliver(page.messages, handedOut, now())) {
+        if (stopped) return true
+        await client.deliverExternalAgentMessage(workspaceId, {
+          agentId: link.agentId,
+          channelId: channel.id,
+          messageId: message.id,
+          text: message.bodyText!,
+          history: historyBefore(page.messages, message),
+        })
+      }
+      // Not opened yet (the content key is on its way).
+      return page.messages.some(
+        (message) =>
+          message.sender.kind === 'user' &&
+          !message.deleted &&
+          !message.threadRootMessageId &&
+          message.bodyText === undefined &&
+          !handedOut.has(message.id) &&
+          now() - Date.parse(message.createdAt) <= DELIVER_WITHIN_MS
+      )
+    })
   }
 
   const names = (): Names => new Map((options.agents?.() ?? []).map((agent) => [agent.id, agent]))
@@ -214,7 +268,11 @@ export function startExternalAgentCarrier(
   // stops before the first turn still waiting, so that one is read again with its state as it is.
   const read = new Map<string, { after?: string; done: Set<string> }>()
 
-  const deliverGroup = async (channel: ChannelSummary, linked: ReadonlySet<string>) => {
+  /** Hands a group's new turns over; answers whether one still waits. */
+  const deliverGroup = async (
+    channel: ChannelSummary,
+    linked: ReadonlySet<string>
+  ): Promise<boolean> => {
     const mark = read.get(channel.id) ?? { done: new Set<string>() }
     read.set(channel.id, mark)
     let after = mark.after
@@ -228,7 +286,7 @@ export function startExternalAgentCarrier(
           throw error
         })
       for (const turn of page.turns) {
-        if (stopped) return
+        if (stopped) return true
         const settled =
           !linked.has(turn.agentId) ||
           !isLive(turn) ||
@@ -240,7 +298,7 @@ export function startExternalAgentCarrier(
           mark.done.delete(turn.id)
         } else if (settled) mark.done.add(turn.id)
       }
-      if (!page.nextAfter) return
+      if (!page.nextAfter) return waiting
       after = page.nextAfter
     }
   }
@@ -258,21 +316,32 @@ export function startExternalAgentCarrier(
     )
     for (const channel of groups) {
       if (stopped) return
-      await deliverGroup(channel, linked).catch(() => {
+      await readWhenDue(channel.id, () => deliverGroup(channel, linked)).catch(() => {
         // A group that cannot be read now is read again on a later pass.
       })
     }
   }
 
+  // Answers Adea would not take: how often, and when each is tried again.
+  const refused = new Map<string, { times: number; until: number }>()
+
   const postHeld = async () => {
     for (const reply of await client.heldExternalAgentReplies(workspaceId)) {
       if (stopped) return
+      const before = refused.get(reply.relayReplyId)
+      if (before && before.until > now()) continue
       try {
         await client.postExternalAgentReply(workspaceId, reply)
+        refused.delete(reply.relayReplyId)
         options.onPosted?.(reply.channelId)
       } catch (error) {
-        // One answer that cannot be posted never holds back the others: it is kept for the next
+        // One answer that cannot be posted never holds back the others: it is kept for a later
         // pass, unless its group no longer takes it.
+        const times = (before?.times ?? 0) + 1
+        refused.set(reply.relayReplyId, {
+          times,
+          until: now() + Math.min(POLL_MS * 2 ** (times - 1), POST_AGAIN_MAX_MS),
+        })
         if (reply.group && refusedForGood(error))
           await client.dropExternalAgentReply(workspaceId, reply.relayReplyId)
       }

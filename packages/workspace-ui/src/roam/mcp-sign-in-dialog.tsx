@@ -1,4 +1,4 @@
-import { notifySuccess } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamMcpOps, RoamMcpSignIn } from '@adea-ai/types/roam/mcp'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -10,7 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@adea-ai/ui/components/ui/dialog'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
@@ -30,6 +29,8 @@ export function McpSignInDialog(props: {
   const { roam, server, name } = untrack(() => ({ ...props }))
   const [step, setStep] = createSignal<Working>()
   const [problem, setProblem] = createSignal<string>()
+  // Stays until Try again or Cancel: it is why the dialog offers them.
+  createNoticeToast(problem, { key: 'roam-mcp-sign-in', persistent: true })
   const [answer, setAnswer] = createSignal('')
   const [opened, setOpened] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
@@ -114,9 +115,6 @@ export function McpSignInDialog(props: {
             whenever you want.
           </DialogDescription>
         </DialogHeader>
-        <Show when={problem()}>
-          {(text) => <EmptyDescription role="status">{text()}</EmptyDescription>}
-        </Show>
         <Show when={!problem() && !step()?.url}>
           <LoadingBar label="Starting the sign-in" />
         </Show>

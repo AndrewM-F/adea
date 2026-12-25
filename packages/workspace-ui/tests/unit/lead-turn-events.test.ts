@@ -6,6 +6,7 @@ import { createRoot, createSignal, flush as applyWrites } from 'solid-js'
 import {
   eventsBesideApprovals,
   LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS,
+  LEAD_TURN_EVENTS_HIDDEN_INTERVAL_MS,
   LEAD_TURN_EVENTS_MIN_INTERVAL_MS,
   LEAD_TURN_EVENTS_WAIT_MS,
   useLeadTurnEvents,
@@ -384,5 +385,56 @@ test('a streaming turn is read at most once per minimum interval, without losing
     hook.dispose()
   } finally {
     jest.useRealTimers()
+  }
+})
+
+test('a hidden window reads a streaming turn every 5 s, and at once when it is shown', async () => {
+  let visibility = 'hidden'
+  // Its own document: another file in the same run may have installed one.
+  const installed = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const shownPage = new EventTarget()
+  Object.defineProperty(shownPage, 'visibilityState', { get: () => visibility })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: shownPage })
+  try {
+    const { source, reads } = scripted([
+      page([event(1)], 1),
+      page([event(2)], 2),
+      page([event(3)], 3),
+    ])
+    const delays: number[] = []
+    const pending: (() => void)[] = []
+    let clock = 0
+    const hook = createRoot((dispose) => ({
+      dispose,
+      ...useLeadTurnEvents({
+        source,
+        dispatchId: 'dsp_1',
+        now: () => clock,
+        schedule: (run, ms) => {
+          delays.push(ms)
+          pending.push(run)
+          return () => pending.splice(pending.indexOf(run), 1)
+        },
+      }),
+    }))
+    await flush()
+    expect(delays).toEqual([LEAD_TURN_EVENTS_HIDDEN_INTERVAL_MS])
+    // Still hidden: nothing is read early.
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(reads).toHaveLength(1)
+    visibility = 'visible'
+    clock += 100
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    // Read at once, once, and at the shown pace from there.
+    expect(reads.map(([afterSeq]) => afterSeq)).toEqual([0, 1])
+    expect(pending).toHaveLength(1)
+    expect(delays.at(-1)).toBe(LEAD_TURN_EVENTS_MIN_INTERVAL_MS)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(reads).toHaveLength(2)
+    hook.dispose()
+  } finally {
+    if (installed) Object.defineProperty(globalThis, 'document', installed)
+    else Reflect.deleteProperty(globalThis, 'document')
   }
 })

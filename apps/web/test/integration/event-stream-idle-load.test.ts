@@ -65,6 +65,16 @@ mock.module('@adea-ai/db', () => ({
     ctl.log.poll += 1
     return eventsAfter(after, PAGE)
   },
+  // The recheck's membership read also looks for news: it is a catch-up read too.
+  findWorkspaceMembershipAndEvents: async (
+    _db: unknown,
+    _workspaceId: string,
+    _principal: unknown,
+    after: number
+  ) => {
+    ctl.log.poll += 1
+    return { eventsWaiting: ctl.head > after, membership: { role: 'owner' } }
+  },
   classifyWorkspaceEventsForUser: async (
     _db: unknown,
     _workspaceId: string,

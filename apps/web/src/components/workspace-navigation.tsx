@@ -3775,6 +3775,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   ),
               })}
               data-tasks-full-size={tasksFullSize() ? '' : undefined}
+              data-sidebar-open={sidebarOpen() ? '' : undefined}
             >
               {/* The open app's left sidebar region when the app declares one (e.g. installed apps
                   with `layout.sidebar`). Built-in apps that draw their own sidebar inside main

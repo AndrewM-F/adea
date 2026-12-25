@@ -158,7 +158,7 @@ export function ActivityPane(props: ActivityPaneProps) {
                     })}
                   >
                     <span class="dev-activity__row-title">
-                      <span>
+                      <span title={row.modelId ? `${row.agent} · ${row.modelId}` : row.agent}>
                         {row.agent}
                         <Show when={row.modelId !== undefined}> · {row.modelId}</Show>
                       </span>

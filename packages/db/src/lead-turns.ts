@@ -1,7 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
 import type { UserPrincipalRef } from '@adea-ai/types'
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, notExists, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  notExists,
+  sql,
+  type SQL,
+} from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
@@ -20,6 +33,7 @@ import {
 import { evaluateGroupGrantWindow } from './group-participation-policy'
 import { parseHandoffTarget, type HandoffTarget } from './lead-turn-handoff-target'
 import {
+  groupChannelIdsInForce,
   groupHistoryAccessByUser,
   groupHistoryMessageAndThreadVisibleCondition,
   loadGroupAdmission,
@@ -27,8 +41,13 @@ import {
   type GroupHistoryAccess,
 } from './group-participation-store'
 import { filterVisibleMessageRows } from './message-visibility'
-import { canReadProject, canWriteProject, resolveProjectAccessScope } from './project-access'
-import { accessibleChannelPredicate } from './read-state'
+import {
+  canReadProject,
+  canWriteProject,
+  resolveProjectAccessScope,
+  type ProjectAccessScope,
+} from './project-access'
+import { accessibleChannelCondition } from './read-state'
 import {
   agents,
   channelParticipants,
@@ -1327,10 +1346,12 @@ export async function withHistoricalLeadTurn<T>(
 }
 
 /**
- * The `read` proof of `withHistoricalLeadTurn` for the turn an open window polls every few seconds,
- * in one statement: a top-level prompt in an active direct conversation outside any project. One
- * statement sees one instant of the database, so it needs none of the locks that keep the separate
- * reads of the full proof consistent, and it never waits behind a turn being admitted.
+ * The proof of a turn that is only read, in one statement: a top-level prompt in an active direct
+ * conversation outside any project. `read` and `cancel` stand in for `withHistoricalLeadTurn`,
+ * `effect` for a `withAuthorizedLeadTurn` mutation whose turn is not fenced. One statement sees one
+ * instant of the database, so it needs none of the locks that keep the separate reads of the full
+ * proof consistent, and it never waits behind a turn being admitted. A write proves its own turn,
+ * under its own locks, whatever this answered.
  *
  * It only ever says yes, and only where the full proof would: anything else (a group, an archived
  * or project conversation, a reply, or any condition not met) answers undefined, and the caller
@@ -1340,7 +1361,8 @@ export async function readDirectLeadTurnAtOnce(
   database: Database,
   workspaceId: string,
   intentId: string,
-  principal: UserPrincipalRef
+  principal: UserPrincipalRef,
+  purpose: 'cancel' | 'effect' | 'read' = 'read'
 ) {
   const participantOf = and(
     eq(channelParticipants.workspaceId, channels.workspaceId),
@@ -1354,9 +1376,11 @@ export async function readDirectLeadTurnAtOnce(
       channelVersion: channels.version,
       channelVisibility: channels.visibility,
       controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId,
+      role: workspaceMemberships.role,
       participants: sql<
         readonly string[]
       >`(select coalesce(jsonb_agg(case when ${channelParticipants.principalKind} = 'user' then 'user:' || ${channelParticipants.userId} else 'agent:' || ${channelParticipants.agentId} end), '[]'::jsonb) from ${channelParticipants} where ${participantOf})`,
+      outsiders: sql<boolean>`exists (select 1 from ${channelParticipants} where ${participantOf} and ${channelParticipants.userId} is not null and not exists (select 1 from ${workspaceMemberships} audience_member where audience_member.workspace_id = ${channels.workspaceId} and audience_member.user_id = ${channelParticipants.userId}))`,
       refused: sql<boolean>`exists (select 1 from ${leadPublicationRefusals} where ${leadPublicationRefusals.intentId} = ${leadTurnIntents.id})`,
     })
     .from(leadTurnIntents)
@@ -1409,6 +1433,17 @@ export async function readDirectLeadTurnAtOnce(
   if (!row) return undefined
   const { agent, intent } = row
   const runtime = row.runtime ?? undefined
+  if (purpose !== 'read') {
+    // Only the turn's own actor, with the workspace's `runtime.invoke` and every audience member
+    // still in the workspace, as `lockAuthority` asks.
+    if (intent.actorUserId !== principal.userId || row.outsiders) return undefined
+    if (purpose === 'effect' && intent.rollbackFencedAt) return undefined
+    const { allowed } = await authorizeWorkspaceAction(
+      { permission: 'runtime.invoke', principal, workspaceId },
+      { findMembership: async () => ({ role: row.role }) }
+    )
+    if (!allowed) return undefined
+  }
   const audience = row.participants.toSorted()
   if (!audience.includes(`user:${principal.userId}`) || !audience.includes(`agent:${agent.id}`))
     return undefined
@@ -1427,7 +1462,7 @@ export async function readDirectLeadTurnAtOnce(
         audience,
       },
       false,
-      wasDispatched(runtime) ? 'admitted' : 'current'
+      purpose !== 'effect' && wasDispatched(runtime) ? 'admitted' : 'current'
     )
   } catch {
     return undefined
@@ -1438,6 +1473,84 @@ export async function readDirectLeadTurnAtOnce(
     refused: row.refused,
     runtime,
   }
+}
+
+/**
+ * The `bind` proof of `withHistoricalLeadTurn` for a dispatched turn, as the condition of the one
+ * statement that records what its machine observed: true only where `readDirectLeadTurnAtOnce`
+ * answers `read` for a dispatched turn, which in a direct conversation is all that `bind` asks.
+ * Keep the three in step.
+ */
+export function directDispatchedTurnProof(
+  database: Database,
+  workspaceId: string,
+  intentId: string,
+  principal: UserPrincipalRef
+) {
+  const participant = sql`case when ${channelParticipants.principalKind} = 'user' then 'user:' || ${channelParticipants.userId} else 'agent:' || ${channelParticipants.agentId} end`
+  // The intent keeps its audience in code unit order, as `lockAuthority` sorts it.
+  const audience = sql`(select coalesce(jsonb_agg(${participant} order by (${participant}) collate "C"), '[]'::jsonb) from ${channelParticipants} where ${channelParticipants.workspaceId} = ${channels.workspaceId} and ${channelParticipants.channelId} = ${channels.id})`
+  return exists(
+    database
+      .select({ one: sql`1` })
+      .from(leadTurnIntents)
+      .innerJoin(
+        workspaces,
+        and(eq(workspaces.id, leadTurnIntents.workspaceId), isNull(workspaces.deletedAt))
+      )
+      .innerJoin(
+        workspaceMemberships,
+        and(
+          eq(workspaceMemberships.workspaceId, workspaces.id),
+          eq(workspaceMemberships.userId, principal.userId)
+        )
+      )
+      .innerJoin(
+        channels,
+        and(
+          eq(channels.id, leadTurnIntents.channelId),
+          eq(channels.workspaceId, workspaces.id),
+          eq(channels.kind, 'direct_agent'),
+          eq(channels.lifecycleState, 'active'),
+          isNull(channels.taskId),
+          isNull(channels.projectId),
+          eq(channels.version, leadTurnIntents.channelVersion),
+          sql`${channels.visibility}::text = ${leadTurnIntents.channelVisibility}`
+        )
+      )
+      .innerJoin(
+        agents,
+        and(
+          eq(agents.id, channels.agentId),
+          eq(agents.id, leadTurnIntents.agentId),
+          eq(agents.controlPlaneAgentId, leadTurnIntents.controlPlaneAgentId),
+          eq(agents.workspaceId, workspaces.id),
+          eq(agents.isWorkspaceLead, true),
+          eq(agents.lifecycleState, 'active'),
+          isNull(agents.projectId)
+        )
+      )
+      .innerJoin(
+        messages,
+        and(
+          eq(messages.id, leadTurnIntents.messageId),
+          eq(messages.workspaceId, workspaces.id),
+          eq(messages.channelId, channels.id),
+          eq(messages.senderUserId, leadTurnIntents.actorUserId),
+          isNull(messages.deletedAt),
+          isNull(messages.replyToMessageId),
+          isNull(messages.threadRootMessageId)
+        )
+      )
+      .where(
+        and(
+          eq(leadTurnIntents.id, intentId),
+          eq(leadTurnIntents.workspaceId, workspaceId),
+          sql`${leadTurnIntents.audience} = ${audience}`,
+          sql`${leadTurnIntents.audience} @> jsonb_build_array(${`user:${principal.userId}`}::text, 'agent:' || ${agents.id})`
+        )
+      )
+  )
 }
 
 /** Reload recovery uses canonical topic identity and current participant authority, never browser session state. */
@@ -1521,17 +1634,248 @@ export async function listRecentLeadTurnsForChannel(
 
 type RecentLeadTurnReceipt = ReturnType<typeof receipt>
 
+/** A conversation's latest lead turn for one reader; no `turn` where it has none. */
+export type LatestLeadTurn = Readonly<{
+  channelId: string
+  turn: Readonly<{
+    intentId: string
+    /** As the turn's status has it: `blocked` until the turn is prepared. */
+    state: string
+  }> | null
+}>
+
+/**
+ * `withRecentLeadTurnsForChannel` for one or many conversations, in one statement: the ones that are
+ * the reader's own active direct conversations, their turns top-level prompts. One statement sees
+ * one instant of the database, so it needs none of the full proof's locks. (A conversation filed in
+ * a project takes one more read, of the projects the reader may see.)
+ *
+ * It only ever says yes, and only where the full proof would: a conversation it leaves out (a group,
+ * an archived one, a reply, or any condition not met by any listed turn) is for the caller to prove
+ * in full, which decides and refuses as before. Keep the two in step.
+ */
+export async function recentDirectLeadTurnsAtOnce(
+  database: Database,
+  workspaceId: string,
+  channelIds: readonly string[],
+  principal: UserPrincipalRef,
+  limit: number,
+  allowOwnDirectWithoutLead: boolean,
+  /** What the reader may see, when the caller read it in the same transaction. */
+  known?: ProjectAccessScope
+) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_RECENT_LEAD_TURNS)
+    throw new Error('LEAD_TURN_LIMIT_INVALID')
+  const recent = alias(leadTurnIntents, 'recent_lead_turn')
+  const recentMessage = alias(messages, 'recent_lead_turn_message')
+  const recentIds = database
+    .select({ id: recent.id })
+    .from(recent)
+    .innerJoin(recentMessage, eq(recentMessage.id, recent.messageId))
+    .where(
+      and(
+        eq(recent.workspaceId, workspaceId),
+        eq(recent.channelId, channels.id),
+        isNull(recentMessage.deletedAt)
+      )
+    )
+    .orderBy(desc(recentMessage.sequence))
+    .limit(limit)
+  const rows = channelIds.length
+    ? await database
+        .select({
+          agent: agents,
+          channelId: channels.id,
+          channelVersion: channels.version,
+          channelVisibility: channels.visibility,
+          controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId,
+          intent: leadTurnIntents,
+          participants: sql<
+            readonly string[]
+          >`(select coalesce(jsonb_agg(case when ${channelParticipants.principalKind} = 'user' then 'user:' || ${channelParticipants.userId} else 'agent:' || ${channelParticipants.agentId} end), '[]'::jsonb) from ${channelParticipants} where ${channelParticipants.workspaceId} = ${channels.workspaceId} and ${channelParticipants.channelId} = ${channels.id})`,
+          projectId: channels.projectId,
+          refused: sql<boolean>`exists (select 1 from ${leadPublicationRefusals} where ${leadPublicationRefusals.intentId} = ${leadTurnIntents.id})`,
+          runtime: leadTurnRuntime,
+          sequence: messages.sequence,
+        })
+        .from(channels)
+        .innerJoin(
+          workspaces,
+          and(eq(workspaces.id, channels.workspaceId), isNull(workspaces.deletedAt))
+        )
+        .innerJoin(
+          workspaceMemberships,
+          and(
+            eq(workspaceMemberships.workspaceId, workspaces.id),
+            eq(workspaceMemberships.userId, principal.userId)
+          )
+        )
+        .innerJoin(
+          agents,
+          and(eq(agents.id, channels.agentId), eq(agents.workspaceId, workspaces.id))
+        )
+        .leftJoin(leadTurnIntents, sql`${leadTurnIntents.id} = any(array(${recentIds}))`)
+        .leftJoin(
+          messages,
+          and(
+            eq(messages.id, leadTurnIntents.messageId),
+            eq(messages.workspaceId, channels.workspaceId),
+            eq(messages.channelId, channels.id),
+            eq(messages.senderUserId, leadTurnIntents.actorUserId),
+            isNull(messages.deletedAt),
+            isNull(messages.replyToMessageId),
+            isNull(messages.threadRootMessageId)
+          )
+        )
+        .leftJoin(leadTurnRuntime, eq(leadTurnRuntime.intentId, leadTurnIntents.id))
+        .where(
+          and(
+            eq(channels.workspaceId, workspaceId),
+            inArray(channels.id, [...channelIds]),
+            eq(channels.kind, 'direct_agent'),
+            eq(channels.lifecycleState, 'active'),
+            isNull(channels.taskId)
+          )
+        )
+    : []
+  const scope =
+    known ??
+    (rows.some((row) => row.projectId)
+      ? await resolveProjectAccessScope(database, workspaceId, principal.userId)
+      : null)
+  const proven = new Map<
+    string,
+    {
+      controlPlaneWorkspaceId: string
+      turns: {
+        intent: Intent
+        refused: boolean
+        runtime: LockedRuntimeRow | undefined
+        sequence: number
+      }[]
+    }
+  >()
+  const left = new Set<string>()
+  for (const { agent, channelId, intent, projectId, sequence, ...row } of rows) {
+    if (left.has(channelId)) continue
+    const audience = row.participants.toSorted()
+    const runtime = row.runtime ?? undefined
+    const readable = () => {
+      if (!audience.includes(`user:${principal.userId}`)) return false
+      if (projectId && !(scope && canReadProject(scope, projectId))) return false
+      // Only the lead takes lead turns: the reader's own chat with another Agent lists none.
+      if (!agent.isWorkspaceLead) return allowOwnDirectWithoutLead
+      if (
+        agent.lifecycleState !== 'active' ||
+        agent.projectId ||
+        !audience.includes(`agent:${agent.id}`)
+      )
+        return false
+      if (!intent) return true
+      if (sequence === null) return false
+      try {
+        assertPinned(
+          intent,
+          {
+            actorUserId: principal.userId,
+            agentId: agent.id,
+            controlPlaneAgentId: agent.controlPlaneAgentId,
+            profileId: agent.profileId,
+            profileVersion: agent.profileVersion,
+            profileRevision: agent.profileRevision,
+            channelVersion: row.channelVersion,
+            channelVisibility: row.channelVisibility,
+            audience,
+          },
+          false,
+          wasDispatched(runtime) ? 'admitted' : 'current'
+        )
+        return true
+      } catch {
+        return false
+      }
+    }
+    if (!readable()) {
+      // One refused turn refuses its conversation's list, as the full proof does.
+      left.add(channelId)
+      proven.delete(channelId)
+      continue
+    }
+    const { controlPlaneWorkspaceId, refused } = row
+    const entry = proven.get(channelId) ?? { controlPlaneWorkspaceId, turns: [] }
+    proven.set(channelId, entry)
+    if (intent && agent.isWorkspaceLead)
+      entry.turns.push({ intent, refused, runtime, sequence: sequence! })
+  }
+  for (const { turns } of proven.values()) turns.sort((one, two) => two.sequence - one.sequence)
+  return proven
+}
+
+/**
+ * Each conversation's latest lead turn as the conversation's own list read has it, a refused
+ * conversation left out. What one statement cannot prove is proven in full, one by one.
+ */
+async function latestLeadTurns(
+  tx: AgentHqTransaction,
+  workspaceId: string,
+  channelIds: readonly string[],
+  principal: UserPrincipalRef,
+  scope: ProjectAccessScope
+): Promise<Map<string, LatestLeadTurn>> {
+  const ids = [...new Set(channelIds)]
+  const found = new Map<string, LatestLeadTurn>()
+  const direct = await recentDirectLeadTurnsAtOnce(tx, workspaceId, ids, principal, 1, true, scope)
+  for (const [channelId, { turns }] of direct) {
+    const [latest] = turns
+    const turn = latest
+      ? { intentId: latest.intent.id, state: latest.runtime?.state ?? 'blocked' }
+      : null
+    found.set(channelId, { channelId, turn })
+  }
+  for (const channelId of ids) {
+    if (found.has(channelId)) continue
+    try {
+      // A savepoint: a conversation the reader may not read does not refuse the rest.
+      const [latest] = await recentLeadTurnsForChannel(
+        tx,
+        workspaceId,
+        channelId,
+        principal,
+        1,
+        true
+      )
+      if (!latest) {
+        found.set(channelId, { channelId, turn: null })
+        continue
+      }
+      const [runtime] = await tx
+        .select({ state: leadTurnRuntime.state })
+        .from(leadTurnRuntime)
+        .where(eq(leadTurnRuntime.intentId, latest.intentId))
+      found.set(channelId, {
+        channelId,
+        turn: { intentId: latest.intentId, state: runtime?.state ?? 'blocked' },
+      })
+    } catch {
+      // Refused for this reader.
+    }
+  }
+  return found
+}
+
 /** At most this many conversations' waiting lead turns are reported by one awaiting read. */
 export const MAX_AWAITING_LEAD_TURNS = 20
+/** At most this many conversations are followed by one read of an open Tasks view. */
+export const MAX_FOLLOWED_LEAD_CHANNELS = 24
 
 /**
  * The lead turns across a workspace that wait on the reader: in each active conversation, its
  * latest lead turn when that turn is dispatched and `awaiting_input`. One workspace-scoped query
  * finds the candidates, so a workspace where nothing waits costs one transaction of a few
  * statements whatever the number of conversations (Home's lead sweep used to read twenty
- * conversations one by one). Each candidate then passes the same proof the conversation's own
- * list read makes (`listRecentLeadTurnsForChannel` with limit 1), under a savepoint in the same
- * transaction: a conversation the reader may not read, or whose latest turn for this reader is
+ * conversations one by one). The candidates then pass the same proof each conversation's own
+ * list read makes (`listRecentLeadTurnsForChannel` with limit 1), together where one statement can
+ * prove them (`latestLeadTurns`): a conversation the reader may not read, or whose latest turn for this reader is
  * another one, is left out rather than refusing the rest. Most recently active conversations first.
  */
 export function listAwaitingLeadTurnsForUser(
@@ -1540,7 +1884,13 @@ export function listAwaitingLeadTurnsForUser(
   principal: UserPrincipalRef,
   limit = MAX_AWAITING_LEAD_TURNS
 ) {
-  return listLatestLeadTurnsInStates(database, workspaceId, principal, ['awaiting_input'], limit)
+  return listLatestLeadTurnsInStates(
+    database,
+    workspaceId,
+    principal,
+    sql`${leadTurnRuntime.state} = 'awaiting_input'`,
+    limit
+  )
 }
 
 /**
@@ -1558,97 +1908,181 @@ export function listActiveLeadTurnsForUser(
     database,
     workspaceId,
     principal,
-    ['running', 'awaiting_input'],
+    sql`${leadTurnRuntime.state} in ('running', 'awaiting_input')`,
     limit
   )
 }
 
-async function listLatestLeadTurnsInStates(
+/**
+ * Each active conversation's latest live lead turn, where it is dispatched and in `inStates`, and
+ * the order a list takes them in. `inStates` is written as constants, not parameters: only then can
+ * every plan of the statement use a partial index over the live states.
+ */
+function latestLeadTurnsInStates(
+  database: Database,
+  workspaceId: string,
+  inStates: SQL,
+  /** Which channels count, so another person's conversations never use up a list's limit. */
+  accessible?: SQL
+) {
+  const newer = alias(leadTurnIntents, 'newer_lead_turn')
+  const newerMessage = alias(messages, 'newer_lead_turn_message')
+  // The live turns are found first and alone: `offset 0` keeps the planner from asking for a later
+  // turn of every turn the workspace ever had before it knows which few are live. A cached plan,
+  // which cannot see how large this workspace is, does exactly that without it.
+  const live = database
+    .select({
+      channelId: leadTurnIntents.channelId,
+      channelUpdatedAt: sql<Date>`${channels.updatedAt}`.as('channel_updated_at'),
+      dispatchId: leadTurnRuntime.dispatchId,
+      intentId: sql<string>`${leadTurnIntents.id}`.as('intent_id'),
+      messageId: leadTurnIntents.messageId,
+      sequence: messages.sequence,
+    })
+    .from(leadTurnRuntime)
+    .innerJoin(leadTurnIntents, eq(leadTurnIntents.id, leadTurnRuntime.intentId))
+    .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
+    .innerJoin(
+      channels,
+      and(
+        eq(channels.id, leadTurnIntents.channelId),
+        eq(channels.workspaceId, workspaceId),
+        eq(channels.lifecycleState, 'active')
+      )
+    )
+    .where(
+      sql`${and(
+        eq(leadTurnIntents.workspaceId, workspaceId),
+        accessible,
+        inStates,
+        isNotNull(leadTurnRuntime.dispatchId),
+        isNull(messages.deletedAt)
+      )} offset 0`
+    )
+    .as('live_turn')
+  // A turn's prompt is in the turn's channel, so only the channel's messages after this turn are
+  // read, then the turn of each: never every turn the conversation ever had.
+  const later = database
+    .select({ id: newerMessage.id })
+    .from(newerMessage)
+    .where(
+      sql`${and(
+        eq(newerMessage.channelId, live.channelId),
+        gt(newerMessage.sequence, live.sequence),
+        isNull(newerMessage.deletedAt)
+      )} offset 0`
+    )
+    .as('later_message')
+  const query = database
+    .select({
+      channelId: live.channelId,
+      intentId: live.intentId,
+      messageId: live.messageId,
+      dispatchId: live.dispatchId,
+    })
+    .from(live)
+    .where(
+      // The conversation's latest turn: no later live turn in the same channel.
+      notExists(
+        database
+          .select({ id: newer.id })
+          .from(later)
+          .innerJoin(newer, and(eq(newer.messageId, later.id), eq(newer.workspaceId, workspaceId)))
+      )
+    )
+  return { query, order: [desc(live.channelUpdatedAt), asc(live.channelId)] }
+}
+
+/**
+ * What an open Tasks view polls, in one transaction: the active turns, and beside them the latest
+ * turn of each conversation in `channelIds` (its In progress tasks'), a refused one left out.
+ */
+export function readFollowedLeadTurns(
   database: AgentHqDatabase,
   workspaceId: string,
   principal: UserPrincipalRef,
-  states: readonly ('running' | 'awaiting_input')[],
-  limit: number
+  channelIds: readonly string[]
+) {
+  if (channelIds.length > MAX_FOLLOWED_LEAD_CHANNELS) throw new Error('LEAD_TURN_LIMIT_INVALID')
+  return readLatestLeadTurnsInStates(
+    database,
+    workspaceId,
+    principal,
+    sql`${leadTurnRuntime.state} in ('running', 'awaiting_input')`,
+    MAX_AWAITING_LEAD_TURNS,
+    channelIds
+  )
+}
+
+async function listLatestLeadTurnsInStates(
+  ...input: [
+    database: AgentHqDatabase,
+    workspaceId: string,
+    principal: UserPrincipalRef,
+    inStates: SQL,
+    limit: number,
+  ]
+) {
+  const { leadTurns } = await readLatestLeadTurnsInStates(...input, [])
+  return leadTurns.map(({ state: _state, ...turn }) => turn)
+}
+
+async function readLatestLeadTurnsInStates(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  inStates: SQL,
+  limit: number,
+  channelIds: readonly string[]
 ) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_AWAITING_LEAD_TURNS)
     throw new Error('LEAD_TURN_LIMIT_INVALID')
-  return database.transaction(async (tx) => {
-    // Only the reader's own conversations count toward the limit; each is still proven below.
-    const accessible = await accessibleChannelPredicate(
-      tx,
-      workspaceId,
-      principal,
-      'Lead turn unavailable'
-    )
-    const newer = alias(leadTurnIntents, 'newer_lead_turn')
-    const newerMessage = alias(messages, 'newer_lead_turn_message')
-    const candidates = await tx
+  // Open windows ask this all day and mostly nothing waits: one read then answers a member, and the
+  // transaction below runs only when a conversation may be listed or the reader is no member.
+  if (channelIds.length === 0) {
+    const [quiet] = await database
       .select({
-        channelId: leadTurnIntents.channelId,
-        intentId: leadTurnIntents.id,
-        messageId: leadTurnIntents.messageId,
-        dispatchId: leadTurnRuntime.dispatchId,
+        waiting: exists(latestLeadTurnsInStates(database, workspaceId, inStates).query.limit(1)),
       })
-      .from(leadTurnRuntime)
-      .innerJoin(leadTurnIntents, eq(leadTurnIntents.id, leadTurnRuntime.intentId))
-      .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
-      .innerJoin(
-        channels,
-        and(
-          eq(channels.id, leadTurnIntents.channelId),
-          eq(channels.workspaceId, workspaceId),
-          eq(channels.lifecycleState, 'active')
-        )
-      )
+      .from(workspaceMemberships)
       .where(
         and(
-          eq(leadTurnIntents.workspaceId, workspaceId),
-          accessible,
-          inArray(leadTurnRuntime.state, [...states]),
-          isNotNull(leadTurnRuntime.dispatchId),
-          isNull(messages.deletedAt),
-          // The conversation's latest turn: no later live turn in the same channel.
-          notExists(
-            tx
-              .select({ id: newer.id })
-              .from(newer)
-              .innerJoin(newerMessage, eq(newerMessage.id, newer.messageId))
-              .where(
-                and(
-                  eq(newer.workspaceId, workspaceId),
-                  eq(newer.channelId, leadTurnIntents.channelId),
-                  isNull(newerMessage.deletedAt),
-                  gt(newerMessage.sequence, messages.sequence)
-                )
-              )
-          )
+          eq(workspaceMemberships.workspaceId, workspaceId),
+          eq(workspaceMemberships.userId, principal.userId)
         )
       )
-      .orderBy(desc(channels.updatedAt), asc(channels.id))
-      .limit(limit)
-    const awaiting: {
-      channelId: string
-      intentId: string
-      messageId: string
-      dispatchId: string
-    }[] = []
-    for (const candidate of candidates) {
-      try {
-        const [latest] = await recentLeadTurnsForChannel(
-          tx,
-          workspaceId,
-          candidate.channelId,
-          principal,
-          1,
-          true
-        )
-        if (latest?.intentId === candidate.intentId)
-          awaiting.push({ ...candidate, dispatchId: candidate.dispatchId! })
-      } catch {
-        // Refused for this reader: the conversation is not theirs to answer.
-      }
+    if (quiet?.waiting === false) return { leadTurns: [], latest: [] }
+  }
+  return database.transaction(async (tx) => {
+    const scope = await resolveProjectAccessScope(tx, workspaceId, principal.userId)
+    if (!scope) throw new Error('Lead turn unavailable')
+    // Only the reader's own conversations count toward the limit; each is still proven below.
+    const inForce = await groupChannelIdsInForce(
+      tx,
+      principal.userId,
+      new Date().toISOString(),
+      workspaceId
+    )
+    const accessible = accessibleChannelCondition(workspaceId, principal, scope, [...inForce])
+    const live = latestLeadTurnsInStates(tx, workspaceId, inStates, accessible)
+    const candidates = await live.query.orderBy(...live.order).limit(limit)
+    const latest = await latestLeadTurns(
+      tx,
+      workspaceId,
+      [...candidates.map((candidate) => candidate.channelId), ...channelIds],
+      principal,
+      scope
+    )
+    return {
+      leadTurns: candidates.flatMap(({ dispatchId, ...candidate }) => {
+        const turn = latest.get(candidate.channelId)?.turn
+        // Left out: a conversation not the reader's to answer, or a later turn in it.
+        return turn?.intentId === candidate.intentId
+          ? [{ ...candidate, dispatchId: dispatchId!, state: turn.state }]
+          : []
+      }),
+      latest: channelIds.flatMap((channelId) => latest.get(channelId) ?? []),
     }
-    return awaiting
   })
 }
 

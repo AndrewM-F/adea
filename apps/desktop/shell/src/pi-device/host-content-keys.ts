@@ -21,7 +21,13 @@ import {
   derivedContentKey,
   derivedContentKeyVersions,
 } from './relay-content-keys'
-import { desktopHeaders, isGenesis, storedRelayKeyring, type KeyringInput } from './relay-keyring'
+import {
+  desktopHeaders,
+  isGenesis,
+  sharedContentKeyWraps,
+  storedRelayKeyring,
+  type KeyringInput,
+} from './relay-keyring'
 import { piSyncWrapsPath, syncContentKeys } from './sync/content-keys'
 
 /** Where a machine keeps the wraps its Pi host opens. */
@@ -42,6 +48,7 @@ export async function keepHostContentKeyWraps(
     input.identity.relaySecrets.signingSeed
   )
   const wrapsPath = hostContentKeyWrapsPath(input.dataDir, input.pairing)
+  const served = input.contentKeyRecipient ? await sharedContentKeyWraps(input) : undefined
   await syncContentKeys({
     cloudOrigin: input.cloudOrigin,
     workspaceId: input.workspaceId,
@@ -51,6 +58,7 @@ export async function keepHostContentKeyWraps(
     keyringStatePath: input.statePath,
     headers: () => desktopHeaders(input),
     wrapsPath,
+    ...(served ? { served } : {}),
     ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
   })()
   if (isGenesis(input.pairing)) await keepDerivedWraps(input, signing, wrapsPath)

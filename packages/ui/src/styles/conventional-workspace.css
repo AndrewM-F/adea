@@ -4,7 +4,18 @@
   /* One contextual-sidebar width across views: the shared sidebar writes the
      stored width into --conventional-sidebar-width on this frame, and the Dev
      sidebar plus the Dev top-bar section alignment follow it. */
-  --dev-context-sidebar-width: var(--conventional-sidebar-width, 15.1875rem);
+  /* Drawn at the stored width, or narrower in a small window: the view beside it keeps 20rem
+     (more at a larger text size), and an open Tasks panel its 15rem, until the sidebar is at its
+     own minimum. The stored width itself is not touched. */
+  --workspace-tasks-reserve: 0rem;
+  --dev-context-sidebar-width: min(
+    var(--conventional-sidebar-width, 15.1875rem),
+    max(
+      var(--conventional-sidebar-minimum, 15.1875rem),
+      100vw - var(--workspace-rail-width, 0rem) - var(--workspace-tasks-reserve) - 20rem *
+        var(--font-ui-scale, 1)
+    )
+  );
   /* The shared top bar's divider lands on the contextual sidebar's edge. */
   --shell-sidebar-width: var(--dev-context-sidebar-width);
   min-width: 0;
@@ -12,6 +23,10 @@
   overflow: clip;
   background: var(--pane-fill, var(--background));
   color: var(--foreground);
+}
+
+.workspace-frame--right-open:is(.workspace-frame--agent, .workspace-frame--virtual) {
+  --workspace-tasks-reserve: calc(15rem * var(--font-ui-scale, 1));
 }
 
 @media (max-width: 48rem) {
@@ -83,6 +98,26 @@
   border-inline-start: 1px solid var(--border);
   background: var(--sidebar);
   z-index: var(--z-docked);
+}
+
+/* Tasks gives way before the view beside it does: in a narrow window it narrows, down to its
+   15rem minimum, to leave the main column 20rem. Both lengths grow with the UI font; where the
+   two no longer fit, they share the room equally. */
+@media (min-width: 48.0625rem) {
+  .workspace-tasks {
+    --workspace-tasks-room: calc(100% - var(--workspace-view-sidebar-width, 0rem));
+    max-width: max(
+      15rem,
+      min(15rem * var(--font-ui-scale, 1), var(--workspace-tasks-room) / 2),
+      var(--workspace-tasks-room) - 20rem * var(--font-ui-scale, 1)
+    );
+  }
+  .workspace-contextual-utility-frame[data-sidebar-open] {
+    --workspace-view-sidebar-width: var(--dev-context-sidebar-width);
+  }
+  .workspace-tasks[data-expanded] {
+    max-width: none;
+  }
 }
 
 /* The list, or the open task in its place; both, side by side, at full size. */
@@ -169,6 +204,8 @@
 
 .workspace-subtask__actions {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   margin-inline-start: auto;
   gap: 0.25rem;
 }
@@ -176,6 +213,7 @@
 /* What Octy asked this agent, above the agent's own run: a quiet quote, not a second message. */
 .workspace-subtask__handoff {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 0.125rem;
   margin: 0;
@@ -208,6 +246,19 @@
     inset-block: 0;
     inset-inline-end: 0;
     width: min(18rem, 100%);
+  }
+
+  /* Full size in a window too narrow for two columns: the list, or the open task in its place. */
+  .workspace-tasks[data-expanded] {
+    width: 100%;
+  }
+  .workspace-tasks[data-expanded] .workspace-tasks__list {
+    flex: 1 1 auto;
+    border-inline-end: 0;
+  }
+  .workspace-tasks[data-expanded] .workspace-tasks__list[data-task-open],
+  .workspace-tasks[data-expanded] .workspace-tasks__detail--empty {
+    display: none;
   }
 
   .workspace-tasks__splitter {
@@ -415,7 +466,9 @@
 .conventional-workspace {
   position: relative;
   display: grid;
-  grid-template: minmax(0, 1fr) / var(--conventional-sidebar-width, 15.1875rem) minmax(0, 1fr);
+  grid-template:
+    minmax(0, 1fr) / var(--dev-context-sidebar-width, var(--conventional-sidebar-width, 15.1875rem))
+    minmax(0, 1fr);
   min-width: 0;
   width: 100%;
   height: 100svh;
@@ -442,7 +495,7 @@
 /* Shared controls own typography, focus, disabled states, and icon sizes.
    Host selectors below express product layout rather than frame-wide resets. */
 [data-conventional-sidebar] {
-  --sidebar-width: var(--conventional-sidebar-width, 15.1875rem);
+  --sidebar-width: var(--dev-context-sidebar-width, var(--conventional-sidebar-width, 15.1875rem));
   position: relative;
   flex: none;
   grid-row: 1;
@@ -642,22 +695,8 @@
   contain-intrinsic-block-size: auto 10rem;
   content-visibility: auto;
 }
-.conventional-kanban-card__header {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  gap: 0.5rem;
-}
-/* A card fits its lane at any width (the board holds the card body to one `minmax(0, 1fr)`
-   track): the title wraps, up to three lines, rather than running under the priority badge. */
-.conventional-kanban-card__header > [data-slot='board-card-trigger'] {
-  display: -webkit-box;
-  overflow: hidden;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
+/* A card fits its lane at any width: the board holds the card body to one `minmax(0, 1fr)` track,
+   where the title keeps one line and the tags wrap. */
 .conventional-kanban-card__objective {
   display: -webkit-box;
   overflow: hidden;
@@ -676,6 +715,7 @@
   color: var(--primary);
   font-size: var(--text-xs);
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 /* `--warning`, the text tone; `--warning-foreground` is the text on a warning fill and all but
    vanished on a card. */
@@ -719,7 +759,8 @@
    out the fields inside its body. */
 .conventional-task-panel {
   display: grid;
-  /* An `auto` track grows to the longest name or title and pushes every field past the panel. */
+  /* One `minmax(0, 1fr)` track: an `auto` one grew to the longest task name and pushed every field
+     past the sheet's edge. */
   grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
@@ -768,6 +809,8 @@
 }
 .conventional-task-panel__executions {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 0.375rem;
   color: var(--muted-foreground);
   /* The UI text tier, like every other caption in the shell (dev-view.css
@@ -786,16 +829,9 @@
   flex-wrap: wrap;
   gap: 0.5rem;
 }
-.conventional-task-panel__note,
-.conventional-task-panel__status {
+.conventional-task-panel__note {
   color: var(--muted-foreground);
   font-size: var(--text-xs);
-}
-.conventional-task-panel__status:empty {
-  display: none;
-}
-.conventional-task-panel__status {
-  margin-top: 0.75rem;
 }
 
 .conventional-surface-header {
@@ -883,6 +919,7 @@
   }
 }
 .conventional-surface-header--center {
+  flex-wrap: wrap;
   align-items: center;
 }
 /* Agents roster: equal-height cards whose actions sit on the bottom edge, so a
@@ -901,22 +938,21 @@
 }
 /* A roster card leads with a big logo on a soft glow, like the GitButler onboarding card's hero.
    Lead sits in the top-left corner, the status in the top-right. */
-.conventional-agent-grid > [data-agent-card] {
-  position: relative;
-}
-.conventional-agent-grid [data-agent-corner] {
-  position: absolute;
-  top: calc(var(--spacing) * 4);
-  z-index: 1;
-}
-.conventional-agent-grid [data-agent-corner='start'] {
-  left: calc(var(--spacing) * 4);
+/* Both sit in one row above the logo, so they wrap, never overlap, in a narrow card. */
+.conventional-agent-grid [data-agent-corners] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--spacing) * 1) calc(var(--spacing) * 2);
+  min-height: calc(var(--spacing) * 5);
 }
 .conventional-agent-grid [data-agent-corner='end'] {
-  right: calc(var(--spacing) * 4);
+  margin-inline-start: auto;
 }
-.conventional-agent-grid [data-agent-logo] {
-  margin-top: calc(var(--spacing) * 6);
+/* Open chat takes a row of its own once the card is too narrow for it and the two icon buttons,
+   so those two always sit together (a basis past 100% wraps them; below 0 it counts as 0). */
+.conventional-agent-grid [data-agent-actions] > :first-child {
+  flex-basis: calc((5.25rem + 7rem * var(--font-ui-scale, 1) - 100%) * 999);
 }
 .conventional-agent-grid [data-agent-logo]::before {
   position: absolute;
@@ -1064,6 +1100,8 @@
 
 .conventional-skeleton {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
   max-width: 30rem;
   min-height: 14rem;
   align-content: center;
@@ -1363,6 +1401,7 @@
 }
 .workspace-app-library__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 1rem;
@@ -1373,6 +1412,8 @@
 }
 .workspace-app-library__controls {
   display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.625rem;
 }
@@ -1397,7 +1438,10 @@
    the next 8.5rem column no longer fits. */
 .workspace-app-library__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, calc(8.5rem * var(--font-ui-scale, 1))), 1fr)
+  );
   gap: 0.25rem;
 }
 .workspace-app-library__empty {
@@ -1526,12 +1570,10 @@
   font-weight: 500;
 }
 .workspace-app-library__tile-name {
-  display: flex;
-  min-height: 1.75rem;
+  display: block;
   max-width: 100%;
-  align-items: center;
-  justify-content: center;
   overflow: hidden;
+  line-height: 1.75rem;
   color: var(--foreground);
   font-size: var(--text-xs);
   font-weight: 600;
@@ -1634,8 +1676,8 @@
 }
 [data-home-picker] {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  /* One row at the default size; larger text wraps the tiles before their labels are cut. */
+  grid-template-columns: repeat(auto-fit, minmax(calc(4rem * var(--font-ui-scale, 1)), 1fr));
   gap: 0.75rem;
   padding: 0.375rem;
 }

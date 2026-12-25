@@ -14,6 +14,7 @@ import { and, asc, desc, eq, isNotNull, isNull, max, inArray, or, sql } from 'dr
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { mintControlPlaneIdentifier } from './control-plane-identifiers'
 import { revokeWorkspaceGuestShares } from './guest-share-revocation'
+import { workspaceEventsWaiting } from './event-log'
 import { withdrawSimAccess } from './sim-allowlist'
 import { appendWorkspaceEvent } from './transactions'
 import {
@@ -394,10 +395,36 @@ export async function findWorkspaceMembership(
   principal: UserPrincipalRef,
   options: Readonly<{ includeArchived?: boolean }> = {}
 ): Promise<WorkspaceMembershipRecord | null> {
+  return (await readWorkspaceMembership(database, workspaceId, principal, options)).membership
+}
+
+/**
+ * The membership {@link findWorkspaceMembership} returns, and whether the workspace's event log
+ * holds anything after `afterSequence`, in one statement. Without a membership it says no.
+ */
+export function findWorkspaceMembershipAndEvents(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  afterSequence: number
+): Promise<Readonly<{ eventsWaiting: boolean; membership: WorkspaceMembershipRecord | null }>> {
+  return readWorkspaceMembership(database, workspaceId, principal, { afterSequence })
+}
+
+async function readWorkspaceMembership(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  options: Readonly<{ afterSequence?: number; includeArchived?: boolean }>
+): Promise<Readonly<{ eventsWaiting: boolean; membership: WorkspaceMembershipRecord | null }>> {
   const [membership] = await database
     .select({
       role: workspaceMemberships.role,
       deletionRequestedAt: workspaces.deletionRequestedAt,
+      eventsWaiting:
+        options.afterSequence === undefined
+          ? sql<boolean>`false`
+          : workspaceEventsWaiting(database, workspaceId, options.afterSequence),
       userId: workspaceMemberships.userId,
       workspaceId: workspaceMemberships.workspaceId,
     })
@@ -411,9 +438,15 @@ export async function findWorkspaceMembership(
       )
     )
     .limit(1)
-  if (!membership) return null
-  const { deletionRequestedAt, ...record } = membership
-  return Object.freeze({ ...record, ...(deletionRequestedAt ? { deletionPending: true } : {}) })
+  if (!membership) return { eventsWaiting: false, membership: null }
+  const { deletionRequestedAt, eventsWaiting, ...record } = membership
+  return {
+    eventsWaiting,
+    membership: Object.freeze({
+      ...record,
+      ...(deletionRequestedAt ? { deletionPending: true } : {}),
+    }),
+  }
 }
 
 export async function addWorkspaceMembership(
@@ -1066,22 +1099,41 @@ function principalIdentifier(principal: PrincipalRef): string {
   }
 }
 
+export type WorkspaceAuthorizationRecord = Readonly<{
+  decision: 'allowed' | 'denied'
+  permission: WorkspacePermission
+  principal: PrincipalRef
+  reason: string
+  workspaceId: string
+}>
+
+const auditRow = (record: WorkspaceAuthorizationRecord) => ({
+  decision: record.decision,
+  permission: record.permission,
+  principalId: principalIdentifier(record.principal),
+  principalKind: record.principal.kind,
+  reason: record.reason,
+  workspaceId: record.workspaceId,
+})
+
 export async function recordWorkspaceAuthorizationDecision(
   database: AgentHqDatabase,
-  record: Readonly<{
-    decision: 'allowed' | 'denied'
-    permission: WorkspacePermission
-    principal: PrincipalRef
-    reason: string
-    workspaceId: string
-  }>
+  record: WorkspaceAuthorizationRecord
 ): Promise<void> {
-  await database.insert(authorizationAuditRecords).values({
-    decision: record.decision,
-    permission: record.permission,
-    principalId: principalIdentifier(record.principal),
-    principalKind: record.principal.kind,
-    reason: record.reason,
-    workspaceId: record.workspaceId,
-  })
+  await database.insert(authorizationAuditRecords).values(auditRow(record))
+}
+
+/** The same record as a CTE, for a read that writes it in its own statement (`.with(...)`). */
+export function authorizationDecisionCte(
+  database: AgentHqDatabase,
+  record: WorkspaceAuthorizationRecord
+) {
+  return database
+    .$with('authorization_decision')
+    .as(
+      database
+        .insert(authorizationAuditRecords)
+        .values(auditRow(record))
+        .returning({ id: authorizationAuditRecords.id })
+    )
 }

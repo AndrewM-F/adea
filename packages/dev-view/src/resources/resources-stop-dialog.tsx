@@ -202,8 +202,12 @@ export function StopDialog(props: {
       }}
     >
       <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title()}</AlertDialogTitle>
+        <AlertDialogHeader class="min-w-0">
+          <AlertDialogTitle>
+            <span class="block truncate" title={title()}>
+              {title()}
+            </span>
+          </AlertDialogTitle>
           <AlertDialogDescription>
             <Show
               when={foreign()}

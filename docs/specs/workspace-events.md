@@ -357,6 +357,11 @@ desktop sessions share one path, and the cursor travels explicitly.
   when there is no settled cache to merge into, the read fails, or a whole read
   started or landed meanwhile; a chunk that already refreshes the whole read
   state (a gap, a resync, a `channel.*` event) reads nothing extra.
+  A new message the cache already holds is not read again: only the channel's pages
+  that do not hold it refresh (once per chunk, however many messages it brings),
+  and read state is skipped when settled cached read state already counts that
+  top-level message as read. This is the sender's own window, whose send refetched
+  the page and whose read mark answered the read state.
   Message events never refresh Tasks: a message that reopens a Task appends its
   own `task.*` event. `channel.*` events refresh the channel list and read state,
   never transcripts or Projects. Read marks (`channel.read`, `channel.unread`,
@@ -395,6 +400,12 @@ desktop sessions share one path, and the cursor travels explicitly.
   lead-turn reads per sweep, so the sweep reads on every list change and once a
   minute while the window is attended, without per-conversation change
   tracking.
+- **An open Tasks view.** It follows its In progress tasks with one request
+  (`GET /lead-turns?state=active&channelIds=a,b`, at most 24 ids,
+  `readFollowedLeadTurns`): the active turns, each with its `state`, and
+  `latest`, each named conversation's latest turn (`null` where it has none; a
+  conversation the reader may not read is left out). One statement proves the
+  reader's own direct conversations together; any other is proven on its own.
 - A `stream_unavailable` frame naming `session-revoked` or
   `membership-revoked`, or a 401, 403 or 404 answer, stops the subscription
   (diagnostic `stopped`) instead of retrying a credential that cannot succeed. A

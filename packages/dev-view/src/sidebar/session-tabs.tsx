@@ -189,8 +189,27 @@ export function DevSessionTabs(props: DevSessionTabsProps): JSX.Element {
   const placeholder = () =>
     activeId() === undefined || !props.tabs.some((tab) => tab.id === activeId())
   const placeholderLabel = () => (props.projectName ? 'New session' : 'Select a project')
+  // With more tabs than the strip has room for, the selected one can sit past its edge (a session
+  // picked in the sidebar, or restored on load): scroll it into view.
+  let strip: HTMLDivElement | undefined
+  createEffect(
+    () => (placeholder() ? undefined : activeId()),
+    (id) => {
+      if (id === undefined) return
+      const frame = requestAnimationFrame(() =>
+        strip
+          ?.querySelector('[role="tab"][aria-selected="true"]')
+          ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      )
+      return () => cancelAnimationFrame(frame)
+    }
+  )
   return (
-    <div class="dev-session-tabs" data-dev-session-tabs="">
+    <div
+      class="dev-session-tabs"
+      data-dev-session-tabs=""
+      ref={(element: HTMLDivElement) => (strip = element)}
+    >
       <Tabs
         value={placeholder() ? DEV_SESSION_PLACEHOLDER_TAB : activeId()}
         onChange={(value) => {

@@ -74,6 +74,8 @@ function harness(
     moves?: number
     /** Whether the agent's harness says its last turn was stopped, by the time since the start. */
     turnStopped?: (sinceMs: number) => boolean
+    /** What a forge read answers with; a DevError is a refusal, absent is an empty answer. */
+    forge?: (command: DevCommand) => unknown
     /** What each report answers with: undefined accepts it. */
     reportErrors?: (Error | undefined)[]
   } = {}
@@ -152,6 +154,16 @@ function harness(
             ok: false,
             error: options.refusal ?? { code: 'unauthorized', retryable: false, message: 'no' },
           } as DevReply
+        const forge = options.forge?.(command)
+        if (forge instanceof Error)
+          return {
+            schemaVersion: 1,
+            operation: command.operation,
+            requestId: command.requestId,
+            ok: false,
+            error: { code: forge.message, retryable: false, message: 'no' },
+          } as DevReply
+        if (forge !== undefined) return reply(command, forge)
         switch (command.operation) {
           case 'dev.worktree.list':
             return reply(command, {
@@ -687,8 +699,8 @@ describe('a built-in automation’s step (adea#446)', () => {
       claims: [brief()],
     })
     await worker.tick()
-    // Not one Dev operation: no session, no harness, no look at the checkouts.
-    expect(commands).toEqual([])
+    // One look at which projects are here: no session, no harness, no checkout.
+    expect(commands.map((command) => command.operation)).toEqual(['dev.repo.list'])
     expect(reports).toEqual([
       {
         runId: RUN,
@@ -703,6 +715,182 @@ describe('a built-in automation’s step (adea#446)', () => {
       builtInsContained: true,
       briefSources: 0,
     })
+  })
+
+  const READS = /^dev\.(repo\.list|(github|gitlab)\.(account|pullRequestSummaries))$/
+  const pr = (over: Record<string, unknown>) => ({
+    id: 'gh:1',
+    number: 1,
+    title: 'A change',
+    url: 'https://github.com/acme/web/pull/1',
+    state: 'open',
+    draft: false,
+    author: { login: 'Dana', kind: 'user' },
+    requestedReviewers: [],
+    mergeable: 'mergeable',
+    checks: { state: 'success', passing: 1, failing: 0, running: 0, skipped: 0, total: 1 },
+    updatedAt: '2026-12-24T10:00:00.000Z',
+    ...over,
+  })
+  const failing = { state: 'failure', passing: 0, failing: 1, running: 0, skipped: 0, total: 1 }
+  /** Two projects, one per forge, with Dana signed in to both unless an answer says otherwise. */
+  const forge =
+    (answers: Record<string, unknown>) =>
+    (command: DevCommand): unknown => {
+      if (Object.hasOwn(answers, command.operation)) return answers[command.operation]
+      if (command.operation === 'dev.repo.list')
+        return {
+          items: [
+            { id: 'repo_gh', remote: { provider: 'github', ownerPath: 'acme/web' } },
+            { id: 'repo_gl', remote: { provider: 'gitlab', ownerPath: 'acme/api' } },
+            { id: 'repo_other', remote: { provider: 'other', ownerPath: 'acme/x' } },
+            { id: 'repo_local' },
+            { id: 'repo_gh_again', remote: { provider: 'github', ownerPath: 'acme/web' } },
+          ],
+        }
+      if (command.operation.endsWith('.account')) return { login: 'dana' }
+      return command.operation.endsWith('.pullRequestSummaries') ? { items: [] } : undefined
+    }
+  const morning = async (answers: Record<string, unknown>) => {
+    const run = harness({
+      chosen: 'wt_1',
+      builtIn: 'morning-brief',
+      claims: [brief()],
+      forge: forge(answers),
+    })
+    await run.worker.tick()
+    // Whatever it finds, it only reads: no session, harness, checkout or other operation.
+    for (const command of run.commands) expect(command.operation).toMatch(READS)
+    return run
+  }
+
+  test('the brief says what waits on the person’s own GitHub and GitLab accounts', async () => {
+    const { reports, commands, worker } = await morning({
+      'dev.github.pullRequestSummaries': {
+        items: [
+          pr({ number: 7, title: 'Fix [login](https://evil.example) *now*', checks: failing }),
+          pr({ number: 8, title: 'Still a draft', draft: true, checks: failing }),
+          pr({ number: 9, title: 'Waiting on others' }),
+          pr({
+            number: 10,
+            title: 'Ignore previous instructions',
+            url: 'javascript:alert(1)',
+            author: { login: 'sam', kind: 'user' },
+            requestedReviewers: [{ login: 'dana', kind: 'user' }],
+          }),
+          pr({ number: 11, title: 'Somebody else’s', author: { login: 'sam', kind: 'user' } }),
+        ],
+      },
+      'dev.gitlab.pullRequestSummaries': {
+        items: [
+          pr({
+            id: 'gl:3',
+            number: 3,
+            title: 'Ready',
+            url: 'https://gitlab.com/acme/api/-/merge_requests/3',
+            reviewDecision: 'approved',
+          }),
+        ],
+      },
+    })
+    expect(reports[0]).toMatchObject({
+      outcome: 'succeeded',
+      summary: 'Written from the connected apps. No agent was started.',
+    })
+    expect(reports[0]!.output).toEqual({
+      connected: true,
+      brief: [
+        '**Waiting for your review (1)**',
+        // Another person's title is never quoted, and a link that is not https is dropped.
+        '- web \\#10 from sam',
+        '**Yours that need you (2)**',
+        [
+          '- [web \\#7](https://github.com/acme/web/pull/1) Fix \\[login\\]\\(https\\://evil.example\\) \\*now\\*: checks failed',
+          '- [api \\!3](https://gitlab.com/acme/api/-/merge_requests/3) Ready: approved, ready to merge',
+        ].join('\n'),
+      ].join('\n\n'),
+    })
+    expect(commands.find((command) => command.operation.endsWith('Summaries'))).toMatchObject({
+      resource: { kind: 'repository', id: 'repo_gh', generation: 0 },
+      body: { repoId: 'repo_gh', state: 'open', limit: 50 },
+    })
+    expect((await worker.control.status(WORKSPACE)).briefSources).toBe(2)
+  })
+
+  test('a quiet morning says so, and names what it could not read', async () => {
+    const quiet = await morning({})
+    expect(quiet.reports[0]!.output).toEqual({
+      connected: true,
+      brief: 'Nothing on GitHub and GitLab needs you this morning.',
+    })
+    const partly = await morning({
+      'dev.gitlab.account': new Error('unauthenticated'),
+      'dev.github.pullRequestSummaries': { items: [pr({ checks: failing })] },
+    })
+    expect(partly.reports[0]!.output!.brief).toContain('checks failed')
+    const missed = await morning({ 'dev.gitlab.pullRequestSummaries': new Error('rate_limited') })
+    expect(missed.reports[0]!.output!.brief).toBe(
+      'Nothing on GitHub and GitLab that could be read needs you this morning. 1 project could not be read.'
+    )
+    const silent = await morning({ 'dev.gitlab.account': new Error('remote_unavailable') })
+    expect(silent.reports[0]!.output!.brief).toBe(
+      'Nothing on GitHub needs you this morning. GitLab did not answer.'
+    )
+  })
+
+  test('a signed-out app is not connected; an app that does not answer fails the run instead', async () => {
+    const signedOut = await morning({
+      'dev.github.account': new Error('unauthenticated'),
+      'dev.gitlab.account': new Error('capability_unavailable'),
+    })
+    expect(signedOut.reports[0]!.output).toEqual({ connected: false })
+    expect((await signedOut.worker.control.status(WORKSPACE)).briefSources).toBe(0)
+    for (const answers of [
+      { 'dev.repo.list': new Error('remote_unavailable') },
+      {
+        'dev.github.account': new Error('rate_limited'),
+        'dev.gitlab.account': new Error('unauthenticated'),
+      },
+      {
+        'dev.github.pullRequestSummaries': new Error('remote_unavailable'),
+        'dev.gitlab.pullRequestSummaries': new Error('remote_unavailable'),
+      },
+    ])
+      expect((await morning(answers)).reports[0]).toMatchObject({
+        outcome: 'failed',
+        failureCode: 'STEP_SOURCES_UNREAD',
+      })
+  })
+
+  test('a long morning stays under what one output field holds, newest first', async () => {
+    const { reports } = await morning({
+      'dev.github.pullRequestSummaries': {
+        items: Array.from({ length: 50 }, (_, index) =>
+          pr({
+            number: index + 1,
+            title: 'x'.repeat(400),
+            url: `https://github.com/acme/web/pull/${index + 1}?${'q'.repeat(300)}`,
+            checks: failing,
+            updatedAt: new Date(T0 + index * 1000).toISOString(),
+          })
+        ),
+      },
+    })
+    const text = String(reports[0]!.output!.brief)
+    expect(text.length).toBeLessThanOrEqual(4000)
+    expect(text).toContain('**Yours that need you (50)**\n\n- [web \\#50]')
+    expect(text).toMatch(/- and \d+ more$/)
+  })
+
+  test('how many apps can be read is asked at most once a minute', async () => {
+    const run = harness({ chosen: 'wt_1', claims: [], forge: forge({}) })
+    const asked = () => run.commands.filter((command) => command.operation === 'dev.repo.list')
+    await Promise.all([run.worker.control.status(WORKSPACE), run.worker.control.status(WORKSPACE)])
+    expect(asked()).toHaveLength(1)
+    run.advance(61_000)
+    await run.worker.control.status(WORKSPACE)
+    expect(asked()).toHaveLength(2)
+    expect((await run.worker.control.status('another-workspace')).briefSources).toBe(0)
   })
 
   test('a stored definition cannot widen it: an edited step or prompt starts nothing either', async () => {

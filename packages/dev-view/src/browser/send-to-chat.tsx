@@ -444,12 +444,14 @@ export function SendTargetPicker(props: { controller: SendToChat }) {
                 type="button"
                 variant="outline"
                 size="sm"
+                class="max-w-full"
+                title={target.label}
                 onClick={() => {
                   props.controller.cancelPick()
                   pending().send(target)
                 }}
               >
-                {target.label}
+                <span class="min-w-0 truncate">{target.label}</span>
               </Button>
             )}
           </For>

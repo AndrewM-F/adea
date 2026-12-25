@@ -14,7 +14,10 @@ const rule = (selector: string) => {
 describe('App Library layout', () => {
   test('the tile grid is fluid across the full page width', () => {
     const grid = rule('.workspace-app-library__grid')
-    expect(grid).toContain('repeat(auto-fill, minmax(8.5rem, 1fr))')
+    // The tile's least width follows the text size, and never passes a narrow page's own width.
+    expect(grid.replaceAll(/\s+/g, ' ')).toContain(
+      'repeat( auto-fill, minmax(min(100%, calc(8.5rem * var(--font-ui-scale, 1))), 1fr) )'
+    )
     // A width cap made the tiles wrap early on wide windows.
     expect(grid).not.toContain('max-width')
     expect(rule('.workspace-app-library')).not.toContain('max-width')

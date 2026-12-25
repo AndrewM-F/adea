@@ -134,7 +134,9 @@ function PreviewView(props: {
         </Button>
       </div>
       <div class="flex min-w-0 flex-col gap-1">
-        <strong class="min-w-0 break-all">{source().url}</strong>
+        <strong class="min-w-0 truncate" title={source().url}>
+          {source().url}
+        </strong>
         <span class="text-xs text-muted-foreground">
           {props.preview.commit
             ? `Commit ${props.preview.commit.slice(0, 12)}`
@@ -151,9 +153,17 @@ function PreviewView(props: {
         >
           <For each={props.preview.skills}>
             {(skill) => (
-              <div class="flex min-w-0 flex-col gap-1" data-preview-skill={skill.name}>
+              <div
+                class="flex min-w-0 flex-col gap-1 wrap-anywhere"
+                data-preview-skill={skill.name}
+              >
                 <Checkbox
-                  label={skill.name}
+                  labelClass="min-w-0"
+                  label={
+                    <span class="block truncate" title={skill.name}>
+                      {skill.name}
+                    </span>
+                  }
                   description={skill.description}
                   checked={skills().includes(skill.name)}
                   onChange={() => setSkills((current) => toggle(current, skill.name))}
@@ -163,7 +173,9 @@ function PreviewView(props: {
                     variant={skill.license.status === 'known' ? 'secondary' : 'warning'}
                     size="sm"
                   >
-                    {licenseLabel(skill.license)}
+                    <span class="max-w-48 truncate" title={licenseLabel(skill.license)}>
+                      {licenseLabel(skill.license)}
+                    </span>
                   </Badge>
                   <Show when={skill.hasScripts}>
                     <Badge variant="warning" size="sm">
@@ -325,7 +337,7 @@ export default function SkillsBrowsePane(props: {
   })
 
   return (
-    <div class="flex min-w-0 flex-col gap-3" data-skills-browse>
+    <div class="@container flex min-w-0 flex-col gap-3" data-skills-browse>
       <Show
         when={preview()}
         fallback={
@@ -433,7 +445,7 @@ export default function SkillsBrowsePane(props: {
                   >
                     <ul
                       aria-label="Results"
-                      class="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3"
+                      class="grid min-w-0 grid-cols-1 gap-2 @lg:grid-cols-2 @3xl:grid-cols-3"
                     >
                       <For each={results()!.results}>
                         {(hit) => (

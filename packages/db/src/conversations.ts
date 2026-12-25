@@ -8,6 +8,7 @@ export {
   createGroupChannel,
   createProjectChannel,
   getChannelForUser,
+  readChannelKind,
   groupParticipantsInForce,
   groupParticipantsInForceForChannels,
   listChannelIdsForUser,

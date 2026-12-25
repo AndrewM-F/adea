@@ -59,30 +59,37 @@ export function SandboxSettings(props: {
         />
       </SettingsRow>
       <SettingsRow
+        // Holds the screen-reader status below, which would otherwise lengthen the Settings dialog.
+        class="relative"
         label="Sandbox agents"
         help="Docker's prebuilt agent kits, added to every new sandbox. Sign in once on this computer: sbx secret set openai --oauth for Codex, sbx secret set anthropic for an Anthropic API key, or /login in any sandbox for a Claude subscription."
         orientation="vertical"
       >
-        <div class="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3" data-sandbox-harnesses>
-          <For each={SANDBOX_HARNESSES}>
-            {(harness) => (
-              <Switch
-                checked={props.harnesses.includes(harness.id)}
-                onChange={(checked: boolean) => toggle(harness.id, checked)}
-                label={
-                  <span class="inline-flex min-w-0 items-center gap-1.5">
-                    <HarnessMark
-                      harnessId={harness.id}
-                      name={harness.name}
-                      class="size-4 shrink-0"
-                    />
-                    <span class="truncate">{harness.name}</span>
-                  </span>
-                }
-                data-sandbox-harness={harness.id}
-              />
-            )}
-          </For>
+        <div class="@container">
+          <div
+            class="grid grid-cols-1 gap-x-4 gap-y-2 @xs:grid-cols-2 @lg:grid-cols-3"
+            data-sandbox-harnesses
+          >
+            <For each={SANDBOX_HARNESSES}>
+              {(harness) => (
+                <Switch
+                  checked={props.harnesses.includes(harness.id)}
+                  onChange={(checked: boolean) => toggle(harness.id, checked)}
+                  label={
+                    <span class="inline-flex min-w-0 items-center gap-1.5">
+                      <HarnessMark
+                        harnessId={harness.id}
+                        name={harness.name}
+                        class="size-4 shrink-0"
+                      />
+                      <span class="truncate">{harness.name}</span>
+                    </span>
+                  }
+                  data-sandbox-harness={harness.id}
+                />
+              )}
+            </For>
+          </div>
         </div>
         <p
           role="status"

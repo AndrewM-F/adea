@@ -4,6 +4,7 @@ import { runEffectPromise, settledStep } from './promise-boundary'
 import { guardDesktopWorkspaceRequest } from '../desktop-workspace'
 import type { authorizeWorkspace } from '../workspace-authorization'
 import type { AgentHqDatabase } from '@adea-ai/db'
+import type { WorkspacePermission } from '@adea-ai/types'
 
 import type { DesktopSessionRead } from '../desktop-auth'
 import type { WorkspacePrincipalResolution } from '../workspace-principal'
@@ -27,6 +28,8 @@ export interface RequestAuthorityShape {
   readonly resolvePrincipal: (
     request: Request,
     options: Readonly<{
+      /** The audited permission the route checks next (`workspace-principal.ts`). */
+      auditGrant?: WorkspacePermission
       createTemporary?: boolean
       database: AgentHqDatabase
       /**

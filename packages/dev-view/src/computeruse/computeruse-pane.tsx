@@ -120,7 +120,7 @@ export function ComputerUsePane(props: { runtime: DevRuntimeService; runtimeSess
   })
 
   return (
-    <section class="dev-browser" aria-label="Computer use">
+    <section class="dev-browser dev-computeruse" aria-label="Computer use">
       <div class="dev-browser__identity" role="status">
         <strong>Computer use</strong>
         <span>supervised desktop automation · session-scoped consent · instant takeover</span>

@@ -157,9 +157,13 @@ export function ToneBar(props: { rows: readonly HomeRow[]; label: string }) {
       .map((row) => row.tone ?? 'neutral')
       .toSorted((a, b) => TONE_ORDER.indexOf(a) - TONE_ORDER.indexOf(b))
   return (
-    <div role="img" aria-label={props.label} class="flex h-1 gap-0.5 px-2">
+    <div
+      role="img"
+      aria-label={props.label}
+      class={cn('flex h-1 min-w-0 px-2', props.rows.length > MAX_ROWS ? 'gap-px' : 'gap-0.5')}
+    >
       <For each={tones()}>
-        {(tone) => <span class={cn('min-w-1 flex-1 rounded-full', TONE_FILL[tone])} />}
+        {(tone) => <span class={cn('min-w-0 flex-1 rounded-full', TONE_FILL[tone])} />}
       </For>
     </div>
   )
@@ -179,8 +183,10 @@ export function UsageBarRow(row: HomeUsage) {
   return (
     <div class="flex min-w-0 flex-col gap-1 px-2 pb-1" title={row.resets}>
       <span class="flex min-w-0 items-baseline gap-2 text-sm">
-        <span class="truncate">{row.label}</span>
-        <span class="ms-auto font-semibold tabular-nums">
+        <span class="truncate" title={row.label}>
+          {row.label}
+        </span>
+        <span class="ms-auto shrink-0 font-semibold tabular-nums">
           {row.balanceLabel ??
             (row.percentLeft !== undefined ? `${Math.round(row.percentLeft)}%` : '—')}
         </span>
@@ -204,7 +210,8 @@ export function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
   const hasPercent = () => props.usage.percentLeft !== undefined
   const value = () => Math.round(Math.max(0, Math.min(100, props.usage.percentLeft ?? 0)))
   const shortLabel = () => homeGaugeLabel(props.usage.label)
-  const tooltip = () => [props.usage.label, props.usage.resets].filter(Boolean).join(' · ')
+  const tooltip = () =>
+    [props.usage.label, props.usage.balanceLabel, props.usage.resets].filter(Boolean).join(' · ')
   // Accent while a quarter is left, warning under it, danger under a tenth.
   return (
     <Button
@@ -220,7 +227,12 @@ export function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
             class="my-1.5 flex w-full min-w-0 flex-col items-center justify-center gap-0.5 py-1 *:max-w-full"
             title={tooltip()}
           >
-            <span class="truncate text-sm font-semibold tabular-nums text-foreground">
+            <span
+              class={cn(
+                'truncate font-semibold tabular-nums text-foreground',
+                (props.usage.balanceLabel?.length ?? 0) > 6 ? 'text-xs' : 'text-sm'
+              )}
+            >
               {props.usage.balanceLabel ?? '—'}
             </span>
             <span class="truncate text-2xs text-muted-foreground">{shortLabel()}</span>
@@ -316,7 +328,7 @@ export function Empty(props: { icon?: JSX.Element; children: JSX.Element }) {
   return (
     <p class="flex min-w-0 items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0">
       {props.icon}
-      <span class="truncate">{props.children}</span>
+      <span class="min-w-0">{props.children}</span>
     </p>
   )
 }
@@ -398,7 +410,7 @@ export function Rows(props: {
           >
             <span class="flex min-w-0 items-baseline gap-2">
               <Show when={row.reference}>
-                <span class="shrink-0 font-mono text-xs text-muted-foreground">
+                <span class="max-w-1/2 shrink-0 truncate font-mono text-xs text-muted-foreground">
                   {row.reference}
                 </span>
               </Show>

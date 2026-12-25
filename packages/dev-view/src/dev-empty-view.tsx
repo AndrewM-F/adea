@@ -160,7 +160,12 @@ function TerminalHome(props: {
   secondary?: { label: string; run: () => void }
 }) {
   return (
-    <Empty class="h-full" role="status" aria-live="polite" data-dev-empty="terminal-home">
+    <Empty
+      class="h-full justify-center-safe overflow-y-auto"
+      role="status"
+      aria-live="polite"
+      data-dev-empty="terminal-home"
+    >
       <EmptyHeader>
         <TerminalSquare class="size-14 text-primary" stroke-width={1.5} aria-hidden="true" />
         <Heading as="h2" size="display">
@@ -247,7 +252,7 @@ export function DevEmptyView(props: DevEmptyViewProps) {
       when={secondary()}
       fallback={
         <EmptyState
-          class="h-full"
+          class="h-full justify-center-safe overflow-y-auto"
           announceAs="status"
           headingLevel={2}
           icon={copy().icon()}
@@ -260,7 +265,7 @@ export function DevEmptyView(props: DevEmptyViewProps) {
     >
       {(second) => (
         <EmptyState
-          class="h-full"
+          class="h-full justify-center-safe overflow-y-auto"
           announceAs="status"
           headingLevel={2}
           icon={copy().icon()}

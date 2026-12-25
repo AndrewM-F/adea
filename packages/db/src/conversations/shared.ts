@@ -6,7 +6,7 @@ import type {
   MessageSummary,
   UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from '../connection'
 import { decideGroupTurn, evaluateGroupGrantWindow } from '../group-participation-policy'
@@ -211,6 +211,58 @@ export async function validateParticipant(
   if (participant.kind === 'user')
     await requireWorkspaceUser(database, workspaceId, participant.userId)
   else await requireActiveAgent(database, workspaceId, participant.agentId)
+}
+
+/**
+ * `validateParticipant` for a whole list in at most two statements, one per kind. The first
+ * participant that fails, in list order, names the error, as checking them one by one does.
+ */
+export async function validateParticipants(
+  database: Database,
+  workspaceId: string,
+  participants: readonly ConversationParticipantRef[]
+) {
+  if (participants.length < 2) {
+    for (const participant of participants)
+      await validateParticipant(database, workspaceId, participant)
+    return
+  }
+  // Ids are compared as the database returns them, in lower case.
+  const userIds = participants.flatMap((entry) => (entry.kind === 'user' ? [entry.userId] : []))
+  const agentIds = participants.flatMap((entry) => (entry.kind === 'agent' ? [entry.agentId] : []))
+  const [members, activeAgents] = await Promise.all([
+    userIds.length
+      ? database
+          .select({ id: workspaceMemberships.userId })
+          .from(workspaceMemberships)
+          .where(
+            and(
+              eq(workspaceMemberships.workspaceId, workspaceId),
+              inArray(workspaceMemberships.userId, userIds)
+            )
+          )
+      : [],
+    agentIds.length
+      ? database
+          .select({ id: agents.id })
+          .from(agents)
+          .where(
+            and(
+              inArray(agents.id, agentIds),
+              eq(agents.workspaceId, workspaceId),
+              eq(agents.lifecycleState, 'active')
+            )
+          )
+      : [],
+  ])
+  const memberIds = new Set(members.map(({ id }) => id))
+  const activeAgentIds = new Set(activeAgents.map(({ id }) => id))
+  for (const participant of participants)
+    if (participant.kind === 'user') {
+      if (!memberIds.has(participant.userId.toLowerCase()))
+        throw new Error('Conversation participant unavailable')
+    } else if (!activeAgentIds.has(participant.agentId.toLowerCase()))
+      throw new Error('Agent unavailable')
 }
 
 export class ChannelParticipantOverflowError extends Error {

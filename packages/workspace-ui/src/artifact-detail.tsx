@@ -14,10 +14,12 @@ export function ArtifactDetail(props: {
   return (
     <section class="conventional-artifact-detail" aria-labelledby="artifact-title">
       <header class="conventional-surface-header">
-        <div>
+        <div class="min-w-0 flex-1">
           <span>Artifact</span>
           <Heading as="h1" size="title" id="artifact-title">
-            {props.artifact.filename}
+            <span class="block truncate" title={props.artifact.filename}>
+              {props.artifact.filename}
+            </span>
           </Heading>
         </div>
         <ActionButton
@@ -33,7 +35,7 @@ export function ArtifactDetail(props: {
       </header>
       <Card class="mx-auto my-8 w-full max-w-2xl">
         <CardContent>
-          <div class="grid gap-3">
+          <div class="grid grid-cols-1 gap-3 wrap-anywhere">
             <FileText aria-hidden="true" class="size-8 text-primary" />
             <p>{props.artifact.mediaType}</p>
             <p>{props.artifact.availability}</p>

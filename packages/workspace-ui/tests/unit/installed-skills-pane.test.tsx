@@ -406,7 +406,7 @@ test('Discover offers suggested searches until something is typed', async () => 
   expect(calls.search).toEqual(['testing'])
   expect(root.querySelector('[aria-label="Suggested searches"]')).toBeNull()
   const results = root.querySelector('[aria-label="Results"]')!
-  expect(results.className).toContain('md:grid-cols-3')
+  expect(results.className).toContain('@3xl:grid-cols-3')
   done()
 })
 

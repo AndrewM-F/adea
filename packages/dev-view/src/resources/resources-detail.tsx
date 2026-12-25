@@ -98,9 +98,15 @@ export function ServerDetail(props: {
         <div class="dev-resources__row-main">
           <span class="dev-resources__row-title">
             <Show when={ports()[0]}>
-              {(port) => <span class="dev-resources__code">{port()}</span>}
+              {(port) => (
+                <span class="dev-resources__code dev-resources__truncate" title={port()}>
+                  {port()}
+                </span>
+              )}
             </Show>
-            <span class="dev-resources__truncate">{row().title}</span>
+            <span class="dev-resources__truncate" title={row().title}>
+              {row().title}
+            </span>
             <Show when={row().leak.kind !== 'normal'}>
               <Badge variant="warning" size="sm">
                 {row().leak.kind === 'growing' ? 'Leaking' : 'Over limit'}

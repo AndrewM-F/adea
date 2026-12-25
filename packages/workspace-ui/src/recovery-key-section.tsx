@@ -107,22 +107,24 @@ export function RecoveryKeySection(props: {
                     </Button>
                   }
                 >
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={working()}
-                    onClick={() => setConfirmingReplace(false)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    disabled={working()}
-                    onClick={() => void create()}
-                  >
-                    Replace key
-                  </Button>
+                  <div class="flex flex-wrap items-center justify-end gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={working()}
+                      onClick={() => setConfirmingReplace(false)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={working()}
+                      onClick={() => void create()}
+                    >
+                      Replace key
+                    </Button>
+                  </div>
                 </Show>
               </Show>
             </SettingsRow>
@@ -133,24 +135,26 @@ export function RecoveryKeySection(props: {
               label="Save this key now"
               description="It is shown once. Anyone with it and your sign-in can approve a machine."
             >
-              <code class="font-mono text-sm select-all" data-testid="recovery-key-code">
-                {shown()}
-              </code>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  void navigator.clipboard
-                    ?.writeText(shown())
-                    .then(() => setCopied(true))
-                    .catch(() => undefined)
-                }}
-              >
-                {copied() ? 'Copied' : 'Copy'}
-              </Button>
-              <Button size="sm" onClick={() => setCode(null)}>
-                Done
-              </Button>
+              <div class="flex flex-wrap items-center justify-end gap-2">
+                <code class="font-mono text-sm select-all" data-testid="recovery-key-code">
+                  {shown()}
+                </code>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(shown())
+                      .then(() => setCopied(true))
+                      .catch(() => undefined)
+                  }}
+                >
+                  {copied() ? 'Copied' : 'Copy'}
+                </Button>
+                <Button size="sm" onClick={() => setCode(null)}>
+                  Done
+                </Button>
+              </div>
             </SettingsRow>
           )}
         </Show>
@@ -197,7 +201,7 @@ export function UseRecoveryKey(props: {
     <Show
       when={props.open || opened()}
       fallback={
-        <div class="flex gap-2">
+        <div class="flex gap-2 p-4">
           <Button size="sm" variant="outline" onClick={() => setOpened(true)}>
             Use recovery key
           </Button>
@@ -205,7 +209,7 @@ export function UseRecoveryKey(props: {
       }
     >
       <form
-        class="flex flex-wrap items-center gap-2"
+        class="flex flex-wrap items-center gap-2 p-4"
         onSubmit={(event) => {
           event.preventDefault()
           void submit()
@@ -215,7 +219,7 @@ export function UseRecoveryKey(props: {
           aria-label="Recovery key"
           autocomplete="off"
           spellcheck={false}
-          class="min-w-0 flex-1"
+          class="min-w-48 flex-1"
           placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
           value={draft()}
           disabled={working()}

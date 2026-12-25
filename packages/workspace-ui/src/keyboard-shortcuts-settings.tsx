@@ -149,7 +149,7 @@ export function KeyboardShortcutsSettings() {
                             : (revision() >= 0 && shortcutSystemConflict(row().id)) || undefined
                       }
                     >
-                      <div class="flex items-center gap-2">
+                      <div class="flex flex-wrap items-center justify-end gap-2">
                         <Show
                           when={row().keys.length > 0}
                           fallback={<span class="text-sm text-muted-foreground">Off</span>}

@@ -115,7 +115,7 @@ export function DeleteAccountForm(props: {
   }
 
   return (
-    <div class="mt-5 grid gap-4">
+    <div class="mt-5 grid grid-cols-1 gap-4">
       <Show when={phase() === 'signed-out'}>
         <p class="auth-introduction">Sign in to the account you want to delete first.</p>
         <p class="text-center text-sm">
@@ -124,7 +124,7 @@ export function DeleteAccountForm(props: {
       </Show>
 
       <Show when={phase() === 'confirm'}>
-        <form class="grid gap-4" onSubmit={submit} aria-label="Delete this account">
+        <form class="grid grid-cols-1 gap-4" onSubmit={submit} aria-label="Delete this account">
           <p class="auth-introduction">
             Signed in as <strong>{email()}</strong>.
           </p>
@@ -157,7 +157,7 @@ export function DeleteAccountForm(props: {
             <Show when={pending()}>
               <Spinner size="inline" label={false} />
             </Show>
-            Delete account permanently
+            <span class="truncate">Delete account permanently</span>
           </Button>
         </form>
         <p class="text-center text-sm">

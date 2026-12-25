@@ -20,6 +20,9 @@ export const CURRENT_USER_ID = 'current-user'
 /** Three or more people make a group worth drawing in full; a 1:1 shows only its Agent. */
 export const AVATAR_GROUP_MIN = 3
 
+/** The most avatars the header draws; in a larger group the last one counts the rest. */
+export const AVATAR_GROUP_MAX = 6
+
 /** Who is in a conversation: you, then its Agents (a project conversation with none, the project's). */
 export function peopleForConversation(
   channel: ChannelSummary,
@@ -59,7 +62,8 @@ export function peopleForConversation(
 /**
  * Who is in the conversation, drawn in the header's center. A 1:1 shows only the Agent: you are
  * always in your own conversation, so your avatar there says nothing. Three or more people are an
- * overlapping avatar group (shadcn AvatarGroup), you included, with your profile photo when set.
+ * overlapping avatar group (shadcn AvatarGroup), you included, with your profile photo when set. A
+ * group past AVATAR_GROUP_MAX ends in a count that names the rest, so it never covers the title.
  */
 export function ConversationPeople(props: {
   people: readonly KeyedRow<ConversationPerson, string>[]
@@ -70,19 +74,45 @@ export function ConversationPeople(props: {
       : props.people.filter(({ item }) => item().id !== CURRENT_USER_ID)
   )
   const grouped = () => shown().length >= AVATAR_GROUP_MIN
+  const drawn = createMemo(() =>
+    shown().length > AVATAR_GROUP_MAX ? shown().slice(0, AVATAR_GROUP_MAX - 1) : shown()
+  )
+  const rest = createMemo(() =>
+    shown()
+      .slice(drawn().length)
+      .map(({ item }) => item().label)
+      .join(', ')
+  )
   return (
     <Show when={shown().length > 0}>
-      <nav class="min-w-0" aria-label="People in this conversation">
+      <nav class="shrink-0" aria-label="People in this conversation">
         <ul
           class={cn('flex items-center justify-center', grouped() ? '-space-x-2' : 'gap-2')}
           data-avatar-group={grouped() ? '' : undefined}
         >
-          <For each={shown()}>
+          <For each={drawn()}>
             {({ item: person }) => <PersonAvatar person={person} grouped={grouped()} />}
           </For>
+          <Show when={rest()}>
+            {(names) => <AvatarGroupRest count={shown().length - drawn().length} names={names()} />}
+          </Show>
         </ul>
       </nav>
     </Show>
+  )
+}
+
+/** The end of an avatar group that draws only some of its people: how many more, named in its tooltip. */
+export function AvatarGroupRest(props: { count: number; names: string }) {
+  return (
+    <li
+      class="ring-card bg-muted text-muted-foreground text-2xs relative grid h-7 min-w-7 shrink-0 place-items-center rounded-full px-1 font-medium ring-2"
+      aria-label={props.names}
+      title={props.names}
+      data-avatar-group-rest=""
+    >
+      +{props.count}
+    </li>
   )
 }
 

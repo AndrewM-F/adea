@@ -133,6 +133,7 @@ export function AgentRulesSection(props: { agent: AgentSummary; service: OctyRul
                 <For each={list()}>
                   {(rule) => (
                     <ItemGroupEntry
+                      stackTrailing
                       media={<Check aria-hidden="true" />}
                       trailing={
                         <span class="flex items-center gap-1">

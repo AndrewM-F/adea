@@ -171,37 +171,41 @@ export function WorkspaceExportSettings(props: {
       }
     >
       <SettingsRow label="Export workspace" description={EXPORT_DESCRIPTION} orientation="vertical">
-        <div class="grid gap-6 sm:grid-cols-2">
-          <PointList
-            icon={<Check aria-hidden="true" class="size-3.5" />}
-            items={INCLUDED}
-            label="Included"
-          />
-          <PointList
-            icon={<X aria-hidden="true" class="size-3.5" />}
-            items={NOT_INCLUDED}
-            label="Not included"
-          />
-        </div>
-        <p class="text-muted-foreground">Up to 10,000 records or 8 MB.</p>
-        <div class="flex items-center gap-2">
-          <Button
-            disabled={state().kind === 'preparing'}
-            aria-busy={state().kind === 'preparing' ? 'true' : 'false'}
-            onClick={() => void download()}
-          >
-            <Show when={state().kind === 'preparing'} fallback={<Download aria-hidden="true" />}>
-              <Spinner size="inline" label={false} />
-            </Show>
-            Download export
-          </Button>
-          <Button
-            variant="outline"
-            disabled={state().kind === 'preparing'}
-            onClick={() => setState({ kind: 'idle' })}
-          >
-            Cancel
-          </Button>
+        <div class="flex flex-col gap-4">
+          <div class="@container">
+            <div class="grid gap-6 @md:grid-cols-2">
+              <PointList
+                icon={<Check aria-hidden="true" class="size-3.5" />}
+                items={INCLUDED}
+                label="Included"
+              />
+              <PointList
+                icon={<X aria-hidden="true" class="size-3.5" />}
+                items={NOT_INCLUDED}
+                label="Not included"
+              />
+            </div>
+          </div>
+          <p class="text-muted-foreground">Up to 10,000 records or 8 MB.</p>
+          <div class="flex items-center gap-2">
+            <Button
+              disabled={state().kind === 'preparing'}
+              aria-busy={state().kind === 'preparing' ? 'true' : 'false'}
+              onClick={() => void download()}
+            >
+              <Show when={state().kind === 'preparing'} fallback={<Download aria-hidden="true" />}>
+                <Spinner size="inline" label={false} />
+              </Show>
+              Download export
+            </Button>
+            <Button
+              variant="outline"
+              disabled={state().kind === 'preparing'}
+              onClick={() => setState({ kind: 'idle' })}
+            >
+              Cancel
+            </Button>
+          </div>
         </div>
       </SettingsRow>
     </Show>
@@ -324,7 +328,8 @@ export function WorkspaceRestoreSettings(props: {
   )
 
   return (
-    <>
+    // Holds the hidden picker in the row; loose, it lay below the dialog's edge and stretched it.
+    <div class="relative">
       <Input
         ref={setPicker}
         type="file"
@@ -361,137 +366,139 @@ export function WorkspaceRestoreSettings(props: {
           description={RESTORE_DESCRIPTION}
           orientation="vertical"
         >
-          <Show when={reading()}>
-            {(current) => (
-              <>
-                <div
-                  role="status"
-                  class="border-border bg-card flex items-center gap-3 rounded-lg border px-3 py-2"
-                >
-                  <FileText aria-hidden="true" class="text-muted-foreground flex-none" />
-                  <div class="flex min-w-0 flex-1 flex-col">
-                    <span class="truncate font-medium">{current().fileName}</span>
-                    <Spinner size="inline" label="Reading file" />
-                  </div>
-                </div>
-                <div>
-                  <Button variant="outline" onClick={cancelReading}>
-                    Cancel
-                  </Button>
-                </div>
-              </>
-            )}
-          </Show>
-          <Show when={reviewing()}>
-            {(current) => (
-              <>
-                <div class="border-border bg-card flex items-center gap-3 rounded-lg border px-3 py-2">
-                  <FileText aria-hidden="true" class="text-muted-foreground flex-none" />
-                  <div class="flex min-w-0 flex-1 flex-col">
-                    <span class="truncate font-medium">{current().fileName}</span>
-                    <span class="text-muted-foreground text-xs">
-                      {describePortableFile(current().summary, current().bytes)}
-                    </span>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={current().kind === 'restoring'}
-                    onClick={() => picker()?.click()}
-                  >
-                    Choose another
-                  </Button>
-                </div>
-                <div class="flex flex-col gap-2">
-                  <p>
-                    Restore <strong>{current().summary.workspaceName}</strong> as a workspace you
-                    own?
-                  </p>
-                  <div class="flex flex-wrap gap-1.5">
-                    <For each={portableCountLabels(current().summary.counts)}>
-                      {(label) => <Badge variant="secondary">{label}</Badge>}
-                    </For>
-                  </div>
-                </div>
-                <PointList
-                  icon={<Check aria-hidden="true" class="size-3.5" />}
-                  label="What happens"
-                  items={RESTORE_EFFECTS}
-                />
-                <div class="flex items-center gap-2">
-                  <Button
-                    disabled={current().kind === 'restoring'}
-                    aria-busy={current().kind === 'restoring' ? 'true' : 'false'}
-                    onClick={() => void restore()}
-                  >
-                    <Show
-                      when={current().kind === 'restoring'}
-                      fallback={<Upload aria-hidden="true" />}
-                    >
-                      <Spinner size="inline" label={false} />
-                    </Show>
-                    Restore workspace
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={current().kind === 'restoring'}
-                    onClick={() => setState({ kind: 'idle' })}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </>
-            )}
-          </Show>
-          <p role="status" class={finished() ? 'flex items-start gap-2' : 'sr-only'}>
-            <Show when={finished()}>
+          <div class="flex flex-col gap-4">
+            <Show when={reading()}>
               {(current) => (
                 <>
-                  <Check aria-hidden="true" class="text-success mt-0.5 flex-none" />
-                  <span>
-                    <strong>{current().workspaceName}</strong> is restored and you own it.
-                  </span>
+                  <div
+                    role="status"
+                    class="border-border bg-card flex items-center gap-3 rounded-lg border px-3 py-2"
+                  >
+                    <FileText aria-hidden="true" class="text-muted-foreground flex-none" />
+                    <div class="flex min-w-0 flex-1 flex-col">
+                      <span class="truncate font-medium">{current().fileName}</span>
+                      <Spinner size="inline" label="Reading file" />
+                    </div>
+                  </div>
+                  <div>
+                    <Button variant="outline" onClick={cancelReading}>
+                      Cancel
+                    </Button>
+                  </div>
                 </>
               )}
             </Show>
-          </p>
-          <Show when={finished()}>
-            {(current) => (
-              <>
-                <div class="flex flex-wrap gap-1.5">
-                  <For each={portableCountLabels(current().result.counts)}>
-                    {(label) => <Badge variant="secondary">{label}</Badge>}
-                  </For>
-                </div>
-                <PointList
-                  icon={<X aria-hidden="true" class="size-3.5" />}
-                  label="Not restored"
-                  items={NOT_RESTORED}
-                />
-                <div class="flex items-center gap-2">
-                  <Show when={props.onOpenWorkspace}>
-                    {(onOpen) => (
-                      <Button
-                        disabled={opening()}
-                        aria-busy={opening() ? 'true' : 'false'}
-                        onClick={() => void open(current().result.workspaceId, onOpen())}
+            <Show when={reviewing()}>
+              {(current) => (
+                <>
+                  <div class="border-border bg-card flex items-center gap-3 rounded-lg border px-3 py-2">
+                    <FileText aria-hidden="true" class="text-muted-foreground flex-none" />
+                    <div class="flex min-w-0 flex-1 flex-col">
+                      <span class="truncate font-medium">{current().fileName}</span>
+                      <span class="text-muted-foreground text-xs">
+                        {describePortableFile(current().summary, current().bytes)}
+                      </span>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={current().kind === 'restoring'}
+                      onClick={() => picker()?.click()}
+                    >
+                      Choose another
+                    </Button>
+                  </div>
+                  <div class="flex flex-col gap-2">
+                    <p class="wrap-anywhere">
+                      Restore <strong>{current().summary.workspaceName}</strong> as a workspace you
+                      own?
+                    </p>
+                    <div class="flex flex-wrap gap-1.5">
+                      <For each={portableCountLabels(current().summary.counts)}>
+                        {(label) => <Badge variant="secondary">{label}</Badge>}
+                      </For>
+                    </div>
+                  </div>
+                  <PointList
+                    icon={<Check aria-hidden="true" class="size-3.5" />}
+                    label="What happens"
+                    items={RESTORE_EFFECTS}
+                  />
+                  <div class="flex items-center gap-2">
+                    <Button
+                      disabled={current().kind === 'restoring'}
+                      aria-busy={current().kind === 'restoring' ? 'true' : 'false'}
+                      onClick={() => void restore()}
+                    >
+                      <Show
+                        when={current().kind === 'restoring'}
+                        fallback={<Upload aria-hidden="true" />}
                       >
-                        <Show when={opening()}>
-                          <Spinner size="inline" label={false} />
-                        </Show>
-                        Open workspace
-                      </Button>
-                    )}
-                  </Show>
-                  <Button variant="outline" onClick={() => setState({ kind: 'idle' })}>
-                    Done
-                  </Button>
-                </div>
-              </>
-            )}
-          </Show>
+                        <Spinner size="inline" label={false} />
+                      </Show>
+                      Restore workspace
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={current().kind === 'restoring'}
+                      onClick={() => setState({ kind: 'idle' })}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </>
+              )}
+            </Show>
+            <p role="status" class={finished() ? 'flex items-start gap-2' : 'sr-only'}>
+              <Show when={finished()}>
+                {(current) => (
+                  <>
+                    <Check aria-hidden="true" class="text-success mt-0.5 flex-none" />
+                    <span>
+                      <strong>{current().workspaceName}</strong> is restored and you own it.
+                    </span>
+                  </>
+                )}
+              </Show>
+            </p>
+            <Show when={finished()}>
+              {(current) => (
+                <>
+                  <div class="flex flex-wrap gap-1.5">
+                    <For each={portableCountLabels(current().result.counts)}>
+                      {(label) => <Badge variant="secondary">{label}</Badge>}
+                    </For>
+                  </div>
+                  <PointList
+                    icon={<X aria-hidden="true" class="size-3.5" />}
+                    label="Not restored"
+                    items={NOT_RESTORED}
+                  />
+                  <div class="flex items-center gap-2">
+                    <Show when={props.onOpenWorkspace}>
+                      {(onOpen) => (
+                        <Button
+                          disabled={opening()}
+                          aria-busy={opening() ? 'true' : 'false'}
+                          onClick={() => void open(current().result.workspaceId, onOpen())}
+                        >
+                          <Show when={opening()}>
+                            <Spinner size="inline" label={false} />
+                          </Show>
+                          Open workspace
+                        </Button>
+                      )}
+                    </Show>
+                    <Button variant="outline" onClick={() => setState({ kind: 'idle' })}>
+                      Done
+                    </Button>
+                  </div>
+                </>
+              )}
+            </Show>
+          </div>
         </SettingsRow>
       </Show>
-    </>
+    </div>
   )
 }

@@ -1521,6 +1521,43 @@ exit 2
     expect(opened).toHaveLength(1)
   })
 
+  test.skipIf(process.platform !== 'linux')(
+    'the default opener shows an executable file’s folder instead of the file',
+    async () => {
+      const bin = join(roots!.root, 'opener-bin')
+      const log = join(roots!.root, 'opened.txt')
+      mkdirSync(bin)
+      writeFileSync(join(bin, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${log}'\n`, {
+        mode: 0o755,
+      })
+      writeFileSync(join(roots!.root, 'run-me'), '', { mode: 0o755 })
+      const path = process.env.PATH
+      process.env.PATH = `${bin}:${path}`
+      try {
+        const { authority } = runtime()
+        const channel = handshakeChannel(authority)
+        const result = await execute(
+          channel,
+          authority,
+          makeCommand(
+            'dev.files.openExternal',
+            {
+              expectedIdentity: await identityOf(channel, authority, 'run-me'),
+              path: wsPath('run-me'),
+              worktreeId: WORKTREE_ID,
+            },
+            filesResource()
+          )
+        )
+        expect(result.ok).toBe(true)
+        for (let tries = 0; tries < 200 && !existsSync(log); tries += 1) await Bun.sleep(10)
+        expect(readFileSync(log, 'utf8').trim()).toBe(realpathSync(roots!.root))
+      } finally {
+        process.env.PATH = path
+      }
+    }
+  )
+
   test('the handoff receives the position and the reply reports one only when it landed there', async () => {
     writeFileSync(join(roots!.root, 'open-target.ts'), 'export const value = 1\n')
     const seen: Array<

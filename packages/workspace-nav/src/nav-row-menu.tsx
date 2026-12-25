@@ -215,19 +215,21 @@ function ChoiceContent(props: { choice: NavMenuChoice }) {
       <Show when={props.choice.host}>
         {(host) => (
           <span
-            class={host().off ? 'flex text-destructive' : 'flex text-muted-foreground'}
+            class={
+              host().off ? 'flex shrink-0 text-destructive' : 'flex shrink-0 text-muted-foreground'
+            }
             title={host().label}
           >
             <HostKindIcon kind={host().kind} off={host().off} />
           </span>
         )}
       </Show>
-      <span class="truncate">{props.choice.label}</span>
+      <span class="max-w-72 truncate">{props.choice.label}</span>
       <Show when={props.choice.detail}>
-        <span class="ps-2 text-muted-foreground">{props.choice.detail}</span>
+        <span class="max-w-48 truncate ps-2 text-muted-foreground">{props.choice.detail}</span>
       </Show>
       <Show when={props.choice.checked}>
-        <Check class="ms-auto size-4" aria-hidden="true" data-menu-choice-checked="" />
+        <Check class="ms-auto size-4 shrink-0" aria-hidden="true" data-menu-choice-checked="" />
         <span class="sr-only">(current)</span>
       </Show>
     </>
@@ -264,6 +266,7 @@ export function NavMenuItems(
     <props.Item
       data-menu-item-id={item.id}
       data-menu-choice={choice.value}
+      title={[choice.label, choice.detail].filter(Boolean).join(' · ')}
       onSelect={() => select(item.id, choice.value)}
       onKeyDown={pressOnKey}
     >

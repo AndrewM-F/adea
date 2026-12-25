@@ -47,9 +47,40 @@
    ellipsis as the row runs out of room. `composer` is the container the Dev chat composer and the
    message composer declare (`@container/composer`). A pill with no icon (Mode) keeps its text. */
 @container composer (max-width: 28rem) {
+  /* Folded pills keep their size, so their icons never sit on each other; when the row is still
+     too short the trailing group (dictation, send) takes the next line. */
+  [data-slot='composer-action-row'],
+  [data-slot='composer-action-row'] > [data-slot='prompt-input-tools']:first-child {
+    flex-wrap: wrap;
+  }
+
+  [data-slot='composer-action-row'] > [data-slot='prompt-input-tools']:last-child {
+    margin-inline-start: auto;
+  }
+
+  [data-slot='model-selector'],
+  [data-slot='model-selector'] > div {
+    flex-shrink: 0;
+  }
+
   /* A pill is PromptInputControl, whose label carries `data-control-label`; as a menu or popover
      trigger its slot reads `menu-trigger` or `popover-trigger`, so the label is the hook. */
   button:has(> [data-control-label]):has(> :is(svg, [aria-hidden='true']):first-child) {
+    flex-shrink: 0;
+    padding-inline: calc(var(--spacing) * 1.5);
+
+    > [data-control-label],
+    > svg:last-child:not(:first-child) {
+      display: none;
+    }
+  }
+}
+
+/* A new launch's row carries the most pills (harness, model, reasoning, location) beside its
+   actions, so it folds sooner: just above 28rem each value was down to a letter. */
+@container composer (max-width: 38rem) {
+  [data-composer-pins]
+    button:has(> [data-control-label]):has(> :is(svg, [aria-hidden='true']):first-child) {
     > [data-control-label],
     > svg:last-child:not(:first-child) {
       display: none;
@@ -87,6 +118,21 @@
   [data-slot='tabs-list'],
   [data-slot='model-selector-footer'] {
     flex-shrink: 0;
+  }
+}
+
+/* The icon picker's grid scrolls inside its popover, so the upload row and the first icons stay on
+   screen in a short window. Positioned, so the hidden radios scroll with their icons. */
+[data-slot='popover-content']:has(> [data-slot='icon-picker']) {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--available-height);
+
+  > [data-slot='icon-picker'] {
+    position: relative;
+    min-height: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
   }
 }
 
@@ -272,6 +318,32 @@
   --rail-width: calc(var(--spacing) * 14 * var(--font-ui-scale, 1));
 }
 
+/* The Settings sections grow with their labels too, which cut off at the larger sizes, up to what
+   the longest one needs; in a small window the open section keeps the larger share. */
+:root[data-font-settings] [data-slot='settings-navigation'][aria-orientation='vertical'] {
+  --sidebar-width: max(16rem, min(16rem * var(--font-ui-scale, 1), 22rem, 38vw));
+}
+
+/* A path, an address or a name without spaces breaks inside its settings row or dialog instead of
+   running out of it. */
+:is(
+  [data-slot='settings-section'],
+  [data-slot='dialog-content'],
+  [data-slot='alert-dialog-content']
+) {
+  overflow-wrap: break-word;
+}
+
+/* One column as wide as the dialog; sized by its content, a long name pushed the whole form out
+   of the dialog's right side. */
+:is([data-slot='dialog-content'], [data-slot='alert-dialog-content']) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:is([data-slot='dialog-title'], [data-slot='alert-dialog-title']) {
+  overflow-wrap: anywhere;
+}
+
 /* Icon-only buttons grow with the icon they hold, keeping the room around it they have at the
    default size (icon-2xs 12px in 20, icon-xs/sm 14px in 24/28), so a zoomed icon never spills
    over its button or its neighbour. At the default size these resolve to the fixed targets. */
@@ -290,6 +362,91 @@
 :root[data-font-settings] :is(button, a, [role='button']).size-control-md {
   width: max(var(--size-control-md), calc(var(--spacing) * (4 * var(--font-ui-scale, 1) + 4)));
   height: max(var(--size-control-md), calc(var(--spacing) * (4 * var(--font-ui-scale, 1) + 4)));
+}
+
+/* The published plugin catalog sizes its columns by their content, so one long name, publisher or
+   description pushed every card out of the dialog's right side. */
+:has(> [aria-labelledby^='catalog-browser-group-']),
+[aria-labelledby^='catalog-browser-group-'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* "See more" names two entries, which may be long: it ends in an ellipsis at the card's edge. */
+[aria-controls^='catalog-browser-items-'] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  > svg {
+    display: inline-block;
+    vertical-align: middle;
+  }
+}
+
+/* A card's publisher and category take at most two thirds of its line, each ending in an ellipsis. */
+[data-catalog-entry-id] .ms-auto {
+  max-width: 66%;
+
+  > span {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+[data-catalog-detail-identity] h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A long source id ends in an ellipsis inside the detail's header. */
+[data-catalog-detail] [data-slot='badge'] {
+  display: block;
+  height: auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A speaker's avatar grows with the glyph in it, which otherwise spills over the circle. */
+:root[data-font-settings] [data-slot='conversation-avatar'] {
+  min-width: calc(var(--spacing) * 7 * var(--font-ui-scale, 1));
+  min-height: calc(var(--spacing) * 7 * var(--font-ui-scale, 1));
+}
+
+/* Onboarding's look previews and the harness tiles hold text, so they grow with it. */
+:root[data-font-settings] [data-personalize-preview] {
+  width: calc(7rem * var(--font-ui-scale, 1));
+  height: calc(4rem * var(--font-ui-scale, 1));
+}
+
+:root[data-font-settings] [data-harness-tile] {
+  width: calc(5rem * var(--font-ui-scale, 1));
+}
+
+/* The published Select and Combobox wrap an option's content in a bare flex child, which keeps its
+   full width: a long name ran out of the menu and its ellipsis never showed. */
+[role='option'] > div:not([class]) {
+  min-width: 0;
+}
+
+/* The published Checkbox and radio item keep their label block at its longest word, so a machine
+   or branch name without spaces ran out of the card and under what sits beside it. A column that
+   breaks words only once it has no room still reports its longest word as its natural minimum, so
+   a short label in a tight row ("Viewed", "Show") is never squeezed to a letter a line. */
+:is([data-slot='checkbox'], [data-slot='radio-group-item']) > .grid {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow-wrap: break-word;
+}
+
+/* A table in a message scrolls sideways; a column squeezed to a few letters made one row taller
+   than the window. */
+[data-slot='message-body'] [data-slot='table-container'] :is(th, td) {
+  min-width: calc(var(--spacing) * 32);
 }
 
 :root[data-font-settings] [role='treeitem'].min-h-6 {

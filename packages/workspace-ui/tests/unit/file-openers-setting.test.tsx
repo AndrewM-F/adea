@@ -9,6 +9,8 @@ import type { DefaultEditorService, DefaultEditorState } from '../../src/platfor
 
 GlobalRegistrator.register()
 
+// Toasts go to the shared recorder: a mock of this file's own would take other files' toasts.
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { FileOpenersSetting } = await import('../../src/file-openers-setting')
 
@@ -16,6 +18,7 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -128,7 +131,7 @@ describe('File openers', () => {
     )!
     select.value = 'vscode'
     select.dispatchEvent(new Event('change', { bubbles: true }))
-    await waitFor(() => container.textContent!.includes('Could not change this.'), 'the notice')
+    await waitFor(() => recordedTitles().includes('Could not change this.'), 'the toast')
     expect(select.value).toBe('zed')
   })
 })

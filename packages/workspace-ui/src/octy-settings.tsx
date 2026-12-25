@@ -260,7 +260,7 @@ export function OctyRunsOnSection(props: {
   return (
     <SettingsSection title="Runs on" help={RUNS_ON_HELP}>
       <SettingsRow label="Octy machine" help="Every member’s Octy turns run here.">
-        <div class="flex items-center gap-2">
+        <div class="flex max-w-full min-w-0 items-center gap-2">
           <Select<HostChoice>
             options={options()}
             value={selected()}
@@ -274,10 +274,14 @@ export function OctyRunsOnSection(props: {
             itemComponent={(item) => (
               <SelectItem item={item.item} class="[&>div]:min-w-0">
                 <span class="flex min-w-0 flex-col">
-                  <span class="truncate">{item.item.rawValue.label}</span>
+                  <span class="truncate" title={item.item.rawValue.label}>
+                    {item.item.rawValue.label}
+                  </span>
                   <Show when={item.item.rawValue.detail}>
                     {(detail) => (
-                      <span class="truncate text-xs text-muted-foreground">{detail()}</span>
+                      <span class="truncate text-xs text-muted-foreground" title={detail()}>
+                        {detail()}
+                      </span>
                     )}
                   </Show>
                 </span>
@@ -293,7 +297,7 @@ export function OctyRunsOnSection(props: {
                 )}
               </SelectValue>
             </SelectTrigger>
-            <SelectContent />
+            <SelectContent class="w-80" />
           </Select>
         </div>
       </SettingsRow>
@@ -426,8 +430,13 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
             itemComponent={(item) => (
               <SelectItem item={item.item} class="[&>div]:min-w-0">
                 <span class="flex min-w-0 flex-col">
-                  <span class="truncate">{item.item.rawValue.label}</span>
-                  <span class="truncate text-xs text-muted-foreground">
+                  <span class="truncate" title={item.item.rawValue.label}>
+                    {item.item.rawValue.label}
+                  </span>
+                  <span
+                    class="truncate text-xs text-muted-foreground"
+                    title={item.item.rawValue.detail}
+                  >
                     {item.item.rawValue.detail}
                   </span>
                 </span>
@@ -443,7 +452,7 @@ export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId:
                 )}
               </SelectValue>
             </SelectTrigger>
-            <SelectContent />
+            <SelectContent class="w-80" />
           </Select>
         </div>
       </SettingsRow>

@@ -167,7 +167,7 @@ html {
   height: 100%;
 }
 .workspace-shell--contextual > [data-conventional-sidebar] {
-  flex-basis: var(--conventional-sidebar-width, 13rem);
+  flex-basis: var(--dev-context-sidebar-width, var(--conventional-sidebar-width, 13rem));
 }
 /* A closed sidebar collapses its own flex basis. A `:has()` on the shell said the same
    thing, but Chromium restyled the whole view through it whenever a child of the shell

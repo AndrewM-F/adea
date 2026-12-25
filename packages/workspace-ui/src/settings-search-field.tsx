@@ -72,7 +72,7 @@ export function SettingsSearchField(props: {
     if (entry.flash) highlightSetting(entry.label)
   }
   return (
-    <div class="flex h-full min-h-0 flex-col gap-1 bg-background px-2 pt-2" role="search">
+    <div class="flex h-full min-h-0 flex-col gap-1 bg-background px-2 pt-2 pb-1" role="search">
       <Input
         type="search"
         size="sm"

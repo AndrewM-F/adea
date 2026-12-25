@@ -42,6 +42,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@adea-ai/ui/components/ui/alert-dialog'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -188,7 +189,9 @@ function PickerField(
           <SelectItem item={item.item} swatch={item.item.rawValue.swatch}>
             <span class="conventional-task-panel__option">
               <Dynamic component={item.item.rawValue.Icon} />
-              <span class="min-w-0 truncate">{item.item.rawValue.label}</span>
+              <span class="max-w-64 min-w-0 truncate" title={item.item.rawValue.label}>
+                {item.item.rawValue.label}
+              </span>
             </span>
           </SelectItem>
         )}
@@ -196,10 +199,13 @@ function PickerField(
         <SelectTrigger class="w-full" aria-labelledby={labelId}>
           <span class="conventional-task-panel__option">
             <Show when={selected()}>{(option) => <Dynamic component={option().Icon} />}</Show>
-            <span class="min-w-0 truncate">{selected()?.label}</span>
+            <span class="min-w-0 truncate" title={selected()?.label}>
+              {selected()?.label}
+            </span>
           </span>
         </SelectTrigger>
-        <SelectContent />
+        {/* As wide as its longest option, so a name is not cut at the trigger's width. */}
+        <SelectContent class="w-auto min-w-(--anchor-width)" />
       </Select>
     </div>
   )
@@ -255,6 +261,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
   )
   const [dependencyQuery, setDependencyQuery] = createSignal('')
   const [status, setStatus] = createSignal<string | null>(null)
+  createNoticeToast(status, { key: 'task-detail-error' })
   const [titleError, setTitleError] = createSignal<string | undefined>()
   const [saving, setSaving] = createSignal(false)
   // The sheet must close through Kobalte's own lifecycle: the dialog restores
@@ -676,7 +683,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
               {(current) => (
                 <span class="conventional-task-panel__state">
                   <Badge variant="subtle">{current().label}</Badge>
-                  <span>Changes apply when you save.</span>
+                  <span class="min-w-0">Changes apply when you save.</span>
                 </span>
               )}
             </Show>
@@ -801,7 +808,9 @@ export function TaskPanel(props: CreateProps | EditProps) {
                               <Show when={linked()} fallback={<Plus aria-hidden="true" />}>
                                 <Check aria-hidden="true" />
                               </Show>
-                              <span class="truncate">{entry.item().title}</span>
+                              <span class="truncate" title={entry.item().title}>
+                                {entry.item().title}
+                              </span>
                             </Button>
                           </li>
                         )
@@ -921,9 +930,6 @@ export function TaskPanel(props: CreateProps | EditProps) {
               </section>
             )}
           </Show>
-          <p class="conventional-task-panel__status" role="status">
-            {status()}
-          </p>
         </SheetBody>
         <SheetFooter>
           <Show when={editing()}>
@@ -943,7 +949,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                 <AlertDialogContent>
                   <AlertDialogHeader>
                     <AlertDialogTitle>Archive this task?</AlertDialogTitle>
-                    <AlertDialogDescription>
+                    <AlertDialogDescription class="wrap-anywhere">
                       “{edit().task.title}” leaves the board. Archived tasks cannot be moved back.
                     </AlertDialogDescription>
                   </AlertDialogHeader>

@@ -37,6 +37,7 @@ import { machineSelection } from './machine-selection'
 import {
   createSceneMapBinding,
   markSelectedArea,
+  mapSceneLayout,
   placeSceneHandles,
   type SceneMapHandle,
 } from './virtual-scene-binding'
@@ -310,6 +311,13 @@ export function VirtualSceneMap(props: {
       : undefined
   })
 
+  /** What the map draws: the layout with each area's agents capped to the room it has. */
+  const drawn = createMemo(() => {
+    const current = graph()
+    const placed = layout()
+    return current && placed ? mapSceneLayout(current.entities, placed) : undefined
+  })
+
   createEffect(
     () => {
       const current = graph()
@@ -373,7 +381,7 @@ export function VirtualSceneMap(props: {
     ))
   }
   createEffect(
-    () => ({ next: graph(), placed: layout() }),
+    () => ({ next: graph(), placed: drawn() }),
     ({ next, placed }) => {
       const current = sceneRegistry()
       timed('update.apply', () => current.apply(next))
@@ -393,7 +401,7 @@ export function VirtualSceneMap(props: {
   onCleanup(() => registry?.clear())
 
   const point = (id: string) => {
-    const placement = layout()?.placements.get(id as never)
+    const placement = drawn()?.placements.get(id as never)
     return placement?.kind === 'point' ? placement.at : undefined
   }
   const routes = () => layout()?.routes ?? []
@@ -411,7 +419,7 @@ export function VirtualSceneMap(props: {
       data-virtual-scene-map
     >
       <header class="flex items-center gap-2 border-b px-3 py-2">
-        <h2 class="text-sm font-medium">Workspace map</h2>
+        <h2 class="shrink-0 text-sm font-medium whitespace-nowrap">Workspace map</h2>
         <p class="min-w-0 flex-1 truncate text-xs text-muted-foreground" role="status">
           {coordinationCopy({
             lead: lead()?.name,
@@ -497,12 +505,14 @@ export function VirtualSceneMap(props: {
         <Show when={selectedArea()}>
           {(area) => (
             <div
-              class="mt-2 grid gap-2 rounded-md border bg-card p-2"
+              class="mt-2 grid grid-cols-1 gap-2 rounded-md border bg-card p-2"
               aria-label={`${area().label} actions`}
               role="group"
             >
-              <div class="flex items-center gap-2">
-                <p class="min-w-0 flex-1 truncate text-sm font-medium">{area().label}</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="min-w-40 flex-1 truncate text-sm font-medium" title={area().label}>
+                  {area().label}
+                </p>
                 <Button
                   size="sm"
                   variant="ghost"

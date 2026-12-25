@@ -10,6 +10,7 @@ const { createSignal } = await import('solid-js')
 const { AgentTasks } = await import('../../src/agent-tasks')
 const { promisesSettled, until } = await import('./until')
 const { encodeOctySuggestion } = await import('@adea-ai/types')
+const { ApiClientError } = await import('@adea-ai/api-client')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -787,9 +788,14 @@ test.each([
   ])
 })
 
-test.each(['timed_out', 'running'])(
-  'an old request is cleared once its machine says the turn is %s',
-  async (state) => {
+test.each([
+  ['timed_out', 'one read'],
+  ['running', 'one read'],
+  ['timed_out', 'the older reads'],
+  ['running', 'the older reads'],
+])(
+  'an old request is cleared once its machine says the turn is %s (%s)',
+  async (state, reading) => {
     const { tasks } = source([task({ id: 'a', conversation: { channelId: 'c' } })])
     let reads = 0
     // Adea's record still says awaiting_input: nobody read the turn since its request ran out.
@@ -799,6 +805,14 @@ test.each(['timed_out', 'running'])(
         {},
         {
           getAwaitingLeadTurns: async () => ({ leadTurns: [{ channelId: 'c', intentId: 'i1' }] }),
+          ...(reading === 'one read'
+            ? {
+                getFollowedLeadTurns: async () => ({
+                  leadTurns: [{ channelId: 'c', intentId: 'i1', state: 'awaiting_input' }],
+                  latest: [],
+                }),
+              }
+            : {}),
           getLeadTurnStatus: async () => {
             reads += 1
             return {
@@ -1688,4 +1702,69 @@ test('a row’s menu offers Reopen on a resolved task and Mark as done on an ope
   choose(menuItem('Mark as done')!)
   await until(() => calls.completed.length === 1, 'the completion')
   expect(calls).toMatchObject({ reopened: ['gone'], completed: ['open'] })
+})
+
+test('an open sidebar asks one question a tick, whatever the number of In progress tasks', async () => {
+  const asked: (readonly string[])[] = []
+  const observed: string[] = []
+  let others = 0
+  const other = async () => {
+    others += 1
+    return { leadTurns: [] }
+  }
+  const live = { messageId: 'm', dispatchId: 'd' }
+  const states: Record<string, string | undefined> = {
+    'c-done': 'completed',
+    'c-stopped': 'failed',
+  }
+  const client = {
+    ...quietClient,
+    getAwaitingLeadTurns: other,
+    getActiveLeadTurns: other,
+    getChannelLeadTurns: other,
+    getFollowedLeadTurns: async (_w: string, channelIds: readonly string[]) => {
+      asked.push(channelIds)
+      return {
+        leadTurns: [
+          { ...live, channelId: 'c-ask', intentId: 'i-ask', state: 'awaiting_input' },
+          { ...live, channelId: 'c-work', intentId: 'i-work', state: 'running' },
+        ],
+        latest: channelIds.map((channelId) => ({
+          channelId,
+          turn: { intentId: 'i', state: states[channelId] ?? 'running' },
+        })),
+      }
+    },
+    getLeadTurnChildren: async (_w: string, intentId: string) => {
+      observed.push(intentId)
+      return { childObservations: { availability: 'unavailable', reasonCode: 'NOT_DISPATCHED' } }
+    },
+  }
+  const { tasks } = source(['ask', 'work', 'done', 'stopped'].map((id) => task({ id })))
+  mount({ client: client as never, tasks })
+  await until(() => row('ask')?.dataset.taskStatus === 'needs_input', 'the waiting task')
+  await until(() => row('done')?.dataset.taskStatus === 'ready_for_review', 'the finished task')
+  await until(() => row('stopped')?.dataset.taskStatus === 'needs_input', 'the stopped task')
+  expect(row('work')?.dataset.taskStatus).toBe('working')
+  await until(() => observed.includes('i-work') && observed.includes('i-ask'), 'the live jobs')
+  expect(asked).toEqual([['c-ask', 'c-done', 'c-stopped', 'c-work']])
+  expect(others).toBe(0)
+})
+
+test('an Adea that refuses the one question is asked the older way from then on', async () => {
+  let refused = 0
+  const client = {
+    ...quietClient,
+    getFollowedLeadTurns: async () => {
+      refused += 1
+      throw new ApiClientError('invalid_request', 400)
+    },
+    getChannelLeadTurns: async () => ({ leadTurns: [{ intentId: 'i', state: 'completed' }] }),
+  }
+  const { tasks, setList } = source([task({ id: 'a' })])
+  mount({ client: client as never, tasks })
+  await until(() => row('a')?.dataset.taskStatus === 'ready_for_review', 'the finished task')
+  setList([task({ id: 'a' }), task({ id: 'b' })])
+  await until(() => row('b')?.dataset.taskStatus === 'ready_for_review', 'the other finished task')
+  expect(refused).toBe(1)
 })

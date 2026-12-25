@@ -89,7 +89,7 @@ export function WorkspaceArchiveSettings(props: {
         >
           {(captured) => (
             <>
-              <p>Archive {captured().name}?</p>
+              <p class="wrap-anywhere">Archive {captured().name}?</p>
               <ul class="flex list-disc flex-col gap-1 ps-5" aria-label="Archive consequences">
                 <For each={archiveConsequences(memberCount())}>
                   {(line) => (

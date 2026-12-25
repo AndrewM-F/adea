@@ -111,7 +111,9 @@ export type HostRowProps = {
  * One machine in a Settings table (Your machines, Who can control this machine), on two lines:
  * its mark, name and badges on the first, with its controls at the end, and its muted detail on
  * the second, under the name. The mark sits in a 16px box centred on the name's line, so it lines
- * up with the name however the row's controls wrap.
+ * up with the name however the row's controls wrap. The name comes first, as in SettingsRow:
+ * controls that do not fit beside the name and its badges move under them, and the name truncates
+ * only when the whole row is narrower than it. The detail never widens the name's side.
  */
 export function HostRow(props: HostRowProps): JSX.Element {
   return (
@@ -121,7 +123,7 @@ export function HostRow(props: HostRowProps): JSX.Element {
       class="flex flex-col gap-3 p-4"
     >
       <div class="flex flex-wrap items-start gap-x-3 gap-y-2">
-        <span class="flex min-w-0 flex-1 items-start gap-3">
+        <span class="flex min-w-0 flex-auto items-start gap-3">
           <span
             data-slot="host-row-mark"
             class={
@@ -132,9 +134,13 @@ export function HostRow(props: HostRowProps): JSX.Element {
           >
             {props.icon}
           </span>
-          <span class="flex min-w-0 flex-1 flex-col">
+          <span class="flex min-w-0 flex-auto flex-col">
             <span class="flex min-h-8 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <span data-slot="host-row-title" class="truncate text-sm font-medium">
+              <span
+                data-slot="host-row-title"
+                class="truncate text-sm font-medium"
+                title={props.title}
+              >
                 {props.title}
               </span>
               {props.badges}
@@ -143,7 +149,7 @@ export function HostRow(props: HostRowProps): JSX.Element {
               {(detail) => (
                 <span
                   data-slot="host-row-detail"
-                  class="min-w-0 truncate text-xs text-muted-foreground"
+                  class="min-w-0 truncate text-xs text-muted-foreground contain-inline-size"
                   title={detail()}
                 >
                   {detail()}
@@ -155,7 +161,7 @@ export function HostRow(props: HostRowProps): JSX.Element {
         <Show when={props.actions}>
           <span
             data-slot="host-row-actions"
-            class="ms-auto flex min-h-8 shrink-0 items-center gap-1"
+            class="ms-auto flex min-h-8 max-w-full min-w-0 flex-wrap items-center justify-end gap-1"
           >
             {props.actions}
           </span>

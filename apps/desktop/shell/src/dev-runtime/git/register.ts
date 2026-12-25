@@ -36,6 +36,7 @@ import type {
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
 import type { ChannelAuthority } from '../channel/authority'
+import { httpCredentialRefusal } from '../connections/transport-env'
 import { classifyPushFailure } from '../github/register'
 import { gitChildEnv, GIT_CHILD_TIMEOUT_MS, runGit, runGitChecked } from '../worktrees/git-run'
 import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
@@ -1499,7 +1500,10 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         ...(fetchEnv ? { env: fetchEnv } : {}),
       })
       if (fetched.exitCode !== 0)
-        throw devError('remote_unavailable', redactCredentials(fetched.stderr.trim().slice(0, 512)))
+        throw (
+          httpCredentialRefusal(fetchEnv, fetched.stderr) ??
+          devError('remote_unavailable', redactCredentials(fetched.stderr.trim().slice(0, 512)))
+        )
       const refsAfter = await remoteRefShas(canonicalRoot, remoteName)
       return {
         remoteName,
@@ -1678,7 +1682,8 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         maxOutputBytes: 1024 * 1024,
         ...(pushEnv ? { env: pushEnv } : {}),
       }).catch((error: unknown) => ({ stdout: '', exitCode: 128, stderr: String(error) }))
-      if (pushed.exitCode !== 0) throw classifyPushFailure(pushed.stderr)
+      if (pushed.exitCode !== 0)
+        throw httpCredentialRefusal(pushEnv, pushed.stderr) ?? classifyPushFailure(pushed.stderr)
       pushPlans.delete(planId)
       invalidateStatusWatcher(entry.worktreeId)
       // The remote-tracking ref git just updated is the server's answer to this push.

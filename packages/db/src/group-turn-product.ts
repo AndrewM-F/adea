@@ -14,7 +14,6 @@ import { channels, messages, workspaceMemberships } from './schema'
 import { lockWorkspaceMembership } from './workspaces'
 import { inReadSnapshot } from './transactions'
 import { readableChannelMessageIdsForUser, requireChannelAccess } from './conversations'
-import { requireMembership } from './conversations/shared'
 import { externalTurnDeliveries, type ExternalTurnDelivery } from './external-group-turns'
 import { getGroupMessageForUser } from './group-channels'
 import {
@@ -289,7 +288,7 @@ export async function readGroupAddressRequest(
 
 /**
  * The group must be an active group the caller can read now; anything else is "unavailable". The gates
- * are the ones `getChannelForUser` applies (membership, then channel access). Only the channel's kind
+ * are the ones `getChannelForUser` applies (channel access, which includes membership). Only the channel's kind
  * and lifecycle decide, so the channel summary that read also builds is not loaded. Given a snapshot,
  * the check joins it rather than opening its own.
  */
@@ -300,7 +299,7 @@ async function requireReadableGroup(
   principal: UserPrincipalRef
 ): Promise<Readonly<{ kind: 'group'; lifecycleState: 'active' }>> {
   return inReadSnapshot(database, async (snapshot) => {
-    await requireMembership(snapshot, workspaceId, principal)
+    // This proves membership too, with the same refusal: polled every few seconds, it reads it once.
     const channel = await requireChannelAccess(snapshot, workspaceId, channelId, principal)
     if (channel.kind !== 'group' || channel.lifecycleState !== 'active')
       throw new Error('Channel unavailable')

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, jest, test } from 'bun:test'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { QueryClient } from '@tanstack/solid-query'
 
@@ -8,6 +8,7 @@ import {
   accountQueryOptions,
   readStateMutationOptions,
 } from '../../src'
+import { refetchAccountOnReturn } from '../../src/provider'
 
 const summary = {
   workspaces: [{ mentions: 2, unreadChannels: 3, workspaceId: 'workspace-home' }],
@@ -24,7 +25,7 @@ test('polls the account summary outside the per-workspace key prefix', async () 
   const options = accountQueryOptions.summary(client)
 
   expect(options.queryKey).toEqual(['account', 'summary'])
-  expect(options.refetchInterval).toBe(ACCOUNT_SUMMARY_REFETCH_INTERVAL_MS)
+  expect(options.refetchInterval()).toBe(ACCOUNT_SUMMARY_REFETCH_INTERVAL_MS)
   expect(ACCOUNT_SUMMARY_REFETCH_INTERVAL_MS).toBe(60_000)
   expect(options.refetchOnWindowFocus).toBe(true)
   expect(await options.queryFn()).toEqual(summary)
@@ -46,4 +47,32 @@ test('a read-state mutation refreshes the account summary', async () => {
   expect(queryClient.getQueryData(['workspaces', 'workspace-home', 'read-state'])).toEqual({
     readState: [],
   })
+})
+
+test('an untouched page polls the account ten times slower and reads it on the first touch', () => {
+  // Past the first second, in which more input is not counted again (`trackInput`).
+  jest.useFakeTimers({ now: Date.now() + 2_000 })
+  const refetched: unknown[] = []
+  const stop = refetchAccountOnReturn({
+    refetchQueries: async (filters) => {
+      refetched.push(filters)
+    },
+  })
+  try {
+    const interval = accountQueryOptions.summary({} as AgentHqApiClient).refetchInterval
+    globalThis.dispatchEvent(new Event('pointerdown'))
+    expect(interval()).toBe(60_000)
+    expect(refetched).toEqual([])
+
+    jest.advanceTimersByTime(10 * 60_000 + 1)
+    expect(interval()).toBe(600_000)
+    expect(refetched).toEqual([])
+
+    globalThis.dispatchEvent(new Event('pointerdown'))
+    expect(interval()).toBe(60_000)
+    expect(refetched).toEqual([{ queryKey: ['account'], type: 'active' }])
+  } finally {
+    stop()
+    jest.useRealTimers()
+  }
 })

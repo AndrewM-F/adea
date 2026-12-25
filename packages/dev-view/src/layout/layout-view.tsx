@@ -116,13 +116,15 @@ function PaneContent(props: {
 function PanePlaceholder(props: { terminal: boolean; unavailable: boolean }) {
   return (
     <Empty>
-      <EmptyHeader>
-        <EmptyTitle role="heading" aria-level={2}>
-          {props.terminal
-            ? props.unavailable
-              ? 'Terminal unavailable'
-              : 'Open a terminal'
-            : 'Choose a file to edit'}
+      <EmptyHeader class="w-full min-w-0">
+        <EmptyTitle role="heading" aria-level={2} class="max-w-full">
+          <span class="block truncate">
+            {props.terminal
+              ? props.unavailable
+                ? 'Terminal unavailable'
+                : 'Open a terminal'
+              : 'Choose a file to edit'}
+          </span>
         </EmptyTitle>
         <EmptyDescription>
           {props.terminal

@@ -17,6 +17,7 @@ const { commandText, mcpErrorCopy, sameTransport, serverAbout, serverState } =
   await import('../../src/roam/mcp-model')
 const { RoamMcpSettings } = await import('../../src/roam/mcp-settings')
 const { McpServerDialog } = await import('../../src/roam/mcp-server-dialog')
+const { Toaster, toast } = await import('@adea-ai/ui/components/ui/toast')
 const { McpSignInDialog } = await import('../../src/roam/mcp-sign-in-dialog')
 const { RoamPromptsSettings } = await import('../../src/roam/prompts-settings')
 const { InstructionsDialog } = await import('../../src/roam/instructions-dialog')
@@ -37,6 +38,7 @@ const unmount = () => {
 }
 afterEach(async () => {
   unmount()
+  toast.clear()
   await settle()
   document.body.innerHTML = ''
 })
@@ -92,6 +94,10 @@ const type = async (label: string, text: string) => {
   await settle()
 }
 const page = () => document.body.textContent ?? ''
+const toastTitles = () =>
+  [...document.querySelectorAll('li[data-opened] [data-slot="toast-title"]')].map(
+    (one) => one.textContent
+  )
 
 /** The fields that are marked wrong, by their placeholders. */
 const wrong = () =>
@@ -308,10 +314,11 @@ describe('signing in', () => {
   })
   test('a failed one says so and can start again', async () => {
     const { roam, watches } = connection()
+    await mount(() => <Toaster />)
     await openSignIn(roam)
     watches[0]!.handlers.onEnd?.(new RoamError('refused', 'sign_in_address'))
     await settle()
-    expect(page()).toContain('isn’t secure')
+    expect(toastTitles().join()).toContain('isn’t secure')
     await press('Try again')
     expect(watches).toHaveLength(2)
   })

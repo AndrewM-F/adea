@@ -1095,7 +1095,8 @@ export function createCommandSurface(
       const url = String(args?.url ?? '')
       if (!isExternalOpenableUrl(url)) throw new Error('untrusted external url')
       // Fire and forget as before; a failure is logged by the opener.
-      void openBrowser(url)
+      // The parsed form, so the opener is handed exactly the link that was checked.
+      void openBrowser(new URL(url).href)
       return null
     },
     // The add-project surface's native folder picker. The shell only opens

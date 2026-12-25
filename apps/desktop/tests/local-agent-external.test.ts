@@ -1,7 +1,7 @@
 // #387: an agent that lives with a provider, chatted with from this machine through Adea's relay.
 // The relay here is a fake that keeps what the real one keeps (claim hashes, sealed replies); the
 // provider is a fake Grok routine webhook.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -668,6 +668,40 @@ describe('a link made from this machine in a signed-in workspace', () => {
     expect(() =>
       context.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, 'msg-2', 'Follow up?', [])
     ).toThrow('external_agent_revoked')
+  })
+
+  test('an agent that never answers is asked for ever more rarely, and its late answer still lands', async () => {
+    const context = signedInSetup()
+    const start = Date.now()
+    const asked = () => context.calls.filter((call) => call.path.endsWith('/replies')).length
+    /** Passes every 3 s from `from` to `to` minutes after the message, and how often Adea is asked. */
+    const passes = async (from: number, to: number) => {
+      const before = asked()
+      for (let at = from * 60_000; at < to * 60_000; at += 3_000) {
+        setSystemTime(new Date(start + at))
+        await context.agents.tick()
+      }
+      return asked() - before
+    }
+    try {
+      setSystemTime(new Date(start))
+      await context.agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Quiet Bot' })
+      await context.agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+        url: 'https://grok.test/routines/abc/webhook',
+        key: 'routine-key',
+      })
+      await context.agents.tick()
+      const { claim } = context.hook.received.at(-1)!.body
+      expect(await passes(0, 1)).toBe(20)
+      expect(await passes(20, 30)).toBeLessThanOrEqual(41)
+      expect(await passes(120, 180)).toBeLessThanOrEqual(61)
+      expect(await passes(2 * 1440, 2 * 1440 + 60)).toBeLessThanOrEqual(13)
+      await context.answer(claim, 'pong', 'reply-late', true)
+      await passes(2 * 1440 + 60, 2 * 1440 + 66)
+      expect(context.agents.view(CLOUD_WORKSPACE, CLOUD_AGENT).state).toBe('ready')
+    } finally {
+      setSystemTime()
+    }
   })
 
   test('a group message goes once per agent, in a conversation of its own, and a refused answer is dropped', async () => {

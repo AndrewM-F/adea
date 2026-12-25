@@ -18,6 +18,7 @@ import {
 import { withAuthorizedLeadTurn } from './lead-turns'
 import { leadChildPublications } from './schema/lead-child-publications'
 import { leadTurnRuntime } from './schema/lead-turn-runtime'
+import { leadTurnIntents } from './schema/lead-turns'
 
 const childId = /^dlg_[0-9A-HJKMNP-TV-Z]{26}$/
 const executionId = /^exe_[0-9A-HJKMNP-TV-Z]{26}$/
@@ -67,7 +68,7 @@ function validated(evidence: LeadChildTerminalEvidence): LeadChildTerminalEviden
  * grant callback is a CP-only, lock-safe current publication check. It may not call Adea's
  * product reader while these canonical locks are held.
  */
-export function publishLeadChildTerminal(
+export async function publishLeadChildTerminal(
   database: AgentHqDatabase,
   workspaceId: string,
   intentId: string,
@@ -78,12 +79,13 @@ export function publishLeadChildTerminal(
 ) {
   const evidence = validated(terminal)
   if (typeof assertCurrentGrant !== 'function') throw new Error('CHILD_PUBLICATION_WITHHELD')
-  return withAuthorizedLeadTurn(database, workspaceId, intentId, reader, false, (tx, intent) =>
+  /** Publishes under the authority of the turn's own actor, whoever's poll brought the evidence. */
+  const publishAs = (connection: AgentHqDatabase | AgentHqTransaction, actorUserId: string) =>
     withAuthorizedLeadTurn(
-      tx,
+      connection,
       workspaceId,
       intentId,
-      { kind: 'user', userId: intent.actorUserId },
+      { kind: 'user', userId: actorUserId },
       true,
       async (publicationTx, admitted) => {
         const [row] = await publicationTx
@@ -179,5 +181,13 @@ export function publishLeadChildTerminal(
         return message.id
       }
     )
+  const [turn] = await database
+    .select({ actorUserId: leadTurnIntents.actorUserId })
+    .from(leadTurnIntents)
+    .where(and(eq(leadTurnIntents.id, intentId), eq(leadTurnIntents.workspaceId, workspaceId)))
+  // The actor's own proof, as an effect, is every check a reader's is and more: made once.
+  if (turn?.actorUserId === reader.userId) return publishAs(database, reader.userId)
+  return withAuthorizedLeadTurn(database, workspaceId, intentId, reader, false, (tx, intent) =>
+    publishAs(tx, intent.actorUserId)
   )
 }

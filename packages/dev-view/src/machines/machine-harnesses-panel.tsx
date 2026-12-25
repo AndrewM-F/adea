@@ -43,28 +43,39 @@ export type MachineHarnessesPanelProps = Readonly<{
 function Row(props: { entry: MachineHarnessEntry; children?: JSX.Element }): JSX.Element {
   return (
     <li
-      class="flex flex-wrap items-center gap-3 p-3 sm:flex-nowrap"
+      class="flex flex-wrap items-center justify-between gap-3 p-3"
       data-harness-id={props.entry.harnessId}
       data-harness-state={props.entry.state}
     >
-      <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
-        <HarnessMark
-          harnessId={props.entry.harnessId}
-          name={props.entry.displayName}
-          class="size-4"
-        />
-      </span>
-      <div class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="truncate text-sm font-medium">{props.entry.displayName}</span>
-        <Show when={props.entry.version}>
-          {(version) => (
-            <span class="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-              {version()}
-            </span>
-          )}
-        </Show>
+      {/* The name's side is as wide as its text, so controls that do not fit beside it move under
+          it instead of covering it. */}
+      <div class="flex min-w-0 flex-auto items-center gap-3">
+        <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
+          <HarnessMark
+            harnessId={props.entry.harnessId}
+            name={props.entry.displayName}
+            class="size-4"
+          />
+        </span>
+        <div class="flex min-w-0 flex-auto items-center gap-2">
+          <span
+            class="max-w-full shrink-0 truncate text-sm font-medium"
+            title={props.entry.displayName}
+          >
+            {props.entry.displayName}
+          </span>
+          <Show when={props.entry.version}>
+            {(version) => (
+              <span class="min-w-0 truncate font-mono text-xs text-muted-foreground tabular-nums">
+                {version()}
+              </span>
+            )}
+          </Show>
+        </div>
       </div>
-      <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">{props.children}</div>
+      <div class="ms-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-2">
+        {props.children}
+      </div>
     </li>
   )
 }

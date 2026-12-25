@@ -23,8 +23,14 @@ import {
   type DesktopSessionStore,
 } from '@adea-ai/auth/server'
 
-import type { AgentHqDatabase, DesktopSessionLookup, StoredDesktopSession } from '@adea-ai/db'
+import type {
+  AgentHqDatabase,
+  DesktopSessionLookup,
+  PrincipalWorkspaceAccess,
+  StoredDesktopSession,
+} from '@adea-ai/db'
 
+import { allowedEmailsIn } from './allowed-emails'
 import { provideRequestDatabase } from './database'
 import { desktopTrustedOrigins } from './desktop-workspace'
 import { runWriteRequest } from './effect/boundary'
@@ -89,10 +95,17 @@ function codeStore(database: AgentHqDatabase): DesktopAuthorizationCodeStore {
  */
 export type DesktopSessionRead = (
   database: AgentHqDatabase,
+  lookup: DesktopSessionLookup,
+  /** The account allowlist, or null: a session it refuses must leave no record of a grant. */
+  allowedEmails: readonly string[] | null
+) => Promise<StoredDesktopSession | null>
+
+type SessionLookupRead = (
+  database: AgentHqDatabase,
   lookup: DesktopSessionLookup
 ) => Promise<StoredDesktopSession | null>
 
-function sessionStore(database: AgentHqDatabase, read?: DesktopSessionRead): DesktopSessionStore {
+function sessionStore(database: AgentHqDatabase, read?: SessionLookupRead): DesktopSessionStore {
   return {
     create: (record) => createDesktopSessionRecord(database, record),
     revoke: (input) => revokeDesktopSessionRecord(database, input),
@@ -104,7 +117,7 @@ function sessionStore(database: AgentHqDatabase, read?: DesktopSessionRead): Des
 }
 
 /** The desktop session service over `database`, the request's client. */
-export function desktopSessionService(database: AgentHqDatabase, read?: DesktopSessionRead) {
+export function desktopSessionService(database: AgentHqDatabase, read?: SessionLookupRead) {
   return createDesktopSessionService({ store: sessionStore(database, read) })
 }
 
@@ -115,7 +128,11 @@ export async function resolveDesktopSessionPrincipal(
   read?: DesktopSessionRead
 ) {
   const credential = parseDesktopSessionRequest(request, desktopTrustedOrigins(environment))
-  const principal = await desktopSessionService(database, read).resolve(credential)
+  const allowedEmails = allowedEmailsIn(environment)
+  const principal = await desktopSessionService(
+    database,
+    read && ((db, lookup) => read(db, lookup, allowedEmails))
+  ).resolve(credential)
   return principal
     ? Object.freeze({
         email: principal.email,
@@ -133,7 +150,11 @@ export function desktopAuthorizationBroker(database: AgentHqDatabase) {
   })
 }
 
-export function desktopPrincipalMapping(database: () => AgentHqDatabase) {
+export function desktopPrincipalMapping(
+  database: () => AgentHqDatabase,
+  /** Reads the user's membership of a workspace in the same statement as the identity. */
+  access?: PrincipalWorkspaceAccess
+) {
   // Users the lookup found with a display name already stored. Every
   // authenticated request resolves its principal, and the backfill below was
   // an UPDATE round trip on each one even though it almost never matches a row.
@@ -141,6 +162,7 @@ export function desktopPrincipalMapping(database: () => AgentHqDatabase) {
   return {
     findUserPrincipals: (identity: Readonly<{ provider: string; subject: string }>) =>
       findUserPrincipalsByAuthIdentity(database(), identity, {
+        ...(access ? { access } : {}),
         onNamed: (userId) => named.add(userId),
       }),
     provision: (input: Parameters<typeof createUserWithAuthIdentity>[1]) =>

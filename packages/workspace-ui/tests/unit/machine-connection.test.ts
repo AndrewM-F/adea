@@ -749,3 +749,74 @@ test('an unattended window still reads presence once its longer interval has pas
   expect(reads).toBeLessThanOrEqual(4)
   dispose()
 })
+
+function presenceCounter() {
+  const counter = {
+    reads: 0,
+    deps: {
+      presenceMs: 30_000,
+      connectMachine: async () => connection(deskId, 'Desk'),
+      readMachineSelection: async () => {
+        counter.reads += 1
+        const read = connection(deskId, 'Desk')
+        return { machines: read.machines, choice: read.choice }
+      },
+    },
+  }
+  return counter
+}
+
+test('a window that kept its focus but nobody touched for ten minutes reads at the slower pace', async () => {
+  const counter = presenceCounter()
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-left-alone',
+      userId: () => 'user-1',
+      deps: counter.deps,
+    })
+  )
+  await settle()
+  await jest.advanceTimersByTimeAsync(11 * 60_000)
+  counter.reads = 0
+  await jest.advanceTimersByTimeAsync(60 * 60_000)
+  expect(counter.reads).toBeGreaterThan(0)
+  expect(counter.reads).toBeLessThanOrEqual(12)
+  dispose()
+})
+
+test('the first touch of a window left alone reads presence at once', async () => {
+  const counter = presenceCounter()
+  let attended = true
+  const listeners = new Set<() => void>()
+  const attend = (value: boolean) => {
+    attended = value
+    for (const listener of listeners) listener()
+  }
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-touched-again',
+      userId: () => 'user-1',
+      deps: {
+        ...counter.deps,
+        focused: () => attended,
+        onAttentionChange: (listener) => {
+          listeners.add(listener)
+          return () => void listeners.delete(listener)
+        },
+      },
+    })
+  )
+  await settle()
+  attend(false)
+  await jest.advanceTimersByTimeAsync(60_000)
+  expect(counter.reads).toBe(0)
+  attend(true)
+  await settle()
+  expect(counter.reads).toBe(1)
+  await jest.advanceTimersByTimeAsync(5 * 60_000)
+  expect(counter.reads).toBeGreaterThanOrEqual(10)
+  dispose()
+  expect(listeners.size).toBe(0)
+})

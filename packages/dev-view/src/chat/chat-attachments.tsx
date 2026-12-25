@@ -188,7 +188,7 @@ export function ChatAttachments(props: { binding: AttachmentsBinding }): JSX.Ele
       }
   })
   return (
-    <div class="flex flex-col gap-1" data-chat-attachments="">
+    <div class="flex max-w-full min-w-0 flex-col gap-1" data-chat-attachments="">
       <Show when={view().items.length > 0}>
         <AttachmentList aria-label="Attached files">
           <For each={view().items}>

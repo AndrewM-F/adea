@@ -1878,6 +1878,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         workspaceId: LOCAL_WORKSPACE,
         lead: host.lead,
         now,
+        recordUnchanged: true,
         request: async <T>(path: string, init: RequestInit): Promise<T> => {
           const answer = await route(
             {
@@ -3207,12 +3208,25 @@ export function createLocalAgent(options: LocalAgentOptions) {
                     intentId: latest.intentId,
                     messageId: latest.messageId,
                     dispatchId,
+                    state: latest.status.state,
                   },
                 ]
               : []
           })
           .slice(0, 20)
-        return ok(200, { leadTurns })
+        // `&channelIds=a,b`: an open Tasks view follows these conversations' latest turns too.
+        const followed = url.searchParams.get('channelIds')
+        if (followed === null || wanted !== 'active') return ok(200, { leadTurns })
+        return ok(200, {
+          leadTurns,
+          latest: (followed ? followed.split(',').slice(0, 24) : []).flatMap((channelId) => {
+            const channel = store.channel(channelId)
+            if (!channel || !visible(channel)) return []
+            const [latest] = store.channelLeadTurns(channelId, 1)
+            const turn = latest ? { intentId: latest.intentId, state: latest.status.state } : null
+            return [{ channelId, turn }]
+          }),
+        })
       }
       if (head === 'lead-turns' && second) {
         const turn = store.leadTurn(second)

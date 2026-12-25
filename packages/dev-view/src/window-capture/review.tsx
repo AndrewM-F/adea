@@ -149,7 +149,10 @@ export function WindowCaptureReview(props: {
                   disabled={busy()}
                   onClick={() => void attachTo(target)}
                 >
-                  {`${target.label} ${index() + 1}`}
+                  <span
+                    class="min-w-0 truncate"
+                    title={`${target.label} ${index() + 1}`}
+                  >{`${target.label} ${index() + 1}`}</span>
                 </Button>
               )}
             </For>

@@ -29,7 +29,7 @@ export function OctyBriefCard(props: {
       aria-label={props.kind === 'brief' ? 'Morning brief' : 'Check-in'}
       class="flex min-w-0 flex-col gap-2 rounded-lg border p-3"
     >
-      <header class="flex min-w-0 items-center gap-2 text-sm font-medium">
+      <header class="flex min-w-0 flex-wrap items-center gap-x-2 text-sm font-medium">
         <Show
           when={props.kind === 'brief'}
           fallback={
@@ -43,7 +43,7 @@ export function OctyBriefCard(props: {
           {briefStamp(props.createdAt)}
         </span>
       </header>
-      <div class="min-w-0">{props.children}</div>
+      <div class="min-w-0 wrap-anywhere">{props.children}</div>
     </section>
   )
 }

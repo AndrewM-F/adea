@@ -9,9 +9,12 @@ import type { AgentHqDatabase } from '@adea-ai/db'
 import {
   claimTemporaryUserSession,
   createTemporaryUserSession,
+  resolveDesktopSessionWithMembershipAndScope,
   resolveTemporaryUserSession,
+  type PrincipalWorkspaceAccess,
+  type WorkspaceMembershipAndScope,
 } from '@adea-ai/db'
-import type { UserPrincipalRef } from '@adea-ai/types'
+import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 
 import { emailAllowlistConfiguredIn, isAllowedEmailIn } from './allowed-emails'
 import type { RuntimeEnvironment } from './effect/runtime-config'
@@ -29,6 +32,7 @@ import {
   digestTemporaryCredential,
   readTemporaryCredential,
 } from './temporary-session'
+import { holdWorkspaceAccess, requestWorkspaceId } from './workspace-access-read'
 
 const TEMPORARY_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1_000
 
@@ -135,6 +139,11 @@ function sameAccount(cached: AuthResult, fresh: AuthResult | null) {
 export function resolveWorkspacePrincipalEffect(
   request: Request,
   options: Readonly<{
+    /**
+     * The permission the route checks next, when its grant is audited: the grant is then recorded
+     * by the statement that reads the principal and the membership.
+     */
+    auditGrant?: WorkspacePermission
     createTemporary?: boolean
     dependencies?: WorkspacePrincipalDependencies
     desktopSessionRead?: DesktopSessionRead
@@ -162,6 +171,7 @@ export function resolveWorkspacePrincipalEffect(
 function resolvePrincipalEffect(
   request: Request,
   options: Readonly<{
+    auditGrant?: WorkspacePermission
     createTemporary?: boolean
     dependencies: WorkspacePrincipalDependencies
     desktopSessionRead?: DesktopSessionRead
@@ -173,9 +183,43 @@ function resolvePrincipalEffect(
     const allowlisted = emailAllowlistConfiguredIn(environment)
     const allowed = (email: string | null | undefined) => isAllowedEmailIn(email, environment)
     const database = dependencies.database()
+    // A route under a workspace checks this principal's membership of it next: the principal's own
+    // lookup reads it too, and `workspace-access-read.ts` hands it to that one check.
+    const workspaceId = requestWorkspaceId(request)
+    const { auditGrant } = options
+    const reads = new Map<string, WorkspaceMembershipAndScope>()
+    const access: PrincipalWorkspaceAccess | undefined = workspaceId
+      ? {
+          ...(auditGrant ? { audit: { permission: auditGrant } } : {}),
+          onRead: (userId, read) => reads.set(userId, read),
+          workspaceId,
+        }
+      : undefined
+    const withAccess = (principal: UserPrincipalRef): UserPrincipalRef => {
+      const read = reads.get(principal.userId)
+      if (workspaceId && read) holdWorkspaceAccess(principal, workspaceId, read)
+      return principal
+    }
     if (request.headers.get('authorization')?.startsWith('Desktop ')) {
       return yield* settledStep(() =>
-        resolveDesktopSessionPrincipal(request, database, environment, options.desktopSessionRead)
+        resolveDesktopSessionPrincipal(
+          request,
+          database,
+          environment,
+          options.desktopSessionRead ??
+            (workspaceId
+              ? async (db, lookup, allowedEmails) => {
+                  const read = await resolveDesktopSessionWithMembershipAndScope(
+                    db,
+                    lookup,
+                    workspaceId,
+                    auditGrant ? { allowedEmails, permission: auditGrant } : undefined
+                  )
+                  if (read.session) reads.set(read.session.userId, read.data)
+                  return read.session
+                }
+              : undefined)
+        )
       ).pipe(
         Effect.map((principal) => {
           // Tightening the account allowlist also revokes already-issued desktop sessions.
@@ -184,7 +228,9 @@ function resolvePrincipalEffect(
             ? Object.freeze({
                 clearTemporaryCredential: false,
                 email: principal.email ?? null,
-                principal: Object.freeze({ kind: 'user' as const, userId: principal.userId }),
+                principal: withAccess(
+                  Object.freeze({ kind: 'user' as const, userId: principal.userId })
+                ),
                 sessionRotated: false,
                 temporary: false,
               })
@@ -247,14 +293,14 @@ function resolvePrincipalEffect(
       }
       const principal = yield* resolveOrProvisionDesktopPrincipalEffect(
         authentication,
-        desktopPrincipalMapping(dependencies.database),
+        desktopPrincipalMapping(dependencies.database, access),
         async () => sameAccount(authentication, await confirmFresh())
       )
       return principal
         ? Object.freeze({
             clearTemporaryCredential: Boolean(credential),
             email: authentication.profile.email ?? null,
-            principal,
+            principal: withAccess(principal),
             sessionId: authentication.session.id,
             sessionRotated: false,
             temporary: false,
@@ -264,11 +310,13 @@ function resolvePrincipalEffect(
     if (credential) {
       if (allowlisted) return null
       const digest = yield* settledStep(() => digestTemporaryCredential(credential))
-      const principal = yield* settledStep(() => resolveTemporaryUserSession(database, digest))
+      const principal = yield* settledStep(() =>
+        resolveTemporaryUserSession(database, digest, undefined, access)
+      )
       if (principal)
         return Object.freeze({
           clearTemporaryCredential: false,
-          principal,
+          principal: withAccess(principal),
           sessionRotated: false,
           temporary: true,
         })

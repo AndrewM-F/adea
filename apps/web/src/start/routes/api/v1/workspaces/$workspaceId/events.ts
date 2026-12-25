@@ -2,10 +2,13 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { Effect } from 'effect'
 import {
   classifyWorkspaceEventsForUser,
+  findWorkspaceMembershipAndEvents,
   listWorkspaceEventsAfter,
   type WorkspaceEventView,
   markEventDispatchesNotified,
   prepareWorkspaceEventsAfter,
+  resolveDesktopSessionWithMembershipAndEvents,
+  resolveDesktopSessionWithMembershipAndScope,
   workspaceEventWindow,
   WORKSPACE_EVENT_PAGE_LIMIT,
 } from '@adea-ai/db'
@@ -19,6 +22,7 @@ import {
   handleDesktopWorkspacePreflight,
   withDesktopWorkspaceCors,
 } from '../../../../../../server/desktop-workspace'
+import { desktopSessionCompanion } from '../../../../../../server/desktop-session-companion'
 import {
   decodeWorkspaceEventCursor,
   encodeWorkspaceEventCursor,
@@ -96,8 +100,12 @@ async function get(
   // The stream's client comes from the request database service (adea#286). The stream itself
   // is not an Effect program: it keeps its ReadableStream lifetime, so the client is read here once.
   const database = await Effect.runPromise(provideRequestDatabase(requestDatabaseClient))
+  const opening = desktopSessionCompanion((db, lookup) =>
+    resolveDesktopSessionWithMembershipAndScope(db, lookup, workspaceId)
+  )
   const resolution = await resolveWorkspacePrincipalAtEdge(request, {
     database,
+    desktopSessionRead: opening.desktopSessionRead,
     environment: runtimeEnvironment(),
   })
   if (!resolution) return workspaceUnavailableResponse(request, 401)
@@ -108,7 +116,7 @@ async function get(
     resolution.principal,
     'workspace.events.read',
     workspaceId,
-    { database }
+    { database, membership: opening.for(resolution.principal)?.membership }
   )
   // Unauthorized and unknown workspaces answer identically, so a subscriber
   // cannot probe for another workspace's existence.
@@ -348,18 +356,36 @@ async function get(
         // appended after it is delivered.
         if (Date.now() - lastReauthorize >= STREAM_REAUTHORIZE_MS) {
           lastReauthorize = Date.now()
+          // A quiet stream is most of an open window's database use, so this one read also looks for
+          // news: a desktop session with its membership, any other subscriber's membership alone.
+          const companion = desktopSessionCompanion((db, lookup) =>
+            resolveDesktopSessionWithMembershipAndEvents(db, lookup, workspaceId, lastSequence)
+          )
           const current = await resolveWorkspacePrincipalAtEdge(request, {
             database,
+            desktopSessionRead: companion.desktopSessionRead,
             environment: runtimeEnvironment(),
           })
           // A subscriber that left while the principal resolved gets no
           // further database work on its behalf.
           if (stopped()) break
-          const recheck = current
-            ? await authorizeWorkspace(current.principal, 'workspace.events.read', workspaceId, {
+          const read =
+            current &&
+            (companion.for(current.principal) ??
+              (await findWorkspaceMembershipAndEvents(
                 database,
-              })
-            : { allowed: false }
+                workspaceId,
+                current.principal,
+                lastSequence
+              )))
+          if (stopped()) break
+          const recheck =
+            current && read
+              ? await authorizeWorkspace(current.principal, 'workspace.events.read', workspaceId, {
+                  database,
+                  membership: read.membership,
+                })
+              : { allowed: false }
           if (stopped()) break
           const outcome = revalidationOutcome(
             current ? { principalId: current.principal.userId } : null,
@@ -369,6 +395,12 @@ async function get(
           if (outcome.state === 'terminate') {
             send(drainingFrame(outcome.reason))
             break
+          }
+          // News is read at once below; no news is the empty poll that would have come next.
+          if (read?.eventsWaiting) nextPollAt = Date.now()
+          else {
+            emptyPolls += 1
+            nextPollAt = Date.now() + pollDelay()
           }
         }
 

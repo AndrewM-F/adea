@@ -37,6 +37,7 @@ import {
   relayManagerChoice,
   revokeRelaySessionKey,
   setRelayDeviceManager,
+  sharedContentKeyWraps,
   verifiedRelayKeyring,
   type KeyringInput,
 } from '../shell/src/pi-device/relay-keyring'
@@ -515,6 +516,42 @@ describe("the shell's minute loops share one keyring read (adea#292, Workers Fre
       await verifiedRelayKeyring(plain)
       await verifiedRelayKeyring(plain)
       expect(reads).toBe(before + 3)
+    } finally {
+      w.cleanup()
+    }
+  })
+
+  test("the shared read brings this machine's content key wraps, until a publication", async () => {
+    const w = await world()
+    try {
+      const contentKeyRecipient = `dpk_${'a'.repeat(32)}`
+      const asked: string[] = []
+      let serves = true
+      const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+        const { pathname, searchParams } = new URL(url)
+        const response = await w.cloud.fetchImpl(url, init)
+        if (!pathname.endsWith('/relay/keyring') || init.method === 'PUT') return response
+        asked.push(searchParams.get('recipient') ?? 'plain')
+        const body = (await response.json()) as object
+        return Response.json(serves ? { ...body, wraps: [{ ckv: 1 }] } : body)
+      }) as typeof fetch
+      const loop: KeyringInput = {
+        ...w.genesis,
+        fetchImpl,
+        shareKeyringReads: true,
+        contentKeyRecipient,
+      }
+      expect(await sharedContentKeyWraps(loop)).toBeUndefined()
+      await verifiedRelayKeyring(loop)
+      expect(await sharedContentKeyWraps(loop)).toEqual([{ ckv: 1 }])
+      expect(asked).toEqual([contentKeyRecipient])
+      // A publication by another part of this machine, which shares nothing, forgets the read too.
+      await twoManagers({ ...w, genesis: { ...w.genesis, fetchImpl } })
+      expect(await sharedContentKeyWraps(loop)).toBeUndefined()
+      // An older server sends none: the caller asks the content key route.
+      serves = false
+      expect((await verifiedRelayKeyring(loop)).revision).toBe(4)
+      expect(await sharedContentKeyWraps(loop)).toBeUndefined()
     } finally {
       w.cleanup()
     }

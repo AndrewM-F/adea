@@ -126,7 +126,7 @@ function WorkspaceTarget(props: { workspace: WorkspaceSummary; onChange: () => v
       data-slot="settings-workspace-target-band"
     >
       <div
-        class="flex items-center gap-3 rounded-lg border border-border bg-muted px-3 py-2"
+        class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-muted px-3 py-2"
         data-slot="settings-workspace-target"
       >
         <WorkspaceIdentityMark
@@ -135,12 +135,18 @@ function WorkspaceTarget(props: { workspace: WorkspaceSummary; onChange: () => v
           name={props.workspace.name}
           size="sm"
         />
-        <span class="min-w-0 flex-1 truncate">
+        <span class="min-w-0 flex-1 basis-40 truncate" title={props.workspace.name}>
           <Text as="span" variant="label">
             Settings for {props.workspace.name}
           </Text>
         </span>
-        <Button type="button" variant="outline" size="sm" onClick={() => props.onChange()}>
+        <Button
+          class="ms-auto"
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => props.onChange()}
+        >
           Change workspace
         </Button>
       </div>

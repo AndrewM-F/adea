@@ -118,7 +118,7 @@ describe('terminal fullscreen TUI defaults', () => {
     const claude = harnessTerminalFullscreenDefaults('claude-code')
     expect(
       harnessCommandLine({ executable: '/opt/bin/claude', args: claude.args, env: claude.env })
-    ).toBe('env CLAUDE_CODE_NO_FLICKER=1 /opt/bin/claude')
+    ).toBe('CLAUDE_CODE_NO_FLICKER=1 /opt/bin/claude')
 
     const agy = harnessTerminalFullscreenDefaults('antigravity')
     expect(harnessCommandLine({ executable: '/opt/bin/agy', args: agy.args, env: agy.env })).toBe(

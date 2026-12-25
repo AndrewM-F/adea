@@ -91,6 +91,11 @@ export type KeyringInput = Readonly<{
    * in the last `RELAY_KEYRING_SHARE_MS` (the shell's minute loops set it; see there).
    */
   shareKeyringReads?: boolean
+  /**
+   * This device's keyring key id (`dpk_…`): a plain keyring read then also asks for the content key
+   * wraps addressed to it, which {@link sharedContentKeyWraps} hands to the round that shares it.
+   */
+  contentKeyRecipient?: string
 }>
 
 /** Reports the refusing step, then refuses. */
@@ -1041,6 +1046,7 @@ type RelayKeyringAnswer = {
   keyring?: unknown
   denial?: unknown
   revisions?: unknown
+  wraps?: unknown
 } | null
 
 /** Shared reads per transport (the injected `fetchImpl`, else the global fetch), then per key. */
@@ -1059,12 +1065,31 @@ function sharedKeyringReadsOf(input: KeyringInput) {
   return reads
 }
 
-const sharedKeyringKey = (input: KeyringInput) =>
-  `${input.cloudOrigin}\n${input.workspaceId}\n${input.session.sessionId}\n${input.session.credential}`
+const sharedKeyringScope = (input: KeyringInput) =>
+  `${input.cloudOrigin}\n${input.workspaceId}\n${input.session.sessionId}\n${input.session.credential}\n`
 
-/** Drops the shared plain keyring read of this workspace and session; see `RELAY_KEYRING_SHARE_MS`. */
+const sharedKeyringKey = (input: KeyringInput) =>
+  `${sharedKeyringScope(input)}${input.contentKeyRecipient ?? ''}`
+
+/** Drops the shared plain keyring reads of this workspace and session; see `RELAY_KEYRING_SHARE_MS`. */
 export function forgetSharedRelayKeyringRead(input: KeyringInput): void {
-  sharedKeyringReadsOf(input).delete(sharedKeyringKey(input))
+  const reads = sharedKeyringReadsOf(input)
+  // Whichever wraps a read asked for, its keyring is the one that changed.
+  for (const key of reads.keys()) if (key.startsWith(sharedKeyringScope(input))) reads.delete(key)
+}
+
+/**
+ * The content key wraps that came with this round's shared keyring read, as `relay/content-keys`
+ * serves them; undefined when there was no such read or Adea did not send them (an older server),
+ * and the caller then asks that route.
+ */
+export async function sharedContentKeyWraps(
+  input: KeyringInput
+): Promise<readonly unknown[] | undefined> {
+  const shared = sharedKeyringReadsOf(input).get(sharedKeyringKey(input))
+  if (!shared || Date.now() - shared.at >= RELAY_KEYRING_SHARE_MS) return undefined
+  const wraps = (await shared.answer.catch(() => null))?.wraps
+  return Array.isArray(wraps) ? wraps : undefined
 }
 
 async function readRelayKeyring(
@@ -1098,6 +1123,8 @@ async function fetchRelayKeyring(
   const url = new URL(`${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring`)
   if (requestId) url.searchParams.set('approvalRequest', requestId)
   if (after !== undefined) url.searchParams.set('after', String(after))
+  if (input.contentKeyRecipient && !requestId && after === undefined)
+    url.searchParams.set('recipient', input.contentKeyRecipient)
   const response = await cloudFetch(input.fetchImpl)(url.toString(), {
     method: 'GET',
     headers: desktopHeaders(input),

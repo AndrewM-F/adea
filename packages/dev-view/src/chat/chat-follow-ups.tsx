@@ -89,7 +89,7 @@ export function ChatFollowUps(props: { binding: FollowUpsBinding }): JSX.Element
             <QueueFollowUps items={items()} />
             <Show when={snapshot().items.length > 0}>
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-muted-foreground">
-                <p class="m-0 min-w-0 flex-1" data-chat-follow-up-status="" role="status">
+                <p class="m-0 min-w-0 flex-1 basis-40" data-chat-follow-up-status="" role="status">
                   {followUpDeliveryText(snapshot())}
                 </p>
                 <Show when={canDeliverNext(snapshot())}>

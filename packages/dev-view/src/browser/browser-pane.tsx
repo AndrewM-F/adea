@@ -1574,6 +1574,14 @@ export function BrowserPane(props: BrowserPaneProps) {
     { key: 'browser-annotation-error' }
   )
 
+  createNoticeToast(
+    () => {
+      const result = annotationResult()
+      return result && describeAnnotationResult(result)
+    },
+    { key: 'browser-annotation-result', tone: 'success' }
+  )
+
   const activeInspectionResult = () => {
     const result = inspectionResult()
     const lane = activeLane()
@@ -1949,19 +1957,6 @@ export function BrowserPane(props: BrowserPaneProps) {
                 />
               </div>
             </Show>
-            <p
-              class={
-                annotationResult()
-                  ? 'dev-browser__inspection-result dev-browser__annotation-result'
-                  : 'sr-only'
-              }
-              role="status"
-              aria-label={annotationResult() ? 'Annotation result' : undefined}
-            >
-              <Show when={annotationResult()}>
-                {(shown) => <>{describeAnnotationResult(shown())}</>}
-              </Show>
-            </p>
           </section>
         )}
       </Show>
@@ -2113,7 +2108,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                     }}
                   >
                     <span class="dev-browser__row-main">
-                      <span>{row.processName ?? 'Listening'}</span>
+                      <span class="truncate">{row.processName ?? 'Listening'}</span>
                       <span class="dev-browser__row-meta">
                         {row.host}:{row.port} · {row.owner}
                         {row.health === 'stale' ? ' · stale' : ''}
@@ -2144,7 +2139,10 @@ export function BrowserPane(props: BrowserPaneProps) {
                 {(target) => (
                   <div class="dev-browser__row">
                     <span class="dev-browser__row-main">
-                      <span class={target.title ? undefined : 'dev-browser__target-url'}>
+                      <span
+                        class={target.title ? 'truncate' : 'dev-browser__target-url'}
+                        title={target.title || undefined}
+                      >
                         {target.title || target.url}
                       </span>
                       <span class="dev-browser__row-meta">{target.type}</span>
@@ -2166,7 +2164,9 @@ export function BrowserPane(props: BrowserPaneProps) {
                   onClick={() => setPicking((on) => !on)}
                 >
                   <MousePointerClick aria-hidden="true" />
-                  {picking() ? 'Click an element on the page' : 'Select an element'}
+                  <span class="min-w-0 truncate">
+                    {picking() ? 'Click an element on the page' : 'Select an element'}
+                  </span>
                 </Button>
               </div>
               <div
@@ -2408,6 +2408,8 @@ export function BrowserPane(props: BrowserPaneProps) {
                           type="button"
                           variant="outline"
                           size="sm"
+                          class="max-w-full"
+                          title={`${row.processName ?? 'Dev server'} · ${row.host}:${row.port}`}
                           onClick={() => {
                             const request = portNavigationRequest(row)
                             if (!request) return
@@ -2415,7 +2417,10 @@ export function BrowserPane(props: BrowserPaneProps) {
                             void dispatchNavigation(request)
                           }}
                         >
-                          {row.processName ?? 'Dev server'} · {row.host}:{row.port}
+                          <span class="min-w-0 truncate">{row.processName ?? 'Dev server'}</span>
+                          <span class="shrink-0">
+                            · {row.host}:{row.port}
+                          </span>
                         </Button>
                       )}
                     </For>

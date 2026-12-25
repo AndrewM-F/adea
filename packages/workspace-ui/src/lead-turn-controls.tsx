@@ -28,6 +28,7 @@ import {
   leadTurnFunding,
   fundingRefreshAt,
   payerWindowEnd,
+  runningTurnFunding,
   sameFundingDisclosure,
   type LeadTurnView,
 } from './lead-turn-state'
@@ -150,8 +151,9 @@ export function LeadTurnControls(props: {
       progress: (scope, intentId, cursor) =>
         props.client.getLeadTurnProgress(scope.workspaceId, intentId, cursor),
       prepare: (scope, intentId) => props.client.prepareLeadTurn(scope.workspaceId, intentId),
-      funding: (scope, binding) =>
-        props.client.getModelSelectionFunding(scope.workspaceId, binding),
+      funding: runningTurnFunding((scope, binding) =>
+        props.client.getModelSelectionFunding(scope.workspaceId, binding)
+      ),
       start: (scope, intentId) => props.client.dispatchLeadTurn(scope.workspaceId, intentId),
       cancel: (scope, intentId) => props.client.cancelLeadTurn(scope.workspaceId, intentId),
     },

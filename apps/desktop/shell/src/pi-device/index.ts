@@ -251,6 +251,8 @@ export const PAIRING_RECHECK_MS = 60 * 60_000
  * most this often, so a revoke is seen at once and a network outage does not hammer Adea.
  */
 export const PAIRING_REFUSED_RECHECK_MS = 60_000
+/** How long a machine Adea has no name for is not asked about again, for the grants list. */
+const UNNAMED_DEVICE_RETRY_MS = 15 * 60_000
 /**
  * A signed-in machine whose hosted pairing failed (Adea unreachable, or refused for now) serves
  * on its device-local pairing and pairs again on its own: first after this long, then twice as
@@ -1041,6 +1043,16 @@ export function createPiDeviceManager(
     // them, now and every membership round, so a rotation reaches the host without a restart.
     // The keyring is read first, so wraps from a manager added since are accepted.
     // Grants listed under a key's code take the machine's name, or say whose session it is.
+    // A machine Adea lists under no name is asked about again only after a while: this runs every
+    // minute, and each ask reads the workspace's machines.
+    const unnamedAt = new Map<string, number>()
+    const grantDeviceName = async (deviceId: string) => {
+      if (now() - (unnamedAt.get(deviceId) ?? -Infinity) < UNNAMED_DEVICE_RETRY_MS) return undefined
+      const name = await relayDeviceName(keyringInput, deviceId)
+      if (name?.trim()) unnamedAt.delete(deviceId)
+      else unnamedAt.set(deviceId, now())
+      return name
+    }
     const nameGrants = () =>
       storedRelayKeyring(keyringStatePath, pairing).then((keyring) =>
         keyring
@@ -1049,17 +1061,24 @@ export function createPiDeviceManager(
               workspaceId: pairing.controlPlaneWorkspaceId,
               keyring,
               principalId: pairing.relay.principalId,
-              deviceName: (deviceId) => relayDeviceName(keyringInput, deviceId),
+              deviceName: grantDeviceName,
             })
           : 0
       )
     // The two minute loops below read the keyring at the same moment; one read from Adea answers
-    // both (`RELAY_KEYRING_SHARE_MS`, adea#292).
-    const loopKeyringInput = { ...keyringInput, shareKeyringReads: true }
+    // both (`RELAY_KEYRING_SHARE_MS`, adea#292), and brings this machine's content key wraps.
+    const loopKeyringInput = ownKeys.then(([contentKeyRecipient]) => ({
+      ...keyringInput,
+      shareKeyringReads: true,
+      ...(contentKeyRecipient ? { contentKeyRecipient } : {}),
+    }))
     const keepWraps = () =>
-      void verifiedRelayKeyring(loopKeyringInput)
+      void loopKeyringInput
+        .then(verifiedRelayKeyring)
         .catch(() => undefined)
-        .then(() => keepHostContentKeyWraps({ ...keyringInput, dataDir: options.dataDir }))
+        .then(async () =>
+          keepHostContentKeyWraps({ ...(await loopKeyringInput), dataDir: options.dataDir })
+        )
         .catch(() => undefined)
         .then(nameGrants)
         .catch(() => undefined)
@@ -1118,7 +1137,8 @@ export function createPiDeviceManager(
     const departures = setInterval(() => {
       if (revoking || answering) return
       revoking = true
-      void revokeDepartures(loopKeyringInput)
+      void loopKeyringInput
+        .then(revokeDepartures)
         .catch(() => 'refused')
         .finally(() => {
           revoking = false

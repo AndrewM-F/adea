@@ -356,7 +356,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
                                   </Show>
                                 }
                               >
-                                {item.name}
+                                <span title={item.name}>{item.name}</span>
                               </ListRowControl>
                             )
                           }}

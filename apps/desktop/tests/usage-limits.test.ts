@@ -1046,6 +1046,39 @@ describe('API credit and token-plan providers', () => {
     })
   })
 
+  test('a read refuses a redirected answer, with a sign-in and with a key', async () => {
+    const home = tempDir()
+    write(join(home, '.claude', '.credentials.json'), {
+      claudeAiOauth: { accessToken: 'claude-token', expiresAt: NOW + 3_600_000 },
+    })
+    write(join(home, '.pi', 'agent', 'auth.json'), { deepseek: { key: 'fixture-key' } })
+    const asked: Array<{ host: string; redirect?: string }> = []
+    const network = spyOn(globalThis, 'fetch').mockImplementation((async (
+      url: string,
+      init?: RequestInit
+    ) => {
+      asked.push({ host: new URL(url).host, redirect: init?.redirect })
+      return Response.json({ balance_infos: [{ currency: 'USD', total_balance: '12.50' }] })
+    }) as unknown as typeof fetch)
+    try {
+      const host = createUsageLimitsHost({
+        stateDir: join(home, 'data', 'usage'),
+        home,
+        platform: 'linux',
+        env: {},
+        now: () => NOW,
+        findCli: () => undefined,
+      })
+      await host.connect('claude', true)
+      await host.connect('deepseek', true)
+      const hosts = new Set(asked.map((request) => request.host))
+      expect(hosts).toEqual(new Set(['api.anthropic.com', 'api.deepseek.com']))
+      expect(asked.every((request) => request.redirect === 'error')).toBe(true)
+    } finally {
+      network.mockRestore()
+    }
+  })
+
   test('does not read harness auth files or provider environment values before Connect', async () => {
     const home = tempDir()
     const pi = join(home, '.pi', 'agent', 'auth.json')

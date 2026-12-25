@@ -16,6 +16,7 @@
 
 .dev-browser__chrome {
   display: flex;
+  flex: none;
   min-height: 2.25rem;
   flex-wrap: wrap;
   align-items: center;
@@ -36,8 +37,9 @@
 /* The address reads centred, like Zed's; the site menu sits inside the field's left edge. */
 .dev-browser__url > input {
   width: 100%;
-  padding-inline: 1.75rem;
+  padding-inline: calc(1.75rem * var(--font-ui-scale, 1));
   text-align: center;
+  text-overflow: ellipsis;
 }
 
 .dev-browser__url > input:focus {
@@ -53,7 +55,7 @@
 
 /* The free-size bar under the address: device, width × height, then the zoom at the far end. */
 .dev-browser__free-size input[type='number'] {
-  width: 5rem;
+  width: calc(5rem * var(--font-ui-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -66,6 +68,12 @@
   border-block-end: 1px solid var(--border);
   color: var(--muted-foreground);
   font-size: var(--text-2xs);
+}
+
+.dev-browser__identity > svg {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
 }
 
 .dev-browser__identity strong {
@@ -97,6 +105,7 @@
 
 .dev-browser__tools {
   display: flex;
+  flex: none;
   min-height: 2rem;
   flex-wrap: wrap;
   align-items: center;
@@ -108,7 +117,8 @@
 .dev-browser__viewport {
   position: relative;
   display: flex;
-  min-height: 8rem;
+  /* A tool or the cookie import opened in a short pane may take most of it. */
+  min-height: min(8rem, 25%);
   flex: 1 1 auto;
   align-items: flex-start;
   justify-content: center;
@@ -176,7 +186,10 @@
   display: grid;
   width: 100%;
   height: 100%;
-  place-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: safe center;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   justify-items: center;
   gap: 0.5rem;
   padding: 1rem;
@@ -186,6 +199,8 @@
 .dev-browser__blank {
   display: flex;
   max-width: 24rem;
+  width: 100%;
+  min-width: 0;
   flex-direction: column;
   align-items: center;
   gap: 0.5rem;
@@ -234,6 +249,21 @@
   flex-direction: column;
 }
 
+/* A computer-use lane's actions are long: they drop under its name instead of
+   squeezing it, and a capability's missing piece reads in full. */
+.dev-computeruse .dev-browser__row {
+  flex-wrap: wrap;
+}
+
+.dev-computeruse .dev-browser__row-main {
+  flex-basis: calc(10rem * var(--font-ui-scale, 1));
+}
+
+.dev-computeruse .dev-browser__row-meta {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 /* The device-kind icon rides the row at the same 1rem size as every other
    dev-view row surface; lucide's 24px default inflated the row past its
    Start/Stop controls and left them visibly short against the content. */
@@ -260,11 +290,6 @@
   font-size: var(--text-code);
 }
 
-.dev-browser__annotation-result {
-  font-family: var(--font-content, var(--font-sans));
-  font-size: var(--text-content);
-}
-
 .dev-browser__target-url {
   overflow-wrap: anywhere;
   font-family: var(--font-code, var(--font-mono));
@@ -286,6 +311,16 @@
   gap: 0.5rem;
   padding: 0.25rem 0.5rem;
   border-block-end: 1px solid var(--border);
+}
+
+/* A request's address or a stack frame is one long word: it wraps instead of widening the list. */
+.dev-browser__diagnostic > span:not(.dev-browser__row-meta) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dev-browser__diagnostics .dev-browser__row-meta {
+  flex: none;
 }
 
 .dev-browser__diagnostic[data-level='error'] {
@@ -350,13 +385,6 @@
   flex: 1 1 0;
 }
 
-/* A simulator's full name reads on as many lines as it needs instead of "iPhone 1…". */
-.dev-devices__list [data-slot='list-row-label'] > span:first-child {
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: break-word;
-}
-
 /* A long action ("Start responsive session") wraps inside its button instead of running out of it. */
 .dev-devices__list .dev-browser__actions > button {
   max-width: 100%;
@@ -374,6 +402,10 @@
   padding: 0.125rem 0.25rem;
 }
 
+.dev-browser__actions > button {
+  max-width: 100%;
+}
+
 .dev-browser__cookies {
   display: flex;
   flex-direction: column;
@@ -381,6 +413,27 @@
   overflow: auto;
   border-block-start: 1px solid var(--border);
   font-size: var(--text-xs);
+}
+
+/* In a narrow pane a profile's name keeps the row and its buttons go under it. */
+.dev-browser__cookies > * {
+  flex: none;
+}
+
+.dev-browser__cookies :is(.dev-browser__row, .dev-browser__diagnostic) {
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.dev-browser__cookies .dev-browser__row-meta {
+  max-width: 100%;
+}
+
+.dev-browser__cookies-domain-option {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .dev-browser__cookies-preview {
@@ -428,9 +481,21 @@
  * stylesheet while values stay in signals. */
 .dev-browser__annotate {
   display: flex;
+  min-height: 0;
+  flex: 0 1 auto;
   flex-direction: column;
+  overflow-y: auto;
   gap: 0.25rem;
   padding: 0.125rem 0.5rem 0.375rem;
+}
+
+.dev-browser__annotate > * {
+  flex: none;
+}
+
+/* The frame's guidance wraps: a line of it cut short says nothing. */
+.dev-browser__annotate > .dev-browser__row-meta {
+  white-space: normal;
 }
 
 .dev-browser__annotate-note {
@@ -526,6 +591,9 @@
 /* Send to chat: the picker shown when more than one chat or terminal could take a send. */
 .dev-browser__send-pick {
   display: flex;
+  flex: none;
+  max-height: 45%;
+  overflow-y: auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;

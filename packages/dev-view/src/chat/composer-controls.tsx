@@ -40,7 +40,10 @@ function PillFace(props: { icon?: JSX.Element; text: string }) {
   return (
     <>
       {props.icon}
-      <span data-control-label="">{props.text}</span>
+      {/* Bounded like the model pill, so one long name leaves the other pills readable. */}
+      <span data-control-label="" class="max-w-48">
+        {props.text}
+      </span>
     </>
   )
 }
@@ -127,7 +130,7 @@ export function ComposerPill(props: ComposerPillProps): JSX.Element {
               <For each={props.options} keyed={(option) => option.value}>
                 {(option) => (
                   <DropdownMenuRadioItem value={option().value} closeOnSelect>
-                    {option().label}
+                    <span class="truncate">{option().label}</span>
                   </DropdownMenuRadioItem>
                 )}
               </For>

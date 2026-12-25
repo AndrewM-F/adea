@@ -2,6 +2,7 @@ import type { AgentHqApiClient, ApiArtifactPage } from '@adea-ai/api-client'
 import type { AccountDirectoryApiClient } from '@adea-ai/api-client/account-directory'
 import type { AccountDirectoryPageInput } from '@adea-ai/types/account-directory'
 import type { AgentSummary, ArtifactSummary, ChannelSummary, TaskSummary } from '@adea-ai/types'
+import { pageIdle } from '@adea-ai/state/visible-interval'
 import { type QueryClient, type QueryFunctionContext, useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { useMutation, useQueries, useQuery } from './use-query'
@@ -81,11 +82,18 @@ export function settledData<TData>(result: {
 /** How often the account summary polls for workspaces without an open stream. */
 export const ACCOUNT_SUMMARY_REFETCH_INTERVAL_MS = 60_000
 
+/**
+ * A refetch interval ten times slower while nobody has touched the page for ten minutes: a window
+ * left open all night must not spend the hosted database's daily quota on lists nobody reads. The
+ * workspace query client reads the account's lists again as soon as the person is back.
+ */
+export const attendedRefetchInterval = (ms: number) => () => (pageIdle() ? ms * 10 : ms)
+
 export const accountQueryOptions = {
   summary: (client: AgentHqApiClient) => ({
     queryKey: accountQueryKeys.summary,
     queryFn: () => client.accountSummary(),
-    refetchInterval: ACCOUNT_SUMMARY_REFETCH_INTERVAL_MS,
+    refetchInterval: attendedRefetchInterval(ACCOUNT_SUMMARY_REFETCH_INTERVAL_MS),
     refetchOnWindowFocus: true,
   }),
   /** One keyset page of the account-wide Agents directory (M11.03). */

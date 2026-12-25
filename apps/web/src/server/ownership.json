@@ -161,6 +161,7 @@
   "temporary-session.ts": "promise-legacy",
   "uuid-input.ts": "promise-legacy",
   "worker-bindings.ts": "promise-legacy",
+  "workspace-access-read.ts": "promise-legacy",
   "workspace-archive-handler.ts": "boundary-route-helper",
   "workspace-archived-handler.ts": "boundary-route-helper",
   "workspace-authorization.ts": "promise-legacy",

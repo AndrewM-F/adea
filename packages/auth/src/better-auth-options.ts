@@ -100,7 +100,10 @@ export function createBetterAuthOptions({
       // Better Auth checks the schema once per database handle, and every request builds its own
       // handle, so the check would introspect the catalog on every auth request: two of the four
       // statements of a session read. The deploy step migrates the schema before traffic.
-      database: { validateSchema: false },
+      //
+      // `joins` reads a session and its user in one statement (a left join) instead of two: every
+      // cookie request reads its durable session, so the second statement was paid on each one.
+      database: { joins: true, validateSchema: false },
       defaultCookieAttributes: {
         httpOnly: true,
         sameSite: 'lax',

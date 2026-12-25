@@ -174,6 +174,7 @@ import type {
   ApiChannelLeadTurnResponse,
   ApiChannelLeadTurnsResponse,
   ApiAwaitingLeadTurnsResponse,
+  ApiFollowedLeadTurnsResponse,
 } from '../lead-turns'
 
 function taskCommandHeaders(command: ApiTaskCommand): Record<string, string> {
@@ -239,8 +240,11 @@ function machineObserves(turn: ApiLeadTurnStatus) {
 
 /** Unacknowledged sends whose seal a retry reuses; the oldest is forgotten first. */
 const MAX_PENDING_SEALS = 256
-/** How long one read of a live turn's record serves the machine reads that follow it. */
-const LEAD_TURN_RECORD_MS = 15_000
+/**
+ * How long one read of a live turn's record serves the machine reads that follow it: longer than
+ * the 30 s between two polls of a window nobody is using, so those need no other read either.
+ */
+const LEAD_TURN_RECORD_MS = 45_000
 /** How many live turns' records are kept; the oldest is forgotten first, and only read again. */
 const MAX_LEAD_TURN_RECORDS = 32
 
@@ -2759,6 +2763,19 @@ export class AgentHqApiClient {
    */
   async getActiveLeadTurns(workspaceId: string): Promise<ApiAwaitingLeadTurnsResponse> {
     return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns?state=active`)
+  }
+
+  /**
+   * What an open Tasks view polls, in one request: the active turns with their states, and the
+   * latest turn of each of `channelIds` (24 at most).
+   */
+  async getFollowedLeadTurns(
+    workspaceId: string,
+    channelIds: readonly string[]
+  ): Promise<ApiFollowedLeadTurnsResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns?state=active&channelIds=${channelIds.map(encodeURIComponent).join(',')}`
+    )
   }
 
   /**

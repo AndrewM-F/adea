@@ -194,6 +194,7 @@ export {
   type NewUserIdentity,
   resolveTemporaryUserSession,
   type TemporaryUserSessionInput,
+  type PrincipalWorkspaceAccess,
   type TemporaryUserSessionRecord,
 } from './identity'
 export {
@@ -265,7 +266,9 @@ export {
   type StoredDesktopAuthorizationCode,
   type StoredDesktopSession,
 } from './desktop-auth'
+export { type WorkspaceGrantAudit } from './workspace-grant-audit'
 export {
+  resolveDesktopSessionWithMembershipAndEvents,
   resolveDesktopSessionWithMembershipAndScope,
   resolveDesktopSessionWithRoster,
   type DesktopSessionWith,
@@ -527,10 +530,12 @@ export {
   createWorkspaceWithOwner,
   ensureBootstrapWorkspaces,
   findWorkspaceMembership,
+  findWorkspaceMembershipAndEvents,
   getWorkspaceForUser,
   listWorkspacesForUser,
   reorderWorkspaces,
   recordWorkspaceAuthorizationDecision,
+  type WorkspaceAuthorizationRecord,
   removeWorkspaceMembership,
   reopenWorkspace,
   updateWorkspace,
@@ -598,6 +603,8 @@ export {
   listAwaitingLeadTurnsForUser,
   listRecentLeadTurnsForChannel,
   MAX_AWAITING_LEAD_TURNS,
+  MAX_FOLLOWED_LEAD_CHANNELS,
+  readFollowedLeadTurns,
   MAX_RECENT_LEAD_TURNS,
   parseHandoffTarget,
   type HandoffTarget,
@@ -676,6 +683,7 @@ export {
   deleteMessage,
   editMessage,
   getChannelForUser,
+  readChannelKind,
   getMessageForUser,
   listChannelsForUser,
   listChannelsForUserPage,

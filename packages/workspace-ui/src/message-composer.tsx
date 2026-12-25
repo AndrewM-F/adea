@@ -468,7 +468,7 @@ export function MessageComposer(props: {
               {(agent) => (
                 <ComposerMenuItem type="button" onClick={() => insertMention(agent)}>
                   <AtSign aria-hidden="true" />
-                  {agent.name}
+                  <span class="truncate">{agent.name}</span>
                 </ComposerMenuItem>
               )}
             </For>

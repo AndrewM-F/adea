@@ -428,9 +428,9 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                       >
                         <ItemTitle title={row.canonicalRoot}>
                           <span class="flex min-w-0 items-baseline gap-2">
-                            <span class="shrink-0">{repoBaseName(row.canonicalRoot)}</span>
+                            <span class="truncate">{repoBaseName(row.canonicalRoot)}</span>
                             <Show when={row.record?.remote}>
-                              <span class="min-w-0 truncate text-xs font-normal text-muted-foreground">
+                              <span class="min-w-1/4 flex-1 truncate text-xs font-normal text-muted-foreground">
                                 {row.record?.remote?.displayUrl}
                                 <Show when={row.record?.defaultRef}>
                                   {' '}
@@ -643,37 +643,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                         variant="outline"
                         data-project-id={project.id}
                         trailing={
-                          <Show
-                            when={!pending()}
-                            fallback={
-                              <div
-                                class="flex flex-wrap items-center gap-1.5"
-                                role="group"
-                                aria-label={`Confirm ${archived() ? 'unarchiving' : 'archiving'} ${name()}`}
-                              >
-                                <Text variant="caption">
-                                  {archived() ? 'Unarchive this project?' : 'Archive this project?'}
-                                </Text>
-                                <Button
-                                  type="button"
-                                  variant={archived() ? 'outline' : 'destructive'}
-                                  size="sm"
-                                  disabled={busy() !== ''}
-                                  onClick={() => confirmArchive(project.id)}
-                                >
-                                  {archived() ? 'Unarchive' : 'Archive'}
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => setState(cancelPendingArchive(state()))}
-                                >
-                                  Keep
-                                </Button>
-                              </div>
-                            }
-                          >
+                          <Show when={!pending()}>
                             <Button
                               type="button"
                               variant="outline"
@@ -686,7 +656,37 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                           </Show>
                         }
                       >
-                        <ItemTitle>{name()}</ItemTitle>
+                        <ItemTitle title={name()}>{name()}</ItemTitle>
+                        {/* Under the name, not beside it: the question and its answers would
+                            leave a narrow row no room to say which project they are about. */}
+                        <Show when={pending()}>
+                          <div
+                            class="flex flex-wrap items-center gap-1.5"
+                            role="group"
+                            aria-label={`Confirm ${archived() ? 'unarchiving' : 'archiving'} ${name()}`}
+                          >
+                            <Text variant="caption">
+                              {archived() ? 'Unarchive this project?' : 'Archive this project?'}
+                            </Text>
+                            <Button
+                              type="button"
+                              variant={archived() ? 'outline' : 'destructive'}
+                              size="sm"
+                              disabled={busy() !== ''}
+                              onClick={() => confirmArchive(project.id)}
+                            >
+                              {archived() ? 'Unarchive' : 'Archive'}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setState(cancelPendingArchive(state()))}
+                            >
+                              Keep
+                            </Button>
+                          </div>
+                        </Show>
                       </ItemGroupEntry>
                     )
                   }}

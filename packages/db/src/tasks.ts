@@ -31,7 +31,11 @@ import {
 } from './project-access'
 import { taskExecutionFromAttempts } from './task-execution'
 import type { WorkspaceEventType } from './event-contract'
-import { appendWorkspaceEvent, lockWorkspaceEventSequence } from './transactions'
+import {
+  appendWorkspaceEvent,
+  appendWorkspaceEvents,
+  lockWorkspaceEventSequence,
+} from './transactions'
 import {
   agents,
   artifacts,
@@ -1294,35 +1298,51 @@ export async function recordLeadJobTasks(
     const existing = new Map(
       (await recorded(transaction)).map((row) => [row.leadDelegationId!, row])
     )
+    // A turn that starts eight jobs is one insert and one append of its events, not four statements
+    // a job. Events keep the order the jobs were observed in.
+    const unseen = observed.filter((job) => !existing.has(job.delegationId))
+    const inserted = unseen.length
+      ? await transaction
+          .insert(tasks)
+          .values(
+            unseen.map((job) => {
+              const title = leadJobTitle(job)
+              return {
+                agentId: turn.agentId,
+                channelId: turn.channelId,
+                controlPlaneExecutionRef: job.childExecutionId,
+                creatorUserId: principal.userId,
+                kind: 'chore' as const,
+                leadDelegationId: job.delegationId,
+                leadIntentId: intentId,
+                leadJobState: job.state,
+                leadRole: job.role,
+                lifecycleState: leadJobLifecycle(job.state),
+                messageId: turn.messageId,
+                objective: title,
+                projectId: turn.projectId,
+                title,
+                workspaceId,
+              }
+            })
+          )
+          .onConflictDoNothing({ target: [tasks.workspaceId, tasks.leadDelegationId] })
+          .returning({
+            delegationId: tasks.leadDelegationId,
+            id: tasks.id,
+            version: tasks.version,
+          })
+      : []
+    const created = new Map(inserted.map((row) => [row.delegationId!, row]))
     const events: { eventType: WorkspaceEventType; taskId: string; version: number }[] = []
     for (const job of observed) {
       const row = existing.get(job.delegationId)
       const target = leadJobLifecycle(job.state)
       if (!row) {
-        const title = leadJobTitle(job)
-        const [created] = await transaction
-          .insert(tasks)
-          .values({
-            agentId: turn.agentId,
-            channelId: turn.channelId,
-            controlPlaneExecutionRef: job.childExecutionId,
-            creatorUserId: principal.userId,
-            kind: 'chore',
-            leadDelegationId: job.delegationId,
-            leadIntentId: intentId,
-            leadJobState: job.state,
-            leadRole: job.role,
-            lifecycleState: target,
-            messageId: turn.messageId,
-            objective: title,
-            projectId: turn.projectId,
-            title,
-            workspaceId,
-          })
-          .onConflictDoNothing({ target: [tasks.workspaceId, tasks.leadDelegationId] })
-          .returning({ id: tasks.id, version: tasks.version })
-        if (created)
-          events.push({ eventType: 'task.created', taskId: created.id, version: created.version })
+        const task = created.get(job.delegationId)
+        if (!task) continue
+        created.delete(job.delegationId)
+        events.push({ eventType: 'task.created', taskId: task.id, version: task.version })
         continue
       }
       const change = leadJobChange(row, job)
@@ -1349,8 +1369,10 @@ export async function recordLeadJobTasks(
           version: updated.version,
         })
     }
-    for (const event of events)
-      await appendWorkspaceEvent(transaction, {
+    await appendWorkspaceEvents(
+      transaction,
+      workspaceId,
+      events.map((event) => ({
         eventType: event.eventType,
         payload: {
           actorUserId: principal.userId,
@@ -1361,7 +1383,8 @@ export async function recordLeadJobTasks(
           version: event.version,
         },
         workspaceId,
-      })
+      }))
+    )
     return events.length
   })
 }

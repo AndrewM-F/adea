@@ -390,7 +390,7 @@ export function MessagingConnectDialog(
                   <section class="flex flex-col gap-3">
                     <div class="flex min-w-0 items-center gap-3">
                       <ServiceMark serviceId={props.provider} name={name()} />
-                      <span class="truncate text-sm font-medium">
+                      <span class="min-w-0 truncate text-sm font-medium" title={`@${row.username}`}>
                         {row.team ? `@${row.username} in ${row.team}` : `@${row.username}`}
                       </span>
                     </div>

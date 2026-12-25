@@ -254,7 +254,7 @@ export function SignInForm(props: {
               </ToggleGroupItem>
             </ToggleGroup>
 
-            <form class="mt-5 grid gap-4" onSubmit={submit}>
+            <form class="mt-5 grid grid-cols-1 gap-4" onSubmit={submit}>
               <Show when={mode() === 'sign-up'}>
                 <FormField label="Display name" controlId="name">
                   <Input
@@ -312,7 +312,9 @@ export function SignInForm(props: {
                 <Show when={pending()}>
                   <Spinner size="inline" label={false} />
                 </Show>
-                {mode() === 'sign-up' ? 'Create account and continue' : 'Sign in and continue'}
+                <span class="truncate">
+                  {mode() === 'sign-up' ? 'Create account and continue' : 'Sign in and continue'}
+                </span>
               </Button>
             </form>
           </>

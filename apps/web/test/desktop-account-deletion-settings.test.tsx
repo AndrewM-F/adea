@@ -8,6 +8,7 @@ import type { DesktopAccountCheck } from '../src/lib/desktop-account-deletion'
 GlobalRegistrator.register({ url: 'http://127.0.0.1/#settings/account' })
 
 const { render } = await import('@solidjs/web')
+const { Toaster, toast } = await import('@adea-ai/ui/components/ui/toast')
 const { DesktopAccountDeletionSettings } =
   await import('../src/components/desktop-account-deletion-settings')
 
@@ -17,6 +18,7 @@ let openFailure: unknown = null
 let checkResult: DesktopAccountCheck = 'exists'
 
 afterEach(() => {
+  toast.clear()
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
   calls.length = 0
@@ -42,7 +44,15 @@ function mount(busy = false) {
     },
   }
   disposers.push(
-    render(() => <DesktopAccountDeletionSettings busy={busy} deletion={deletion} />, container)
+    render(
+      () => (
+        <>
+          <DesktopAccountDeletionSettings busy={busy} deletion={deletion} />
+          <Toaster />
+        </>
+      ),
+      container
+    )
   )
   return container
 }
@@ -53,8 +63,9 @@ async function settle() {
 
 const button = (container: HTMLElement, label: string) =>
   [...container.querySelectorAll('button')].find((node) => node.textContent?.trim() === label)
-const notice = (container: HTMLElement) =>
-  container.querySelector('[data-desktop-account-deletion-notice]')?.textContent?.trim() ?? ''
+const notice = () =>
+  [...document.querySelectorAll('li[data-opened] [data-slot="toast-title"]')].at(-1)?.textContent ??
+  ''
 
 describe('desktop Delete account settings', () => {
   test('says what happens, then opens the hosted page and waits for the outcome', async () => {
@@ -74,7 +85,7 @@ describe('desktop Delete account settings', () => {
     const container = mount()
     button(container, 'Delete account…')!.click()
     await settle()
-    expect(notice(container)).toBe('ADEA could not open your browser. Nothing was changed.')
+    expect(notice()).toBe('ADEA could not open your browser. Nothing was changed.')
     expect(button(container, 'Delete account…')).toBeDefined()
   })
 
@@ -84,11 +95,11 @@ describe('desktop Delete account settings', () => {
     await settle()
     button(container, 'Check account')!.click()
     await settle()
-    expect(notice(container)).toContain('Not deleted yet')
+    expect(notice()).toContain('Not deleted yet')
     checkResult = 'offline'
     button(container, 'Check account')!.click()
     await settle()
-    expect(notice(container)).toContain('reach your account')
+    expect(notice()).toContain('reach your account')
     expect(calls).toEqual(['open', 'check', 'check'])
   })
 
@@ -99,7 +110,7 @@ describe('desktop Delete account settings', () => {
     await settle()
     button(container, 'Check account')!.click()
     await settle()
-    expect(notice(container)).toBe('')
+    expect(notice()).toBe('')
   })
 
   test('an account switch during the check changes nothing and says so', async () => {
@@ -109,7 +120,7 @@ describe('desktop Delete account settings', () => {
     await settle()
     button(container, 'Check account')!.click()
     await settle()
-    expect(notice(container)).toBe('Account changed. Nothing was deleted.')
+    expect(notice()).toBe('Account changed. Nothing was deleted.')
   })
 
   test('cancel returns to the start; busy disables deleting', async () => {

@@ -141,8 +141,10 @@ export function GuestLinkSettings(props: { client: Relay; workspaceId: string })
               <ul class="flex flex-col gap-1" aria-label="Guest link activity">
                 <For each={current().events}>
                   {(event) => (
-                    <li class="flex min-w-0 items-baseline justify-between gap-3">
-                      <span class="min-w-0 text-sm">{guestLinkEventText(event)}</span>
+                    <li class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3">
+                      <span class="min-w-0 flex-1 basis-56 text-sm wrap-anywhere">
+                        {guestLinkEventText(event)}
+                      </span>
                       <time
                         class="shrink-0 text-sm whitespace-nowrap text-muted-foreground"
                         datetime={event.at}

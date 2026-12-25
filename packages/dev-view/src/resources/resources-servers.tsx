@@ -79,7 +79,9 @@ function ServerRowView(props: { row: ServerRow; actions: ServerActions }) {
       </span>
       <span class="dev-resources__row-main">
         <span class="dev-resources__row-title">
-          <span class="dev-resources__truncate">{row().title}</span>
+          <span class="dev-resources__truncate" title={row().title}>
+            {row().title}
+          </span>
           <Show
             when={
               row().kind === 'foreign' && (row() as { attributionLabel?: string }).attributionLabel
@@ -87,7 +89,9 @@ function ServerRowView(props: { row: ServerRow; actions: ServerActions }) {
           >
             {(label) => (
               <Badge variant="info" size="sm">
-                {label()}
+                <span class="min-w-0 truncate" title={label()}>
+                  {label()}
+                </span>
               </Badge>
             )}
           </Show>
@@ -189,10 +193,12 @@ export function ServersTab(props: {
                   <Show when={group.kind === 'protected'}>
                     <Lock class="dev-resources__icon" aria-hidden="true" />
                   </Show>
-                  <Text as="h3" variant="overline">
+                  <Text as="h3" variant="overline" title={group.title}>
                     {group.title}
                   </Text>
-                  <span class="dev-resources__row-detail">{group.subtitle}</span>
+                  <span class="dev-resources__row-detail" title={group.subtitle}>
+                    {group.subtitle}
+                  </span>
                   <span class="dev-resources__spacer" />
                   <span class="dev-resources__row-detail">{formatSize(group.totalBytes)}</span>
                 </div>

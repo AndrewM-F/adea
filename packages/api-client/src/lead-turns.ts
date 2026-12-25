@@ -149,6 +149,16 @@ export type ApiAwaitingLeadTurn = Readonly<{
  * in all, most recently active conversations first.
  */
 export type ApiAwaitingLeadTurnsResponse = Readonly<{ leadTurns: readonly ApiAwaitingLeadTurn[] }>
+/** One read of everything an open Tasks view follows. */
+export type ApiFollowedLeadTurnsResponse = Readonly<{
+  /** The active turns (`getActiveLeadTurns`), each with the state it is in. */
+  leadTurns: readonly (ApiAwaitingLeadTurn & Readonly<{ state: LeadTurnRuntimeState }>)[]
+  /** Each followed conversation's latest turn, null where it has none; a refused one is left out. */
+  latest: readonly Readonly<{
+    channelId: string
+    turn: Readonly<{ intentId: string; state: LeadTurnRuntimeState }> | null
+  }>[]
+}>
 /**
  * Why the machine left a run `unknown` (undecided), as one word from the Control Plane's fixed
  * list. Never error text. `provider_error` means the model provider could not be reached or its

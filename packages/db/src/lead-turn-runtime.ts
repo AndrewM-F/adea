@@ -1,6 +1,6 @@
 import { leadPublicationRefusals } from './schema/lead-publication-refusals'
 import { createHash } from 'node:crypto'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm'
 import type {
   GroupCompletedJob,
   GroupPublicationDecision,
@@ -15,7 +15,9 @@ import { createRuntimeResultMessage } from './conversations'
 import { parseRequestedPayer, parseRequestedRoleModelSelections } from './lead-model-selections'
 import { assertLeadTurnNotFenced } from './lead-turn-rollback'
 import {
+  directDispatchedTurnProof,
   readDirectLeadTurnAtOnce,
+  recentDirectLeadTurnsAtOnce,
   withAuthorizedLeadTurn,
   withHistoricalLeadTurn,
   withRecentLeadTurnsForChannel,
@@ -167,7 +169,7 @@ function leadTurnAuthority(
   }
 }
 
-export function resolveLeadTurnAuthority(
+export async function resolveLeadTurnAuthority(
   database: AgentHqDatabase,
   workspaceId: string,
   intentId: string,
@@ -178,6 +180,8 @@ export function resolveLeadTurnAuthority(
     intent: typeof leadTurnIntents.$inferSelect,
     controlPlaneWorkspaceId: string
   ) => leadTurnAuthority(workspaceId, intent, controlPlaneWorkspaceId)
+  const direct = await readDirectLeadTurnAtOnce(database, workspaceId, intentId, principal, purpose)
+  if (direct) return authority(direct.intent, direct.controlPlaneWorkspaceId)
   return purpose === 'effect'
     ? withAuthorizedLeadTurn(
         database,
@@ -219,13 +223,15 @@ async function readStoredRuntime(
  * group cancellation, or `effect` for the actor's prepare and dispatch. Each keeps its own
  * boundary check; no other purpose reaches a group.
  */
-export function readLeadTurnRuntime(
+export async function readLeadTurnRuntime(
   database: AgentHqDatabase,
   workspaceId: string,
   intentId: string,
   principal: UserPrincipalRef,
   purpose: LeadTurnAuthorityPurpose = 'read'
 ) {
+  const direct = await readDirectLeadTurnAtOnce(database, workspaceId, intentId, principal, purpose)
+  if (direct) return direct.runtime && summary(direct.runtime, direct.intent.messageId)
   return purpose === 'effect'
     ? withAuthorizedLeadTurn(database, workspaceId, intentId, principal, true, (tx, intent) =>
         readStoredRuntime(tx, intent)
@@ -248,7 +254,7 @@ export function readLeadTurnRuntime(
  * one channel lock in one transaction, so a list of N turns costs a fixed handful of statements
  * instead of three proven transactions per turn. A refused turn refuses the list, as before.
  */
-export function readRecentLeadTurnRecords(
+export async function readRecentLeadTurnRecords(
   database: AgentHqDatabase,
   workspaceId: string,
   channelId: string,
@@ -256,6 +262,24 @@ export function readRecentLeadTurnRecords(
   limit: number,
   options: Readonly<{ allowOwnDirectWithoutLead: boolean }> = { allowOwnDirectWithoutLead: true }
 ) {
+  // An open window polls its own conversations: one statement proves and reads them. Anything else,
+  // and a turn whose publication was refused, takes the full proof.
+  const direct = (
+    await recentDirectLeadTurnsAtOnce(
+      database,
+      workspaceId,
+      [channelId],
+      principal,
+      limit,
+      options.allowOwnDirectWithoutLead
+    )
+  ).get(channelId)
+  if (direct && !direct.turns.some((turn) => turn.refused))
+    return direct.turns.map(({ intent, runtime }) => ({
+      authority: leadTurnAuthority(workspaceId, intent, direct.controlPlaneWorkspaceId),
+      runtime: runtime ? summary(runtime, intent.messageId) : undefined,
+      refusals: [],
+    }))
   return withRecentLeadTurnsForChannel(
     database,
     workspaceId,
@@ -469,7 +493,12 @@ export function markLeadTurnDispatchPending(
     }
   )
 }
-export function observeLeadTurnRuntime(
+/**
+ * Records an observation of a dispatched turn in a direct conversation in one statement, which
+ * proves the turn as it writes (`directDispatchedTurnProof`). Undefined when it wrote nothing: the
+ * turn ended, the binding differs or the proof does not hold, and the full path decides which.
+ */
+async function observeDirectLeadTurnAtOnce(
   database: AgentHqDatabase,
   workspaceId: string,
   intentId: string,
@@ -477,6 +506,54 @@ export function observeLeadTurnRuntime(
   observation: LeadTurnRuntimeBinding &
     Readonly<{ state: LeadTurnObservedState; observedAt: string }>
 ) {
+  if (observation.intentId !== intentId) return undefined
+  const [updated] = await database
+    .update(leadTurnRuntime)
+    .set({
+      state: observation.state,
+      dispatchId: observation.dispatchId,
+      runtimeSessionId: observation.runtimeSessionId,
+      observedAt: new Date(observation.observedAt),
+    })
+    .where(
+      and(
+        eq(leadTurnRuntime.intentId, intentId),
+        eq(leadTurnRuntime.executionId, observation.executionId),
+        eq(leadTurnRuntime.attemptId, observation.attemptId),
+        notInArray(leadTurnRuntime.state, ['completed', 'failed', 'cancelled', 'timed_out']),
+        or(
+          eq(leadTurnRuntime.dispatchId, observation.dispatchId),
+          and(isNull(leadTurnRuntime.dispatchId), eq(leadTurnRuntime.state, 'dispatch_pending'))
+        ),
+        or(
+          isNull(leadTurnRuntime.runtimeSessionId),
+          eq(leadTurnRuntime.runtimeSessionId, observation.runtimeSessionId)
+        ),
+        directDispatchedTurnProof(database, workspaceId, intentId, principal)
+      )
+    )
+    .returning({
+      row: leadTurnRuntime,
+      messageId: sql<string>`(select ${leadTurnIntents.messageId} from ${leadTurnIntents} where ${leadTurnIntents.id} = ${leadTurnRuntime.intentId})`,
+    })
+  return updated && summary(updated.row, updated.messageId)
+}
+export async function observeLeadTurnRuntime(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  intentId: string,
+  principal: UserPrincipalRef,
+  observation: LeadTurnRuntimeBinding &
+    Readonly<{ state: LeadTurnObservedState; observedAt: string }>
+) {
+  const direct = await observeDirectLeadTurnAtOnce(
+    database,
+    workspaceId,
+    intentId,
+    principal,
+    observation
+  )
+  if (direct) return direct
   return withHistoricalLeadTurn(
     database,
     workspaceId,
@@ -835,111 +912,119 @@ export async function publishLeadTurnResult(
     new Date().toISOString()
   )
   try {
+    /** Publishes under the authority of the turn's own actor, whoever's poll brought the answer. */
+    const publishAs = (connection: AgentHqDatabase | AgentHqTransaction, actorUserId: string) =>
+      withAuthorizedLeadTurn(
+        connection,
+        workspaceId,
+        intentId,
+        { kind: 'user', userId: actorUserId },
+        true,
+        async (publicationTx, admitted, trigger) => {
+          const [row] = await publicationTx
+            .select()
+            .from(leadTurnRuntime)
+            .where(eq(leadTurnRuntime.intentId, admitted.id))
+            .for('update')
+          if (!row || row.state !== 'completed') throw new Error('PUBLICATION_WITHHELD')
+          assertBinding(row, binding)
+          // The runtime row and canonical channel locks serialize this with refusal retention.
+          const [refused] = await publicationTx
+            .select({ id: leadPublicationRefusals.intentId })
+            .from(leadPublicationRefusals)
+            .where(
+              and(
+                eq(leadPublicationRefusals.intentId, admitted.id),
+                eq(leadPublicationRefusals.subject, 'lead')
+              )
+            )
+          if (refused) throw new Error('PUBLICATION_WITHHELD')
+
+          // A fenced admission never publishes, even for a completed result. The share lock serialises this check
+          // against a concurrent fence on the same admission, and it runs before the grant is consulted.
+          await assertLeadTurnNotFenced(publicationTx, admitted.id, 'share')
+          // Trusted adapter rechecks current selection/payer/grant inside these held canonical locks.
+          await assertCurrentGrant(publicationTx)
+          // The addressed claims are RE-READ here, under the channel lock this
+          // transaction holds, and decided against the roster read under the
+          // same locks. The preflight's snapshot is not authoritative: a
+          // dispatch that waited for the channel lock can bind a legacy claim
+          // to this intent after that snapshot was read, and the claims for
+          // one intent only authorize together when they all agree. Claims
+          // appear only through writers that take the channel lock first, so
+          // what is read here cannot change before this transaction commits.
+          const current = await loadAddressedTurnPublication(
+            publicationTx,
+            workspaceId,
+            admitted.id
+          )
+          // The preflight proved claims existed: none now is not a state to
+          // publish under.
+          if (bound && !current) throw new Error('PUBLICATION_WITHHELD')
+          if (current)
+            await assertAddressedTurnPublication(
+              publicationTx,
+              workspaceId,
+              current,
+              new Date().toISOString()
+            )
+          const digest = createHash('sha256')
+            .update(JSON.stringify({ ...binding, ...body }))
+            .digest('hex')
+          if (row.publishedMessageId) {
+            if (row.publicationDigest !== digest) throw new Error('RUNTIME_RESPONSE_INVALID')
+            // A replayed publication repairs a binding an interrupted first attempt never wrote.
+            await bindAddressedTurnResponse(
+              publicationTx,
+              workspaceId,
+              admitted.id,
+              row.publishedMessageId
+            )
+            return row.publishedMessageId
+          }
+          // In a group several people can ask agents at once, so an addressed turn's answer names
+          // the message it answers. Readers who cannot read that trigger get the reference
+          // redacted by the shared group history projection, never the trigger itself.
+          const replyToMessageId =
+            current && trigger.channelId === admitted.channelId && !trigger.deletedAt
+              ? trigger.id
+              : undefined
+          const message = await createRuntimeResultMessage(
+            publicationTx,
+            workspaceId,
+            admitted.channelId,
+            { kind: 'user', userId: admitted.actorUserId },
+            {
+              sender: { kind: 'agent', agentId: admitted.agentId },
+              ...body,
+              ...(replyToMessageId ? { replyToMessageId } : {}),
+              executionRef: row.executionId,
+              externalSessionRef: row.runtimeSessionId!,
+              idempotencyKey: `lead-result:${admitted.id}`,
+            }
+          )
+          await publicationTx
+            .update(leadTurnRuntime)
+            .set({ publishedMessageId: message.id, publicationDigest: digest })
+            .where(eq(leadTurnRuntime.intentId, admitted.id))
+          await bindAddressedTurnResponse(publicationTx, workspaceId, admitted.id, message.id)
+          return message.id
+        },
+        ADMITTED_RUN
+      )
+    const [turn] = await database
+      .select({ actorUserId: leadTurnIntents.actorUserId })
+      .from(leadTurnIntents)
+      .where(and(eq(leadTurnIntents.id, intentId), eq(leadTurnIntents.workspaceId, workspaceId)))
+    // The actor's own proof, as an effect, is every check a reader's is and more: made once.
+    if (turn?.actorUserId === reader.userId) return await publishAs(database, reader.userId)
     return await withAuthorizedLeadTurn(
       database,
       workspaceId,
       intentId,
       reader,
       false,
-      (tx, intent) =>
-        withAuthorizedLeadTurn(
-          tx,
-          workspaceId,
-          intentId,
-          { kind: 'user', userId: intent.actorUserId },
-          true,
-          async (publicationTx, admitted, trigger) => {
-            const [row] = await publicationTx
-              .select()
-              .from(leadTurnRuntime)
-              .where(eq(leadTurnRuntime.intentId, admitted.id))
-              .for('update')
-            if (!row || row.state !== 'completed') throw new Error('PUBLICATION_WITHHELD')
-            assertBinding(row, binding)
-            // The runtime row and canonical channel locks serialize this with refusal retention.
-            const [refused] = await publicationTx
-              .select({ id: leadPublicationRefusals.intentId })
-              .from(leadPublicationRefusals)
-              .where(
-                and(
-                  eq(leadPublicationRefusals.intentId, admitted.id),
-                  eq(leadPublicationRefusals.subject, 'lead')
-                )
-              )
-            if (refused) throw new Error('PUBLICATION_WITHHELD')
-
-            // A fenced admission never publishes, even for a completed result. The share lock serialises this check
-            // against a concurrent fence on the same admission, and it runs before the grant is consulted.
-            await assertLeadTurnNotFenced(publicationTx, admitted.id, 'share')
-            // Trusted adapter rechecks current selection/payer/grant inside these held canonical locks.
-            await assertCurrentGrant(publicationTx)
-            // The addressed claims are RE-READ here, under the channel lock this
-            // transaction holds, and decided against the roster read under the
-            // same locks. The preflight's snapshot is not authoritative: a
-            // dispatch that waited for the channel lock can bind a legacy claim
-            // to this intent after that snapshot was read, and the claims for
-            // one intent only authorize together when they all agree. Claims
-            // appear only through writers that take the channel lock first, so
-            // what is read here cannot change before this transaction commits.
-            const current = await loadAddressedTurnPublication(
-              publicationTx,
-              workspaceId,
-              admitted.id
-            )
-            // The preflight proved claims existed: none now is not a state to
-            // publish under.
-            if (bound && !current) throw new Error('PUBLICATION_WITHHELD')
-            if (current)
-              await assertAddressedTurnPublication(
-                publicationTx,
-                workspaceId,
-                current,
-                new Date().toISOString()
-              )
-            const digest = createHash('sha256')
-              .update(JSON.stringify({ ...binding, ...body }))
-              .digest('hex')
-            if (row.publishedMessageId) {
-              if (row.publicationDigest !== digest) throw new Error('RUNTIME_RESPONSE_INVALID')
-              // A replayed publication repairs a binding an interrupted first attempt never wrote.
-              await bindAddressedTurnResponse(
-                publicationTx,
-                workspaceId,
-                admitted.id,
-                row.publishedMessageId
-              )
-              return row.publishedMessageId
-            }
-            // In a group several people can ask agents at once, so an addressed turn's answer names
-            // the message it answers. Readers who cannot read that trigger get the reference
-            // redacted by the shared group history projection, never the trigger itself.
-            const replyToMessageId =
-              current && trigger.channelId === admitted.channelId && !trigger.deletedAt
-                ? trigger.id
-                : undefined
-            const message = await createRuntimeResultMessage(
-              publicationTx,
-              workspaceId,
-              admitted.channelId,
-              { kind: 'user', userId: admitted.actorUserId },
-              {
-                sender: { kind: 'agent', agentId: admitted.agentId },
-                ...body,
-                ...(replyToMessageId ? { replyToMessageId } : {}),
-                executionRef: row.executionId,
-                externalSessionRef: row.runtimeSessionId!,
-                idempotencyKey: `lead-result:${admitted.id}`,
-              }
-            )
-            await publicationTx
-              .update(leadTurnRuntime)
-              .set({ publishedMessageId: message.id, publicationDigest: digest })
-              .where(eq(leadTurnRuntime.intentId, admitted.id))
-            await bindAddressedTurnResponse(publicationTx, workspaceId, admitted.id, message.id)
-            return message.id
-          },
-          ADMITTED_RUN
-        ),
+      (tx, intent) => publishAs(tx, intent.actorUserId),
       ADMITTED_RUN
     )
   } catch (error) {

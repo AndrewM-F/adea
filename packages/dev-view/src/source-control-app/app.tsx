@@ -79,6 +79,8 @@ import {
   type ScmProvider,
 } from './model/types'
 import { createSourceControlState, type SourceControlState } from './state'
+// The contextual sidebar's own width rule (`.dev-sidebar`) lives in the Dev view's sheet.
+import '@adea-ai/app-ui/dev-view.css'
 import './source-control-app.css'
 
 export type SourceControlAppProps = Readonly<{
@@ -672,8 +674,10 @@ function ConnectedApp(
         </StatusBarItem>
         <Show when={statusProject()}>
           {(project) => (
-            <StatusBarItem>
-              {project().owner}/{project().name}
+            <StatusBarItem class="min-w-0 shrink">
+              <span class="dev-scm-truncate">
+                {project().owner}/{project().name}
+              </span>
             </StatusBarItem>
           )}
         </Show>
@@ -682,20 +686,26 @@ function ConnectedApp(
         <Show when={statusPr()}>
           {(pr) => (
             <>
-              <StatusBarItem>Head {shortSha(pr().headSha)}</StatusBarItem>
-              <StatusBarItem>
-                Base {pr().baseRef}
-                {pr().baseSha ? ` ${shortSha(pr().baseSha!)}` : ''}
+              <StatusBarItem class="min-w-0 shrink">
+                <span class="dev-scm-truncate">Head {shortSha(pr().headSha)}</span>
+              </StatusBarItem>
+              <StatusBarItem class="min-w-0 shrink">
+                <span class="dev-scm-truncate" title={pr().baseRef}>
+                  Base {pr().baseRef}
+                  {pr().baseSha ? ` ${shortSha(pr().baseSha!)}` : ''}
+                </span>
               </StatusBarItem>
             </>
           )}
         </Show>
         <Show when={!statusPr() && !statusProject()?.remote && statusProject()}>
           {(project) => (
-            <StatusBarItem>
-              {project().openCount === undefined
-                ? `Loading ${termsFor(project().provider).nouns}`
-                : `${project().openCount}${project().openCountMore ? '+' : ''} open ${termsFor(project().provider).nouns}`}
+            <StatusBarItem class="min-w-0 shrink">
+              <span class="dev-scm-truncate">
+                {project().openCount === undefined
+                  ? `Loading ${termsFor(project().provider).nouns}`
+                  : `${project().openCount}${project().openCountMore ? '+' : ''} open ${termsFor(project().provider).nouns}`}
+              </span>
             </StatusBarItem>
           )}
         </Show>
@@ -813,8 +823,12 @@ function ConnectedApp(
               <>
                 <AlertDialogHeader>
                   <AlertDialogTitle>
-                    Update {target().pr.headRef} with{' '}
-                    {target().method === 'rebase' ? 'a rebase' : 'a merge'}?
+                    {/* One line: only the branch name gives way. */}
+                    <span class="flex min-w-0 whitespace-pre" title={target().pr.headRef}>
+                      <span>Update </span>
+                      <span class="dev-scm-truncate">{target().pr.headRef}</span>
+                      <span>{` with ${target().method === 'rebase' ? 'a rebase' : 'a merge'}?`}</span>
+                    </span>
                   </AlertDialogTitle>
                   <AlertDialogDescription>
                     {target().method === 'rebase'

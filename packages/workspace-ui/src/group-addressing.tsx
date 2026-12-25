@@ -58,6 +58,7 @@ import {
 } from './addressed-turn-model'
 import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
+import { AVATAR_GROUP_MAX, AvatarGroupRest } from './conversation-people'
 import { accountPhoto } from './account-profile'
 import type {
   GroupAudienceContext,
@@ -501,14 +502,20 @@ export function GroupAddressingController(props: {
 /** The group header: who is in it, in which workspace, for which audience, and who the next message addresses. */
 export function GroupRoster(props: { addressing: GroupAddressing }) {
   const [managing, setManaging] = createSignal(false)
+  // Past the most the header draws, a count names the rest, so a large group leaves the transcript
+  // its room.
+  const rest = createMemo(() => [
+    ...props.addressing.humans().slice(AVATAR_GROUP_MAX),
+    ...props.addressing.roster().slice(AVATAR_GROUP_MAX),
+  ])
   return (
     <nav
       class="flex min-w-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 pb-1"
       aria-label="People in this conversation"
     >
       {/* Everyone as one overlapping avatar group (shadcn AvatarGroup); names are in the tooltips. */}
-      <ul class="flex items-center -space-x-2" data-avatar-group="">
-        <For each={props.addressing.humans()}>
+      <ul class="flex flex-wrap items-center justify-center -space-x-2" data-avatar-group="">
+        <For each={props.addressing.humans().slice(0, AVATAR_GROUP_MAX)}>
           {(human) => (
             <li
               class="ring-card rounded-full ring-2"
@@ -521,7 +528,7 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
             </li>
           )}
         </For>
-        <For each={props.addressing.roster()}>
+        <For each={props.addressing.roster().slice(0, AVATAR_GROUP_MAX)}>
           {(agent) => {
             const name = () => agent.name ?? `Agent ${agent.agentId.slice(0, 8)}`
             return (
@@ -541,6 +548,14 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
             )
           }}
         </For>
+        <Show when={rest().length > 0}>
+          <AvatarGroupRest
+            count={rest().length}
+            names={rest()
+              .map(({ label }) => label)
+              .join(', ')}
+          />
+        </Show>
       </ul>
       <For
         each={props.addressing
@@ -636,7 +651,10 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
     </Show>
   )
   return (
-    <section aria-label="Address Agents" class="flex flex-col gap-1.5 px-1 pt-3">
+    <section
+      aria-label="Address Agents"
+      class="flex max-h-36 flex-col gap-1.5 overflow-y-auto px-1 pt-3"
+    >
       <Show
         when={
           addressing().roster().length &&
@@ -673,7 +691,7 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
           <Text variant="label">Address</Text>
           <ToggleGroup
             multiple
-            class="flex-wrap"
+            class="max-w-full min-w-0 flex-wrap"
             aria-label="Agents your next message addresses"
             value={[...addressing().recipients()]}
             onChange={(value: string[]) => addressing().setRecipients(value)}
@@ -684,9 +702,11 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
                   value={agent.agentId}
                   variant="outline"
                   size="sm"
+                  class="max-w-full"
+                  title={agent.label}
                   disabled={!addressing().canAsk(agent.agentId)}
                 >
-                  {agent.label}
+                  <span class="truncate">{agent.label}</span>
                 </ToggleGroupItem>
               )}
             </For>
@@ -726,7 +746,11 @@ function IntentRow(props: { addressing: GroupAddressing; intent: AddressingInten
   return (
     <li class="flex flex-col gap-0.5" data-addressing-intent={props.intent.status}>
       <span class="flex flex-wrap items-center gap-2">
-        <Text variant="label">{agent().label}</Text>
+        <Text variant="label" class="max-w-full min-w-0">
+          <span class="block truncate" title={agent().label}>
+            {agent().label}
+          </span>
+        </Text>
         <StatusChip
           tone={props.intent.status === 'pending' ? 'pending' : 'warning'}
           label={props.intent.status === 'pending' ? 'Sending' : 'Not delivered'}
@@ -805,7 +829,11 @@ function TurnRow(props: {
             {props.index + 1} of {props.of}
           </Text>
         </Show>
-        <Text variant="label">{agent().label}</Text>
+        <Text variant="label" class="max-w-full min-w-0">
+          <span class="block truncate" title={agent().label}>
+            {agent().label}
+          </span>
+        </Text>
         <Show when={props.turn.state === 'claimed' && props.requestStatus === 'admitted'}>
           <StatusChip
             tone="info"

@@ -119,11 +119,14 @@ export function NeedsYouWidget() {
           /** Approve and deny draw as a check and a cross; any other set keeps its words. */
           const pair = () => approval.choices.length === 2 && yes() && no()
           return (
-            <div class="flex min-w-0 items-center gap-1">
+            // Worded choices take a line of their own where the title would have no room left.
+            <div class="flex min-w-0 flex-wrap items-center gap-1">
               <ListRow
                 as="button"
                 type="button"
-                class="min-w-0 flex-1 text-start"
+                class={cn('min-w-0 flex-1 text-start', {
+                  'min-w-1/2': approval.choices.length > 0 && !pair(),
+                })}
                 dense
                 tooltip={[approval.who, approval.detail].filter(Boolean).join(' · ')}
                 leading={
@@ -142,17 +145,24 @@ export function NeedsYouWidget() {
               <Show
                 when={pair()}
                 fallback={
-                  <For each={approval.choices}>
-                    {(choice) => (
-                      <Button
-                        size="xs"
-                        variant={choice.primary ? 'default' : 'outline'}
-                        onClick={() => answer(choice.id)}
-                      >
-                        {choice.label}
-                      </Button>
-                    )}
-                  </For>
+                  <Show when={approval.choices.length}>
+                    <span class="ms-auto flex max-w-full min-w-0 flex-wrap justify-end gap-1">
+                      <For each={approval.choices}>
+                        {(choice) => (
+                          <Button
+                            size="xs"
+                            class="max-w-full min-w-0"
+                            variant={choice.primary ? 'default' : 'outline'}
+                            onClick={() => answer(choice.id)}
+                          >
+                            <span class="truncate" title={choice.label}>
+                              {choice.label}
+                            </span>
+                          </Button>
+                        )}
+                      </For>
+                    </span>
+                  </Show>
                 }
               >
                 <ActionButton
@@ -298,7 +308,12 @@ export function RemindersWidget() {
             <div class="group/reminder flex h-7 min-w-0 items-center gap-2.5 px-2">
               <Checkbox
                 class="min-w-0 flex-1 items-center [&>div]:min-w-0"
-                label={<span class="block truncate">{reminder.text}</span>}
+                labelClass="min-w-0"
+                label={
+                  <span class="block truncate" title={reminder.text}>
+                    {reminder.text}
+                  </span>
+                }
                 checked={reminder.done}
                 onChange={(done: boolean) =>
                   setReminders((list) =>
@@ -364,7 +379,7 @@ export function RemindersWidget() {
           >
             <CalendarClock aria-hidden="true" />
           </PopoverTrigger>
-          <PopoverContent class="w-56">
+          <PopoverContent class="w-fit">
             <div class="flex flex-col gap-2">
               <div class="flex gap-1">
                 <Button

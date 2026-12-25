@@ -653,11 +653,23 @@ export function homeUsageSections<T extends UsageAlignable>(
 }
 
 /**
- * How many subscriptions Usage left shows for `rows` visible rows: one per
- * bar, or a full row of gauges each. The header link counts the rest.
+ * How many accounts Usage left shows for `rows` visible rows: one per bar, or a full row of gauges
+ * each. Subscriptions and API credits are listed apart and each shows that many rows. The header
+ * link counts the rest.
  */
-export function homeUsageShown(view: HomeUsageView, count: number, rows: number): number {
-  return view === 'gauges' ? Math.min(count, rows * homeGaugeColumns(count)) : Math.min(count, rows)
+export function homeUsageShown<T extends UsageAlignable>(
+  view: HomeUsageView,
+  items: readonly T[],
+  rows: number
+): number {
+  const sections = homeUsageSections(items)
+  return [sections.subscriptions, sections.apiCredits].reduce((total, section) => {
+    const accounts = (visible: typeof section) => visible.flat().filter(Boolean).length
+    return (
+      total +
+      (view === 'gauges' ? accounts(section.slice(0, rows)) : Math.min(accounts(section), rows))
+    )
+  }, 0)
 }
 
 /** Plan names worth keeping over the provider in a gauge label ("Claude Max" → "Max"). */

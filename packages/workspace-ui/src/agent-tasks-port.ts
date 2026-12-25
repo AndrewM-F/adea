@@ -23,4 +23,4 @@ export type AgentTasksPort = Pick<
   | 'answerLeadQuestion'
   | 'answerLeadApproval'
 > &
-  Partial<Pick<AgentHqApiClient, 'hasLocalAgent' | 'listRuntimeNodes'>>
+  Partial<Pick<AgentHqApiClient, 'getFollowedLeadTurns' | 'hasLocalAgent' | 'listRuntimeNodes'>>

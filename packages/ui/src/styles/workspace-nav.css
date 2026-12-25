@@ -34,8 +34,37 @@
 
 /* A row's name never gives all its room to the actions: a project keeps a few letters of its
    name beside its buttons while they show (hovered, focused, or with its menu open). */
-[role='treeitem'] > span:has(> [data-slot='workspace-nav-name']) {
+[role='treeitem'] > span:has([data-slot='workspace-nav-name']) {
+  /* Contains the visually hidden words after a long name: left to the row, they sit where the
+     unclipped name ends and give the whole sidebar a sideways scroll. */
+  position: relative;
   min-width: 2.5rem;
+}
+
+/* At rest the name comes first: big diff counts and a project's summary give way with an ellipsis instead of squeezing the
+   name out or running past the sidebar's edge. */
+[role='treeitem'] > span:has(.workspace-nav-row-meta[data-meta]) {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.workspace-nav-row-meta[data-meta] {
+  /* Contains the words for assistive technology, which would otherwise widen the sidebar. */
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media not all and (any-pointer: coarse) {
+  [role='treeitem']:not(
+      :hover,
+      :focus-within,
+      [data-row-focus-moving],
+      :has([aria-haspopup][aria-expanded='true'])
+    )
+    > span:has([data-slot='workspace-nav-name']) {
+    min-width: 5rem;
+  }
 }
 
 @media (any-pointer: coarse) {

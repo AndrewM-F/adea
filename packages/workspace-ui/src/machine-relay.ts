@@ -134,6 +134,30 @@ async function loadMachines(input: {
   workspaceId: string
   keyring: AuthorizedSenderKeyring
 }): Promise<RelayMachine[]> {
+  return (await loadMachinesBatch(input))?.machines ?? loadMachinesApart(input)
+}
+
+/**
+ * The machines and the Octy host from the picker's one request, which costs the database half of
+ * what the separate routes do. Null where the server or this member has no such answer: the caller
+ * then reads the routes one by one, which refuse as they always did.
+ */
+async function loadMachinesBatch(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  keyring: AuthorizedSenderKeyring
+}) {
+  const batch = await input.client.readRelayMachines?.(input.workspaceId).catch(() => null)
+  if (!batch?.nodes) return null
+  const { relayMachinesRead } = await import('@adea-ai/api-client/relay-machines')
+  return relayMachinesRead({ ...batch, nodes: batch.nodes }, input.keyring)
+}
+
+async function loadMachinesApart(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  keyring: AuthorizedSenderKeyring
+}): Promise<RelayMachine[]> {
   const { relayMachines, readRelayPresence } = await import('@adea-ai/api-client/relay-machines')
   const [{ nodes }, presence] = await Promise.all([
     input.client.listRuntimeNodes(input.workspaceId),
@@ -359,7 +383,7 @@ export async function readMachineSelection(input: {
   const approval = await session.approval()
   if (approval?.state !== 'approved') return null
   const [machines, host, canInvoke] = await Promise.all([
-    loadMachines({
+    loadMachinesApart({
       client: input.client,
       workspaceId: input.workspaceId,
       keyring: approval.keyring,
@@ -443,13 +467,16 @@ export async function connectMachine(input: {
     onAdea()
     return { historyOpens: true, machines: [], choice: null, synced }
   }
-  const [machines, host, canInvoke] = await Promise.all([
-    loadMachines({
-      client: input.client,
-      workspaceId: input.workspaceId,
-      keyring: approval.keyring,
-    }).catch(() => []),
-    octyHost({ ...input, fallback: input.chosenDeviceId ?? null }),
+  const machinesInput = { client: input.client, workspaceId: input.workspaceId }
+  const [[machines, host], canInvoke] = await Promise.all([
+    loadMachinesBatch({ ...machinesInput, keyring: approval.keyring }).then((batch) =>
+      batch
+        ? ([batch.machines, batch.host ? batch.host.host : (input.chosenDeviceId ?? null)] as const)
+        : Promise.all([
+            loadMachinesApart({ ...machinesInput, keyring: approval.keyring }).catch(() => []),
+            octyHost({ ...input, fallback: input.chosenDeviceId ?? null }),
+          ])
+    ),
     addresserCanInvoke(input.canInvoke),
   ])
   if (!current()) return abandonedConnection()

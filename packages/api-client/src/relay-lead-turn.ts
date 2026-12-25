@@ -27,6 +27,7 @@ import {
   type RelayQueuedPrepare,
 } from './relay-lead.js'
 import { isRecord } from './record.js'
+import { LEAD_OBSERVATION_REFRESH_MS, projectLeadTurnProgress } from './lead-turn-observation.js'
 import {
   relayPreparationIssue,
   relayPreparationRefusal,
@@ -109,6 +110,43 @@ async function settled(calls: SealedCalls) {
     }
   }
   return { answers, refusal }
+}
+
+/** The states a poll re-reads a dispatched turn in; the end of a turn is always relayed. */
+const LIVE_STATES: ReadonlySet<string> = new Set([
+  'starting',
+  'running',
+  'awaiting_input',
+  'cancelling',
+  'unknown',
+])
+const TURN_BINDING = ['dispatchId', 'executionId', 'attemptId', 'runtimeSessionId'] as const
+/** The steps that only read the turn; any other may change what the next read says. */
+const READ_STEPS: ReadonlySet<string> = new Set(['status', 'progress', 'children', 'child-target'])
+/** How many turns' (and child pages') last relayed answers are kept; the oldest goes first. */
+const MAX_RELAYED = 32
+
+/** Whether the machine's answer is about exactly the run Adea's record names. */
+const sameRun = (data: Record<string, unknown>, turn: ApiLeadTurnStatus) =>
+  data.intentId === turn.intentId &&
+  TURN_BINDING.every((key) => turn[key] !== undefined && turn[key] === data[key])
+
+/** When the machine observed the state its status answer reports, or NaN when it does not say. */
+const observedAtOf = (data: Record<string, unknown>) =>
+  isRecord(data.status) && typeof data.status.observedAt === 'string'
+    ? Date.parse(data.status.observedAt)
+    : Number.NaN
+
+const childrenKey = (intentId: string, page: ApiLeadTurnChildrenQuery) =>
+  `${intentId}:${JSON.stringify(page)}`
+
+function keepNewest<T>(held: Map<string, T>, key: string, value: T) {
+  held.delete(key)
+  held.set(key, value)
+  for (const oldest of held.keys()) {
+    if (held.size <= MAX_RELAYED) return
+    held.delete(oldest)
+  }
 }
 
 const answered = async (calls: SealedCalls) => (await settled(calls)).answers
@@ -253,6 +291,11 @@ export function createRelayLeadTurn(options: {
   onMemoryProposals?: (
     input: Readonly<{ intentId: string; messageId: string; seal: RelayMemoryProposalsSeal }>
   ) => Promise<unknown> | unknown
+  /**
+   * Records every poll, changed or not: for a record kept on this computer, which costs no hosted
+   * database and does more on a poll than keep the state (it retries a child's delivery).
+   */
+  recordUnchanged?: boolean
   /** Overrides {@link RELAY_LEAD_STEP_TIMEOUT_MS}, for tests. */
   stepTimeoutMs?: Partial<Record<keyof typeof RELAY_LEAD_STEP_TIMEOUT_MS, number>>
 }) {
@@ -261,12 +304,48 @@ export function createRelayLeadTurn(options: {
   const turn = (intentId: string) =>
     `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`
 
+  /**
+   * The live turns Adea recorded from this session, each with when it was relayed and the instant
+   * its machine had observed. While the machine keeps reporting that same state, a poll is answered
+   * from here: relaying it again would change nothing on Adea (it rewrites an unchanged observation
+   * only every {@link LEAD_OBSERVATION_REFRESH_MS}) and costs its database a round of reads. A new
+   * state, another run or a turn that ended is relayed at once.
+   */
+  const relayed = new Map<string, Readonly<{ at: number; observedAt: number; state: string }>>()
+  /** The same for a page of children, by turn and page: the page as relayed and Adea's answer. */
+  const relayedChildren = new Map<
+    string,
+    Readonly<{ at: number; page: string; answer: ApiLeadTurnChildrenResponse }>
+  >()
+  const fresh = (at: number) => {
+    if (options.recordUnchanged) return false
+    const age = now().getTime() - at
+    return age >= 0 && age < LEAD_OBSERVATION_REFRESH_MS
+  }
+  /** The kept record of the run `current` names, while Adea's answer for it still stands. */
+  const standing = (intentId: string, current: ApiLeadTurnStatus) => {
+    const kept = relayed.get(intentId)
+    return kept &&
+      fresh(kept.at) &&
+      kept.state === current.state &&
+      current.availability === 'available' &&
+      !current.reasonCode
+      ? kept
+      : undefined
+  }
+  function forget(intentId: string) {
+    relayed.delete(intentId)
+    for (const key of relayedChildren.keys())
+      if (key.startsWith(`${intentId}:`)) relayedChildren.delete(key)
+  }
+
   function record<T = ApiLeadTurnResponse>(
     intentId: string,
     step: string,
     answers: readonly RelayLeadAnswer[],
     extra: Record<string, unknown> = {}
   ) {
+    if (!READ_STEPS.has(step)) forget(intentId)
     return options.request<T>(`${turn(intentId)}/relay/${step}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -522,16 +601,25 @@ export function createRelayLeadTurn(options: {
       }
       const dispatchId = current.dispatchId
       let completed = false
+      let data: Record<string, unknown> | undefined
       let memoryProposals: RelayMemoryProposalsSeal | undefined
       const answers = await answered([
         async () => {
           const reply = await options.lead.status(dispatchId)
+          data = reply.data
           completed = reply.data.state === 'completed'
           // Only a completed turn's proposals are filed; a failed or cancelled turn's are dropped.
           if (completed) memoryProposals = memoryProposalsSeal(reply.data)
           return reply
         },
       ])
+      const observedAt = data ? observedAtOf(data) : Number.NaN
+      const kept = standing(intentId, current)
+      if (kept && data && data.state === kept.state && sameRun(data, current)) {
+        const age = observedAt - kept.observedAt
+        if (age >= 0 && age < LEAD_OBSERVATION_REFRESH_MS)
+          return { leadTurn: { ...current, observedAt: new Date(observedAt).toISOString() } }
+      }
       if (
         completed &&
         current.preparationRef &&
@@ -543,7 +631,19 @@ export function createRelayLeadTurn(options: {
           ...(await answered([() => options.lead.leadPublication(dispatchId, preparationRef)]))
         )
       }
+      const relayedAt = now().getTime()
+      relayed.delete(intentId)
       const recorded = await record(intentId, 'status', answers)
+      const turnNow = recorded.leadTurn
+      if (
+        data &&
+        Number.isFinite(observedAt) &&
+        LIVE_STATES.has(turnNow.state) &&
+        turnNow.state === data.state &&
+        turnNow.availability === 'available' &&
+        !turnNow.reasonCode
+      )
+        keepNewest(relayed, intentId, { at: relayedAt, observedAt, state: turnNow.state })
       if (memoryProposals && options.onMemoryProposals) {
         const seal = memoryProposals
         // Filed beside the turn, never in its way: a filing that fails is tried at the next read.
@@ -573,12 +673,21 @@ export function createRelayLeadTurn(options: {
       afterSequence: number
     ): Promise<ApiLeadTurnProgressResponse> {
       const dispatchId = dispatched(current)
-      return record<ApiLeadTurnProgressResponse>(
-        intentId,
-        'progress',
-        await answered([() => options.lead.progress(dispatchId, afterSequence)]),
-        { afterSequence }
-      )
+      let data: Record<string, unknown> | undefined
+      const answers = await answered([
+        async () => {
+          const reply = await options.lead.progress(dispatchId, afterSequence)
+          data = reply.data
+          return reply
+        },
+      ])
+      // Adea keeps nothing of a progress page. While its record of the turn stands, the page is
+      // read here on Adea's own terms; one that does not pass is left for Adea to refuse.
+      if (data && standing(intentId, current) && sameRun(data, current)) {
+        const page = projectLeadTurnProgress(data, afterSequence)
+        if (page) return { leadTurn: current, ...page }
+      }
+      return record<ApiLeadTurnProgressResponse>(intentId, 'progress', answers, { afterSequence })
     },
 
     /** One child's sampled native target, as the machine reports it. */
@@ -647,12 +756,29 @@ export function createRelayLeadTurn(options: {
       page: ApiLeadTurnChildrenQuery = {}
     ): Promise<ApiLeadTurnChildrenResponse> {
       const dispatchId = dispatched(current)
-      return record<ApiLeadTurnChildrenResponse>(
-        intentId,
-        'children',
-        await answered([() => options.lead.children(dispatchId, page)]),
-        { page }
-      )
+      let read: string | undefined
+      const answers = await answered([
+        async () => {
+          const reply = await options.lead.children(dispatchId, page)
+          read = JSON.stringify(reply.data)
+          return reply
+        },
+      ])
+      const key = childrenKey(intentId, page)
+      const kept = relayedChildren.get(key)
+      // The same jobs in the same states: Adea has them, and would answer as it did.
+      if (kept && read === kept.page && fresh(kept.at))
+        return current.availability === 'available' && !current.reasonCode
+          ? { ...kept.answer, leadTurn: current }
+          : kept.answer
+      const at = now().getTime()
+      const recorded = await record<ApiLeadTurnChildrenResponse>(intentId, 'children', answers, {
+        page,
+      })
+      if (read !== undefined && recorded.childObservations?.availability === 'available')
+        keepNewest(relayedChildren, key, { at, page: read, answer: recorded })
+      else relayedChildren.delete(key)
+      return recorded
     },
 
     /** Cancels one child on the machine; the lead and its siblings keep running. */

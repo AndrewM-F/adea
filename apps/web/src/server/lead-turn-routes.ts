@@ -2,7 +2,9 @@ import 'server-only'
 import {
   listActiveLeadTurnsForUser,
   listAwaitingLeadTurnsForUser,
+  MAX_FOLLOWED_LEAD_CHANNELS,
   MAX_RECENT_LEAD_TURNS,
+  readFollowedLeadTurns,
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 
@@ -24,7 +26,9 @@ import { createLeadTurnProductEffect } from './lead-turn-product'
 export type LeadTurnOperation = 'status' | 'latest' | 'recent' | 'awaiting'
 /**
  * Adea's record of a lead turn, a channel's latest, a channel's most recent turns, or the turns
- * across the workspace that wait on the reader (`awaiting`, `?state=awaiting_input`). The member's
+ * across the workspace that wait on the reader (`awaiting`, `?state=awaiting_input`). An open Tasks
+ * view asks for the active ones with `&channelIds=a,b` and is told, in the same read, each named
+ * conversation's latest turn too (`latest`), so following 24 tasks is one request. The member's
  * machine runs the turn; its sessions drive it over the relay, so Adea itself never calls the machine.
  */
 export const handleLeadTurnRequestProgram = (
@@ -48,6 +52,10 @@ export const handleLeadTurnRequestProgram = (
     const targetSessionId = url.searchParams.get('targetSessionId') ?? undefined
     const limitParam = url.searchParams.get('limit')
     const limit = limitParam === null ? MAX_RECENT_LEAD_TURNS : Number(limitParam)
+    const state = url.searchParams.get('state') ?? ''
+    // The conversations an open Tasks view follows; an empty list follows none.
+    const followed = url.searchParams.get('channelIds')
+    const channelIds = followed ? followed.split(',') : []
     const allowed =
       operation === 'latest'
         ? 'targetSessionId'
@@ -57,9 +65,12 @@ export const handleLeadTurnRequestProgram = (
             ? 'state'
             : ''
     if (
-      [...url.searchParams.keys()].some((key) => key !== allowed) ||
-      (operation === 'awaiting' &&
-        !['awaiting_input', 'active'].includes(url.searchParams.get('state') ?? '')) ||
+      [...url.searchParams.keys()].some(
+        (key) => key !== allowed && !(key === 'channelIds' && state === 'active')
+      ) ||
+      (operation === 'awaiting' && !['awaiting_input', 'active'].includes(state)) ||
+      channelIds.length > MAX_FOLLOWED_LEAD_CHANNELS ||
+      !channelIds.every(isConversationUuid) ||
       (targetSessionId !== undefined &&
         (!targetSessionId.trim() || targetSessionId.trim().length > 256)) ||
       (limitParam !== null && !/^[1-9][0-9]?$/.test(limitParam)) ||
@@ -73,13 +84,20 @@ export const handleLeadTurnRequestProgram = (
       resolution,
       Effect.gen(function* () {
         const userId = resolution.principal.userId
+        if (operation === 'awaiting' && followed !== null)
+          return workspaceJsonResponse(
+            yield* settledStep(() =>
+              readFollowedLeadTurns(database, params.workspaceId, resolution.principal, channelIds)
+            ),
+            resolution,
+            request,
+            { headers: { 'cache-control': 'private, no-store' } }
+          )
         if (operation === 'awaiting')
           return workspaceJsonResponse(
             {
               leadTurns: yield* settledStep(() =>
-                (url.searchParams.get('state') === 'active'
-                  ? listActiveLeadTurnsForUser
-                  : listAwaitingLeadTurnsForUser)(
+                (state === 'active' ? listActiveLeadTurnsForUser : listAwaitingLeadTurnsForUser)(
                   database,
                   params.workspaceId,
                   resolution.principal

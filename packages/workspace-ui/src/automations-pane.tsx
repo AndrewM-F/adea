@@ -405,9 +405,12 @@ export function AutomationsPane(props: {
                           >
                             <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
                               <div class="flex min-w-0 flex-auto flex-col gap-1">
-                                <span class="truncate text-sm font-medium">
-                                  {automation.spec.name}
-                                  <span class="text-muted-foreground">
+                                <span
+                                  class="flex min-w-0 text-sm font-medium"
+                                  title={automation.spec.name}
+                                >
+                                  <span class="min-w-0 truncate">{automation.spec.name}</span>
+                                  <span class="shrink-0 whitespace-pre text-muted-foreground">
                                     {` · v${automation.version}`}
                                   </span>
                                 </span>
@@ -731,8 +734,9 @@ function StepWorkerRow(props: {
               : 'Agent steps run here as Dev sessions in this checkout. Open one in Dev to read or continue it.'
           }
         >
-          <div class="flex flex-col items-end gap-1">
+          <div class="flex max-w-full min-w-0 flex-col items-end gap-1">
             <NativeSelect
+              wrapperClass="max-w-full"
               aria-label="Checkout for agent steps"
               size="sm"
               disabled={props.busy || (props.checkouts ?? []).length === 0}
@@ -745,7 +749,10 @@ function StepWorkerRow(props: {
               fallback={
                 <Show when={worker().last}>
                   {(last) => (
-                    <span class="text-sm text-muted-foreground" data-slot="automation-worker-last">
+                    <span
+                      class="max-w-full text-end text-sm wrap-anywhere text-muted-foreground"
+                      data-slot="automation-worker-last"
+                    >
                       {`Last: ${last().title} · ${
                         last().outcome === 'succeeded'
                           ? 'Done'
@@ -758,11 +765,13 @@ function StepWorkerRow(props: {
             >
               {(current) => (
                 <span
-                  class="flex items-center gap-2 text-sm text-muted-foreground"
+                  class="flex max-w-full items-center gap-2 text-sm text-muted-foreground"
                   data-slot="automation-worker-current"
                 >
                   <Spinner size="inline" label={false} />
-                  {`Working on ${current().title}`}
+                  <span class="min-w-0 truncate" title={current().title}>
+                    {`Working on ${current().title}`}
+                  </span>
                 </span>
               )}
             </Show>
@@ -823,10 +832,10 @@ function RunEntry(props: {
     <li
       data-slot="automation-run"
       data-run-id={props.run.runId}
-      class="flex flex-col gap-2 text-sm"
+      class="flex min-w-0 flex-col gap-2 text-sm wrap-anywhere"
     >
-      <div class="flex items-center justify-between gap-3">
-        <span class="flex min-w-0 items-center gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span class="flex min-w-0 flex-auto items-center gap-2">
           <Badge
             variant={
               props.run.state === 'succeeded'
@@ -843,10 +852,12 @@ function RunEntry(props: {
           <Show when={props.run.paused && runIsActive(props.run)}>
             <Badge variant="warning">Paused</Badge>
           </Show>
-          <span class="truncate text-muted-foreground">{runSummary(props.run, when)}</span>
+          <span class="truncate text-muted-foreground" title={runSummary(props.run, when)}>
+            {runSummary(props.run, when)}
+          </span>
         </span>
         <Show when={runIsActive(props.run)}>
-          <span class="flex shrink-0 items-center gap-1">
+          <span class="ms-auto flex shrink-0 items-center gap-1">
             <Button size="sm" variant="ghost" disabled={props.busy} onClick={() => props.onPause()}>
               {props.run.paused ? 'Resume' : 'Pause'}
             </Button>
@@ -885,17 +896,19 @@ function RunEntry(props: {
                 data-step-id={step.stepId}
                 class="flex flex-col gap-1"
               >
-                <div class="flex items-center justify-between gap-3">
-                  <span class="flex min-w-0 items-center gap-2">
+                <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <span class="flex min-w-0 flex-auto items-center gap-2">
                     <Badge variant={stepBadge(step.state)}>{STEP_STATE_LABELS[step.state]}</Badge>
-                    <span class="truncate">{title(step.stepId)}</span>
+                    <span class="truncate" title={title(step.stepId)}>
+                      {title(step.stepId)}
+                    </span>
                   </span>
                   <Show
                     when={
                       step.kind === 'approval' && step.state === 'waiting' && runIsActive(props.run)
                     }
                   >
-                    <span class="flex shrink-0 items-center gap-1">
+                    <span class="ms-auto flex shrink-0 items-center gap-1">
                       <Button
                         size="sm"
                         disabled={props.busy}
@@ -1046,7 +1059,7 @@ export function AutomationEditor(props: {
               >
                 <div class="flex flex-wrap items-center gap-2">
                   <Input
-                    class="min-w-0 flex-1"
+                    class="min-w-40 flex-1"
                     aria-label={`Step ${index + 1} title`}
                     placeholder="Review the open pull requests"
                     maxlength={200}
@@ -1056,6 +1069,7 @@ export function AutomationEditor(props: {
                   <NativeSelect
                     aria-label={`Step ${index + 1} kind`}
                     size="sm"
+                    wrapperClass="max-w-full"
                     value={draft().steps[index]?.kind ?? 'agent'}
                     options={[
                       { value: 'agent', label: 'Agent does it' },
@@ -1099,7 +1113,7 @@ export function AutomationEditor(props: {
                         <li class="flex flex-col gap-1">
                           <div class="flex flex-wrap items-center gap-2">
                             <Input
-                              class="min-w-0 flex-1"
+                              class="min-w-40 flex-1"
                               aria-label={`Step ${index + 1} output ${at + 1} name`}
                               placeholder="summary"
                               maxlength={64}
@@ -1111,6 +1125,7 @@ export function AutomationEditor(props: {
                             <NativeSelect
                               aria-label={`Step ${index + 1} output ${at + 1} type`}
                               size="sm"
+                              wrapperClass="max-w-full"
                               value={draft().steps[index]?.outputs[at]?.type ?? 'string'}
                               options={[
                                 { value: 'string', label: 'Text' },
@@ -1166,7 +1181,7 @@ export function AutomationEditor(props: {
                       Add output field
                     </Button>
                     <Show when={(draft().steps[index]?.outputs.length ?? 0) > 0}>
-                      <span class="text-sm text-muted-foreground">
+                      <span class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
                         {`Later steps can use these as {{steps.${stepIds()[index]}.<name>}}.`}
                       </span>
                     </Show>
@@ -1181,6 +1196,7 @@ export function AutomationEditor(props: {
                       <NativeSelect
                         aria-label={`Step ${index + 1} precheck`}
                         size="sm"
+                        wrapperClass="max-w-full"
                         value={draft().steps[index]?.continueIf ?? ''}
                         options={[
                           { value: '', label: 'Always continue' },
@@ -1217,6 +1233,7 @@ export function AutomationEditor(props: {
                     <NativeSelect
                       aria-label={`Step ${index + 1} when no one decides`}
                       size="sm"
+                      wrapperClass="max-w-full"
                       value={draft().steps[index]?.onTimeout ?? 'fail'}
                       options={[
                         { value: 'fail', label: 'Then fail the run' },
@@ -1270,7 +1287,7 @@ export function AutomationEditor(props: {
                 <li class="flex flex-col gap-1">
                   <div class="flex flex-wrap items-center gap-2">
                     <Input
-                      class="min-w-0 flex-1"
+                      class="min-w-40 flex-1"
                       aria-label={`Input ${index + 1} name`}
                       placeholder="branch"
                       maxlength={64}
@@ -1280,6 +1297,7 @@ export function AutomationEditor(props: {
                     <NativeSelect
                       aria-label={`Input ${index + 1} type`}
                       size="sm"
+                      wrapperClass="max-w-full"
                       value={draft().inputs[index]?.type ?? 'string'}
                       options={[
                         { value: 'string', label: 'Text' },
@@ -1348,7 +1366,7 @@ export function AutomationEditor(props: {
         <Show when={draft().scheduled}>
           <div class="flex flex-wrap items-center gap-2">
             <Input
-              class="min-w-0 flex-1"
+              class="min-w-40 flex-1"
               aria-label="Cron schedule"
               placeholder="0 9 * * 1-5"
               maxlength={120}
@@ -1359,7 +1377,7 @@ export function AutomationEditor(props: {
               }}
             />
             <Input
-              class="min-w-0 flex-1"
+              class="min-w-40 flex-1"
               aria-label="Time zone"
               maxlength={64}
               value={draft().timeZone}
@@ -1371,6 +1389,7 @@ export function AutomationEditor(props: {
             <NativeSelect
               aria-label="When the last run is still going"
               size="sm"
+              wrapperClass="max-w-full"
               value={draft().overlap}
               options={[
                 { value: 'skip', label: 'Skip if still running' },
@@ -1405,7 +1424,7 @@ export function AutomationEditor(props: {
           <FieldProblem message={props.problem('schedule')} />
         </Show>
       </SettingsRow>
-      <div class="flex items-center gap-2 p-4">
+      <div class="flex flex-wrap items-center gap-2 p-4">
         <Button type="submit" size="sm" disabled={props.busy}>
           <Show when={props.busy}>
             <Spinner size="inline" label={false} />

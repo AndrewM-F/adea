@@ -97,7 +97,9 @@ export function AgentSessionDevView(
         <Button variant="outline" size="sm" onClick={props.onClose}>
           Back to Dev
         </Button>
-        <h1 class="text-base font-medium">{read()?.session.displayName ?? 'Octy session'}</h1>
+        <h1 class="max-w-full truncate text-base font-medium" title={read()?.session.displayName}>
+          {read()?.session.displayName ?? 'Octy session'}
+        </h1>
         <Show when={read()}>
           {(value) => (
             <Badge variant="outline">{value().session.lifecycle.replaceAll('_', ' ')}</Badge>
@@ -109,7 +111,7 @@ export function AgentSessionDevView(
         <LoadingSkeleton label="Reading the session" shape="lines" count={5} />
       </Show>
       <Show when={failed() && !read()}>
-        <Empty class="flex-1">
+        <Empty class="shrink-0 grow basis-auto">
           <EmptyHeader>
             <EmptyTitle>This session could not be read right now.</EmptyTitle>
           </EmptyHeader>

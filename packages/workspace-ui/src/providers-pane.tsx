@@ -729,7 +729,10 @@ function ProvidersContent(props: {
                 </div>
               }
             >
-              <div data-slot="pi-host-row" class="flex items-center justify-between gap-3 p-4">
+              <div
+                data-slot="pi-host-row"
+                class="flex flex-wrap items-center justify-between gap-3 p-4"
+              >
                 <EmptyDescription role="status">
                   {providerKeysLoadNotice(keys.error)}
                 </EmptyDescription>
@@ -911,10 +914,12 @@ function AddProviderDialog(props: {
           <ul class="flex flex-col divide-y divide-border rounded-xl border border-border">
             <For each={props.signInRows}>
               {(row) => (
-                <li class="flex items-center justify-between gap-3 p-3">
-                  <div class="flex min-w-0 flex-1 items-baseline gap-2">
-                    <span class="shrink-0 text-sm font-medium">{row.provider.name}</span>
-                    <span class="min-w-0 truncate text-xs text-muted-foreground">
+                <li class="flex flex-wrap items-center justify-between gap-3 p-3">
+                  <div class="flex min-w-0 flex-auto items-baseline gap-2">
+                    <span class="max-w-full shrink-0 truncate text-sm font-medium">
+                      {row.provider.name}
+                    </span>
+                    <span class="min-w-0 flex-1 truncate text-xs text-muted-foreground contain-inline-size">
                       {props.signingIn === row.provider.harnessId
                         ? 'Finish signing in in your browser.'
                         : row.state === 'signed_in' || row.state === 'not_installed'
@@ -1105,6 +1110,10 @@ function KeyRow(props: {
   const [removing, setRemoving] = createSignal(false)
   const [secret, setSecret] = createSignal('')
   const name = () => providerName(props.connection.provider)
+  const removeTitle = () =>
+    props.keys.length > 1
+      ? `Remove the ${keyName(props.connection)} ${name()} key?`
+      : `Remove ${name()}?`
   const canChange = () => props.canManage && canChangeConnection(props.connection)
   const finish = () => {
     setSecret('')
@@ -1172,7 +1181,7 @@ function KeyRow(props: {
               >
                 <Ellipsis aria-hidden="true" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent hideArrow class="w-48">
+              <DropdownMenuContent hideArrow class="min-w-48">
                 <Show when={canChange()}>
                   <DropdownMenuItem onSelectAfterClose={() => setReplacing(true)}>
                     <KeyRound aria-hidden="true" />
@@ -1201,9 +1210,9 @@ function KeyRow(props: {
               <AlertDialogContent>
                 <AlertDialogHeader>
                   <AlertDialogTitle>
-                    {props.keys.length > 1
-                      ? `Remove the ${keyName(props.connection)} ${name()} key?`
-                      : `Remove ${name()}?`}
+                    <span class="line-clamp-1 leading-tight break-all" title={removeTitle()}>
+                      {removeTitle()}
+                    </span>
                   </AlertDialogTitle>
                   <AlertDialogDescription>
                     Deletes the key from this computer.
@@ -1240,9 +1249,9 @@ function KeyRow(props: {
           }}
         >
           <SettingsRow orientation="vertical" label={`New ${name()} key`}>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <Input
-                class="min-w-0 flex-1"
+                class="min-w-48 flex-1"
                 type="password"
                 aria-label={`New ${name()} key`}
                 autocomplete="new-password"

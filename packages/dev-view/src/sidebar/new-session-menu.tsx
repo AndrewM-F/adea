@@ -113,7 +113,7 @@ export function NewSessionMenu(props: {
                     }}
                   >
                     <ExecutionModeIcon mode={capability().mode} />
-                    <span class="truncate">{EXECUTION_MODE_LABELS[capability().mode]}</span>
+                    <span class="shrink-0">{EXECUTION_MODE_LABELS[capability().mode]}</span>
                     <Show when={modeChoiceDetail(capability())}>
                       {(detail) => (
                         <span class="max-w-56 truncate ps-2 text-xs text-muted-foreground">
@@ -122,7 +122,7 @@ export function NewSessionMenu(props: {
                       )}
                     </Show>
                     <Show when={capability().mode === menu().defaultMode}>
-                      <Check class="ms-auto size-4" aria-hidden="true" />
+                      <Check class="ms-auto size-4 shrink-0" aria-hidden="true" />
                       <span class="sr-only">(default)</span>
                     </Show>
                   </DropdownMenuItem>
@@ -139,7 +139,7 @@ export function NewSessionMenu(props: {
                     }}
                   >
                     <Lock aria-hidden="true" />
-                    <span class="truncate">{LOCKED_REVIEW_LABEL}</span>
+                    <span class="shrink-0">{LOCKED_REVIEW_LABEL}</span>
                     <Show when={lockedChoiceDetail(locked())}>
                       {(detail) => (
                         <span class="max-w-56 truncate ps-2 text-xs text-muted-foreground">
@@ -178,24 +178,31 @@ export function NewSessionMenu(props: {
                 <DropdownMenuItem
                   data-dev-session-start-folder={folder().value}
                   data-checked={folder().checked ? '' : undefined}
+                  title={[folder().label, folder().detail].filter(Boolean).join(' · ')}
                   onSelect={() => props.onPickFolder?.(folder().value)}
                 >
                   <Show when={folder().host}>
                     {(host) => (
                       <span
-                        class={host().off ? 'flex text-destructive' : 'flex text-muted-foreground'}
+                        class={
+                          host().off
+                            ? 'flex shrink-0 text-destructive'
+                            : 'flex shrink-0 text-muted-foreground'
+                        }
                         title={host().label}
                       >
                         <HostKindIcon kind={host().kind} off={host().off} />
                       </span>
                     )}
                   </Show>
-                  <span class="truncate">{folder().label}</span>
+                  <span class="max-w-72 truncate">{folder().label}</span>
                   <Show when={folder().detail}>
-                    <span class="ps-2 text-muted-foreground">{folder().detail}</span>
+                    <span class="max-w-48 truncate ps-2 text-muted-foreground">
+                      {folder().detail}
+                    </span>
                   </Show>
                   <Show when={folder().checked}>
-                    <Check class="ms-auto size-4" aria-hidden="true" />
+                    <Check class="ms-auto size-4 shrink-0" aria-hidden="true" />
                     <span class="sr-only">(last used)</span>
                   </Show>
                 </DropdownMenuItem>

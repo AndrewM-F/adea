@@ -42,6 +42,9 @@ export const SIDEBAR_WIDTH_STORAGE_KEY = 'adea:workspace-sidebar-width'
 export const SIDEBAR_MIN_WIDTH = 84 - 56 + 64 + 8 + 28 + 8 + 99 + 8
 export const SIDEBAR_MAX_WIDTH = 448
 export const SIDEBAR_DEFAULT_WIDTH = SIDEBAR_MIN_WIDTH
+/** Room beside the sidebar past which the stylesheet never caps it: the rail, the main column's
+ * 20rem and Tasks' 15rem at the largest text size. */
+const UNCAPPED_ROOM = 1_000
 /** The keyboard resize step, in pixels. */
 export const SIDEBAR_WIDTH_STEP = 16
 
@@ -78,10 +81,10 @@ export function sidebarWidthRootFor(
 }
 
 export function applySidebarWidth(root: HTMLElement, width: number): void {
-  root.style.setProperty(
-    '--conventional-sidebar-width',
-    `${clampSidebarWidth(width, untrack(sidebarMinimumWidth))}px`
-  )
+  const minimum = untrack(sidebarMinimumWidth)
+  // The stylesheet may draw it narrower in a small window, never below this.
+  root.style.setProperty('--conventional-sidebar-minimum', `${minimum}px`)
+  root.style.setProperty('--conventional-sidebar-width', `${clampSidebarWidth(width, minimum)}px`)
 }
 
 /** The persisted width, clamped; undefined when nothing usable is stored. */
@@ -168,6 +171,7 @@ export function createSidebarWidth(
     ownedWrite: true,
   })
   let latest: HTMLElement | undefined
+  let dragged = false
   const [width, setWidth] = createSignal(
     untrack(() => Math.max(chosenSidebarWidth(), sidebarMinimumWidth()))
   )
@@ -179,6 +183,18 @@ export function createSidebarWidth(
     return element?.isConnected ? sidebarWidthRootFor(element, options.fallbackRootSelector) : null
   })
 
+  /**
+   * Applies a width and points the handle at the one drawn: a small window's cap
+   * (conventional-workspace.css) can leave the box as it was, which no resize observer reports.
+   */
+  const show = (element: HTMLElement, applied: number) => {
+    applySidebarWidth(element, applied)
+    // A window with room to spare never caps it, so the measurement (a layout) is skipped there.
+    if (window.innerWidth - applied >= UNCAPPED_ROOM) return void setWidth(applied)
+    const drawn = Math.round(untrack(sidebar)?.getBoundingClientRect().width ?? 0)
+    setWidth(drawn >= untrack(sidebarMinimumWidth) && drawn < applied ? drawn : applied)
+  }
+
   // The frame is looked up when the effect applies, after the view's DOM is in the document.
   createEffect(root, (found) => {
     const element = found ?? documentFrame()
@@ -187,8 +203,7 @@ export function createSidebarWidth(
     if (stored === undefined) return
     chosenWidth = stored
     const applied = Math.max(stored, untrack(sidebarMinimumWidth))
-    applySidebarWidth(element, applied)
-    setWidth(applied)
+    show(element, applied)
   })
 
   // A text zoom step moved the minimum: raise a narrower sidebar to it, or return a raised one
@@ -200,9 +215,11 @@ export function createSidebarWidth(
         const element = root() ?? documentFrame()
         if (!element) return
         const applied = Math.max(chosenSidebarWidth(), minimum)
-        if (applied === width()) return
-        applySidebarWidth(element, applied)
-        setWidth(applied)
+        if (applied === width()) {
+          element.style.setProperty('--conventional-sidebar-minimum', `${minimum}px`)
+          return
+        }
+        show(element, applied)
       })
   )
 
@@ -248,10 +265,19 @@ export function createSidebarWidth(
       const element = root() ?? documentFrame()
       if (!element) return
       const clamped = clampSidebarWidth(next, sidebarMinimumWidth())
-      chosenWidth = clamped
-      applySidebarWidth(element, clamped)
-      setWidth(clamped)
+      const before = chosenSidebarWidth()
+      dragged = true
+      show(element, clamped)
+      // Pulled wider than this window draws: a wider width kept for a larger window stays.
+      chosenWidth = untrack(width) < clamped ? Math.max(before, clamped) : clamped
     },
-    onWidthCommit: (next) => persistSidebarWidth(clampSidebarWidth(next, sidebarMinimumWidth())),
+    // A press on the edge that moved nothing reports the drawn width, which a small window may have
+    // capped: only a real change replaces the stored one.
+    onWidthCommit: (next) => {
+      if (!dragged) return
+      dragged = false
+      const kept = Math.max(next, untrack(width) < next ? chosenSidebarWidth() : 0)
+      persistSidebarWidth(clampSidebarWidth(kept, sidebarMinimumWidth()))
+    },
   }
 }

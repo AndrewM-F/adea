@@ -21,6 +21,10 @@ const payloadOf = (wire: unknown) =>
     .replace(/\//g, '_')
     .replace(/=+$/, '')
 
+/** A flag written with tag characters. */
+const flag = (tags: string) =>
+  String.fromCodePoint(0x1f3f4, ...[...tags].map((tag) => 0xe0000 + tag.charCodeAt(0)), 0xe007f)
+
 describe('references', () => {
   test('reads a GitLab merge request in a nested namespace', () => {
     const ref = parsePromptLinkRef(
@@ -143,7 +147,37 @@ describe('refusals', () => {
         ok: false,
         reason: 'hidden_characters',
       })
+    for (const code of [
+      0xad, 0x2065, 0x3164, 0xfe00, 0xfe0e, 0xfe0f, 0xfff9, 0x13430, 0x1bca0, 0x1d173, 0xe0041,
+      0xe0100,
+    ])
+      expect(
+        decodePromptLinkPayload(payloadOf({ p: `fix${String.fromCodePoint(code)}this` }))
+      ).toEqual({ ok: false, reason: 'hidden_characters' })
     expect(decodePromptLinkPayload(payloadOf({ p: 'tabs\tand\nnewlines' })).ok).toBe(true)
+  })
+
+  test('the hidden characters of an emoji, only where an emoji takes them', () => {
+    for (const shown of [
+      '\u2764\ufe0f',
+      '\u2764\ufe0e',
+      '1\ufe0f\u20e3',
+      flag('gbeng'),
+      flag('gbsct'),
+      flag('gbwls'),
+    ])
+      expect(decodePromptLinkPayload(payloadOf({ p: `ship it ${shown} now` })).ok).toBe(true)
+    for (const hidden of [
+      '\u2764\ufe0f\ufe0f',
+      '\u2764\ufe0f\ufe0e',
+      '1\ufe0f',
+      flag('gbxyz'),
+      `${flag('gbeng')}\ufe0f`,
+    ])
+      expect(decodePromptLinkPayload(payloadOf({ p: `ship it ${hidden} now` }))).toEqual({
+        ok: false,
+        reason: 'hidden_characters',
+      })
   })
 
   test('size bounds', () => {

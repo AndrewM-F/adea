@@ -1,6 +1,6 @@
 // The window's side of a signed-in workspace's external agents (#387): which messages this desktop
 // still hands to its agent, and that the answers it opened are posted.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, test } from 'bun:test'
 import { ApiClientError } from '@adea-ai/api-client'
 import type { OpenedMessage } from '@adea-ai/types'
 
@@ -292,5 +292,87 @@ describe('messages a signed-in desktop hands to its external agent', () => {
     stop()
     expect(dropped).toEqual(['ended'])
     expect(posted).toEqual(['fine'])
+  })
+
+  describe('how often Adea is asked', () => {
+    const direct = {
+      id: 'chn',
+      kind: 'direct_agent',
+      agentId: 'agt',
+      lifecycleState: 'active',
+      workspaceId: 'wrk',
+    } as never
+    /** Runs the carrier for `ms` of fake time, a pass every 3 s, and counts what Adea is asked. */
+    async function carried(
+      ms: number,
+      over: object,
+      options: { channels?: never[]; activity?: (at: number) => unknown } = {}
+    ) {
+      jest.useFakeTimers()
+      let at = NOW
+      const asked = { channels: 0, messages: 0, posts: 0 }
+      const count = <T>(key: keyof typeof asked, answer: () => T) => {
+        asked[key] += 1
+        return answer()
+      }
+      const stop = startExternalAgentCarrier({
+        activity: () => options.activity?.(at - NOW) ?? 0,
+        channels: () => options.channels ?? [direct],
+        client: groupClient({
+          listChannels: async () => count('channels', () => []),
+          listMessages: async () => count('messages', () => ({ messages: [] })),
+          postExternalAgentReply: async () =>
+            count('posts', () => {
+              throw new ApiClientError('gone', 404, 'not_found')
+            }),
+          ...over,
+        }),
+        now: () => at,
+        workspaceId: 'wrk',
+      })
+      try {
+        for (; at - NOW < ms; at += 3_000) {
+          for (let step = 0; step < 30; step += 1) await Promise.resolve()
+          jest.advanceTimersByTime(3_000)
+        }
+      } finally {
+        stop()
+        jest.useRealTimers()
+      }
+      return asked
+    }
+
+    test('a quiet chat is read once a minute, and at once when a message arrives', async () => {
+      expect(await carried(600_000, {})).toMatchObject({ channels: 0, messages: 10 })
+      expect(
+        await carried(60_000, {}, { activity: (at) => (at >= 30_000 ? 'message' : 'none') })
+      ).toMatchObject({ messages: 2 })
+    })
+
+    test('an agent with no chat yet asks for the conversations every 30 s, not on every pass', async () => {
+      const asked = await carried(600_000, {}, { channels: [] })
+      expect(asked.messages).toBe(0)
+      expect(asked.channels).toBeLessThanOrEqual(20)
+    })
+
+    test('an answer Adea keeps refusing is posted ever more rarely', async () => {
+      const asked = await carried(3_600_000, {
+        heldExternalAgentReplies: async () => [groupReply('direct', {})],
+      })
+      expect(asked.posts).toBeGreaterThan(5)
+      expect(asked.posts).toBeLessThan(20)
+    })
+
+    test('a message not opened yet is read again soon, then more rarely', async () => {
+      let reads = 0
+      const asked = await carried(30_000, {
+        listMessages: async () => {
+          reads += 1
+          return { messages: [message(1, person, undefined)] }
+        },
+      })
+      expect(asked.messages).toBe(0)
+      expect(reads).toBe(2)
+    })
   })
 })

@@ -112,17 +112,22 @@ function AppLibraryTile(props: {
       </div>
       <Show
         when={props.enabled}
-        fallback={<span class="workspace-app-library__tile-name">{props.app.name}</span>}
+        fallback={
+          <span class="workspace-app-library__tile-name" title={props.app.name}>
+            {props.app.name}
+          </span>
+        }
       >
         <ActionButton
           variant="ghost"
           size="sm"
+          class="max-w-full min-w-0"
           data-tile-open=""
           aria-label={`Open ${props.app.name}`}
           tooltip={`Switch to ${props.app.name}`}
           onClick={() => props.onOpen(props.app.id)}
         >
-          {props.app.name}
+          <span class="truncate">{props.app.name}</span>
         </ActionButton>
       </Show>
       <Show when={props.installed}>

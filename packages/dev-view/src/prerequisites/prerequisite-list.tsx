@@ -78,8 +78,12 @@ export function PrerequisiteList(props: PrerequisiteListProps): JSX.Element {
         <For each={props.rows}>
           {(row) => (
             <ItemGroupEntry variant="outline" size="sm" data-prerequisite={row.id}>
-              <div class="flex min-w-0 items-center gap-2">
-                <ItemTitle class="min-w-0 flex-1">{row.label}</ItemTitle>
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <ItemTitle class="max-w-full min-w-0 flex-auto">
+                  <span class="block truncate" title={row.label}>
+                    {row.label}
+                  </span>
+                </ItemTitle>
                 <StatusChip
                   tone={row.tone}
                   label={row.stateLabel}
@@ -87,11 +91,16 @@ export function PrerequisiteList(props: PrerequisiteListProps): JSX.Element {
                 />
               </div>
               <Show when={row.detail}>
-                {(text) => <ItemDescription clamp={false}>{text()}</ItemDescription>}
+                {(text) => (
+                  <ItemDescription clamp={false}>
+                    <span class="wrap-anywhere">{text()}</span>
+                  </ItemDescription>
+                )}
               </Show>
               <Show when={row.status.install.command && row.actions.includes('copy')}>
                 <code
                   class="block truncate text-xs text-muted-foreground"
+                  title={row.status.install.command}
                   data-prerequisite-command
                 >
                   {row.status.install.command}

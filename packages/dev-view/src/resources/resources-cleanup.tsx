@@ -304,7 +304,15 @@ export function CleanupReview(props: {
                     checked={selected().has(candidate.id)}
                     disabled={running()}
                     onChange={(value: boolean) => toggle(candidate.id, value)}
-                    label={candidate.kind === 'worktree' ? candidate.title : candidate.row.title}
+                    label={
+                      <span
+                        title={
+                          candidate.kind === 'worktree' ? candidate.title : candidate.row.title
+                        }
+                      >
+                        {candidate.kind === 'worktree' ? candidate.title : candidate.row.title}
+                      </span>
+                    }
                     description={
                       candidate.kind === 'worktree'
                         ? `${candidate.reason} · moved to quarantine, branch kept`
@@ -346,11 +354,15 @@ export function CleanupReview(props: {
                       <li class="dev-resources__check-row">
                         <span class="dev-resources__row-main">
                           <span class="dev-resources__row-title">
-                            {item().row.title}
+                            <span class="dev-resources__truncate" title={item().row.title}>
+                              {item().row.title}
+                            </span>
                             <Show when={item().row.attributionLabel}>
                               {(label) => (
                                 <Badge variant="info" size="sm">
-                                  {label()}
+                                  <span class="min-w-0 truncate" title={label()}>
+                                    {label()}
+                                  </span>
                                 </Badge>
                               )}
                             </Show>
@@ -389,7 +401,12 @@ export function CleanupReview(props: {
                 {(candidate) => (
                   <li class="dev-resources__blocked-row">
                     <span class="dev-resources__row-title">
-                      <span class="dev-resources__code">{candidate.title}</span>
+                      <span
+                        class="dev-resources__code dev-resources__truncate"
+                        title={candidate.title}
+                      >
+                        {candidate.title}
+                      </span>
                     </span>
                     <span class="dev-resources__row-detail">
                       {(() => {

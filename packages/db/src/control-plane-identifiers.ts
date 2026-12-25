@@ -1,4 +1,4 @@
-import type { UserPrincipalRef } from '@adea-ai/types'
+import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 import { and, eq, isNull } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
@@ -124,6 +124,8 @@ export type WorkspaceMembershipAndScope = Readonly<{
   membership: WorkspaceMembershipRecord | null
   /** What `controlPlaneScopeIds` returns for the workspace, or null when there is no membership. */
   scope: ControlPlaneScopeIds | null
+  /** The permission whose grant this read already recorded (`workspace-grant-audit.ts`). */
+  auditedGrant?: WorkspacePermission
 }>
 
 /**
@@ -177,7 +179,8 @@ export function membershipAndScopeFromRow(
         userId: string
         workspaceId: string
       }>
-    | undefined
+    | undefined,
+  auditedGrant?: WorkspacePermission
 ): WorkspaceMembershipAndScope {
   if (!row) return Object.freeze({ membership: null, scope: null })
   const { deletionRequestedAt, controlPlaneWorkspaceId, ...record } = row
@@ -190,7 +193,37 @@ export function membershipAndScopeFromRow(
       !deletionRequestedAt && isControlPlaneIdentifier('wsp', controlPlaneWorkspaceId)
         ? Object.freeze({ workspaceId: controlPlaneWorkspaceId as ControlPlaneWorkspaceId })
         : null,
+    ...(auditedGrant ? { auditedGrant } : {}),
   })
+}
+
+/**
+ * The same, from a statement that left joins the membership and its live workspace: a membership
+ * counts only with its workspace live, as the inner join of the separate read has it.
+ */
+export function membershipAndScopeFromJoinedRow(
+  row: Readonly<{
+    controlPlaneWorkspaceId: string | null
+    deletionRequestedAt: Date | null
+    liveWorkspaceId: string | null
+    role: WorkspaceMembershipRecord['role'] | null
+    userId: string | null
+    workspaceId: string | null
+  }>,
+  auditedGrant?: WorkspacePermission
+): WorkspaceMembershipAndScope {
+  const { controlPlaneWorkspaceId, deletionRequestedAt, liveWorkspaceId, role } = row
+  const { userId, workspaceId } = row
+  return membershipAndScopeFromRow(
+    liveWorkspaceId !== null &&
+      controlPlaneWorkspaceId !== null &&
+      role !== null &&
+      userId !== null &&
+      workspaceId !== null
+      ? { controlPlaneWorkspaceId, deletionRequestedAt, role, userId, workspaceId }
+      : undefined,
+    auditedGrant
+  )
 }
 
 /** Reserve external ownership before a mutating service credential is issued.

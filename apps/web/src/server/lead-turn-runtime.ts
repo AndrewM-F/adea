@@ -13,8 +13,12 @@ import type {
   ApiLeadTurnProgressResponse,
   LeadTurnRuntimeState,
   LeadTurnReasonCode,
-  LeadTurnUnknownCause,
 } from '@adea-ai/api-client'
+import {
+  isLeadTurnRuntimeState,
+  LEAD_OBSERVATION_REFRESH_MS,
+  projectLeadTurnProgress,
+} from '@adea-ai/api-client/lead-turn-observation'
 import type { ApiModelFundingSource } from '@adea-ai/api-client/model-connections'
 import {
   leadTurnChildrenQuery,
@@ -243,32 +247,7 @@ function leadAnswer(
   })
   return { body: { bodySealed }, digest: sha256(canonical) }
 }
-const STATES = [
-  'starting',
-  'running',
-  'awaiting_input',
-  'cancelling',
-  'completed',
-  'failed',
-  'cancelled',
-  'timed_out',
-  'unknown',
-] as const
-const isState = (value: unknown): value is LeadTurnRuntimeState =>
-  STATES.includes(value as LeadTurnRuntimeState)
-/** The Control Plane's fixed words for why a run was left `unknown`; anything else is dropped. */
-const UNKNOWN_CAUSES = [
-  'sqlite_busy',
-  'sqlite_error',
-  'admission_changed',
-  'clock_regressed',
-  'provider_error',
-  'model_unanswered',
-  'aborted',
-  'other',
-] as const
-const isUnknownCause = (value: unknown): value is LeadTurnUnknownCause =>
-  UNKNOWN_CAUSES.includes(value as LeadTurnUnknownCause)
+const isState = isLeadTurnRuntimeState
 const record = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const cpId = (prefix: string, value: unknown) =>
@@ -343,11 +322,6 @@ function prepared(value: LeadPreparedSelection, authority: LeadRuntimeAuthority,
     throw new Error('RUNTIME_RESPONSE_INVALID')
   return value
 }
-/**
- * How long a running turn's stored observation may stand while its machine keeps reporting the same
- * state. A poll in between answers with the newest instant and writes nothing.
- */
-export const LEAD_OBSERVATION_REFRESH_MS = 30_000
 /**
  * The row a poll answers with when the machine reports what is already stored, or null when the
  * store has to record it: any change of state or binding, a first observation, or a running turn
@@ -1237,45 +1211,9 @@ export function createLeadTurnRuntimeEffect(
             adapter.progress(authority, prior.dispatchId!, afterSequence)
           )
           binding(value, scope.intentId, prior)
-          if (
-            !record(value) ||
-            !Array.isArray(value.events) ||
-            value.events.length > 256 ||
-            !Number.isSafeInteger(value.nextSequence) ||
-            (value.nextSequence as number) < afterSequence
-          )
-            throw new Error('RUNTIME_RESPONSE_INVALID')
-          let sequence = afterSequence
-          const events = value.events.map((event) => {
-            if (
-              !record(event) ||
-              !Number.isSafeInteger(event.sequence) ||
-              (event.sequence as number) <= sequence ||
-              typeof event.occurredAt !== 'string' ||
-              !Number.isFinite(Date.parse(event.occurredAt)) ||
-              !['status', 'output', 'interaction', 'usage', 'artifact'].includes(
-                event.type as string
-              )
-            )
-              throw new Error('RUNTIME_RESPONSE_INVALID')
-            sequence = event.sequence as number
-            return {
-              sequence,
-              occurredAt: event.occurredAt,
-              type: event.type as 'status' | 'output' | 'interaction' | 'usage' | 'artifact',
-              ...(event.type === 'status' && record(event.data) && isState(event.data.state)
-                ? {
-                    state: event.data.state,
-                    // An undecided run says why it stopped, as one word from the fixed list only.
-                    ...(event.data.state === 'unknown' && isUnknownCause(event.data.causeCode)
-                      ? { causeCode: event.data.causeCode }
-                      : {}),
-                  }
-                : {}),
-            }
-          })
-          if (value.nextSequence !== sequence) throw new Error('RUNTIME_RESPONSE_INVALID')
-          return { leadTurn: yield* current(), events, nextSequence: sequence }
+          const page = projectLeadTurnProgress(value, afterSequence)
+          if (!page) throw new Error('RUNTIME_RESPONSE_INVALID')
+          return { leadTurn: yield* current(), ...page }
         }).pipe(
           Effect.catchCause((cause) => {
             if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)

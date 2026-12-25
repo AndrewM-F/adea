@@ -106,9 +106,11 @@ function CardNode(props: { node: ComponentNode; card: KanbanCardContext }): JSX.
                 : undefined
             }
             return (
-              <Badge class="max-w-full" variant={own()?.variant ?? node().variant ?? 'subtle'}>
+              <Badge variant={own()?.variant ?? node().variant ?? 'subtle'} class="max-w-full">
                 {own()?.icon}
-                <span class="min-w-0 truncate">{words(node().value, props.card)}</span>
+                <span class="min-w-0 truncate" title={words(node().value, props.card)}>
+                  {words(node().value, props.card)}
+                </span>
               </Badge>
             )
           }}

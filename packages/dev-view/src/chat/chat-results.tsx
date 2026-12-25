@@ -100,7 +100,9 @@ function FailureBlock(props: { failure: ChatResultFailure }): JSX.Element {
   const stack = () => stackText(props.failure)
   return (
     <TraceDetail data-result-failure={props.failure.failureId}>
-      <Show when={props.failure.name}>{(name) => <strong>{name()}</strong>}</Show>
+      <Show when={props.failure.name}>
+        {(name) => <strong class="wrap-anywhere">{name()}</strong>}
+      </Show>
       <p class="m-0 whitespace-pre-wrap break-words">{props.failure.message}</p>
       <Show when={stack()}>{(text) => <StackTrace text={text()} />}</Show>
     </TraceDetail>
@@ -290,7 +292,7 @@ function TestRunResult(props: {
               <ul class="m-0 list-none p-0">
                 <For each={reportedSuites()}>
                   {(suite) => (
-                    <li data-suite-id={suite.suiteId}>
+                    <li class="wrap-anywhere" data-suite-id={suite.suiteId}>
                       {suite.name}: {suite.word}
                     </li>
                   )}

@@ -82,10 +82,14 @@ export function AdeaSetupDialog(props: {
         if (!open && setup.phase() !== 'running') close()
       }}
     >
-      <DialogContent size="md" data-adea-setup={props.machine}>
+      <DialogContent size="md" class="grid-cols-1" data-adea-setup={props.machine}>
         <DialogHeader>
-          <span class="flex items-center gap-1">
-            <DialogTitle>{`Set up Adea on ${props.title}`}</DialogTitle>
+          <span class="flex min-w-0 items-center gap-1">
+            <DialogTitle class="min-w-0">
+              <span class="block truncate leading-tight" title={`Set up Adea on ${props.title}`}>
+                {`Set up Adea on ${props.title}`}
+              </span>
+            </DialogTitle>
             <InfoHint label="Set up Adea" help={HELP.setup} />
           </span>
         </DialogHeader>
@@ -194,7 +198,7 @@ function AdeaSetupSteps(props: { setup: AdeaSetup }) {
       <For each={props.setup.rows()}>
         {(row) => (
           <li class="flex items-center justify-between gap-3 text-sm" data-adea-setup-row={row}>
-            <span>{adeaSetupRowLabel(row, props.setup.choice())}</span>
+            <span class="min-w-0 truncate">{adeaSetupRowLabel(row, props.setup.choice())}</span>
             <StatusChip
               tone={ROW_STATE[props.setup.rowState(row)].tone}
               label={ROW_STATE[props.setup.rowState(row)].label}

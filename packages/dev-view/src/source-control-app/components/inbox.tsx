@@ -136,7 +136,9 @@ function PullRequestRow(props: {
           class="-ms-2 h-auto max-w-full justify-start"
           onClick={() => props.actions.openPullRequest(props.pr)}
         >
-          <span class="dev-scm-truncate">{props.pr.title}</span>
+          <span class="dev-scm-truncate" title={props.pr.title}>
+            {props.pr.title}
+          </span>
           <span class="dev-scm-muted">{prRef(props.pr)}</span>
         </Button>
         <span class="dev-scm-row__meta">
@@ -263,7 +265,12 @@ export function ProjectInbox(props: {
     <>
       <div class="dev-scm-header">
         <div class="dev-scm-header__row">
-          <Heading as="h1" size="section">
+          <Heading
+            as="h1"
+            size="section"
+            data-scm-title=""
+            title={`${props.project.owner} / ${props.project.name}`}
+          >
             <span class="dev-scm-header__owner">{props.project.owner} / </span>
             {props.project.name}
           </Heading>
@@ -272,7 +279,9 @@ export function ProjectInbox(props: {
               <>
                 <Badge variant="outline" size="sm">
                   <GitBranch aria-hidden="true" />
-                  {repository().defaultBranch}
+                  <span class="dev-scm-truncate" title={repository().defaultBranch}>
+                    {repository().defaultBranch}
+                  </span>
                 </Badge>
                 <Show when={repository().defaultBranchHead}>
                   {(head) => (
@@ -295,7 +304,7 @@ export function ProjectInbox(props: {
 
       <div class="dev-scm-toolbar">
         <Tabs value={scope()} onChange={(value) => setScope(value as Scope)}>
-          <TabsList appearance="segmented" aria-label={`${terms().Noun} scope`}>
+          <TabsList appearance="segmented" scrollable aria-label={`${terms().Noun} scope`}>
             <TabsTrigger appearance="segmented" value="inbox">
               Inbox
             </TabsTrigger>

@@ -490,32 +490,31 @@ export function TaskBoard(props: Props) {
               <Show when={lanes().laneEnds.has(entry.key)}>
                 <LaneEnd onVisible={() => showMore(task().lifecycleState)} />
               </Show>
-              <div class="conventional-kanban-card__header" data-task-card={entry.key}>
-                <BoardCardTrigger aria-haspopup="dialog" onClick={() => openTask(task().id)}>
-                  {task().title}
-                </BoardCardTrigger>
-                <Badge
-                  variant={priority().badge}
-                  class="shrink-0"
-                  aria-label={`Priority: ${priority().label}`}
-                >
-                  <Dynamic component={priority().Icon} aria-hidden="true" />
-                  {priority().label}
-                </Badge>
-              </div>
+              {/* The title has the line to itself, on one line; its priority leads the tags. */}
+              <BoardCardTrigger
+                aria-haspopup="dialog"
+                title={task().title}
+                onClick={() => openTask(task().id)}
+              >
+                {task().title}
+              </BoardCardTrigger>
               <Show when={task().objective || task().objectiveContentRefId}>
                 <p class="conventional-kanban-card__objective">
                   <TaskObjective privateContent={props.privateContent} task={task()} />
                 </p>
               </Show>
-              <div class="conventional-kanban-card__tags">
+              <div class="conventional-kanban-card__tags" data-task-card={entry.key}>
+                <Badge variant={priority().badge} aria-label={`Priority: ${priority().label}`}>
+                  <Dynamic component={priority().Icon} aria-hidden="true" />
+                  {priority().label}
+                </Badge>
                 <Badge variant={kind().badge} aria-label={`Type: ${kind().label}`}>
                   <Dynamic component={kind().Icon} aria-hidden="true" />
                   {kind().label}
                 </Badge>
                 <Show when={project()}>
                   {(value) => (
-                    <Badge variant="subtle">
+                    <Badge variant="subtle" class="max-w-full" title={value().name}>
                       <ProjectIcon iconKey={value().iconKey} />
                       <span class="min-w-0 truncate">{value().name}</span>
                     </Badge>
@@ -530,7 +529,7 @@ export function TaskBoard(props: Props) {
                     <Show when={run().tone === 'progress'}>
                       <Spinner size="inline" label={false} />
                     </Show>
-                    {run().text}
+                    <span class="min-w-0">{run().text}</span>
                   </p>
                 )}
               </Show>
@@ -542,7 +541,7 @@ export function TaskBoard(props: Props) {
                         <Avatar size="xs">
                           <AvatarFallback content={initialsFrom(name())} />
                         </Avatar>
-                        <span>{name()}</span>
+                        <span title={name()}>{name()}</span>
                       </>
                     )}
                   </Show>

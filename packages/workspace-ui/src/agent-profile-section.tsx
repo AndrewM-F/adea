@@ -304,6 +304,7 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
                         !(current().renewSkillIds ?? []).includes(skill.id)
                       return (
                         <ItemGroupEntry
+                          stackTrailing={changed()}
                           trailing={
                             <div class="flex items-center gap-2">
                               <Show when={changed()}>
@@ -364,7 +365,9 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
                         <For each={effectiveLines(shown().effective)}>
                           {(line) => (
                             <div class="flex min-w-0 gap-3">
-                              <dt class="w-16 shrink-0 text-muted-foreground">{line.label}</dt>
+                              <dt class="w-20 shrink-0 whitespace-nowrap text-muted-foreground">
+                                {line.label}
+                              </dt>
                               <dd
                                 class={['min-w-0 truncate', { 'text-destructive': line.problem }]}
                               >
@@ -433,9 +436,9 @@ function ProfileSelect(props: {
         itemComponent={(item) => (
           <SelectItem item={item.item} class="[&>div]:min-w-0">
             <span class="flex min-w-0 items-baseline gap-2">
-              <span class="truncate">{item.item.rawValue.label}</span>
+              <span class="max-w-full shrink-0 truncate">{item.item.rawValue.label}</span>
               <Show when={item.item.rawValue.detail}>
-                <span class="shrink-0 text-xs text-muted-foreground">
+                <span class="min-w-0 truncate text-xs text-muted-foreground">
                   {item.item.rawValue.detail}
                 </span>
               </Show>
@@ -449,9 +452,9 @@ function ProfileSelect(props: {
               const choice = () => state.selectedOption() as AgentProfileChoice
               return (
                 <span class="flex min-w-0 items-baseline gap-2">
-                  <span class="truncate">{choice().label}</span>
+                  <span class="max-w-full shrink-0 truncate">{choice().label}</span>
                   <Show when={choice().detail}>
-                    <span class="shrink-0 truncate text-xs text-muted-foreground">
+                    <span class="min-w-0 truncate text-xs text-muted-foreground">
                       {choice().detail}
                     </span>
                   </Show>

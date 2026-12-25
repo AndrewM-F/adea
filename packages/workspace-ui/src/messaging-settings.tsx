@@ -123,6 +123,8 @@ export function MessagingSettingsSection(props: {
   )
   const connected = (provider: MessagingProvider) =>
     (status()?.[provider].connections.length ?? 0) > 0
+  const summaryOf = (provider: MessagingProvider) =>
+    summary(provider, status()?.[provider], Boolean(service()))
   const canOpen = (provider: MessagingProvider) =>
     Boolean(service()) &&
     agents().length > 0 &&
@@ -132,9 +134,13 @@ export function MessagingSettingsSection(props: {
       <For each={PROVIDERS}>
         {(provider) => (
           <ServiceRow serviceId={provider} name={MESSAGING_PROVIDER_NAMES[provider]}>
-            <div class="flex min-w-0 items-center gap-3">
-              <span role="status" class="truncate text-sm text-muted-foreground">
-                {summary(provider, status()?.[provider], Boolean(service()))}
+            <div class="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-3 gap-y-2">
+              <span
+                role="status"
+                title={summaryOf(provider)}
+                class="line-clamp-3 min-w-0 grow basis-40 text-end text-sm text-muted-foreground wrap-anywhere"
+              >
+                {summaryOf(provider)}
               </span>
               <Button
                 type="button"

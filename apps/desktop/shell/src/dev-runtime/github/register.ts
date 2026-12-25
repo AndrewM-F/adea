@@ -45,7 +45,12 @@ import type {
   MutationPlan,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
-import { createGitRemoteEnvResolver, ghTokenEnv, hostnameArg } from '../connections/transport-env'
+import {
+  createGitRemoteEnvResolver,
+  ghTokenEnv,
+  hostnameArg,
+  httpCredentialRefusal,
+} from '../connections/transport-env'
 import { createDurableJsonStore } from '../host-store'
 import { GIT_CHILD_TIMEOUT_MS, runGit } from '../worktrees/git-run'
 import {
@@ -1184,7 +1189,8 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         maxOutputBytes: 1024 * 1024,
         ...(pushEnv ? { env: pushEnv } : {}),
       }).catch((error: unknown) => ({ stdout: '', exitCode: 128, stderr: String(error) }))
-      if (pushed.exitCode !== 0) throw classifyPushFailure(pushed.stderr)
+      if (pushed.exitCode !== 0)
+        throw httpCredentialRefusal(pushEnv, pushed.stderr) ?? classifyPushFailure(pushed.stderr)
       // Re-read server truth before reporting success. A successful local
       // push is not enough: if verification cannot observe the remote, keep
       // the plan retryable and return a typed failure instead of fabricating

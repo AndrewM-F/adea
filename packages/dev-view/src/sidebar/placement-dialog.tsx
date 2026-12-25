@@ -205,7 +205,11 @@ function PlacementMachineFields(props: {
         when={props.referenceProject}
         fallback={
           <>
-            <Label for={`${fieldId}-project`}>{props.machine.title}</Label>
+            <Label for={`${fieldId}-project`}>
+              <span class="truncate" title={props.machine.title}>
+                {props.machine.title}
+              </span>
+            </Label>
             <NativeSelect
               id={`${fieldId}-project`}
               aria-label={`Project on ${props.machine.title}`}
@@ -221,7 +225,10 @@ function PlacementMachineFields(props: {
         }
       >
         {(reference) => (
-          <p class="text-sm">
+          <p
+            class="truncate text-sm"
+            title={`${reference().name} on ${props.machine.title} (reference)`}
+          >
             {reference().name} on {props.machine.title} (reference)
           </p>
         )}

@@ -10,6 +10,7 @@ import {
   resolveWorkspaceRoutePrincipal,
   WorkspaceRouteUnavailable,
 } from './effect/workspace-route'
+import { takeWorkspaceAccess } from './workspace-access-read'
 import { isUuidV1ToV8 } from './uuid-input'
 
 /**
@@ -25,12 +26,21 @@ export const admitMachineRoute = (request: Request, workspaceId: string, pathIsV
     yield* guardWorkspaceRoute(request)
     if (!pathIsValid) return yield* Effect.fail(new WorkspaceRouteUnavailable())
     const companion = isUuidV1ToV8(workspaceId)
-      ? desktopSessionCompanion((db, lookup) =>
-          resolveDesktopSessionWithMembershipAndScope(db, lookup, workspaceId)
+      ? desktopSessionCompanion((db, lookup, allowedEmails) =>
+          // The grant is recorded by the same statement (`workspace-grant-audit.ts`).
+          resolveDesktopSessionWithMembershipAndScope(db, lookup, workspaceId, {
+            allowedEmails,
+            permission: 'runtime.invoke',
+          })
         )
       : undefined
-    const resolution = yield* resolveWorkspaceRoutePrincipal(request, companion?.desktopSessionRead)
-    const held = companion?.for(resolution.principal)
+    const resolution = yield* resolveWorkspaceRoutePrincipal(
+      request,
+      companion?.desktopSessionRead,
+      'runtime.invoke'
+    )
+    const held =
+      companion?.for(resolution.principal) ?? takeWorkspaceAccess(resolution.principal, workspaceId)
     const membership = held?.membership
     // The workspace's Control Plane scope, when the session's own statement read it.
     const scope = held?.scope ?? undefined
@@ -39,7 +49,8 @@ export const admitMachineRoute = (request: Request, workspaceId: string, pathIsV
       'runtime.invoke',
       workspaceId,
       true,
-      membership
+      membership,
+      held?.auditedGrant
     ).pipe(
       Effect.as(true),
       Effect.catchTag('WorkspaceRouteUnavailable', () => Effect.succeed(false))

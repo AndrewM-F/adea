@@ -1,8 +1,9 @@
-import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase } from './connection'
 import {
+  membershipAndScopeFromJoinedRow,
   membershipAndScopeFromRow,
   type WorkspaceMembershipAndScope,
 } from './control-plane-identifiers'
@@ -12,8 +13,10 @@ import {
   type DesktopSessionLookup,
   type StoredDesktopSession,
 } from './desktop-auth'
+import { workspaceEventsWaiting } from './event-log'
 import { desktopSessions, users, workspaceMemberships, workspaces } from './schema'
 import { statementParameters } from './statement-parameters'
+import { grantAuditCte, grantAudited, type WorkspaceGrantAudit } from './workspace-grant-audit'
 import { rosterFromRows, type WorkspaceRosterRead } from './workspace-invitations'
 
 /**
@@ -37,11 +40,55 @@ export type DesktopSessionWith<T> = Readonly<{ data: T; session: StoredDesktopSe
 export async function resolveDesktopSessionWithMembershipAndScope(
   database: AgentHqDatabase,
   lookup: DesktopSessionLookup,
-  workspaceId: string
+  workspaceId: string,
+  /** Records the grant of this permission in the same statement (`workspace-grant-audit.ts`). */
+  audit?: WorkspaceGrantAudit
 ): Promise<DesktopSessionWith<WorkspaceMembershipAndScope>> {
+  const { data, session } = await readSessionMembershipAndEvents(database, lookup, workspaceId, {
+    audit,
+  })
+  const { eventsWaiting: _, ...access } = data
+  return Object.freeze({ data: Object.freeze(access), session })
+}
+
+/**
+ * The same read, and whether the workspace's event log holds anything after `afterSequence`: an open
+ * event stream checks its subscriber and looks for news in one statement instead of three.
+ */
+export async function resolveDesktopSessionWithMembershipAndEvents(
+  database: AgentHqDatabase,
+  lookup: DesktopSessionLookup,
+  workspaceId: string,
+  afterSequence: number
+): Promise<DesktopSessionWith<WorkspaceMembershipAndScope & Readonly<{ eventsWaiting: boolean }>>> {
+  return readSessionMembershipAndEvents(database, lookup, workspaceId, { afterSequence })
+}
+
+async function readSessionMembershipAndEvents(
+  database: AgentHqDatabase,
+  lookup: DesktopSessionLookup,
+  workspaceId: string,
+  { afterSequence, audit }: Readonly<{ afterSequence?: number; audit?: WorkspaceGrantAudit }>
+): Promise<DesktopSessionWith<WorkspaceMembershipAndScope & Readonly<{ eventsWaiting: boolean }>>> {
   const typed = statementParameters(database)
-  const [row] = await database
+  const live = liveDesktopSessionCondition(database, lookup)
+  const auditCte = audit
+    ? grantAuditCte(database, audit, {
+        from: sql`${desktopSessions}
+          inner join ${users} on ${desktopSessions.userId} = ${users.id}
+          inner join ${workspaceMemberships}
+            on ${workspaceMemberships.workspaceId} = ${typed.uuid(workspaceId)}
+            and ${workspaceMemberships.userId} = ${desktopSessions.userId}
+          inner join ${workspaces} on ${workspaces.id} = ${workspaceMemberships.workspaceId}`,
+        where: and(
+          live,
+          audit.allowedEmails ? inArray(desktopSessions.email, [...audit.allowedEmails]) : undefined
+        ),
+      })
+    : undefined
+  const [row] = await (auditCte ? database.with(auditCte) : database)
     .select({
+      audited: auditCte ? grantAudited : sql<boolean>`false`,
       session: desktopSessions,
       controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId,
       deletionRequestedAt: workspaces.deletionRequestedAt,
@@ -49,6 +96,10 @@ export async function resolveDesktopSessionWithMembershipAndScope(
       role: workspaceMemberships.role,
       userId: workspaceMemberships.userId,
       workspaceId: workspaceMemberships.workspaceId,
+      eventsWaiting:
+        afterSequence === undefined
+          ? sql<boolean>`false`
+          : workspaceEventsWaiting(database, workspaceId, afterSequence),
     })
     .from(desktopSessions)
     .innerJoin(users, eq(desktopSessions.userId, users.id))
@@ -63,24 +114,19 @@ export async function resolveDesktopSessionWithMembershipAndScope(
       workspaces,
       and(eq(workspaces.id, workspaceMemberships.workspaceId), isNull(workspaces.deletedAt))
     )
-    .where(liveDesktopSessionCondition(database, lookup))
+    .where(live)
     .limit(1)
-  if (!row) return Object.freeze({ data: membershipAndScopeFromRow(undefined), session: null })
-  const { session, liveWorkspaceId, role, userId, workspaceId: memberWorkspaceId } = row
-  // A membership counts only with its workspace live, as the inner join in the separate read.
-  const membershipRow =
-    liveWorkspaceId !== null && role !== null && userId !== null && memberWorkspaceId !== null
-      ? {
-          controlPlaneWorkspaceId: row.controlPlaneWorkspaceId as string,
-          deletionRequestedAt: row.deletionRequestedAt,
-          role,
-          userId,
-          workspaceId: memberWorkspaceId,
-        }
-      : undefined
+  if (!row)
+    return Object.freeze({
+      data: Object.freeze({ ...membershipAndScopeFromRow(undefined), eventsWaiting: false }),
+      session: null,
+    })
   return Object.freeze({
-    data: membershipAndScopeFromRow(membershipRow),
-    session: sessionFromRow(session),
+    data: Object.freeze({
+      ...membershipAndScopeFromJoinedRow(row, row.audited ? audit?.permission : undefined),
+      eventsWaiting: row.eventsWaiting,
+    }),
+    session: sessionFromRow(row.session),
   })
 }
 

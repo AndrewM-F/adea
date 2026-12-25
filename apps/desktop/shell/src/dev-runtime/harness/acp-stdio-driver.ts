@@ -17,6 +17,7 @@
 // - Anything else the harness asks of the client (file or terminal access) is refused as an
 //   unknown method; the client advertises no such capability.
 import { envPath, withPath } from '../../env-path'
+import { randomBytes } from 'node:crypto'
 import { dirname } from 'node:path'
 
 import { resolveAcpAdapter } from '../discovery/acp-adapter'
@@ -34,6 +35,7 @@ import {
 } from './acp-lane'
 import { stopHarnessProcess } from './process-tree'
 import { acpMcpServers } from './mcp-servers'
+import { acpServerPasswordVariable } from './native-session'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import { acpErrorFailure, HARNESS_PROCESS_ENDED_ERROR } from './provider-failure'
 
@@ -50,7 +52,7 @@ export type AcpLaunch = Readonly<{ argv: string[]; env: Environment }>
  * executable to run, with that executable's directory first on PATH for anything it starts by name.
  */
 export function acpLaunchFor(
-  installation: Pick<ResolvedHarnessInstallation, 'family' | 'executableIdentity'>,
+  installation: Pick<ResolvedHarnessInstallation, 'family' | 'executableIdentity' | 'version'>,
   env: Environment,
   options: Readonly<{
     runtime?: string
@@ -59,12 +61,18 @@ export function acpLaunchFor(
 ): AcpLaunch | undefined {
   const spec = installation.family ? harnessFamilySpec(installation.family) : undefined
   if (spec?.acpArgv) {
+    const serverPassword = acpServerPasswordVariable(spec.family, installation.version)
     // An npm-installed harness is a `#!/usr/bin/env node` script: the bin of the Node install it
     // came from goes first on PATH, so it finds that node even on a GUI launch's bare PATH.
     const path = prependPath(interpreterDirs(installation.executableIdentity), envPath(env))
     return {
       argv: [installation.executableIdentity, ...spec.acpArgv],
-      env: { ...withPath(env, path), ...spec.childEnv },
+      env: {
+        ...withPath(env, path),
+        ...spec.childEnv,
+        // The harness's ACP mode calls a loopback server of its own: a password for this launch.
+        ...(serverPassword ? { [serverPassword]: randomBytes(24).toString('base64url') } : {}),
+      },
     }
   }
   const adapter = spec?.acpAdapter
@@ -145,7 +153,7 @@ const HANDSHAKE_TIMEOUT_MS = 30_000
 export function createStdioAcpDriver(
   options: Readonly<{
     launchFor?: (
-      installation: Pick<ResolvedHarnessInstallation, 'family' | 'executableIdentity'>,
+      installation: Pick<ResolvedHarnessInstallation, 'family' | 'executableIdentity' | 'version'>,
       env: Environment
     ) => AcpLaunch | undefined
     environment?: () => Environment
