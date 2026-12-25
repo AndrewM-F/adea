@@ -130,7 +130,7 @@ function fixture(
     worktreeRoot: string
     item: { kind: string }
   }> = []
-  registerHarnessRuntime({
+  const registration = registerHarnessRuntime({
     authority: {
       ...createChannelAuthority({ shellHost: '127.0.0.1', shellOrigin: 'http://127.0.0.1:4789' }),
       registerCommandProvider: (operation, handler) => {
@@ -255,6 +255,7 @@ function fixture(
     installationId,
     session: () => session,
     sessionId: () => session.id,
+    turnStopped: registration.turnStopped,
   }
 }
 
@@ -479,6 +480,37 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
       [harness.sessionId(), run.id, harness.dataDir, 'update'],
     ])
     harness.quit(run)
+  })
+
+  test('Pi: a stopped turn is told from a finished one, while it waits and after it exits with 0 (adea#499)', async () => {
+    const agent = mkdtempSync(join(tmpdir(), 'adea-pi-agent-'))
+    dirs.push(agent)
+    const harness = fixture('pi', { env: { PI_CODING_AGENT_DIR: agent } })
+    const run = await harness.launch({ attachTerminal: true })
+    const folder = join(agent, 'sessions', piSessionFolder(harness.dataDir))
+    mkdirSync(folder, { recursive: true })
+    const file = join(folder, `2026-12-10T00-00-00-000Z_${run.nativeConversationId}.jsonl`)
+    // Pi writes no text for a turn stopped while a tool ran.
+    const stoppedTurn = (turn: number) =>
+      line({ type: 'message', id: `u${turn}`, message: { role: 'user', content: 'go' } }) +
+      line({
+        type: 'message',
+        id: `a${turn}`,
+        message: { role: 'assistant', content: [], stopReason: 'aborted' },
+      })
+    writeFileSync(
+      file,
+      line({ type: 'session', id: run.nativeConversationId, cwd: harness.dataDir }) + stoppedTurn(1)
+    )
+    await until(async () => harness.turnStopped(run.id))
+    appendFileSync(file, piTurn(2))
+    await until(async () => !harness.turnStopped(run.id))
+    await until(async () => kinds(await harness.history(), run.id).includes('turn.result'))
+    expect(harness.turnStopped(run.id)).toBe(false)
+    // The last lines are written as Pi exits: the read that follows the exit still counts.
+    appendFileSync(file, stoppedTurn(3))
+    harness.quit(run)
+    await until(async () => harness.turnStopped(run.id))
   })
 
   test('Gemini CLI: the host names the session, and its session file is followed', async () => {

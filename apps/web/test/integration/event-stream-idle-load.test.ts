@@ -133,6 +133,7 @@ const route =
   }
 
 const STEP_MS = 250
+let chunksReceived = 0
 const flush = async () => {
   for (let turn = 0; turn < 60; turn += 1) await Promise.resolve()
 }
@@ -141,6 +142,14 @@ async function advance(ms: number) {
   for (let elapsed = 0; elapsed < ms; elapsed += STEP_MS) {
     jest.advanceTimersByTime(Math.min(STEP_MS, ms - elapsed))
     await flush()
+    // A timer the stream sets while it settles, such as the immediate re-read after a full page,
+    // is already due, but the fake clock runs it only when it is advanced again. Keep settling
+    // at this instant until the stream stops reading the log and the clients stop receiving.
+    for (let before = -1; before !== ctl.log.poll + chunksReceived;) {
+      before = ctl.log.poll + chunksReceived
+      jest.advanceTimersByTime(0)
+      await flush()
+    }
   }
 }
 
@@ -164,6 +173,7 @@ async function connect(workspaceId: string, cursor?: string): Promise<Stream> {
         const chunk = await reader.read()
         if (chunk.done) break
         received += decoder.decode(chunk.value)
+        chunksReceived += 1
       }
     } catch {
       // Cancelled by the test.
@@ -196,6 +206,7 @@ async function connectStalled(workspaceId: string) {
           const chunk = await reader.read()
           if (chunk.done) break
           received += decoder.decode(chunk.value)
+          chunksReceived += 1
         }
       } catch {
         // Cancelled by the test.

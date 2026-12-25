@@ -1587,6 +1587,7 @@ const automationStepWorker: AutomationWorker | undefined = automations
         // `authority` exists once the shell has started; the worker's first pass comes after that.
         dispatch: (command) => authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
       },
+      turnStopped: (harnessRunId) => host?.harness?.turnStopped(harnessRunId) ?? false,
     })
   : undefined
 automationStepWorker?.start()
@@ -2378,6 +2379,8 @@ function createLegacyPiDevice() {
     // session the keyring lists that first sends this machine a command asks here too (`control`).
     confirmRelaySession: (prompt) =>
       selfRelaySessions.accepts(prompt) ? Promise.resolve(true) : relayApprovals.confirm(prompt),
+    // This window already runs this machine, so it is not asked about before it controls it.
+    isOwnWindow: (sessionFingerprint) => selfRelaySessions.isOwnWindow(sessionFingerprint),
     // The person answers those prompts in the app window, so idle rounds wait longer while it is in
     // the background, and run at once when it is focused again (see the window's focus handler).
     relayAttended: () => desktopWindowFocused,

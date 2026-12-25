@@ -13,13 +13,17 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import { decodeMachineControlGrant, type DevCommand } from '../../../packages/types/src/dev-runtime'
+import { piRelayKeyFingerprint } from '../../../packages/types/src/pi-device-relay'
 import {
   registerControlLinksRuntime,
   sshTargetAccess,
 } from '../shell/src/dev-runtime/machines/control-register'
 import {
   ASK_AGAIN_AFTER_MS,
+  controllerLabel,
   createAccountControlGate,
+  isOwnWindowEntry,
+  OWN_WINDOW_LABEL,
 } from '../shell/src/pi-device/account-control-gate'
 import { createControlGate, envelopeSender } from '../shell/src/pi-device/control-gate'
 import {
@@ -302,26 +306,8 @@ describe('control gate', () => {
   test('through the account relay a key a manager approved asks this machine once, then its grant counts', async () => {
     const k = await keyring()
     const grants = store()
-    const host = await generateRelayEncryptionKeyPair()
-    const returnKey = await generateRelayEncryptionKeyPair()
     let now = new Date('2026-12-02T10:00:00.000Z')
-    // A command the sender really signed, sealed to this machine ('dev').
-    const signed = async (sender: { keyId: string; privateKey: CryptoKey }) =>
-      JSON.stringify(
-        await sealAuthenticatedRelayCommand({
-          recipient: { keyId: host.keyId, publicKey: host.publicKey },
-          targetDeviceId: 'dev',
-          workspaceId: 'ws',
-          commandId: `command-${sender.keyId}`,
-          payloadType: 'device_request',
-          payloadSchemaVersion: 1,
-          issuedAt: now.toISOString(),
-          expiresAt: new Date(now.getTime() + 60_000).toISOString(),
-          plaintext: new TextEncoder().encode('{}'),
-          returnKey: { keyId: returnKey.keyId, publicKey: returnKey.publicKey },
-          sender: { keyId: sender.keyId, principalId: 'user:1', privateKey: sender.privateKey },
-        })
-      )
+    const signed = await signer(() => now)
     const asked: string[] = []
     const answers: Array<(decision: true | false | 'denied') => void> = []
     let current: AuthorizedSenderKeyring | undefined
@@ -417,6 +403,115 @@ describe('control gate', () => {
     expect(await gate(command(k.own.keyId))).toBeUndefined()
     expect(await gate(command(k.fresh.keyId, 'result'))).toBeUndefined()
     expect(await gate(command('spk_unknown'))).toBeUndefined()
+  })
+
+  test("only the person's own session whose key the window named is this app's window", async () => {
+    const window = await generateRelaySigningKeyPair('session')
+    const other = await generateRelaySigningKeyPair('session')
+    const code = await piRelayKeyFingerprint(window.publicKey)
+    const own = { principalId: 'user:1', isOwnWindow: (asked: string) => asked === code }
+    const entry = {
+      kind: 'session' as const,
+      principalId: 'user:1',
+      signingPublicKey: window.publicKey,
+    }
+    expect(await isOwnWindowEntry(entry, own)).toBe(true)
+    expect(await isOwnWindowEntry({ ...entry, signingPublicKey: other.publicKey }, own)).toBe(false)
+    expect(await isOwnWindowEntry({ ...entry, principalId: 'user:2' }, own)).toBe(false)
+    expect(await isOwnWindowEntry({ ...entry, kind: 'device' }, own)).toBe(false)
+    // `adea serve` has no window, so every session is asked about there.
+    expect(await isOwnWindowEntry(entry, { principalId: 'user:1' })).toBe(false)
+  })
+
+  test('a control prompt says who asks', () => {
+    expect(controllerLabel({ kind: 'device', isSelf: true, name: 'Studio Mac' })).toBe('Studio Mac')
+    expect(controllerLabel({ kind: 'device', isSelf: true })).toBe('Another machine')
+    expect(controllerLabel({ kind: 'session', isSelf: true })).toBe(
+      'Another browser, phone or ADEA window signed in as you'
+    )
+    expect(controllerLabel({ kind: 'session', isSelf: false })).toBe(
+      'browser, phone or ADEA window'
+    )
+  })
+
+  /** Commands a sender really signed, sealed to this machine ('dev'). */
+  async function signer(now: () => Date) {
+    const host = await generateRelayEncryptionKeyPair()
+    const returnKey = await generateRelayEncryptionKeyPair()
+    return async (sender: { keyId: string; privateKey: CryptoKey }) =>
+      JSON.stringify(
+        await sealAuthenticatedRelayCommand({
+          recipient: { keyId: host.keyId, publicKey: host.publicKey },
+          targetDeviceId: 'dev',
+          workspaceId: 'ws',
+          commandId: `command-${sender.keyId}`,
+          payloadType: 'device_request',
+          payloadSchemaVersion: 1,
+          issuedAt: now().toISOString(),
+          expiresAt: new Date(now().getTime() + 60_000).toISOString(),
+          plaintext: new TextEncoder().encode('{}'),
+          returnKey: { keyId: returnKey.keyId, publicKey: returnKey.publicKey },
+          sender: { keyId: sender.keyId, principalId: 'user:1', privateKey: sender.privateKey },
+        })
+      )
+  }
+
+  test("this app's own window controls this machine unasked; another session signed in as the same person is asked about", async () => {
+    const k = await keyring()
+    const grants = store()
+    const asked: string[] = []
+    const windowKeys = new Set<string>()
+    const signed = await signer(() => new Date())
+    const another = await generateRelaySigningKeyPair('session')
+    const current = {
+      ...k.value,
+      entries: [
+        ...k.value.entries,
+        k.entry(k.fresh.keyId, k.fresh.publicKey),
+        k.entry(another.keyId, another.publicKey),
+      ],
+    } as AuthorizedSenderKeyring
+    grants.migrate('account:ws', [])
+    const gate = createAccountControlGate({
+      store: grants,
+      workspaceId: 'ws',
+      deviceId: 'dev',
+      keyring: async () => current,
+      own: async () => new Set([k.own.keyId]),
+      ownWindow: async (entry) => windowKeys.has(entry.senderKeyId),
+      ask: (entry) => {
+        asked.push(entry.senderKeyId)
+        return new Promise(() => {})
+      },
+    })
+    windowKeys.add(k.fresh.keyId)
+    // An envelope that only names the window's key proves nothing.
+    expect(await gate(command(k.fresh.keyId))).toEqual({
+      status: 403,
+      code: 'CONTROL_GRANT_REQUIRED',
+    })
+    expect(grants.find(`key:${k.fresh.keyId}`, 'ws')).toBeUndefined()
+    // Its first signed command passes at once, and the grant is listed under its own name.
+    expect(await gate(await signed(k.fresh))).toBeUndefined()
+    expect(grants.find(`key:${k.fresh.keyId}`, 'ws')).toMatchObject({
+      peerLabel: OWN_WINDOW_LABEL,
+      peerKind: 'session',
+      access: 'full',
+    })
+    expect(asked).toEqual([])
+    // The same person's other session is not this window: it waits for an answer.
+    expect(await gate(await signed(another))).toEqual({
+      status: 403,
+      code: 'CONTROL_GRANT_PENDING',
+    })
+    expect(asked).toEqual([another.keyId])
+    expect(grants.find(`key:${another.keyId}`, 'ws')).toBeUndefined()
+    // Revoked here, the window is refused like anyone else, and is not granted again.
+    grants.revokePeer(`key:${k.fresh.keyId}`, 'ws')
+    expect(await gate(await signed(k.fresh))).toEqual({
+      status: 403,
+      code: 'CONTROL_GRANT_REVOKED',
+    })
   })
 
   test('through the account relay without anyone to ask, a key with no grant is refused', async () => {

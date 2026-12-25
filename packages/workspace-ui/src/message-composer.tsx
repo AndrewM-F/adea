@@ -40,7 +40,8 @@ export type ComposerSubmission = Readonly<{
   mentions: readonly ConversationParticipantRef[]
 }>
 
-export type ComposerSubmissionOutcome = Readonly<{ clearDraft: boolean }>
+/** `sent` says the message was taken although its conversation is no longer the one shown. */
+export type ComposerSubmissionOutcome = Readonly<{ clearDraft: boolean; sent?: boolean }>
 
 /**
  * Why a message was not sent, in plain words. A message needs this browser's connection to the
@@ -66,6 +67,8 @@ export function MessageComposer(props: {
   placeholder?: string
   submissionContext?: string
   onDraftChange: (value: string) => void
+  /** Called when a message was taken after this composer moved to another conversation or closed. */
+  onSentElsewhere?: (channelId: string, bodyText: string) => void
   onSubmit: (submission: ComposerSubmission) => Promise<void | ComposerSubmissionOutcome>
   /** Called when an Agent is picked from the @ list, after its name is put in the draft. */
   onMention?: (agent: AgentSummary) => void
@@ -80,7 +83,7 @@ export function MessageComposer(props: {
    */
   retained?: ComposerSubmission
   /** Called once a retained submission has been sent again and acknowledged. */
-  onRetainedSettled?: () => void
+  onRetainedSettled?: (channelId: string) => void
   /**
    * Why the retained submission failed where it was sent, shown like a failure of this composer's
    * own send until the person sends again.
@@ -103,9 +106,16 @@ export function MessageComposer(props: {
   desktopVoiceMode?: boolean
 }) {
   // Seeded from a retained submission present at mount; one that arrives later is taken below.
-  const [attachmentIds, setAttachmentIds] = createSignal<readonly string[]>(
-    untrack(() => props.retained?.artifactIds ?? [])
-  )
+  // Kept per conversation, as the drafts are: one composer serves every conversation it is moved to.
+  const [attachmentsOf, setAttachmentsOf] = createSignal<
+    Readonly<Record<string, readonly string[]>>
+  >(untrack(() => (props.retained ? { [props.channelId]: props.retained.artifactIds } : {})))
+  const attachmentIds = createMemo(() => attachmentsOf()[props.channelId] ?? [])
+  const setAttachmentIds = (
+    change: (ids: readonly string[]) => readonly string[],
+    channelId = untrack(() => props.channelId)
+  ) =>
+    setAttachmentsOf((current) => ({ ...current, [channelId]: change(current[channelId] ?? []) }))
   const [attachmentsOpen, setAttachmentsOpen] = createSignal(false)
   const [sending, setSending] = createSignal(false)
   const [submissionError, setSubmissionError] = createSignal<string>()
@@ -122,7 +132,7 @@ export function MessageComposer(props: {
   createEffect(
     () => props.retained,
     (retained) => {
-      if (retained) setAttachmentIds(retained.artifactIds)
+      if (retained) setAttachmentIds(() => retained.artifactIds)
     },
     { defer: true }
   )
@@ -202,6 +212,7 @@ export function MessageComposer(props: {
     // A spoken message goes only to the conversation it was spoken in.
     if (spoken !== undefined && (disposed || spokenIn !== channelId)) return false
     if (!bodyText || props.disabled || sending()) return false
+    const onSentElsewhere = props.onSentElsewhere
     setSending(true)
     setSubmissionError(undefined)
     try {
@@ -235,16 +246,16 @@ export function MessageComposer(props: {
               }),
             }
       )
-      if (retry && outcome?.clearDraft !== false) props.onRetainedSettled?.()
-      if (
-        !disposed &&
-        props.channelId === channelId &&
-        props.draft.trim() === bodyText &&
-        outcome?.clearDraft !== false
-      ) {
+      const sent = outcome?.clearDraft !== false || outcome.sent === true
+      if (retry && sent) props.onRetainedSettled?.(channelId)
+      if (sent && (disposed || props.channelId !== channelId)) {
+        onSentElsewhere?.(channelId, bodyText)
+        if (!disposed) setAttachmentIds(() => [], channelId)
+        submissionIdentity.reset(channelId)
+      } else if (props.draft.trim() === bodyText && outcome?.clearDraft !== false) {
         props.onDraftChange('')
-        setAttachmentIds([])
-        submissionIdentity.reset()
+        setAttachmentIds(() => [])
+        submissionIdentity.reset(channelId)
       }
       return outcome?.clearDraft !== false
     } catch (caught) {
@@ -272,16 +283,27 @@ export function MessageComposer(props: {
   let dictationBase = ''
   let dictationShown: string | undefined
   let dictationFinished = false
+  // The conversation being dictated in: what it hears never lands in another one's draft.
+  let dictationChannel: string | undefined
   const showDictation = (text: string) => {
     dictationShown = mergeTranscription(dictationBase, text)
     props.onDraftChange(dictationShown)
   }
-  const untouched = () => props.draft === (dictationShown ?? dictationBase)
+  const untouched = () =>
+    props.channelId === dictationChannel && props.draft === (dictationShown ?? dictationBase)
+  createEffect(
+    () => props.channelId,
+    () => {
+      void untrack(dictation).cancel()
+    },
+    { defer: true }
+  )
   createEffect(
     () => dictation().state(),
     (state, previous) => {
       if (state !== 'idle' && (previous === undefined || previous === 'idle')) {
         dictationBase = props.draft
+        dictationChannel = props.channelId
         dictationShown = undefined
         dictationFinished = false
       } else if (state === 'idle' && previous !== undefined && previous !== 'idle') {
@@ -307,7 +329,7 @@ export function MessageComposer(props: {
     const merged = mergeTranscription(dictationBase, text)
     if (merged === dictationBase) return
     void Promise.resolve().then(() => {
-      if (!disposed && props.draft === merged) void submit()
+      if (!disposed && props.channelId === dictationChannel && props.draft === merged) void submit()
     })
   }
 

@@ -12,9 +12,10 @@
 //   and the `adea` link in `ADEA_BIN_DIR` (default `~/.local/bin`).
 // - Windows: releases under `%LOCALAPPDATA%\Programs\adea-cli` and the `bin\adea.cmd` shim there.
 //
-// The release that is running keeps its files, since a service may still run it, and so does any
-// release an installed service unit still names (a unit written before units named the launcher
-// link); older ones are removed. Nothing is changed until the new release has passed every check.
+// The release that is running keeps its files, and so do the one a live `adea serve` was started
+// from and any release an installed service unit still names (a unit written before units named the
+// launcher link); older ones are removed. Nothing is changed until the new release has passed every
+// check, and a lock file in the releases directory keeps a second update out meanwhile.
 // Staging directories an interrupted update left behind are swept at the start of the next one.
 import { createHash } from 'node:crypto'
 import {
@@ -27,6 +28,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statfsSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -51,6 +53,7 @@ import { downloadVerifiedRelease } from '@adea-ai/app-framework/update-download'
 
 import releaseConfig from '../../../release-config.json' with { type: 'json' }
 import { serviceUnitPath } from './service-units'
+import { acquireProcessLock, liveServeProcess, readServeStatus } from './state'
 
 const CLI_UPDATE_REPOSITORY = 'adea-ai/adea'
 // Adea publishes only daily and stable; development uses the Adea (Dev) developer app.
@@ -66,6 +69,11 @@ const UPDATE_LEFTOVER =
   /^(\.adea-update-.+|\.adea-cli-v.+-(macos-arm64|linux-x64|windows-x64)\.new)$/
 /** Leftovers younger than this may belong to an update still running, and are left alone. */
 const UPDATE_LEFTOVER_AGE_MS = 60 * 60_000
+/** Held in the releases directory by the one update that may change it. */
+const UPDATE_LOCK = '.adea-update.lock'
+/** Longer than the checks that block this process, so a live update's lock never looks stale. */
+const UPDATE_LOCK_STALE_MS = 15 * 60_000
+const UPDATE_LOCK_TOUCH_MS = 30_000
 
 /** The platform of a release root directory (`adea-cli-v<version>-<platform>`), or null. */
 function releaseRootPlatform(name: string): CliPlatform | null {
@@ -194,10 +202,23 @@ function linkOwnership(install: CliInstall): 'owned' | 'missing' | 'foreign' {
     return 'missing'
   }
   const resolved = isAbsolute(existing) ? existing : resolve(dirname(path), existing)
-  const owner = relative(install.releasesDir, resolved).split(sep)
-  return owner.length === 3 && releaseRootPlatform(owner[0]!) !== null && owner[1] === 'bin'
+  const [release, bin] = [dirname(dirname(resolved)), basename(dirname(resolved))]
+  // Compare real paths too: the installer links the releases directory as it was spelled, which
+  // may pass through a linked home directory, while the running CLI knows only its real path.
+  return releaseRootPlatform(basename(release)) !== null &&
+    bin === 'bin' &&
+    (dirname(release) === install.releasesDir ||
+      realPath(dirname(release)) === realPath(install.releasesDir))
     ? 'owned'
     : 'foreign'
+}
+
+function realPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
 }
 
 /** Removes staging directories an interrupted update left behind (Ctrl-C skips `finally`). */
@@ -223,7 +244,7 @@ function sweepUpdateLeftovers(releasesDir: string, now: number): void {
 /** Release directories an installed service unit names; an update never removes them. */
 function releasesNamedByServiceUnits(
   install: CliInstall,
-  environment: Record<string, string | undefined>,
+  dataDir: string | undefined,
   home: string | undefined
 ): Set<string> {
   const platform =
@@ -234,7 +255,7 @@ function releasesNamedByServiceUnits(
         : 'darwin'
   const path = serviceUnitPath(platform, {
     ...(home === undefined ? {} : { home }),
-    ...(environment.ADEA_DATA_DIR ? { dataDir: environment.ADEA_DATA_DIR } : {}),
+    ...(dataDir ? { dataDir } : {}),
   })
   const named = new Set<string>()
   if (!path) return named
@@ -245,12 +266,7 @@ function releasesNamedByServiceUnits(
     return named
   }
   // Compare real paths too: the releases directory may be reached through a link.
-  const prefixes = new Set([install.releasesDir])
-  try {
-    prefixes.add(realpathSync(install.releasesDir))
-  } catch {
-    // The directory was just listed; a failure here only narrows the comparison.
-  }
+  const prefixes = new Set([install.releasesDir, realPath(install.releasesDir)])
   for (const entry of readdirSync(install.releasesDir))
     if (
       releaseRootPlatform(entry) !== null &&
@@ -260,12 +276,17 @@ function releasesNamedByServiceUnits(
   return named
 }
 
-export type CliUpdateRun = (argv: readonly string[]) => { status: number | null; stdout: string }
+type CliUpdateRunResult = { status: number | null; stdout: string; stderr?: string }
+export type CliUpdateRun = (argv: readonly string[]) => CliUpdateRunResult
 
-function runCommand(argv: readonly string[]): { status: number | null; stdout: string } {
+function runCommand(argv: readonly string[]): CliUpdateRunResult {
   try {
-    const result = Bun.spawnSync([...argv], { stdout: 'pipe', stderr: 'ignore', timeout: 120_000 })
-    return { status: result.exitCode, stdout: result.stdout.toString() }
+    const result = Bun.spawnSync([...argv], { stdout: 'pipe', stderr: 'pipe', timeout: 120_000 })
+    return {
+      status: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    }
   } catch {
     return { status: null, stdout: '' }
   }
@@ -366,23 +387,44 @@ export async function updateCli(
     keys?: Readonly<Record<string, string>>
     fetchImpl?: typeof fetch
     run?: CliUpdateRun
+    /** The CLI's data directory, which names a running serve and, on Windows, its service. */
+    dataDir?: string
     /** Where the per-user service units live; the user's home by default. */
     home?: string
     now?: () => number
+    /** How long a download may go without a byte. */
+    downloadStallMs?: number
+    /** Moves a replaced or old release out of the way; Windows refuses while it is running. */
+    retire?: (from: string, to: string) => void
+    /** The free bytes where the releases live, or undefined when unknown. */
+    freeBytes?: (directory: string) => number | undefined
   }>
 ): Promise<CliUpdateResult> {
   const { currentVersion, channel, platform, install } = options
   const environment = options.environment ?? process.env
   const run = options.run ?? runCommand
+  const now = options.now ?? Date.now
+  const retire = options.retire ?? renameSync
   const trust = cliUpdateTrust(platform, channel, options.keys)
+  const fetchImpl = options.fetchImpl ?? fetch
+  let unpublished = false
   let descriptor: VerifiedRelease
   try {
     descriptor = await discoverSignedRelease({
       trust,
       discoveryName: cliDiscoveryName(channel, platform),
-      ...(options.fetchImpl ? { fetch: options.fetchImpl } : {}),
+      fetch: (async (input, init) => {
+        const response = await fetchImpl(input, init)
+        if (response.status === 404 && String(input) === `${trust.feed}channels/${channel}.json`)
+          unpublished = true
+        return response
+      }) as typeof fetch,
     })
   } catch (error) {
+    if (unpublished)
+      throw new Error(`There is no ${channel} release of Adea Server yet. Nothing was changed.`, {
+        cause: error,
+      })
     throw new Error(`no signed ${channel} release was found: ${(error as Error).message}`, {
       cause: error,
     })
@@ -399,15 +441,41 @@ export async function updateCli(
   const root = `adea-cli-${descriptor.tag}-${platform}`
   const asset = `${root}.tar.gz`
   if (descriptor.asset.name !== asset) throw new Error('the signed release names another archive')
-  sweepUpdateLeftovers(install.releasesDir, (options.now ?? Date.now)())
-  const staging = mkdtempSync(join(install.releasesDir, '.adea-update-'))
+  const lock = acquireProcessLock(join(install.releasesDir, UPDATE_LOCK), UPDATE_LOCK_STALE_MS, now)
+  if ('heldBy' in lock)
+    throw new Error(
+      `another adea update is running (pid ${lock.heldBy}); wait for it to finish and try again`
+    )
+  const touching = setInterval(() => lock.touch(), UPDATE_LOCK_TOUCH_MS)
+  let staging: string | undefined
   try {
-    const download = await downloadVerifiedRelease({
-      descriptor,
-      directory: staging,
-      maxBytes: MAX_ARCHIVE_BYTES,
-      ...(options.fetchImpl ? { fetch: options.fetchImpl } : {}),
-    })
+    sweepUpdateLeftovers(install.releasesDir, now())
+    // The archive and the files it unpacks to, which are never smaller than it.
+    const needed = descriptor.asset.size * 2
+    const free = (options.freeBytes ?? freeBytes)(install.releasesDir)
+    if (free !== undefined && free < needed)
+      throw new Error(
+        `not enough disk space in ${install.releasesDir}: the update needs at least ` +
+          `${Math.ceil(needed / 1024 / 1024)} MB. Nothing was changed.`
+      )
+    staging = mkdtempSync(join(install.releasesDir, '.adea-update-'))
+    let download: Awaited<ReturnType<typeof downloadVerifiedRelease>>
+    try {
+      download = await downloadVerifiedRelease({
+        descriptor,
+        directory: staging,
+        maxBytes: MAX_ARCHIVE_BYTES,
+        ...(options.downloadStallMs ? { timeoutMs: options.downloadStallMs } : {}),
+        fetch: fetchImpl,
+      })
+    } catch (error) {
+      // Nothing here cancels a download, so a cancelled one ran into the stall limit.
+      if (/stalled|cancelled/.test((error as Error).message))
+        throw new Error('the download stalled; check the connection and run adea update again', {
+          cause: error,
+        })
+      throw error
+    }
     const archive = join(staging, asset)
     renameSync(download.path, archive)
     const tar = tarCommand(platform, environment)
@@ -419,8 +487,11 @@ export async function updateCli(
     if (types.status !== 0 || !checkArchiveTypes(types.stdout))
       throw new Error('the release archive holds an entry that is not a file or directory')
     const created = mkdtempSync(join(staging, 'unpacked-'))
-    if (run([tar, '-xzf', archive, '-C', created]).status !== 0)
-      throw new Error('the release archive could not be unpacked')
+    const unpacked = run([tar, '-xzf', archive, '-C', created])
+    if (unpacked.status !== 0) {
+      const reason = unpacked.stderr?.trim().split(/\r?\n/)[0]
+      throw new Error(`the release archive could not be unpacked${reason ? `: ${reason}` : ''}`)
+    }
     const tree = join(created, root)
     checkReleaseManifest(tree, descriptor.version)
     const launcherName = platform === 'windows-x64' ? 'adea.cmd' : 'adea'
@@ -428,29 +499,24 @@ export async function updateCli(
     if (reported.status !== 0 || reported.stdout.trim() !== descriptor.version)
       throw new Error('the new release does not run on this machine')
 
-    // Move the checked tree in under a temporary name, then rename it into place, so a release
-    // directory is either absent or complete (as the install scripts do).
     const target = join(install.releasesDir, root)
-    const incoming = join(install.releasesDir, `.${root}.new`)
-    rmSync(incoming, { recursive: true, force: true })
-    renameSync(tree, incoming)
-    if (root !== install.current) rmSync(target, { recursive: true, force: true })
-    renameSync(incoming, target)
+    if (!intactRelease(target, descriptor.version)) {
+      // Rename the checked tree into place, so a release directory is either absent or complete.
+      // A damaged copy moves aside first, and back if the new one cannot take its place.
+      const replaced = join(staging, 'replaced')
+      const existed = existsSync(target)
+      if (existed) retire(target, replaced)
+      try {
+        renameSync(tree, target)
+      } catch (error) {
+        if (existed) renameSync(replaced, target)
+        throw error
+      }
+    }
     const launcher = join(target, 'bin', launcherName)
 
     const linked = switchLink(install, root, launcher)
-    // Keep the new release, the running one and any a service unit names; drop the rest.
-    const named = releasesNamedByServiceUnits(install, environment, options.home)
-    for (const entry of readdirSync(install.releasesDir)) {
-      if (
-        releaseRootPlatform(entry) === null ||
-        entry === root ||
-        entry === install.current ||
-        named.has(entry)
-      )
-        continue
-      rmSync(join(install.releasesDir, entry), { recursive: true, force: true })
-    }
+    retireOldReleases(install, root, staging, retire, options.dataDir, options.home, now)
     return {
       status: 'updated',
       from: currentVersion,
@@ -461,7 +527,65 @@ export async function updateCli(
       link: install.link.path,
     }
   } finally {
-    rmSync(staging, { recursive: true, force: true })
+    clearInterval(touching)
+    if (staging)
+      try {
+        rmSync(staging, { recursive: true, force: true })
+      } catch {
+        // A file still in use must not fail a finished update: a later one sweeps this directory.
+      }
+    lock.release()
+  }
+}
+
+function freeBytes(directory: string): number | undefined {
+  try {
+    const { bavail, blocks, bsize } = statfsSync(directory)
+    return blocks > 0 ? bavail * bsize : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether `root` already holds the release whole, so a service running it is left undisturbed. */
+function intactRelease(root: string, version: string): boolean {
+  try {
+    checkReleaseManifest(root, version)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Remove every release but the new one, the running one, any a service unit names and the one a
+ * running serve was started from. Each moves out in one rename, so one that is still in use on
+ * Windows stays whole; the update has already succeeded, so that is not its failure.
+ */
+function retireOldReleases(
+  install: CliInstall,
+  root: string,
+  staging: string,
+  retire: (from: string, to: string) => void,
+  dataDir: string | undefined,
+  home: string | undefined,
+  now: () => number
+): void {
+  const kept = releasesNamedByServiceUnits(install, dataDir, home)
+  kept.add(root).add(install.current)
+  if (dataDir && liveServeProcess(dataDir, now)) {
+    const version = readServeStatus(dataDir)?.version
+    // A serve too old to record its version may run any of them.
+    if (version === undefined) return
+    kept.add(`adea-cli-v${version}-${install.platform}`)
+  }
+  for (const entry of readdirSync(install.releasesDir)) {
+    if (releaseRootPlatform(entry) === null || kept.has(entry)) continue
+    try {
+      retire(join(install.releasesDir, entry), join(staging, entry))
+    } catch {
+      // Still in use: the next update tries again.
+    }
   }
 }
 

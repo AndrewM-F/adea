@@ -4,13 +4,15 @@
  * its machine: Adea's own record says a turn waits only once a window has read it there, so with
  * the conversation closed it stayed "running" (adea#448). A waiting turn's events are then read
  * the way the Tasks panel reads them, and the same `pendingLeadApprovals` selector picks what still
- * waits.
+ * waits. An open question waits on the person too (adea#494): it opens its conversation, where it
+ * is answered.
  */
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import type { ChannelSummary } from '@adea-ai/types'
 import {
   pendingLeadApprovals,
+  pendingLeadQuestions,
   type PendingLeadApproval,
 } from '@adea-ai/workspace-ui/lead-approval-decision'
 import type { HomeApproval } from '@adea-ai/workspace-ui/home-view'
@@ -25,6 +27,15 @@ export type HomeLeadApproval = Readonly<{
   effectDigest: string
   proposal?: PendingLeadApproval['proposal']
 }>
+
+/** An open question of a lead turn; `approvalId` is the question's request id. */
+type HomeLeadQuestion = Omit<HomeLeadApproval, 'effectDigest' | 'proposal'> &
+  Readonly<{ question: true }>
+
+/** What a lead turn waits on the person for. */
+export type HomeLeadWait = HomeLeadApproval | HomeLeadQuestion
+
+const isQuestion = (wait: HomeLeadWait): wait is HomeLeadQuestion => 'question' in wait
 
 const LEAD = 'lead:'
 const MAX_EVENT_PAGES = 10
@@ -45,7 +56,7 @@ export async function readHomeLeadApprovals(
   client: LeadClient,
   workspaceId: string,
   channels: readonly Pick<ChannelSummary, 'id' | 'title' | 'lifecycleState'>[]
-): Promise<HomeLeadApproval[]> {
+): Promise<HomeLeadWait[]> {
   const titles = new Map(
     channels
       .filter((channel) => channel.lifecycleState === 'active')
@@ -53,7 +64,7 @@ export async function readHomeLeadApprovals(
   )
   const { leadTurns } = await client.getActiveLeadTurns(workspaceId)
   const found = await Promise.all(
-    leadTurns.map(async (turn) => {
+    leadTurns.map(async (turn): Promise<HomeLeadWait[]> => {
       const channelTitle = titles.get(turn.channelId)
       if (channelTitle === undefined) return []
       try {
@@ -72,13 +83,21 @@ export async function readHomeLeadApprovals(
           if (read.complete || read.events.length === 0) break
           after = read.nextSeq
         }
-        return pendingLeadApprovals(events).map((approval) => ({
+        const at = {
           channelId: turn.channelId,
           channelTitle,
           dispatchId: turn.dispatchId,
           messageId: turn.messageId,
-          ...approval,
-        }))
+        }
+        return [
+          ...pendingLeadApprovals(events).map((approval) => ({ ...at, ...approval })),
+          ...pendingLeadQuestions(events).map(({ requestId, prompt }) => ({
+            ...at,
+            approvalId: requestId,
+            prompt,
+            question: true as const,
+          })),
+        ]
       } catch (error) {
         // Loaded only once a read fails: Home is on the startup path.
         const { reportUnreadableLeadTurn } =
@@ -88,37 +107,52 @@ export async function readHomeLeadApprovals(
       }
     })
   )
-  const approvals = found.flat()
+  const waits = found.flat()
+  const approvals = waits.filter((wait): wait is HomeLeadApproval => !isQuestion(wait))
   // A machine change names its machine; nothing else costs the read, or loads its code at startup.
-  if (!approvals.some((approval) => approval.proposal?.scope.startsWith('machine:')))
-    return approvals
+  if (!approvals.some((approval) => approval.proposal?.scope.startsWith('machine:'))) return waits
   try {
     const { nameApprovalMachines, readMachineNames } =
       await import('@adea-ai/workspace-ui/approval-machine-name')
-    return nameApprovalMachines(approvals, await readMachineNames(client, workspaceId))
+    const named = nameApprovalMachines(approvals, await readMachineNames(client, workspaceId))
+    return [...named, ...waits.filter(isQuestion)]
   } catch {
     // The approvals keep their generic words.
-    return approvals
+    return waits
   }
 }
 
 export const leadApprovalId = (approval: Pick<HomeLeadApproval, 'dispatchId' | 'approvalId'>) =>
   `${LEAD}${approval.dispatchId}:${approval.approvalId}`
 
-/** Needs you items for lead approvals: Approve or Deny, as in the conversation's Threads. */
-export function leadApprovalItems(approvals: readonly HomeLeadApproval[]): HomeApproval[] {
-  return approvals.map((approval) => ({
-    id: leadApprovalId(approval),
+/**
+ * Needs you items for what lead turns wait on: an approval has Approve or Deny, as in the
+ * conversation's Threads; a question only opens.
+ */
+export function leadApprovalItems(waits: readonly HomeLeadWait[]): HomeApproval[] {
+  return waits.map((wait) => ({
+    id: leadApprovalId(wait),
     who: 'Lead',
     lead: true,
-    title: approval.prompt,
-    detail: approval.channelTitle,
-    need: 'Approval',
-    choices: [
-      { id: 'approve', label: 'Approve', primary: true },
-      { id: 'deny', label: 'Deny' },
-    ],
+    title: wait.prompt,
+    detail: wait.channelTitle,
+    need: isQuestion(wait) ? 'Reply' : 'Approval',
+    choices: isQuestion(wait)
+      ? []
+      : [
+          { id: 'approve', label: 'Approve', primary: true },
+          { id: 'deny', label: 'Deny' },
+        ],
   }))
+}
+
+/** The approval behind a Needs you item, or undefined for a question or one already gone. */
+export function leadApprovalOf(
+  waits: readonly HomeLeadWait[],
+  id: string
+): HomeLeadApproval | undefined {
+  const wait = waits.find((candidate) => leadApprovalId(candidate) === id)
+  return wait && !isQuestion(wait) ? wait : undefined
 }
 
 export const isLeadApprovalId = (id: string) => id.startsWith(LEAD)

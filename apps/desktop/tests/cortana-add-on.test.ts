@@ -1254,6 +1254,47 @@ describe('downloading a Cortana add-on release', () => {
     }
   })
 
+  test('a download that stops sending fails at the stall limit, a slow one goes on', async () => {
+    const release = fakeRelease()
+    const published = publishedRelease(release)
+    const feed = fakeFeed(published.objects)
+    const bytes = readFileSync(release.artifactPath)
+    const serving = (stalls: boolean) =>
+      (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (!String(input).endsWith('/' + published.artifactName))
+          return feed.fetchImpl(input, init)
+        let sent = 0
+        return new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              async pull(controller) {
+                if (stalls && sent > 0) return new Promise<void>(() => {})
+                await Bun.sleep(60)
+                const size = Math.ceil(bytes.length / 4)
+                controller.enqueue(bytes.subarray(sent, sent + size))
+                sent += size
+                if (sent >= bytes.length) controller.close()
+              },
+            },
+            { highWaterMark: 0 }
+          )
+        )
+      }) as typeof fetch
+    const download = (stalls: boolean) => {
+      const tempDir = tempRoot()
+      return withCortanaRelease(
+        { release: { tag: 'v1.2.3' }, artifact: true },
+        { fetch: serving(stalls), tempDir, platform: 'macos-arm64', stallMs: 200 },
+        () => true
+      ).then((result) => ({ result, left: readdirSync(tempDir) }))
+    }
+    expect(await download(true)).toEqual({
+      result: { ok: false, code: 'release_unavailable' },
+      left: [],
+    })
+    expect(await download(false)).toEqual({ result: { ok: true, value: true }, left: [] })
+  })
+
   test('the temp dir is removed when the hand-off throws', async () => {
     const release = fakeRelease()
     const tempDir = tempRoot()

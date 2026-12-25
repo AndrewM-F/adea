@@ -59,6 +59,29 @@ function findTarget(scroller: HTMLElement, item: ChatHistoryRailItem): HTMLEleme
   )
 }
 
+/**
+ * The items on the page with their elements, in the thread's order. One pass over the thread: this
+ * runs on every frame a reply grows or the thread scrolls, so a search per item made each frame of a
+ * 300-message conversation cost over 100 ms (adea#449).
+ */
+function railTargets(
+  scroller: HTMLElement,
+  items: readonly ChatHistoryRailItem[]
+): { key: string; element: HTMLElement }[] {
+  const found = new Map<string, HTMLElement>()
+  for (const element of scroller.querySelectorAll<HTMLElement>('[data-anchor-id],[data-entry-id]'))
+    for (const attribute of ['data-anchor-id', 'data-entry-id'] as const) {
+      const value = element.getAttribute(attribute)
+      if (value === null) continue
+      const id = `${attribute}:${value}`
+      if (!found.has(id)) found.set(id, element)
+    }
+  return items.flatMap((item) => {
+    const element = found.get(`${item.target.attribute}:${item.target.value}`)
+    return element ? [{ key: item.key, element }] : []
+  })
+}
+
 const reducedMotion = () =>
   typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -79,21 +102,27 @@ export function ChatHistoryRail(props: {
     const scroller = props.scroller()
     const items = props.items()
     if (!scroller || items.length === 0) return
-    const box = scroller.getBoundingClientRect()
-    const line = box.top + box.height * READING_LINE
-    let reading: string | undefined
-    for (const item of items) {
-      const element = findTarget(scroller, item)
-      if (!element) continue
-      if (element.getBoundingClientRect().top <= line || reading === undefined) reading = item.key
-      else break
+    const lines = railTargets(scroller, items)
+    if (lines.length === 0) {
+      setCurrent(undefined)
+      return
     }
     // At the very end the last message is the one being read, however short its reply.
     if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 2) {
-      const last = items.findLast((item) => findTarget(scroller, item) !== undefined)
-      if (last) reading = last.key
+      setCurrent(lines.at(-1)!.key)
+      return
     }
-    setCurrent(reading)
+    const box = scroller.getBoundingClientRect()
+    const line = box.top + box.height * READING_LINE
+    // The lines run down the thread, so halving finds the last one above the reading line.
+    let low = 0
+    let high = lines.length - 1
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2)
+      if (lines[middle]!.element.getBoundingClientRect().top <= line) low = middle
+      else high = middle - 1
+    }
+    setCurrent(lines[low]!.key)
   }
 
   // Follow the thread's scrolling, one measurement per frame, and re-measure as items change.
@@ -129,11 +158,13 @@ export function ChatHistoryRail(props: {
     }
   )
 
-  const tabStop = () => {
-    const keys = props.items().map((item) => item.key)
+  const tabStop = createMemo(() => {
+    const items = props.items()
     const wanted = focusKey() ?? current()
-    return wanted !== undefined && keys.includes(wanted) ? wanted : keys.at(-1)
-  }
+    return wanted !== undefined && items.some((item) => item.key === wanted)
+      ? wanted
+      : items.at(-1)?.key
+  })
 
   const jump = (item: ChatHistoryRailItem) => {
     const scroller = props.scroller()

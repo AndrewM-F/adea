@@ -119,7 +119,7 @@ const QUEUE_PREFIX = 'queue:'
 const RESULT_PREFIX = 'result:'
 /** A queued command that is out to its machine now, by command id, until its answer is kept. */
 const FLIGHT_PREFIX = 'flight:'
-/** How long past the answer wait a marker still stands, while its command goes back in the queue. */
+/** How long past the answer wait a marker still stands: one left by a restarted object lapses. */
 const FLIGHT_GRACE_MS = 60000
 const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
 const DEVICE_ID = /^rnr_[0-9A-HJKMNP-TV-Z]{26}$/
@@ -798,9 +798,9 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
   /**
    * Hands a machine that just connected the commands queued for it, one at a time in order. Each
-   * leaves the queue while it is out (its session still reads it as queued), and goes back in its
-   * place when no answer came, so a dropped socket never loses its result; the machine's replay
-   * store answers a resent copy without running it again. Its sealed answer waits for the sending
+   * leaves the queue only once its answer is stored, so neither a dropped socket nor a restart of
+   * this object loses it; the machine's replay store answers a resent copy without running it
+   * again. Its sealed answer waits for the sending
    * session for 24 hours. Only one delivery runs per machine: a second call waits for the first and
    * then delivers whatever was kept since, so two quick reconnects never send one command twice or
    * out of order.
@@ -879,7 +879,6 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
           sentAt: this.now(),
         }
         yield* settledStep(async () => storage.put(flight, marker))
-        yield* settledStep(async () => storage.delete(key))
         const answer = yield* this.#sendEffect(socket, {
           type: 'envelope',
           id: entry.frameId,
@@ -888,10 +887,9 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         if (answer === null || answer.status === 503) {
           // No answer: the socket dropped or the machine did not answer in time, and it may have run
           // the command. Or 503: the machine's Pi host was not ready (an upgrade or restart), so the
-          // command never reached it. Keep it under the same key and expiry, so the next connection
-          // sends it again in its turn; the machine's replay store answers a copy of one that ran
-          // instead of running it twice.
-          if (this.now() < entry.expiresAt) yield* settledStep(async () => storage.put(key, entry))
+          // command never reached it. It is still queued, so the next connection sends it again in
+          // its turn; the machine's replay store answers a copy of one that ran instead of running
+          // it twice.
           yield* settledStep(async () => storage.delete(flight))
           break
         }
@@ -904,6 +902,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
           expiresAt: this.now() + PI_DEVICE_RELAY_RESULT_TTL_MS,
         }
         yield* settledStep(async () => storage.put(`${RESULT_PREFIX}${entry.commandId}`, result))
+        yield* settledStep(async () => storage.delete(key))
         yield* settledStep(async () => storage.delete(flight))
       }
       return delivered
@@ -957,6 +956,8 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       const waiting = yield* this.#waitingEffect(commandId)
       const storage = this.state.storage
       if (!waiting || waiting.entry.principalId !== principalId || !storage) return false
+      // Out to its machine, it keeps its place in the queue but may already be running.
+      if (yield* this.#flightEffect(commandId)) return false
       yield* settledStep(async () => storage.delete(waiting.key))
       return true
     })

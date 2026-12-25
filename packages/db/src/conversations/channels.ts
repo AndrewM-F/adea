@@ -1209,7 +1209,8 @@ export async function updateChannel(
   return database.transaction(async (transaction) => {
     await requireMembership(transaction, workspaceId, principal)
     const channel = await requireChannel(transaction, workspaceId, channelId)
-    if (channel.kind === 'direct_agent' && channel.createPayloadHash)
+    // A chat with an agent is its participants' own: another admin cannot open it to the workspace.
+    if (channel.kind === 'direct_agent')
       await requireChannelAccess(transaction, workspaceId, channelId, principal, 'write')
     if (channel.kind === 'group') {
       await requireGroupMutationStanding(transaction, workspaceId, channelId, principal)
@@ -1261,7 +1262,7 @@ export async function archiveChannel(
   return database.transaction(async (transaction) => {
     await requireMembership(transaction, workspaceId, principal)
     const channel = await requireChannel(transaction, workspaceId, channelId)
-    if (channel.kind === 'direct_agent' && channel.createPayloadHash)
+    if (channel.kind === 'direct_agent')
       await requireChannelAccess(transaction, workspaceId, channelId, principal, 'write')
     if (channel.kind === 'group')
       await requireGroupMutationStanding(transaction, workspaceId, channelId, principal)

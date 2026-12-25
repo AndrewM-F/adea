@@ -148,6 +148,29 @@ export function readBoundedJsonBody(request: Request, limit: number): Promise<un
   )
 }
 
+/**
+ * A request's body as text, for a route that parses it itself; an absent body reads as empty.
+ * Fails once `limit` bytes are passed, without buffering the rest of the upload.
+ */
+export function readBoundedTextEffect(
+  request: Request,
+  limit: number
+): Effect.Effect<string, RequestBodyError> {
+  return Effect.suspend(() => {
+    if (Number(request.headers.get('content-length') ?? 0) > limit)
+      return Effect.fail(new RequestBodyError('too_large'))
+    if (!request.body) return Effect.succeed('')
+    return readBytes(request.body, limit, {
+      signal: request.signal,
+      awaitCancellation: false,
+    }).pipe(Effect.map((bytes) => new TextDecoder().decode(bytes)))
+  })
+}
+
+export function readBoundedText(request: Request, limit: number): Promise<string> {
+  return runEffectPromise(readBoundedTextEffect(request, limit))
+}
+
 export function readJsonRequestEffect(
   request: Request,
   limit: number = DEFAULT_JSON_BODY_LIMIT

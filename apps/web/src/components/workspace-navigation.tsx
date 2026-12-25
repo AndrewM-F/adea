@@ -268,7 +268,7 @@ import {
   type HomeOpen,
   stampNeedsYou,
 } from '../lib/home-data'
-import { readHomeLeadApprovals, type HomeLeadApproval } from '../lib/home-lead'
+import { readHomeLeadApprovals, type HomeLeadWait } from '../lib/home-lead'
 import { leadApprovalChannelSignature } from '../lib/home-lead-channels'
 import { leadApprovalErrorMessage } from '@adea-ai/workspace-ui/lead-approval-decision'
 import { useViewerOwnsWorkspace } from '../lib/workspace-owner'
@@ -2516,7 +2516,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const homeTasks = useTaskListQuery(props.client, homeWorkspaceId)
   const homeChannels = useChannelListQuery(props.client, () => props.activeWorkspace?.id)
   const [homeDev, setHomeDev] = createSignal<HomeDevSnapshot>()
-  const [homeLead, setHomeLead] = createSignal<readonly HomeLeadApproval[]>([])
+  const [homeLead, setHomeLead] = createSignal<readonly HomeLeadWait[]>([])
   const [notificationsOpen, setNotificationsOpen] = createSignal(false)
   // Home's sessions (running, recent) have been read with Home open, and separately its pull
   // requests: each widget draws its rows as its own source lands, not when the slowest does.
@@ -2598,7 +2598,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       const channels = settledData(homeChannels)
       // Only the owner decides lead approvals; others see them in the conversation.
       if (!workspaceId || !channels || !viewerOwnsWorkspace()) return
-      let found: HomeLeadApproval[]
+      let found: HomeLeadWait[]
       try {
         found = await readHomeLeadApprovals(props.client, workspaceId, channels)
       } catch {

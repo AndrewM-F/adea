@@ -13,6 +13,7 @@ import {
   parseGroupSelection,
   readConversationVersion,
 } from '../../../../../../../../server/conversation-request'
+import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 import { provideRequestDatabase } from '../../../../../../../../server/database'
 import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
@@ -39,7 +40,7 @@ function post(
         const database = yield* RequestDatabase
         const expectedVersion = readConversationVersion(request)
         const body = (yield* Effect.tryPromise({
-          try: async () => (await request.json()) as Record<string, unknown>,
+          try: async () => (await readJsonRequest(request)) as Record<string, unknown>,
           catch: () => new WorkspaceRouteInvalidRequest(),
         })) as Record<string, unknown>
         if (!expectedVersion || !body || typeof body !== 'object')

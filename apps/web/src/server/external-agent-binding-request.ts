@@ -22,6 +22,7 @@ import {
 } from '@adea-ai/types'
 
 import { withAgentProfileAvailability } from './agent-profile-availability'
+import { readBoundedText } from './bounded-request-body'
 import { isConversationUuid } from './conversation-request'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
@@ -72,10 +73,7 @@ const missing = (resolution: WorkspacePrincipalResolution, request: Request) =>
   answer(resolution, request, 404, { code: 'not_found', message: 'Not found' })
 
 async function readBody(request: Request, max: number): Promise<unknown> {
-  if (Number(request.headers.get('content-length') ?? 0) > max) throw new RangeError()
-  const text = await request.text()
-  if (text.length > max) throw new RangeError()
-  return JSON.parse(text)
+  return JSON.parse(await readBoundedText(request, max))
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

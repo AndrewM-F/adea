@@ -872,8 +872,10 @@ export function createLeadTurnViewController(options: {
   async function cancel() {
     const turn = view.turn
     if (!turn || !leadTurnCanCancel(view)) return
+    // A read already out answers with the turn as it was before the stop: it is dropped.
+    generation += 1
     const scope = capture()
-    update({ busy: true, notice: null })
+    update({ busy: true, loading: false, notice: null })
     try {
       const result = await options.port.cancel(scope, turn.intentId)
       if (!current(scope)) return

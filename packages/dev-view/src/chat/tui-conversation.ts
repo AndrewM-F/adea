@@ -317,7 +317,12 @@ export function createTuiConversation(options: {
     const turn = untrack(turns).find((candidate) => candidate.id === turnId)
     if (!turn?.unsent) return
     updateTurns(key, (current) => current.filter((candidate) => candidate.id !== turnId))
-    await send(turn.text)
+    try {
+      await send(turn.text)
+    } catch {
+      // The terminal is closed or refused it: the message goes back, still unsent, not lost.
+      updateTurns(key, (current) => [...current, turn])
+    }
   }
 
   return { turns, working, send, resend, stop: () => press('escape'), press }

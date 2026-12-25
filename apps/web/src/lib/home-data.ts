@@ -45,8 +45,10 @@ import {
 import {
   isLeadApprovalId,
   leadApprovalId,
+  leadApprovalOf,
   leadApprovalItems,
   type HomeLeadApproval,
+  type HomeLeadWait,
 } from './home-lead'
 
 export type HomeAnswer =
@@ -321,7 +323,7 @@ export function homeData(sources: {
   /** What the person's own Agents proposed to remember about them (adea#440). */
   agentMemories?: readonly HomeAgentMemoryProposal[]
   tasks?: readonly TaskSummary[]
-  lead?: readonly HomeLeadApproval[]
+  lead?: readonly HomeLeadWait[]
   spend?: SpendAlertNotice
   /** The subscriptions' plan usage (desktop); undefined where the host cannot read it. */
   limits?: readonly UsageLimitAccount[]
@@ -393,7 +395,7 @@ export function stampNeedsYou(
 export function homeAnswer(
   approvalId: string,
   choiceId: string,
-  lead: readonly HomeLeadApproval[] = [],
+  lead: readonly HomeLeadWait[] = [],
   dev?: HomeDevSnapshot
 ): HomeAnswer | undefined {
   if (approvalId.startsWith(HARNESS_APPROVAL)) {
@@ -403,7 +405,7 @@ export function homeAnswer(
       : undefined
   }
   if (isLeadApprovalId(approvalId)) {
-    const approval = lead.find((candidate) => leadApprovalId(candidate) === approvalId)
+    const approval = leadApprovalOf(lead, approvalId)
     return approval && (choiceId === 'approve' || choiceId === 'deny')
       ? { kind: 'lead', approval, decision: choiceId }
       : undefined
@@ -428,7 +430,7 @@ export function homeAnswer(
 export function homeApprovalOpen(
   approvalId: string,
   dev: HomeDevSnapshot | undefined,
-  lead: readonly HomeLeadApproval[] = [],
+  lead: readonly HomeLeadWait[] = [],
   agentMemories: readonly HomeAgentMemoryProposal[] = []
 ): HomeOpen | undefined {
   if (isLeadApprovalId(approvalId)) {

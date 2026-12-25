@@ -46,8 +46,10 @@ export type DesktopChatModelHost = Readonly<{
    * adea#404) when this window holds none, or as it was. Call once a conversation is attached.
    */
   restoreDraft(scope: Scope, conversation: ChatConversation): ChatConversation
-  /** Calls `listener` with a session id when another window changed that session's draft. */
+  /** Calls `listener` with a session id when that session's draft changed outside its open chat. */
   subscribeDrafts(listener: (runtimeSessionId: string) => void): () => void
+  /** Tells those listeners of a draft this window changed for a chat that is no longer open. */
+  announceDraft(runtimeSessionId: string): void
 }>
 
 /** The browser surfaces the cross-window draft mirror uses: `localStorage` and the window. */
@@ -75,9 +77,13 @@ export function createDesktopChatDraftChangeHandler(
   expectedRevision?: number
 ) => void {
   return (draft, identity, expectedRevision) => {
-    if (!input.lifecycle.isCurrent(input.request)) return
+    // The draft belongs to its session, not to the chat on screen: a send that ends after another
+    // chat was opened still clears the text it sent. That chat is not put back on screen; if its
+    // session was opened again meanwhile, the chat now showing it takes the draft.
     const next = input.modelHost.setDraft(input.scope, identity, draft, expectedRevision)
-    if (next) input.onConversationChange(next)
+    if (!next) return
+    if (input.lifecycle.isCurrent(input.request)) input.onConversationChange(next)
+    else input.modelHost.announceDraft(next.runtimeSessionId)
   }
 }
 
@@ -394,6 +400,9 @@ export function createDesktopChatModelHost(
     subscribeDrafts(listener) {
       draftListeners.add(listener)
       return () => draftListeners.delete(listener)
+    },
+    announceDraft(runtimeSessionId) {
+      for (const listener of draftListeners) listener(runtimeSessionId)
     },
   }
 }

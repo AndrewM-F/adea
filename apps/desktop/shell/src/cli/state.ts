@@ -184,6 +184,8 @@ export type CliServeStatus = Readonly<{
    * again, such as `adea provider`, reuse it so they never rename the machine.
    */
   displayName?: string
+  /** The release this serve runs, which `adea update` keeps; absent from older releases' serves. */
+  version?: string
   startedAt: string
   updatedAt: string
 }>
@@ -227,6 +229,7 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
     ...(typeof value.displayName === 'string' && value.displayName.trim() !== ''
       ? { displayName: value.displayName }
       : {}),
+    ...(typeof value.version === 'string' ? { version: value.version } : {}),
     startedAt: value.startedAt,
     updatedAt: value.updatedAt,
   }
@@ -271,12 +274,12 @@ function serveLockPath(dataDir: string): string {
   return join(dataDir, 'cli', 'serve.lock')
 }
 
-function lockHolder(path: string, now: number): number | undefined {
+function lockHolder(path: string, now: number, staleMs: number): number | undefined {
   try {
     const pid = Number(readFileSync(path, 'utf8').trim())
     // A lock nobody touched for a while is a crashed serve whose pid may since belong to another
     // process; a live pid alone is not proof.
-    if (now - statSync(path).mtimeMs > SERVE_LOCK_STALE_MS) return undefined
+    if (now - statSync(path).mtimeMs > staleMs) return undefined
     return Number.isInteger(pid) && pid > 0 && pid !== process.pid && processAlive(pid)
       ? pid
       : undefined
@@ -295,7 +298,15 @@ export function acquireServeLock(
   dataDir: string,
   now: () => number = Date.now
 ): ServeLock | Readonly<{ heldBy: number }> {
-  const path = serveLockPath(dataDir)
+  return acquireProcessLock(serveLockPath(dataDir), SERVE_LOCK_STALE_MS, now)
+}
+
+/** The lock file behind `acquireServeLock`, for any path: one live process holds it at a time. */
+export function acquireProcessLock(
+  path: string,
+  staleMs: number,
+  now: () => number = Date.now
+): ServeLock | Readonly<{ heldBy: number }> {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const mine = `${process.pid}\n`
   try {
@@ -307,7 +318,7 @@ export function acquireServeLock(
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    const holder = lockHolder(path, now())
+    const holder = lockHolder(path, now(), staleMs)
     if (holder !== undefined) return { heldBy: holder }
     const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
     writeFileSync(temporary, mine, { mode: 0o600, flag: 'wx' })

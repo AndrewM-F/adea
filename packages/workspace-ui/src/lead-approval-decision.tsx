@@ -31,6 +31,33 @@ const EFFECT_DIGEST = /^sha256:[0-9a-f]{64}$/
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** A question a lead turn waits on: its request id and the first thing it asks. */
+export type PendingLeadQuestion = Readonly<{ requestId: string; prompt: string }>
+
+/**
+ * The turn's questions still waiting for an answer, oldest first: each `question.requested` that
+ * no `question.resolved` or `question.expired` has settled yet.
+ */
+export function pendingLeadQuestions(events: readonly RuntimeEvent[]): PendingLeadQuestion[] {
+  const pending = new Map<string, PendingLeadQuestion>()
+  for (const { kind, payload } of events) {
+    if (!isRecord(payload) || typeof payload.requestId !== 'string') continue
+    if (kind === 'question.resolved' || kind === 'question.expired')
+      pending.delete(payload.requestId)
+    if (kind !== 'question.requested') continue
+    const first: unknown = Array.isArray(payload.questions) ? payload.questions[0] : undefined
+    if (isRecord(first) && typeof first.prompt === 'string')
+      pending.set(payload.requestId, { requestId: payload.requestId, prompt: first.prompt })
+  }
+  return [...pending.values()]
+}
+
+/**
+ * The approval each event asked for, so reading the turn again answers the same object and its card
+ * stays in place: a card drawn anew loses a press under way and the keyboard focus on its buttons.
+ */
+const approvalOf = new WeakMap<RuntimeEvent, PendingLeadApproval>()
+
 /**
  * The turn's approvals still waiting for a decision, oldest first: each `approval.requested` the
  * machine marked answerable (`pi-durable.lead.approval-answer`, with its effect digest) and no
@@ -61,15 +88,22 @@ export function pendingLeadApprovals(events: readonly RuntimeEvent[]): PendingLe
     )
       continue
     if (pending.some((approval) => approval.approvalId === requestId)) continue
+    const known = approvalOf.get(event)
+    if (known) {
+      pending.push(known)
+      continue
+    }
     const recommendation = recommendationOf(event.payload)
     const proposal = ruleProposalOf(event.payload)
-    pending.push({
+    const approval: PendingLeadApproval = {
       approvalId: requestId,
       prompt,
       effectDigest,
       ...(recommendation ? { recommendation } : {}),
       ...(proposal ? { proposal } : {}),
-    })
+    }
+    approvalOf.set(event, approval)
+    pending.push(approval)
   }
   return pending
 }
@@ -121,7 +155,9 @@ export function leadApprovalErrorMessage(error: unknown): string {
     case 'PI_LEAD_NOT_CONFIGURED':
       return "This machine can't take decisions from here."
     default:
-      return 'That did not work. Nothing was approved. Try again.'
+      // Not a refusal: the answer was lost on the way (a dropped relay, say), so the machine may
+      // have taken the decision. Trying again repeats the very same one.
+      return 'The machine didn’t confirm this decision, so it may already count. Try again.'
   }
 }
 

@@ -524,6 +524,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     }
     const submittedDraftRevision = props.draftRevision ?? 0
     const submittedLocalDraftRevision = localDraftRevision
+    const changeHostDraft = props.onDraftChange
     const finishSend = sendRequests.begin(currentSendKey())
     setSendRevision((revision) => revision + 1)
     const submitted = {
@@ -552,6 +553,20 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           props.onDraftChange?.(empty, submittedIdentity, submittedDraftRevision)
         },
       })
+      // The message went, but this composer made way for another session, or for the generation
+      // the message itself started. Its host still holds the sent text: clear it there, unless
+      // it was edited since (the revision), or it would come back and be sent again.
+      if (!isCurrentSend()) {
+        const shown = untrack(() => props.conversation)
+        const restarted =
+          shown.runtimeSessionId === submittedIdentity.runtimeSessionId &&
+          chatDraftScopeKey(shown.scope) === submittedIdentity.scopeKey
+        changeHostDraft?.(
+          { text: '', blocks: [] },
+          restarted ? { ...submittedIdentity, generation: shown.generation } : submittedIdentity,
+          submittedDraftRevision
+        )
+      }
     } catch (error) {
       if (isCurrentSend())
         setSendStatus(error instanceof Error ? error.message : 'Message could not be sent.')

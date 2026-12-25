@@ -104,7 +104,13 @@ const itemOf = (page: Record<string, unknown>, id: string) =>
 const NO_SECOND_AGENT: ReadonlySet<string> = new Set([
   'STEP_AGENT_CANCELLED',
   'STEP_AGENT_DISCONNECTED',
+  'STEP_AGENT_INTERRUPTED',
 ])
+/**
+ * A turn that reads as finished is asked about again after this long: the terminal says the agent
+ * waits, or ended, a moment before the harness's own session says its turn was stopped.
+ */
+const TURN_END_SETTLE_MS = 1_000
 /** A step is reported this long before its lease lapses, so the report still counts. */
 const LEASE_MARGIN_MS = 60_000
 /**
@@ -495,6 +501,8 @@ export function createAutomationStepWorker(options: {
   lane: AutomationStepLane
   dev: AutomationStepWorkerDev
   host: () => PiDeviceLocalHost | undefined
+  /** Whether a run's last turn was stopped before it finished, as its harness says (adea#499). */
+  turnStopped?: (harnessRunId: string) => boolean
   /** Where the chosen checkout per workspace is kept (`automationStepWorkerFile`). */
   settings: Readonly<{ load(): unknown; save(value: unknown): void }>
   /** The shell log: one line per failed attempt, with the reason. */
@@ -837,6 +845,15 @@ export function createAutomationStepWorker(options: {
         state === 'completed' ||
         (state === 'awaiting_input' && (seenWorking || now() - started >= FIRST_TURN_GRACE_MS))
       ) {
+        if (options.turnStopped && !options.turnStopped(harnessRunId))
+          await sleep(TURN_END_SETTLE_MS)
+        if (options.turnStopped?.(harnessRunId))
+          return {
+            outcome: 'failed',
+            failureCode: 'STEP_AGENT_INTERRUPTED',
+            summary: "The agent's turn was stopped before it finished.",
+            outputReference,
+          }
         const taken =
           claim.output && root ? takeOutput(root, { ...claim, output: claim.output }) : undefined
         if (taken && 'failureCode' in taken)

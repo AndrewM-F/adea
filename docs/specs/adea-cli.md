@@ -677,12 +677,21 @@ release's signed-update policy:
    the `bin\adea.cmd` shim.
 
 A PATH entry the installer did not make is left alone, and the command names the new launcher.
-The running release keeps its files, and so does any release the installed service unit still
-names (a unit written before units named the launcher); older releases are removed, as the install
-scripts do. Staging directories (`.adea-update-*`, `.adea-cli-*.new`) more than an hour old, which
-an interrupted update leaves, are removed at the start of the next one. A running background service
+The running release keeps its files, and so do the one a live `adea serve` recorded as its `version`
+in `cli/serve-status.json` and any release the installed service unit still names (a unit written
+before units named the launcher); older releases are removed, as the install scripts do. While a
+live serve records no version, nothing is removed. A release that cannot be moved away (Windows, still
+running) stays whole for a later update and does not fail this one. An intact copy of the new release
+already in place is kept, so a service running it is left undisturbed. A running background service
 keeps its process until it restarts, so `adea update` asks the operator to run
 `adea service install` again, which restarts it. A failed check changes nothing.
+
+`.adea-update.lock` in the releases directory holds the updating process id: a second update stops
+and names it, and a dead or 15 minutes untouched holder is replaced. Staging directories
+(`.adea-update-*`, `.adea-cli-*.new`) more than an hour old, which an interrupted update leaves, are
+removed at the start of the next one. An update needs free space for twice the archive before it
+downloads. A channel whose pointer the feed does not have (404) is reported as having no release
+yet, with exit code 1 like every other failure.
 
 A dev build follows `dev` and any other build follows `stable`. `--channel stable|daily|dev` picks
 another channel, and the choice is remembered. `--check` only reports whether a newer release

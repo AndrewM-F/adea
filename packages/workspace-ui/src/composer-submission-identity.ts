@@ -1,7 +1,9 @@
-/** Retains a retry key for the current local submission; it grants no execution authority. */
+/**
+ * Retains a retry key for each conversation's current local submission; it grants no execution
+ * authority. A send in another conversation leaves an unacknowledged one its key.
+ */
 export function createComposerSubmissionIdentity(createKey: () => string) {
-  let signature: string | undefined
-  let key: string | undefined
+  const retained = new Map<string, Readonly<{ signature: string; key: string }>>()
   return {
     key(input: {
       channelId: string
@@ -10,16 +12,16 @@ export function createComposerSubmissionIdentity(createKey: () => string) {
       mentions: readonly unknown[]
       submissionContext?: string
     }) {
-      const next = JSON.stringify(input)
-      if (next !== signature) {
-        signature = next
-        key = createKey()
-      }
-      return key!
+      const signature = JSON.stringify(input)
+      const current = retained.get(input.channelId)
+      if (current?.signature === signature) return current.key
+      const key = createKey()
+      retained.set(input.channelId, { signature, key })
+      return key
     },
-    reset() {
-      signature = undefined
-      key = undefined
+    reset(channelId?: string) {
+      if (channelId === undefined) retained.clear()
+      else retained.delete(channelId)
     },
   }
 }

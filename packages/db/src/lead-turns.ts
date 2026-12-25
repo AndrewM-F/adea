@@ -28,6 +28,7 @@ import {
 } from './group-participation-store'
 import { filterVisibleMessageRows } from './message-visibility'
 import { canReadProject, canWriteProject, resolveProjectAccessScope } from './project-access'
+import { accessibleChannelPredicate } from './read-state'
 import {
   agents,
   channelParticipants,
@@ -1572,8 +1573,13 @@ async function listLatestLeadTurnsInStates(
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_AWAITING_LEAD_TURNS)
     throw new Error('LEAD_TURN_LIMIT_INVALID')
   return database.transaction(async (tx) => {
-    if (!(await resolveProjectAccessScope(tx, workspaceId, principal.userId)))
-      throw new Error('Lead turn unavailable')
+    // Only the reader's own conversations count toward the limit; each is still proven below.
+    const accessible = await accessibleChannelPredicate(
+      tx,
+      workspaceId,
+      principal,
+      'Lead turn unavailable'
+    )
     const newer = alias(leadTurnIntents, 'newer_lead_turn')
     const newerMessage = alias(messages, 'newer_lead_turn_message')
     const candidates = await tx
@@ -1597,6 +1603,7 @@ async function listLatestLeadTurnsInStates(
       .where(
         and(
           eq(leadTurnIntents.workspaceId, workspaceId),
+          accessible,
           inArray(leadTurnRuntime.state, [...states]),
           isNotNull(leadTurnRuntime.dispatchId),
           isNull(messages.deletedAt),

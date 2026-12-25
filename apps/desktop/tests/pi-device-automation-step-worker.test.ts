@@ -72,6 +72,8 @@ function harness(
     activeRun?: string
     /** How often the session moves on just before a stop lands. */
     moves?: number
+    /** Whether the agent's harness says its last turn was stopped, by the time since the start. */
+    turnStopped?: (sinceMs: number) => boolean
     /** What each report answers with: undefined accepts it. */
     reportErrors?: (Error | undefined)[]
   } = {}
@@ -201,6 +203,7 @@ function harness(
         }
       },
     },
+    ...(options.turnStopped ? { turnStopped: () => options.turnStopped!(clock - T0) } : {}),
     now: () => clock,
     sleep: async (ms) => void (clock += ms),
   })
@@ -800,7 +803,11 @@ describe('a stopped run starts no other agent (adea#446)', () => {
     expect(first.reports).toEqual([
       expect.objectContaining({ failureCode: 'STEP_AGENT_CANCELLED' }),
     ])
-    for (const failureCode of ['STEP_AGENT_CANCELLED', 'STEP_AGENT_DISCONNECTED']) {
+    for (const failureCode of [
+      'STEP_AGENT_CANCELLED',
+      'STEP_AGENT_DISCONNECTED',
+      'STEP_AGENT_INTERRUPTED',
+    ]) {
       const next = harness({
         chosen: 'wt_1',
         claims: [claim(2)],
@@ -812,6 +819,28 @@ describe('a stopped run starts no other agent (adea#446)', () => {
         expect.objectContaining({ attempt: 2, outcome: 'failed', failureCode }),
       ])
     }
+  })
+
+  test.each(['awaiting_input', 'completed'])(
+    'a turn stopped before it finished is no success, though the run reads %s (adea#499)',
+    async (state) => {
+      const { worker, reports } = harness({
+        chosen: 'wt_1',
+        states: ['working', state],
+        // The harness's own session says so a moment after the terminal does.
+        turnStopped: (sinceMs) => sinceMs > 5_000,
+      })
+      await worker.tick()
+      expect(reports).toEqual([
+        expect.objectContaining({ outcome: 'failed', failureCode: 'STEP_AGENT_INTERRUPTED' }),
+      ])
+    }
+  )
+
+  test('a turn its harness finished still succeeds', async () => {
+    const { worker, reports } = harness({ chosen: 'wt_1', turnStopped: () => false })
+    await worker.tick()
+    expect(reports).toEqual([expect.objectContaining({ outcome: 'succeeded' })])
   })
 
   test('an agent that failed by itself is still retried', async () => {
