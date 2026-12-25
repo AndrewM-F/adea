@@ -1290,18 +1290,21 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // Slack and Discord bot setup (Dec 25, adea#436): the pre-filled Slack app link, New code and the
   // no-model status. Total 3,136,286 gzip on Linux (30 over its cap): the measured build, plus the
   // 459-byte macOS gap, rounded up to 256 bytes.
-  total: { rawBytes: 9_220_013, gzipBytes: 3_136_768, fileCount: 756 },
+  // The New session menu's locked review and its lock mark (Dec 25, adea#452), measured on Linux
+  // over main 77aa897b: 9,220,219 / 3,137,774 / 757. The total gzip adds the macOS gap; the view
+  // gzip caps leave a little room for it.
+  total: { rawBytes: 9_221_319, gzipBytes: 3_138_560, fileCount: 757 },
   startup: { rawBytes: 1_430_538, gzipBytes: 514_000 },
   views: {
     virtual: { rawBytes: 148_000, gzipBytes: 59_700 },
     chat: { rawBytes: 357_483, gzipBytes: 135_321 },
     appLibrary: { rawBytes: 16_979, gzipBytes: 6_112 },
-    devShell: { rawBytes: 516_890, gzipBytes: 189_850 },
+    devShell: { rawBytes: 517_942, gzipBytes: 190_600 },
     devUtilityPanes: { rawBytes: 613_400, gzipBytes: 217_642 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_138_562, gzipBytes: 360_700 },
-    devEditor: { rawBytes: 900_338, gzipBytes: 316_050 },
-    devLocationPane: { rawBytes: 17_440, gzipBytes: 7_320 },
+    devTerminal: { rawBytes: 1_138_839, gzipBytes: 361_300 },
+    devEditor: { rawBytes: 901_314, gzipBytes: 316_700 },
+    devLocationPane: { rawBytes: 17_440, gzipBytes: 7_400 },
   },
 }
 
