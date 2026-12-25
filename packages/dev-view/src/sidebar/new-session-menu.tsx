@@ -5,7 +5,7 @@
 // action (Settings › Machines › Execution, #330). In a project with more than
 // one folder it also lists "Start in". Execution settings opens Settings › Machines › Execution on
 // the project's machine.
-import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
+import { MenuSearch } from '@adea-ai/ui/components/ui/menu-search'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   DropdownMenu,

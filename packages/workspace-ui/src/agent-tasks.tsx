@@ -7,7 +7,7 @@ import {
   type ApiFollowedLeadTurnsResponse,
 } from '@adea-ai/api-client'
 import type { TaskFollowUpCommand, TaskSummary } from '@adea-ai/types'
-import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
+import { MenuSearch } from '@adea-ai/ui/components/ui/menu-search'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { PixelResizeHandle } from '@adea-ai/ui/components/layout/pixel-resize-handle'
 import { Button } from '@adea-ai/ui/components/ui/button'

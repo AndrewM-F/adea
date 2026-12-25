@@ -550,7 +550,7 @@
 
 .dev-sc__row[data-status='M'] .dev-sc__status,
 .dev-sc__row[data-status='R'] .dev-sc__status {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .dev-sc__row[data-status='A'] .dev-sc__status,
@@ -1006,12 +1006,12 @@
 /* Git changes tint the file name instead of a status letter (Zed and Terax). A folder takes the
    strongest change below it, so a collapsed folder still shows where the changes are. */
 [data-git-tint='modified'] .dev-files__name {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 [data-git-tint='added'] .dev-files__name,
 [data-git-tint='untracked'] .dev-files__name {
-  color: var(--success);
+  color: var(--success-text);
 }
 
 [data-git-tint='renamed'] .dev-files__name {
@@ -1020,7 +1020,7 @@
 
 [data-git-tint='deleted'] .dev-files__name,
 [data-git-tint='conflict'] .dev-files__name {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 
 [data-git-tint='deleted'] .dev-files__name {

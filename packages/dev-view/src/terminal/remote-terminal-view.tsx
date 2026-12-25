@@ -63,9 +63,12 @@ export function RemoteTerminalView(props: RemoteTerminalViewProps) {
     terminal.open(element)
     terminal.textarea?.setAttribute('aria-label', props.label)
     if (props.describedBy) terminal.textarea?.setAttribute('aria-describedby', props.describedBy)
-    else terminal.textarea?.setAttribute('aria-description', 'Ctrl+Shift+M leaves the terminal')
+    else if (!props.readOnly)
+      terminal.textarea?.setAttribute('aria-description', 'Ctrl+Shift+M leaves the terminal')
     // The program reads Tab and Escape, so leaving takes a key of its own.
     terminal.attachCustomKeyEventHandler((event) => {
+      // Nothing typed in a view-only terminal reaches the program, so Tab moves on as elsewhere.
+      if (props.readOnly && event.key === 'Tab') return false
       if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return true
       if (event.code !== 'KeyM') return true
       event.preventDefault()

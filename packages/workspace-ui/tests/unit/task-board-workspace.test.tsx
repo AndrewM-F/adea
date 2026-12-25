@@ -125,6 +125,11 @@ test('a refetch in the same workspace keeps the filter', async () => {
 test('a task just archived leaves the count with its card', async () => {
   const board = await mountSurface([task('a'), task('b')])
   expect(board.root.querySelector('[aria-label="2 tasks"]')).not.toBeNull()
+  const cards = [...board.root.querySelectorAll('[aria-roledescription="Draggable card"]')]
+  expect(cards.map((card) => card.getAttribute('aria-label')).toSorted()).toEqual([
+    'Task a',
+    'Task b',
+  ])
   board.setTasks([task('a', { lifecycleState: 'archived' }), task('b')])
   await until(() => board.titles().join() === 'Task b')
   expect(board.root.querySelector('[aria-label="1 task"]')).not.toBeNull()

@@ -9,29 +9,71 @@
  */
 export const STARTUP_SHIFT_WINDOW_MS = 5_000
 
+/**
+ * How long Shift pressed in the open window has to stay down, alone, to count as held. Shorter is
+ * a key press: Shift+Tab, a shortcut or a capital letter.
+ * @public
+ */
+export const SHIFT_HOLD_MS = 1_000
+
 let held = false
+/** Shift went down in this window and has not come up. */
+let pressed = false
+let hold: ReturnType<typeof setTimeout> | undefined
 const waiting = new Set<() => void>()
 
-function seen(event: KeyboardEvent | PointerEvent): void {
-  // A capital letter typed early isn't a held Shift: only the Shift key itself, or the pointer
-  // moving with it down (macOS doesn't repeat a held modifier key).
-  const shift = 'key' in event ? event.key === 'Shift' : event.shiftKey
-  if (!shift || held || performance.now() > STARTUP_SHIFT_WINDOW_MS) return
+function count(): void {
+  if (held || performance.now() > STARTUP_SHIFT_WINDOW_MS) return
   held = true
   for (const notify of waiting) notify()
   waiting.clear()
 }
 
+function keyDown(event: KeyboardEvent): void {
+  if (event.key !== 'Shift') {
+    // Shift is part of a shortcut or a capital letter.
+    clearTimeout(hold)
+    return
+  }
+  if (pressed) return
+  pressed = true
+  // Already repeating when the window first hears it: held since before the window opened.
+  if (event.repeat) count()
+  // A shortcut that starts with another modifier isn't a held Shift either.
+  else if (!event.ctrlKey && !event.metaKey && !event.altKey)
+    hold = setTimeout(count, SHIFT_HOLD_MS)
+}
+
+function release(): void {
+  pressed = false
+  clearTimeout(hold)
+}
+
+const keyUp = (event: KeyboardEvent) => {
+  if (event.key === 'Shift') release()
+}
+
+// macOS doesn't repeat a held modifier key, so a Shift held since before the window opened shows
+// only on the pointer.
+const pointer = (event: PointerEvent) => {
+  if (event.shiftKey && !pressed) count()
+}
+
 if (typeof window !== 'undefined') {
-  window.addEventListener('keydown', seen, { capture: true })
-  window.addEventListener('pointerdown', seen, { capture: true })
-  window.addEventListener('pointermove', seen, { capture: true, passive: true })
+  window.addEventListener('keydown', keyDown, { capture: true })
+  window.addEventListener('keyup', keyUp, { capture: true })
+  window.addEventListener('blur', release)
+  window.addEventListener('pointerdown', pointer, { capture: true })
+  window.addEventListener('pointermove', pointer, { capture: true, passive: true })
   // Stop listening once the start is over.
   setTimeout(
     () => {
-      window.removeEventListener('keydown', seen, { capture: true })
-      window.removeEventListener('pointerdown', seen, { capture: true })
-      window.removeEventListener('pointermove', seen, { capture: true })
+      window.removeEventListener('keydown', keyDown, { capture: true })
+      window.removeEventListener('keyup', keyUp, { capture: true })
+      window.removeEventListener('blur', release)
+      window.removeEventListener('pointerdown', pointer, { capture: true })
+      window.removeEventListener('pointermove', pointer, { capture: true })
+      clearTimeout(hold)
       waiting.clear()
     },
     Math.max(0, STARTUP_SHIFT_WINDOW_MS - performance.now())

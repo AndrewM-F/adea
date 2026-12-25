@@ -413,5 +413,5 @@
   width: 1rem;
   height: 1rem;
   flex: none;
-  color: var(--success);
+  color: var(--success-text);
 }

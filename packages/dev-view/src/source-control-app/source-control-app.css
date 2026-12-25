@@ -235,11 +235,11 @@
 }
 
 .dev-scm-add {
-  color: var(--success);
+  color: var(--success-text);
 }
 
 .dev-scm-del {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 
 .dev-scm-numbers {
@@ -364,7 +364,7 @@
 }
 
 .dev-scm-row__icon--open {
-  color: var(--success);
+  color: var(--success-text);
 }
 
 .dev-scm-row__icon--draft {
@@ -375,11 +375,11 @@
    purple role, so merged rides the sanctioned informational hue, and a
    closed-without-merge reads destructive — never a green open icon. */
 .dev-scm-row__icon--merged {
-  color: var(--info);
+  color: var(--info-text);
 }
 
 .dev-scm-row__icon--closed {
-  color: var(--destructive);
+  color: var(--destructive-text);
 }
 
 @container dev-scm-main (max-width: 62em) {

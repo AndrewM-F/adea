@@ -13,7 +13,7 @@ const {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } = await import('@adea-ai/ui/components/ui/dropdown-menu')
-const { MenuSearch } = await import('@adea-ai/app-ui/components/menu-search')
+const { MenuSearch } = await import('@adea-ai/ui/components/ui/menu-search')
 
 const { NavRowMenu } = await import('@adea-ai/workspace-nav/nav-row-menu')
 

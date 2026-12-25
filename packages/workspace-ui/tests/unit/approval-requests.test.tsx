@@ -522,3 +522,33 @@ test('a machine that asks again after its request was answered opens the prompt 
   await settle()
   expect(document.querySelector('[aria-label="Control request"]')).not.toBeNull()
 })
+
+test('a request that arrives while the panel is open is read out, one already there is not', async () => {
+  const { createSignal, flush } = await import('solid-js')
+  const [waiting, setWaiting] = createSignal<readonly ApprovalRequest[]>([
+    { id: 'r1', kind: 'session', name: 'Pixel 9', code: 'ABCD-EFGH' },
+  ])
+  const root = document.body.appendChild(document.createElement('div'))
+  dispose = render(
+    () => (
+      <ApprovalRequests
+        requests={waiting()}
+        onApprove={async () => undefined}
+        onDeny={async () => undefined}
+      />
+    ),
+    root
+  )
+  flush()
+  const status = () => root.querySelector('[role="status"]')!.textContent
+  expect(status()).toBe('')
+  setWaiting((before) => [
+    ...before,
+    { id: 'r2', kind: 'session', name: 'Work laptop', code: 'IJKL-MNOP' },
+  ])
+  await settle()
+  expect(status()).toBe('Work laptop wants to use Octy on this computer.')
+  setWaiting([])
+  await settle()
+  expect(status()).toBe('')
+})

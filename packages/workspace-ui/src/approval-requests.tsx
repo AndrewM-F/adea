@@ -96,6 +96,18 @@ export function ApprovalRequests(props: {
     (request) => request.id,
     (previous, next) => JSON.stringify(previous) === JSON.stringify(next)
   )
+  // A request that arrives while the panel is open is read out; the ones already there are not.
+  const [arrived, setArrived] = createSignal('')
+  createEffect(
+    () => props.requests,
+    (requests, before) => {
+      if (!before) return
+      const known = new Set(before.map((request) => request.id))
+      const next = requests.filter((request) => !known.has(request.id))
+      if (next.length > 0) setArrived(next.map(requestLine).join(' '))
+      else if (requests.length === 0) setArrived('')
+    }
+  )
   // A decided request's row goes with its buttons; the next request, or the panel, takes the focus.
   let region!: HTMLElement
   onSettled(() =>
@@ -124,6 +136,9 @@ export function ApprovalRequests(props: {
       }}
       class="contents"
     >
+      <p role="status" class="sr-only">
+        {arrived()}
+      </p>
       <Show when={props.requests.length > 0}>
         <section aria-label="Requests" class="flex flex-col gap-2 border-b border-border pb-3">
           <h3 class="text-sm font-medium">Requests</h3>

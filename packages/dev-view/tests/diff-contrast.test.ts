@@ -24,8 +24,8 @@ function expectReadable(text: string | undefined, surface: string | undefined) {
     const tokens = tokensAsHex(themeCssVariables(theme))
     // The two diff roles are aliases in the library's base sheet.
     const alias: Record<string, string> = {
-      '--diff-add-foreground': '--success',
-      '--diff-delete-foreground': '--destructive',
+      '--diff-add-foreground': '--success-text',
+      '--diff-delete-foreground': '--destructive-text',
     }
     const name = alias[text!] ?? text!
     expect(

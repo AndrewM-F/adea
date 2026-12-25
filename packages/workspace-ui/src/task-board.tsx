@@ -500,6 +500,7 @@ export function TaskBoard(props: Props) {
         canDrop={canMoveTask}
         onMove={(move) => void moveTask(move)}
         label="Task board"
+        itemLabel={(entry) => entry.item().title}
         collapseEmpty
         class="h-full flex-1"
         emptyColumn={(column) =>
