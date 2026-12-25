@@ -41,6 +41,7 @@ export type ControlPlaneServiceScope =
   | 'marketplace:install'
   | 'marketplace:read'
   | 'marketplace:uninstall'
+  | 'model-endpoint:issue-ticket'
   | 'project-state:initialize'
   | 'runtime:read'
   | 'system:authenticate'

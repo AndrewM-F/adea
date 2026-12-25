@@ -471,6 +471,7 @@ export {
 } from './group-turn-product'
 export {
   admittedToAnyGroup,
+  holdsRuntimeInvokeByControlPlaneId,
   groupMemberLeadTurn,
   holdsRuntimeInvoke,
   relayMachineOf,

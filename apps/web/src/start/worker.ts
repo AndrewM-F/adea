@@ -2,7 +2,11 @@ import { DurableObject, env, waitUntil } from 'cloudflare:workers'
 import handler, { createServerEntry } from '@tanstack/solid-start/server-entry'
 import { Effect } from 'effect'
 
-import { prepareDatabaseMetadata, readRuntimeNodeServiceTrust } from '@adea-ai/db'
+import {
+  holdsRuntimeInvokeByControlPlaneId,
+  prepareDatabaseMetadata,
+  readRuntimeNodeServiceTrust,
+} from '@adea-ai/db'
 import { PI_DEVICE_RELAY_CONNECT_PATH } from '@adea-ai/types/pi-device-relay'
 
 import { movedRemotePath, OCTY_HOME } from '../lib/remote-navigation'
@@ -16,6 +20,7 @@ import {
   servedByOthers,
   serveOnRunner,
 } from '../server/request-runner'
+import { ROAM_SPENDING_PERSON_PATH, roamSpendingTrust } from '../server/roam-spending-trust'
 import {
   readRemoteEntryAccessEffect,
   readWorkspaceEntryAccessEffect,
@@ -113,6 +118,24 @@ async function handleRequest(request: Request, opts: ServerEntryOptions): Promis
           return yield* handlePiDeviceRelayConnectEffect(request, {
             namespace: workerBindings()?.PI_DEVICE_RELAY,
             readTrust: (keyId) => readRuntimeNodeServiceTrust(openDatabase(), keyId),
+          })
+        })
+      ),
+      { request, mapping: (error: never): Response => error }
+    )
+  }
+  // Control Plane asks whether a person may still spend for a workspace. Its verifier loads the same
+  // heavy schemas as the relay's. Not configured, it answers 404 like any unknown path.
+  if (new URL(request.url).pathname === ROAM_SPENDING_PERSON_PATH) {
+    const { handleRoamSpendingPersonEffect } = await import('../server/roam-spending-person')
+    return runWriteRequest(
+      provideRequestDatabase(
+        Effect.gen(function* () {
+          const openDatabase = yield* requestDatabaseOpener
+          return yield* handleRoamSpendingPersonEffect(request, {
+            trust: roamSpendingTrust(runtimeEnvironment()),
+            allowed: (workspaceId, userId) =>
+              holdsRuntimeInvokeByControlPlaneId(openDatabase(), workspaceId, userId),
           })
         })
       ),
