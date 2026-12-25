@@ -310,6 +310,7 @@ const DEVICE_SYNC_COMMANDS = [
   'device_sync_status',
   'device_sync_set_kind',
   'device_sync_now',
+  'device_sync_delete_copy',
   'device_sync_synced_refresh',
   'device_sync_synced_open',
   'device_sync_synced_download',

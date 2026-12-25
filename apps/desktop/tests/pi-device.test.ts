@@ -2313,6 +2313,47 @@ describe('Pi device manager', () => {
     expect(started.filter((entry) => entry.startsWith('host'))).toHaveLength(1)
   })
 
+  test('sync that ended by itself starts anew; deleting the copy stops it first', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    const calls: string[] = []
+    let state: 'synced' | 'stopped' = 'synced'
+    const { instance, state: signedIn } = manager({
+      credentialStore: store,
+      deviceSync: CHATS_ONLY,
+      start: {
+        host: () => ({ stop: () => true, ready: () => true, recheck: () => undefined }),
+        relay: () => ({ stop: () => undefined }),
+        keyring: async () => 'published',
+        sync: () => {
+          calls.push('start')
+          return { stop: () => calls.push('stop'), status: () => ({ state }) }
+        },
+        eraseSync: async (input) => {
+          calls.push(`erase:${input.pairing.controlPlaneWorkspaceId === CP_WORKSPACE}`)
+          return 'deleted'
+        },
+      },
+    })
+    try {
+      await instance.reconcile()
+      await instance.reconcile()
+      expect(calls).toEqual(['start'])
+      state = 'stopped'
+      await instance.reconcile()
+      expect(calls).toEqual(['start', 'stop', 'start'])
+      expect(await instance.eraseDeviceSync()).toBe('deleted')
+      expect(calls.slice(3)).toEqual(['stop', 'erase:true'])
+      expect(instance.deviceSync()).toBeUndefined()
+      // Signed out there is no account to delete it with.
+      signedIn.session = undefined
+      await instance.reconcile()
+      expect(await instance.eraseDeviceSync()).toBe('not_running')
+    } finally {
+      instance.stop()
+    }
+  })
+
   test('reports the host starting until it is ready, and not ready when /ready refuses', async () => {
     const store = createInMemoryVaultKeyStore()
     store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)

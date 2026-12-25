@@ -10,6 +10,7 @@ import {
 
 import {
   DeviceSyncRequestError,
+  syncCopyDeleted,
   syncManagerActCounts,
   syncOutboxCounts,
   type SyncAuthorities,
@@ -436,13 +437,14 @@ export function createSyncedLibrary(
     pull: DeviceSyncPull & Readonly<{ lastWrite?: Readonly<Record<string, number>> }>
   ) => {
     // An adopted checkpoint replaces everything read up to it: what was opened becomes its heads,
-    // and each author's last write is what the surviving heads show (design Q8).
-    if (pull.base) {
+    // and each author's last write is what the surviving heads show (design Q8). A deleted copy
+    // leaves nothing of it.
+    if (pull.base || pull.erased) {
       opened.clear()
       lastWrites.clear()
       rejected = 0
-      for (const head of pull.base.heads) opened.set(head.entryId, head)
-      noteLastWrites(lastWrites, pull.base.heads)
+      for (const head of pull.base?.heads ?? []) opened.set(head.entryId, head)
+      noteLastWrites(lastWrites, pull.base?.heads ?? [])
     }
     for (const entry of pull.entries) opened.set(entry.entryId, entry)
     noteLastWrites(lastWrites, pull.entries)
@@ -589,7 +591,8 @@ export type IndexedSyncClient = SyncedSource &
  * device already read is refused even right after a restart.
  *
  * When a pull adopted a checkpoint (Adea compacted the log), the index is rebased onto it in one
- * step: the checkpoint and its sealed snapshot replace every kept entry below it. With
+ * step: the checkpoint and its sealed snapshot replace every kept entry below it. When the copy was
+ * deleted, everything kept of it is dropped the same way. With
  * `acknowledge`, a store that keeps the cursor durably (IndexedDB, not memory) tells Adea how far
  * it holds the log after each save that moved it, so pruning never strands this reader.
  */
@@ -619,10 +622,12 @@ export function createIndexedSyncedSource(
       ...(sync.clock() ? { hlc: sync.clock()! } : {}),
     }
     const before = await log.cursor().catch(() => 0)
-    if (pulled.base)
+    if (pulled.base || pulled.erased)
       await log.rebase({
         ...update,
-        base: { checkpoint: pulled.base.checkpoint, parts: pulled.base.parts },
+        ...(pulled.base
+          ? { base: { checkpoint: pulled.base.checkpoint, parts: pulled.base.parts } }
+          : {}),
       })
     else await log.append(update)
     // Only after the cursor is on disk, and only when it moved.
@@ -656,6 +661,8 @@ export function createIndexedSyncedSource(
       const floor = await log.cursor().catch(() => 0)
       if (afterSeq < floor) {
         const kept = await log.read()
+        // Another reader of this index already saw that the copy was deleted.
+        const erased = syncCopyDeleted(afterSeq, floor) ? { erased: true as const } : {}
         // Below a kept checkpoint, the checkpoint is where the older part starts.
         const base =
           kept.base && afterSeq < kept.base.checkpoint.throughSeq
@@ -670,12 +677,13 @@ export function createIndexedSyncedSource(
             ...older,
             cursor: Math.max(older.cursor, base?.throughSeq ?? 0),
             ...(base ? { base } : {}),
+            ...erased,
           }
         const fresh = await sync.pull(floor)
         const syncedAt = now().toISOString()
         await keep(fresh, syncedAt)
         // Adea compacted past the index too: the checkpoint it adopted replaces all of it.
-        if (fresh.base) return { ...fresh, syncedAt }
+        if (fresh.base || fresh.erased) return { ...fresh, syncedAt }
         return {
           entries: [...older.entries, ...fresh.entries],
           rejected: [...older.rejected, ...fresh.rejected],
@@ -683,6 +691,7 @@ export function createIndexedSyncedSource(
           waitingForKey: fresh.waitingForKey,
           sealed: [...older.sealed, ...fresh.sealed],
           ...(base ? { base } : {}),
+          ...erased,
           syncedAt,
         }
       }

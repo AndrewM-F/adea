@@ -2,6 +2,7 @@
 // signs requests and entries, the keyring verified from the pinned genesis device checks every
 // author, and the content keys are unwrapped from the wraps a manager device made for this one.
 // The keyring's first manager writes checkpoints and rewraps; any other device only reads them.
+import { rmSync } from 'node:fs'
 import { hostname } from 'node:os'
 
 import {
@@ -10,7 +11,7 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import type { SyncHlc } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
-import { createDeviceSync } from '@adea-ai/api-client/device-sync'
+import { createDeviceSync, DeviceSyncRequestError } from '@adea-ai/api-client/device-sync'
 import {
   authorsFromKeyring,
   createSyncedLibrary,
@@ -20,7 +21,7 @@ import { cloudFetch } from '../../cloud-fetch'
 import type { PiDeviceLocalHost } from '../local-credentials'
 import { desktopHeaders, requestRelayDeviceApproval, type KeyringInput } from '../relay-keyring'
 import { keptSyncContentKeys, piSyncWrapsPath, syncContentKeys } from './content-keys'
-import { codeOf, createPiSyncEngine, type PiSyncEngineOptions } from './engine'
+import { codeOf, createPiSyncEngine, piSyncRoundsEnded, type PiSyncEngineOptions } from './engine'
 import { syncKeyring } from './keyring'
 import {
   createPiSyncPublisher,
@@ -43,7 +44,13 @@ import { piHostSyncSessions } from './sessions'
 import { openPiSyncOutbox, piSyncOutboxPath, type PiSyncOutbox } from './outbox'
 import { createPiSyncLibrarySource, piSyncLibraryStatePath } from './library-state'
 import { piSyncStatePath } from './state'
-import type { PiDeviceSyncHandle, PiSyncKinds } from './surface'
+import type {
+  PiDeviceSyncHandle,
+  PiSyncCopyDeleted,
+  PiSyncErased,
+  PiSyncKinds,
+  PiSyncStatus,
+} from './surface'
 
 export type { PiDeviceSyncHandle } from './surface'
 
@@ -62,6 +69,8 @@ export type PiDeviceSyncInput = KeyringInput &
     roam?: () => RoamHistoryAccess | undefined
     /** The artifacts folder; `~/Adea/Artifacts` unless given. */
     artifactsRoot?: string
+    /** Another device deleted the copy: turns sync off here, or says to start a new copy. */
+    onCopyDeleted?: PiSyncCopyDeleted
     log?: (code: string) => void
     engine?: Partial<Pick<PiSyncEngineOptions, 'intervalMs' | 'now'>>
     /** Where `ADEA_SYNC_CHECKPOINTS` is read; the process environment unless given. */
@@ -91,6 +100,61 @@ async function runtimeNodes(input: PiDeviceSyncInput): Promise<PiSyncRuntimeNode
   )
 }
 
+/**
+ * Forgets how far this device read and sent, so a copy started later holds everything again. The
+ * keys stay, and so does every file outside the app's own data.
+ */
+function forgetPiSyncState(dataDir: string, controlPlaneWorkspaceId: string): void {
+  const outbox = piSyncOutboxPath(dataDir, controlPlaneWorkspaceId)
+  // The cursor goes last: until then a stop half way through is found again by the next round.
+  for (const path of [
+    outbox,
+    `${outbox}-wal`,
+    `${outbox}-shm`,
+    piSyncPublishStatePath(dataDir, controlPlaneWorkspaceId),
+    piSyncHeadsPath(dataDir, controlPlaneWorkspaceId),
+    piSyncCheckpointViewPath(dataDir, controlPlaneWorkspaceId),
+    piSyncLibraryStatePath(dataDir, controlPlaneWorkspaceId),
+    piSyncStatePath(dataDir, controlPlaneWorkspaceId),
+  ])
+    rmSync(path, { force: true })
+}
+
+/**
+ * Deletes the workspace's synced copy from Adea's servers and forgets this device's place in it.
+ * Sync must be stopped here first; every other device finds out on its next round and stops too.
+ * Throws, with nothing forgotten, when Adea did not delete it.
+ */
+export async function erasePiDeviceSync(
+  input: KeyringInput & Readonly<{ dataDir: string }>
+): Promise<PiSyncErased> {
+  const { controlPlaneWorkspaceId } = input.pairing
+  const signingKey = await relaySigningKeyPairFromSeed(
+    'device',
+    input.identity.relaySecrets.signingSeed
+  )
+  // What a stopped round had already sent lands before the copy is deleted, not after.
+  await piSyncRoundsEnded(piSyncStatePath(input.dataDir, controlPlaneWorkspaceId))
+  const sync = createDeviceSync({
+    fetch: cloudFetch(input.fetchImpl),
+    baseUrl: `${input.cloudOrigin}/api`,
+    authHeaders: () => desktopHeaders(input),
+    workspaceId: input.workspaceId,
+    controlPlaneWorkspaceId,
+    signingKey: () => signingKey,
+    keyring: syncKeyring(input),
+    contentKeys: async () => [],
+  })
+  try {
+    await sync.erase()
+  } catch (error) {
+    if (codeOf(error) === 'SYNC_AUTHOR_NOT_PRIMARY') return 'not_manager'
+    throw error
+  }
+  forgetPiSyncState(input.dataDir, controlPlaneWorkspaceId)
+  return 'deleted'
+}
+
 export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle {
   const log = input.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
   let engine: ReturnType<typeof createPiSyncEngine> | undefined
@@ -98,8 +162,19 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
   let library: SyncedLibrary | undefined
   let librarySource: ReturnType<typeof createPiSyncLibrarySource> | undefined
   let stopped = false
+  // Sync ended by itself: the copy was deleted.
+  let ended = false
   const headers = () => desktopHeaders(input)
-  void (async () => {
+  const send = cloudFetch(input.fetchImpl)
+  // Once stopped, a round still running sends nothing more and drops a transfer to the object store,
+  // which can take minutes. Adea's answer to what it was already asked is still recorded.
+  const transfers = new AbortController()
+  const fetch = ((url: Parameters<typeof send>[0], init?: RequestInit) => {
+    if (stopped) return Promise.reject(new DeviceSyncRequestError('SYNC_STOPPED', 409))
+    const transfer = !String(url).startsWith(`${input.cloudOrigin}/`)
+    return send(url, transfer ? { ...init, signal: transfers.signal } : init)
+  }) as typeof send
+  const begin = async (): Promise<void> => {
     const signingKey = await relaySigningKeyPairFromSeed(
       'device',
       input.identity.relaySecrets.signingSeed
@@ -125,7 +200,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
     const syncClient = (hlc?: SyncHlc, queue?: PiSyncOutbox, readKeyring = keyring) =>
       createDeviceSync({
         ...(queue ? { outbox: queue } : {}),
-        fetch: cloudFetch(input.fetchImpl),
+        fetch,
         baseUrl: `${input.cloudOrigin}/api`,
         authHeaders: headers,
         workspaceId: input.workspaceId,
@@ -198,6 +273,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
             ? 'refused'
             : { fingerprint: asked.fingerprint, expiresAt: asked.expiresAt }
       },
+      onCopyDeleted: (found) => void copyDeleted(found).catch((error) => log(codeOf(error))),
       // Only the engine writes, so only its client delivers the queue.
       client: (hlc) => (roundClient = syncClient(hlc, outbox)),
       publisher: createPiSyncPublisher({
@@ -238,23 +314,39 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       },
     })
     engine.start()
-  })().catch((error: unknown) => log(codeOf(error)))
+  }
+  /** Another device deleted the copy. */
+  const copyDeleted = async (found: Readonly<{ first: boolean }>) => {
+    const { controlPlaneWorkspaceId } = input.pairing
+    engine = undefined
+    // The switches go off first: a stop before the rest leaves nothing that would send again.
+    const next = (await input.onCopyDeleted?.(found)) ?? 'off'
+    await piSyncRoundsEnded(piSyncStatePath(input.dataDir, controlPlaneWorkspaceId))
+    await librarySource?.flush().catch(() => undefined)
+    outbox?.close()
+    forgetPiSyncState(input.dataDir, controlPlaneWorkspaceId)
+    if (next === 'restart' && !stopped) await begin()
+    else ended = true
+  }
+  void begin().catch((error: unknown) => log(codeOf(error)))
+  const status = (): PiSyncStatus =>
+    engine?.status() ?? { state: stopped || ended ? 'stopped' : 'starting' }
   return {
     stop() {
       stopped = true
+      transfers.abort()
       engine?.stop()
       // What the library read since its last save is kept now rather than read again next launch.
       void librarySource?.flush().catch((error: unknown) => log(codeOf(error)))
       // The queue stays open: a round still running may yet record a delivery in it.
     },
-    status: () => engine?.status() ?? { state: stopped ? 'stopped' : 'starting' },
+    status,
     wake: () => engine?.wake(),
     usage: async () => engine?.usage(),
     synced: () => library,
     async syncNow() {
-      if (!engine) return { state: stopped ? 'stopped' : 'starting' }
-      await engine.syncOnce()
-      return engine.status()
+      await engine?.syncOnce()
+      return status()
     },
   }
 }

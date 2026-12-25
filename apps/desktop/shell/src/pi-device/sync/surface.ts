@@ -49,6 +49,18 @@ export type PiSyncStatus = Readonly<{
 
 export type PiSyncUsage = Readonly<{ usedBytes: number; quotaBytes: number }>
 
+/** How asking Adea to delete the workspace's copy went; anything else throws. */
+export type PiSyncErased = 'deleted' | 'not_manager'
+
+/**
+ * What to do here once another device deleted the copy: `off` when sync was turned off, `restart`
+ * when the person turned it on after the copy was deleted, so a new one starts. `first` when sync
+ * had not finished a round since it started.
+ */
+export type PiSyncCopyDeleted = (
+  found: Readonly<{ first: boolean }>
+) => Promise<'off' | 'restart'> | 'off' | 'restart'
+
 /** Started sync, as the Pi device manager and Settings hold it. */
 export type PiDeviceSyncHandle = Readonly<{
   stop(): void

@@ -16,6 +16,7 @@ import {
   PI_SYNC_KINDS,
   type PiDeviceSyncHandle,
   type PiSyncApproval,
+  type PiSyncErased,
   type PiSyncKind,
   type PiSyncKinds,
   type PiSyncStatus,
@@ -44,7 +45,12 @@ export type DeviceSyncStatusReply = Readonly<{
   refused?: number
   approval?: PiSyncApproval
   usage?: PiSyncUsage
+  /** Sync is off because the copy was deleted on another computer; until it is turned on again. */
+  copyDeleted?: true
 }>
+
+/** How long after turning sync on a copy found deleted counts as deleted before that. */
+const DEVICE_SYNC_RESTART_MS = 10 * 60_000
 
 /**
  * Synced items cross the shell bridge as base64 inside one reply, so the largest item the renderer
@@ -87,13 +93,33 @@ export function readDeviceSyncKinds(stateDir: string): PiSyncKinds {
 }
 
 /** Saves one switch; refused while the saved ones cannot be read, so they are not lost. */
-function updateDeviceSyncKinds(stateDir: string, change: Partial<PiSyncKinds>): void {
+function updateDeviceSyncKinds(
+  stateDir: string,
+  change: Partial<PiSyncKinds>,
+  copyDeleted = false
+): void {
   const path = join(stateDir, FILE)
   const saved = readJsonStateForUpdate(path)
   // What a newer version keeps here too stays. The old switch is off, so an earlier version opened
   // on this machine does not go on filling and sending the folder.
-  const next = { ...saved, enabled: false, kinds: { ...kindsOf(saved), ...change } }
+  const next = {
+    ...saved,
+    enabled: false,
+    kinds: { ...kindsOf(saved), ...change },
+    copyDeleted: copyDeleted ? true : undefined,
+  }
   writeFileDurably(path, JSON.stringify(next))
+}
+
+const ALL_OFF: PiSyncKinds = { chats: false, agents: false, artifacts: false }
+
+/** Whether sync is off because the copy was deleted on another computer. */
+function readCopyDeleted(stateDir: string): boolean {
+  try {
+    return JSON.parse(readFileSync(join(stateDir, FILE), 'utf8'))?.copyDeleted === true
+  } catch {
+    return false
+  }
 }
 
 /** The id of a synced item the renderer asks for; it names an item the log listed, nothing else. */
@@ -117,10 +143,14 @@ export function createDeviceSyncSettings(
     signedIn?: () => boolean
     /** Brings the engine in line with the saved choice (the pi-device manager's reconcile). */
     reconcile: () => Promise<unknown>
+    /** Deletes the workspace's copy from Adea's servers; throws when it was not deleted. */
+    erase?: () => Promise<PiSyncErased | 'not_running'>
     now?: () => number
   }>
 ) {
   const now = options.now ?? Date.now
+  // When the person last turned something on in this run.
+  let turnedOnAt = Number.NEGATIVE_INFINITY
   let usage: { at: number; handle: PiDeviceSyncHandle; value: PiSyncUsage } | undefined
 
   const kinds = () => readDeviceSyncKinds(options.stateDir)
@@ -144,7 +174,13 @@ export function createDeviceSyncSettings(
 
   async function status(): Promise<DeviceSyncStatusReply> {
     const current = kinds()
-    if (!anyOn(current)) return { kinds: current, enabled: false, state: 'off' }
+    if (!anyOn(current))
+      return {
+        kinds: current,
+        enabled: false,
+        state: 'off',
+        ...(readCopyDeleted(options.stateDir) ? { copyDeleted: true } : {}),
+      }
     const running = options.running()
     if (!running) return { kinds: current, enabled: true, state: 'unavailable' }
     const engine: PiSyncStatus = running.handle.status?.() ?? { state: 'starting' }
@@ -158,6 +194,17 @@ export function createDeviceSyncSettings(
       ...(engine.approval ? { approval: engine.approval } : {}),
       ...(used ? { usage: used } : {}),
     }
+  }
+
+  /**
+   * Another computer deleted the copy, so this one stops sending. Unless the person turned sync on
+   * here after that, which the first round finds: then a new copy starts, as they asked.
+   */
+  async function copyDeleted(found: Readonly<{ first: boolean }>): Promise<'off' | 'restart'> {
+    if (found.first && now() - turnedOnAt < DEVICE_SYNC_RESTART_MS) return 'restart'
+    updateDeviceSyncKinds(options.stateDir, ALL_OFF, true)
+    await options.reconcile()
+    return 'off'
   }
 
   /** The running engine's reader, or a refusal while sync is off or still starting. */
@@ -175,7 +222,18 @@ export function createDeviceSyncSettings(
       if (!kind || typeof args?.enabled !== 'boolean')
         throw new Error('invalid device sync setting')
       updateDeviceSyncKinds(options.stateDir, { [kind]: args.enabled })
+      turnedOnAt = args.enabled ? now() : Number.NEGATIVE_INFINITY
       await options.reconcile()
+      return status()
+    },
+    // Sync goes off first and stays off if the copy could not be deleted: the person asked for both.
+    device_sync_delete_copy: async () => {
+      if (anyOn(kinds())) {
+        updateDeviceSyncKinds(options.stateDir, ALL_OFF)
+        await options.reconcile()
+      }
+      const erased = (await options.erase?.()) ?? 'not_running'
+      if (erased !== 'deleted') throw new Error(`device_sync_${erased}`)
       return status()
     },
     // Agent view's Synced section on this machine: the shell reads the log with its own key and the
@@ -209,5 +267,5 @@ export function createDeviceSyncSettings(
     },
   }
 
-  return { target, status, handlers }
+  return { target, status, copyDeleted, handlers }
 }

@@ -1404,6 +1404,7 @@ const deviceSyncSettings = createDeviceSyncSettings({
   running: () => piDevice?.deviceSync(),
   signedIn: () => loadDesktopSession() !== null,
   reconcile: () => piDevice?.reconcile() ?? Promise.resolve('disabled' as const),
+  erase: () => piDevice?.eraseDeviceSync() ?? Promise.resolve('not_running' as const),
 })
 // The opt-in Cortana App Library add-on (cortana-add-on/host.ts). Nothing runs unless the owner
 // installed and activated it; an add-on left active resumes here, supervised as an optional
@@ -2712,6 +2713,7 @@ function createLegacyPiDevice() {
     relayEager: () => selfRelaySessions.waiting(),
     // Encrypted cloud sync: what the person turned on in Settings › Sync, if anything.
     deviceSync: () => deviceSyncSettings.target(),
+    onSyncedCopyDeleted: (found) => deviceSyncSettings.copyDeleted(found),
     // Its harness sessions (Claude Code, Codex) join the synced session history too.
     harnessSessions: () => host?.harness,
     ...(roamChats ? { roamHistory: () => roamChats.history } : {}),

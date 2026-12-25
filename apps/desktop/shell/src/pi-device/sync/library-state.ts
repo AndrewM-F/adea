@@ -415,12 +415,13 @@ export function createPiSyncLibrarySource(
     async pull(afterSeq) {
       const pulled = await sync.pull(afterSeq)
       const keyring = lastKeyring
-      // An adopted checkpoint replaces everything held: its heads, then the tail after it.
-      if (pulled.base) {
+      // An adopted checkpoint replaces everything held: its heads, then the tail after it. So does
+      // the log after the copy was deleted, with no heads.
+      if (pulled.base || pulled.erased) {
         reset()
         unkeepable = false
         const base = pulled.base
-        for (const head of base.heads) {
+        for (const head of base?.heads ?? []) {
           const list = items.get(head.itemId)
           if (list) list.push(head)
           else items.set(head.itemId, [head])
@@ -429,8 +430,7 @@ export function createPiSyncLibrarySource(
           if ((lastWrite.get(head.authorKeyId) ?? -1) < head.hlc.wallMs)
             lastWrite.set(head.authorKeyId, head.hlc.wallMs)
         }
-        ckvs.add(base.checkpoint.ckv)
-        cursor = base.throughSeq
+        if (base) ckvs.add(base.checkpoint.ckv)
         apply(pulled, keyring)
         scheduleSave()
         return pulled

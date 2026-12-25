@@ -207,6 +207,20 @@ describe('device sync request authorization', () => {
     ).toEqual({ status: 400, code: 'SYNC_REQUEST_INVALID' })
   })
 
+  test('only a manager deletes the copy, and asks for nothing else with it', async () => {
+    const setup = await world()
+    expect(await request(setup, 'erase', {})).toEqual({
+      status: 403,
+      code: 'SYNC_AUTHOR_NOT_PRIMARY',
+    })
+    const erased = await request(setup, 'erase', {}, { signer: setup.machine })
+    expect(erased).toMatchObject({ author: { senderKeyId: setup.machine.keyId } })
+    expect((erased as { payload: unknown }).payload).toEqual({})
+    expect(
+      await request(setup, 'erase', { workspaceId: 'other' }, { signer: setup.machine })
+    ).toEqual({ status: 400, code: 'SYNC_REQUEST_INVALID' })
+  })
+
   test('names the reader on checkpoint and ack, and on log/read only when enabled', async () => {
     const setup = await world()
     const reader = setup.session.keyId

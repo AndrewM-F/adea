@@ -76,6 +76,22 @@ function fakeService(initial: Partial<DeviceSyncStatus> = {}) {
   return { service, calls }
 }
 
+/** A service that can delete the copy, as the desktop's can. */
+const deleting = (initial: Partial<DeviceSyncStatus> = {}, failure?: string) => {
+  const fake = fakeService(initial)
+  const service: DeviceSyncService = {
+    ...fake.service,
+    async deleteCopy() {
+      fake.calls.push('deleteCopy')
+      for (const kind of ['chats', 'agents', 'artifacts'] as const)
+        await fake.service.setKind(kind, false)
+      if (failure) throw new Error(failure)
+      return fake.service.status()
+    },
+  }
+  return { service, calls: fake.calls }
+}
+
 function mount(element: () => ReturnType<typeof DeviceSyncSettings>) {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -197,6 +213,98 @@ describe('device sync settings', () => {
     expect(recordedTitles()).toEqual([
       'Turned off. What was already synced stays encrypted on ADEA’s servers.',
     ])
+  })
+
+  test('the last switch asks about the copy; another one does not', async () => {
+    const { service, calls } = deleting({ kinds: { ...OFF, chats: true, artifacts: true } })
+    const container = mount(() => <DeviceSyncSettings service={service} />)
+    await waitFor(() => syncSwitch(container, 'Artifacts')?.checked === true, 'artifacts on')
+    syncSwitch(container, 'Artifacts')!.click()
+    await waitFor(() => calls.includes('setKind:artifacts:false'), 'artifacts off')
+    expect(question()).toBeNull()
+
+    await waitFor(() => syncSwitch(container, 'Octy chats')?.disabled === false, 'not busy')
+    syncSwitch(container, 'Octy chats')!.click()
+    await waitFor(() => question() !== null, 'the question')
+    const asked = question()!.textContent!.replace(/\s+/g, ' ')
+    expect(asked).toContain('Turn off cloud sync?')
+    expect(asked).toContain('Everything on your devices stays.')
+    expect(asked).toContain('turns sync off on every computer in it')
+    button(question()!, 'Cancel')!.click()
+    await waitFor(() => question() === null, 'the question gone')
+    expect(syncSwitch(container, 'Octy chats')?.checked).toBe(true)
+
+    syncSwitch(container, 'Octy chats')!.click()
+    await waitFor(() => question() !== null, 'the question again')
+    button(question()!, 'Turn off and keep')!.click()
+    await waitFor(() => calls.includes('setKind:chats:false'), 'chats off')
+    expect(calls).not.toContain('deleteCopy')
+  })
+
+  test('turning off can delete the copy in one step', async () => {
+    const { service, calls } = deleting()
+    const container = mount(() => <DeviceSyncSettings service={service} />)
+    await waitFor(() => syncSwitch(container, 'Octy chats')?.checked === true, 'chats on')
+    syncSwitch(container, 'Octy chats')!.click()
+    await waitFor(() => question() !== null, 'the question')
+    button(question()!, 'Turn off and delete')!.click()
+    await waitFor(() => recordedTitles().length > 0, 'the toast')
+    expect(calls).toContain('deleteCopy')
+    expect(recordedTitles()).toEqual(["Deleted the synced copy from ADEA's servers."])
+    expect(syncSwitch(container, 'Octy chats')?.checked).toBe(false)
+  })
+
+  test('with sync off the copy can still be deleted, after a question', async () => {
+    const { service, calls } = deleting({
+      kinds: OFF,
+      enabled: false,
+      state: 'off',
+      usage: undefined,
+    })
+    const container = mount(() => <DeviceSyncSettings service={service} />)
+    await waitFor(() => button(container, 'Delete…') !== undefined, 'the Delete button')
+    button(container, 'Delete…')!.click()
+    await waitFor(() => question() !== null, 'the question')
+    expect(question()!.textContent).toContain('Delete the synced copy?')
+    expect(button(question()!, 'Turn off and keep')).toBeUndefined()
+    expect(calls).not.toContain('deleteCopy')
+    button(question()!, 'Delete')!.click()
+    await waitFor(() => calls.includes('deleteCopy'), 'the deletion')
+  })
+
+  test.each([
+    ['device_sync_not_manager', 'Only a computer that manages this workspace can delete the copy.'],
+    ['SYNC_UNAVAILABLE', "Couldn't delete the copy. Sync is off here. Try again later."],
+  ])('a deletion that fails with %s says the copy is still there', async (code, note) => {
+    const { service } = deleting({}, code)
+    const container = mount(() => <DeviceSyncSettings service={service} />)
+    await waitFor(() => button(container, 'Delete…') !== undefined, 'the Delete button')
+    button(container, 'Delete…')!.click()
+    await waitFor(() => question() !== null, 'the question')
+    button(question()!, 'Delete')!.click()
+    await waitFor(() => recordedTitles().some((title) => title.includes(note)), 'the toast')
+    await waitFor(() => syncSwitch(container, 'Octy chats')?.checked === false, 'sync off')
+  })
+
+  test('signed out there is no copy to delete, and a deletion elsewhere is said', async () => {
+    const { service } = deleting({
+      kinds: OFF,
+      enabled: false,
+      state: 'off',
+      usage: undefined,
+      copyDeleted: true,
+    })
+    const container = mount(() => (
+      <DeviceSyncSettings
+        service={service}
+        account={{ authenticated: false, busy: false, onSignIn: () => undefined }}
+      />
+    ))
+    await waitFor(
+      () => recordedTitles().some((title) => title.includes('deleted on another computer')),
+      'the toast'
+    )
+    expect(button(container, 'Delete…')).toBeUndefined()
   })
 
   test.each([
