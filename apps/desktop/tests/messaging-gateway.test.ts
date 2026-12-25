@@ -16,6 +16,7 @@ import {
 import type { MessagingBinding } from '../shell/src/local-agent/messaging/contract'
 import { createDiscordTransport } from '../shell/src/local-agent/messaging/discord'
 import { createSlackTransport } from '../shell/src/local-agent/messaging/slack'
+import { unstartedMessagingTurn } from '../shell/src/local-agent/messaging/turn-state'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 
 const WORKSPACE = 'workspace-1'
@@ -288,6 +289,32 @@ describe('Slack through the shared gateway', () => {
     expect(turns).toEqual([first.ts, rootA.ts, rootB.ts])
   })
 
+  test('the agent reads what the person typed, not Slack’s escaped markup', async () => {
+    const network = sockets()
+    const slack = slackFake()
+    const { connector, pairing, socket, turns } = await pairSlack(slack, network)
+    expect(pairing.code).toMatch(/^[a-z0-9]+$/)
+    socket.push(slackEnvelope(slackMessage(pairing.code)))
+    await until(() => connector.list('agent-octy')[0]!.paired)
+    socket.push(
+      slackEnvelope(
+        slackMessage(
+          'if a &lt; b &amp;&amp; c, see <https://adea.dev/docs?a=1&amp;b=2> or <https://adea.dev|the site>, <http://adea.dev|adea.dev>, <mailto:a@adea.dev|a@adea.dev>, <@U2>, <#C1|general> &amp;lt;'
+        )
+      )
+    )
+    await until(() => slack.posts.length === 1)
+    expect(turns.length).toBe(1)
+    // The fake agent echoes its input; the reply is escaped once more on its way out.
+    const unescaped = String(slack.posts[0]!.text)
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&')
+    expect(unescaped).toBe(
+      'echo if a < b && c, see https://adea.dev/docs?a=1&b=2 or the site (https://adea.dev), http://adea.dev, a@adea.dev, @U2, #general &lt;'
+    )
+  })
+
   test('another sender, another conversation, another team and bot posts fail closed', async () => {
     const network = sockets()
     const slack = slackFake()
@@ -299,7 +326,7 @@ describe('Slack through the shared gateway', () => {
     socket.push(slackEnvelope(slackMessage('another workspace'), 'EvX', 'T2'))
     socket.push(slackEnvelope(slackMessage('a bot', { bot_id: 'B9' })))
     socket.push(slackEnvelope(slackMessage('edited', { subtype: 'message_changed' })))
-    socket.push(slackEnvelope(slackMessage('<!channel> & you')))
+    socket.push(slackEnvelope(slackMessage('&lt;!channel&gt; &amp; you')))
     await until(() => slack.posts.length === 1)
     await Bun.sleep(30)
     expect(turns.length).toBe(1)
@@ -433,6 +460,10 @@ describe('Discord through the shared gateway', () => {
       () => true
     )
     expect(pairing.link).toBe(`https://discord.com/users/${DISCORD_BOT}`)
+    // Without a shared server Discord refuses the direct message, so pairing says where to add it.
+    expect(pairing.invite).toBe(
+      'https://discord.com/oauth2/authorize?client_id=500000000000000001&scope=bot&permissions=0'
+    )
     const socket = await discordGateway(network)
     socket.push(dispatch(discordMessage(pairing.code)))
     await until(() => h.connector.list('agent-octy')[0]!.paired)
@@ -643,6 +674,94 @@ describe('one gateway, independent providers', () => {
     connector.revoke('agent-octy', saved.id)
     expect(connector.list('agent-octy')).toEqual([])
     connector.close()
+  })
+})
+
+describe('an agent with no model', () => {
+  test('the message waits, says why, and gives way so the next one is answered', async () => {
+    const network = sockets()
+    const slack = slackFake()
+    let modelReady = false
+    let lapsed = false
+    const h = harness(slack.fetchImpl, network, {
+      run: async (_binding, message) =>
+        message.text === 'second' && modelReady
+          ? { state: 'answer', text: 'echo second' }
+          : { state: 'model_needed', expired: lapsed },
+    })
+    const pairing = await h.connector.connectChannel(
+      'agent-octy',
+      'slack',
+      { token: SLACK_TOKEN, appToken: SLACK_APP_TOKEN },
+      () => true
+    )
+    await until(() => network.opened.length > 0)
+    const socket = network.latest()
+    socket.push(slackEnvelope(slackMessage(pairing.code)))
+    await until(() => h.connector.list('agent-octy')[0]!.paired)
+    socket.push(slackEnvelope(slackMessage('first')))
+    await until(() => h.connector.list('agent-octy')[0]!.activity === 'model_needed')
+    socket.push(slackEnvelope(slackMessage('second')))
+    modelReady = true
+    lapsed = true
+    await until(() => slack.posts.length === 1, 5000)
+    expect(slack.posts[0]!.text).toBe('echo second')
+    await until(() => h.connector.list('agent-octy')[0]!.activity === 'ready')
+  }, 10_000)
+
+  test('a turn the host never started gives way once its intent has run out', () => {
+    const turn = (over: Record<string, unknown>) =>
+      ({ state: 'blocked', availability: 'unavailable', ...over }) as never
+    const at = (lapsed: boolean, modelNeeded = false) => ({ lapsed, modelNeeded })
+    const noModel = turn({ reasonCode: 'MODEL_NOT_READY' })
+    expect(unstartedMessagingTurn(noModel, at(false))).toEqual({
+      state: 'model_needed',
+      expired: false,
+    })
+    // Once the intent ran out the host answers with another refusal: the reason stays the model.
+    const refused = turn({ reasonCode: 'RUNTIME_UNAVAILABLE' })
+    expect(unstartedMessagingTurn(refused, at(true, true))).toEqual({
+      state: 'model_needed',
+      expired: true,
+    })
+    expect(unstartedMessagingTurn(refused, at(true))).toEqual({ state: 'expired' })
+    expect(unstartedMessagingTurn(refused, at(false))).toEqual({ state: 'offline' })
+    // A turn that was dispatched may still finish, so it is never dropped here.
+    const dispatched = turn({ state: 'prepared', dispatchId: 'd' })
+    expect(unstartedMessagingTurn(dispatched, at(true))).toEqual({ state: 'offline' })
+    expect(
+      unstartedMessagingTurn(turn({ state: 'running', availability: 'available' }), at(true))
+    ).toBeUndefined()
+  })
+})
+
+describe('a new pairing code', () => {
+  test('replaces a lost one with the saved token, and is refused once paired', async () => {
+    const network = sockets()
+    const discord = discordFake()
+    const h = harness(discord.fetchImpl, network)
+    const lost = await h.connector.connectChannel(
+      'agent-octy',
+      'discord',
+      { token: DISCORD_TOKEN },
+      () => true
+    )
+    await discordGateway(network)
+    await expect(h.connector.renew('agent-other', lost.id, () => true)).rejects.toMatchObject({
+      code: 'binding_not_found',
+    })
+    const fresh = await h.connector.renew('agent-octy', lost.id, () => true)
+    expect(fresh).toMatchObject({ id: lost.id, invite: lost.invite, link: lost.link })
+    expect(fresh.code).not.toBe(lost.code)
+    const socket = await discordGateway(network, 1)
+    socket.push(dispatch(discordMessage(lost.code)))
+    await Bun.sleep(30)
+    expect(h.connector.list('agent-octy')[0]!.paired).toBe(false)
+    socket.push(dispatch(discordMessage(fresh.code!)))
+    await until(() => h.connector.list('agent-octy')[0]!.paired)
+    await expect(h.connector.renew('agent-octy', lost.id, () => true)).rejects.toMatchObject({
+      code: 'binding_not_found',
+    })
   })
 })
 

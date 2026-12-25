@@ -120,9 +120,16 @@ export function createDiscordTransport(
       if (user?.bot !== true || !snowflake(user.id) || typeof user.username !== 'string')
         throw new ChannelError('refused')
       const application = record(await call('/oauth2/applications/@me', signal))
-      if (!application) throw new ChannelError('unavailable')
+      if (!application || !snowflake(application.id)) throw new ChannelError('unavailable')
       if (application.bot_public !== false) throw new ChannelError('public_bot')
-      return { id: user.id, name: user.username, teamId: null, teamName: null }
+      return {
+        id: user.id,
+        name: user.username,
+        teamId: null,
+        teamName: null,
+        // Asks for no server permissions: the bot only ever answers direct messages.
+        invite: `https://discord.com/oauth2/authorize?client_id=${application.id}&scope=bot&permissions=0`,
+      }
     },
     async listen(onEvent, signal) {
       const gateway = record(await call('/gateway/bot', signal))

@@ -64,6 +64,8 @@ export function messagingActivityLabel(provider: MessagingProvider, activity: Me
         : 'The Discord bot asked for intents ADEA does not use.'
     case 'public_bot':
       return 'Turn off Public Bot in the Discord Developer Portal.'
+    case 'model_needed':
+      return 'This agent has no model to answer with. Add a provider key, then send your message again.'
   }
 }
 
@@ -93,6 +95,44 @@ function problem(provider: MessagingProvider, cause: unknown) {
   }
 }
 
+/**
+ * Opens Slack's own app creation with every setting filled in: Socket Mode, the two bot scopes, the
+ * direct-message event and an open Messages tab. The person still reviews and creates it there.
+ */
+const SLACK_APP_LINK = `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(
+  JSON.stringify({
+    display_information: { name: 'Octy' },
+    features: {
+      app_home: {
+        home_tab_enabled: false,
+        messages_tab_enabled: true,
+        messages_tab_read_only_enabled: false,
+      },
+      bot_user: { display_name: 'Octy', always_online: false },
+    },
+    oauth_config: { scopes: { bot: ['chat:write', 'im:history'] } },
+    settings: {
+      event_subscriptions: { bot_events: ['message.im'] },
+      org_deploy_enabled: false,
+      socket_mode_enabled: true,
+      token_rotation_enabled: false,
+    },
+  })
+)}`
+
+function StepLink(props: { href: string; children: JSX.Element }): JSX.Element {
+  return (
+    <a
+      href={props.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="text-primary underline-offset-4 hover:underline"
+    >
+      {props.children}
+    </a>
+  )
+}
+
 /** How to make a bot of one's own, and which tokens to paste. */
 function Steps(props: { provider: MessagingProvider }): JSX.Element {
   return (
@@ -104,28 +144,36 @@ function Steps(props: { provider: MessagingProvider }): JSX.Element {
           fallback={
             <ol data-discord-steps class="flex list-decimal flex-col gap-2 ps-5 text-sm">
               <li>
-                In the Discord Developer Portal, create an application and open its{' '}
-                <strong>Bot</strong> page.
+                In the{' '}
+                <StepLink href="https://discord.com/developers/applications">
+                  Discord Developer Portal
+                </StepLink>
+                , create an application.
               </li>
               <li>
-                Turn off <strong>Public Bot</strong> so only you can add it.
+                On <strong>Installation</strong>, set Install Link to <strong>None</strong> and
+                save.
               </li>
-              <li>Add the bot to a server you are in, so you can message it directly.</li>
+              <li>
+                On <strong>Bot</strong>, turn off <strong>Public Bot</strong> so only you can add
+                it, and save.
+              </li>
               <li>Reset the token and paste it here.</li>
             </ol>
           }
         >
           <ol data-slack-steps class="flex list-decimal flex-col gap-2 ps-5 text-sm">
             <li>
-              At api.slack.com/apps, create an app from scratch in your workspace and turn on{' '}
-              <strong>Socket Mode</strong>. Make an app-level token with{' '}
-              <code>connections:write</code>.
+              <StepLink href={SLACK_APP_LINK}>Create the Slack app</StepLink> with its settings
+              filled in, then choose <strong>Install to Workspace</strong>.
             </li>
             <li>
-              Add the bot scopes <code>chat:write</code> and <code>im:history</code>, subscribe to
-              the <code>message.im</code> bot event, and allow messages in App Home.
+              On <strong>OAuth &amp; Permissions</strong>, copy the bot token.
             </li>
-            <li>Install the app, then paste its bot token and the app-level token here.</li>
+            <li>
+              On <strong>Basic Information</strong>, make an app-level token with{' '}
+              <code>connections:write</code>. Paste both here.
+            </li>
           </ol>
         </Show>
       }
@@ -379,7 +427,11 @@ export function MessagingConnectDialog(
                           {(code) => (
                             <div class="flex flex-col gap-2" data-pairing-code>
                               <p class="text-sm">
-                                {`Send this code to @${row.username} in a direct message from your own account. It expires in 10 minutes.`}
+                                {`${
+                                  current().invite
+                                    ? 'Add the bot to a server you are in, then send'
+                                    : 'Send'
+                                } this code to @${row.username} in a direct message from your own account. It expires in 10 minutes.`}
                               </p>
                               <code class="truncate rounded-md border border-border bg-muted px-3 py-2 text-sm">
                                 {code()}
@@ -392,6 +444,19 @@ export function MessagingConnectDialog(
                                 >
                                   Copy code
                                 </Button>
+                                <Show when={current().invite}>
+                                  {(invite) => (
+                                    <Button
+                                      as="a"
+                                      variant="outline"
+                                      href={invite()}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                    >
+                                      Add bot to a server
+                                    </Button>
+                                  )}
+                                </Show>
                                 <Show when={current().link}>
                                   {(link) => (
                                     <Button
@@ -411,6 +476,22 @@ export function MessagingConnectDialog(
                       )}
                     </Show>
                     <div class="flex flex-wrap justify-end gap-2">
+                      <Show when={!row.paired ? props.service.renew : undefined} keyed>
+                        {(renew) => (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={busy()}
+                            onClick={() =>
+                              void change(async () => {
+                                setPairing(await renew(agentId(), row.id))
+                              })
+                            }
+                          >
+                            {props.provider === 'telegram' ? 'New link' : 'New code'}
+                          </Button>
+                        )}
+                      </Show>
                       <Button
                         type="button"
                         variant="outline"
