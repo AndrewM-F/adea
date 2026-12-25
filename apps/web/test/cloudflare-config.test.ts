@@ -336,6 +336,7 @@ describe('cloudflare.config.ts preview isolation', () => {
       'CF_VERSION_METADATA',
       'CONTROL_PLANE_API',
       'CONTROL_PLANE_ORIGIN',
+      'CONTROL_PLANE_PROBE_WORKSPACE_ID',
       'CONTROL_PLANE_SIGNING_ISSUER',
       'CONTROL_PLANE_SIGNING_KEY',
       'CONTROL_PLANE_SIGNING_KEY_ID',

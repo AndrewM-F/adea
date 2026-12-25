@@ -20,7 +20,9 @@ Deploys run through the Cloudflare **cf CLI**: `cloudflare.config.ts` is the
 deploy source of truth (name, bindings, Hyperdrive, asset behavior) and
 `wrangler.config.ts` supplies the tooling-side asset directory;
 `cf-wrangler build` refreshes the Build Output under `.cloudflare/output/v1`
-and `cf deploy --prebuilt` uploads it. `cf previews deploy` publishes a
+and `cf deploy --prebuilt` uploads it. `bun run deploy` records `octy-web@<commit>` as the
+version's message; the automated release chain refuses to follow a live version without it, or
+one deployed from a dirty checkout. `cf previews deploy` publishes a
 preview version from the output built with `CLOUDFLARE_PREVIEW_BUILD=true`
 and `cf-wrangler build --mode preview`.
 

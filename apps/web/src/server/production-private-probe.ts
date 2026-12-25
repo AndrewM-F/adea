@@ -13,7 +13,8 @@ import { workerBindings } from './worker-bindings'
 const PROBE_AUDIENCE = 'https://octy.ink/production-readiness'
 const PROJECT = '88944716'
 const ENVIRONMENT = 'production/fleet-v2-private-probe'
-const JOB = 'production-v2-private-probe'
+/** The same check, before Octy Web is deployed and again after it. */
+const JOBS: readonly unknown[] = ['production-v2-private-probe', 'production-v2-final-probe']
 const CONTROL_ORIGIN = 'http://control-planecontrol-api.railway.internal:8080'
 const SHA = /^[0-9a-f]{40}$/
 const WORKSPACE = /^wsp_[0-9A-HJKMNP-TV-Z]{26}$/u
@@ -149,7 +150,7 @@ async function authorize(
   requireProbe(
     record(job) &&
       job.id === jobId &&
-      job.name === JOB &&
+      JOBS.includes(job.name) &&
       job.status === 'running' &&
       job.ref === 'main' &&
       job.tag === false &&
