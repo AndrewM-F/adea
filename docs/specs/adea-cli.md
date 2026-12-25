@@ -51,6 +51,7 @@ digest. The CLI never edits or forks it.
 | `adea provider list\|add\|rotate\|setup\|revoke`    | Manages this machine's Pi provider keys, read without echo (see below).                                                                                                                                                                       |
 | `adea roam [on\|off]`                               | Shows, or chooses, whether Pi Roam chats run here (see "Pi Roam").                                                                                                                                                                            |
 | `adea roam key list\|add\|remove`                   | Manages the provider keys of those chats, read without echo (see "Pi Roam").                                                                                                                                                                  |
+| `adea roam model list\|use <provider>/<model>`      | Lists the models those keys offer, and chooses the one new chats start with (see "Pi Roam").                                                                                                                                                  |
 | `adea service install [--port] [--name] [--listen]` | Keeps `adea serve` running as this user (see below).                                                                                                                                                                                          |
 | `adea service start\|stop\|restart`                 | Controls the installed service.                                                                                                                                                                                                               |
 | `adea service logs [--lines <n>]`                   | Prints serve's last lines from the journal or the service log.                                                                                                                                                                                |
@@ -136,12 +137,21 @@ identity:
   seals it under the device seed. Serve copies it into Roam's store, replaces it there after the
   next `add`, and removes it after `remove`. Another machine can neither read nor set one. These
   keys are apart from the Pi host's (`adea provider`).
+- `adea roam model use <provider>/<model>` chooses the model that new chats start with, kept as
+  `roamModel` in `cli/config.json`. Without one, a new chat is refused; no other model is put in
+  its place. `adea roam model list` shows what the saved keys offer, as serve last read it.
+- An agent that is set to run on this server also runs its turns in this Pi Roam when the desktop
+  has its own `roamTurns` on. The desktop asks before the first turn of a conversation: a server
+  whose Roam is off, unreachable or without a model gets that conversation in its Pi host instead,
+  and a conversation keeps the engine it began on. The conversation and the record of each turn stay
+  on the desktop (`roam-turns-paired/<machine id>`). Losing the link does not stop a turn; stopping
+  it does.
 - Chats here have no ADEA long-term memory, because this server runs no Cortana.
 
 Without `XDG_RUNTIME_DIR`, Pi Roam needs a data directory whose socket path fits the system's limit
 (108 bytes on Linux), as the default one does.
 
-Tests: `tests/cli-roam.test.ts`, `tests/roam-owner.test.ts`, `tests/roam-peer.test.ts`.
+Tests: `tests/cli-roam.test.ts`, `tests/roam-turns.test.ts`, `tests/roam-owner.test.ts`, `tests/roam-peer.test.ts`.
 
 ## Sign-in without a desktop
 

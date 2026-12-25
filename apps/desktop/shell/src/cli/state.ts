@@ -81,6 +81,8 @@ export type CliConfig = Readonly<{
   syncFolder?: string
   /** `adea roam on`: a serve with the headless Dev Runtime also runs Pi Roam. Absent means off. */
   roamTurns?: true
+  /** `adea roam model use`: the model new Pi Roam chats start with, as `<provider>/<model>`. */
+  roamModel?: string
 }>
 
 function cliConfigPath(dataDir: string): string {
@@ -127,6 +129,7 @@ function parseCliConfig(value: Record<string, unknown>): CliConfig {
     updateChannel?: CliUpdateChannel
     syncFolder?: string
     roamTurns?: true
+    roamModel?: string
   } = {}
   if (value.secretStore === 'keychain' || value.secretStore === 'file')
     config.secretStore = value.secretStore
@@ -139,8 +142,14 @@ function parseCliConfig(value: Record<string, unknown>): CliConfig {
   if (typeof value.syncFolder === 'string' && isCliSyncFolder(value.syncFolder))
     config.syncFolder = value.syncFolder
   if (value.roamTurns === true) config.roamTurns = true
+  if (typeof value.roamModel === 'string' && isRoamModelName(value.roamModel))
+    config.roamModel = value.roamModel
   return config
 }
+
+/** `<provider>/<model>`; a model's own name may hold more slashes. */
+export const isRoamModelName = (name: string): boolean =>
+  /^[a-z][a-z0-9.-]{0,127}\/[\x21-\x7e]{1,256}$/.test(name)
 
 /** A synced folder is an absolute, normalized path that is not the filesystem root. */
 export function isCliSyncFolder(path: string): boolean {

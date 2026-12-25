@@ -7,20 +7,25 @@ import { join } from 'node:path'
 
 import type { RoamAskState } from '../../../packages/types/src/roam/sessions'
 import { decodeRuntimeEvent } from '../../../packages/types/src/dev-runtime-event'
+import { createPeerDevRuntimeHost } from '../shell/src/dev-runtime/peer/peer-host'
 import type { RoamSession } from '../shell/src/local-agent/roam-routes'
 import { createRoamTurns } from '../shell/src/local-agent/roam-turns'
 import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
+import { createPairedRoamTurns } from '../shell/src/pi-device/direct-roam'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 
+const MACHINE = '0b0e7a52-6c0f-4d0a-9a55-0d5d3a1c2f10'
 const dirs: string[] = []
+const doors: (() => void)[] = []
 afterEach(() => {
+  for (const close of doors.splice(0)) close()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 const base = '/v1/workspaces/wrk_personal'
 const until = async (what: () => unknown) => {
-  for (let tries = 0; tries < 400; tries += 1) {
+  for (let tries = 0; tries < 1_000; tries += 1) {
     if (await what()) return
     await Bun.sleep(5)
   }
@@ -82,10 +87,12 @@ function fakeRoam() {
         session: to,
         text,
         requestId,
+        onCancel,
       } = input as {
         session: { id: string }
         text: string
         requestId: string
+        onCancel?: string
       }
       const message: Message = roam.messages.get(requestId) ?? {
         session: to.id,
@@ -107,8 +114,9 @@ function fakeRoam() {
       return () => {
         message.watchers.delete(tell)
         if (message.state.state !== 'working' && message.state.state !== 'queued') return
+        if (onCancel === 'leave') return
         roam.stops.push(requestId)
-        message.state = { state: 'stopped' }
+        roam.tell(requestId, { state: 'stopped' })
       }
     },
   }
@@ -125,11 +133,27 @@ function setup(options: { on?: boolean } = {}) {
   const { roam, session } = fakeRoam()
   const state = { on: options.on ?? true, workspace: 'home' as string | undefined }
   const turnsDir = join(dir, 'roam-turns')
+  // A machine paired directly: its own Roam, behind the same door a real one has.
+  const there = fakeRoam()
+  const machine = { chosen: false, on: true, usable: true }
+  const door = createPeerDevRuntimeHost({
+    scope: { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' },
+    label: () => 'Server',
+    dispatch: () => Promise.reject(new Error('Roam never reaches the Dev Runtime')),
+    roam: () => (machine.on ? there.session : undefined),
+    granted: () => true,
+  })
+  doors.push(() => door.detach())
   const start = () =>
     createLocalAgent({
       store,
       scope: () => ({ identity, pairing }),
       host: () => undefined,
+      direct: {
+        chosen: () => (machine.chosen ? { kind: 'direct', id: MACHINE } : { kind: 'local' }),
+        machines: () => [{ id: MACHINE, name: 'Server', usable: machine.usable }],
+        open: () => Promise.reject(new Error('its Pi host is not asked')),
+      },
       roamTurns: {
         ...createRoamTurns({
           dir: turnsDir,
@@ -138,9 +162,33 @@ function setup(options: { on?: boolean } = {}) {
           retryMs: 5,
         }),
         on: () => state.on,
+        paired: createPairedRoamTurns({
+          dir: join(dir, 'roam-turns-paired'),
+          machines: {
+            usable: () => machine.usable,
+            peerDev: async (_id, request) => ({
+              kind: 'answered',
+              ...(await door(request, {
+                peerId: 'desk',
+                peerLabel: 'Desk',
+                access: 'full',
+                own: true,
+              })),
+            }),
+          },
+        }),
       },
     })
-  const context = { local: start(), roam, state, store, turnsDir, restart: () => {} }
+  const context = {
+    local: start(),
+    roam,
+    there: there.roam,
+    machine,
+    state,
+    store,
+    turnsDir,
+    restart: () => {},
+  }
   // What the process followed is gone with it; the files are not.
   context.restart = () => {
     for (const message of roam.messages.values()) message.watchers.clear()
@@ -433,5 +481,84 @@ describe('which engine a conversation uses', () => {
     }
     expect(context.roam.sessions).toHaveLength(2)
     expect(new Set([...context.roam.messages.values()].map(({ session }) => session)).size).toBe(2)
+  })
+})
+
+describe('a turn on a paired machine', () => {
+  const HOST = `pi-roam:${MACHINE}`
+  function onMachine(options: { on?: boolean } = {}) {
+    const context = setup(options)
+    context.machine.chosen = true
+    return context
+  }
+
+  test('runs in its Pi Roam, and the answer joins the conversation here', async () => {
+    const context = onMachine()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Plan the day')
+    expect(context.store.leadTurn('one')!.host).toBe(HOST)
+    await run({ ...context, roam: context.there }, 'one')
+    context.there.tell('one', { state: 'answered', text: 'Tea first.', entry: 3 })
+    await until(async () => (await read(context, 'one')).state === 'completed')
+    expect(JSON.stringify(await answered(context, channel.id))).toContain('Tea first.')
+    expect(context.there.messages.size).toBe(1)
+    expect(context.roam.messages.size).toBe(0)
+  })
+
+  test('is not stopped by a lost way there, and is by the person', async () => {
+    const context = onMachine()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    await run({ ...context, roam: context.there }, 'one')
+    await until(async () => (await read(context, 'one')).state === 'running')
+    context.there.breakOff()
+    await until(() => context.there.asks > 1)
+    expect(context.there.stops).toEqual([])
+    await step(context, 'cancel', 'one', turnOf(context, 'one'))
+    await until(async () => (await read(context, 'one')).state === 'cancelled')
+    expect(context.there.stops).toEqual(['one'])
+    expect(context.there.messages.size).toBe(1)
+  }, 20_000)
+
+  test('goes to its Pi host while the setting is off, or its Roam is off or has no model', async () => {
+    const cases: ((context: Context) => void)[] = [
+      ({ state }) => void (state.on = false),
+      ({ machine }) => void (machine.on = false),
+      ({ there }) => void (there.usable = false),
+    ]
+    for (const change of cases) {
+      const context = onMachine()
+      change(context)
+      await send(context, (await direct(context)).id, 'one', 'Hello')
+      expect(context.store.leadTurn('one')!.host).toBe(MACHINE)
+      expect(context.there.messages.size).toBe(0)
+    }
+  })
+
+  test('a conversation keeps its engine when its machine changes', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    context.machine.chosen = true
+    context.state.on = false
+    await send(context, channel.id, 'two', 'Again')
+    expect(context.store.leadTurn('two')!.host).toBe(HOST)
+
+    const old = onMachine({ on: false })
+    const other = await direct(old)
+    await send(old, other.id, 'one', 'Hello')
+    old.state.on = true
+    await send(old, other.id, 'two', 'Again')
+    expect(old.store.leadTurn('two')!.host).toBe(MACHINE)
+  })
+
+  test('is refused, never moved, once that machine is unpaired', async () => {
+    const context = onMachine()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    context.machine.usable = false
+    const { leadTurn } = await step(context, 'prepare', 'one')
+    expect(leadTurn.state).toBe('blocked')
+    expect(context.roam.messages.size + context.there.messages.size).toBe(0)
   })
 })

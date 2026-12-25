@@ -88,6 +88,7 @@ Usage:
   adea roam [on | off]        run Pi Roam chats here for paired machines (off by default; needs
                               adea serve --listen --dev-runtime)
   adea roam key list | add <provider> | remove <provider>
+  adea roam model list | use <provider>/<model>
   adea service install [--port <n>] [--name <label>] [--listen[=lan|all]] [--dev-runtime]
                               keep adea serve running in the background
   adea service start | stop | restart

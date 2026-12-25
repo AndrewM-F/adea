@@ -2,10 +2,17 @@
 // provider keys its chats use. A running serve follows both within seconds. A key is read without
 // echo or from piped input, is sealed on disk, and is never printed.
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
-import { cliRoamKeys } from './roam'
-import { processAlive, readCliConfig, readServeStatus, writeCliConfig } from './state'
+import { cliRoamKeys, roamModelsPath } from './roam'
+import {
+  isRoamModelName,
+  processAlive,
+  readCliConfig,
+  readServeStatus,
+  writeCliConfig,
+} from './state'
 
 const PROVIDER = /^[a-z][a-z0-9.-]{0,127}$/
 const KEY_BYTES_MAX = 8192
@@ -14,7 +21,9 @@ const ROAM_USAGE = `adea roam                     show whether Pi Roam is on her
   adea roam on | off
   adea roam key list
   adea roam key add <provider>       reads the key without echo, or from piped standard input
-  adea roam key remove <provider>`
+  adea roam key remove <provider>
+  adea roam model list               the models that the saved keys offer
+  adea roam model use <provider>/<model>`
 
 type Input = Readonly<{
   args: readonly string[]
@@ -35,6 +44,35 @@ function standing(dataDir: string): string {
   return `on: ${serve.roam ?? 'starting'}`
 }
 
+/** The models the last serve with Pi Roam found here. */
+function offeredModels(dataDir: string): readonly string[] {
+  try {
+    return JSON.parse(readFileSync(roamModelsPath(dataDir), 'utf8')) as readonly string[]
+  } catch {
+    return []
+  }
+}
+
+function modelCommand(input: Input, usage: () => number): number {
+  const [, verb, name] = input.args
+  const config = readCliConfig(input.dataDir)
+  if (verb === 'list' && name === undefined) {
+    const offered = offeredModels(input.dataDir)
+    if (offered.length === 0)
+      input.out('No models yet: they appear once Pi Roam runs here with a key.')
+    for (const each of offered) input.out(each === config.roamModel ? `${each}  (chosen)` : each)
+    return 0
+  }
+  if (verb !== 'use' || name === undefined || !isRoamModelName(name)) return usage()
+  writeCliConfig(input.dataDir, { ...config, roamModel: name })
+  input.out(
+    offeredModels(input.dataDir).includes(name)
+      ? `New Pi Roam chats start with ${name}.`
+      : `New Pi Roam chats start with ${name} once a saved key offers it; the log of adea serve says so while none does.`
+  )
+  return 0
+}
+
 /** Runs one `adea roam` command; returns the process exit code. */
 export async function runRoamCommand(input: Input): Promise<number> {
   const [action, verb, provider] = input.args
@@ -44,8 +82,12 @@ export async function runRoamCommand(input: Input): Promise<number> {
   }
   if (action === undefined) {
     input.out(`Pi Roam: ${standing(input.dataDir)}`)
+    input.out(
+      `Model of new chats: ${readCliConfig(input.dataDir).roamModel ?? 'none chosen here (adea roam model use <provider>/<model>)'}`
+    )
     return 0
   }
+  if (action === 'model') return modelCommand(input, usage)
   if (action === 'on' || action === 'off') {
     if (verb !== undefined) return usage()
     const { roamTurns: _was, ...kept } = readCliConfig(input.dataDir)
