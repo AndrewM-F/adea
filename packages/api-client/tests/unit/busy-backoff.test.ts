@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { afterEach, expect, jest, test } from 'bun:test'
 import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 import {
   BUSY_MAX_WAIT_MS,
@@ -13,6 +13,10 @@ import { createRelayLeadTurn } from '../../src/relay-lead-turn'
 const overloaded = () => new Response(null, { status: 503 })
 const lostDatabase = () =>
   Response.json({ code: 'session_unavailable' }, { status: 503, headers: { 'retry-after': '5' } })
+
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 test('reads wait after an overloaded answer, longer each time up to ten seconds, with jitter', () => {
   let at = 1_000
@@ -70,6 +74,7 @@ test('an aborted read stops waiting at once', async () => {
 })
 
 test('the client holds its reads back after an overloaded answer, and never a write', async () => {
+  jest.useFakeTimers()
   const sent: Array<{ method: string; at: number }> = []
   let answer: () => Response = overloaded
   const client = new AgentHqApiClient({
@@ -83,6 +88,10 @@ test('the client holds its reads back after an overloaded answer, and never a wr
   answer = () => Response.json([])
   const read = client.listWorkspaces()
   await client.bootstrapWorkspace()
+  // The wait is one second with jitter: at least half of it, and never more than all of it.
+  await jest.advanceTimersByTimeAsync(499)
+  expect(sent.map((request) => request.method)).toEqual(['GET', 'POST'])
+  await jest.advanceTimersByTimeAsync(501)
   await read
   expect(sent.map((request) => request.method)).toEqual(['GET', 'POST', 'GET'])
   await client.listWorkspaces()
@@ -90,6 +99,8 @@ test('the client holds its reads back after an overloaded answer, and never a wr
 })
 
 test('what a person did never waits: its reads go out at once while background reads are held', async () => {
+  // Nothing moves this clock while an action runs, so an action that waited would never finish.
+  jest.useFakeTimers()
   const intentId = '0f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f'
   const sent: string[] = []
   let answer: () => Response = overloaded
@@ -171,6 +182,7 @@ test('what a person did never waits: its reads go out at once while background r
       'POST relay',
     ])
     expect(sent).not.toContain('GET workspaces')
+    await jest.advanceTimersByTimeAsync(BUSY_MAX_WAIT_MS)
     await held
   }
 })

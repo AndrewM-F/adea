@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import {
@@ -22,6 +22,19 @@ import {
   publishMachineSelection,
   syncedLibrary,
 } from '../../src/machine-selection'
+
+// The connection loads these on first use; loaded here, no test waits for the disk.
+import '@adea-ai/api-client/local-agent'
+import '@adea-ai/api-client/relay-machines'
+import '../../src/project-share-model'
+
+// Timers run on a fake clock the tests move, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 const deskId = `rnr_${'1'.repeat(26)}`
 const laptopId = `rnr_${'2'.repeat(26)}`
@@ -56,7 +69,7 @@ function connection(
 }
 
 const settle = async () => {
-  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+  for (let i = 0; i < 10; i++) await jest.advanceTimersByTimeAsync(0)
 }
 
 function mount(setup: () => void) {
@@ -288,10 +301,10 @@ test('presence refreshes the picker without connecting again, unless the serving
   await settle()
   expect(connects).toBe(1)
   publishMachineSelection('ws-presence', connection(deskId, 'Desk'))
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await jest.advanceTimersByTimeAsync(30)
   expect(connects).toBe(1)
   serving = laptopId
-  await new Promise((resolve) => setTimeout(resolve, 60))
+  await jest.advanceTimersByTimeAsync(60)
   expect(connects).toBeGreaterThan(1)
   expect(machineSelection('ws-presence')?.choice?.machine?.name).toBe('Laptop')
   dispose()
@@ -325,15 +338,15 @@ test('the chosen machine coming back online reads its models again, without conn
   await settle()
   const models = () => invalidated.filter((key) => JSON.stringify(key).includes('model')).length
   const before = models()
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await jest.advanceTimersByTimeAsync(30)
   // Still offline: nothing is read again.
   expect(models()).toBe(before)
   state = 'online'
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await jest.advanceTimersByTimeAsync(30)
   expect(models()).toBe(before + 1)
   expect(machineSelection('ws-back')?.choice?.machine?.state).toBe('online')
   // Staying online reads nothing again, and the machine never connected a second time.
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await jest.advanceTimersByTimeAsync(30)
   expect(models()).toBe(before + 1)
   expect(connects).toBe(1)
   dispose()
@@ -382,7 +395,7 @@ test('serves a workspace this machine hosts with no account, no relay and no pre
     ['workspaces', 'ws-local', 'channels'],
     ['workspaces', 'ws-local', 'model-connections'],
   ])
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  await jest.advanceTimersByTimeAsync(20)
   expect(relayCalls).toBe(0)
   dispose()
 })
@@ -424,7 +437,7 @@ test("this computer reads offline while its agent host doesn't answer, and onlin
   expect(machineSelection('ws-local-host')?.choice?.machine?.state).toBe('online')
   // The host stopped answering: the next presence read shows it, with when it last answered.
   available = false
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await jest.advanceTimersByTimeAsync(30)
   const offline = machineSelection('ws-local-host')?.choice?.machine
   expect(offline?.state).toBe('offline')
   expect(offline?.name).toBe('This computer')
@@ -432,7 +445,7 @@ test("this computer reads offline while its agent host doesn't answer, and onlin
   // Nothing moves to another machine: this computer is still the only one and still the choice.
   expect(machineSelection('ws-local-host')?.machines).toHaveLength(1)
   available = true
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await jest.advanceTimersByTimeAsync(30)
   expect(machineSelection('ws-local-host')?.choice?.machine?.state).toBe('online')
   dispose()
 })
@@ -653,14 +666,14 @@ test('a desktop window that signed in before its machine paired keeps asking unt
   )
   await settle()
   expect(machineSelection('ws-signed-in-pairing')?.machines).toEqual([])
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await jest.advanceTimersByTimeAsync(30)
   expect(approvals).toBeGreaterThan(1)
   paired = true
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await jest.advanceTimersByTimeAsync(30)
   expect(machineSelection('ws-signed-in-pairing')?.choice?.machine?.name).toBe('This Mac')
   // Once approved, presence reads take over and the machine is not connected again and again.
   const settled = connects
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await jest.advanceTimersByTimeAsync(30)
   expect(connects).toBe(settled)
   dispose()
 })
@@ -701,10 +714,10 @@ test('a window without focus stops reading presence on every tick, and reads aga
     })
   )
   await settle()
-  await new Promise((resolve) => setTimeout(resolve, 60))
+  await jest.advanceTimersByTimeAsync(60)
   expect(reads).toBe(0)
   hasFocus = true
-  await new Promise((resolve) => setTimeout(resolve, 60))
+  await jest.advanceTimersByTimeAsync(60)
   expect(reads).toBeGreaterThan(1)
   dispose()
 })
@@ -730,7 +743,7 @@ test('an unattended window still reads presence once its longer interval has pas
     })
   )
   await settle()
-  await new Promise((resolve) => setTimeout(resolve, 130))
+  await jest.advanceTimersByTimeAsync(130)
   // About one read per 40 ms instead of one per 5 ms tick.
   expect(reads).toBeGreaterThanOrEqual(1)
   expect(reads).toBeLessThanOrEqual(4)

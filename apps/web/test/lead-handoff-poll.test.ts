@@ -1,9 +1,17 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { createRoot, createSignal } from 'solid-js'
 
 import { createLeadStatusPoll } from '../src/lib/lead-handoff-poll'
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+// Timers run on a fake clock the tests move, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
+
+const tick = () => jest.advanceTimersByTimeAsync(0)
 
 describe('lead status poll', () => {
   test('reads on arrival and on its interval while a turn needs it', async () => {
@@ -24,11 +32,11 @@ describe('lead status poll', () => {
       await tick()
       expect(reads).toBeGreaterThanOrEqual(1)
       const settled = reads
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await jest.advanceTimersByTimeAsync(50)
       expect(reads).toBeGreaterThan(settled)
       dispose()
       const stopped = reads
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await jest.advanceTimersByTimeAsync(50)
       // Disposing the owner stops the poll.
       expect(reads).toBe(stopped)
     })
@@ -47,18 +55,18 @@ describe('lead status poll', () => {
         wanted,
         { intervalMs: 15 }
       )
-      await new Promise((resolve) => setTimeout(resolve, 40))
+      await jest.advanceTimersByTimeAsync(40)
       expect(reads).toBeGreaterThanOrEqual(1)
       fail = true
       const settled = reads
-      await new Promise((resolve) => setTimeout(resolve, 40))
+      await jest.advanceTimersByTimeAsync(40)
       // Failed polls still tick (and swallow) without clearing state.
       expect(reads).toBeGreaterThan(settled)
       setWanted(false)
       await tick()
       await tick()
       const stopped = reads
-      await new Promise((resolve) => setTimeout(resolve, 40))
+      await jest.advanceTimersByTimeAsync(40)
       expect(reads).toBe(stopped)
       dispose()
     })

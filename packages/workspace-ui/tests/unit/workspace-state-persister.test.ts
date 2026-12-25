@@ -1,6 +1,14 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 
 import { createWorkspaceStatePersister } from '../../src/workspace-state-persister'
+
+// Timers run on a fake clock the tests move, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 type PersistedState = Record<string, unknown>
 
@@ -12,7 +20,7 @@ function createRecorder() {
   }
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const sleep = (ms: number) => jest.advanceTimersByTimeAsync(ms)
 
 describe('workspace state persister', () => {
   test('coalesces a burst of changes into one trailing write of the latest state', async () => {

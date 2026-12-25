@@ -5,7 +5,7 @@
 // keeps Worktree, and the worktree folder (now on the Execution page) authorizes a path. The DOM is
 // registered before the components load because Solid's browser build decides what it is when it
 // is imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
@@ -27,6 +27,14 @@ const { SourceControlSettings, WorktreeFolderSetting, effectiveWorktreesOn } =
   await import('../../src/source-control-settings')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
 
+// Timers run on a fake clock the tests move, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
+
 const disposers: Array<() => void> = []
 
 afterEach(() => {
@@ -42,7 +50,7 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + 5_000
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`the panel never showed ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await jest.advanceTimersByTimeAsync(10)
   }
 }
 
@@ -445,7 +453,7 @@ describe('source control settings', () => {
     const { gitbutler, calls } = fakeGitButler(missingState)
     const { container, writes } = folderSetting(gitbutler, async () => null)
     pick(locationSelect(container), 'choose')
-    await new Promise((resolve) => setTimeout(resolve, 30))
+    await jest.advanceTimersByTimeAsync(30)
     expect(writes).toEqual([])
     expect(calls.some((call) => call.startsWith('authorize:'))).toBe(false)
   })

@@ -2,7 +2,7 @@
 // badges, provenance, rescan, remove and adopt through the plan dialog), Discover (debounced
 // search, suggestions, popularity apart from trust, preview, no harness chosen for the person) and
 // the plan dialog's conflict choice and receipt.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type {
   SkillInventoryEntry,
@@ -18,11 +18,19 @@ const { render } = await import('@solidjs/web')
 const { default: SkillsPane } = await import('../../src/skills-pane')
 const { SKILL_SEARCH_DEBOUNCE_MS } = await import('../../src/skills-browse-pane')
 
+// Timers run on a fake clock the tests move, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
+
 afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const settle = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms))
+const settle = (ms = 10) => jest.advanceTimersByTimeAsync(ms)
 const DIGEST = 'a'.repeat(64)
 
 const entry = (

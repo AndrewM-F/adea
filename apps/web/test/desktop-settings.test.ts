@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, test } from 'bun:test'
 import { defaultWorkspacePreferences } from '@adea-ai/workspace-ui/platform'
 import { PreferenceSaveOutcomeUnknown } from '@adea-ai/workspace-ui/preferences'
 import { createDesktopSettingsProvider } from '../src/lib/desktop-platform-services'
@@ -14,11 +14,27 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
+/** Moves the fake clock when the test runs on one, and waits on the real clock otherwise. */
+async function pause(ms: number): Promise<void> {
+  if (jest.isFakeTimers()) await jest.advanceTimersByTimeAsync(ms)
+  else await new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** Runs a test on a fake clock, so its retry delays pass only when `pause` moves it. */
+const onFakeClock = (run: () => Promise<void>) => async () => {
+  jest.useFakeTimers()
+  try {
+    await run()
+  } finally {
+    jest.useRealTimers()
+  }
+}
+
 async function waitFor(check: () => boolean): Promise<void> {
   const deadline = Date.now() + 2_000
   while (!check()) {
     if (Date.now() >= deadline) throw new Error('Expected mirror state was not reached')
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    await pause(5)
   }
 }
 
@@ -51,153 +67,178 @@ describe('desktop workspace preferences boundary', () => {
     expect(failed).toBe(true)
   })
 
-  test('does not retry a surface superseded while its write was in flight', async () => {
-    const release = deferred<void>()
-    const calls: string[] = []
-    const mirror = createWindowOpacityMirror(async (surface) => {
-      calls.push(surface)
-      if (surface === 'glassy') {
-        await release.promise
-        throw new Error('offline')
-      }
-    }, 1)
-    mirror('glassy')
-    mirror('opaque')
-    release.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(calls).toEqual(['glassy', 'opaque'])
-  })
-
-  test('cancels a scheduled retry when a newer surface is chosen', async () => {
-    const calls: string[] = []
-    const mirror = createWindowOpacityMirror(async (surface) => {
-      calls.push(surface)
-      if (surface === 'glassy') throw new Error('offline')
-    }, 50)
-    mirror('glassy')
-    await Promise.resolve()
-    mirror('opaque')
-    await new Promise((resolve) => setTimeout(resolve, 70))
-    expect(calls).toEqual(['glassy', 'opaque'])
-  })
-
-  test('waits for pending recovery before starting its bounded retry', async () => {
-    const recovery = deferred<void>()
-    let attempts = 0
-    const mirror = createWindowOpacityMirror(
-      async () => {
-        attempts++
-        if (attempts === 1) throw new Error('unconfirmed')
-      },
-      1,
-      () => recovery.promise
-    )
-    mirror('glassy')
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(attempts).toBe(1)
-    recovery.resolve()
-    await waitFor(() => attempts === 2)
-  })
-
-  test('fences a timed-out surface write before its retry', async () => {
-    const service = shell()
-    const release = deferred<void>()
-    const releaseFence = deferred<void>()
-    const calls: string[] = []
-    let first = true
-    const provider = createDesktopSettingsProvider(
-      async (command, args) => {
-        calls.push(command)
-        if (command === 'desktop_preferences_compare_save' && first) {
-          first = false
+  test(
+    'does not retry a surface superseded while its write was in flight',
+    onFakeClock(async () => {
+      const release = deferred<void>()
+      const calls: string[] = []
+      const mirror = createWindowOpacityMirror(async (surface) => {
+        calls.push(surface)
+        if (surface === 'glassy') {
           await release.promise
+          throw new Error('offline')
         }
-        if (command === 'desktop_preferences_fence') await releaseFence.promise
-        return service.request(command, args)
-      },
-      { timeoutMs: 40 }
-    )
-    const mirror = createWindowOpacityMirror(provider.updateWindowOpacity, 1, provider.whenSettled)
-    mirror('glassy')
-    await waitFor(() => calls.includes('desktop_preferences_fence'))
-    // Keep recovery pending past the retry delay. The retry must wait instead
-    // of consuming its own request timeout behind the fence.
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(calls.filter((call) => call === 'desktop_preferences_compare_save')).toHaveLength(1)
-    releaseFence.resolve()
-    await waitFor(
-      () => (service.value() as { windowOpacity?: string } | null)?.windowOpacity === 'glassy'
-    )
-    const writes = calls.flatMap((call, index) =>
-      call === 'desktop_preferences_compare_save' ? [index] : []
-    )
-    expect(writes).toHaveLength(2)
-    expect(writes[0]!).toBeLessThan(calls.indexOf('desktop_preferences_fence'))
-    expect(calls.indexOf('desktop_preferences_fence')).toBeLessThan(writes[1]!)
-    release.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(service.value()).toMatchObject({ windowOpacity: 'glassy' })
-  })
+      }, 1)
+      mirror('glassy')
+      mirror('opaque')
+      release.resolve()
+      await pause(20)
+      expect(calls).toEqual(['glassy', 'opaque'])
+    })
+  )
 
-  test('stops after one retry when the surface mirror stays unavailable', async () => {
-    let attempts = 0
-    const mirror = createWindowOpacityMirror(async () => {
-      attempts++
-      throw new Error('offline')
-    }, 1)
-    mirror('glassy')
-    await waitFor(() => attempts === 2)
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(attempts).toBe(2)
-  })
-
-  test('reports an exhausted mirror and lets the user retry once', async () => {
-    let online = false
-    let attempts = 0
-    let retry: (() => void) | undefined
-    const mirror = createWindowOpacityMirror(
-      async () => {
-        attempts++
-        if (!online) throw new Error('offline')
-      },
-      1,
-      () => Promise.resolve(),
-      (_surface, again) => {
-        retry = again
-      }
-    )
-    mirror('glassy')
-    await waitFor(() => retry !== undefined)
-    expect(attempts).toBe(2)
-    online = true
-    retry!()
-    retry!()
-    await waitFor(() => attempts === 3)
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(attempts).toBe(3)
-  })
-
-  test('an old failure action cannot replay a newer surface choice', async () => {
-    const calls: string[] = []
-    let retry: (() => void) | undefined
-    const mirror = createWindowOpacityMirror(
-      async (surface) => {
+  test(
+    'cancels a scheduled retry when a newer surface is chosen',
+    onFakeClock(async () => {
+      const calls: string[] = []
+      const mirror = createWindowOpacityMirror(async (surface) => {
         calls.push(surface)
         if (surface === 'glassy') throw new Error('offline')
-      },
-      1,
-      () => Promise.resolve(),
-      (_surface, again) => {
-        retry = again
-      }
-    )
-    mirror('glassy')
-    await waitFor(() => retry !== undefined)
-    mirror('opaque')
-    retry!()
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(calls).toEqual(['glassy', 'glassy', 'opaque'])
-  })
+      }, 50)
+      mirror('glassy')
+      await Promise.resolve()
+      mirror('opaque')
+      await pause(70)
+      expect(calls).toEqual(['glassy', 'opaque'])
+    })
+  )
+
+  test(
+    'waits for pending recovery before starting its bounded retry',
+    onFakeClock(async () => {
+      const recovery = deferred<void>()
+      let attempts = 0
+      const mirror = createWindowOpacityMirror(
+        async () => {
+          attempts++
+          if (attempts === 1) throw new Error('unconfirmed')
+        },
+        1,
+        () => recovery.promise
+      )
+      mirror('glassy')
+      await pause(10)
+      expect(attempts).toBe(1)
+      recovery.resolve()
+      await waitFor(() => attempts === 2)
+    })
+  )
+
+  test(
+    'fences a timed-out surface write before its retry',
+    onFakeClock(async () => {
+      const service = shell()
+      const release = deferred<void>()
+      const releaseFence = deferred<void>()
+      const calls: string[] = []
+      let first = true
+      const provider = createDesktopSettingsProvider(
+        async (command, args) => {
+          calls.push(command)
+          if (command === 'desktop_preferences_compare_save' && first) {
+            first = false
+            await release.promise
+          }
+          if (command === 'desktop_preferences_fence') await releaseFence.promise
+          return service.request(command, args)
+        },
+        { timeoutMs: 40 }
+      )
+      const mirror = createWindowOpacityMirror(
+        provider.updateWindowOpacity,
+        1,
+        provider.whenSettled
+      )
+      mirror('glassy')
+      await waitFor(() => calls.includes('desktop_preferences_fence'))
+      // Keep recovery pending past the retry delay. The retry must wait instead
+      // of consuming its own request timeout behind the fence.
+      await pause(10)
+      expect(calls.filter((call) => call === 'desktop_preferences_compare_save')).toHaveLength(1)
+      releaseFence.resolve()
+      await waitFor(
+        () => (service.value() as { windowOpacity?: string } | null)?.windowOpacity === 'glassy'
+      )
+      const writes = calls.flatMap((call, index) =>
+        call === 'desktop_preferences_compare_save' ? [index] : []
+      )
+      expect(writes).toHaveLength(2)
+      expect(writes[0]!).toBeLessThan(calls.indexOf('desktop_preferences_fence'))
+      expect(calls.indexOf('desktop_preferences_fence')).toBeLessThan(writes[1]!)
+      release.resolve()
+      await pause(0)
+      expect(service.value()).toMatchObject({ windowOpacity: 'glassy' })
+    })
+  )
+
+  test(
+    'stops after one retry when the surface mirror stays unavailable',
+    onFakeClock(async () => {
+      let attempts = 0
+      const mirror = createWindowOpacityMirror(async () => {
+        attempts++
+        throw new Error('offline')
+      }, 1)
+      mirror('glassy')
+      await waitFor(() => attempts === 2)
+      await pause(20)
+      expect(attempts).toBe(2)
+    })
+  )
+
+  test(
+    'reports an exhausted mirror and lets the user retry once',
+    onFakeClock(async () => {
+      let online = false
+      let attempts = 0
+      let retry: (() => void) | undefined
+      const mirror = createWindowOpacityMirror(
+        async () => {
+          attempts++
+          if (!online) throw new Error('offline')
+        },
+        1,
+        () => Promise.resolve(),
+        (_surface, again) => {
+          retry = again
+        }
+      )
+      mirror('glassy')
+      await waitFor(() => retry !== undefined)
+      expect(attempts).toBe(2)
+      online = true
+      retry!()
+      retry!()
+      await waitFor(() => attempts === 3)
+      await pause(10)
+      expect(attempts).toBe(3)
+    })
+  )
+
+  test(
+    'an old failure action cannot replay a newer surface choice',
+    onFakeClock(async () => {
+      const calls: string[] = []
+      let retry: (() => void) | undefined
+      const mirror = createWindowOpacityMirror(
+        async (surface) => {
+          calls.push(surface)
+          if (surface === 'glassy') throw new Error('offline')
+        },
+        1,
+        () => Promise.resolve(),
+        (_surface, again) => {
+          retry = again
+        }
+      )
+      mirror('glassy')
+      await waitFor(() => retry !== undefined)
+      mirror('opaque')
+      retry!()
+      await pause(10)
+      expect(calls).toEqual(['glassy', 'glassy', 'opaque'])
+    })
+  )
 
   test('a later settings save retains the surface after mirror retries are exhausted', async () => {
     const service = shell()
@@ -370,7 +411,7 @@ describe('desktop workspace preferences boundary', () => {
     expect(error).toBeInstanceOf(Error)
     expect(error).not.toBeInstanceOf(PreferenceSaveOutcomeUnknown)
     release.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await pause(0)
     expect(service.calls).not.toContain('desktop_preferences_compare_save')
   })
 
@@ -397,7 +438,7 @@ describe('desktop workspace preferences boundary', () => {
     expect(error).toBeInstanceOf(Error)
     expect(error).not.toBeInstanceOf(PreferenceSaveOutcomeUnknown)
     release.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await pause(0)
     expect(service.calls).not.toContain('desktop_preferences_compare_save')
   })
 
@@ -421,7 +462,7 @@ describe('desktop workspace preferences boundary', () => {
     const next = { ...defaultWorkspacePreferences, notifyInput: false }
     expect(await provider.save(next)).toEqual(next)
     release.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await pause(0)
     expect(service.value()).toEqual(next)
     expect(service.calls).toContain('desktop_preferences_fence')
   })
@@ -447,7 +488,7 @@ describe('desktop workspace preferences boundary', () => {
     const next = { ...defaultWorkspacePreferences, notifyInput: false }
     expect(await provider.save(next)).toEqual(next)
     release.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await pause(0)
     expect(service.value()).toEqual(next)
   })
 
@@ -472,7 +513,7 @@ describe('desktop workspace preferences boundary', () => {
       .catch((error: unknown) => error)
     expect(queuedError).toBeInstanceOf(PreferenceSaveOutcomeUnknown)
     release.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await pause(0)
     expect(
       service.calls.filter((call) => call === 'desktop_preferences_compare_save')
     ).toHaveLength(1)
@@ -502,7 +543,7 @@ describe('desktop workspace preferences boundary', () => {
     const next = { ...defaultWorkspacePreferences, notifyInput: false }
     expect(await provider.save(next)).toEqual(next)
     release.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await pause(0)
     expect(service.value()).toEqual(next)
   })
 
@@ -534,7 +575,7 @@ describe('desktop workspace preferences boundary', () => {
     expect(await provider.save(next)).toEqual(next)
     releaseFence.resolve()
     releaseWrite.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await pause(0)
     expect(service.value()).toEqual(next)
   })
 })

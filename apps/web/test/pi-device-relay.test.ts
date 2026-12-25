@@ -402,11 +402,12 @@ test('a command sealed under a keyring that is no longer the newest is neither s
   expect((await answered).status).toBe(200)
   // A revocation is a new keyring: the very next command under the old one goes nowhere.
   const published = publish(2)
-  await Bun.sleep(0)
-  hub.message(
-    socket,
-    JSON.stringify({ type: 'response', id: '2'.repeat(32), status: 200, body: '{}' })
-  )
+  // The relay gives the keyring frame an id of its own: answer that one, or the publish waits out
+  // its whole deadline.
+  await sentAtLeast(socket, 2)
+  const handed = JSON.parse(socket.sent.at(-1)!)
+  expect(handed.type).toBe('keyring')
+  hub.message(socket, JSON.stringify({ type: 'response', id: handed.id, status: 200, body: '{}' }))
   await published
   const refused = await under(1)
   expect(refused.status).toBe(409)
