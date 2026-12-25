@@ -204,7 +204,8 @@ export function authorizePreview(
       intake.gitlabPipelineId === admission.pipelineId &&
       intake.gitlabAdmissionJobId === admission.jobId &&
       id(intake.githubRunId) &&
-      intake.githubRunAttempt === 1 &&
+      // Intake accepts a second attempt only after GitHub lost a hosted runner in the first.
+      (intake.githubRunAttempt === 1 || intake.githubRunAttempt === 2) &&
       intake.releaseAuthorized === false,
     'The exact verified transport intake is missing'
   )
