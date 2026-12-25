@@ -718,8 +718,10 @@ test('leaves show their harness status and the checkout keeps its house row', as
   await expect(menu.getByRole('menuitem', { name: /Switch branch/ })).toHaveCount(0)
   await page.keyboard.press('Escape')
   // A worktree row renames, links, reveals, archives and deletes.
+  // Renamed worktrees go by their name; the branch is the hover text.
+  await expect(working).toHaveAttribute('title', 'feature/example')
   await working.hover()
-  await working.getByRole('button', { name: 'Worktree options for feature/example' }).click()
+  await working.getByRole('button', { name: 'Worktree options for Dev View foundation' }).click()
   for (const name of ['Rename', 'Copy link', fileManagerLabel, 'Archive', 'Delete']) {
     await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible()
   }
