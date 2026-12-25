@@ -34,9 +34,15 @@ type DnsAnswers = Map<string, LaneHostAddress[]>
 
 const PUBLIC = [{ address: '93.184.216.34', family: 4 as const }]
 
-type SessionServices = NonNullable<Parameters<typeof createBrowserProviders>[0]['sessionServices']>
+type ProvidersInput = Parameters<typeof createBrowserProviders>[0]
+type SessionServices = NonNullable<ProvidersInput['sessionServices']>
 
-function harness(dns: DnsAnswers, engine?: LaneEngine, sessionServices?: SessionServices) {
+function harness(
+  dns: DnsAnswers,
+  engine?: LaneEngine,
+  sessionServices?: SessionServices,
+  sessionAddress?: ProvidersInput['sessionAddress']
+) {
   const lanes = createBrowserLaneRegistry()
   const diagnosticsMap = new Map<string, LaneDiagnostics>()
   const runtime = createBrowserProviders({
@@ -51,6 +57,7 @@ function harness(dns: DnsAnswers, engine?: LaneEngine, sessionServices?: Session
     },
     ...(engine ? { engine } : {}),
     ...(sessionServices ? { sessionServices } : {}),
+    ...(sessionAddress ? { sessionAddress } : {}),
   })
   return {
     lanes,
@@ -752,10 +759,11 @@ describe("a session's own servers", () => {
       ['127.0.0.1', LOOPBACK],
       ['a.test', PUBLIC],
       ['local.test', LOOPBACK],
-    ])
+    ]),
+    address?: ProvidersInput['sessionAddress']
   ) => {
     const fake = gateFollowingEngine({ redirects })
-    const h = harness(dns, fake.engine, services)
+    const h = harness(dns, fake.engine, services, address)
     const lane = await makeLane(h.providers)
     return h.providers['dev.browser.navigate']!(
       command('dev.browser.navigate', {
@@ -775,6 +783,19 @@ describe("a session's own servers", () => {
     for (const url of ['http://localhost:3000/', 'http://127.0.0.1:3000/a', 'http://[::1]:3000/'])
       expect(await open(own, url)).toMatchObject({ finalUrl: url })
     await expect(open(own, 'http://localhost:3001/')).rejects.toMatchObject(refused)
+  })
+
+  test("a Sandbox session's address opens where its server is on this computer", async () => {
+    const address: ProvidersInput['sessionAddress'] = async (id, url) =>
+      id === sessionId && url.port === '5000'
+        ? url.href.replace(':5000', ':3000')
+        : Promise.reject(new Error('the sandbox is stopped'))
+    expect(
+      await open(own, 'http://localhost:5000/a?b#c', undefined, undefined, address)
+    ).toMatchObject({ finalUrl: 'http://localhost:3000/a?b#c' })
+    await expect(
+      open(own, 'http://localhost:5001/', undefined, undefined, address)
+    ).rejects.toMatchObject(refused)
   })
 
   test("another session's server, and a look that fails, stay refused", async () => {

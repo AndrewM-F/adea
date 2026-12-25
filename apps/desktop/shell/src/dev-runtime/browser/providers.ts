@@ -247,7 +247,12 @@ export type BrowserProvidersInput = Readonly<{
   /** Proven Adea-owned loopback services on this runtime node. */
   ownedServices: () => readonly AdeaOwnedService[]
   /** Servers running in one session's terminals, observed now. Only that session's lanes open them. */
-  sessionServices?: (runtimeSessionId: string) => Promise<readonly AdeaOwnedService[]>
+  sessionServices?: (runtimeSessionId: string, port: number) => Promise<readonly AdeaOwnedService[]>
+  /**
+   * The address on this computer of a server that `url` names in the session's own machine: a
+   * Sandbox session's `localhost` is its guest. Undefined to open `url` as it is.
+   */
+  sessionAddress?: (runtimeSessionId: string, url: URL) => Promise<string | undefined>
   /** Live lane engine seam; absent engines fail typed-unavailable. */
   engine?: LaneEngine
   screenshotRecorder: ScreenshotRecorder
@@ -500,8 +505,17 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     const owned = input.ownedServices()
     if (!input.sessionServices || !isLoopbackHostname(hop.hostname)) return owned
     const { runtimeSessionId } = input.lanes.get(laneId)
-    const own = await input.sessionServices(runtimeSessionId).catch(() => [])
+    const own = await input.sessionServices(runtimeSessionId, Number(hop.port) || 0).catch(() => [])
     return [...owned, ...own]
+  }
+
+  /** What a typed address opens: a Sandbox session's own servers are reached through this computer. */
+  async function addressFor(lane: BrowserLaneRecord, url: string): Promise<string> {
+    if (!input.sessionAddress || !URL.canParse(url)) return url
+    const parsed = new URL(url)
+    if (!isLoopbackHostname(parsed.hostname)) return url
+    const { runtimeSessionId } = lane
+    return (await input.sessionAddress(runtimeSessionId, parsed).catch(() => undefined)) ?? url
   }
 
   function resolveFor(hop: URL): Promise<readonly LaneHostAddress[]> {
@@ -555,7 +569,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     // callback below: a late hop from an earlier chain can never count against this one.
     const ledger: NavigationLedger = { urls: [], initialRegated: false }
     const order = (asked += 1)
-    const initial = await admitHopFor(lane.id, url, diagnosticsFor, ledger)
+    const initial = await admitHopFor(lane.id, await addressFor(lane, url), diagnosticsFor, ledger)
     if (!initial.allowed) {
       diagnosticsFor(lane.id).policy(`navigation refused: ${initial.reason}`)
       throw new DevCommandProviderError(

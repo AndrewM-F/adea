@@ -906,6 +906,13 @@ function unsavedRef(name: string): string {
   return `refs/adea/sandboxes/${name}/unsaved`
 }
 
+/** Where `sbx` mounts a folder of this computer in the guest: `C:\work` is `/c/work` there. */
+export function guestMountPath(path: string): string {
+  const drive = /^([A-Za-z]):[\\/]*(.*)$/.exec(path)
+  if (!drive) return path.startsWith('\\\\') ? path.slice(1).replaceAll('\\', '/') : path
+  return `/${drive[1]!.toLowerCase()}/${drive[2]!.replaceAll('\\', '/')}`.replace(/\/+$/, '')
+}
+
 /** Whether the guest works on its own clone of the project, which this computer reads back from. */
 function hasOwnClone(record: SandboxRecord): boolean {
   return record.source === 'clone' || record.worktreeSync === true
@@ -1983,7 +1990,7 @@ export function createSandboxExecutionProvider(
 
     let selected: SbxResult
     if (record.source === 'folder') {
-      // Mounted at its own path. The guest user may not own the host's files, and git refuses a
+      // Mounted at its own path, or on Windows below its drive's letter. The guest user may not own the host's files, and git refuses a
       // repository another user owns: this sandbox's git trusts its mounts.
       selected = await guest(
         name,
@@ -1997,7 +2004,7 @@ export function createSandboxExecutionProvider(
           'git rev-parse HEAD',
           'git rev-parse --show-toplevel',
         ].join('\n'),
-        [record.basePath],
+        [guestMountPath(record.basePath)],
         300_000
       )
     } else if (hasOwnClone(record)) {
