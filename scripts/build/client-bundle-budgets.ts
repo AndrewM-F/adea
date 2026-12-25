@@ -1323,13 +1323,16 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // total 10,037,422 / 3,467,571 / 906; Dev shell 549,392 / 204,098; utility panes 632,824 /
   // 227,859; terminal 1,185,318 / 380,852; editor 958,494 / 340,734. The caps that grow leave
   // under 0.5%. With the last Settings fixes Chat measures 355,039 raw.
+  // The last fixes of the Agent View and App Library tickets (#522) and @adea-ai/ui 0.183.12
+  // (nested lists, code in lists and bare addresses in replies): startup 1,445,915 / 526,722;
+  // Chat 359,773 / 138,416. The caps that grow leave under 0.5%.
   total: { rawBytes: 10_070_000, gzipBytes: 3_480_000, fileCount: 910 },
-  startup: { rawBytes: 1_446_000, gzipBytes: 526_500 },
+  startup: { rawBytes: 1_448_000, gzipBytes: 528_000 },
   views: {
     // Octy says why a turn failed and prepares a late start again (Pi host 10.27.1): Virtual loads
     // the lead turn modules, and measures 158,653 raw / 62,841 gzip.
     virtual: { rawBytes: 159_700, gzipBytes: 63_300 },
-    chat: { rawBytes: 356_500, gzipBytes: 137_400 },
+    chat: { rawBytes: 361_500, gzipBytes: 139_100 },
     appLibrary: { rawBytes: 17_800, gzipBytes: 6_490 },
     devShell: { rawBytes: 551_800, gzipBytes: 205_000 },
     devUtilityPanes: { rawBytes: 635_500, gzipBytes: 228_900 },
