@@ -32,11 +32,11 @@ export function RoamPane(props: {
   // over with every activity in the workspace.
   const id = createMemo(() => session()?.session ?? '')
   const conversation = createMemo(() => session()?.conversation ?? row()?.main ?? '')
-  // Read while it is on screen, up to the answer that is there.
-  const unread = createMemo(() => row()?.status === 'unread')
+  // Read while it is on screen, up to the answer that is there. Also when it is not unread: Roam
+  // calls a session unread only from where it was once read.
   const answeredAt = createMemo(() => row()?.answeredAt)
   createEffect(
-    () => ({ roam: unread() ? roam() : undefined, session: id(), answeredAt: answeredAt() }),
+    () => ({ roam: roam(), session: id(), answeredAt: answeredAt() }),
     ({ roam: connection, session: shown, answeredAt: upTo }) => {
       if (!connection || upTo === undefined) return
       const mark = () => {
@@ -91,14 +91,16 @@ export function RoamPane(props: {
             }
           >
             {(connection) => (
-              <RoamAgentView
-                roam={connection}
-                session={id()}
-                conversation={conversation()}
-                title={row()?.name ?? ''}
-                entry={target().entry}
-                side={target().side}
-              />
+              <div class="@container/roam-view h-full min-h-0 min-w-0">
+                <RoamAgentView
+                  roam={connection}
+                  session={id()}
+                  conversation={conversation()}
+                  title={row()?.name ?? ''}
+                  entry={target().entry}
+                  side={target().side}
+                />
+              </div>
             )}
           </Show>
         )}

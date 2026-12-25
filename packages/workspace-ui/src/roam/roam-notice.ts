@@ -6,7 +6,7 @@ const REASONS: Partial<Record<string, string>> = {
   workspace_spend_unavailable: 'Only chats on your own model account can do this.',
 }
 const CODES: Partial<Record<RoamError['code'], string>> = {
-  forbidden: 'You no longer have access to do that.',
+  forbidden: 'You don’t have access to do that.',
   not_found: 'It was removed.',
   too_large: 'It is too large.',
   busy: 'Too much at once. Try again in a moment.',

@@ -36,7 +36,7 @@ import type { JSX } from '@solidjs/web'
 
 import { createClientRequestId } from '../request-id'
 import { RoamAttachmentRow } from './attachment-row'
-import { createRoamAttachments } from './attachments'
+import { createRoamAttachments, type RoamKeptFiles } from './attachments'
 import { createRoamMentionPicker, RoamMentionList } from './mention-picker'
 import { roamFailure } from './session-words'
 
@@ -49,8 +49,12 @@ export type RoamMessage = Readonly<{
   requestId: string
 }>
 export type RoamDraft = Readonly<{ text: string; mentions: readonly RoamMentionPart[] }>
-/** The words last sent without an answer, and the id they went under. */
-export type RoamUnanswered = { last?: Readonly<{ words: string; id: string }> }
+export type RoamUnanswered = {
+  /** The words last sent without an answer, and the id they went under. */
+  last?: Readonly<{ words: string; id: string }>
+  /** Files that were added and not sent. */
+  files?: RoamKeptFiles
+}
 export const EMPTY_DRAFT: RoamDraft = { text: '', mentions: [] }
 
 /** The draft as Roam takes it: each picked name still in the text becomes its mention. */
@@ -157,6 +161,8 @@ export function RoamComposer(props: {
   const [notice, setNotice] = createSignal<string>()
   createNoticeToast(notice, { key: `roam-composer:${untrack(() => props.conversationKey)}` })
   const unanswered = untrack(() => props.unanswered) ?? {}
+  /** Files of a message that was still on its way when the field closed. */
+  let leftSending: RoamKeptFiles | undefined
 
   const attach = async (added: readonly File[]) => {
     if (!added.length) return
@@ -176,7 +182,13 @@ export function RoamComposer(props: {
       return workspace && machine ? { workspace, machine } : undefined
     },
     onNotice: setNotice,
+    kept: unanswered.files,
+    onLeave: (left) => {
+      if (sending()) leftSending = left
+      else unanswered.files = left
+    },
   })
+  unanswered.files = undefined
   const beforeCaret = () => props.draft.text.slice(0, caret())
   const query = () => /(?:^|\s)@([^\s@]*)$/.exec(beforeCaret())?.[1]
   const mentions = createRoamMentionPicker({
@@ -234,7 +246,10 @@ export function RoamComposer(props: {
       files.clear()
       if (props.draft.text === draft.text) props.onDraftChange(EMPTY_DRAFT)
     } catch (error) {
-      if (disposed) return
+      if (disposed) {
+        unanswered.files = leftSending
+        return
+      }
       setNotice(
         error instanceof RoamError && error.reason === 'files'
           ? 'A file did not upload. Try it again or take it off.'

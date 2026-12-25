@@ -107,11 +107,12 @@ export interface RoamPeopleOps {
   >
   'people.openAccess': Call<AtPlace, void>
   'people.limitAccess': Call<AtPlace, RoamStoppedRuns>
-  /** Refused for everyone for now: the first version sends no invites. A link joins as Viewer. */
+  /** For a guest, who can only follow one conversation: `place` is a session. Every machine it reaches
+   * is closed to guests first, and without that there is no link. */
   'people.invite': Call<
     AtPlace &
       Readonly<{
-        uses?: number | 'unlimited'
+        uses?: number
         expiresInMs?: number
         note?: string
       }>,

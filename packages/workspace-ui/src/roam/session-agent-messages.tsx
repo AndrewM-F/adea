@@ -22,6 +22,8 @@ const FROM = [
 
 type Loaded = Readonly<{
   inbox: RoamSessionInbox
+  /** The workspace's own switch; unknown when it could not be read. */
+  off: boolean
   messages: readonly RoamAgentMessage[]
   next?: number
 }>
@@ -48,11 +50,12 @@ export function RoamSessionAgentMessages(props: {
     reading = true
     setFailed(false)
     try {
-      const [inbox, page] = await Promise.all([
+      const [inbox, page, workspace] = await Promise.all([
         roam.call('agentMessages.inbox', { session }),
         roam.call('agentMessages.received', { session, limit: PAGE }),
+        roam.call('agentMessages.status', {}).catch(() => undefined),
       ])
-      if (mine === latest) setLoaded({ inbox, ...page })
+      if (mine === latest) setLoaded({ inbox, off: workspace?.on === false, ...page })
     } catch {
       if (mine === latest) setFailed(true)
     } finally {
@@ -112,7 +115,7 @@ export function RoamSessionAgentMessages(props: {
         const current = loaded()
         if (mine === latest && current)
           setLoaded({
-            inbox: current.inbox,
+            ...current,
             messages: [...current.messages, ...page.messages],
             next: page.next,
           })
@@ -154,18 +157,22 @@ export function RoamSessionAgentMessages(props: {
               flush
               label="Who can message this session"
               description={
-                now().inbox.private
-                  ? 'This session is private, so other agents can’t start a conversation with it.'
-                  : undefined
+                now().off
+                  ? 'No agent. Agents can message each other once you turn that on under Agent messages in Settings.'
+                  : now().inbox.private
+                    ? 'This session is private, so other agents can’t start a conversation with it.'
+                    : undefined
               }
             >
-              <ChoiceGroup
-                aria-label="Who can message this session"
-                value={now().inbox.inbox}
-                options={FROM}
-                disabled={busy() || now().inbox.private}
-                onChange={(inbox) => void choose(inbox)}
-              />
+              <Show when={!now().off}>
+                <ChoiceGroup
+                  aria-label="Who can message this session"
+                  value={now().inbox.inbox}
+                  options={FROM}
+                  disabled={busy() || now().inbox.private}
+                  onChange={(inbox) => void choose(inbox)}
+                />
+              </Show>
             </SettingsRow>
             <Show
               when={now().messages.length > 0}

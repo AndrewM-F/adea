@@ -1,4 +1,4 @@
-/* What can be done with a Roam session from its row: rename, archive and delete. */
+/* What can be done with a Roam session from its row: rename, invite, archive and delete. */
 import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamSessionRow } from '@adea-ai/types/roam/sessions'
@@ -19,6 +19,7 @@ import { Ellipsis } from '@lucide/solid'
 import { createEffect, createSignal, For, lazy, Loading, onCleanup, Show } from 'solid-js'
 
 import type { RoamAgentOps } from './areas'
+import type { RoamPeopleConnection } from './people-model'
 import { roamFailure } from './session-words'
 
 const RenameConversationDialog = lazy(() =>
@@ -27,10 +28,15 @@ const RenameConversationDialog = lazy(() =>
   }))
 )
 
+const InviteGuestDialog = lazy(() =>
+  import('./invite-guest-dialog').then((module) => ({ default: module.InviteGuestDialog }))
+)
+
 /** How long a deleted session can be brought back from its toast. */
 const DELETE_UNDO_MS = 6_000
 const MENU: readonly NavMenuItem[] = [
   { id: 'rename', label: 'Rename' },
+  { id: 'invite', label: 'Invite to follow' },
   { id: 'archive', label: 'Archive' },
   { id: 'delete', label: 'Delete', destructive: true, separatorBefore: true },
 ]
@@ -92,6 +98,7 @@ export function RoamSessionMenu(props: {
   onHidden: (hidden: boolean) => void
 }) {
   const [renaming, setRenaming] = createSignal(false)
+  const [inviting, setInviting] = createSignal(false)
   const archive = async () => {
     const { roam, session, onHidden } = props
     // Its runs are stopped first, which can take a few seconds.
@@ -104,8 +111,11 @@ export function RoamSessionMenu(props: {
       failed(error, `archive ${session.name}`)
     }
   }
-  const items = () =>
-    props.session.role === 'admin' || props.session.role === 'editor' ? MENU : MENU.slice(0, 0)
+  const items = () => {
+    const { role } = props.session
+    if (role === 'admin') return MENU
+    return role === 'editor' ? MENU.filter(({ id }) => id !== 'invite') : []
+  }
   return (
     <Show when={items().length > 0}>
       <DropdownMenu placement="bottom-start" gutter={4}>
@@ -125,6 +135,7 @@ export function RoamSessionMenu(props: {
             items={items()}
             onSelect={(id) => {
               if (id === 'rename') setRenaming(true)
+              else if (id === 'invite') setInviting(true)
               else if (id === 'archive') void archive()
               else if (id === 'delete') deleteRoamSession(props.roam, props.session, props.onHidden)
             }}
@@ -143,6 +154,15 @@ export function RoamSessionMenu(props: {
             onSave={async (name) => {
               await props.roam.call('sessions.rename', { session: props.session.id, name })
             }}
+          />
+        </Loading>
+      </Show>
+      <Show when={inviting()}>
+        <Loading fallback={null}>
+          <InviteGuestDialog
+            roam={props.roam as unknown as RoamPeopleConnection}
+            session={props.session}
+            onClose={() => setInviting(false)}
           />
         </Loading>
       </Show>

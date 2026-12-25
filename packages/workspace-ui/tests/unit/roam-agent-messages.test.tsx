@@ -204,3 +204,18 @@ test('a message that arrives while the choice is saved is still shown', async ()
   await settle()
   expect(text()).toContain('Just in')
 })
+
+test('nobody is offered as a sender while agent messages are off', async () => {
+  const roam = fakeRoam<RoamAgentMessagesOps>({
+    'agentMessages.status': () => off,
+    'agentMessages.inbox': () => ({ inbox: 'open', set: false, private: false }),
+    'agentMessages.received': () => ({ messages: [] }),
+  })
+  dispose = render(
+    () => <RoamSessionAgentMessages roam={roam.connection} session="s1" />,
+    document.body
+  )
+  await settle()
+  expect(text()).toContain('No agent.')
+  expect(named('Any agent')).toBeUndefined()
+})

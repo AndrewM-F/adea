@@ -232,6 +232,25 @@ test('a refused start-up step keeps every agent off until a retry passes it', as
   expect(events).toEqual(['install', 'stop', 'stop', 'reinstall'])
 })
 
+test('a workspace whose place is gone says so and gets no other place', async () => {
+  const { owner, reach, instance, ops } = setup()
+  await owner.apply()
+  await reach('ready')
+  const places = readFileSync(join(instance, 'adea-places.json'), 'utf8')
+  writeFileSync(join(instance, 'refuse'), 'modelTools.prepare')
+  owner.limitChanged()
+  await reach('failed')
+  expect(owner.status().code).toBe('place_gone')
+  expect(await owner.session('w')?.call('sessions.create', {}, never)).toMatchObject({
+    error: { code: 'unavailable' },
+  })
+  expect(readFileSync(join(instance, 'adea-places.json'), 'utf8')).toBe(places)
+  expect(ops().filter((op) => op === 'roam.makePlace')).toHaveLength(1)
+  rmSync(join(instance, 'refuse'))
+  owner.control('retry')
+  await reach('ready')
+})
+
 test('a workspace mapped later passes every step itself before a chat is answered', async () => {
   const { owner, asked, reach, last } = setup()
   await owner.apply()

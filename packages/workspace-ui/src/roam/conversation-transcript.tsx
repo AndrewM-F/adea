@@ -56,7 +56,7 @@ export function RoamTranscript(props: {
       }}
       events={events()()}
       resetKey={`${props.target.session}:${props.target.conversation}`}
-      running={props.state.live?.working ?? false}
+      running={props.state.status === 'live' && props.state.live?.working === true}
       detail={detail()}
       hasOlder={props.state.before !== undefined}
       loadingOlder={props.state.older === 'loading'}

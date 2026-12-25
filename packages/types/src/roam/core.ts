@@ -41,6 +41,8 @@ export type RoamOpName<Ops, Mode extends 'call' | 'watch'> = {
 
 export type RoamWatchHandlers<Event> = Readonly<{
   onEvent(event: Event): void
+  /** The machine is out of reach after an event; the next one says how it stands. */
+  onWaiting?(): void
   /** Called once, unless the caller stopped the watch. No error means that the source ended. */
   onEnd?(error?: RoamError): void
 }>

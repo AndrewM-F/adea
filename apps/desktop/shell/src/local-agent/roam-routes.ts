@@ -75,7 +75,8 @@ export function createRoamRoutes(
     session: (workspaceId: string) => RoamSession | undefined
     /** This computer's Roam itself, for Settings. */
     host?: (action: RoamHostAction) => RoamHostStatus
-    /** Given for this computer's own window alone. Without it every `providers.*` is refused. */
+    /** Given for this computer's own window alone. Without it every `providers.*` is refused, and
+     * so is making or reading an invite link. */
     keys?: RoamKeys
     limits?: Partial<typeof LIMITS>
     now?: () => number
@@ -202,7 +203,10 @@ export function createRoamRoutes(
     return { frames: fits.map(({ frame }) => frame) }
   }
 
-  const away = (op: string) => op.startsWith('providers.') && !options.keys
+  // An invite link is a secret too, and one asked for from afar would open on this computer only.
+  const away = (op: string) =>
+    !options.keys &&
+    (op.startsWith('providers.') || op === 'people.invite' || op === 'people.inviteLink')
 
   /** The two operations of Adea's own keys, which the desktop answers. Undefined for any other. */
   async function vault(

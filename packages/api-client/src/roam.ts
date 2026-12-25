@@ -67,13 +67,19 @@ type Watch = {
   readonly op: string
   readonly input: unknown
   readonly onEvent: (event: never) => void
+  readonly onWaiting: (() => void) | undefined
   readonly onEnd: ((error?: RoamError) => void) | undefined
   /** The id of the current opening. Each opening has a new one, so late frames are ignored. */
   wire: string
   opened: boolean
   /** Openings since its last event. One that opens and ends at once waits longer each time. */
   tries: number
+  /** Roam answered it once, so an `off` is a time without Roam and not its end. */
+  answered: boolean
 }
+
+const passing = (watch: Watch, error: RoamError | undefined) =>
+  error?.code === 'unavailable' || (error?.code === 'off' && watch.answered)
 
 /** One view's mistake is reported as uncaught and does not stop the other views' events. */
 function tell(run: () => void): void {
@@ -123,7 +129,7 @@ export function createRoamConnection<Ops = RoamOps>(
         return
       }
       const error = failure(answer)
-      if (error && error.code !== 'unavailable') return end(watch, error)
+      if (error && !passing(watch, error)) return end(watch, error)
       // Another watch may have found the stream gone while this one was opening on it.
       if (!error && on === stream) {
         watch.opened = true
@@ -138,6 +144,7 @@ export function createRoamConnection<Ops = RoamOps>(
   async function reopen(watch: Watch): Promise<void> {
     const { wire } = watch
     watch.opened = false
+    if (watch.answered) tell(() => watch.onWaiting?.())
     await pause(watch.tries++)
     if (watches.has(wire)) await open(watch)
   }
@@ -150,10 +157,11 @@ export function createRoamConnection<Ops = RoamOps>(
     if (!watch) return
     if (frame.end !== true) {
       watch.tries = 0
+      watch.answered = true
       return tell(() => watch.onEvent(frame.event as never))
     }
     const error = failure(frame)
-    if (error?.code === 'unavailable') void reopen(watch)
+    if (passing(watch, error)) void reopen(watch)
     else end(watch, error)
   }
 
@@ -200,8 +208,18 @@ export function createRoamConnection<Ops = RoamOps>(
         signal?.removeEventListener('abort', abort)
       }
     },
-    watch(op, input, { onEvent, onEnd }) {
-      const watch: Watch = { op, input, onEvent, onEnd, wire: '', opened: false, tries: 0 }
+    watch(op, input, { onEvent, onWaiting, onEnd }) {
+      const watch: Watch = {
+        op,
+        input,
+        onEvent,
+        onWaiting,
+        onEnd,
+        wire: '',
+        opened: false,
+        tries: 0,
+        answered: false,
+      }
       void open(watch)
       return () => {
         if (watches.delete(watch.wire) && watch.opened)

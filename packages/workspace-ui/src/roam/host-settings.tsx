@@ -29,6 +29,8 @@ const REASONS: Readonly<Record<string, string>> = {
   in_use: 'Pi Roam’s files are in use. Restart Adea and try again.',
   unsupported: 'Pi Roam isn’t available for this computer.',
   stop_unconfirmed: 'Adea couldn’t confirm that every chat stopped. Try again.',
+  place_gone:
+    'The place that holds this workspace’s chats was archived or removed in Pi Roam. Adea uses no other. Restore it there, then try again.',
   places_unreadable: 'Adea couldn’t read which chats belong to this workspace.',
 }
 const OTHER_REASON = 'Pi Roam couldn’t start. Try again, or reinstall it.'
@@ -132,14 +134,17 @@ export function RoamHostSection(props: {
       <Show when={props.enabled && failed() && status()?.code !== 'unsupported'}>
         <SettingsRow label="Pi Roam isn’t running">
           <div class="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy()}
-              onClick={() => void act('reinstall')}
-            >
-              Reinstall
-            </Button>
+            {/* New files of Roam bring no place back. */}
+            <Show when={status()?.code !== 'place_gone'}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy()}
+                onClick={() => void act('reinstall')}
+              >
+                Reinstall
+              </Button>
+            </Show>
             <Button size="sm" disabled={busy()} onClick={() => void act('retry')}>
               Try again
             </Button>

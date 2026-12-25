@@ -183,6 +183,7 @@ function FileReview(props: {
           placeholder="What should the agent change?"
           action="Add comment"
           initial={untrack(now).text}
+          resumed={untrack(now).text !== ''}
           onText={(written) => (now().text = written)}
           onCancel={() => writing(undefined)}
           onSave={(body) => comment(now().anchor, body)}

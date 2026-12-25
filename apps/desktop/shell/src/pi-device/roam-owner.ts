@@ -60,10 +60,15 @@ type Options = Readonly<{
   log?: (line: string) => void
 }>
 
+/** The step that changes the workspace's own place, so that it is refused when the place is gone. */
+const PLACE_STEP = 'modelTools.prepare'
+/** What it says for a place that was removed, and for one that was archived. */
+const GONE: ReadonlySet<string> = new Set(['not_found', 'forbidden'])
+
 /** Every unsafe default of Roam, put right before an agent can run. Each is safe to repeat and
  * keeps what the person chose later. One that fails keeps agents off. */
 const STARTUP_STEPS: readonly Readonly<{ op: string; input: (place: string) => unknown }>[] = [
-  { op: 'modelTools.prepare', input: (workspace) => ({ workspace }) },
+  { op: PLACE_STEP, input: (workspace) => ({ workspace }) },
   { op: 'agentMessages.prepare', input: () => ({}) },
   { op: 'placeTools.prepare', input: () => ({}) },
 ]
@@ -314,7 +319,11 @@ export function createRoamOwner(options: Options) {
           const answer = await bridge.call(step.op, step.input(at), life.signal)
           if ('error' in answer)
             throw new RoamFailure(
-              answer.error.code === 'unavailable' ? 'start_failed' : 'prepare_failed'
+              answer.error.code === 'unavailable'
+                ? 'start_failed'
+                : step.op === PLACE_STEP && GONE.has(answer.error.code)
+                  ? 'place_gone'
+                  : 'prepare_failed'
             )
           current.answered = true
         }

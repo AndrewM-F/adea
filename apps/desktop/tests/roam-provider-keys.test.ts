@@ -44,9 +44,13 @@ test('without the keys of this computer every provider operation is refused', as
     expect(await ask('call', `providers.${op}`)).toEqual(refused)
   for (const op of ['watch', 'signIn'])
     expect(await ask('watch', `providers.${op}`)).toEqual(refused)
+  // An invite link is as secret as a key. Taking one back is open from anywhere.
+  for (const op of ['people.invite', 'people.inviteLink'])
+    expect(await ask('call', op)).toEqual(refused)
   expect(calls).toEqual([])
   expect(watched).toEqual([])
-  expect(await ask('call', 'sessions.list')).toEqual({ ok: { provider: 'p1' } })
+  for (const op of ['sessions.list', 'people.revokeInvite'])
+    expect(await ask('call', op)).toEqual({ ok: { provider: 'p1' } })
 })
 
 test('the window sees which keys Adea has, and copies one without ever getting it', async () => {

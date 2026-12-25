@@ -172,6 +172,13 @@ test('a link says what it gives, and a refusal is never shown as a retry', () =>
   expect(failureText(new RoamError('refused', 'publication_unavailable'), 'x')).toBe(
     'Invites aren’t available on Pi Roam yet.'
   )
+  expect(failureText(new RoamError('refused', 'guests_open'), 'make the link')).toContain('confirm')
+  expect(failureText(new RoamError('refused', 'machine_in_chat'), 'x')).toContain('of its own')
+  expect(failureText(new RoamError('forbidden', 'this_computer_only'), 'x')).toContain('computer')
+  expect(failureText(new RoamError('forbidden', 'own_account_needed'), 'x')).toContain(
+    'own provider'
+  )
+  expect(failureText(new RoamError('refused', 'guests_only_follow'), 'x')).toContain('only follow')
   // The gate answers `forbidden` with a reason: that is not a lost role.
   expect(failureText(new RoamError('forbidden', 'workspace_spend_unavailable'), 'x')).toContain(
     'workspace’s account'
@@ -182,11 +189,11 @@ test('a link says what it gives, and a refusal is never shown as a retry', () =>
   expect(failureText(new RoamError('unavailable'), 'x')).toContain('Check the list')
 })
 
-test('no invite is offered, and links made elsewhere can only be taken back', async () => {
+test('invites are pointed to, and links made elsewhere can only be taken back', async () => {
   const { host, send } = show()
   await settle()
   expect(button('Invite')).toBeUndefined()
-  expect(host.textContent).toContain('You can’t invite new people yet')
+  expect(host.textContent).toContain('Choose Invite to follow in a conversation’s menu')
   expect(host.textContent).not.toContain('Invite links')
   const link = { id: 'i', note: 'Bo', role: 'viewer', uses: 1, used: 0, group: null, expiresAt: 0 }
   await send(people({ share: { invites: [link as never], candidates: [], leaving: [] } }))

@@ -231,13 +231,48 @@ const earlier: RoamListSection = {
   ),
 }
 
+/** A client whose workspaces this machine serves, or stops serving. */
+function servedClient(served: boolean) {
+  let port: object | undefined = served ? {} : undefined
+  const listeners = new Set<(workspace: string) => void>()
+  return {
+    client: {
+      localAgentPort: () => port,
+      onLocalAgentChange: (listener: (workspace: string) => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      readLegacyArchive: async () => Response.json({ source: 'legacy_archive', value: [] }),
+    } as never,
+    serve(next: boolean) {
+      port = next ? {} : undefined
+      for (const listener of listeners) listener('w1')
+      flush()
+    },
+  }
+}
+
+test('this computer’s earlier conversations are listed only in its own workspace', async () => {
+  const { client, serve } = servedClient(false)
+  const root = show(() => (
+    <RoamSessionList host={hostOf([])} client={client} workspaceId="w1" onOpen={() => {}} />
+  ))
+  await settle()
+  expect(root.textContent).not.toContain('Earlier conversations')
+  serve(true)
+  await until(() => root.textContent?.includes('None on this computer') === true)
+  expect(root.textContent).toContain('Earlier conversations')
+  serve(false)
+  expect(root.textContent).not.toContain('Earlier conversations')
+})
+
 test('the sidebar lists the sessions by activity, then the sections, and opens one', async () => {
   const host = hostOf([session('Old', 1), session('New', 5, { status: 'working' })])
   const root = show(() => (
     <>
       <RoamSessionList
         host={host}
-        client={{} as never}
+        client={servedClient(true).client}
         workspaceId="w1"
         onOpen={host.open}
         sections={[earlier]}

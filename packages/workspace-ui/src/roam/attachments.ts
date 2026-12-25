@@ -44,16 +44,23 @@ type Staged = {
   landed: Promise<RoamMentionPart>
 }
 
+/** The staged files of a field that closed, for the next field of the same conversation. */
+export type RoamKeptFiles = readonly (readonly [RoamAttachmentItem, Staged])[]
+
 export function createRoamAttachments(
   options: Readonly<{
     roam: FilesConnection
     /** Where new files go; undefined while no machine is known. */
     place: Accessor<FilesPlace | undefined>
     onNotice?: (text: string) => void
+    kept?: RoamKeptFiles
+    /** Told what was staged when the field closes. */
+    onLeave?: (files: RoamKeptFiles) => void
   }>
 ): RoamAttachments {
-  const [items, setItems] = createSignal<readonly RoamAttachmentItem[]>([])
-  const staged = new Map<string, Staged>()
+  const kept = options.kept ?? []
+  const [items, setItems] = createSignal<readonly RoamAttachmentItem[]>(kept.map(([item]) => item))
+  const staged = new Map<string, Staged>(kept.map(([{ id }, held]) => [id, held]))
   const waiting: (() => void)[] = []
   let running = 0
 
@@ -111,6 +118,14 @@ export function createRoamAttachments(
   }
 
   onCleanup(() => {
+    const left = items().flatMap((item) => {
+      const held = staged.get(item.id)
+      if (!held) return []
+      return item.status === 'uploading'
+        ? [[{ ...item, status: 'failed', reason: 'Not finished', retryable: true }, held] as const]
+        : [[item, held] as const]
+    })
+    options.onLeave?.(left)
     for (const id of staged.keys()) drop(id)
   })
 

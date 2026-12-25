@@ -210,7 +210,7 @@ export function CallAlert(props: { entry: () => ChatTurnCall }): JSX.Element {
       data-event-id={props.entry().id}
       data-call-failure=""
     >
-      <Text variant="strong">{workTitle(step().facts, 'failed').text}</Text>
+      <Text variant="strong">{`${titleWords(workTitle(step().facts, 'failed'))} · failed`}</Text>
       <Show when={firstLine(callOutputText(inlineText(props.entry().call.output)))}>
         {(line) => (
           <Text variant="caption" tone="muted">
