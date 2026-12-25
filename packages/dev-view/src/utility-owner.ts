@@ -7,6 +7,7 @@ import type {
   PaneNode,
   Scope,
 } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import { createEffect, createMemo, createSignal } from 'solid-js'
 
 import { createCurrentSignal } from './current-signal'
@@ -57,7 +58,6 @@ import {
   createDevUtilityContext,
   createDevUtilityFenceSource,
   isDevUtilityContextChanged,
-  sameDevUtilityScope,
   type CanonicalRuntimeBinding,
   type DevUtilityContext,
   type DevUtilityView,
@@ -285,7 +285,7 @@ export function createSharedDevUtilityOwner(
       current === next ||
       (current &&
         next &&
-        sameDevUtilityScope(current.scope, next.scope) &&
+        sameScope(current.scope, next.scope) &&
         current.projectId === next.projectId &&
         current.runtimeSessionId === next.runtimeSessionId &&
         current.sessionGeneration === next.sessionGeneration &&
@@ -376,7 +376,7 @@ export function createSharedDevUtilityOwner(
         !disposed &&
         view() === 'dev' &&
         candidate !== undefined &&
-        sameDevUtilityScope(candidate.scope, scope) &&
+        sameScope(candidate.scope, scope) &&
         Boolean(candidate.projectId && candidate.runtimeSessionId) &&
         Number.isSafeInteger(candidate.sessionGeneration) &&
         candidate.sessionGeneration > 0
@@ -496,13 +496,13 @@ export function createSharedDevUtilityOwner(
       setArchiveState(archiveShelfUnavailable('channel_unauthenticated'))
       return false
     }
-    const sameScope = archiveScopeIdentityValue === scopeIdentity
+    const unchangedScope = archiveScopeIdentityValue === scopeIdentity
     archiveScopeIdentityValue = scopeIdentity
     fixtureArchiveActive = false
     const requestRevision = ++archiveRequestRevision
     const previous = archiveState()
     setArchiveState(
-      sameScope && (previous.status === 'ready' || previous.status === 'error')
+      unchangedScope && (previous.status === 'ready' || previous.status === 'error')
         ? { ...previous, status: 'loading', reason: undefined }
         : beginArchiveShelfLoad()
     )
@@ -593,7 +593,7 @@ export function createSharedDevUtilityOwner(
     Boolean(
       !disposed &&
       candidate &&
-      sameDevUtilityScope(candidate.scope, runtime.preferenceScope?.()) &&
+      sameScope(candidate.scope, runtime.preferenceScope?.()) &&
       candidate.projectId &&
       candidate.runtimeSessionId &&
       Number.isSafeInteger(candidate.sessionGeneration) &&
@@ -606,7 +606,7 @@ export function createSharedDevUtilityOwner(
     if (
       !candidate ||
       !scope ||
-      !sameDevUtilityScope(candidate.scope, scope) ||
+      !sameScope(candidate.scope, scope) ||
       !candidate.projectId ||
       !candidate.runtimeSessionId
     )
@@ -622,7 +622,7 @@ export function createSharedDevUtilityOwner(
     }
     const current = context()
     return Boolean(
-      sameDevUtilityScope(expected.scope, current.scope) &&
+      sameScope(expected.scope, current.scope) &&
       expected.projectId === current.projectId &&
       expected.runtimeSessionId === current.runtimeSessionId &&
       expected.sessionGeneration === current.sessionGeneration &&
@@ -637,7 +637,7 @@ export function createSharedDevUtilityOwner(
     const loaded = preferences()
     if (
       loaded &&
-      sameDevUtilityScope(loaded.scope, current.scope) &&
+      sameScope(loaded.scope, current.scope) &&
       loaded.projectId === current.candidate.projectId &&
       loaded.runtimeSessionId === current.candidate.runtimeSessionId
     )
@@ -964,7 +964,7 @@ export function createSharedDevUtilityOwner(
         !disposed &&
         activeView === 'dev' &&
         accepts(candidate) &&
-        Boolean(scope && sameDevUtilityScope(candidate.scope, scope))
+        Boolean(scope && sameScope(candidate.scope, scope))
       const nextIdentity = valid ? preferenceIdentity(candidate!, scope!) : undefined
       return { candidate, scope, retryRevision, nextIdentity }
     },

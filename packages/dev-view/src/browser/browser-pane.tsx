@@ -28,6 +28,7 @@ import type {
   Scope,
   ScreenshotRef,
 } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import '@adea-ai/app-ui/dev-view.css'
 import {
   ArrowLeft,
@@ -62,7 +63,6 @@ import {
   DevUtilityContextChangedError,
   hasDevUtilitySession,
   isDevUtilityContextChanged,
-  sameDevUtilityScope,
   type DevUtilityContextReader,
   type DevUtilityFence,
   withStandaloneBrowserSession,
@@ -485,7 +485,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       !target ||
       !draft ||
       lane.runtimeSessionId !== fence.context.runtimeSessionId ||
-      !sameDevUtilityScope(lane.scope, fence.context.scope) ||
+      !sameScope(lane.scope, fence.context.scope) ||
       annotateReason()
     )
       return
@@ -507,7 +507,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           currentLane?.id !== lane.id ||
           currentLane.generation !== lane.generation ||
           currentLane.runtimeSessionId !== fence.context.runtimeSessionId ||
-          !sameDevUtilityScope(currentLane.scope, fence.context.scope)
+          !sameScope(currentLane.scope, fence.context.scope)
         )
           return
         if (
@@ -557,7 +557,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         items: page.items.filter(
           (lane) =>
             lane.runtimeSessionId === fence.context.runtimeSessionId &&
-            sameDevUtilityScope(lane.scope, fence.context.scope)
+            sameScope(lane.scope, fence.context.scope)
         ),
       }
     }
@@ -570,8 +570,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     const items = page && page.contextKey === utilityContextKey() ? page.items : []
     const scoped = items.filter(
       (lane) =>
-        lane.runtimeSessionId === current.runtimeSessionId &&
-        sameDevUtilityScope(lane.scope, current.scope)
+        lane.runtimeSessionId === current.runtimeSessionId && sameScope(lane.scope, current.scope)
     )
     // The embedded lane cannot be driven yet (no CDP handle in the packaged shell), so the pane
     // shows a session-owned lane by default.
@@ -657,7 +656,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       if (
         !fence ||
         lane.runtimeSessionId !== fence.context.runtimeSessionId ||
-        !sameDevUtilityScope(lane.scope, fence.context.scope) ||
+        !sameScope(lane.scope, fence.context.scope) ||
         key !== JSON.stringify([devUtilityContextKey(fence.context), lane.id, lane.generation])
       )
         return { items: [] as BrowserTarget[] }
@@ -697,7 +696,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       items: page.items.filter(
         (port) =>
           port.runtimeSessionId === fence.context.runtimeSessionId &&
-          sameDevUtilityScope(port.scope, fence.context.scope)
+          sameScope(port.scope, fence.context.scope)
       ),
     }
   })
@@ -717,7 +716,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       if (
         !fence ||
         lane.runtimeSessionId !== fence.context.runtimeSessionId ||
-        !sameDevUtilityScope(lane.scope, fence.context.scope) ||
+        !sameScope(lane.scope, fence.context.scope) ||
         key !== JSON.stringify([devUtilityContextKey(fence.context), lane.id, lane.generation])
       )
         return { items: [] as DiagnosticsPage['items'] }
@@ -778,7 +777,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         .filter(
           (port) =>
             port.runtimeSessionId === utilityContext().runtimeSessionId &&
-            sameDevUtilityScope(port.scope, utilityContext().scope)
+            sameScope(port.scope, utilityContext().scope)
         )
         .map((port) => ({
           host: port.host,
@@ -1017,7 +1016,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       // lane kind. The desktop host only offers the defaults (nil scope), so matching on scope
       // alone never found one and the pane stayed on "Opening a browser" for good.
       const policy =
-        policies.items.find((item) => sameDevUtilityScope(item.scope, fence.context.scope)) ??
+        policies.items.find((item) => sameScope(item.scope, fence.context.scope)) ??
         policies.items.find((item) => item.id === `default:${kind}`)
       if (!policy) {
         setError({
@@ -2443,7 +2442,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 !fence ||
                 !fence.isCurrent() ||
                 lane.runtimeSessionId !== fence.context.runtimeSessionId ||
-                !sameDevUtilityScope(lane.scope, fence.context.scope) ||
+                !sameScope(lane.scope, fence.context.scope) ||
                 (resource !== undefined &&
                   (resource.kind !== 'browser_lane' ||
                     resource.id !== lane.id ||

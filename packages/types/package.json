@@ -56,6 +56,11 @@
       "development": "./src/dev-runtime.ts",
       "import": "./dist/dev-runtime.js"
     },
+    "./dev-runtime-scope": {
+      "types": "./dist/dev-runtime-scope.d.ts",
+      "development": "./src/dev-runtime-scope.ts",
+      "import": "./dist/dev-runtime-scope.js"
+    },
     "./dev-runtime-session-id": {
       "types": "./dist/dev-runtime-session-id.d.ts",
       "development": "./src/dev-runtime-session-id.ts",

@@ -10,32 +10,16 @@
 //
 // A host from before the capability answers the list route with 404; `available` reports that,
 // and the window then shows no Rules section and no Always allow.
-import { createHash } from 'node:crypto'
-
 import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 
-import { PI_DEVICE_PRINCIPAL_ID, piHostAssertionIssuer, signPiDeviceAssertion } from './assertion'
-import { canonicalJson } from './local-automations'
-import {
-  CONTROL_PLANE_AUDIENCE,
-  CREDENTIAL_LIFETIME_MS,
-  HOST_TIMEOUT_MS,
-  MAX_BODY_BYTES,
-  PI_DEVICE_LOCAL_KEY_ID,
-  isRecord,
-  opaqueId,
-  type PiDeviceLocalHost,
-} from './local-credentials'
+import { createLocalControlPlaneClient, type ControlPlaneRoute } from './local-control-plane-client'
+import { isRecord, type PiDeviceLocalHost } from './local-credentials'
 
-const CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 const PROFILE_ID = /^prf_[0-9A-HJKMNP-TV-Z]{26}$/
 const RULE_ID = /^rul_[0-9A-HJKMNP-TV-Z]{26}$/
 const INTERACTION_ID = /^int_[0-9A-HJKMNP-TV-Z]{26}$/
 const SLUG = /^[a-z][a-z0-9._-]{0,127}$/
 const SCOPE = /^(\*|[a-z][a-z0-9._-]*:([^\s*]+\*?|\*))$/
-const DIAGNOSTIC = /^[A-Z][A-Z0-9_]{0,63}$/
-/** A capability probe is repeated after this long when the host said no, as it may be updated. */
-const PROBE_RETRY_MS = 5 * 60_000
 
 /** A refusal the window may show: a diagnostic code (the host's own, or this shell's). */
 export class StandingRuleRefusal extends Error {
@@ -50,14 +34,7 @@ export type StandingRulesHost = Readonly<{
   call(workspaceId: string, operation: string, input: unknown): Promise<unknown>
 }>
 
-type Route = Readonly<{
-  path: string
-  operation: string
-  scope: 'standing-rule:read' | 'standing-rule:write'
-  kind: 'read' | 'command'
-  /** The operation's parameters or payload from the window's input, or undefined when refused. */
-  shape: (input: Record<string, unknown>) => Record<string, unknown> | undefined
-}>
+type Route = ControlPlaneRoute<'standing-rule:read' | 'standing-rule:write'>
 
 const text = (value: unknown, pattern: RegExp) =>
   typeof value === 'string' && pattern.test(value) ? value : undefined
@@ -142,96 +119,13 @@ export function createStandingRulesHost(options: {
   fetchImpl?: typeof fetch
   now?: () => number
 }): StandingRulesHost {
-  const doFetch = options.fetchImpl ?? fetch
-  const now = () => options.now?.() ?? Date.now()
-  // Per running host: whether it serves the capability, and when that was last asked.
-  const probes = new WeakMap<PiDeviceLocalHost, { available: boolean; at: number }>()
-
-  const envelope = (host: PiDeviceLocalHost, route: Route, fields: Record<string, unknown>) => {
-    const at = now()
-    const common = {
-      caller: { servicePrincipalId: PI_DEVICE_PRINCIPAL_ID },
-      contractVersion: CONTRACT_VERSION,
-      correlation: { traceId: opaqueId('trc', at) },
-      operation: route.operation,
-      requestId: opaqueId('req', at),
-      workspaceId: host.pairing.controlPlaneWorkspaceId,
-    }
-    if (route.kind === 'read')
-      return { ...common, parameters: fields, requestedAt: new Date(at).toISOString() }
-    return {
-      ...common,
-      commandId: opaqueId('cmd', at),
-      idempotencyKey: `adea-standing-rule:${opaqueId('k', at)}`,
-      issuedAt: new Date(at).toISOString(),
-      payload: fields,
-      payloadHash: createHash('sha256').update(canonicalJson(fields)).digest('hex'),
-    }
-  }
-
-  /** The host's answer: `data` on success; a refusal names only its diagnostic code. */
-  const post = async (
-    host: PiDeviceLocalHost,
-    route: Route,
-    fields: Record<string, unknown>
-  ): Promise<Readonly<{ status: number; data?: unknown; code?: string }>> => {
-    const body = envelope(host, route, fields)
-    const serialized = JSON.stringify(body)
-    if (serialized.length > MAX_BODY_BYTES) throw new StandingRuleRefusal('request_too_large')
-    const { token } = signPiDeviceAssertion({
-      audience: CONTROL_PLANE_AUDIENCE,
-      keyId: PI_DEVICE_LOCAL_KEY_ID,
-      issuer: piHostAssertionIssuer(host.pairing),
-      controlPlaneWorkspaceId: host.pairing.controlPlaneWorkspaceId,
-      signingKey: host.identity.localServiceKey,
-      scopes: [route.scope],
-      now: now(),
-      lifetimeMs: CREDENTIAL_LIFETIME_MS,
-    })
-    let response: Response
-    try {
-      response = await doFetch(new URL(route.path, host.hostOrigin), {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${token}`,
-          'content-type': 'application/json',
-          'x-correlation-id': body.correlation.traceId,
-        },
-        body: serialized,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
-      })
-    } catch {
-      host.recheck()
-      throw new StandingRuleRefusal('pi_device_unavailable')
-    }
-    if (response.status >= 500) host.recheck()
-    const answer: unknown = await response.json().catch(() => null)
-    if (!isRecord(answer) || answer.requestId !== body.requestId) return { status: response.status }
-    if (response.ok) return { status: response.status, data: answer.data }
-    const code = isRecord(answer.error) ? answer.error.code : undefined
-    return typeof code === 'string' && DIAGNOSTIC.test(code)
-      ? { status: response.status, code }
-      : { status: response.status }
-  }
-
-  const runningHost = (workspaceId: string) => {
-    const running = options.host()
-    if (!running || running.workspaceId !== workspaceId || !running.ready())
-      throw new StandingRuleRefusal('pi_device_unavailable')
-    return running
-  }
-
-  // The probe lists the Octy lead's rules: a host without the routes answers 404.
-  const PROBE_PROFILE = DEVICE_LEAD_PROFILE_PIN.profileId
-  const available = async (host: PiDeviceLocalHost): Promise<boolean> => {
-    const known = probes.get(host)
-    if (known && (known.available || now() - known.at < PROBE_RETRY_MS)) return known.available
-    const answer = await post(host, ROUTES.list!, { profileId: PROBE_PROFILE })
-    const served = answer.status !== 404
-    if (answer.status < 500) probes.set(host, { available: served, at: now() })
-    return served && answer.status < 500
-  }
+  const { available, post, runningHost } = createLocalControlPlaneClient({
+    ...options,
+    idempotencyPrefix: 'adea-standing-rule',
+    // The Octy lead's rules.
+    probe: { route: ROUTES.list!, fields: { profileId: DEVICE_LEAD_PROFILE_PIN.profileId } },
+    refusal: (code) => new StandingRuleRefusal(code),
+  })
 
   return {
     async call(workspaceId, operation, input) {

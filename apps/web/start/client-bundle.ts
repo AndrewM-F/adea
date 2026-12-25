@@ -332,10 +332,11 @@ export const clientCodeSplitting = {
     // left alone each is a request of a few hundred bytes. Folding
     // them into this startup-loaded group frees three files for the
     // lazy terminal addon chunks without moving any bytes out of
-    // the measured graphs.
+    // the measured graphs. The runtime scope check is two small functions
+    // that startup and most Dev View panes share, so it rides along too.
     {
       name: 'nav',
-      test: /@lucide\/solid\/dist\/source\/icons\/(check|chevron-down|chevron-right|chevron-up|square|arrow-left|arrow-right|arrow-down|plus|sliders-horizontal)\.jsx$/,
+      test: /(packages\/types\/dist\/dev-runtime-scope\.js|@lucide\/solid\/dist\/source\/icons\/(check|chevron-down|chevron-right|chevron-up|square|arrow-left|arrow-right|arrow-down|plus|sliders-horizontal)\.jsx)$/,
       minShareCount: 2,
     },
     // These glyphs already load in every desktop startup graph. Compress their

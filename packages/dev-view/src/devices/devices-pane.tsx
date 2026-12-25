@@ -11,6 +11,7 @@ import type {
   DeviceInventoryItem,
   DeviceSession,
 } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import { MonitorSmartphone, Play, Smartphone, Square } from '@lucide/solid'
 import { For, Show, createSignal, onCleanup } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -26,7 +27,6 @@ import {
   devUtilityContextKey,
   hasDevUtilitySession,
   isDevUtilityContextChanged,
-  sameDevUtilityScope,
   type DevUtilityContextReader,
 } from '../utility-context'
 import { executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
@@ -70,7 +70,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
       items: (page?.items ?? []).filter(
         (session) =>
           session.runtimeSessionId === fence.context.runtimeSessionId &&
-          sameDevUtilityScope(session.scope, fence.context.scope)
+          sameScope(session.scope, fence.context.scope)
       ),
     }
   })
@@ -179,7 +179,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
     if (
       !fence ||
       session.runtimeSessionId !== fence.context.runtimeSessionId ||
-      !sameDevUtilityScope(session.scope, fence.context.scope)
+      !sameScope(session.scope, fence.context.scope)
     )
       return
     runDeviceCommand(
@@ -200,7 +200,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
       (entry) =>
         entry.kind === 'responsive' &&
         entry.runtimeSessionId === context().runtimeSessionId &&
-        sameDevUtilityScope(entry.scope, context().scope)
+        sameScope(entry.scope, context().scope)
     )
 
   return (

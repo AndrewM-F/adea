@@ -6,14 +6,13 @@
 // the person's real mode.
 import { browserStorage } from '@adea-ai/state/persisted-storage'
 import type { GitButlerState, Scope } from '@adea-ai/types/dev-runtime'
+import { scopeKey } from '@adea-ai/types/dev-runtime-scope'
 
 export type WorktreeMode = 'on' | 'off'
 
 export const WORKTREE_MODE_STORAGE_PREFIX = 'adea.dev.worktree-mode.v1.'
 
 type ModeStorage = Pick<Storage, 'getItem' | 'setItem'>
-
-const scopeKey = (scope: Scope) => `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}`
 
 /** Last read per scope; null is a runtime without GitButler support, which keeps worktree mode. */
 const states = new Map<string, GitButlerState | null>()

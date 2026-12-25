@@ -1,10 +1,7 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
+import { scopeKey } from '@adea-ai/types/dev-runtime-scope'
 
 import { createLatest } from './polling'
-
-function scopeKey(scope: Scope): string {
-  return `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}`
-}
 
 /**
  * Loads the Dev projection for a scope, latest load wins.

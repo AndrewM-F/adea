@@ -31,6 +31,7 @@ import {
   type HandoffTargetObservation,
 } from './handoff-observation'
 import type { HarnessRun, RuntimeSession } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 
 export type DirectSessionHandoffMode =
   | 'attached'
@@ -185,14 +186,6 @@ const TERMINAL_HARNESS_RUN_STATES: readonly string[] = [
   'disconnected',
 ]
 
-function scopesEqual(left: HarnessRun['scope'], right: RuntimeSession['scope']): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
-}
-
 export function resolveHarnessRunBinding(
   session: RuntimeSession,
   candidate: HarnessRun | undefined
@@ -202,7 +195,7 @@ export function resolveHarnessRunBinding(
     return { status: 'registered' }
   }
   if (candidate.runtimeSessionId !== session.id) return { status: 'mismatch' }
-  if (!scopesEqual(candidate.scope, session.scope)) return { status: 'mismatch' }
+  if (!sameScope(candidate.scope, session.scope)) return { status: 'mismatch' }
   if (candidate.id !== session.activeHarnessRunId) return { status: 'stale', run: candidate }
   if (TERMINAL_HARNESS_RUN_STATES.includes(candidate.state))
     return { status: 'terminal', run: candidate }

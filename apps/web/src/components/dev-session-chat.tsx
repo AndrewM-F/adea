@@ -32,6 +32,7 @@ import type { DevSessionChatTarget } from '@adea-ai/dev-view'
 import type { DictationSource } from '@adea-ai/dev-view/dictation'
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
 import type { RemoteRuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import { openRemoteChild } from '../lib/remote-child-presentation'
 import { remoteChildAvailable } from '../lib/remote-child-availability'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
@@ -1024,12 +1025,4 @@ async function readWorktrees(runtime: DevRuntimeService, scope: Scope): Promise<
   )
   if (!reply.ok) throw new Error(reply.error.message)
   return reply.value as WorktreePage
-}
-
-function sameScope(left: Scope, right: Scope): boolean {
-  return (
-    left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId
-  )
 }

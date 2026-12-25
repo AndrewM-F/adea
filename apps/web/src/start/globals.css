@@ -157,47 +157,8 @@ html {
   transition: background 200ms ease;
 }
 
-[data-slot='shell-top-bar'],
-.workspace-scene-caption {
+[data-slot='shell-top-bar'] {
   pointer-events: auto;
-}
-
-.workspace-scene-caption__dot {
-  display: inline-block;
-  flex: 0 0 auto;
-  width: 0.42rem;
-  height: 0.42rem;
-  border-radius: 999px;
-  background: var(--surface-active);
-  box-shadow: 0 0 0 3px var(--surface-hover);
-}
-
-.workspace-scene-caption {
-  position: absolute;
-  bottom: 1.15rem;
-  left: 1.25rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--muted-foreground);
-  font-family: var(--font-code, var(--font-mono));
-  font-size: var(--text-2xs);
-  letter-spacing: 0.03em;
-}
-
-.workspace-scene-caption__dot {
-  width: 0.35rem;
-  height: 0.35rem;
-  box-shadow: none;
-}
-
-@media (max-width: 640px) {
-  .workspace-scene-caption {
-    right: 0.8rem;
-    bottom: 1.15rem;
-    left: 0.8rem;
-    max-width: calc(100% - 7rem);
-  }
 }
 
 /* The virtual scene and its navigation share the same inner frame. */

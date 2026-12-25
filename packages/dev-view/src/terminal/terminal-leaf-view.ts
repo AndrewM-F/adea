@@ -9,6 +9,7 @@
  * scrollback. The renderer now keys on this view, compared structurally.
  */
 import type { PaneLeaf, Scope } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 
 import { isTerminalPlaceholderLeaf } from './terminal-close'
 
@@ -50,12 +51,6 @@ export function resolveTerminalLeafView(input: TerminalLeafInput): TerminalLeafV
   if (terminalId === undefined && unbound) return { kind: 'unbound' }
   return { kind: 'terminal', scope, runtimeSessionId, worktreeId, terminalId }
 }
-
-const sameScope = (left: Scope, right: Scope): boolean =>
-  left === right ||
-  (left.accountId === right.accountId &&
-    left.workspaceId === right.workspaceId &&
-    left.runtimeNodeId === right.runtimeNodeId)
 
 export function sameTerminalLeafView(previous: TerminalLeafView, next: TerminalLeafView): boolean {
   if (previous === next) return true

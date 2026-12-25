@@ -4,6 +4,7 @@ import {
   type ShellProfile,
   type TerminalRecord,
 } from '@adea-ai/types/dev-runtime'
+import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import {
   Loading,
   Show,
@@ -177,9 +178,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
     {
       equals: (previous, next) =>
         previous.runtime === next.runtime &&
-        previous.scope.accountId === next.scope.accountId &&
-        previous.scope.workspaceId === next.scope.workspaceId &&
-        previous.scope.runtimeNodeId === next.scope.runtimeNodeId &&
+        sameScope(previous.scope, next.scope) &&
         previous.runtimeSessionId === next.runtimeSessionId &&
         previous.worktreeId === next.worktreeId &&
         previous.terminalId === next.terminalId &&
