@@ -43,7 +43,8 @@ function Harness() {
       revision: 1,
     },
     authorityRevision: 1,
-    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    // Long enough that Start does not prepare the turn again first.
+    expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
   }
   // Scripted refusal scenarios: the check is refused with a bounded readiness reason, or the
   // recorded payer read is blocked. Both keep the independent draft below.

@@ -215,6 +215,10 @@ export const rotationBridge: DesktopShell = {
         if (args?.appearance !== 'light' && args?.appearance !== 'dark')
           return unexpectedOperation('invalid terminal appearance')
         return null
+      case 'local_agent_kept_store':
+      case 'pi_spend_cap_stand_in':
+        // Startup reads of files that could not be opened; here there are none.
+        return null
       case 'window_opacity_snapshot':
         // This startup read is a host appearance probe, not a workspace operation.
         return {

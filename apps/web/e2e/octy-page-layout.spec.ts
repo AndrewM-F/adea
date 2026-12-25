@@ -151,6 +151,8 @@ async function mockWorkspace(page: Page) {
   await page.route('**/api/auth/get-session', (route) =>
     route.fulfill(json(signedInSession(userId)))
   )
+  // The app keeps Home's document for offline use; the e2e Worker has no sign-in to serve it with.
+  await page.route('**/home', (route) => route.fulfill({ contentType: 'text/html', body: '' }))
   await page.route('**/api/auth/list-sessions', (route) => route.fulfill(json([])))
   await approveBrowser(page, {
     workspaceId: workspace.id,

@@ -882,14 +882,20 @@ test.describe('voice in Settings', () => {
             value: Object.freeze({
               ...real,
               invoke: (cmd: string, args?: { service?: unknown; input?: unknown }) => {
+                const granted = { state: 'granted', microphone: 'granted', speech: 'granted' }
                 if (cmd === 'voice' && args?.service === 'voice.permission') {
                   calls.push(args.input)
-                  return Promise.resolve({
-                    ok: true,
-                    value: { state: 'granted', microphone: 'granted', speech: 'granted' },
-                  })
+                  return Promise.resolve({ ok: true, value: granted })
                 }
-                return real.invoke(cmd, args)
+                const reply = real.invoke(cmd, args)
+                // The check reads the capabilities again, which name the same grant.
+                if (cmd !== 'voice' || args?.service !== 'voice.capabilities' || !calls.length)
+                  return reply
+                return reply.then((answer: { ok?: boolean; value?: object }) =>
+                  answer.ok
+                    ? { ...answer, value: { ...answer.value, permission: granted } }
+                    : answer
+                )
               },
             }),
           }

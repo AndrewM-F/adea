@@ -176,6 +176,20 @@ const runtime: DevRuntimeService = {
           entries: [],
           observedAt,
         })
+      // A host from before the whole-worktree search: quick open keeps to the loaded folders.
+      case 'dev.files.find':
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: false,
+          error: {
+            code: 'capability_unavailable',
+            message: 'No search on this host',
+            retryable: false,
+          },
+          observedAt,
+        } as DevReply
       default:
         throw new Error(`Unexpected FilesPane operation: ${command.operation}`)
     }

@@ -66,6 +66,8 @@ async function mockWorkspace(page: Page) {
   const base = `**/api/v1/workspaces/${workspace.id}`
   await page.route('**/api/workspaces', (route) => route.fulfill(json([workspace])))
   // The frame names the account on its settings button; the e2e Worker has no auth service.
+  // The app keeps Home's document for offline use; the e2e Worker has no sign-in to serve it with.
+  await page.route('**/home', (route) => route.fulfill({ contentType: 'text/html', body: '' }))
   await page.route('**/api/auth/get-session', (route) => route.fulfill(json(null)))
   await page.route(channelList, (route) =>
     route.fulfill(

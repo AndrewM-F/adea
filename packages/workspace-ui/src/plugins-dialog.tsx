@@ -589,8 +589,10 @@ export function PluginsDialog(props: {
       : emptyCatalogIdentity === identity
   })
   const [chosenTab, setTab] = createSignal<PluginTab>('marketplace')
-  const tab = (): PluginTab =>
+  // A memo, so a catalog that turns out empty does not draw Skills again under someone typing there.
+  const tab = createMemo((): PluginTab =>
     pluginsHidden() && categoryOf(chosenTab()) === 'plugins' ? DEFAULT_TAB.skills : chosenTab()
+  )
   const category = () => categoryOf(tab())
   // Each catalog reopens on the tab it was left on.
   const lastTab: Record<PluginsCategory, PluginTab> = { ...DEFAULT_TAB }

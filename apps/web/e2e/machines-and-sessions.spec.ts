@@ -68,6 +68,8 @@ async function open(
       return route.fulfill(json(null))
     }
   )
+  // The app keeps Home's document for offline use; the e2e Worker has no sign-in to serve it with.
+  await page.route('**/home', (route) => route.fulfill({ contentType: 'text/html', body: '' }))
   await page.route(
     (url) => url.pathname.endsWith('/workspace-ui/src/machine-relay.ts'),
     (route) =>

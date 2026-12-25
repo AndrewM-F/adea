@@ -725,11 +725,19 @@ export function LeadTurnControls(props: {
     { key: `lead-turn-failure:${props.workspaceId}`, tone: 'error' }
   )
   // Every action disables itself while it runs and leaves once the turn moves on (Start, Try again,
-  // Confirm payer): the card's next action takes the focus.
+  // Confirm payer): the card's next action takes the focus. While the turn runs the icons
+  // beside it can stop the work with a second press, so the conversation the card is in is next.
   const [card, setCard] = createSignal<HTMLElement>()
   createEffect(card, (element) =>
     element
-      ? keepFocus(element, () => element.querySelector<HTMLElement>('button:not(:disabled)'))
+      ? keepFocus(
+          element,
+          () =>
+            element.querySelector<HTMLElement>('[data-slot="button"]:not(:disabled)') ??
+            (element.querySelector('[data-stops-work]')
+              ? element.closest<HTMLElement>('[tabindex]')
+              : element.querySelector<HTMLElement>('button:not(:disabled)'))
+        )
       : undefined
   )
   const label = () => (view().requiresNewAdmission ? 'Blocked' : presentation().label)
@@ -919,6 +927,7 @@ export function LeadTurnControls(props: {
             <ActionButton
               variant="outline"
               size="icon-sm"
+              data-stops-work
               aria-label="Request cancellation"
               tooltip="Request cancellation"
               tooltipSide="top"
@@ -932,6 +941,7 @@ export function LeadTurnControls(props: {
             <ActionButton
               variant="outline"
               size="icon-sm"
+              data-stops-work
               aria-label="Stop the current reply"
               tooltip="Stop the current reply"
               tooltipSide="top"

@@ -11,6 +11,7 @@
 // The native folder panel answers from ADEA_HEADLESS_FOLDER_PICK (a path), or reports a cancelled
 // pick when it is unset.
 import { plugin } from 'bun'
+import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 
 const noop = () => undefined
@@ -60,6 +61,8 @@ plugin({
       return {
         loader: 'object',
         exports: {
+          // The native side's events, such as a person quitting. None come here.
+          default: { events: new EventEmitter() },
           app: { on: () => noop },
           ApplicationMenu: { setApplicationMenu: noop, on: noop },
           BrowserView,
