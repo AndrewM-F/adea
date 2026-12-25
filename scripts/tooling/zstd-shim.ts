@@ -4,7 +4,8 @@
 // with "Child returned status 127" and the real cause is lost in the noise. When a real `zstd` is
 // present it is always used and nothing here runs.
 import { Effect } from 'effect'
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { hostSync, runHostSync } from './host-effect.ts'
@@ -33,13 +34,19 @@ function passLiveEnvironmentToBunSpawn(): void {
 export const ensureZstdEffect = (which: (command: string) => string | null = Bun.which) =>
   Effect.gen(function* () {
     if (yield* hostSync(() => which('zstd'))) return 'system' as const
-    const directory = join(tmpdir(), `adea-zstd-shim-${process.getuid?.() ?? 0}`)
-    const launcher = join(directory, 'zstd')
     const target = join(import.meta.dir, 'zstd-shim-bin.ts')
+    const script = `#!/bin/sh\nexec "${process.execPath}" "${target}" "$@"\n`
+    // Named after what it runs, so two checkouts testing at once never point at each other's shim.
+    const key = createHash('sha256').update(script).digest('hex').slice(0, 12)
+    const directory = join(tmpdir(), `adea-zstd-shim-${process.getuid?.() ?? 0}-${key}`)
+    const launcher = join(directory, 'zstd')
     yield* hostSync(() => {
       mkdirSync(directory, { recursive: true })
-      writeFileSync(launcher, `#!/bin/sh\nexec "${process.execPath}" "${target}" "$@"\n`)
-      chmodSync(launcher, 0o755)
+      // Moved into place whole: another test process may be running the launcher right now.
+      const pending = `${launcher}.${process.pid}`
+      writeFileSync(pending, script)
+      chmodSync(pending, 0o755)
+      renameSync(pending, launcher)
     })
     yield* Effect.sync(() => {
       process.env.PATH = `${directory}${delimiter}${process.env.PATH ?? ''}`
