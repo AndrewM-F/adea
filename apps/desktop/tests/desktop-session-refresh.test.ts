@@ -7,6 +7,7 @@ import type { DesktopSession } from '@adea-ai/auth/desktop'
 
 import { createDesktopAuthStore, createSecretsKeychainPort } from '../shell/src/desktop-auth-store'
 import { createDesktopSessionRefresher } from '../shell/src/desktop-session-refresh'
+import { deriveRefreshRetryKey } from '../shell/src/pi-device/identity'
 import type { BunSecretsApi } from '../shell/src/dev-runtime/vault'
 
 const sessionId = '018fc7c8-4a45-7e7c-9b92-3e5eafca4ed1'
@@ -167,6 +168,66 @@ describe('desktop session refresh in the shell', () => {
       reason: 'refused',
     })
     expect(failing.stored()).toEqual(session(1))
+  })
+
+  test('a lost answer is asked for again with the same key, also after a restart', async () => {
+    const seed = Buffer.alloc(32, 7)
+    let stored: DesktopSession = session(1)
+    let answered: string | undefined
+    const keys: Array<string | null> = []
+    // An Adea that stored the refresh, and answers it again only to the key that asked for it.
+    const fetchImpl = (async (_url: URL, init: RequestInit) => {
+      const key = new Headers(init.headers).get('x-adea-refresh-retry-key')
+      keys.push(key)
+      if (answered === undefined) {
+        answered = key!
+        throw new TypeError('connection lost')
+      }
+      return key === answered
+        ? Response.json(session(2))
+        : Response.json({ reason: 'superseded' }, { status: 401 })
+    }) as unknown as typeof fetch
+    const start = () =>
+      createDesktopSessionRefresher({
+        cloudOrigin: 'https://octy.ink',
+        shellOrigin: 'http://127.0.0.1:4789',
+        load: () => stored,
+        save: (next) => void (stored = next),
+        retryKey: (current) => deriveRefreshRetryKey(seed, current),
+        fetchImpl,
+        now: () => Date.parse('2026-12-19T00:00:00.000Z'),
+      })
+    expect(await start().refresh(session(1))).toEqual({ status: 'offline' })
+    expect(stored).toEqual(session(1))
+    expect(await start().refresh(session(1))).toEqual({
+      status: 'authenticated',
+      session: session(2),
+    })
+    expect(stored).toEqual(session(2))
+    expect(keys[0]).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    // Another credential, or another computer, has another key.
+    expect(deriveRefreshRetryKey(seed, session(2))).not.toBe(keys[0]!)
+    expect(deriveRefreshRetryKey(Buffer.alloc(32, 8), session(1))).not.toBe(keys[0]!)
+  })
+
+  test('a credential store that cannot be read sends the refresh without a key', async () => {
+    let sent: string | null = 'unset'
+    const refresher = createDesktopSessionRefresher({
+      cloudOrigin: 'https://octy.ink',
+      shellOrigin: 'http://127.0.0.1:4789',
+      load: () => session(1),
+      save: () => undefined,
+      retryKey: () => {
+        throw new Error('locked')
+      },
+      fetchImpl: (async (_url: URL, init: RequestInit) => {
+        sent = new Headers(init.headers).get('x-adea-refresh-retry-key')
+        return Response.json(session(2))
+      }) as unknown as typeof fetch,
+      now: () => Date.parse('2026-12-19T00:00:00.000Z'),
+    })
+    expect(await refresher.refresh(session(1))).toMatchObject({ status: 'authenticated' })
+    expect(sent).toBeNull()
   })
 
   test('a refusal is not final when a newer credential was saved meanwhile', async () => {

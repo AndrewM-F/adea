@@ -243,6 +243,7 @@ export {
   desktopCorsHeaders,
   parseDesktopAuthorizationRequest,
   parseDesktopExchangeRequest,
+  parseDesktopRefreshRetryKey,
   parseDesktopSessionRequest,
 } from './desktop-http-server'
 export {

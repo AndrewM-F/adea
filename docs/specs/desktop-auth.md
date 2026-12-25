@@ -605,10 +605,14 @@ keyring.
 - Each clear writes its reason to the shell log (`the sign-in was cleared (<reason>)`). A clear
   the person did not ask for shows a toast saying why, with Sign in.
 - A refresh whose answer was lost (the rotation was stored, then the Worker stopped or the
-  connection dropped) can be asked again with the retired credential for five minutes: the next
-  credential is derived from the retired one with the server's `AUTH_SECRET`, so the same refresh
-  gets the same answer and nothing rotates. After that window, or once the new credential has
-  itself been refreshed, the retired one is refused as `superseded`.
+  connection dropped) can be asked again by the same machine for five minutes. The shell names a
+  retry key (`X-Adea-Refresh-Retry-Key`) that it derives from the machine's device seed and the
+  credential it presents, so the key is the same after a restart. The next credential is derived
+  from the retired one, that key and the server's `AUTH_SECRET`: the same refresh gets the same
+  answer and nothing rotates again. The retired credential without the key is refused as
+  `superseded` at once, and so is every other use of it. After the five minutes, or once the new
+  credential has itself been refreshed, the retry is refused too. An app or a server from before
+  the key has no retry. A sign-out ends it.
 - Sign-out clears the saved sign-in first, then asks Adea to end the session and waits at most five
   seconds for the answer, so an unreachable service never holds it up. The window then selects
   the device-local scope (`desktop_identity_use_device_local`): keeping the scope, as a start does,

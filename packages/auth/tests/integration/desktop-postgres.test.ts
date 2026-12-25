@@ -36,6 +36,7 @@ describe.skipIf(!connectionUrl)('desktop authorization with PostgreSQL', () => {
     const now = Date.now()
     const sessions = createDesktopSessionService({
       now: () => now,
+      retrySecret: 's'.repeat(32),
       store: {
         create: (record) => createDesktopSessionRecord(connection.db, record),
         revoke: (input) => revokeDesktopSessionRecord(connection.db, input),
@@ -77,8 +78,19 @@ describe.skipIf(!connectionUrl)('desktop authorization with PostgreSQL', () => {
     expect(refreshed.credential).not.toBe(session.credential)
     await expect(sessions.resolve(session)).resolves.toBeNull()
     await expect(sessions.resolve(refreshed)).resolves.toMatchObject({ userId: principal.userId })
-    await sessions.revoke(refreshed)
-    await expect(sessions.resolve(refreshed)).resolves.toBeNull()
+    // The answer to this refresh is lost. The same device asks again, twice at once; nobody else can.
+    const device = 'k'.repeat(43)
+    const lost = await sessions.refresh(refreshed, device)
+    expect(
+      await Promise.all([sessions.refresh(refreshed, device), sessions.refresh(refreshed, device)])
+    ).toEqual([lost, lost])
+    await expect(sessions.refresh(refreshed)).rejects.toMatchObject({ reason: 'superseded' })
+    await expect(sessions.refresh(refreshed, 'x'.repeat(43))).rejects.toMatchObject({
+      reason: 'superseded',
+    })
+    await sessions.revoke(lost)
+    await expect(sessions.refresh(refreshed, device)).rejects.toThrow('unavailable')
+    await expect(sessions.resolve(lost)).resolves.toBeNull()
     await expect(sessions.refresh(refreshed)).rejects.toThrow('unavailable')
 
     await connection.client`DELETE FROM app.users WHERE id = ${principal.userId}`

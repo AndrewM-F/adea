@@ -17,6 +17,7 @@
 //
 // Each key is an HKDF expansion of the seed under its own label, so no derived key reveals another.
 import {
+  createHmac,
   createPrivateKey,
   createPublicKey,
   hkdfSync,
@@ -129,6 +130,20 @@ export function deriveMachineProviderKeysKey(seed: Buffer): Buffer {
  */
 export function deriveOctyIdentityKey(seed: Buffer): Buffer {
   return derive(seed, 'octy-identity-v1')
+}
+
+/**
+ * The secret this machine names when it refreshes one signed-in credential, so that only this
+ * machine can ask for a lost answer again (desktop-session-refresh.ts). It is the same after a
+ * restart and is never saved.
+ */
+export function deriveRefreshRetryKey(
+  seed: Buffer,
+  session: Readonly<{ credential: string; sessionId: string }>
+): string {
+  return createHmac('sha256', derive(seed, 'desktop-refresh-retry-v1'))
+    .update(JSON.stringify([session.sessionId, session.credential]))
+    .digest('base64url')
 }
 
 /**

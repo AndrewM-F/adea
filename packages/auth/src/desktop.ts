@@ -231,6 +231,9 @@ export type DesktopSession = Readonly<{
 
 export type DesktopSessionExchangeInput = DesktopAuthorizationExchange
 
+/** Carries a refresh's retry key: a secret only the device knows, 43 base64url characters. */
+export const DESKTOP_REFRESH_RETRY_HEADER = 'x-adea-refresh-retry-key'
+
 /**
  * Why Adea refused a desktop session, as its 401 answer says (`reason`). Each but
  * `untrusted_origin` is definitive: that credential can never work again, so the device signs out

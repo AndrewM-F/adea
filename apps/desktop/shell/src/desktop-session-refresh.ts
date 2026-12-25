@@ -6,8 +6,10 @@
 // credential Adea had already retired: the next start was refused and the window signed out,
 // although the shell had just logged "found a saved sign-in". Here one refresh runs at a time, its
 // answer is saved by the process that outlives the page, and a window that presents a credential
-// the store has since replaced gets the replacement instead of a refusal.
+// the store has since replaced gets the replacement instead of a refusal. When Adea's answer is lost
+// on the way, the next try sends the same retry key and gets that answer.
 import {
+  DESKTOP_REFRESH_RETRY_HEADER,
   decodeDesktopSession,
   desktopSessionRefusalFromBody,
   type DesktopSession,
@@ -38,6 +40,11 @@ export function createDesktopSessionRefresher(options: {
   save(session: DesktopSession): void | Promise<void>
   /** Waits for the store's queued writes, where it has any (Linux, Windows). */
   flushed?: () => Promise<void>
+  /**
+   * This computer's secret for refreshing `session`, the same after a restart. Throws when the
+   * credential store cannot be read: the refresh is then sent without one.
+   */
+  retryKey?: (session: DesktopSession) => string
   fetchImpl?: typeof fetch
   now?: () => number
   reuseMs?: number
@@ -75,6 +82,12 @@ export function createDesktopSessionRefresher(options: {
     )
       return { status: 'authenticated', session: current }
     if (!options.cloudOrigin) return { status: 'offline' }
+    let retryKey: string | undefined
+    try {
+      retryKey = options.retryKey?.(current)
+    } catch {
+      // Refreshed without one: only a lost answer needs it.
+    }
     let response: Response
     try {
       response = await doFetch(new URL('/api/auth/desktop/refresh', options.cloudOrigin), {
@@ -84,6 +97,7 @@ export function createDesktopSessionRefresher(options: {
           authorization: `Desktop ${current.credential}`,
           origin: options.shellOrigin,
           'x-adea-desktop-session': current.sessionId,
+          ...(retryKey ? { [DESKTOP_REFRESH_RETRY_HEADER]: retryKey } : {}),
         },
       })
     } catch {

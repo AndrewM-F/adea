@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 
 import {
   isDesktopCallbackUri,
@@ -215,6 +215,8 @@ function refused(reason: DesktopSessionRefusal) {
 
 const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1_000
 const MAX_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1_000
+/** How long a device whose refresh answer was lost can ask for it again. */
+const REFRESH_RETRY_MS = 5 * 60_000
 function toDesktopSession(record: DesktopSessionRecord, credential: string): DesktopSession {
   return Object.freeze({
     credential,
@@ -234,10 +236,13 @@ function assertDesktopSession(session: DesktopSessionCredential) {
 
 export function createDesktopSessionService({
   now = Date.now,
+  retrySecret,
   store,
   ttlMs = DEFAULT_SESSION_TTL_MS,
 }: {
   now?: () => number
+  /** Keys the credentials a refresh can answer again (`refresh`). Without it none can be. */
+  retrySecret?: string
   store: DesktopSessionStore
   ttlMs?: number
 }) {
@@ -279,10 +284,28 @@ export function createDesktopSessionService({
       })
       if (!revoked) throw refused('revoked')
     },
-    async refresh(session: DesktopSessionCredential): Promise<DesktopSession> {
+    /**
+     * Replaces the credential; the presented one stops working at once. `retryKey` is a secret only
+     * the device knows, the same each time it refreshes this credential. The next credential is
+     * derived from it, so a device whose answer was lost gets the same answer again for five
+     * minutes, while the retired credential alone, without the key, is refused as before.
+     */
+    async refresh(session: DesktopSessionCredential, retryKey?: string): Promise<DesktopSession> {
       assertDesktopSession(session)
       const refreshedAt = now()
-      const credential = randomBytes(32).toString('base64url')
+      const repeatable = retryKey !== undefined && retrySecret !== undefined
+      const credential = repeatable
+        ? createHmac('sha256', retrySecret)
+            .update(
+              JSON.stringify([
+                'desktop-refresh-retry-v1',
+                session.sessionId,
+                session.credential,
+                retryKey,
+              ])
+            )
+            .digest('base64url')
+        : randomBytes(32).toString('base64url')
       const record = await store.rotate({
         credentialDigest: digest(session.credential),
         expiresAt: refreshedAt + ttlMs,
@@ -291,6 +314,16 @@ export function createDesktopSessionService({
         sessionId: session.sessionId,
       })
       if (record) return toDesktopSession(record, credential)
+      if (repeatable) {
+        // This device's own refresh was stored, and the credential it made is still the current one.
+        const answered = await store.resolve({
+          credentialDigest: digest(credential),
+          now: refreshedAt,
+          sessionId: session.sessionId,
+        })
+        if (answered && refreshedAt - (answered.expiresAt - ttlMs) <= REFRESH_RETRY_MS)
+          return toDesktopSession(answered, credential)
+      }
       if (!store.inspect) throw refused('superseded')
       const stored = await store.inspect(session.sessionId)
       if (!stored) throw refused('unknown')
