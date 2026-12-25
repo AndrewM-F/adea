@@ -104,9 +104,11 @@ export const SUMMARY_QUERY = `query($owner: String!, $name: String!, $number: In
   }
 }`
 
+const THREAD_COMMENT_PAGE = `pageInfo { hasNextPage endCursor } nodes { id author { ${ACTOR_FIELDS} } body createdAt diffHunk }`
+
 const THREAD_FIELDS = `
   id isResolved isOutdated path line originalLine startLine originalStartLine diffSide
-  comments(first: 50) { nodes { id author { ${ACTOR_FIELDS} } body createdAt diffHunk } }
+  comments(first: 50) { ${THREAD_COMMENT_PAGE} }
   pullRequest { number repository { owner { login } name } }`
 
 const THREAD_PAGE = `pageInfo { hasNextPage endCursor } nodes { ${THREAD_FIELDS} }`
@@ -155,6 +157,8 @@ export const THREADS_QUERY = `query($owner: String!, $name: String!, $number: In
 }`
 
 export const THREAD_QUERY = `query($id: ID!) { node(id: $id) { __typename ... on PullRequestReviewThread { ${THREAD_FIELDS} } } }`
+
+export const THREAD_COMMENTS_QUERY = `query($id: ID!, $after: String) { node(id: $id) { __typename ... on PullRequestReviewThread { comments(first: 100, after: $after) { ${THREAD_COMMENT_PAGE} } } } }`
 
 export const COMMITS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) {
   repository(owner: $owner, name: $name) {

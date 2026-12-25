@@ -712,6 +712,8 @@ export type SessionWorkState = Readonly<{
   commits?: number
   /** The changed and untracked files' paths, the first few, for a delete's confirm. */
   files?: readonly string[]
+  /** The folder on the host that stays after the delete, such as a sandbox's worktree. */
+  keptAt?: string
 }>
 
 export type SessionLifecyclePlan =

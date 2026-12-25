@@ -56,6 +56,7 @@ import {
   str,
 } from '../github/untrusted'
 import {
+  gidTail,
   CACHE_TTL_MS,
   COMMITS_QUERY,
   DEFAULT_HOST,
@@ -712,10 +713,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     return found
   }
 
-  async function threadOf(
-    parts: Parts,
-    discussionId: string
-  ): Promise<Extract<GitHubTimelineItem, { kind: 'thread' }>> {
+  /** One discussion with every note in it, in the GraphQL shape the mapper reads. */
+  async function wholeDiscussion(parts: Parts, discussionId: string) {
     const payload = obj(
       await rest(
         hostOf(parts.fullPath),
@@ -726,7 +725,6 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       ),
       'discussion'
     )
-    // REST discussions to the GraphQL shape the mapper reads.
     const notes = arr(payload.notes ?? [], 'discussion.notes').map((entry, index) => {
       const note = obj(entry, `discussion.notes[${index}]`)
       const position = note.position ? obj(note.position, 'position') : undefined
@@ -759,9 +757,17 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         const note = obj(entry, 'note')
         return note.resolvable !== true || note.resolved === true
       })
+    return { id: String(payload.id), resolved, resolvable: true, notes: { nodes: notes } }
+  }
+
+  async function threadOf(
+    parts: Parts,
+    discussionId: string
+  ): Promise<Extract<GitHubTimelineItem, { kind: 'thread' }>> {
+    const discussion = await wholeDiscussion(parts, discussionId)
     const current = await readRest(parts).catch(() => undefined)
     const mapped = mapDiscussions(
-      [{ id: String(payload.id), resolved, resolvable: true, notes: { nodes: notes } }],
+      [discussion],
       typeof current?.sha === 'string' ? current.sha : undefined
     )
     const thread = mapped.find((item) => item.kind === 'thread')
@@ -1008,7 +1014,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       const discussions: unknown[] = []
       let discussionHead: string | undefined
       let after: string | null = null
-      for (let page = 0; page < 10; page += 1) {
+      // Oldest first: stopping early would leave out the newest.
+      for (let page = 0; page < 100; page += 1) {
         const data = await graphql(
           host,
           DISCUSSIONS_QUERY,
@@ -1019,7 +1026,20 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         const discussed = obj(obj(data.project, 'project').mergeRequest, 'mergeRequest')
         discussionHead = optStr(discussed.diffHeadSha, 'diffHeadSha', 64)
         const connection = obj(discussed.discussions, 'discussions')
-        discussions.push(...nodes(connection, 'discussions'))
+        for (const node of nodes(connection, 'discussions')) {
+          const discussion = obj(node, 'discussion')
+          const notes = obj(discussion.notes ?? {}, 'discussion.notes')
+          // A page holds a discussion's oldest 100 notes.
+          discussions.push(
+            obj(notes.pageInfo ?? {}, 'notes.pageInfo').hasNextPage === true
+              ? {
+                  ...discussion,
+                  notes: (await wholeDiscussion(parts, gidTail(discussion.id, 'discussion.id')))
+                    .notes,
+                }
+              : discussion
+          )
+        }
         const pageInfo = obj(connection.pageInfo, 'pageInfo')
         if (pageInfo.hasNextPage !== true) break
         after = str(pageInfo.endCursor, 'endCursor', 512)

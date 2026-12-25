@@ -1318,19 +1318,24 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // App Library 17,720 / 6,461; Dev shell 543,091 / 201,767. The caps that grow leave under 0.5%.
   // The kept create keys, its own small chunk: total 10,019,614 / 3,461,464 / 906. Only the file
   // count grows.
-  total: { rawBytes: 10_040_000, gzipBytes: 3_468_000, fileCount: 910 },
+  // The last fixes of the Dev View ticket (#512): unsaved text kept past a reload, the browser
+  // pane's sign-in, suggestions and composed text, and older pull requests. Measured on Linux:
+  // total 10,037,422 / 3,467,571 / 906; Dev shell 549,392 / 204,098; utility panes 632,824 /
+  // 227,859; terminal 1,185,318 / 380,852; editor 958,494 / 340,734. The caps that grow leave
+  // under 0.5%. With the last Settings fixes Chat measures 355,039 raw.
+  total: { rawBytes: 10_070_000, gzipBytes: 3_480_000, fileCount: 910 },
   startup: { rawBytes: 1_446_000, gzipBytes: 526_500 },
   views: {
     // Octy says why a turn failed and prepares a late start again (Pi host 10.27.1): Virtual loads
     // the lead turn modules, and measures 158,653 raw / 62,841 gzip.
     virtual: { rawBytes: 159_700, gzipBytes: 63_300 },
-    chat: { rawBytes: 355_000, gzipBytes: 136_900 },
+    chat: { rawBytes: 356_500, gzipBytes: 137_400 },
     appLibrary: { rawBytes: 17_800, gzipBytes: 6_490 },
-    devShell: { rawBytes: 544_700, gzipBytes: 202_600 },
-    devUtilityPanes: { rawBytes: 625_700, gzipBytes: 225_500 },
+    devShell: { rawBytes: 551_800, gzipBytes: 205_000 },
+    devUtilityPanes: { rawBytes: 635_500, gzipBytes: 228_900 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
-    devTerminal: { rawBytes: 1_185_300, gzipBytes: 379_600 },
-    devEditor: { rawBytes: 953_500, gzipBytes: 339_000 },
+    devTerminal: { rawBytes: 1_190_500, gzipBytes: 382_500 },
+    devEditor: { rawBytes: 962_500, gzipBytes: 342_200 },
     devLocationPane: { rawBytes: 19_100, gzipBytes: 8_100 },
   },
 }

@@ -549,6 +549,52 @@ describe('pull request read models', () => {
     expect(calls).toHaveLength(2)
   })
 
+  test('a conversation of more than fifty comments keeps its newest', async () => {
+    const comment = (id: string) => ({ ...threadNode().comments.nodes[0]!, id })
+    const { run } = harness((path, call) => {
+      if (path !== 'graphql' || !call.stdin) return undefined
+      const { query, variables } = JSON.parse(call.stdin)
+      if (query.includes('node(id: $id)')) {
+        const last = variables.after === 'c-2'
+        return json({
+          data: {
+            node: {
+              __typename: 'PullRequestReviewThread',
+              comments: {
+                pageInfo: { hasNextPage: !last, endCursor: last ? null : 'c-2' },
+                nodes: [comment(last ? 'C_3' : 'C_2')],
+              },
+            },
+          },
+        })
+      }
+      return json({
+        data: {
+          repository: {
+            pullRequest: {
+              timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              reviewThreads: {
+                nodes: [
+                  {
+                    ...threadNode(),
+                    comments: {
+                      pageInfo: { hasNextPage: true, endCursor: 'c-1' },
+                      nodes: [comment('C_1')],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      })
+    })
+    const page = valueOf<{ items: { comments: { id: string }[] }[] }>(
+      await run('dev.github.timeline', { pullRequestId: PR_ID })
+    )
+    expect(page.items[0]!.comments.map((entry) => entry.id)).toEqual(['C_1', 'C_2', 'C_3'])
+  })
+
   test('check logs are sanitised and tailed; non-Actions checks are typed', async () => {
     const { run, calls } = harness((path, call) => {
       if (path === 'repos/acme/widgets/actions/jobs/42/logs')

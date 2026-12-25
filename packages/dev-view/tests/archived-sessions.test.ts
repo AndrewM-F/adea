@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import type { DevCommand, Scope } from '@adea-ai/types/dev-runtime'
 import {
   archiveTimeText,
+  archivedProjectNames,
   archivedSessionOutcome,
   archivedSessionProjects,
   archivedWorkFolders,
@@ -95,6 +96,7 @@ test('the client lists, deletes and restores over the runtime and bumps the revi
     displayName: 'Try sandbox',
     executionMode: 'sandbox',
     branch: 'adea/brave-otter',
+    folderPath: '/work/adea/.adea/worktrees/brave-otter',
   }
   const runtime: DevRuntimeService = {
     state: () => ({ status: 'ready' }),
@@ -161,6 +163,7 @@ test('the client lists, deletes and restores over the runtime and bumps the revi
       generation: 3,
       worktreeId: 'w2',
       branch: 'adea/brave-otter',
+      projectFolder: 'adea',
     },
   ])
   expect([...(await client.branches())]).toEqual([
@@ -175,6 +178,15 @@ test('the client lists, deletes and restores over the runtime and bumps the revi
   await client.restore(listed[0]!)
   expect(commands.at(-1)?.operation).toBe('dev.session.unarchive')
   expect(archivedSessionsRevision()).toBe(before + 2)
+})
+
+test('a removed project goes by the folder its sessions worked in', () => {
+  const listed = [
+    { ...items[0]!, projectId: 'gone', projectFolder: 'shop' },
+    { ...items[0]!, id: 'other', projectId: 'p-adea', projectFolder: 'adea-checkout' },
+  ]
+  const all = archivedProjectNames(listed, new Map([['p-adea', 'Adea']]))
+  expect([all.get('gone'), all.get('p-adea')]).toEqual(['shop', 'Adea'])
 })
 
 test('search matches a branch, and an outcome names only a session that did not just stop', () => {
@@ -307,6 +319,18 @@ test('the work line names the handoff folder and keeps a worktree branch', () =>
   )
   expect(archivedWorkLine([{ state: 'unknown', environment: 'worktree' }])).toBe(
     "Its worktree can't be read, so its work can't be counted. ADEA keeps the worktree until its work is saved."
+  )
+  const kept = { state: 'read', uncommitted: 0, untracked: 0, commits: 0 } as const
+  expect(archivedWorkLine([{ ...kept, keptAt: '/repo/.adea/worktrees/a' }])).toBe(
+    "This can't be undone. The worktree at /repo/.adea/worktrees/a stays."
+  )
+  expect(
+    archivedWorkLine([
+      { ...kept, untracked: 1, savedTo: '/saved', keptAt: '/repo/.adea/worktrees/a' },
+      { ...kept, keptAt: '/repo/.adea/worktrees/b' },
+    ])
+  ).toBe(
+    'Removes 1 untracked file from the sandbox. ADEA saves them to /saved first. 2 worktrees stay in /repo/.adea/worktrees.'
   )
   expect(
     archivedWorkFolders([

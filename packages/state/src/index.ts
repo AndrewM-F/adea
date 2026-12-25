@@ -381,6 +381,17 @@ export const workspaceStore = {
   },
 }
 
+// Under 48rem the sidebar is a sheet over the page, which a narrowed window closes. A window made
+// wide again gets back the sidebar it had: this listener is added before any sidebar's own, so it
+// still sees it open.
+if (typeof window !== 'undefined') {
+  let openWhenWide = false
+  window.matchMedia('(min-width: 48rem)').addEventListener?.('change', (event) => {
+    if (!event.matches) openWhenWide = workspaceStore.snapshot().mobileSidebarOpen
+    else if (openWhenWide) workspaceStore.getState().setMobileSidebarOpen(true)
+  })
+}
+
 /** Selects one field (or derived value) from the workspace store. */
 export function useWorkspaceState<T>(selector: (state: WorkspaceState) => T): Accessor<T> {
   return createMemo(() => selector(state))

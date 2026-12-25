@@ -73,6 +73,8 @@ test('a GitLab remote gets a Merge request section, a draft MR and a server reba
 test('Push on a GitLab remote is a plain git push bound to the worktree', async ({ page }) => {
   const pane = await mountPane(page)
   await expect(pane.getByRole('button', { name: 'Merge request', exact: true })).toBeVisible()
+  // The pane plans a push by itself to see whether the branch is on the remote already.
+  const before = (await calls(page)).length
   await pane.getByRole('button', { name: 'Publish Branch', exact: true }).click()
   await pane.getByRole('button', { name: 'Confirm push' }).click()
   await expect(
@@ -80,8 +82,10 @@ test('Push on a GitLab remote is a plain git push bound to the worktree', async 
       .getByRole('region', { name: 'Notifications' })
       .getByText('Pushed fix/gitlab-merge-requests.', { exact: true })
   ).toBeVisible()
-  const pushes = (await calls(page)).filter((call) => call.operation.startsWith('dev.git.push'))
-  expect(pushes.map((call) => [call.operation, call.resource])).toEqual([
+  const pushes = (await calls(page))
+    .slice(before)
+    .filter((call) => call.operation.startsWith('dev.git.push'))
+  expect(pushes.slice(0, 2).map((call) => [call.operation, call.resource])).toEqual([
     ['dev.git.pushPlan', 'worktree'],
     ['dev.git.pushCommit', 'worktree'],
   ])

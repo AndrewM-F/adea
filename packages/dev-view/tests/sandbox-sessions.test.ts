@@ -372,9 +372,11 @@ describe('a sandbox that comes back after it stopped', () => {
     expect(cameBack(restartContext('s1', 'unknown'))).toBe(false)
     expect(cameBack(restartContext('s1', 'ready'))).toBe(true)
     expect(cameBack(restartContext('s1', 'ready'))).toBe(false)
-    // A stopped session left for another ready one does not relaunch the other's panes.
+    // Left for another ready one while it restarts: that one keeps its panes, and the restarted
+    // one gets new ones once it is shown again.
     expect(cameBack(restartContext('s1', 'stopped'))).toBe(false)
     expect(cameBack(restartContext('s2', 'ready'))).toBe(false)
+    expect(cameBack(restartContext('s1', 'ready'))).toBe(true)
     expect(cameBack(restartContext('s1', 'ready'))).toBe(false)
     expect(cameBack(undefined)).toBe(false)
   })

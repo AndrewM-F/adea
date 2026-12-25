@@ -55,7 +55,12 @@ export type GitButlerMetricsChoice = (typeof gitButlerMetricsChoices)[number]
 export const gitButlerInstallSources = ['installer', 'flathub'] as const
 export type GitButlerInstallSource = (typeof gitButlerInstallSources)[number]
 
-export type GitButlerSessionBranch = Readonly<{ sessionId: string; branch: string }>
+export type GitButlerSessionBranch = Readonly<{
+  sessionId: string
+  branch: string
+  /** Why the last turn's work, or part of it, is not on the branch. Absent once a commit lands. */
+  problem?: string
+}>
 
 export type GitButlerState = Readonly<{
   gitbutler: GitButlerInstallation
@@ -155,10 +160,11 @@ export function decodeGitButlerState(value: unknown, path = 'reply.value'): GitB
   item.sessionBranches.forEach((entry, index) => {
     const at = `${path}.sessionBranches[${index}]`
     const branch = record(entry, at)
-    exactKeys(branch, ['sessionId', 'branch'], [], at)
+    exactKeys(branch, ['sessionId', 'branch'], ['problem'], at)
     stringValue(branch.sessionId, `${at}.sessionId`, 1, 256)
     if (typeof branch.branch !== 'string' || !BRANCH.test(branch.branch))
       fail(`${at}.branch`, 'expected a branch name')
+    if (branch.problem !== undefined) stringValue(branch.problem, `${at}.problem`, 1, 500)
   })
   return value as GitButlerState
 }

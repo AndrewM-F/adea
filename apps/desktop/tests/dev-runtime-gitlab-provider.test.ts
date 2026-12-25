@@ -893,7 +893,11 @@ describe('merge request read models', () => {
       id: `gid://gitlab/Discussion/abcdef012345678${id}`,
       resolved: false,
       resolvable: true,
-      notes: { nodes: [note(id, 'Why?', { position: position(headSha) })] },
+      notes: {
+        // The second holds more notes than a page: it is read whole.
+        pageInfo: { hasNextPage: id === 2 },
+        nodes: [note(id, 'Why?', { position: position(headSha) })],
+      },
     })
     const { run } = harness(
       baseResponder((path, call) => {
@@ -933,15 +937,25 @@ describe('merge request read models', () => {
                   head_sha: MOVED,
                 },
               },
+              {
+                id: 9,
+                body: 'Because.',
+                system: false,
+                created_at: NOW,
+                resolvable: true,
+                resolved: false,
+                author: { username: 'mika' },
+              },
             ],
           })
         return undefined
       })
     )
-    const page = valueOf<{ items: { outdated: boolean }[] }>(
+    const page = valueOf<{ items: { outdated: boolean; comments: { body: string }[] }[] }>(
       await run('dev.gitlab.timeline', { pullRequestId: MR_ID })
     )
     expect(page.items.map((item) => item.outdated)).toEqual([false, true])
+    expect(page.items[1]!.comments.map((comment) => comment.body)).toEqual(['Why?', 'Because.'])
     // The same thread, read back after a write on it.
     expect(
       valueOf<{ outdated: boolean }>(

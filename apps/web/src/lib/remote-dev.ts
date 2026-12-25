@@ -685,6 +685,8 @@ export type RemoteStart = Readonly<{
   prompt?: string
   /** The same for a start tried again after a lost answer: the machine then makes one session. */
   requestKey: string
+  /** The machine refused what runs in it and the session was taken back: `requestKey` is spent. */
+  onTakenBack?: () => void
 }>
 
 /** The terminal a session opens with until the phone's own size reaches it. */
@@ -722,11 +724,48 @@ async function createRemoteWorktree(
   return worktree.id
 }
 
+/** Refusals that leave open whether the machine did the work: nothing is taken back after one. */
+const UNSETTLED = new Set([
+  'already_completed',
+  'corrupt_state',
+  'delivery_ambiguous',
+  'remote_unavailable',
+  'timeout',
+  'unavailable',
+])
+
+/**
+ * Takes back a session whose agent or shell the machine refused to start, so a try leaves no empty
+ * session there. One in a worktree that was there before is removed only while another session uses
+ * that worktree: deleting its last session would remove the worktree too.
+ */
+async function discardRefusedSession(
+  link: AccountPeerLink,
+  machine: Pick<RemoteDevMachine, 'machineId' | 'name'>,
+  start: RemoteStart,
+  session: Pick<RuntimeSession, 'id' | 'generation' | 'worktreeId'>
+): Promise<void> {
+  if (!start.newWorktree && !start.checkout.primary) {
+    const listed = await askAll<LocalRuntimeSession>(link, machine, 'dev.session.list')
+    if (!listed.some((one) => one.id !== session.id && one.worktreeId === session.worktreeId))
+      return
+  }
+  for (const operation of ['dev.session.archive', 'dev.session.delete'] as const) {
+    await askRemote(link, machine, {
+      v: 1,
+      operation,
+      body: { runtimeSessionId: session.id, expectedGeneration: session.generation },
+      resource: { kind: 'runtime_session', id: session.id, generation: session.generation },
+    })
+    start.onTakenBack?.()
+  }
+}
+
 /**
  * Starts a session on the machine in a checkout or a new worktree, and what runs in it: an agent
  * in a terminal, with the first prompt when one was written, or a plain shell. Each step is the
  * machine's own operation, checked there against this browser's grant; the launch names the
- * generation the create answered with.
+ * generation the create answered with. A refused launch takes its session back.
  */
 export async function startRemoteSession(
   workspaceId: string,
@@ -753,8 +792,14 @@ export async function startRemoteSession(
   })
   // An earlier try made this session and started what runs in it; only its answer was lost.
   if (created.lifecycle !== 'preparing') return { runtimeSessionId: created.id }
+  const launch = (request: PeerDevRequest) =>
+    askRemote(link, machine, request).catch(async (error: unknown) => {
+      if (error instanceof RemoteDevError && error.code && !UNSETTLED.has(error.code))
+        await discardRefusedSession(link, machine, start, created).catch(() => undefined)
+      throw error
+    })
   if (!agent) {
-    await askRemote(link, machine, {
+    await launch({
       v: 1,
       operation: 'dev.terminal.create',
       body: { runtimeSessionId: created.id, worktreeId, ...START_SIZE },
@@ -762,7 +807,7 @@ export async function startRemoteSession(
     return { runtimeSessionId: created.id }
   }
   const text = start.prompt?.trim()
-  await askRemote(link, machine, {
+  await launch({
     v: 1,
     operation:
       typeof wanted === 'object' ? 'dev.session.launchHarness' : 'dev.session.launchDefault',

@@ -1248,6 +1248,24 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   // ─── Runtime reads ────────────────────────────────────────────────────────
   const gitButlerRead = createLatest()
+  // An agent's turn whose work GitButler would not commit: said once, by session and reason.
+  let toldProblems = new Set<string>()
+  const tellGitButlerProblems = (state: GitButlerState) => {
+    const now = new Set<string>()
+    for (const { sessionId, problem } of state.sessionBranches) {
+      if (problem === undefined) continue
+      const key = `${sessionId}\n${problem}`
+      now.add(key)
+      if (toldProblems.has(key)) continue
+      const title = props.bindings
+        .flatMap((binding) => binding.sessions)
+        .find((session) => session.id === sessionId)?.title
+      toast.warning(`${title || 'A session'} has work GitButler did not commit`, {
+        description: problem,
+      })
+    }
+    toldProblems = now
+  }
   const readGitButler = async (): Promise<GitButlerState | undefined> => {
     const scope = props.scope
     if (!production() || !scope) return undefined
@@ -1279,6 +1297,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       setGitButler(next)
       setGitButlerSettled(true)
       rememberGitButlerState(props.scope, next)
+      tellGitButlerProblems(next)
     })
   )
 

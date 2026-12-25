@@ -152,7 +152,8 @@ export function hasArchivedWork(work: RuntimeSessionWork | undefined): boolean {
  * What a delete takes out of a sandbox or a worktree, in one line for its confirmation (#336 Q18,
  * Q32): uncommitted and untracked files and a sandbox's commits. ADEA saves them before the
  * sandbox or worktree goes, so the line names the folder. A worktree's branch stays, with its
- * commits. Undefined when nothing would be taken.
+ * commits, and so does the worktree a sandbox was started from. Undefined when nothing would be
+ * taken or left behind.
  */
 export function archivedWorkLine(
   works: readonly (RuntimeSessionWork | undefined)[]
@@ -182,7 +183,8 @@ export function archivedWorkLine(
     ...(untracked ? [count(untracked, 'untracked file')] : []),
     ...(commits ? [count(commits, 'commit')] : []),
   ]
-  if (parts.length === 0) return undefined
+  const stays = keptWorktrees(read)
+  if (parts.length === 0) return stays ? `This can't be undone. ${stays}` : undefined
   const list =
     parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
   const withWork = read.filter(hasArchivedWork)
@@ -197,7 +199,18 @@ export function archivedWorkLine(
     ? ' The branch and its commits stay.'
     : ''
   const names = namedFiles(withWork, uncommitted + untracked)
-  return `Removes ${list} from ${environmentNoun(withWork)}${names ? `: ${names}` : ''}. ${saved}${branch}`
+  return `Removes ${list} from ${environmentNoun(withWork)}${names ? `: ${names}` : ''}. ${saved}${branch}${stays ? ` ${stays}` : ''}`
+}
+
+/** Which worktrees the delete leaves behind, and where. */
+function keptWorktrees(
+  works: readonly Extract<RuntimeSessionWork, { state: 'read' }>[]
+): string | undefined {
+  const kept = [...new Set(works.flatMap((work) => work.keptAt ?? []))]
+  if (kept.length === 0) return undefined
+  return kept.length === 1
+    ? `The worktree at ${kept[0]} stays.`
+    : `${kept.length} worktrees stay in ${commonFolder(kept)}.`
 }
 
 /** How many files a delete's confirm names before it says how many more (#344 Q18). */
@@ -359,6 +372,18 @@ export function groupArchivedSessions(
       ? kept
       : group
   })
+}
+
+/** `names`, and for a project they lack (it was removed) the folder its sessions worked in. */
+export function archivedProjectNames(
+  items: readonly ArchivedSessionSummary[],
+  names: DevProjectNames
+): DevProjectNames {
+  const merged = new Map(names)
+  for (const item of items)
+    if (item.projectFolder && !merged.has(item.projectId))
+      merged.set(item.projectId, item.projectFolder)
+  return merged
 }
 
 /** The projects the archive holds, for the project filter. */

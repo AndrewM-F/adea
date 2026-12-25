@@ -4,10 +4,10 @@
  * narrow by text, author, reviewer, label, and agent authorship. Each row's
  * single action routes or opens the matching confirmation.
  */
-import type { GitHubPullRequestSummary } from '@adea-ai/types/dev-runtime'
 import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   DropdownMenu,
@@ -35,11 +35,10 @@ import { type JSX } from '@solidjs/web'
 import { Dynamic } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
-import { errorText } from '../client'
+import { errorText, readRequestPages } from '../client'
 import { prRef, relativeTime, shortSha } from '../model/format'
 import {
   classifyPullRequest,
-  emptyInboxFilter,
   filterOptions,
   filterPullRequests,
   groupInbox,
@@ -47,6 +46,7 @@ import {
   rowActionLabel,
   type InboxFilter,
   type InboxGroup,
+  type InboxScope,
 } from '../model/inbox'
 import { keepEqual } from '../model/keep-equal'
 import { checksFacet, reviewFacet } from '../model/status'
@@ -55,8 +55,6 @@ import { termsFor, type PullRequestView, type RowAction } from '../model/types'
 import type { SourceControlState } from '../state'
 import type { AppActions } from './actions'
 import { ChangeCounts, FacetChip, LoadingRows, Person, RollupChip, StateMessage } from './bits'
-
-type Scope = 'inbox' | 'open' | 'merged' | 'closed'
 
 const actionVariant: Record<RowAction, 'success' | 'outline' | 'ghost'> = {
   merge: 'success',
@@ -227,8 +225,14 @@ export function ProjectInbox(props: {
   state: SourceControlState
   actions: AppActions
 }): JSX.Element {
-  const [scope, setScope] = createSignal<Scope>('inbox')
-  const [filter, setFilter] = createSignal<InboxFilter>(emptyInboxFilter)
+  // Held by the app's state: opening a pull request takes this list off the screen.
+  const view = () => props.state.inboxView(props.project.repoId)
+  const scope = () => view().scope
+  const setScope = (next: InboxScope) =>
+    props.state.setInboxView(props.project.repoId, { scope: next, historyPages: 1 })
+  const filter = () => view().filter
+  const setFilter = (update: (current: InboxFilter) => InboxFilter) =>
+    props.state.setInboxView(props.project.repoId, { filter: update(filter()) })
   const entry = () => props.state.pulls().get(props.project.repoId)
   const terms = () => termsFor(props.project.provider)
   const meta = () => props.state.repoMeta().get(props.project.repoId)
@@ -237,14 +241,16 @@ export function ProjectInbox(props: {
   const [history, { refetch: refetchHistory }] = createReadResource(
     () =>
       scope() === 'merged' || scope() === 'closed'
-        ? { repoId: props.project.repoId, state: scope() }
+        ? { repoId: props.project.repoId, state: scope(), pages: view().historyPages }
         : undefined,
     async (source) => {
-      const page = await props.state.client.summaries(
+      const { items, more } = await readRequestPages(
+        props.state.client,
         source.repoId,
-        source.state as 'merged' | 'closed'
+        source.state as 'merged' | 'closed',
+        source.pages
       )
-      return page.items.map((pr: GitHubPullRequestSummary) => props.state.link(pr))
+      return { items: items.map((pr) => props.state.link(pr)), more }
     },
     { identity: (source) => `${source.repoId}\n${source.state}` }
   )
@@ -253,7 +259,23 @@ export function ProjectInbox(props: {
     const { text, author, reviewer, label, agentsOnly } = filter()
     return Boolean(text || author || reviewer || label || agentsOnly)
   }
-  const scoped = () => (scope() === 'merged' || scope() === 'closed' ? (history() ?? []) : open())
+  const past = () => scope() === 'merged' || scope() === 'closed'
+  const scoped = () => (past() ? (history()?.items ?? []) : open())
+  const [readingOlder, setReadingOlder] = createSignal(false)
+  /** Older ones the provider holds and this list does not. */
+  const older = () => (past() ? history()?.more : entry()?.more) === true
+  const showOlder = async () => {
+    if (past()) {
+      props.state.setInboxView(props.project.repoId, { historyPages: view().historyPages + 1 })
+      return
+    }
+    setReadingOlder(true)
+    try {
+      await props.state.loadOlder(props.project.repoId)
+    } finally {
+      setReadingOlder(false)
+    }
+  }
   const listed = createMemo(() => filterPullRequests(scoped(), filter()))
   const options = createMemo(() => filterOptions(scoped()))
   // Kept where unchanged: rebuilt groups and rows redrew every row on each
@@ -307,7 +329,7 @@ export function ProjectInbox(props: {
       </div>
 
       <div class="dev-scm-toolbar">
-        <Tabs value={scope()} onChange={(value) => setScope(value as Scope)}>
+        <Tabs value={scope()} onChange={(value) => setScope(value as InboxScope)}>
           <TabsList appearance="segmented" scrollable aria-label={`${terms().Noun} scope`}>
             <TabsTrigger appearance="segmented" value="inbox">
               Inbox
@@ -373,9 +395,7 @@ export function ProjectInbox(props: {
           </StateMessage>
         </Show>
         <Show
-          when={
-            scope() === 'merged' || scope() === 'closed' ? !history.loading : entry() !== undefined
-          }
+          when={past() ? !history.loading || history() !== undefined : entry() !== undefined}
           fallback={<LoadingRows label={`Loading ${terms().nouns}`} />}
         >
           <Show when={history.error && (scope() === 'merged' || scope() === 'closed')}>
@@ -471,6 +491,20 @@ export function ProjectInbox(props: {
                   )}
                 </For>
               </Show>
+            </div>
+          </Show>
+          <Show when={older()}>
+            <div class="flex justify-center p-4">
+              <ActionButton
+                type="button"
+                variant="outline"
+                size="sm"
+                busy={readingOlder() || history.loading}
+                busyLabel="Loading"
+                onClick={() => void showOlder()}
+              >
+                Show older {terms().nouns}
+              </ActionButton>
             </div>
           </Show>
         </Show>

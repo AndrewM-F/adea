@@ -50,7 +50,7 @@
 //   cannot be reached through them; that is reported (`loopback_only`) so the person can bind it
 //   to 0.0.0.0.
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 
@@ -909,6 +909,14 @@ function unsavedRef(name: string): string {
 /** Whether the guest works on its own clone of the project, which this computer reads back from. */
 function hasOwnClone(record: SandboxRecord): boolean {
   return record.source === 'clone' || record.worktreeSync === true
+}
+
+const NO_WORK: SessionWorkState = {
+  dirty: false,
+  unpushed: false,
+  uncommitted: 0,
+  untracked: 0,
+  commits: 0,
 }
 
 /** Whether the guest works in a folder of this computer: deleting the sandbox loses nothing. */
@@ -2997,13 +3005,14 @@ export function createSandboxExecutionProvider(
       return afterCurrent(context.sessionId, async () => {
         let record = requireRecord(context)
         if (!record.guestPath) return undefined
+        // The host worktree of a `worktree` session outlives it: the delete says where it stays.
+        const worktree = record.worktreePath
+        const stays = worktree && existsSync(worktree) ? { keptAt: worktree } : {}
         // A folder on this computer keeps its files when the sandbox goes.
-        if (isHostBacked(record))
-          return { dirty: false, unpushed: false, uncommitted: 0, untracked: 0, commits: 0 }
+        if (isHostBacked(record)) return { ...NO_WORK, ...stays }
         const entry = await listed(record.name)
         // Gone already: nothing in it to lose.
-        if (entry === 'missing')
-          return { dirty: false, unpushed: false, uncommitted: 0, untracked: 0, commits: 0 }
+        if (entry === 'missing') return { ...NO_WORK, ...stays }
         if (entry === 'unknown') return undefined
         const wasRunning = entry.state === 'running'
         // Exec starts a stopped sandbox; it is stopped again after the read.
@@ -3023,7 +3032,7 @@ export function createSandboxExecutionProvider(
         if (!work || !more) return undefined
         const { untrackedPaths: _paths, ...state } = work
         const commits = (kept ? 0 : work.commits) + more.others
-        return { ...state, commits, unpushed: commits > 0 }
+        return { ...state, ...stays, commits, unpushed: commits > 0 }
       })
     },
 

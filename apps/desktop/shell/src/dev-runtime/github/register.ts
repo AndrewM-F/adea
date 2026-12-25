@@ -54,7 +54,7 @@ import {
 } from '../connections/transport-env'
 import { isBranchName } from '../git/branch-name'
 import { createDurableJsonStore } from '../host-store'
-import { GIT_CHILD_TIMEOUT_MS, runGit } from '../worktrees/git-run'
+import { GIT_CHILD_TIMEOUT_MS, GIT_HOOKED_TIMEOUT_MS, runGit } from '../worktrees/git-run'
 import {
   applyDraftState,
   createCollaborationHandlers,
@@ -1261,7 +1261,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       })
       const pushed = await runGit(args, {
         cwd: worktree.canonicalRoot,
-        timeoutMs: GIT_CHILD_TIMEOUT_MS,
+        timeoutMs: GIT_HOOKED_TIMEOUT_MS,
         maxOutputBytes: 1024 * 1024,
         ...(pushEnv ? { env: pushEnv } : {}),
       }).catch((error: unknown) => ({ stdout: '', exitCode: 128, stderr: String(error) }))

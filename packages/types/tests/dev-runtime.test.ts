@@ -172,7 +172,8 @@ describe('Dev Runtime operation registry', () => {
     // Direct placement and preview add four peer operations.
     // Steering a running turn (adea#451) adds dev.session.steer.
     // Harness questions (adea#504) add dev.session.answerHarnessQuestion.
-    expect(devOperations).toHaveLength(360)
+    // Starting a repository in a plain folder adds dev.repo.initialize.
+    expect(devOperations).toHaveLength(361)
     expect(devOperations).toEqual(
       expect.arrayContaining([
         'dev.peer.placementPlan',

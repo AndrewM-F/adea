@@ -8,6 +8,8 @@ import { NAMED_KEY_DEFINITIONS, printableKeyCode } from './chrome-pipe'
 const COORDINATE_MAX = 4096
 const WHEEL_DELTA_MAX = 10_000
 const TEXT_MAX = 4096
+const COMPOSE_MAX = 512
+const CREDENTIAL_MAX = 512
 /** Events one batch may carry; the pane splits a longer run into several batches. */
 export const INPUT_BATCH_EVENTS_MAX = 64
 
@@ -34,6 +36,10 @@ export type LaneInputEvent =
       location: number
     }>
   | Readonly<{ t: 'text'; text: string }>
+  /** Text an input method is still composing (an empty one gives it up); `text` commits it. */
+  | Readonly<{ t: 'compose'; text: string }>
+  /** The person's answer to a page that asked for a name and password. */
+  | Readonly<{ t: 'sign-in'; id: string; username: string; password: string }>
   | Readonly<{ t: 'copy'; id: number; cut: boolean }>
   | Readonly<{ t: 'popup'; id: string; choice: unknown }>
 
@@ -103,6 +109,19 @@ export function parseLaneInputEvent(value: unknown): LaneInputEvent | undefined 
       const text = shortText(event.text, TEXT_MAX)
       return text ? { t: 'text', text } : undefined
     }
+    case 'compose':
+      return typeof event.text === 'string' && event.text.length <= COMPOSE_MAX
+        ? { t: 'compose', text: event.text }
+        : undefined
+    case 'sign-in':
+      return typeof event.id === 'string' &&
+        /^s\d{1,9}$/.test(event.id) &&
+        typeof event.username === 'string' &&
+        event.username.length <= CREDENTIAL_MAX &&
+        typeof event.password === 'string' &&
+        event.password.length <= CREDENTIAL_MAX
+        ? { t: 'sign-in', id: event.id, username: event.username, password: event.password }
+        : undefined
     case 'copy':
       return {
         t: 'copy',
@@ -255,6 +274,15 @@ export function cdpInputFor(
         },
       }
     }
+    case 'compose':
+      return {
+        method: 'Input.imeSetComposition',
+        params: {
+          text: event.text,
+          selectionStart: event.text.length,
+          selectionEnd: event.text.length,
+        },
+      }
     case 'text':
       return { method: 'Input.insertText', params: { text: event.text } }
     default:

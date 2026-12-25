@@ -261,8 +261,10 @@ test('Confirm push pushes only the branch it was asked for', async () => {
   await pane.shown('branch-c')
   publish()!.click()
   await promisesSettled()
-  expect(pane.calls.filter((call) => call.operation.endsWith('.pushPlan'))).toEqual([])
+  expect(pane.calls.filter((call) => call.operation === 'dev.github.pushPlan')).toEqual([])
   publish()!.click()
   await promisesSettled()
-  expect(pane.calls.find((call) => call.operation.endsWith('.pushPlan'))?.body.ref).toBe('branch-c')
+  expect(pane.calls.find((call) => call.operation === 'dev.github.pushPlan')?.body.ref).toBe(
+    'branch-c'
+  )
 })

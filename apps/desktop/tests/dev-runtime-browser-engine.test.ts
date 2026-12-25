@@ -11,7 +11,7 @@ import {
   type BrowserWebView,
   type BrowserWebViewFactory,
 } from '../shell/src/dev-runtime/browser/engine'
-import { LANE_AGENT_WORLD } from '../shell/src/dev-runtime/browser/lane-agent'
+import { LANE_AGENT_BINDING, LANE_AGENT_WORLD } from '../shell/src/dev-runtime/browser/lane-agent'
 import { queueCdp } from '../shell/src/dev-runtime/browser/webview-host'
 import { desktopDataDir } from '../shell/src/desktop-profile'
 import {
@@ -318,6 +318,7 @@ describe('live Bun WebView/CDP browser engine', () => {
       'Fetch.enable',
       'Browser.setDownloadBehavior',
       'Runtime.addBinding',
+      'Page.addScriptToEvaluateOnNewDocument',
       'Page.addScriptToEvaluateOnNewDocument',
       'Log.enable',
       'Page.setInterceptFileChooserDialog',
@@ -1663,6 +1664,124 @@ describe('the lane fast path', () => {
     ])
   })
 
+  test("a page's own copy reaches the pane only after the person pressed something", async () => {
+    let at = 1_000_000
+    const { view, send, controls } = await live({ now: () => at })
+    view.emit('Runtime.executionContextCreated', {
+      context: { id: 9, name: LANE_AGENT_WORLD, auxData: { frameId: 'root-frame' } },
+    })
+    const copies = (text: string) =>
+      view.emit('Runtime.bindingCalled', {
+        name: LANE_AGENT_BINDING,
+        executionContextId: 9,
+        payload: JSON.stringify({ kind: 'copied', text }),
+      })
+    copies('taken alone')
+    send({
+      kind: 'batch',
+      seq: 1,
+      events: [{ t: 'down', x: 1, y: 1, button: 0, b: 1, n: 1, m: 0 }],
+    })
+    await tick()
+    copies('a'.repeat(100_000))
+    at += 6000
+    copies('too late')
+    const parts = controls().filter((message) => message.kind === 'copied')
+    expect(parts.length).toBeGreaterThan(1)
+    expect(parts.map((part) => part.text).join('')).toBe('a'.repeat(100_000))
+  })
+
+  test('a page that wants a name and password asks the person, and says when it was wrong', async () => {
+    const { view, send, controls } = await live()
+    const challenge = (requestId: string) =>
+      view.emit('Fetch.authRequired', {
+        requestId,
+        resourceType: 'Document',
+        request: { url: 'https://example.test/' },
+        authChallenge: { origin: 'https://example.test', scheme: 'basic', realm: 'Staff' },
+      })
+    const answers = () =>
+      view.cdpCalls
+        .filter((call) => call.method === 'Fetch.continueWithAuth')
+        .map((call) => call.params?.authChallengeResponse)
+    const asked = () => controls().filter((message) => message.kind === 'sign-in')
+    challenge('a1')
+    // Nothing waits on the person: the load ends, and the answer loads the page again.
+    expect(answers()).toEqual([{ response: 'CancelAuth' }])
+    expect(asked()).toEqual([
+      {
+        kind: 'sign-in',
+        id: 's1',
+        origin: 'https://example.test',
+        realm: 'Staff',
+        wrong: false,
+      },
+    ])
+    // An answer to another question is not used.
+    send({
+      kind: 'batch',
+      seq: 1,
+      events: [{ t: 'sign-in', id: 's9', username: 'x', password: 'x' }],
+    })
+    await tick()
+    expect(view.cdpCalls.some((call) => call.method === 'Page.reload')).toBe(false)
+    send({
+      kind: 'batch',
+      seq: 2,
+      events: [{ t: 'sign-in', id: 's1', username: 'me', password: 'no' }],
+    })
+    await tick()
+    expect(view.cdpCalls.some((call) => call.method === 'Page.reload')).toBe(true)
+    challenge('a2')
+    expect(answers().at(-1)).toEqual({
+      response: 'ProvideCredentials',
+      username: 'me',
+      password: 'no',
+    })
+    // Asked again: it was wrong, and is not sent a second time.
+    challenge('a3')
+    expect(answers().at(-1)).toEqual({ response: 'CancelAuth' })
+    expect(asked().at(-1)).toMatchObject({ id: 's2', wrong: true })
+  })
+
+  test('text being composed is shown in the page, and committed when it is done', async () => {
+    const { view, send } = await live()
+    send({
+      kind: 'batch',
+      seq: 1,
+      events: [
+        { t: 'compose', text: 'にほ' },
+        { t: 'text', text: '日本' },
+      ],
+    })
+    await tick()
+    expect(
+      view.cdpCalls.filter((call) => /imeSetComposition|insertText/.test(call.method))
+    ).toEqual([
+      {
+        method: 'Input.imeSetComposition',
+        params: { text: 'にほ', selectionStart: 2, selectionEnd: 2 },
+      },
+      { method: 'Input.insertText', params: { text: '日本' } },
+    ])
+  })
+
+  test('cookies held for a lane go into its browser as it starts', async () => {
+    const cookie = {
+      domain: 'example.test',
+      name: 'sid',
+      value: '7',
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      sameSite: 'lax' as const,
+    }
+    const { view } = await live({ startCookies: () => [cookie] })
+    expect(view.cdpCalls.filter((call) => call.method === 'Network.setCookie')).toMatchObject([
+      { params: { name: 'sid', value: '7', url: 'https://example.test/' } },
+    ])
+  })
+
   test("a page's JS error, 404 and console call reach the lane diagnostics", async () => {
     const seen: {
       laneId: string
@@ -1864,6 +1983,7 @@ describe('the lane fast path', () => {
     expect(methodsIn('oopif-1')).toEqual([
       'Page.enable',
       'Runtime.addBinding',
+      'Page.addScriptToEvaluateOnNewDocument',
       'Page.addScriptToEvaluateOnNewDocument',
       'Runtime.enable',
       'DOM.enable',

@@ -1035,7 +1035,11 @@ describe('a worktree sandbox keeps its host worktree on its commits', () => {
     store.put(before)
     const at = head()
     made.noteHead('session-1', commit('one\n'))
-    expect(await made.workBeforeDelete(context)).toMatchObject({ commits: 0, uncommitted: 0 })
+    expect(await made.workBeforeDelete(context)).toMatchObject({
+      commits: 0,
+      uncommitted: 0,
+      keptAt: store.get('session-1')!.worktreePath,
+    })
     await made.remove(context)
     expect(head()).toBe(at)
     expect(sbx.guestScripts.some((entry) => entry.script.includes('format-patch'))).toBe(false)

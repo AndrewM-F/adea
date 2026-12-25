@@ -9,7 +9,11 @@ import {
   PEER_PLACEMENT_MAX_QUEUE,
   PEER_PLACEMENT_PREPARING_WEIGHT,
 } from '../../../../../../packages/types/src/peer-dev'
-import { readMachineStats, type MachineStats } from '../resources/machine-inventory'
+import {
+  readMachineStats,
+  readMacMemoryFree,
+  type MachineStats,
+} from '../resources/machine-inventory'
 import { runGit } from '../worktrees/git-run'
 import { identityOfPath, sameIdentity } from '../worktrees/identity'
 import type { WorktreeRecord } from '../worktrees/service'
@@ -165,7 +169,7 @@ export function createPlacementObserver(input: PlacementInput) {
       const observedAt = new Date().toISOString()
       const statsBefore = readStats(cwd)
       const opts = { cwd, ...GIT_OPTIONS }
-      const [origin, branch, top, modes] = await Promise.all([
+      const [origin, branch, top, modes, macMemoryFree] = await Promise.all([
         runGit(['config', '--local', '--get-all', 'remote.origin.url'], opts),
         runGit(
           [
@@ -186,6 +190,7 @@ export function createPlacementObserver(input: PlacementInput) {
         }),
         runGit(['rev-parse', '--show-toplevel', '--git-common-dir'], opts),
         input.modes(),
+        input.machineStats ? undefined : readMacMemoryFree(),
         delay(150),
       ])
       if (!branch) return { status: 409, body: { code: 'checkout_not_equivalent' } }
@@ -245,7 +250,7 @@ export function createPlacementObserver(input: PlacementInput) {
             before && after
               ? usedPermille(after.total - before.total, after.idle - before.idle)
               : undefined,
-          memory: usedPermille(stats.memoryTotalBytes, stats.memoryFreeBytes),
+          memory: usedPermille(stats.memoryTotalBytes, macMemoryFree ?? stats.memoryFreeBytes),
           disk: usedPermille(stats.disk?.totalBytes, stats.disk?.freeBytes),
         },
       }

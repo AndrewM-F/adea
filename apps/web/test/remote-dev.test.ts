@@ -11,6 +11,7 @@ import {
   remoteDevApprovals,
   remoteDevCheckouts,
   remoteDevSessions,
+  startRemoteSession,
   STALE_AFTER_MS,
 } from '../src/lib/remote-dev'
 
@@ -233,4 +234,79 @@ test('a machine with more worktrees than one page holds shows them all, without 
   const checkouts = await readRemoteCheckouts('w', { machineId: 'account:n', name: 'Studio' })
   expect(checkouts).toHaveLength(120)
   expect(checkouts.some((checkout) => checkout.worktreeId === 'wt-229')).toBe(true)
+})
+
+const ok = (value: unknown) => ({ kind: 'answered', status: 200, body: { ok: true, value } })
+
+/** Starts a shell in a checkout on a machine that answers the launch with `code`. */
+async function refusedStart(input: { code: string; primary: boolean; others?: string[] }) {
+  const asked: string[] = []
+  await mock.module('@adea-ai/workspace-ui/machine-relay', () => ({
+    createAccountPeerLink: async () => ({
+      machines: async () => [],
+      send: async (_machineId: string, request: { operation: string }) => {
+        asked.push(request.operation)
+        if (request.operation === 'dev.session.create')
+          return ok(session('new', { worktreeId: 'tree', lifecycle: 'preparing' }))
+        if (request.operation === 'dev.session.list')
+          return ok({
+            items: [
+              session('new', { worktreeId: 'tree' }),
+              ...(input.others ?? []).map((id) => session(id, { worktreeId: 'tree' })),
+            ],
+          })
+        if (request.operation === 'dev.terminal.create')
+          return {
+            kind: 'answered',
+            status: 200,
+            body: { ok: false, error: { code: input.code, retryable: false, message: 'No.' } },
+          }
+        return ok({})
+      },
+    }),
+  }))
+  const checkout = {
+    worktreeId: 'tree',
+    projectId: 'p',
+    repoId: 'r',
+    label: 'Tree',
+    primary: input.primary,
+  }
+  await expect(
+    startRemoteSession(
+      crypto.randomUUID(),
+      { machineId: 'account:n', name: 'Studio' },
+      {
+        checkout,
+        agent: 'shell',
+        requestKey: 'key',
+        onTakenBack: () => asked.push('spent'),
+      }
+    )
+  ).rejects.toThrow('No.')
+  return asked.slice(asked.indexOf('dev.terminal.create') + 1)
+}
+
+describe('a session whose start is refused', () => {
+  test('is taken back from the project checkout', async () => {
+    expect(await refusedStart({ code: 'invalid_state', primary: true })).toEqual([
+      'dev.session.archive',
+      'spent',
+      'dev.session.delete',
+      'spent',
+    ])
+  })
+
+  test('never takes a worktree with it that was there before', async () => {
+    expect(await refusedStart({ code: 'invalid_state', primary: false })).toEqual([
+      'dev.session.list',
+    ])
+    expect(
+      await refusedStart({ code: 'invalid_state', primary: false, others: ['older'] })
+    ).toEqual(['dev.session.list', 'dev.session.archive', 'spent', 'dev.session.delete', 'spent'])
+  })
+
+  test('stays when the machine may have started it', async () => {
+    expect(await refusedStart({ code: 'remote_unavailable', primary: true })).toEqual([])
+  })
 })

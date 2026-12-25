@@ -41,6 +41,20 @@ export type DocumentMembership<Identity> = Readonly<{
   leave(): void
 }>
 
+/** Names a file's document: the runtime's scope, then the worktree or guest that holds it. */
+export function editorDocumentKey(
+  scope: Readonly<{ accountId: string; workspaceId: string; runtimeNodeId: string }> | undefined,
+  file: Readonly<{ worktreeId: string; relativePath: string; guestSessionId?: string | undefined }>
+): string {
+  return [
+    scope?.accountId ?? '',
+    scope?.workspaceId ?? '',
+    scope?.runtimeNodeId ?? '',
+    file.guestSessionId ?? file.worktreeId,
+    file.relativePath,
+  ].join('\u0000')
+}
+
 /** The save in progress for each file, whichever pane started it. */
 const saves = new Map<string, Promise<void>>()
 
@@ -108,6 +122,15 @@ export function joinDocument<Identity>(
       if (members.size === 0) groups.delete(key)
     },
   }
+}
+
+/** What the open editors hold of a file, if any shows it. */
+export function heldDocument(key: string): DocumentHold<unknown> | undefined {
+  for (const peer of groups.get(key) ?? []) {
+    const hold = peer.held()
+    if (hold) return hold
+  }
+  return undefined
 }
 
 /** How many panes hold a file (tests and diagnostics). */

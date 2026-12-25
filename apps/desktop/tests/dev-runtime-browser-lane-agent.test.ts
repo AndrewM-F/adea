@@ -215,6 +215,64 @@ describe('the lane page agent', () => {
     ])
   })
 
+  test("a field's datalist is offered as the person types, and the pick is set", () => {
+    const { reports, fire } = agentWorld({ top: false })
+    const input = new FakeInput() as FakeInput & Record<string, unknown>
+    const sent: string[] = []
+    Object.assign(input, {
+      type: 'text',
+      value: 'ap',
+      isConnected: true,
+      list: { options: [{ value: 'Apple' }, { value: 'x1', label: 'Grape' }, { value: 'pear' }] },
+      getBoundingClientRect: () => ({ x: 1, y: 2, width: 30, height: 4 }),
+      dispatchEvent: (event: FakeEvent) => sent.push(event.type),
+    })
+    fire('input', [input], { isTrusted: true })
+    expect(reports).toEqual([
+      {
+        kind: 'suggest',
+        id: 'p1',
+        rect: { x: 1, y: 2, width: 30, height: 4 },
+        options: [
+          { value: 'Apple', label: '' },
+          { value: 'x1', label: 'Grape' },
+        ],
+      },
+    ])
+    const commit = (globalThis as Record<string, unknown>)[COMMIT_GLOBAL] as (
+      id: string,
+      choice: unknown
+    ) => boolean
+    expect(commit('p1', { index: 1 })).toBe(true)
+    expect(input.value).toBe('x1')
+    expect(sent).toEqual(['input', 'change'])
+    // Leaving the field closes a list that is open, once.
+    fire('input', [Object.assign(input, { value: 'p' })], { isTrusted: true })
+    fire('focusout', [input])
+    fire('focusout', [input])
+    expect(reports.slice(2)).toMatchObject([{ kind: 'suggest', id: '', options: [] }])
+  })
+
+  test('the field that stops a form says why; one that is only asked about does not', async () => {
+    const { reports, fire } = agentWorld({ top: false })
+    const field = (focused: boolean) =>
+      Object.assign(new FakeInput(), {
+        matches: () => focused,
+        validationMessage: 'Please fill out this field.',
+        getBoundingClientRect: () => ({ x: 1, y: 2, width: 30, height: 4 }),
+      })
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 1))
+    fire('invalid', [field(false)])
+    await settled()
+    fire('invalid', [field(true)], { defaultPrevented: true })
+    await settled()
+    expect(reports).toEqual([])
+    fire('invalid', [field(true)])
+    fire('invalid', [field(false)])
+    await settled()
+    expect(reports).toMatchObject([{ kind: 'notice', text: 'Please fill out this field.' }])
+  })
+
   test('every time zone of a drop-down can be chosen', () => {
     const { reports, fire } = agentWorld({ top: false })
     const select = new FakeSelect()

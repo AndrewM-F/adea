@@ -1247,6 +1247,8 @@ export type RuntimeSessionWork =
       commits: number
       environment?: 'sandbox' | 'worktree'
       savedTo?: string
+      /** The folder that stays after the delete: the worktree a sandbox was started from. */
+      keptAt?: string
       /** The changed and untracked files' paths, the first few (#344 Q18): the confirm names them. */
       files?: readonly string[]
     }>
@@ -6671,13 +6673,14 @@ function decodeRuntimeSessionWork(value: unknown, path: string): void {
   exactKeys(
     work,
     ['state', 'uncommitted', 'untracked', 'commits'],
-    ['environment', 'savedTo', 'files'],
+    ['environment', 'savedTo', 'keptAt', 'files'],
     path
   )
   integerValue(work.uncommitted, `${path}.uncommitted`, 0)
   integerValue(work.untracked, `${path}.untracked`, 0)
   integerValue(work.commits, `${path}.commits`, 0)
   if (work.savedTo !== undefined) stringValue(work.savedTo, `${path}.savedTo`, 1, 4096)
+  if (work.keptAt !== undefined) stringValue(work.keptAt, `${path}.keptAt`, 1, 4096)
   if (work.files !== undefined) {
     if (!Array.isArray(work.files) || work.files.length > RUNTIME_SESSION_WORK_FILES_MAX)
       fail(`${path}.files`, 'expected a short array')

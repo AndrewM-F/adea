@@ -124,6 +124,16 @@ export type InboxFilter = Readonly<{
   agentsOnly: boolean
 }>
 
+export type InboxScope = 'inbox' | 'open' | 'merged' | 'closed'
+
+/** What the person left a repository's list on: opening a pull request and going back keeps it. */
+export type InboxView = Readonly<{
+  scope: InboxScope
+  filter: InboxFilter
+  /** The pages of merged or closed ones shown so far. */
+  historyPages: number
+}>
+
 export const emptyInboxFilter: InboxFilter = { text: '', agentsOnly: false }
 
 /** What a search box looks for: `#12` and GitLab's `!12` name a number. */

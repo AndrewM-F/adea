@@ -472,16 +472,6 @@ export function createBrowserLaneRegistry(options: BrowserLaneRegistryOptions = 
         recording: false,
       })
     },
-
-    closeForSession(runtimeSessionId: string): void {
-      for (const record of lanes.values())
-        if (record.runtimeSessionId === runtimeSessionId && record.state !== 'closed')
-          lanes.set(record.id, {
-            ...record,
-            state: 'closed',
-            automationOwner: 'none',
-          })
-    },
   }
 
   /** Where a lane settles once a navigation ends: suspended while a person holds it. */

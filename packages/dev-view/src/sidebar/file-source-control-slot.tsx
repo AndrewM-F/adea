@@ -147,6 +147,7 @@ export function FileSourceControlSlot(props: {
   capabilityOf(pane: DevUtilityPane): { granted: boolean; reason?: string } | undefined
   onShow(pane: DevUtilityPane): void
   onOpenFile?(file: FilesOpenRequest): void
+  onRenamed?(rename: Readonly<{ worktreeId: string; from: string; to: string }>): void
   /** Minimizes the section to its bar at the sidebar's foot. */
   onCollapse(): void
   /**
@@ -298,6 +299,7 @@ export function FileSourceControlSlot(props: {
           followFolder={props.followFolder}
           externalOpen={props.externalOpen}
           onOpenFile={props.onOpenFile}
+          onRenamed={props.onRenamed}
           recentPaths={props.recentPaths}
           registerQuickOpen={props.registerQuickOpen}
           onAddToAgent={props.onAddToAgent}

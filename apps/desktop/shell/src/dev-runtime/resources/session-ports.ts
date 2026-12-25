@@ -77,7 +77,7 @@ export async function observeSessionPorts(
     return undefined
   }
 
-  return candidates.flatMap(({ port, pid }) => {
+  return candidates.flatMap(({ port, pid, ipv6Only }) => {
     if (pid === null || counts.get(port) !== 1) return []
     const owner = ownerOf(pid)
     const listener = afterByPid.get(pid)
@@ -89,7 +89,7 @@ export async function observeSessionPorts(
           .digest('hex'),
         scope: owner.scope,
         protocol: 'tcp',
-        host: '127.0.0.1',
+        host: ipv6Only ? '::1' : '127.0.0.1',
         port,
         owner: 'adea',
         processRecordId: owner.id,

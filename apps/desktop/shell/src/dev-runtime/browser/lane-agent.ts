@@ -10,6 +10,11 @@
 // - The pointer's cursor (the canvas mirrors it), worked out as Chrome does for `auto`: an I-beam
 //   over selectable text and in text fields, a hand over links. And whether a wheel there
 //   scrolls the document (the pane only scrolls ahead of the lane when it does).
+// - A text field's `<datalist>`, whose list Chrome also draws outside the page: its matches are
+//   reported as the person types, and the pane's pick comes back through `commit`.
+// - The bubble that says why a form was not sent ("Please fill out this field").
+// - Text the page put on the clipboard (its own Copy button): a headless browser has a clipboard
+//   nobody else reads, so the pane puts the text on the person's.
 // - The page's background colour (main frame only), which fills a strip the pane's early scroll
 //   reveals.
 //
@@ -18,6 +23,46 @@
 
 export const LANE_AGENT_WORLD = 'adea-lane-agent'
 export const LANE_AGENT_BINDING = '__adeaLaneReport'
+/** Matches one `<datalist>` reports at a time: the list narrows as the person types. */
+const SUGGESTIONS_MAX = 50
+/** The most text one copy carries to the person's clipboard. */
+const COPY_CHARS_MAX = 480_000
+/** The event the page's own world names a clipboard write with, for the agent beside it. */
+const COPY_EVENT = 'adea-lane-copy'
+
+/**
+ * Runs in the page's own world, the only one that sees its clipboard calls: each one still does
+ * what it does, and its text is named to the agent. A page can only claim a copy it could make.
+ */
+export const LANE_COPY_SCRIPT = `(() => {
+  if (typeof Clipboard === 'undefined') return;
+  const tell = (text) => {
+    if (typeof text === 'string' && text) document.dispatchEvent(new CustomEvent('${COPY_EVENT}', { detail: text }));
+  };
+  const watch = (name, read) => {
+    const native = Clipboard.prototype[name];
+    if (typeof native !== 'function') return;
+    Clipboard.prototype[name] = new Proxy(native, {
+      apply(target, self, args) {
+        const pressed = navigator.userActivation && navigator.userActivation.isActive;
+        const done = Reflect.apply(target, self, args);
+        done.then(() => read(args[0])).catch(() => {});
+        // The headless shell refuses every write, also right after a press, where Chrome never
+        // does. The text reaches the person's clipboard, so the page may say it was copied.
+        return pressed ? done.catch((error) => {
+          if (!error || error.name !== 'NotAllowedError') throw error;
+          return read(args[0]);
+        }) : done;
+      },
+    });
+  };
+  watch('writeText', (text) => tell(String(text)));
+  watch('write', async (items) => {
+    for (const item of items)
+      if (item.types.includes('text/plain')) return tell(await (await item.getType('text/plain')).text());
+  });
+})()`
+
 /** Options one drop-down reports: every time zone fits (more than 400), a runaway list does not. */
 const POPUP_OPTIONS_MAX = 1000
 
@@ -93,9 +138,83 @@ export const LANE_AGENT_SCRIPT = `(() => {
     event.preventDefault();
     openPopup(element);
   }, true);
+  // A field's datalist, as Chrome lists it: the options whose value or label holds what is typed.
+  const LISTED = /^(text|search|email|url|tel|number|)$/;
+  const listed = (element) =>
+    element instanceof HTMLInputElement && LISTED.test(element.type) && !element.readOnly &&
+    !element.disabled && element.list ? element : null;
+  let suggesting = false;
+  const stopSuggesting = () => {
+    if (!suggesting) return;
+    suggesting = false;
+    popup = undefined;
+    report({ kind: 'suggest', id: '', rect: { x: 0, y: 0, width: 0, height: 0 }, options: [] });
+  };
+  const suggest = (element) => {
+    const typed = element.value.toLowerCase();
+    const matches = Array.from(element.list.options)
+      .filter((option) => !option.disabled && option.value && option.value !== element.value &&
+        (option.value.toLowerCase().includes(typed) || String(option.label).toLowerCase().includes(typed)))
+      .slice(0, ${SUGGESTIONS_MAX});
+    if (matches.length === 0) { stopSuggesting(); return; }
+    popupId += 1;
+    const id = 'p' + popupId;
+    suggesting = true;
+    popup = { id, ref: new WeakRef(element), values: matches.map((option) => option.value) };
+    report({
+      kind: 'suggest', id, rect: rectOf(element),
+      options: matches.map((option) => ({
+        value: option.value.slice(0, 120),
+        label: option.label && option.label !== option.value ? String(option.label).slice(0, 120) : '',
+      })),
+    });
+  };
+  document.addEventListener('click', (event) => {
+    const element = event.isTrusted ? listed(targetOf(event)) : null;
+    if (element) suggest(element);
+    else stopSuggesting();
+  }, true);
+  document.addEventListener('input', (event) => {
+    const element = event.isTrusted ? listed(targetOf(event)) : null;
+    if (element) suggest(element);
+    else stopSuggesting();
+  }, true);
+  document.addEventListener('keydown', (event) => {
+    const element = event.key === 'ArrowDown' && !suggesting ? listed(targetOf(event)) : null;
+    if (element) suggest(element);
+    else if (event.key === 'Enter' || event.key === 'Escape' || event.key === 'Tab') stopSuggesting();
+  }, true);
+  document.addEventListener('focusout', stopSuggesting, true);
+  // Chrome names the first field that stops a form and moves the focus there. A page that only
+  // asks whether its fields are valid moves nothing, and one that says it itself prevents this.
+  let invalid = [];
+  document.addEventListener('invalid', (event) => {
+    invalid.push({ event, element: targetOf(event) });
+    if (invalid.length > 1) return;
+    setTimeout(() => {
+      const told = invalid.find((entry) => !entry.event.defaultPrevented);
+      invalid = [];
+      const element = told && told.element;
+      if (!element || !element.matches(':focus') || !element.validationMessage) return;
+      report({ kind: 'notice', rect: rectOf(element), text: String(element.validationMessage).slice(0, 300) });
+    }, 0);
+  }, true);
+  const copied = (text) => {
+    if (text) report({ kind: 'copied', text: String(text).slice(0, ${COPY_CHARS_MAX}) });
+  };
+  document.addEventListener('${COPY_EVENT}', (event) => {
+    event.stopImmediatePropagation();
+    copied(event.detail);
+  }, true);
+  // execCommand('copy'), and a page that puts its own text on a copy.
+  addEventListener('copy', (event) => {
+    copied(event.defaultPrevented ? event.clipboardData && event.clipboardData.getData('text/plain') : globalThis.__adeaLaneSelection());
+  });
   globalThis.__adeaLaneCommit = (id, choice) => {
     const element = popup && popup.id === id ? popup.ref.deref() : undefined;
+    const values = popup && popup.id === id ? popup.values : undefined;
     popup = undefined;
+    suggesting = false;
     if (!element || !element.isConnected || element.disabled) return false;
     if (element instanceof HTMLSelectElement) {
       const index = Number(choice && choice.index);
@@ -103,7 +222,8 @@ export const LANE_AGENT_SCRIPT = `(() => {
       if (element.options[index].disabled || element.selectedIndex === index) return element.selectedIndex === index;
       element.selectedIndex = index;
     } else {
-      const value = String(choice && choice.value);
+      const value = values ? values[Number(choice && choice.index)] : String(choice && choice.value);
+      if (value === undefined) return false;
       if (element.value === value) return true;
       element.value = value;
     }
@@ -274,11 +394,21 @@ type LanePopupOption = Readonly<{
   group: string
 }>
 
+type LaneRect = Readonly<{ x: number; y: number; width: number; height: number }>
+
+/** The `<datalist>` matches of the field being typed in; no options closes the list. */
+type LaneSuggestions = Readonly<{
+  kind: 'suggest'
+  id: string
+  rect: LaneRect
+  options: readonly Readonly<{ value: string; label: string }>[]
+}>
+
 type LanePopup = Readonly<{
   kind: 'popup'
   id: string
   control: string
-  rect: Readonly<{ x: number; y: number; width: number; height: number }>
+  rect: LaneRect
   selectedIndex?: number
   options?: readonly LanePopupOption[]
   value?: string
@@ -291,13 +421,27 @@ export type LaneAgentReport =
   | Readonly<{ kind: 'pointer'; cursor: string; scrollsDocument: boolean }>
   | Readonly<{ kind: 'page'; background?: string }>
   | LanePopup
+  | LaneSuggestions
+  | Readonly<{ kind: 'notice'; rect: LaneRect; text: string }>
+  | Readonly<{ kind: 'copied'; text: string }>
 
-const MAX_REPORT_CHARS = 512 * 1024
+/** Text of control characters doubles or more as JSON: the longest copy still fits. */
+const MAX_REPORT_CHARS = 1024 * 1024
 
 const text = (value: unknown, max: number): string =>
   typeof value === 'string' ? value.slice(0, max) : ''
 const finiteIn = (value: unknown, min: number, max: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : 0
+
+const laneRect = (value: unknown): LaneRect => {
+  const rect = (value ?? {}) as Record<string, unknown>
+  return {
+    x: finiteIn(rect.x, -100_000, 100_000),
+    y: finiteIn(rect.y, -100_000, 100_000),
+    width: finiteIn(rect.width, 0, 100_000),
+    height: finiteIn(rect.height, 0, 100_000),
+  }
+}
 
 /** A binding payload from the agent as a bounded, typed report, or undefined when malformed. */
 export function parseLaneAgentReport(payload: unknown): LaneAgentReport | undefined {
@@ -320,23 +464,31 @@ export function parseLaneAgentReport(payload: unknown): LaneAgentReport | undefi
     const background = laneBackground(value.background)
     return background ? { kind: 'page', background } : { kind: 'page' }
   }
+  if (value.kind === 'copied') {
+    const copied = text(value.text, COPY_CHARS_MAX)
+    return copied ? { kind: 'copied', text: copied } : undefined
+  }
+  if (value.kind === 'notice') {
+    const notice = text(value.text, 300)
+    return notice ? { kind: 'notice', rect: laneRect(value.rect), text: notice } : undefined
+  }
+  if (value.kind === 'suggest') {
+    const options = (Array.isArray(value.options) ? value.options : [])
+      .slice(0, SUGGESTIONS_MAX)
+      .map((entry) => {
+        const option = (entry ?? {}) as Record<string, unknown>
+        return { value: text(option.value, 120), label: text(option.label, 120) }
+      })
+    const id = typeof value.id === 'string' && /^p\d{1,9}$/.test(value.id) ? value.id : ''
+    if (options.length > 0 && !id) return undefined
+    return { kind: 'suggest', id, rect: laneRect(value.rect), options }
+  }
   if (value.kind !== 'popup') return undefined
   const id = value.id
   const control = value.control
   if (typeof id !== 'string' || !/^p\d{1,9}$/.test(id)) return undefined
   if (typeof control !== 'string' || !POPUP_CONTROLS.has(control)) return undefined
-  const rect = (value.rect ?? {}) as Record<string, unknown>
-  const base = {
-    kind: 'popup' as const,
-    id,
-    control,
-    rect: {
-      x: finiteIn(rect.x, -100_000, 100_000),
-      y: finiteIn(rect.y, -100_000, 100_000),
-      width: finiteIn(rect.width, 0, 100_000),
-      height: finiteIn(rect.height, 0, 100_000),
-    },
-  }
+  const base = { kind: 'popup' as const, id, control, rect: laneRect(value.rect) }
   if (control === 'select') {
     const options = (Array.isArray(value.options) ? value.options : [])
       .slice(0, POPUP_OPTIONS_MAX)

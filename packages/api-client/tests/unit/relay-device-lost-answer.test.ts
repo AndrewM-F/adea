@@ -22,9 +22,11 @@ const session = {
 
 function relay(answers: ((envelope: Sealed) => Response)[]) {
   const posted: string[] = []
+  const paths: string[] = []
   const waits: number[] = []
   return {
     posted,
+    paths,
     waits,
     options: {
       session: session as never,
@@ -35,7 +37,8 @@ function relay(answers: ((envelope: Sealed) => Response)[]) {
       sleep: async (ms: number) => {
         waits.push(ms)
       },
-      post: async (_path: string, envelope: unknown) => {
+      post: async (path: string, envelope: unknown) => {
+        paths.push(path)
         const sealed = envelope as Sealed
         posted.push(sealed.commandId)
         const next = answers.shift()
@@ -85,6 +88,18 @@ describe('a relay call whose answer was lost with the machine’s connection', (
       status: 502,
     })
     expect(fake.posted).toHaveLength(2)
+  })
+
+  test('a command that takes long says so, on every post of it', async () => {
+    const fake = relay([lost, answered, answered])
+    const call = createRelayDeviceCall(fake.options)
+    await call({ ...request, long: true })
+    await call(request)
+    expect(fake.paths.map((path) => path.split('?')[1])).toEqual([
+      'wait=long',
+      'wait=long',
+      undefined,
+    ])
   })
 
   test('a machine that was offline from the start is not asked again', async () => {

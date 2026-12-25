@@ -192,13 +192,17 @@ const menuItem = (text: string) =>
     (entry) => entry.textContent?.trim() === text
   )
 
-async function mount(source: ReturnType<typeof scripted>, rows = source.repo.entries.length) {
+async function mount(
+  source: ReturnType<typeof scripted>,
+  rows = source.repo.entries.length,
+  props: Partial<Parameters<typeof SourceControlPane>[0]> = {}
+) {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const [worktreeId, setWorktreeId] = createSignal('wt-a')
   disposers.push(
     render(
-      () => <SourceControlPane runtime={source.runtime} worktreeId={worktreeId()} />,
+      () => <SourceControlPane runtime={source.runtime} worktreeId={worktreeId()} {...props} />,
       container
     )
   )
@@ -227,6 +231,35 @@ async function mount(source: ReturnType<typeof scripted>, rows = source.repo.ent
   await until(() => pane.rows().length === rows, `${rows} changed files`)
   return pane
 }
+
+test('a sandbox stages and commits in its guest, and offers nothing the guest cannot do', async () => {
+  const source = scripted()
+  source.repo.id = 'repo-1'
+  source.repo.entries = [{ path: 'a.txt', staged: '.', unstaged: 'M' }]
+  const asked: { action: string; paths?: readonly string[]; message?: string }[] = []
+  const pane = await mount(source, 1, {
+    indexOnly: true,
+    allowStagedCommit: true,
+    changeGuestIndex: async (request) => {
+      asked.push(request)
+      if (request.action === 'stage')
+        source.repo.entries = [{ path: 'a.txt', staged: 'M', unstaged: '.' }]
+      if (request.action === 'commit') source.repo.entries = []
+    },
+  })
+  expect(pane.container.querySelector('[aria-label="More actions"]')).toBeNull()
+  expect(pane.container.querySelector('.dev-sc__publish')).toBeNull()
+  pane.named('Stage all changes').click()
+  await until(() => asked.length === 1, 'the stage')
+  pane.type('from the sandbox')
+  await until(() => pane.named('Commit').getAttribute('aria-disabled') !== 'true', 'Commit')
+  pane.named('Commit').click()
+  await until(() => asked.length === 2, 'the commit')
+  expect(asked.map((request) => request.action)).toEqual(['stage', 'commit'])
+  expect(asked[0]!.paths).toEqual(['a.txt'])
+  expect(asked[1]!.message).toBe('from the sandbox')
+  expect(source.of('dev.git.stage').concat(source.of('dev.git.commit'))).toEqual([])
+})
 
 describe('the open diff', () => {
   test('a slow diff never replaces the one opened after it', async () => {
@@ -291,6 +324,27 @@ describe('commit all', () => {
     await until(() => source.of('dev.git.commit').length === 1, 'the commit')
     await until(() => source.repo.commits.length === 1, 'an accepted commit')
     expect(toasts).toEqual([])
+  })
+
+  test('stops at a file with conflicts, and Stage All leaves it out', async () => {
+    const source = scripted()
+    source.repo.entries = [
+      { path: 'both.txt', staged: 'U', unstaged: 'U' },
+      { path: 'b.txt', staged: '.', unstaged: 'M' },
+    ]
+    const pane = await mount(source)
+    pane.type('merge')
+    await promisesSettled()
+    await pane.more('Commit', 'Commit All')
+    await until(() => toasts.length === 1, 'a reason')
+    expect(source.of('dev.git.stage')).toHaveLength(0)
+    pane.named('Stage all changes').click()
+    await until(() => source.of('dev.git.stage').length === 1, 'the stage')
+    expect(
+      source.of('dev.git.stage')[0]!.body.paths.map((path: Body) => path.relativePath)
+    ).toEqual(['b.txt'])
+    await until(() => toasts.length === 2, 'the file left out')
+    expect(source.of('dev.git.commit')).toHaveLength(0)
   })
 
   test('takes every change when there are more than one status page', async () => {
@@ -490,7 +544,33 @@ test('a push confirmed for one branch is not a push of the branch checked out si
   source.repo.headRef = 'other'
   source.treeMoved()
   await until(() => push().textContent!.includes('Publish Branch'), 'a push to confirm again')
-  expect(source.of('dev.git.pushPlan')).toHaveLength(0)
+  expect(source.of('dev.git.pushCommit')).toHaveLength(0)
+})
+
+test('a branch that origin has is pushed to, not published again', async () => {
+  const source = scripted()
+  source.repo.id = 'repo-1'
+  source.repo.entries = [{ path: 'a.txt', staged: '.', unstaged: 'M' }]
+  source.answer('dev.github.repository', elsewhere)
+  source.answer('dev.gitlab.repository', elsewhere)
+  source.answer('dev.git.pushPlan', (body) =>
+    ok({
+      id: 'plan',
+      digest: 'd',
+      blockers: body.ref === 'feat' ? [{ code: 'already_completed', message: 'has it' }] : [],
+      factVersions: body.ref === 'feat' ? { remoteSha: 'a'.repeat(40) } : {},
+    })
+  )
+  const pane = await mount(source)
+  const says = (text: string) =>
+    until(
+      () => pane.container.querySelector('.dev-sc__publish button')?.textContent?.trim() === text,
+      text
+    )
+  await says('Push')
+  source.repo.headRef = 'new-here'
+  source.treeMoved()
+  await says('Publish Branch')
 })
 
 test('Stage hunk on a new file stages the file', async () => {

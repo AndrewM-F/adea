@@ -115,8 +115,10 @@ test('the browser pane also finds a server on `::1` alone, unless another progra
         async () => [terminal],
         { ipv6Loopback: true }
       )
-    ).map((record) => record.port)
-  expect(await find('p200\nn[::1]:5173\n')).toEqual([5173])
+    ).map((record) => `${record.host} ${record.port}`)
+  expect(await find('p200\nn[::1]:5173\n')).toEqual(['::1 5173'])
+  // One server on both addresses.
+  expect(await find('p200\nn[::1]:5173\nn127.0.0.1:5173\n')).toEqual(['127.0.0.1 5173'])
   // `localhost` could reach either one.
   expect(await find('p200\nn127.0.0.1:5173\np300\nn[::1]:5173\n')).toEqual([])
 })

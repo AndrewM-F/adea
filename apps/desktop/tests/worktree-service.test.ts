@@ -1288,6 +1288,22 @@ describe('create worktree from an updated base', () => {
           })
         )
       ).toBe('name_collision')
+
+      // A branch and a branch below it can't both exist: the message names the one in the way.
+      for (const branchName of ['adea/explicit/more', 'adea'])
+        await expect(
+          f.service.createWorktree({
+            scope,
+            repoId: repo.id,
+            projectId: projectIdA,
+            baseRef: 'main',
+            worktreeBaseDir: f.workspace,
+            branchName,
+          })
+        ).rejects.toMatchObject({
+          code: 'name_collision',
+          message: expect.stringContaining('beside the branch "adea/explicit"'),
+        })
     } finally {
       f.cleanup()
     }

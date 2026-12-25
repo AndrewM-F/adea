@@ -77,6 +77,8 @@ type DeviceRequest = Readonly<{
   body?: unknown
   /** Something a person did waits for this call, so the reads it needs are never held back. */
   urgent?: boolean
+  /** The machine may take tens of seconds over it (a commit, an agent's start). */
+  long?: boolean
 }>
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -256,16 +258,21 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
   // machine may already have run one posted again, so that refusal is the caller's to reconcile.
   const send = async (
     sealed: Awaited<ReturnType<typeof sealRequest>>,
+    long: boolean | undefined,
     keyringRevision?: number,
     attempt = 0,
     onStale?: () => Promise<RelayDeviceAnswer>,
     reseal?: (attempt: number) => Promise<RelayDeviceAnswer>
   ): Promise<RelayDeviceAnswer> => {
-    const resend = () => send(sealed, keyringRevision)
+    const resend = () => send(sealed, long, keyringRevision)
+    const asked = [
+      ...(keyringRevision === undefined ? [] : [`keyring=${keyringRevision}`]),
+      ...(long ? ['wait=long'] : []),
+    ]
     let answer: Response
     try {
       answer = await options.post(
-        keyringRevision === undefined ? route : `${route}?keyring=${keyringRevision}`,
+        asked.length === 0 ? route : `${route}?${asked.join('&')}`,
         sealed.envelope
       )
     } catch (error) {
@@ -294,7 +301,7 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
         const waitMs = relayRateLimitWaitMs(answer.headers, answered, attempt)
         if (attempt < RELAY_RATE_LIMIT_RETRIES && waitMs <= RELAY_RATE_LIMIT_MAX_WAIT_MS) {
           await sleep(waitMs)
-          return send(sealed, keyringRevision, attempt + 1, undefined, reseal)
+          return send(sealed, long, keyringRevision, attempt + 1, undefined, reseal)
         }
         // Timers clamp overflowing delays to a few milliseconds. For those waits the caller
         // must handle the refusal rather than accidentally retrying before the limit.
@@ -319,6 +326,7 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
     const fresh = async (attempt = 0): Promise<RelayDeviceAnswer> =>
       send(
         await sealRequest(options, request, options.lifetimeMs),
+        request.long,
         undefined,
         attempt,
         undefined,
@@ -329,7 +337,7 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
     // Another window may have seen a newer keyring since: then this one no longer seals.
     const underKept = { ...options, keyring: () => kept }
     const sealed = await sealRequest(underKept, request, options.lifetimeMs).catch(() => null)
-    return sealed ? send(sealed, kept.revision, 0, fresh, fresh) : fresh()
+    return sealed ? send(sealed, request.long, kept.revision, 0, fresh, fresh) : fresh()
   }
   return (request: DeviceRequest): Promise<RelayDeviceAnswer> =>
     once(request).catch((error: unknown) => askAgain(error, sleep))

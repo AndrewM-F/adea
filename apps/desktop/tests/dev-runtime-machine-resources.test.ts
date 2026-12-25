@@ -36,7 +36,9 @@ import {
   downsample,
   harnessFor,
   parseProcessListing,
+  parseVmStatFree,
   protectionFor,
+  readMacMemoryFree,
   redactCommand,
 } from '../shell/src/dev-runtime/resources/machine-inventory'
 import { withLinuxProcAnswers } from '../shell/src/dev-runtime/resources/linux-proc-ports'
@@ -680,6 +682,42 @@ describe('machine inventory', () => {
     await inventory.observe()
     const scans = fake.calls.filter((argv) => argv.includes('-sTCP:LISTEN'))
     expect(scans).toHaveLength(2)
+  })
+})
+
+describe('memory on a Mac', () => {
+  const PAGES = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                    5000.
+Pages active:                                400000.
+Pages inactive:                              390000.
+Pages speculative:                             2000.
+Pages throttled:                                  0.
+Pages wired down:                            150000.
+Pages purgeable:                              10000.
+"Translation faults":                    2500000000.
+File-backed pages:                           300000.
+Anonymous pages:                             490000.
+Pages stored in compressor:                  300000.
+Pages occupied by compressor:                100000.
+`
+  const TOTAL = 16 * 1024 ** 3
+
+  test('file caches are free, app memory, wired pages and the compressor are used', () => {
+    expect(parseVmStatFree(PAGES, TOTAL)).toBe(TOTAL - (480_000 + 150_000 + 100_000) * 16_384)
+  })
+
+  test('an answer it cannot read says nothing', async () => {
+    expect(parseVmStatFree('', TOTAL)).toBeUndefined()
+    expect(parseVmStatFree(PAGES.replace('Anonymous', 'Other'), TOTAL)).toBeUndefined()
+    const failed = async () => ({
+      exitCode: null,
+      stdout: '',
+      timedOut: false,
+      truncated: false,
+      spawnFailed: true,
+    })
+    expect(await readMacMemoryFree(failed, 'darwin')).toBeUndefined()
+    expect(await readMacMemoryFree(failed, 'linux')).toBeUndefined()
   })
 })
 

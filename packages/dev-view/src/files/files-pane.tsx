@@ -129,6 +129,8 @@ export type FilesPaneProps = Readonly<{
   followFolder?: string
   /** Raised when the user opens a file; the central editor leaf consumes it. */
   onOpenFile?: (file: FilesOpenRequest) => void
+  /** A file or folder has a new name: the editors that show it follow. */
+  onRenamed?: (rename: Readonly<{ worktreeId: string; from: string; to: string }>) => void
   /** Files opened recently in this worktree, newest first: quick open lists them first. */
   recentPaths?: readonly string[]
   /** Hands the host a way to open quick open (Cmd/Ctrl+P from anywhere in the Dev view). */
@@ -933,6 +935,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         expectedIdentity: nodeIndex().get(from)?.identity,
         failIfExists: true,
       })
+      props.onRenamed?.({ worktreeId: context.worktreeId, from, to })
       await relistFolderOf(to)
       returnToRow(to)
     } catch (reply) {
@@ -989,6 +992,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         planId: plan.id,
         planDigest: plan.digest,
       })
+      props.onRenamed?.({ worktreeId: context.worktreeId, from, to })
       await relistFolderOf(to)
       returnToRow(to)
     } catch (reply) {
@@ -998,7 +1002,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
 
   // ── Recursive delete/copy (#399 residue) ─────────────────────────────────
 
-  /** Dry run: the plan enumerates every item (bounded, symlinks refused);
+  /** Dry run: the plan enumerates every item (bounded, a link as itself);
    *  the pane shows the item count and arms the confirmed commit. */
   async function planTreeDelete(node: FileTreeNode): Promise<void> {
     const context = worktree()

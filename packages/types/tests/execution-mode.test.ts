@@ -284,6 +284,7 @@ describe('wire records', () => {
       commits: 0,
       environment: 'worktree',
       savedTo: '/data/handoff/wt',
+      keptAt: '/repo/.adea/worktrees/wt',
     }
     expect(() => decodeRuntimeSession({ ...session, work })).not.toThrow()
     expect(() =>

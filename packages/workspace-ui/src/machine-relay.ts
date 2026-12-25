@@ -654,7 +654,12 @@ export async function createAccountPeerLink(input: {
 }): Promise<AccountPeerLink> {
   const [
     { createRelayDeviceCall, RelayDeviceError, RELAY_RATE_LIMIT_MAX_WAIT_MS },
-    { PEER_DEV_COMMAND_LIFETIME_MS, PEER_DEV_RELAY_SCHEMA_VERSION, PEER_DEV_REQUEST_PATH },
+    {
+      directPeerUsesHarnessTimeout,
+      PEER_DEV_COMMAND_LIFETIME_MS,
+      PEER_DEV_RELAY_SCHEMA_VERSION,
+      PEER_DEV_REQUEST_PATH,
+    },
     { peerRefusalFromRelay },
     { createPeerDevSlots },
   ] = await Promise.all([
@@ -721,7 +726,12 @@ export async function createAccountPeerLink(input: {
   /** One request, sealed anew after a rate limit (which ran nothing) that is short enough to wait. */
   const sealAndSend = async (machine: RelayMachine, body: PeerDevRequest, attempt = 0) => {
     try {
-      return await callFor(machine)({ method: 'POST', path: PEER_DEV_REQUEST_PATH, body })
+      return await callFor(machine)({
+        method: 'POST',
+        path: PEER_DEV_REQUEST_PATH,
+        body,
+        long: directPeerUsesHarnessTimeout(body),
+      })
     } catch (error) {
       const waitMs = error instanceof RelayDeviceError ? error.retryAfterMs : undefined
       if (waitMs === undefined || waitMs > RELAY_RATE_LIMIT_MAX_WAIT_MS || attempt >= 2) throw error

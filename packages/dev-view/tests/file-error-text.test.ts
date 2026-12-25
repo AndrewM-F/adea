@@ -20,10 +20,10 @@ test('a refused file operation is told in words, without its error code', () => 
   ).toBe('It changed on disk, so nothing was done.')
   expect(
     fileErrorText(reply('symlink_rejected', 'symlink components are refused inside the worktree'))
-  ).toBe('This is a link. Links cannot be opened or changed here.')
+  ).toBe('This is a link. Links cannot be opened, copied or renamed here.')
   expect(
     fileErrorText(reply('symlink_rejected', 'refusing to descend through symlink lib/current'))
-  ).toBe('It holds a link, lib/current. Links cannot be opened or changed here.')
+  ).toBe('It holds a link, lib/current. Links cannot be opened, copied or renamed here.')
   expect(fileErrorText(reply('timeout', 'the search took too long'))).toBe(
     'The search took too long'
   )

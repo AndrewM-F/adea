@@ -70,6 +70,7 @@ import {
   listCheckState,
   moveChangeFocus,
   sentenceCase,
+  stageAllPaths,
   type ChangeEntry,
 } from './source-control-model'
 import {
@@ -1063,6 +1064,20 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const everyChange = (listed: readonly ChangeEntry[]): readonly string[] =>
     !props.changeGuestIndex && pageFull() ? ['.'] : listed.map((row) => row.path)
 
+  const everyUnstaged = () =>
+    stageAllPaths(rows(), {
+      partial: pageFull(),
+      namedOnly: props.changeGuestIndex !== undefined,
+    })
+  /** Stages every change but the conflicted files, and says so when there are any. */
+  async function stageAll(): Promise<void> {
+    const paths = everyUnstaged()
+    const conflicts = rows().some((row) => row.conflicted)
+    if (paths.length > 0 && (await stagePaths(paths)) === undefined) return
+    if (conflicts)
+      setNotice('Files with conflicts were left out. Stage each one once it is resolved.')
+  }
+
   const stagePaths = (paths: readonly string[]) => changeStage('stage', paths)
   const unstagePaths = (paths: readonly string[]) => changeStage('unstage', paths)
 
@@ -1143,8 +1158,12 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       return
     }
     const context = worktree()
+    if (rows().some((row) => row.conflicted)) {
+      setNotice('Some files still have conflicts. Resolve them and stage each one first.')
+      return
+    }
     // On a full page the changes past it count too, even when all of the listed ones are staged.
-    const unstaged = everyChange(rows().filter((row) => row.check !== 'checked'))
+    const unstaged = everyUnstaged()
     // The stage's own reply names the index to commit: a status read may still be on its way.
     const indexSha = unstaged.length > 0 ? await stagePaths(unstaged) : status()?.indexSha
     // A refused stage must not commit the part that was staged before it, nor may a commit land
@@ -1164,6 +1183,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         remoteName: 'origin',
         prune: true,
       })
+      remote.remoteMoved()
       notifySuccess('Fetched origin.', { key: 'source-control-fetch' })
     } catch (reply) {
       setNotice(describeError(reply))
@@ -1394,11 +1414,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       row.check === 'checked' ? unstagePaths([row.path]) : stagePaths([row.path])
     )
   const toggleAll = () =>
-    run('stage', () =>
-      listCheck() === 'checked'
-        ? unstagePaths(everyChange(rows()))
-        : stagePaths(everyChange(rows().filter((row) => row.check !== 'checked')))
-    )
+    run('stage', () => (listCheck() === 'checked' ? unstagePaths(everyChange(rows())) : stageAll()))
   const toggleSection = (section: keyof ReturnType<typeof sections>) =>
     setSections((current) => ({ ...current, [section]: !current[section] }))
 
@@ -1573,7 +1589,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                 onPush={() => void remote.push()}
                 onCommit={() => void run('commit', () => commitStaged())}
                 onCommitAll={() => void run('commit', commitAll)}
-                onStageAll={() => void run('stage', () => stagePaths(everyChange(rows())))}
+                onStageAll={() => void run('stage', stageAll)}
                 onUnstageAll={() => {
                   // Only what is staged: resetting a conflicted file would drop the conflict and
                   // leave its markers in the file as an ordinary change.
@@ -1637,7 +1653,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                     ? 'Confirm push'
                     : remote.pushing()
                       ? 'Pushing…'
-                      : remote.pullRequest()
+                      : remote.pullRequest() || remote.published()
                         ? 'Push'
                         : 'Publish Branch'}
                 </ActionButton>
@@ -2372,6 +2388,51 @@ function createRemote(input: {
   createEffect(branchKey, () => {
     setPushArmed(false)
   })
+  // Whether origin has this branch, and all of it: the plan of a push says both without a push.
+  const [remoteBranch, setRemoteBranch] = createSignal<'missing' | 'behind' | 'synced'>('missing')
+  const [remoteBranchReads, setRemoteBranchReads] = createSignal(0)
+  const remoteBranchRead = createLatest()
+  const remoteBranchKey = createMemo(() => {
+    const context = props.worktree
+    const ref = props.status?.headRef
+    const sha = props.status?.headSha
+    return context?.repoId && ref && sha && ref !== GITBUTLER_WORKSPACE && remoteKnown()
+      ? [context.worktreeId, context.generation, ref, sha, remoteBranchReads()].join('\n')
+      : undefined
+  })
+  createEffect(remoteBranchKey, (key) => {
+    const isLatest = remoteBranchRead.begin()
+    const { activeScope, context, status } = untrack(() => ({
+      activeScope: props.scope,
+      context: props.worktree,
+      status: props.status,
+    }))
+    if (key === undefined || !activeScope || !context) {
+      setRemoteBranch('missing')
+      return
+    }
+    void executeOperation<{
+      blockers: readonly { code?: string }[]
+      factVersions?: { remoteSha?: string }
+    }>(
+      props.runtime,
+      activeScope,
+      'dev.git.pushPlan',
+      { worktreeId: context.worktreeId, ref: status?.headRef, expectedLocalSha: status?.headSha },
+      worktreeTarget(context)
+    )
+      .then((plan) =>
+        plan.blockers.some((blocker) => blocker.code === 'already_completed')
+          ? ('synced' as const)
+          : plan.factVersions?.remoteSha
+            ? ('behind' as const)
+            : ('missing' as const)
+      )
+      .catch(() => 'missing' as const)
+      .then((state) => {
+        if (isLatest()) setRemoteBranch(state)
+      })
+  })
   createEffect(
     () => pullRequest()?.id,
     () => {
@@ -2498,6 +2559,7 @@ function createRemote(input: {
         target
       )
       setRemoteNotice(`Pushed ${truncateUntrusted(ref)}.`)
+      setRemoteBranchReads((reads) => reads + 1)
       props.onRefresh()
     } catch (reply) {
       setRemoteNotice(describeError(reply, viaGitHub ? 'github' : 'git'))
@@ -2698,7 +2760,12 @@ function createRemote(input: {
             ? 'Push your branches from GitButler'
             : pushArmed()
               ? `Push ${truncateUntrusted(props.status.headRef)} to origin`
-              : 'Push to origin',
+              : remoteBranch() === 'synced'
+                ? 'Origin has every commit of this branch'
+                : 'Push to origin',
+    published: () => remoteBranch() !== 'missing',
+    /** A push or a fetch moved what this device knows of origin. */
+    remoteMoved: () => setRemoteBranchReads((reads) => reads + 1),
     push,
     reload: async () => {
       const activeScope = props.scope

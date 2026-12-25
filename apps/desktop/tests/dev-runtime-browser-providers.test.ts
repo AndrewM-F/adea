@@ -36,37 +36,46 @@ function harness(
 ) {
   const lanes = createBrowserLaneRegistry()
   const diagnosticsMap = new Map()
-  const { providers, diagnosticsFor, setEngine, restoreNavigation } = createBrowserProviders({
-    lanes,
-    diagnostics: diagnosticsMap,
-    ...(overrides.cookieSourceHomeDir
-      ? {
-          cookieSourceHomeDir: overrides.cookieSourceHomeDir,
-          cookieSourcePlatform: overrides.cookieSourcePlatform ?? 'darwin',
-        }
-      : {}),
-    ...(overrides.engine ? { engine: overrides.engine } : {}),
-    resolveDns: async (hostname) =>
-      hostname === 'example.test'
-        ? [{ address: '93.184.216.34', family: 4 }]
-        : hostname === 'localhost'
-          ? [{ address: '127.0.0.1', family: 4 }]
-          : [],
-    ownedServices: () => [{ host: '127.0.0.1', port: 5173, ownerId: 'launch-1' }],
-    screenshotRecorder: {
-      record: (input) => {
-        const store = createScreenshotStore({ scope })
-        return store.record({
-          bytes: input.bytes,
-          format: input.format,
-          width: input.width,
-          height: input.height,
-          provenance: { ...input.provenance, origin: 'http://localhost:5173/' },
-        })
+  const { providers, diagnosticsFor, setEngine, restoreNavigation, closeSession } =
+    createBrowserProviders({
+      lanes,
+      diagnostics: diagnosticsMap,
+      ...(overrides.cookieSourceHomeDir
+        ? {
+            cookieSourceHomeDir: overrides.cookieSourceHomeDir,
+            cookieSourcePlatform: overrides.cookieSourcePlatform ?? 'darwin',
+          }
+        : {}),
+      ...(overrides.engine ? { engine: overrides.engine } : {}),
+      resolveDns: async (hostname) =>
+        hostname === 'example.test'
+          ? [{ address: '93.184.216.34', family: 4 }]
+          : hostname === 'localhost'
+            ? [{ address: '127.0.0.1', family: 4 }]
+            : [],
+      ownedServices: () => [{ host: '127.0.0.1', port: 5173, ownerId: 'launch-1' }],
+      screenshotRecorder: {
+        record: (input) => {
+          const store = createScreenshotStore({ scope })
+          return store.record({
+            bytes: input.bytes,
+            format: input.format,
+            width: input.width,
+            height: input.height,
+            provenance: { ...input.provenance, origin: 'http://localhost:5173/' },
+          })
+        },
       },
-    },
-  })
-  return { lanes, providers, diagnosticsMap, diagnosticsFor, setEngine, restoreNavigation }
+    })
+  return {
+    lanes,
+    providers,
+    diagnosticsMap,
+    diagnosticsFor,
+    setEngine,
+    restoreNavigation,
+    closeSession,
+  }
 }
 
 /** Minimal engine seam: `dev.browser.annotate` only reaches `screenshot`. */
@@ -165,6 +174,26 @@ describe('browser providers', () => {
       automationOwner: 'human_takeover',
       generation: taken.generation,
     })
+  })
+
+  test('a session has one open lane of a kind, and ending the session closes its lanes', async () => {
+    const { providers, lanes, closeSession } = harness()
+    const open = async (kind: 'task_owned' | 'human_embedded', runtimeSessionId = sessionId) =>
+      (
+        (await providers['dev.browser.laneCreate']!(
+          command('dev.browser.laneCreate', { runtimeSessionId, kind })
+        )) as { id: string }
+      ).id
+    const first = await open('task_owned')
+    // The second would share the first one's profile, which one browser at a time can hold.
+    expect(await open('task_owned')).toBe(first)
+    const embedded = await open('human_embedded')
+    expect(embedded).not.toBe(first)
+    const other = await open('task_owned', '00000000-0000-4000-8000-0000000000b2')
+    closeSession(sessionId)
+    const states = lanes.list({}, { limit: 100 }).items.map((lane) => [lane.id, lane.state])
+    expect(states.filter(([, state]) => state !== 'closed').map(([id]) => id)).toEqual([other])
+    expect(await open('task_owned')).not.toBe(first)
   })
 
   test('closing a lane lets go of its diagnostics', async () => {

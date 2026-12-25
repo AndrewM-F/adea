@@ -34,6 +34,11 @@ export const PI_DEVICE_RELAY_MAX_ENVELOPE = 1_441_792
 
 /** How long Adea waits for the machine to answer one request. */
 export const PI_DEVICE_RELAY_TIMEOUT_MS = 10_000
+/**
+ * How long it waits when the session says the command takes long (`?wait=long`): a commit that runs
+ * hooks, a new worktree, an agent's start. Under the minute a session waits for any answer.
+ */
+export const PI_DEVICE_RELAY_LONG_TIMEOUT_MS = 50_000
 
 /** An opaque sealed command for the machine's Pi host. */
 export type PiDeviceRelayEnvelopeFrame = Readonly<{

@@ -6,6 +6,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -703,29 +704,57 @@ describe('recursive delete plan/commit', () => {
     expect(existsSync(join(fixtureRoot(), 'tree-rm'))).toBe(false)
   })
 
-  test('symlinks inside the tree refuse the plan; post-plan drift refuses the commit', async () => {
+  test('a link inside the tree is deleted, not what it points at; post-plan drift refuses the commit', async () => {
     const h = harness()
     const outside = mkdtempSync(join(tmpdir(), 'adea-rm-outside-'))
     scratch.push(outside)
     const tree = join(fixtureRoot(), 'tree-link')
     mkdirSync(tree)
     writeFileSync(join(tree, 'keep.txt'), 'kept')
-    symlinkSync(join(outside, 'secret.txt'), join(tree, 'link.txt'))
-    const identity = await h.statIdentity('tree-link')
+    writeFileSync(join(outside, 'secret.txt'), 'outside')
+    mkdirSync(join(outside, 'folder'))
+    writeFileSync(join(outside, 'folder', 'inner.txt'), 'outside')
+    const linkedTree = join(tree, 'linked')
+    mkdirSync(linkedTree)
+    symlinkSync(join(outside, 'secret.txt'), join(linkedTree, 'file-link'))
+    symlinkSync(join(outside, 'folder'), join(linkedTree, 'folder-link'))
+    symlinkSync(join(outside, 'gone'), join(linkedTree, 'dead-link'))
+    const linked = await planReply(
+      await h.execute(
+        h.makeCommand('dev.files.deleteTreePlan', {
+          worktreeId: WORKTREE_ID,
+          path: wsPath('tree-link/linked'),
+          expectedIdentity: await h.statIdentity('tree-link/linked'),
+          confirmationId: 'delete-linked',
+        })
+      ),
+      'dev.files.deleteTreePlan'
+    )
+    expect(linked.steps).toHaveLength(4)
+    const removed = await h.execute(
+      h.makeCommand('dev.files.deleteTreeCommit', { planId: linked.id, planDigest: linked.digest })
+    )
+    expect(removed.ok).toBe(true)
+    expect(existsSync(linkedTree)).toBe(false)
+    expect(existsSync(join(outside, 'secret.txt'))).toBe(true)
+    expect(existsSync(join(outside, 'folder', 'inner.txt'))).toBe(true)
 
-    const linked = await h.execute(
-      h.makeCommand('dev.files.deleteTreePlan', {
+    // One link on its own, as the Files tree lists it.
+    symlinkSync(join(outside, 'folder'), join(tree, 'lone-link'))
+    const facts = lstatSync(join(tree, 'lone-link'), { bigint: true })
+    const lone = await h.execute(
+      h.makeCommand('dev.files.delete', {
         worktreeId: WORKTREE_ID,
-        path: wsPath('tree-link'),
-        expectedIdentity: identity,
-        confirmationId: 'delete-tree-link',
+        path: wsPath('tree-link/lone-link'),
+        confirmationId: 'delete-lone-link',
+        expectedIdentity: { mtimeNs: String(facts.mtimeNs), size: String(facts.size) },
       })
     )
-    expect(linked.ok).toBe(false)
-    if (!linked.ok) expect(linked.error.code).toBe('symlink_rejected')
-    expect(existsSync(join(tree, 'keep.txt'))).toBe(true)
+    expect(lone).toMatchObject({ ok: true })
+    expect(existsSync(join(tree, 'lone-link'))).toBe(false)
+    expect(existsSync(join(outside, 'folder', 'inner.txt'))).toBe(true)
 
-    rmSync(join(tree, 'link.txt'))
+    const identity = await h.statIdentity('tree-link')
     const plan = await planReply(
       await h.execute(
         h.makeCommand('dev.files.deleteTreePlan', {

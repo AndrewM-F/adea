@@ -73,12 +73,13 @@ function openHost(checkout: string) {
       })
       return run<GitStatus>('dev.git.restoreCommit', { planId: plan.id, planDigest: plan.digest })
     },
-    diff: async (mode: 'worktree' | 'staged', name?: string) =>
+    diff: async (mode: 'worktree' | 'staged' | 'commit', name?: string, ref?: string) =>
       (
         await run<{ items: DiffHunk[] }>('dev.git.diff', {
           worktreeId: WORKTREE_ID,
           mode,
           ...(name ? { path: paths([name])[0] } : {}),
+          ...(ref ? { ref } : {}),
         })
       ).items,
     stageHunk: async (hunk: DiffHunk) => {
@@ -181,7 +182,41 @@ test('a failed unstage never stages the deletion of the file instead', async () 
 })
 
 describe('the diff of a file', () => {
-  for (const name of ['say "hi".txt', 'tab\there.txt', 'line\nbreak.txt', 'naïve "é".txt'])
+  test('of a staged rename shows the edit, not every line as new', async () => {
+    write('old name.ts', 'one\ntwo\nthree\nfour\n')
+    commit('old name.ts')
+    git(repo, ['mv', 'old name.ts', 'new name.ts'])
+    write('new name.ts', 'one\ntwo\nthree\nFOUR\n')
+    await host.stage('new name.ts')
+    const [hunk, ...more] = await host.diff('staged', 'new name.ts')
+    expect(more).toEqual([])
+    expect(hunk?.oldPath?.relativePath).toBe('old name.ts')
+    expect(hunk?.lines.filter((line) => line.kind !== 'context').map((line) => line.text)).toEqual([
+      'four',
+      'FOUR',
+    ])
+  })
+
+  test('of a merge commit shows what the merge brought in', async () => {
+    write('a.ts', 'a\n')
+    commit('a.ts')
+    git(repo, ['checkout', '-q', '-b', 'side'])
+    write('b.ts', 'b\n')
+    commit('b.ts')
+    git(repo, ['checkout', '-q', 'main'])
+    git(repo, ['merge', '-q', '--no-ff', '-m', 'merge', 'side'])
+    expect(
+      (await host.diff('commit', undefined, 'HEAD')).map((hunk) => hunk.path.relativePath)
+    ).toEqual(['b.ts'])
+  })
+
+  for (const name of [
+    ':starts with a colon.txt',
+    'say "hi".txt',
+    'tab\there.txt',
+    'line\nbreak.txt',
+    'naïve "é".txt',
+  ])
     test(`names ${JSON.stringify(name)} as it is and stages its hunk`, async () => {
       write(name, 'one\n')
       commit(name)
@@ -191,4 +226,25 @@ describe('the diff of a file', () => {
       await host.stageHunk(hunks[0]!)
       expect(git(repo, ['show', `:${name}`]).stdout).toBe('two\n')
     })
+})
+
+test('staging everything leaves a conflicted file as it is, and takes any other name', async () => {
+  write('both.ts', 'base\n')
+  commit('both.ts')
+  git(repo, ['checkout', '-q', '-b', 'theirs'])
+  write('both.ts', 'theirs\n')
+  commit('both.ts')
+  git(repo, ['checkout', '-q', 'main'])
+  write('both.ts', 'ours\n')
+  commit('both.ts')
+  git(repo, ['merge', '-q', 'theirs'])
+  write(':colon.ts', 'new\n')
+  if (process.platform !== 'win32') write('back\\slash.ts', 'new\n')
+  const status = await host.stage('.')
+  const codes = Object.fromEntries(
+    status.entries.map((entry) => [entry.path.relativePath, `${entry.staged}${entry.unstaged}`])
+  )
+  expect(codes['both.ts']).toBe('UU')
+  expect(codes[':colon.ts']).toBe('A.')
+  if (process.platform !== 'win32') expect(codes['back\\slash.ts']).toBe('A.')
 })

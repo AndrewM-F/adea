@@ -127,6 +127,8 @@ function worktreeRecord(value: unknown): DevNavWorktreeRecord | undefined {
     projectId,
     kind: kind as DevNavWorktreeRecord['kind'],
     archived: value.archived === true,
+    // A folder deleted outside ADEA is listed this way until it is back.
+    ...(value.lifecycle === 'recovery_required' ? { unusable: true as const } : {}),
     ...Object.fromEntries(Object.entries(optional).filter(([, entry]) => entry !== undefined)),
   }
 }

@@ -191,7 +191,7 @@ export type SessionBranchCoordinator = Readonly<{
     input: Readonly<{ sessionId: string; repoRoot: string; title: string }>
   ): Promise<SessionBranchRecord>
   branchOf(sessionId: string): SessionBranchRecord | undefined
-  list(): readonly SessionBranchRecord[]
+  list(): readonly (SessionBranchRecord & Readonly<{ problem?: string }>)[]
   /** Every ACP-shaped update the session emits. Claims tool paths; commits on `prompt_response`. */
   observe(sessionId: string, update: unknown): Promise<TurnOutcome | undefined>
   /** Marks the start of a turn (a prompt sent). `late`: read from a log, so the turn can already
@@ -233,6 +233,8 @@ type Live = {
   startedAt: number
   /** Closed: kept only so its branch name stays reserved and a resumed session reuses it. */
   ended: boolean
+  /** Why this session's last finished work is not all on its branch. */
+  problem: string | undefined
 }
 
 export function createSessionBranchCoordinator(
@@ -325,6 +327,7 @@ export function createSessionBranchCoordinator(
         // turn's own hunks: written for the commit, then put back as it was. When those hunks
         // cannot be told apart, the file stays uncommitted; never the person's lines on the branch.
         let paths: string[] = []
+        let refusedCount = 0
         const partial: { path: string; after: string; agentOnly: string }[] = []
         for (const p of candidates) {
           if (before === undefined || !before.has(p)) {
@@ -344,6 +347,7 @@ export function createSessionBranchCoordinator(
         }
         if (paths.length === 0) {
           for (const p of entry.claimed) if (!now.has(p)) entry.claimed.delete(p)
+          if (now.size === 0) entry.problem = undefined
           return { kind: 'nothing' } as const
         }
         let result
@@ -364,6 +368,7 @@ export function createSessionBranchCoordinator(
             const rest = paths.filter((p) => !refused.has(p))
             if (refused.size === 0 || rest.length === 0) throw error
             paths = rest
+            refusedCount = refused.size
             return commit()
           })
         } catch (error) {
@@ -379,6 +384,10 @@ export function createSessionBranchCoordinator(
         for (const p of paths) entry.claimed.delete(p)
         // A claim on a path that is no longer uncommitted (reverted, or committed elsewhere) is spent.
         for (const p of entry.claimed) if (!now.has(p)) entry.claimed.delete(p)
+        entry.problem =
+          refusedCount > 0
+            ? `${refusedCount === 1 ? '1 file has' : `${refusedCount} files have`} changes on another branch, so GitButler left ${refusedCount === 1 ? 'it' : 'them'} uncommitted.`
+            : undefined
         return {
           kind: 'committed',
           branch: result.branch,
@@ -386,10 +395,9 @@ export function createSessionBranchCoordinator(
           commitId: result.commitId,
         } as const
       } catch (error) {
-        return {
-          kind: 'failed',
-          message: error instanceof Error ? error.message : String(error),
-        } as const
+        const message = error instanceof Error ? error.message : String(error)
+        entry.problem = message.trim().slice(0, 500) || 'GitButler refused the commit.'
+        return { kind: 'failed', message } as const
       }
     })
   }
@@ -427,12 +435,16 @@ export function createSessionBranchCoordinator(
           carried: undefined,
           startedAt: 0,
           ended: false,
+          problem: undefined,
         })
         return record
       })
     },
     branchOf: (sessionId) => live.get(sessionId)?.record,
-    list: () => [...live.values()].map((l) => l.record),
+    list: () =>
+      [...live.values()].map(({ record, problem }) =>
+        problem === undefined ? record : { ...record, problem }
+      ),
     async turnStarted(sessionId, options) {
       const entry = live.get(sessionId)
       if (!entry) return

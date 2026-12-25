@@ -93,7 +93,7 @@ import {
   buildPortNavigationRequest,
   type BrowserNavigationRequest,
 } from './navigation-model'
-import { mergeServers, type PreviewableServer } from './ports-model'
+import { isLoopbackHost, mergeServers, type PreviewableServer } from './ports-model'
 import { MiniPreview } from './mini-preview'
 import { streamStatsLabel, type StreamStats } from './browser-latency'
 import { BrowserViewport } from './browser-viewport'
@@ -814,11 +814,11 @@ export function BrowserPane(props: BrowserPaneProps) {
             sameScope(port.scope, utilityContext().scope)
         )
         .map((port) => ({
-          host: port.host,
+          host: port.host === '::1' ? 'localhost' : port.host,
           port: port.port,
           url:
             port.preview?.url ??
-            `http://${port.host === '127.0.0.1' ? 'localhost' : port.host}:${port.port}/`,
+            `http://${isLoopbackHost(port.host) ? 'localhost' : port.host}:${port.port}/`,
           processName: null,
           owner: port.owner,
           health: port.state === 'observed' ? 'listening' : 'stale',
@@ -855,6 +855,9 @@ export function BrowserPane(props: BrowserPaneProps) {
         if (!fence.isCurrent()) return false
         setError(undefined)
         void refetchTargets()
+        // The first page readies its lane; the list was read while it was still starting.
+        if (activeLane()?.id === request.lane.id && activeLane()?.state === 'provisioning')
+          void refetchLanes()
         return true
       })
       .catch((reply) => {
@@ -1033,17 +1036,22 @@ export function BrowserPane(props: BrowserPaneProps) {
 
   // A lane request in flight: the empty viewport keeps saying it is opening, not the last error.
   const [creatingLane, setCreatingLane] = createSignal(false)
-  async function createLane(kind: BrowserLane['kind']): Promise<void> {
+  async function createLane(kind: BrowserLane['kind'], show = false): Promise<void> {
     const fence = captureSessionFence()
     if (!fence) return
     setCreatingLane(true)
     try {
-      await requestLane(fence, kind)
+      const lane = await requestLane(fence, kind)
+      // One asked for by name comes to the front; the pane's own first lane is there already.
+      if (show && lane) setActiveLaneId(lane.id)
     } finally {
       setCreatingLane(false)
     }
   }
-  async function requestLane(fence: DevUtilityFence, kind: BrowserLane['kind']): Promise<void> {
+  async function requestLane(
+    fence: DevUtilityFence,
+    kind: BrowserLane['kind']
+  ): Promise<BrowserLane | undefined> {
     clearScreenshotContext()
     const session = fence.context.runtimeSessionId!
     // `profilePolicyId` is REQUIRED by the contract. Omitting it made the
@@ -1069,7 +1077,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         })
         return
       }
-      await executeDevUtilityCommand<BrowserLane>(fence, 'dev.browser.laneCreate', {
+      const lane = await executeDevUtilityCommand<BrowserLane>(fence, 'dev.browser.laneCreate', {
         profilePolicyId: policy.id,
         runtimeSessionId: session,
         kind,
@@ -1077,9 +1085,32 @@ export function BrowserPane(props: BrowserPaneProps) {
       if (!fence.isCurrent()) return
       setError(undefined)
       void refetchLanes()
+      return lane
     } catch (reply) {
       if (fence.isCurrent() && !isDevUtilityContextChanged(reply)) setError(commandError(reply))
     }
+  }
+
+  function closeLane(): void {
+    const fence = captureSessionFence()
+    const lane = activeLane()
+    if (!fence || !lane) return
+    invalidateInspection()
+    clearScreenshotContext()
+    executeDevUtilityCommand<BrowserLane>(
+      fence,
+      'dev.browser.laneClose',
+      { browserLaneId: lane.id, expectedGeneration: lane.generation },
+      { kind: 'browser_lane', id: lane.id, generation: lane.generation }
+    )
+      .then(() => {
+        if (!fence.isCurrent()) return
+        setError(undefined)
+        void refetchLanes()
+      })
+      .catch((reply) => {
+        if (fence.isCurrent() && !isDevUtilityContextChanged(reply)) setError(commandError(reply))
+      })
   }
 
   function takeoverOrRelease(): void {
@@ -2126,13 +2157,19 @@ export function BrowserPane(props: BrowserPaneProps) {
                 </Show>
               </div>
               <div class="dev-browser__actions">
-                <For each={LANE_KINDS}>
+                {/* One lane of a kind: a session's lanes of one kind share a profile, which only one
+                    browser at a time can hold. */}
+                <For
+                  each={LANE_KINDS.filter(
+                    (kind) => !laneItems().some((lane) => lane.kind === kind)
+                  )}
+                >
                   {(kind) => (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => createLane(kind)}
+                      onClick={() => createLane(kind, true)}
                     >
                       New {LANE_KIND_LABEL[kind]}
                     </Button>
@@ -2149,6 +2186,12 @@ export function BrowserPane(props: BrowserPaneProps) {
                     ? 'Release capture (Esc)'
                     : 'Take over'}
                 </Button>
+                {/* A session's only lane opens again by itself, so there is nothing to close. */}
+                <Show when={laneItems().length > 1}>
+                  <Button type="button" variant="outline" size="sm" onClick={closeLane}>
+                    Close lane
+                  </Button>
+                </Show>
               </div>
 
               <BrowserSectionLabel>Ports</BrowserSectionLabel>
@@ -2529,7 +2572,11 @@ export function BrowserPane(props: BrowserPaneProps) {
       </Show>
 
       <Show when={miniPreviewOpen()}>
-        <MiniPreview lane={activeLane()} onClose={() => setMiniPreviewOpen(false)} />
+        <MiniPreview
+          lane={activeLane()}
+          page={() => pageCanvas}
+          onClose={() => setMiniPreviewOpen(false)}
+        />
       </Show>
     </section>
   )

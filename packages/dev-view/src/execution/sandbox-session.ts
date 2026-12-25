@@ -440,25 +440,16 @@ export function createGuestEditorRuntime(
  * Watches the selected session's context for a sandbox that comes back after it was read stopped
  * (a Docker Sandboxes restart, then Restart): its guest tmux sessions are gone, so every terminal
  * pane must launch its pane again (#336 Q21). Answers true once, for the ready context that
- * follows a stopped one of the same session; any other context answers false.
+ * follows a stopped one of the same session, also when another session was shown in between; any
+ * other context answers false.
  */
 export function createSandboxRestartWatch(): (
   context: SessionExecutionContext | undefined
 ) => boolean {
-  let stoppedSession: string | undefined
+  const stopped = new Set<string>()
   return (context) => {
     if (context?.mode !== 'sandbox') return false
-    if (context.state === 'stopped') {
-      stoppedSession = context.sessionId
-      return false
-    }
-    if (stoppedSession !== context.sessionId) {
-      // Another session's context: what was stopped earlier is no longer on show.
-      if (context.state === 'ready') stoppedSession = undefined
-      return false
-    }
-    if (context.state !== 'ready') return false
-    stoppedSession = undefined
-    return true
+    if (context.state === 'stopped') stopped.add(context.sessionId)
+    return context.state === 'ready' && stopped.delete(context.sessionId)
   }
 }

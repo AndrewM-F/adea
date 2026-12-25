@@ -870,6 +870,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           ])
           void discardPreparedOf(records.filter((record) => released.has(record.id)))
           git?.statusWatchers.prune()
+          for (const lane of browserDevices.lanes.list({}, { limit: 500 }).items)
+            if (projectSession?.getSession(lane.runtimeSessionId)?.projectId === removed.projectId)
+              browserDevices.closeSession(lane.runtimeSessionId)
           // Its shells and harnesses would otherwise keep running in a folder this device no
           // longer uses, out of reach of the UI, until the app quits. Their runs end as cancelled
           // first, so neither the kill's exit nor the start-up reconcile calls them disconnected.
@@ -891,6 +894,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         // harnesses and structured (stream-json / ACP) harness processes end, their runs first as
         // cancelled, as for a removed project.
         releaseSessionTerminals: async (runtimeSessionId) => {
+          browserDevices.closeSession(runtimeSessionId)
           await Promise.all([
             endSessionTerminals((entry) => entry.runtimeSessionId === runtimeSessionId),
             harness?.endSessionLanes(runtimeSessionId, SESSION_ARCHIVED),
@@ -1367,6 +1371,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       commits: work.commits ?? (work.unpushed ? 1 : 0),
       environment: 'sandbox',
       ...(work.files?.length ? { files: work.files } : {}),
+      ...(work.keptAt ? { keptAt: work.keptAt } : {}),
       ...(context?.resource.kind === 'sandbox'
         ? {
             savedTo: join(
@@ -2524,8 +2529,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           return refuse('identity_mismatch', 'The checkout does not belong to this Dev session.')
         if (mode === 'host') {
           if (!terminal || !runResourceCommand || input.ownedServices) return undefined
-          const observed = await observeSessionPorts(runResourceCommand, () =>
-            terminal.observeSessionProcesses(sessionId, session.worktreeId)
+          const observed = await observeSessionPorts(
+            runResourceCommand,
+            () => terminal.observeSessionProcesses(sessionId, session.worktreeId),
+            { ipv6Loopback: true }
           )
           const current = projectSession?.getSession(sessionId)
           if (

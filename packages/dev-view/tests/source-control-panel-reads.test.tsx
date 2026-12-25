@@ -11,10 +11,11 @@ import type { JSX } from '@solidjs/web'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { Loading } = await import('solid-js')
+const { createSignal, Loading } = await import('solid-js')
 const { ChecksView } = await import('../src/source-control-app/components/checks')
 const { NewPullRequestDialog, ProvidersDialog } =
   await import('../src/source-control-app/components/dialogs')
+const { emptyInboxFilter } = await import('../src/source-control-app/model/inbox')
 const { ProjectInbox } = await import('../src/source-control-app/components/inbox')
 const { Picker } = await import('../src/source-control-app/components/picker')
 const { promisesSettled, until } = await import('./until')
@@ -117,6 +118,18 @@ const check = (id: string) => ({
   startedAt: NOW,
   completedAt: NOW,
 })
+
+/** The list's scope and filter as the app's state keeps them. */
+function inboxViews() {
+  const [views, setViews] = createSignal<ReadonlyMap<string, object>>(new Map())
+  const inboxView = (repoId: string) =>
+    views().get(repoId) ?? { scope: 'inbox', filter: emptyInboxFilter, historyPages: 1 }
+  return {
+    inboxView,
+    setInboxView: (repoId: string, change: object) =>
+      setViews(new Map(views()).set(repoId, { ...inboxView(repoId), ...change })),
+  }
+}
 
 test("choosing another check's log never suspends the view", async () => {
   const logReads: string[] = []
@@ -340,6 +353,7 @@ test('the Merged and Closed inbox never suspend the view', async () => {
       },
     },
     loadRepo: async () => {},
+    ...inboxViews(),
   }
   const view = await mount(
     () => (
@@ -385,6 +399,7 @@ test('closed drafts look closed, and the filter menus follow the list they filte
     link: (value: unknown) => value,
     client: { summaries: () => later({ items: [closed] }) },
     loadRepo: async () => {},
+    ...inboxViews(),
   }
   await mount(
     () => (

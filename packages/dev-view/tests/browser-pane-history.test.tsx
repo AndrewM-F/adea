@@ -328,7 +328,7 @@ describe('Browser pane lane', () => {
 })
 
 describe('Browser pane clipboard', () => {
-  test('a long paste goes in parts the lane takes, and a long copy is put together again', async () => {
+  test('text goes both ways: pastes, copies, composed text, suggestions and a sign-in', async () => {
     const { runtime, streams } = fakeRuntime()
     const context = (): DevUtilityContext => ({
       view: 'dev',
@@ -351,7 +351,7 @@ describe('Browser pane clipboard', () => {
     )
     await until(() => streams.length === 2, 'the page streams')
     await promisesSettled()
-    const canvas = container.querySelector('canvas')!
+    const keys = container.querySelector('textarea')!
     const inputs = () =>
       streams.flatMap((stream) =>
         (stream.sent as { type: string; bytes: Uint8Array }[]).flatMap((frame) =>
@@ -371,7 +371,7 @@ describe('Browser pane clipboard', () => {
     const pasted = `${'x'.repeat(5000)}${'日本😀'.repeat(1000)}`
     const paste = new Event('paste', { bubbles: true, cancelable: true })
     Object.assign(paste, { clipboardData: { getData: () => pasted } })
-    canvas.dispatchEvent(paste)
+    keys.dispatchEvent(paste)
     await promisesSettled()
     const parts = inputs()
     expect(Math.max(...parts.map((part) => part.size))).toBeLessThanOrEqual(4096)
@@ -381,7 +381,7 @@ describe('Browser pane clipboard', () => {
     const write = spyOn(navigator.clipboard, 'write').mockImplementation(async (items) => {
       written.push(await (await items[0]!.getType('text/plain')).text())
     })
-    canvas.dispatchEvent(
+    keys.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'c', code: 'KeyC', ctrlKey: true, bubbles: true })
     )
     await promisesSettled()
@@ -398,6 +398,74 @@ describe('Browser pane clipboard', () => {
     await until(() => written.length === 1, 'the copied text')
     expect(written).toEqual(['first second'])
     write.mockRestore()
+
+    // What the page copies by itself goes to the clipboard as well.
+    const wrote = spyOn(navigator.clipboard, 'writeText').mockImplementation(async () => {})
+    answer({ kind: 'copied', id: 1, text: 'from ', more: true })
+    answer({ kind: 'copied', id: 1, text: 'the page' })
+    await until(() => wrote.mock.calls.length === 1, 'the page copy')
+    expect(wrote.mock.calls[0]).toEqual(['from the page'])
+    wrote.mockRestore()
+
+    // An input method composes in the page: its keys are its own, its text is typed when done.
+    const before = inputs().length
+    keys.dispatchEvent(new KeyboardEvent('keydown', { key: 'Dead', code: 'Quote', bubbles: true }))
+    const compose = (type: string, data: string) =>
+      keys.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { data }))
+    compose('compositionupdate', '´')
+    compose('compositionend', 'é')
+    await promisesSettled()
+    const typed = () =>
+      inputs()
+        .slice(before)
+        .flatMap((input) => input.events)
+    expect(typed()).toEqual([
+      { t: 'compose', text: '´' },
+      { t: 'text', text: 'é' },
+    ])
+
+    // The keyboard stays with the page while its suggestions are open; arrows and Enter pick one.
+    answer({
+      kind: 'suggest',
+      id: 'p4',
+      rect: { x: 0, y: 0, width: 10, height: 10 },
+      options: [
+        { value: 'apple', label: '' },
+        { value: 'pear', label: '' },
+      ],
+    })
+    await until(() => container.querySelectorAll('[role="option"]').length === 2, 'the list')
+    for (const key of ['ArrowDown', 'ArrowDown', 'Enter']) {
+      keys.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      await promisesSettled()
+    }
+    expect(typed().slice(2)).toEqual([{ t: 'popup', id: 'p4', choice: { index: 1 } }])
+    expect(container.querySelector('[role="option"]')).toBeNull()
+
+    answer({ kind: 'sign-in', id: 's1', origin: 'https://staff.test', wrong: false })
+    await until(() => container.querySelector('[type="password"]') !== null, 'the sign-in form')
+    for (const [type, value] of [
+      ['text', 'me'],
+      ['password', 'secret'],
+    ]) {
+      const input = container.querySelector<HTMLInputElement>(
+        `.dev-browser__sign-in [type="${type}"]`
+      )!
+      input.value = value!
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    await promisesSettled()
+    container
+      .querySelector('.dev-browser__sign-in form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await promisesSettled()
+    expect(typed().at(-1)).toEqual({
+      t: 'sign-in',
+      id: 's1',
+      username: 'me',
+      password: 'secret',
+    } as never)
+    expect(container.querySelector('[type="password"]')).toBeNull()
     dispose()
   })
 })

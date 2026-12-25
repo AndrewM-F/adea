@@ -980,3 +980,28 @@ test('Recent shows no made-up activity time', async () => {
     workspaceStore.getState().setSidebarGroupBy(SCOPE.workspaceId, 'project')
   }
 })
+
+test('work GitButler would not commit is told once, with its reason', async () => {
+  const warned = spyOn(toast, 'warning').mockReturnValue('toast')
+  const sessions = [session('ses-1', 'wt-main', 'Fix login')]
+  const view = mount({
+    sessions,
+    answers: {
+      'dev.gitbutler.status': () => ({
+        ...WORKTREES_ON,
+        worktrees: false,
+        sessionBranches: [
+          { sessionId: 'ses-1', branch: 'adea/fix-login', problem: 'A hook refused the commit.' },
+        ],
+      }),
+    },
+  })
+  await settle()
+  view.setSessions([...sessions, session('ses-2', 'wt-main', 'Docs')])
+  flush()
+  await settle()
+  expect(warned.mock.calls).toEqual([
+    ['Fix login has work GitButler did not commit', { description: 'A hook refused the commit.' }],
+  ])
+  warned.mockRestore()
+})

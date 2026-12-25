@@ -433,7 +433,13 @@ function SwitchPreview(props: { plan: ReturnType<typeof planAgentSwitch> }): JSX
                 Show the exact handoff
               </CollapsibleTrigger>
               <CollapsibleContent>
-                <CodeBlock code={portable().handoff.prompt} language="markdown" size="sm" wrap />
+                <CodeBlock
+                  code={portable().handoff.prompt}
+                  language="markdown"
+                  size="sm"
+                  wrap
+                  complete
+                />
               </CollapsibleContent>
             </Collapsible>
           </div>

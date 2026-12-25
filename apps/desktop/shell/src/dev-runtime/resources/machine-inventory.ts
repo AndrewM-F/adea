@@ -26,7 +26,7 @@ import type {
 } from '../../../../../../packages/types/src/dev-runtime'
 import { parseLsofOutput } from '../browser/port-inventory'
 import { classifyAdeaTree, summarizeAdeaMemory } from './adea-memory'
-import { completed, type CappedCommandRunner } from './capped-command'
+import { completed, createCappedCommandRunner, type CappedCommandRunner } from './capped-command'
 import { MIN_CPU_INTERVAL_MS } from './metrics'
 import { macFootprintReader, type FootprintReader } from './process-footprint'
 import { parseCpuSeconds } from './sample-processes'
@@ -412,6 +412,32 @@ export type MachineStats = Readonly<{
   disk?: Readonly<{ freeBytes: number; totalBytes: number }>
 }>
 
+/**
+ * The memory a Mac could still give out, from `vm_stat`: everything but app memory, wired pages and
+ * the compressor, which is what Activity Monitor calls used. `freemem()` counts only wholly empty
+ * pages there, and macOS fills those with file caches, so a healthy Mac read as 95 percent full.
+ */
+export function parseVmStatFree(stdout: string, totalBytes: number): number | undefined {
+  const pageSize = Number(/page size of (\d+) bytes/.exec(stdout)?.[1])
+  const pages = (name: string) => {
+    const count = new RegExp(`^"?${name}"?:\\s+(\\d+)\\.?\\s*$`, 'm').exec(stdout)?.[1]
+    return count === undefined ? Number.NaN : Number(count)
+  }
+  const app = Math.max(0, pages('Anonymous pages') - pages('Pages purgeable'))
+  const used = (app + pages('Pages wired down') + pages('Pages occupied by compressor')) * pageSize
+  return Number.isFinite(used) && used > 0 && used <= totalBytes ? totalBytes - used : undefined
+}
+
+/** What `readMachineStats` cannot read on a Mac; undefined elsewhere, or when it is not known. */
+export async function readMacMemoryFree(
+  run: CappedCommandRunner = createCappedCommandRunner({ timeoutMs: 2_000 }),
+  platform: NodeJS.Platform = process.platform
+): Promise<number | undefined> {
+  if (platform !== 'darwin') return undefined
+  const result = await run(['/usr/bin/vm_stat'])
+  return completed(result) ? parseVmStatFree(result.stdout, totalmem()) : undefined
+}
+
 export function readMachineStats(root: string): MachineStats {
   let idle = 0
   let total = 0
@@ -480,7 +506,13 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
   const selfPid = input.selfPid ?? process.pid
   const selfUid = input.selfUid ?? process.getuid?.() ?? -1
   const home = input.home ?? homedir()
-  const machineStats = input.machineStats ?? (() => readMachineStats(home))
+  const machineStats =
+    input.machineStats ??
+    (async () => {
+      const memoryFreeBytes = await readMacMemoryFree(input.run)
+      const stats = readMachineStats(home)
+      return memoryFreeBytes === undefined ? stats : { ...stats, memoryFreeBytes }
+    })
   const footprint = input.footprint === null ? undefined : (input.footprint ?? macFootprintReader())
 
   let pulls = 0
@@ -523,8 +555,8 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
     return byPid
   }
 
-  function summary(): MachineResourceSummary {
-    const stats = machineStats()
+  async function summary(): Promise<MachineResourceSummary> {
+    const stats = await machineStats()
     let cpuPercent: number | undefined
     if (stats.cpuTimes && previousCpuTimes) {
       const total = stats.cpuTimes.total - previousCpuTimes.total
@@ -571,7 +603,7 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
 
   async function observe(): Promise<MachineObservation> {
     const prefs = input.preferences()
-    const machine = summary()
+    const machine = await summary()
     if (prefs.coverage !== 'machine') {
       latest = new Map()
       return { foreign: [], machine }
