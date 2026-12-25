@@ -869,6 +869,15 @@ something to send. Without that, the wait between pulls doubles from one minute 
 log does not move, and to five while sync cannot finish. Focusing the app window makes the waits
 short again. An item that keeps failing starts one extra round per wait, not one a minute.
 
+Deleting the copy (`erase`, only a manager device; the worker checks that against the keyring) removes
+every stored object and log entry of the workspace. The log then goes on in the next generation of
+sequence numbers (`SYNC_LOG_GENERATION`), so a cursor from an older generation means one thing: the
+copy it read was deleted. A device that finds this before sending anything turns its own switches off
+and forgets what it had read and sent (`forgetPiSyncState`), but no file outside the app's data. If the
+person turned sync on after the deletion, a new copy starts instead. The Synced view drops what it
+kept. On the device that deletes, sync stops and its last round ends first, so nothing sent late
+lands in the new log.
+
 `scanFolder` walks the artifacts folder with the asynchronous filesystem calls, a batch of 64 stats at
 a time, so a large folder does not block the desktop's main thread, and fails on a missing or
 unreadable directory instead of leaving it out. The engine writes its state file (the log cursor and

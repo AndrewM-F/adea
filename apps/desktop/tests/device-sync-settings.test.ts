@@ -173,6 +173,66 @@ describe('cloud sync settings in the shell', () => {
     }
   })
 
+  test('deleting the copy turns everything off first, and it stays off when that fails', async () => {
+    let answer: 'deleted' | 'not_manager' | Error = 'deleted'
+    const h = harness({
+      erase: async () => {
+        h.calls.push('erase')
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+    })
+    try {
+      await h.invoke('device_sync_set_kind', set('chats', true))
+      expect(await h.invoke('device_sync_delete_copy')).toEqual({
+        ok: true,
+        value: { kinds: OFF, enabled: false, state: 'off' },
+      })
+      expect(h.calls).toEqual(['reconcile', 'reconcile', 'erase'])
+      // Off already: only the copy is deleted.
+      expect(await h.invoke('device_sync_delete_copy')).toMatchObject({ ok: true })
+      expect(h.calls.slice(3)).toEqual(['erase'])
+      for (const [failure, error] of [
+        ['not_manager', 'device_sync_not_manager'],
+        [new Error('SYNC_UNAVAILABLE'), 'SYNC_UNAVAILABLE'],
+      ] as const) {
+        answer = failure
+        await h.invoke('device_sync_set_kind', set('agents', true))
+        expect(await h.invoke('device_sync_delete_copy')).toEqual({ ok: false, error })
+        expect(h.settings.target()).toBeUndefined()
+      }
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  test('a copy deleted on another computer turns sync off here and says so until it is on again', async () => {
+    const h = harness()
+    try {
+      await h.invoke('device_sync_set_kind', set('chats', true))
+      expect(await h.settings.copyDeleted({ first: false })).toBe('off')
+      expect(h.settings.target()).toBeUndefined()
+      expect(await h.invoke('device_sync_status')).toMatchObject({
+        value: { state: 'off', copyDeleted: true },
+      })
+      // Turned on after that, the first round finds the old deletion: a new copy starts.
+      await h.invoke('device_sync_set_kind', set('chats', true))
+      expect(await h.settings.copyDeleted({ first: true })).toBe('restart')
+      expect(h.settings.target()).toEqual({ ...OFF, chats: true })
+      // Long after the choice, a deletion is news again.
+      h.advance(60 * 60_000)
+      expect(await h.settings.copyDeleted({ first: true })).toBe('off')
+      await h.invoke('device_sync_set_kind', set('chats', true))
+      await h.invoke('device_sync_set_kind', set('chats', false))
+      expect((await h.invoke('device_sync_status')) as object).toEqual({
+        ok: true,
+        value: { kinds: OFF, enabled: false, state: 'off' },
+      })
+    } finally {
+      h.cleanup()
+    }
+  })
+
   test('storage is a network call: read again at most once a minute', async () => {
     const h = harness({
       reconcile: async () => undefined,
@@ -352,6 +412,7 @@ describe('cloud sync settings in the shell', () => {
         'device_sync_status',
         'device_sync_set_kind',
         'device_sync_now',
+        'device_sync_delete_copy',
         'device_sync_synced_refresh',
         'device_sync_synced_open',
         'device_sync_synced_download',

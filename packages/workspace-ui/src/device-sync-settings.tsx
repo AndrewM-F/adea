@@ -150,6 +150,8 @@ function DeviceSyncControls(props: {
   const [now, setNow] = createSignal(Date.now())
   // The kind whose question is open; the switch stays off until it is answered.
   const [asking, setAsking] = createSignal<(typeof syncKinds)[number] | undefined>()
+  // The question about the copy: before the last switch goes off, or before it is deleted.
+  const [ending, setEnding] = createSignal<DeviceSyncKind | 'delete' | undefined>()
   let disposed = false
   // Moves on when a change starts and ends: a status read from before then is out of date.
   let changes = 0
@@ -178,7 +180,7 @@ function DeviceSyncControls(props: {
   /** Runs one shell action; a status it returns replaces the shown one. */
   const act = async (
     run: () => Promise<DeviceSyncStatus | void> | undefined,
-    failure: string
+    failure: string | ((error: unknown) => string)
   ): Promise<void> => {
     if (busy()) return
     setBusy(true)
@@ -188,9 +190,9 @@ function DeviceSyncControls(props: {
       const next = await run()
       changes += 1
       if (!disposed && next) setStatus(next)
-    } catch {
+    } catch (error) {
       changes += 1
-      if (!disposed) setActionError(failure)
+      if (!disposed) setActionError(typeof failure === 'string' ? failure : failure(error))
       // The choice may have been saved before it failed: show what is true now.
       void refresh()
     } finally {
@@ -206,7 +208,23 @@ function DeviceSyncControls(props: {
       notifyInfo('Turned off. What was already synced stays encrypted on ADEA’s servers.')
       return next
     }, "Couldn't turn off sync. Try again.")
+  const deleteCopy = () =>
+    act(async () => {
+      const next = await props.service.deleteCopy?.()
+      notifyInfo("Deleted the synced copy from ADEA's servers.")
+      return next
+    }, deleteFailure)
+  /** The last switch asks what happens to the copy; the others leave it as it is. */
+  const askOrTurnOff = (current: DeviceSyncStatus, kind: DeviceSyncKind) => {
+    const others = syncKinds.some((entry) => entry.kind !== kind && current.kinds[entry.kind])
+    if (props.service.deleteCopy && !others) setEnding(kind)
+    else void turnOff(kind)
+  }
   const retry = () => act(() => props.service.syncNow?.(), "Couldn't sync right now.")
+
+  /** Deleting needs an account; where the host does not know who is signed in it may still try. */
+  const canDelete = () =>
+    props.service.deleteCopy !== undefined && props.account?.authenticated !== false
 
   const retryButton = (): JSX.Element => (
     <Button type="button" variant="outline" size="xs" disabled={busy()} onClick={retry}>
@@ -231,6 +249,11 @@ function DeviceSyncControls(props: {
   // sections keep their place. Its buttons are shortcuts: both sit on the status row too.
   createStandingToast(() => {
     const current = status()
+    if (current?.copyDeleted && !current.enabled)
+      return {
+        tone: 'info',
+        title: 'The synced copy was deleted on another computer, so sync is off here too.',
+      }
     return current?.enabled
       ? deviceSyncStateToast(current, {
           ...(props.service.syncNow ? { retryAction: retryButton } : {}),
@@ -265,7 +288,7 @@ function DeviceSyncControls(props: {
                       checked={current().kinds[entry.kind]}
                       disabled={busy()}
                       onChange={(checked: boolean) =>
-                        checked ? setAsking(entry) : void turnOff(entry.kind)
+                        checked ? setAsking(entry) : askOrTurnOff(current(), entry.kind)
                       }
                       aria-label={entry.label}
                       children={false}
@@ -301,25 +324,43 @@ function DeviceSyncControls(props: {
                 </SettingsRow>
               </Show>
             </SettingsSection>
-            {/* Until the device knows its usage there is no row, and the section drew an empty box. */}
-            <Show when={current().usage}>
-              {(usage) => (
-                <SettingsSection
-                  title="Storage"
-                  help="Older versions are kept for 30 days, then removed."
-                >
-                  <SettingsRow label="Used" orientation="vertical">
-                    <Progress
-                      aria-label="Sync storage used"
-                      value={Math.min(usage().usedBytes, usage().quotaBytes)}
-                      maxValue={Math.max(usage().quotaBytes, 1)}
-                      getValueLabel={() =>
-                        `${formatSyncBytes(usage().usedBytes)} of ${formatSyncBytes(usage().quotaBytes)} used`
-                      }
-                    />
+            {/* With neither row the section drew an empty box. */}
+            <Show when={current().usage || canDelete()}>
+              <SettingsSection
+                title="Storage"
+                help="Older versions are kept for 30 days, then removed."
+              >
+                <Show when={current().usage}>
+                  {(usage) => (
+                    <SettingsRow label="Used" orientation="vertical">
+                      <Progress
+                        aria-label="Sync storage used"
+                        value={Math.min(usage().usedBytes, usage().quotaBytes)}
+                        maxValue={Math.max(usage().quotaBytes, 1)}
+                        getValueLabel={() =>
+                          `${formatSyncBytes(usage().usedBytes)} of ${formatSyncBytes(usage().quotaBytes)} used`
+                        }
+                      />
+                    </SettingsRow>
+                  )}
+                </Show>
+                <Show when={canDelete()}>
+                  <SettingsRow
+                    label="Synced copy"
+                    description="Everything this workspace has on ADEA's servers."
+                  >
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy()}
+                      onClick={() => setEnding('delete')}
+                    >
+                      Delete…
+                    </Button>
                   </SettingsRow>
-                </SettingsSection>
-              )}
+                </Show>
+              </SettingsSection>
             </Show>
             <TurnOnDialog
               copyOf={asking()?.copyOf}
@@ -328,6 +369,18 @@ function DeviceSyncControls(props: {
                 const entry = asking()
                 setAsking(undefined)
                 if (entry) void turnOn(entry.kind)
+              }}
+            />
+            <EndDialog
+              ending={ending()}
+              onCancel={() => setEnding(undefined)}
+              onKeep={(kind) => {
+                setEnding(undefined)
+                void turnOff(kind)
+              }}
+              onDelete={() => {
+                setEnding(undefined)
+                void deleteCopy()
               }}
             />
           </div>
@@ -384,6 +437,64 @@ function TurnOnDialog(props: {
     </AlertDialog>
   )
 }
+
+/** What happens to the copy: asked before the last switch goes off, and before it is deleted. */
+function EndDialog(props: {
+  /** The switch going off, or `delete` for the copy alone; the dialog is open while it is set. */
+  ending: DeviceSyncKind | 'delete' | undefined
+  onCancel: () => void
+  onKeep: (kind: DeviceSyncKind) => void
+  onDelete: () => void
+}) {
+  /** The switch going off, when the question is about one. */
+  const kind = () => (props.ending === 'delete' ? undefined : props.ending)
+  return (
+    <AlertDialog
+      open={props.ending !== undefined}
+      onOpenChange={(open: boolean) => !open && props.onCancel()}
+    >
+      <Show when={props.ending}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {kind() ? 'Turn off cloud sync?' : 'Delete the synced copy?'}
+            </AlertDialogTitle>
+            <AlertDialogDescription as="div">
+              <div class="flex flex-col gap-3">
+                <p>Everything on your devices stays.</p>
+                <p>
+                  Deleting the copy removes everything this workspace has synced and turns sync off
+                  on every computer in it. Encrypted backups are gone within 30 days.
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel as={Button} type="button" variant="outline">
+              Cancel
+            </AlertDialogCancel>
+            <Button type="button" variant="destructive" onClick={() => props.onDelete()}>
+              {kind() ? 'Turn off and delete' : 'Delete'}
+            </Button>
+            <Show when={kind()}>
+              {(off) => (
+                <Button type="button" onClick={() => props.onKeep(off())}>
+                  Turn off and keep
+                </Button>
+              )}
+            </Show>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </Show>
+    </AlertDialog>
+  )
+}
+
+/** Why the copy is still there; sync is off by then either way. */
+const deleteFailure = (error: unknown) =>
+  error instanceof Error && error.message.includes('device_sync_not_manager')
+    ? 'Only a computer that manages this workspace can delete the copy. Sync is off here.'
+    : "Couldn't delete the copy. Sync is off here. Try again later."
 
 /** A device whose sync is stopped by the network or a problem, which Try again can restart. */
 const retryable = (current: DeviceSyncStatus) =>

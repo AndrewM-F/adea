@@ -43,10 +43,12 @@ import {
   SyncCheckpointResponseSchema,
   SyncCommitResponseSchema,
   SyncDownloadResponseSchema,
+  SyncEraseResponseSchema,
   SyncLogPageSchema,
   SyncReleaseResponseSchema,
   SyncUploadResponseSchema,
   SyncUsageSchema,
+  SYNC_LOG_GENERATION,
   SYNC_REQUEST_HEADER,
   syncAuthor,
   type SignedSyncEntry,
@@ -90,6 +92,7 @@ export type DeviceSyncAction =
   | 'checkpoint'
   | 'register'
   | 'ack'
+  | 'erase'
 
 /**
  * Why Adea or the object store refused a sync call. `code` is the server's (`SYNC_*`,
@@ -145,6 +148,13 @@ export type DeviceSyncCheckpointFields = Omit<
   'entryVersion' | 'kind' | 'namespace' | 'hlc'
 >
 
+/** Which copy a seq belongs to: deleting a workspace's copy moves its log to the next generation. */
+export const syncLogGeneration = (seq: number): number => Math.floor(seq / SYNC_LOG_GENERATION)
+
+/** Whether the copy a device read up to `cursor` was deleted, going by where the log is now. */
+export const syncCopyDeleted = (cursor: number, seq: number): boolean =>
+  cursor > 0 && syncLogGeneration(seq) > syncLogGeneration(cursor)
+
 /** How long acknowledgements pause after Adea answers that it cannot take them. */
 export const SYNC_ACK_PAUSE_MS = 15 * 60_000
 
@@ -173,6 +183,11 @@ export type DeviceSyncPull = Readonly<{
    * `rejected` and `sealed` are the tail after `base.throughSeq` only.
    */
   base?: DeviceSyncBase
+  /**
+   * Set when the copy this device had read was deleted from Adea: nothing folded before counts any
+   * more, and the rest of the answer is what was written since, as a new device reads it.
+   */
+  erased?: true
 }>
 
 /** What a device's index shows of a write it has not delivered: never a path or a byte. */
@@ -851,18 +866,31 @@ export function createDeviceSync(options: DeviceSyncOptions) {
   }
 
   /**
-   * Fetches the latest registered checkpoint, checks it for `cursor` before anything else is
-   * fetched, then downloads and opens its snapshot.
+   * Where a read below the log's floor goes on from. The latest registered checkpoint, checked for
+   * `cursor` before anything else is fetched, then downloaded and opened with its snapshot. Or,
+   * when the copy was deleted and nothing was compacted since, the start of the new log.
    */
-  async function adopt(cursor: number): Promise<DeviceSyncBase> {
+  async function bootstrap(
+    cursor: number
+  ): Promise<Readonly<{ from: number; base?: DeviceSyncBase; erased?: true }>> {
     const answer = await call('checkpoint', {}, SyncCheckpointResponseSchema)
-    // Adea pruned past what any checkpoint covers: shown as an error, never as offline.
-    if (!answer.checkpoint) throw new DeviceSyncError('SYNC_CHECKPOINT_INVALID')
-    const entry = await openCheckpoint(answer.checkpoint, answer.floorSeq, cursor)
+    const erased = syncCopyDeleted(cursor, answer.floorSeq) ? { erased: true as const } : {}
+    if (!answer.checkpoint) {
+      if (answer.floorSeq > cursor && answer.floorSeq % SYNC_LOG_GENERATION === 0)
+        return { from: answer.floorSeq, ...erased }
+      // Adea pruned past what any checkpoint covers: shown as an error, never as offline.
+      throw new DeviceSyncError('SYNC_CHECKPOINT_INVALID')
+    }
+    const entry = await openCheckpoint(
+      answer.checkpoint,
+      answer.floorSeq,
+      erased.erased ? 0 : cursor
+    )
     const parts: Uint8Array[] = []
     for (const part of entry.snapshot.parts)
       parts.push(await download(part.objectId, sealedBlobLength(part.size)))
-    return openSnapshot(entry, answer.checkpoint, parts)
+    const adopted = await openSnapshot(entry, answer.checkpoint, parts)
+    return { from: adopted.throughSeq, base: adopted, ...erased }
   }
 
   // Acknowledgements are best effort: the highest seq Adea took, and a pause after it said it
@@ -1418,19 +1446,20 @@ export function createDeviceSync(options: DeviceSyncOptions) {
      *
      * When Adea pruned the log below `afterSeq` (`SYNC_LOG_COMPACTED`), this adopts the latest
      * registered checkpoint, checked as `openBase` describes, and reads the tail after it: the
-     * answer then carries `base`, which replaces everything folded up to `base.throughSeq`.
+     * answer then carries `base`, which replaces everything folded up to `base.throughSeq`. When
+     * the copy read up to `afterSeq` was deleted, the answer carries `erased` and starts over.
      */
     async pull(afterSeq: number, limit = MAX_SYNC_LOG_PAGE): Promise<DeviceSyncPull> {
       const keyring = await options.keyring()
-      let adopted: DeviceSyncBase | undefined
+      let start: Awaited<ReturnType<typeof bootstrap>> = { from: afterSeq }
       // A prune that lands between the checkpoint read and the tail read is retried, a few times.
       for (let attempt = 0; ; attempt += 1) {
         try {
-          const tail = await pullFrom(adopted?.throughSeq ?? afterSeq, afterSeq, keyring, limit)
-          return adopted ? { ...tail, base: adopted } : tail
+          const { from, ...started } = start
+          return { ...(await pullFrom(from, afterSeq, keyring, limit)), ...started }
         } catch (error) {
           if (!(error instanceof DeviceSyncCompactedError) || attempt >= 2) throw error
-          adopted = await adopt(afterSeq)
+          start = await bootstrap(afterSeq)
         }
       }
     },
@@ -1668,6 +1697,16 @@ export function createDeviceSync(options: DeviceSyncOptions) {
 
     /** Ciphertext bytes stored for the workspace and its quota. */
     usage: () => call('usage', {}, SyncUsageSchema),
+
+    /**
+     * Deletes everything Adea stores of the workspace's sync, for every device. Only a manager
+     * device may; any other key is refused (`SYNC_AUTHOR_NOT_PRIMARY`) before anything is sent.
+     */
+    async erase(): Promise<Readonly<{ releasedObjects: number; headSeq: number }>> {
+      const [keyring, signer] = await Promise.all([options.keyring(), options.signingKey()])
+      if (!isKeyringManager(keyring, signer.keyId)) throw notPrimary()
+      return call('erase', {}, SyncEraseResponseSchema)
+    },
   }
 }
 

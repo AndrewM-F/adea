@@ -148,6 +148,7 @@ export const desktopDeviceSyncService: DeviceSyncService = Object.freeze({
   setKind: (kind: DeviceSyncKind, enabled: boolean) =>
     invoke<DeviceSyncStatus>('device_sync_set_kind', { kind, enabled }),
   syncNow: () => invoke<DeviceSyncStatus>('device_sync_now'),
+  deleteCopy: () => invoke<DeviceSyncStatus>('device_sync_delete_copy'),
   synced: Object.freeze({
     refresh: () =>
       invoke<Awaited<ReturnType<SyncedBridge['refresh']>>>('device_sync_synced_refresh'),

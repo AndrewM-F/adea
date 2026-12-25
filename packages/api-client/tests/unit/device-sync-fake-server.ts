@@ -7,6 +7,7 @@ import {
   DeviceSyncError,
   encodeSyncSnapshot,
   newSyncEntryId,
+  SYNC_LOG_GENERATION,
   SYNC_REQUEST_HEADER,
   verifySyncRequest,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
@@ -66,6 +67,9 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
     | undefined
   // Log compaction (sync-compaction design 2.3): rows at or below `floor` are pruned.
   let floor = 0
+  // The seq before the log's first: above 0 once the copy was deleted.
+  let start = 0
+  const head = () => start + log.length
   const checkpoints: Registered[] = []
   const acks: { readerKeyId: string; appliedSeq: number }[] = []
   // How a server from before compaction answers its routes: an old worker (404) or an old
@@ -73,6 +77,16 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
   let compaction: 'on' | 404 | 503 = 'on'
   // Answers the next `log/checkpoint` read through this, once (a tampered or stale answer).
   let serveCheckpoint: ((answer: Record<string, unknown>) => unknown) | undefined
+  /** Deletes everything stored; the log goes on in the next generation of seqs. */
+  function erase() {
+    const releasedObjects = objects.size
+    if (releasedObjects === 0 && log.length === 0) return 0
+    start = floor = (Math.floor(head() / SYNC_LOG_GENERATION) + 1) * SYNC_LOG_GENERATION
+    objects.clear()
+    log.length = 0
+    checkpoints.length = 0
+    return releasedObjects
+  }
   const fetch = async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input), 'https://octy.ink')
     const headers = new Headers(init.headers)
@@ -167,7 +181,7 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
         if (entries.some((entry) => entry.authorKeyId !== author.senderKeyId))
           return json({ code: 'SYNC_AUTHOR_MISMATCH' }, 403)
         const answered = entries.map((entry) => {
-          const seq = log.length + 1
+          const seq = head() + 1
           log.push({ ...entry, seq, createdAt: now().toISOString() })
           return { entryId: entry.entryId, seq }
         })
@@ -179,7 +193,7 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
         if (afterSeq < floor) return json({ code: 'SYNC_LOG_COMPACTED' }, 409)
         const page = {
           entries: log.filter((entry) => entry.seq > afterSeq).slice(0, limit),
-          headSeq: log.length,
+          headSeq: head(),
         }
         return json(servePage ? servePage(page, afterSeq) : page)
       }
@@ -188,7 +202,7 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
           checkpoint: checkpoints.at(-1) ?? null,
           previous: checkpoints.at(-2) ?? null,
           floorSeq: floor,
-          headSeq: log.length,
+          headSeq: head(),
         }
         const serve = serveCheckpoint
         serveCheckpoint = undefined
@@ -214,10 +228,12 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
         return json(answer)
       }
       case 'ack': {
-        if (request.appliedSeq > log.length) return json({ code: 'SYNC_REQUEST_INVALID' }, 400)
+        if (request.appliedSeq > head()) return json({ code: 'SYNC_REQUEST_INVALID' }, 400)
         acks.push({ readerKeyId: author.senderKeyId, appliedSeq: request.appliedSeq })
         return json({ appliedSeq: request.appliedSeq })
       }
+      case 'erase':
+        return json({ releasedObjects: erase(), headSeq: head() })
       case 'usage':
         return json({
           usedBytes: [...objects.values()].reduce((sum, object) => sum + object.size, 0),
@@ -239,6 +255,7 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
     servePages(serve: typeof servePage) {
       servePage = serve
     },
+    erase,
     checkpoints,
     acks,
     /** Prunes every row at or below `through`, as the Control Plane's prune job would. */

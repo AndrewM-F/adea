@@ -72,8 +72,11 @@ servers, so your other devices can open it.
   and content are encrypted.
 - **How often the app asks.** When there is something new to send, when you come back to the app, and
   otherwise every 1 to 15 minutes while a switch is on.
-- **Turning it off.** Nothing more is sent. What was already sent stays, encrypted, and your files are
-  not touched.
+- **Turning it off.** Nothing more is sent, and your files are not touched. You choose whether the copy
+  stays, encrypted, or is deleted.
+- **Deleting the copy.** Settings › Sync › Storage deletes everything the workspace has synced, also
+  while sync is off, and turns sync off on its other computers. A computer that manages the workspace
+  can do this. Encrypted backups are gone within 30 days.
 - **Limit.** 1 GB per workspace. When it is full, new items stay on your device.
 
 ## At startup

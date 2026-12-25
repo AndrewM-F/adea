@@ -97,10 +97,10 @@ export interface DeviceSyncLogStore {
   append(update: DeviceSyncLogSnapshot): Promise<void>
   /**
    * In one durable step: forgets every kept entry, keeps `base` and the entries after its
-   * `throughSeq` up to `cursor`, and moves the cursor. A cursor below the stored one is refused,
-   * as `append` refuses it.
+   * `throughSeq` up to `cursor`, and moves the cursor. Without a `base` (the copy was deleted) only
+   * the entries stay. A cursor below the stored one is refused, as `append` refuses it.
    */
-  rebase(update: DeviceSyncLogSnapshot & Readonly<{ base: DeviceSyncLogBase }>): Promise<void>
+  rebase(update: DeviceSyncLogSnapshot): Promise<void>
 }
 
 /** A device's sync index: the log it read and the writes it queued. */
@@ -120,15 +120,15 @@ export class DeviceSyncIndexError extends Error {
 
 const copyBytes = (bytes: Uint8Array): Uint8Array => new Uint8Array(bytes)
 
-/** A rebase as the stored log it leaves: the base and the entries after it, up to the cursor. */
+/** A rebase as the stored log it leaves: any base and the entries after it, up to the cursor. */
 function rebasedSyncLog(
   stored: DeviceSyncLogSnapshot,
-  update: DeviceSyncLogSnapshot & Readonly<{ base: DeviceSyncLogBase }>
+  update: DeviceSyncLogSnapshot
 ): DeviceSyncLogSnapshot {
   if (update.cursor < stored.cursor) throw new DeviceSyncIndexError('SYNC_INDEX_ROLLED_BACK')
-  const from = update.base.checkpoint.throughSeq
+  const { base } = update
   return mergeSyncLog(
-    { cursor: from, base: update.base, entries: [] },
+    { cursor: base?.checkpoint.throughSeq ?? 0, ...(base ? { base } : {}), entries: [] },
     {
       ...update,
       ...((update.hlc ?? stored.hlc) ? { hlc: update.hlc ?? stored.hlc } : {}),
@@ -374,16 +374,20 @@ export function createIndexedDbSyncIndex(
         }),
       rebase: (update) =>
         advance([LOG_STORE, META_STORE, BASE_STORE], update, (transaction) => {
-          const from = update.base.checkpoint.throughSeq
+          const { base } = update
+          const from = base?.checkpoint.throughSeq ?? 0
           const store = transaction.objectStore(LOG_STORE)
           store.clear()
           for (const entry of update.entries)
             if (entry.seq > from && entry.seq <= update.cursor) store.put(entry)
-          transaction.objectStore(BASE_STORE).put({
-            key: 'base',
-            checkpoint: update.base.checkpoint,
-            parts: update.base.parts.map(copyBytes),
-          } satisfies BaseRow)
+          const bases = transaction.objectStore(BASE_STORE)
+          if (!base) bases.clear()
+          else
+            bases.put({
+              key: 'base',
+              checkpoint: base.checkpoint,
+              parts: base.parts.map(copyBytes),
+            } satisfies BaseRow)
         }),
     },
     outbox: {

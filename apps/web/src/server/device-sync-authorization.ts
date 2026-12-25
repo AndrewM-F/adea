@@ -14,6 +14,7 @@ import {
   SyncAppendRequestSchema,
   SyncCheckpointRegisterRequestSchema,
   SyncDownloadRequestSchema,
+  SyncEraseRequestSchema,
   SyncLogRequestSchema,
   SyncObjectRequestSchema,
   SyncUploadRequestSchema,
@@ -133,6 +134,14 @@ export const SYNC_ACTIONS: Readonly<Record<string, SyncAction>> = Object.freeze(
     scope: 'device-sync:write',
     body: SyncAckRequestSchema,
   },
+  // Deletes everything the workspace synced. Unknown to a Control Plane from before it.
+  erase: {
+    operation: ControlApiOperations.eraseDeviceSync.operation,
+    controlPlanePath: ControlApiOperations.eraseDeviceSync.path,
+    kind: 'command',
+    scope: 'device-sync:write',
+    body: SyncEraseRequestSchema,
+  },
 })
 
 /**
@@ -237,11 +246,14 @@ export function authorizeSyncRequestEffect(input: {
     const operation = input.action.operation
     if (operation === ControlApiOperations.uploadDeviceSyncObject.operation)
       return { author, payload: { ...parsed, authorKeyId: author.senderKeyId } }
-    if (operation === ControlApiOperations.registerDeviceSyncCheckpoint.operation) {
-      // Only a manager device writes checkpoints; the Control Plane cannot check that itself, since
-      // it does not hold the keyring. The keyring was verified along its chain from the anchor above.
+    const registers = operation === ControlApiOperations.registerDeviceSyncCheckpoint.operation
+    if (registers || operation === ControlApiOperations.eraseDeviceSync.operation) {
+      // Only a manager device writes checkpoints or deletes the copy; the Control Plane cannot check
+      // that itself, since it does not hold the keyring. The keyring was verified along its chain
+      // from the anchor above.
       if (!isKeyringManager(keyring, author.senderKeyId))
         return { status: 403, code: 'SYNC_AUTHOR_NOT_PRIMARY' }
+      if (!registers) return { author, payload: parsed }
       return { author, payload: { ...parsed, authorKeyId: author.senderKeyId } }
     }
     if (

@@ -838,6 +838,8 @@ export type DeviceSyncStatus = Readonly<{
   approval?: Readonly<{ fingerprint: string; expiresAt: string }>
   /** Encrypted storage used by the workspace, when the shell could read it. */
   usage?: Readonly<{ usedBytes: number; quotaBytes: number }>
+  /** Sync is off because the copy was deleted on another computer. */
+  copyDeleted?: boolean
 }>
 
 /** The desktop shell's cloud sync controls. */
@@ -846,6 +848,11 @@ export type DeviceSyncService = Readonly<{
   setKind(kind: DeviceSyncKind, enabled: boolean): Promise<DeviceSyncStatus>
   /** Runs a sync round now. */
   syncNow?(): Promise<DeviceSyncStatus>
+  /**
+   * Turns sync off and deletes the workspace's copy from ADEA's servers. When only the deletion
+   * fails it throws and sync stays off: `device_sync_not_manager` from a computer that may not.
+   */
+  deleteCopy?(): Promise<DeviceSyncStatus>
   /**
    * Agent view's Synced section on this machine, read by the shell with this device's own key. The
    * renderer holds item ids and what it may draw, never a key; bytes cross as base64 only for an

@@ -676,7 +676,8 @@ Everything is off by default. The command first says what is stored on Adea's se
 can see, and turns it on only with `--yes`. A headless machine keeps no coding agent history, so it
 has no switch for it. The choice is kept in `cli/config.json` (owner-only); a running serve picks a
 change up on its next 30-second reconcile. `adea sync off [chats|artifacts]` stops sending one or
-both; what was sent stays. A new machine's first sync asks the workspace's manager devices to approve
+both; what was sent stays. The copy is deleted from the desktop app of a computer that manages the
+workspace; a serve that finds it deleted turns sync off in `cli/config.json`. A new machine's first sync asks the workspace's manager devices to approve
 it, as for a second desktop. `adea sync` and `adea status` show what is on. The folder that
 `adea sync use` chose in earlier versions is no longer synced and is left as it is.
 

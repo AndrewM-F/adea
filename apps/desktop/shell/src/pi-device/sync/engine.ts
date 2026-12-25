@@ -66,6 +66,11 @@ export type PiSyncEngineOptions = Readonly<{
    * as an author it does not know. Answers the fingerprint the person matches on the primary device.
    */
   requestApproval?: () => Promise<PiSyncApproval | 'manager' | 'refused'>
+  /**
+   * The copy this device had read was deleted from Adea. The engine has stopped, sent nothing after
+   * finding out, and kept its state as it was; `first` when no round of it had finished before.
+   */
+  onCopyDeleted?: (found: Readonly<{ first: boolean }>) => void
   /** The writers for session history and artifacts. */
   publisher?: Pick<PiSyncPublisher, 'observe' | 'publish' | 'due'>
   /** Rewraps live versions after a content key rotation, each round; on the coordinator only. */
@@ -91,6 +96,11 @@ export type PulledLog = Pick<
  * old one may still be finishing a write.
  */
 const rounds = new Map<string, Promise<unknown>>()
+
+/** Resolves once no round is running on a state file; a stopped engine starts no other. */
+export async function piSyncRoundsEnded(statePath: string): Promise<void> {
+  for (let running = rounds.get(statePath); running; running = rounds.get(statePath)) await running
+}
 
 export function createPiSyncEngine(options: PiSyncEngineOptions) {
   const now = options.now ?? (() => new Date())
@@ -158,6 +168,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   /** Reads the log on; true when it stopped at a content key not held yet. */
   async function pull(current: PiSyncState, sync: PiSyncClient): Promise<boolean> {
     const pulled = await sync.pull(current.cursor)
+    // Before anything is recorded: what is still to send was part of the copy that was deleted.
+    if (pulled.erased) throw new Error('SYNC_COPY_DELETED')
     for (const rejected of pulled.rejected) log(rejected.code)
     // The writers record what came back before the cursor moves past it.
     await options.publisher?.observe([...(pulled.base?.heads ?? []), ...pulled.entries])
@@ -216,6 +228,11 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       await stateSaved().catch(() => undefined)
       const code = isOffline(error) ? 'SYNC_OFFLINE' : codeOf(error)
       log(code)
+      if (code === 'SYNC_COPY_DELETED' && !stopped) {
+        stop()
+        options.onCopyDeleted?.({ first: lastSyncedAt === undefined })
+        return { status: 'stopped', code }
+      }
       // The keys this device could read are not current: nothing was sealed or sent under them.
       if (code === 'SYNC_HOLD_FOR_KEYS') return { status: 'waiting_for_key', code }
       if (code === 'SYNC_AUTHOR_UNKNOWN' && (await askForApproval()))
@@ -309,6 +326,12 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     return started
   }
 
+  function stop() {
+    stopped = true
+    if (interval) clearInterval(interval)
+    interval = undefined
+  }
+
   let looking = false
   /** Runs a round when the wait is over, or when this machine has something new to send. */
   async function tick() {
@@ -341,11 +364,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       waitMs = intervalMs
       void tick()
     },
-    stop() {
-      stopped = true
-      if (interval) clearInterval(interval)
-      interval = undefined
-    },
+    stop,
     syncOnce,
     status(): PiSyncStatus {
       const phase = stopped ? 'stopped' : running ? 'syncing' : outcome

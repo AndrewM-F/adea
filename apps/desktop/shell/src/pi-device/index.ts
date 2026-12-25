@@ -120,10 +120,16 @@ import {
 } from './relay-recovery-key'
 import { parsePiRuntime } from './pi-runtime'
 import { pinRelayPrimary, PiDeviceRelayPinStoreError } from './relay-pin'
-import type { startPiDeviceSync } from './sync'
+import type { erasePiDeviceSync, startPiDeviceSync } from './sync'
 import type { RoamHistoryAccess } from './roam-history'
 import type { HarnessSessionAccess } from './sync/harness-sessions'
-import { samePiSyncKinds, type PiDeviceSyncHandle, type PiSyncKinds } from './sync/surface'
+import {
+  samePiSyncKinds,
+  type PiDeviceSyncHandle,
+  type PiSyncCopyDeleted,
+  type PiSyncErased,
+  type PiSyncKinds,
+} from './sync/surface'
 import {
   createPiHostWorkspaceFoldersKeeper,
   piHostWorkspaceFoldersPath,
@@ -408,6 +414,8 @@ export function createPiDeviceManager(
      * next reconcile without restarting the host or the relay.
      */
     deviceSync?: PiSyncKinds | (() => PiSyncKinds | undefined)
+    /** Another device deleted the synced copy: turns what `deviceSync` answers off, usually. */
+    onSyncedCopyDeleted?: PiSyncCopyDeleted
     /** The Dev runtime's harness sessions, which sync adds to session history when turned on. */
     harnessSessions?: () => HarnessSessionAccess | undefined
     /** This machine's Pi Roam chats, once Roam was set up; they join the history the same way. */
@@ -458,6 +466,7 @@ export function createPiDeviceManager(
       approvers?: typeof relayApprovers
       setManager?: typeof setRelayDeviceManager
       sync?: typeof startPiDeviceSync
+      eraseSync?: typeof erasePiDeviceSync
     }>
   }>
 ): {
@@ -479,6 +488,11 @@ export function createPiDeviceManager(
   hostPort(): number
   /** Cloud sync running with the relay, with what it sends. */
   deviceSync(): Readonly<{ kinds: PiSyncKinds; handle: PiDeviceSyncHandle }> | undefined
+  /**
+   * Stops cloud sync here and deletes the workspace's copy from Adea's servers. Throws when Adea did
+   * not delete it. `not_running` without a signed-in host.
+   */
+  eraseDeviceSync(): Promise<PiSyncErased | 'not_running'>
   /** The active hosted workspace’s unconfirmed device enrollment request. */
   pendingEnrollment(workspaceId: string): PiDevicePendingEnrollment | undefined
   /**
@@ -554,6 +568,8 @@ export function createPiDeviceManager(
   const listApprovers = options.start?.approvers ?? relayApprovers
   const setManager = options.start?.setManager ?? setRelayDeviceManager
   const startSync = options.start?.sync ?? loadPiDeviceSync
+  const eraseSync =
+    options.start?.eraseSync ?? (async (input) => (await import('./sync')).erasePiDeviceSync(input))
   const foldersKeeper = options.workspaceFolders
     ? createPiHostWorkspaceFoldersKeeper({
         path: piHostWorkspaceFoldersPath(options.dataDir),
@@ -1474,7 +1490,14 @@ export function createPiDeviceManager(
   function reconcileSync(entry: NonNullable<typeof running>) {
     if (!entry.keyringInput) return
     const kinds = syncTarget()
-    if (entry.sync && kinds && samePiSyncKinds(entry.sync.kinds, kinds)) return
+    if (
+      entry.sync &&
+      kinds &&
+      samePiSyncKinds(entry.sync.kinds, kinds) &&
+      // Sync ends by itself when the copy is deleted elsewhere; turned on again, it starts anew.
+      entry.sync.handle.status?.().state !== 'stopped'
+    )
+      return
     entry.sync?.handle.stop()
     entry.sync = kinds
       ? {
@@ -1488,6 +1511,7 @@ export function createPiDeviceManager(
             enrollment: () => (running === entry ? entry.pendingEnrollment?.() : undefined),
             ...(options.harnessSessions ? { harness: options.harnessSessions } : {}),
             ...(options.roamHistory ? { roam: options.roamHistory } : {}),
+            ...(options.onSyncedCopyDeleted ? { onCopyDeleted: options.onSyncedCopyDeleted } : {}),
           }),
         }
       : undefined
@@ -1541,6 +1565,13 @@ export function createPiDeviceManager(
     },
     hostPort: () => port,
     deviceSync: () => running?.sync,
+    async eraseDeviceSync() {
+      const entry = running
+      if (!entry?.keyringInput) return 'not_running'
+      entry.sync?.handle.stop()
+      entry.sync = undefined
+      return eraseSync({ ...entry.keyringInput, dataDir: options.dataDir })
+    },
     thisDevice(workspaceId) {
       if (running?.local.workspaceId !== workspaceId) return undefined
       const { runtimeNodeId, runtimeNodeRefId } = running.local.pairing

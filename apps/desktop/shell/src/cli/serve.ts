@@ -54,6 +54,7 @@ import {
 import {
   isServeStopRequested,
   readCliConfig,
+  writeCliConfig,
   type CliConfig,
   readRelayApprovals,
   readRelayRevocations,
@@ -446,6 +447,14 @@ export function startServe(options: ServeOptions): ServeHandle {
     machine: 'vps',
     // Read on each reconcile, so `adea sync on` or `adea sync off` takes effect without a restart.
     deviceSync: () => cliDeviceSync(readChoices()),
+    onSyncedCopyDeleted: () => {
+      const { sync: _off, ...kept } = readCliConfig(options.dataDir)
+      writeCliConfig(options.dataDir, kept)
+      log(
+        'the synced copy was deleted on another device, so sync is off here. Files on this machine are not touched. To start a new copy, run adea sync on again'
+      )
+      return 'off'
+    },
     now,
     platform: `${process.platform}-${process.arch}`,
     softwareVersion: options.softwareVersion,

@@ -22,6 +22,7 @@ import {
   newSyncObjectId,
   sealSyncDataKey,
   sealSyncEntry,
+  SYNC_LOG_GENERATION,
   type SyncItemState,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
@@ -427,6 +428,100 @@ describe('reading a compacted log', () => {
     expect(state.current!.dataKey.ckv).toBe(3)
     expect(new TextDecoder().decode(await laptop.getObject(state.current!))).toBe('under ckv 1')
   })
+})
+
+describe('a deleted copy', () => {
+  test('only a manager deletes it, and a repeat finds nothing left', async () => {
+    const w = await world()
+    await busyLog(w)
+    expect(await codeOf(w.phone.erase())).toBe('SYNC_AUTHOR_NOT_PRIMARY')
+    expect(w.server.log.length).toBeGreaterThan(0)
+    const stored = w.server.objects.size
+    expect(await w.primary.erase()).toEqual({
+      releasedObjects: stored,
+      headSeq: SYNC_LOG_GENERATION,
+    })
+    expect(w.server.objects.size).toBe(0)
+    expect(await w.primary.erase()).toMatchObject({ releasedObjects: 0 })
+  })
+
+  test('a device that read it is told, a new one just starts, and both read what came after', async () => {
+    const w = await world()
+    await busyLog(w)
+    const { cursor } = await w.phone.pull(0)
+    await w.primary.erase()
+    // Nothing was written since: the log is empty, and a new device sees nothing special in that.
+    expect(await w.phone.pull(cursor)).toMatchObject({
+      erased: true,
+      entries: [],
+      cursor: SYNC_LOG_GENERATION,
+    })
+    const fresh = await w.client(w.keys.laptop).pull(0)
+    expect(fresh).toMatchObject({ entries: [], cursor: SYNC_LOG_GENERATION })
+    expect(fresh.erased).toBeUndefined()
+
+    await w.primary.putObject('files', newSyncItemId(), bytes('new'), { path: 'new.md' })
+    const paths = (pull: Awaited<ReturnType<typeof w.phone.pull>>) =>
+      [...(pull.base?.heads ?? []), ...pull.entries].map((entry) =>
+        entry.kind === 'put' ? entry.path : entry.kind
+      )
+    // Twice deleted is deleted, however late a device reads, also past a new checkpoint.
+    const late = await w.phone.pull(cursor)
+    expect(late.erased).toBe(true)
+    expect(paths(late)).toEqual(['new.md'])
+    const checkpoint = await writeCheckpoint(w.primary, {
+      primarySigningKeyId: w.keys.primary.keyId,
+      prev: null,
+    })
+    w.server.prune(checkpoint.throughSeq)
+    const later = await w.phone.pull(cursor)
+    expect(later.erased).toBe(true)
+    expect(paths(later)).toEqual(['new.md'])
+    // Up to date again, the next read is an ordinary one.
+    expect((await w.phone.pull(later.cursor)).erased).toBeUndefined()
+  })
+
+  test('a log cut short is still a rollback, not a deleted copy', async () => {
+    const w = await world()
+    await busyLog(w)
+    const { cursor } = await w.phone.pull(0)
+    w.server.servePages(() => ({ entries: [], headSeq: 0 }))
+    expect(await codeOf(w.phone.pull(cursor))).toBe('SYNC_LOG_ROLLED_BACK')
+  })
+
+  for (const storage of ['memory', 'IndexedDB'] as const)
+    test(`${storage}: a library drops what it kept, in every tab and after a reload`, async () => {
+      const w = await world()
+      const controlPlaneWorkspaceId = `wsp_erased-${storage}`
+      const index =
+        storage === 'memory'
+          ? createMemorySyncIndex()
+          : createIndexedDbSyncIndex({ controlPlaneWorkspaceId })
+      const open = () =>
+        createSyncedLibrary(
+          createIndexedSyncedSource({ sync: w.client(w.keys.laptop), log: index.log })
+        )
+      await busyLog(w)
+      // Kept with a checkpoint, so there is a base to drop too.
+      const checkpoint = await writeCheckpoint(w.primary, {
+        primarySigningKeyId: w.keys.primary.keyId,
+        prev: null,
+      })
+      w.server.prune(checkpoint.throughSeq)
+      const [one, two] = [open(), open()]
+      expect((await one.refresh()).items.length).toBeGreaterThan(0)
+      expect((await two.refresh()).items.length).toBeGreaterThan(0)
+      expect((await index.log.read()).base).toBeDefined()
+
+      await w.primary.erase()
+      await w.primary.putObject('artifacts', newSyncItemId(), bytes('new'), { path: 'new.md' })
+      for (const library of [one, two, open()])
+        expect((await library.refresh()).items.map((item) => item.name)).toEqual(['new.md'])
+      const kept = await index.log.read()
+      expect(kept.base).toBeUndefined()
+      expect(kept.entries).toHaveLength(1)
+      if (storage === 'IndexedDB') await deleteIndexedDbSyncIndex({ controlPlaneWorkspaceId })
+    })
 })
 
 test('oversized storage streams are cancelled before buffering for objects and checkpoint parts', async () => {
