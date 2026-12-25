@@ -20,7 +20,9 @@ import type { VaultKeyStore } from '../dev-runtime/vault'
 import { dataDirCoreSessionName } from '../desktop-profile'
 import { createAppCoreHost } from '../herdr-core'
 import type { PeerDevHost } from '../pi-device/direct-dev'
+import type { RoamHostStatus } from '../../../../../packages/types/src/roam/host'
 import { windowsOwnerAcl } from '../windows-owner-acl'
+import { startHeadlessRoam } from './roam'
 import { CLI_SHELL_ORIGIN } from './sign-in'
 
 export type HeadlessDevRuntime = Readonly<{
@@ -28,6 +30,8 @@ export type HeadlessDevRuntime = Readonly<{
   dispatch: PeerDevHost
   /** Dev requests of the account's own machines, browsers and phones, over the relay. */
   dispatchAccount: PeerDevHost
+  /** How Pi Roam stands here (`adea roam on`). */
+  roamStatus?: () => RoamHostStatus
   stop(): Promise<void>
 }>
 
@@ -115,8 +119,10 @@ export function startHeadlessDevRuntime(input: {
         `Dev Runtime Herdr Core: ${state.status === 'ready' ? state.version : state.message}`
       )
   })
+  let roam: ReturnType<typeof startHeadlessRoam> | undefined
   try {
     const host = createDevRuntimeHost({
+      roam: () => roam?.session(),
       authority,
       gateway,
       identity,
@@ -144,6 +150,14 @@ export function startHeadlessDevRuntime(input: {
       host.dispose()
       throw new Error('the headless Dev Runtime could not register peer execution')
     }
+    const running = (roam = startHeadlessRoam({
+      dataDir,
+      serveDataDir: input.serveDataDir,
+      entryDir: input.entryDir,
+      identity,
+      credentialStore: input.credentialStore,
+      log: input.log,
+    }))
     const inFlight = new Set<Promise<unknown>>()
     let stopping: Promise<void> | undefined
     const tracked =
@@ -161,8 +175,10 @@ export function startHeadlessDevRuntime(input: {
     return {
       dispatch: tracked(peer),
       dispatchAccount: tracked(account),
+      roamStatus: running.status,
       stop() {
-        stopping ??= Promise.allSettled(inFlight).then(() => {
+        // Roam ends first: a request may be waiting for one of its runs.
+        stopping ??= Promise.allSettled([running.stop(), ...inFlight]).then(() => {
           try {
             host.dispose()
           } finally {

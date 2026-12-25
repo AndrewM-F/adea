@@ -68,6 +68,7 @@ import {
 const RELAY_APPROVAL_WAIT_MS = 120_000
 /** How often serve re-checks the session, the chosen workspace and the host. */
 const SERVE_RECONCILE_MS = 30_000
+const ROAM_STATUS_MS = 2_000
 /** How old a session may grow before serve refreshes (and so rotates) it. */
 const SESSION_REFRESH_MS = 12 * 60 * 60_000
 /** How often serve checks whether the session is due; a restart checks at once. */
@@ -378,8 +379,17 @@ export function startServe(options: ServeOptions): ServeHandle {
   // Set once stop begins: the host exiting under it is the stop itself, not a host that is not
   // ready yet, so nothing but the final `stopped` is reported from then on.
   let stopping = false
+  let reported: readonly [status: string, reason?: string] = ['starting']
+  const roamStanding = (): string | undefined => {
+    const roam = devRuntime?.roamStatus?.()
+    if (!roam || (!roam.on && roam.state === 'off')) return undefined
+    return roam.code ? `${roam.state} (${roam.code})` : roam.state
+  }
+  let reportedRoam: string | undefined
   const report = (status: string, reason?: string) => {
     if (stopping && status !== 'stopped') return
+    reported = [status, reason]
+    reportedRoam = status === 'stopped' ? undefined : roamStanding()
     const relayAdmission = manager.relayAdmission()
     const hostLine = serveStatusLine(
       status,
@@ -409,6 +419,7 @@ export function startServe(options: ServeOptions): ServeHandle {
         ...(reason ? { reason } : {}),
         ...(direct ? { listening: direct.routes } : {}),
         ...(devRuntime ? { devRuntime: 'headless' } : {}),
+        ...(reportedRoam ? { roam: reportedRoam } : {}),
         ...(stopRequestId ? { stopRequestId } : {}),
         displayName,
         version: options.softwareVersion,
@@ -625,6 +636,10 @@ export function startServe(options: ServeOptions): ServeHandle {
   const timers: Timer[] = [
     setInterval(() => background('reconcile', () => manager.reconcile()), SERVE_RECONCILE_MS),
     setInterval(() => background('session refresh', checkSession), SESSION_CHECK_MS),
+    // `adea status` says how Pi Roam stands without waiting for the next reconcile.
+    setInterval(() => {
+      if (roamStanding() !== reportedRoam) report(...reported)
+    }, ROAM_STATUS_MS),
   ]
   background('reconcile', () => manager.reconcile())
   background('session refresh', checkSession)

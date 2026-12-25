@@ -49,6 +49,8 @@ digest. The CLI never edits or forks it.
 | `adea sessions approve\|deny <code>`                | Answers one waiting session by its exact code.                                                                                                                                                                                                |
 | `adea sessions revoke <code>`                       | Revokes one approved session or machine key at once (see below).                                                                                                                                                                              |
 | `adea provider list\|add\|rotate\|setup\|revoke`    | Manages this machine's Pi provider keys, read without echo (see below).                                                                                                                                                                       |
+| `adea roam [on\|off]`                               | Shows, or chooses, whether Pi Roam chats run here (see "Pi Roam").                                                                                                                                                                            |
+| `adea roam key list\|add\|remove`                   | Manages the provider keys of those chats, read without echo (see "Pi Roam").                                                                                                                                                                  |
 | `adea service install [--port] [--name] [--listen]` | Keeps `adea serve` running as this user (see below).                                                                                                                                                                                          |
 | `adea service start\|stop\|restart`                 | Controls the installed service.                                                                                                                                                                                                               |
 | `adea service logs [--lines <n>]`                   | Prints serve's last lines from the journal or the service log.                                                                                                                                                                                |
@@ -109,6 +111,37 @@ state can be reopened, subject to Herdr Core recovery and the platform's service
 Serve logs when Core is ready or when its binary is missing or incompatible. Desktop window
 features and second-hop SSH machines are unavailable in this mode. A controlling desktop
 can still add independent SSH machines directly.
+
+## Pi Roam
+
+`adea roam on` lets this server run Pi Roam chats that another machine starts, follows and stops.
+It is off by default, is kept as `roamTurns` in `cli/config.json`, and needs
+`adea serve --listen --dev-runtime`. A running serve follows a change within seconds, so nothing
+has to be restarted. `cli/roam.ts` runs the desktop app's own Roam owner
+(`pi-device/roam-owner.ts`) without a window, under the headless Dev Runtime's device-local
+identity:
+
+- Turning it on installs the pinned Pi Roam (about 420 MB) under `<CLI data dir>/dev-host`, starts
+  it on loopback and opens the bridge the CLI ships (`lib/roam-bridge/bridge.mjs`). `adea status`
+  and `adea roam` say how it stands. A start that failed is tried again after a minute, then less
+  and less often, up to every half hour.
+- Turning it off, or stopping serve, first stops every run and then Pi Roam. Chats and files stay.
+  `adea service` waits up to a minute for that.
+- A machine reaches it with sealed `peer.roam` requests, under the rules of `dev-runtime.md`: only
+  a pairing with full control, or an account device the operator approved for this machine's own
+  person. `adea pair --view` does not allow it. In the desktop shell, `pi-device/direct-roam.ts`
+  gives such a machine the shape of the computer's own Roam. After a lost answer the state is read
+  again; a message carries one request id, so it is never run twice.
+- Provider keys are entered here only: `adea roam key add <provider>` reads one without echo and
+  seals it under the device seed. Serve copies it into Roam's store, replaces it there after the
+  next `add`, and removes it after `remove`. Another machine can neither read nor set one. These
+  keys are apart from the Pi host's (`adea provider`).
+- Chats here have no ADEA long-term memory, because this server runs no Cortana.
+
+Without `XDG_RUNTIME_DIR`, Pi Roam needs a data directory whose socket path fits the system's limit
+(108 bytes on Linux), as the default one does.
+
+Tests: `tests/cli-roam.test.ts`, `tests/roam-owner.test.ts`, `tests/roam-peer.test.ts`.
 
 ## Sign-in without a desktop
 
@@ -648,6 +681,7 @@ adea-<version>-<macos|linux|windows>-<arch>/
   lib/adea.js                    the CLI, bundled for Bun
   lib/chunks/adea.*.js           its per-command modules, loaded when a command runs
   lib/pi-host/pi-host.js         the digest-pinned pi-host bundle (stage-shell.ts)
+  lib/roam-bridge/bridge.mjs     the pinned Pi Roam bridge, the same file the desktop app ships
   lib/adea-desktop-target.json   the build target record
   manifest.json                  sha256 and size of every file
 ```

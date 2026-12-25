@@ -30,11 +30,18 @@ async function stageFakePiHost({ directory }: { directory: string }) {
   return path
 }
 
+async function stageFakeBridge() {
+  const path = join(scratch, 'bridge.mjs')
+  writeFileSync(path, 'console.log("bridge")\n')
+  return path
+}
+
 beforeAll(async () => {
   root = await buildCliArtifact({
     outDir: join(scratch, 'out'),
     env: { PATH: process.env.PATH, HOME: process.env.HOME },
     stagePiHost: stageFakePiHost,
+    stageBridge: stageFakeBridge,
   })
 }, 120_000)
 
@@ -81,6 +88,7 @@ describe('adea CLI artifact', () => {
         'lib/herdr-core/herdr-core',
         'lib/herdr-core/herdr-core.json',
         'lib/pi-host/pi-host.js',
+        'lib/roam-bridge/bridge.mjs',
       ].toSorted()
     )
     // The commands' modules are split out of the entry and listed like every other file.
@@ -148,6 +156,7 @@ describe('adea CLI artifact', () => {
         outDir: join(scratch, 'release'),
         env: { PATH: process.env.PATH, ADEA_DESKTOP_RELEASE_BUILD: 'true' },
         stagePiHost: async () => undefined,
+        stageBridge: stageFakeBridge,
       })
     ).rejects.toThrow(/pinned pi-host bundle/)
   }, 120_000)
@@ -157,6 +166,7 @@ describe('adea CLI artifact', () => {
       outDir: join(scratch, 'dev'),
       env: { PATH: process.env.PATH, ADEA_APP_RELEASE_VERSION: '1.2.3-dev.4' },
       stagePiHost: stageFakePiHost,
+      stageBridge: stageFakeBridge,
     })
     expect(dev).toBe(join(scratch, 'dev', cliArtifactName('1.2.3-dev.4')))
     const reported = run(join(dev, 'bin', 'adea'), ['--version'])
@@ -167,6 +177,7 @@ describe('adea CLI artifact', () => {
         outDir: join(scratch, 'bad'),
         env: { PATH: process.env.PATH, ADEA_APP_RELEASE_VERSION: '1.2.3; rm -rf /' },
         stagePiHost: stageFakePiHost,
+        stageBridge: stageFakeBridge,
       })
     ).rejects.toThrow(/release version/)
   }, 120_000)

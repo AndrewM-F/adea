@@ -79,6 +79,8 @@ export type CliConfig = Readonly<{
    * `adea sync use <dir>` chose one. An absolute path; absent means no synced folder.
    */
   syncFolder?: string
+  /** `adea roam on`: a serve with the headless Dev Runtime also runs Pi Roam. Absent means off. */
+  roamTurns?: true
 }>
 
 function cliConfigPath(dataDir: string): string {
@@ -124,6 +126,7 @@ function parseCliConfig(value: Record<string, unknown>): CliConfig {
     workspaceId?: string
     updateChannel?: CliUpdateChannel
     syncFolder?: string
+    roamTurns?: true
   } = {}
   if (value.secretStore === 'keychain' || value.secretStore === 'file')
     config.secretStore = value.secretStore
@@ -135,6 +138,7 @@ function parseCliConfig(value: Record<string, unknown>): CliConfig {
   else if (value.updateChannel === 'dev') config.updateChannel = 'daily'
   if (typeof value.syncFolder === 'string' && isCliSyncFolder(value.syncFolder))
     config.syncFolder = value.syncFolder
+  if (value.roamTurns === true) config.roamTurns = true
   return config
 }
 
@@ -210,6 +214,8 @@ export type CliServeStatus = Readonly<{
   /** The `host:port` routes `adea serve --listen` accepts direct pairing on; absent without it. */
   listening?: readonly string[]
   devRuntime?: 'headless'
+  /** How Pi Roam stands (`ready`, or `failed (offline)`); absent while it is off. */
+  roam?: string
   /** Identifies this Windows serve when a local service command requests a clean stop. */
   stopRequestId?: string
   /**
@@ -256,6 +262,7 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
       ? { listening: value.listening }
       : {}),
     ...(value.devRuntime === 'headless' ? { devRuntime: value.devRuntime } : {}),
+    ...(typeof value.roam === 'string' ? { roam: value.roam } : {}),
     ...(typeof value.stopRequestId === 'string' && UUID.test(value.stopRequestId)
       ? { stopRequestId: value.stopRequestId }
       : {}),
@@ -401,7 +408,7 @@ export function liveServeProcess(
   dataDir: string,
   now: () => number = Date.now,
   alive: (pid: number) => boolean = processAlive
-): Readonly<{ pid: number; hostPort: number; stopRequestId?: string }> | undefined {
+): Readonly<Pick<CliServeStatus, 'pid' | 'hostPort' | 'stopRequestId' | 'roam'>> | undefined {
   const path = serveLockPath(dataDir)
   let pid: number
   try {
@@ -417,6 +424,7 @@ export function liveServeProcess(
     pid,
     hostPort: status.hostPort,
     ...(status.stopRequestId ? { stopRequestId: status.stopRequestId } : {}),
+    ...(status.roam ? { roam: status.roam } : {}),
   }
 }
 

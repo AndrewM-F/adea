@@ -11,6 +11,7 @@
 //     lib/chunks/adea.*.js                  the CLI's per-command modules, loaded on use
 //     lib/herdr-core/                       the pinned terminal Core and companion files
 //     lib/pi-host/pi-host.js                the pinned pi-host bundle (absent while unpinned)
+//     lib/roam-bridge/bridge.mjs            the pinned Pi Roam bridge, the desktop app's own
 //     lib/adea-desktop-target.json          release | local | hosted-dev, and the cloud origin
 //     LICENSE, NOTICE                       Adea's licence and third-party notices
 //     manifest.json                         sha256 of every file above
@@ -50,6 +51,7 @@ import {
   runHostMain,
 } from '../tooling/host-effect.ts'
 import { coreTarget, readCorePin, stageHerdrCore } from './herdr-core.ts'
+import { stageRoamBridge } from './roam-bridge.ts'
 import { shellRoot, stagePiHostBundle } from './stage-shell.ts'
 
 const repositoryRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
@@ -133,6 +135,8 @@ export type BuildCliArtifactOptions = {
   platform?: string
   arch?: string
   stagePiHost?: (options: { directory: string }) => Promise<string | undefined>
+  /** Builds the pinned Pi Roam bridge, or reuses the desktop build's; returns the file. */
+  stageBridge?: () => Promise<string>
 }
 
 function buildCliArtifactEffect({
@@ -142,6 +146,7 @@ function buildCliArtifactEffect({
   platform = process.platform,
   arch = process.arch,
   stagePiHost = stagePiHostBundle,
+  stageBridge = stageRoamBridge,
 }: BuildCliArtifactOptions): Effect.Effect<string, HostOperationFailure> {
   return Effect.gen(function* () {
     // The release workflow plans the version (the Release Please package version),
@@ -173,6 +178,10 @@ function buildCliArtifactEffect({
     const piHost = yield* hostNative(() => stagePiHost({ directory: join(lib, 'pi-host') }))
     if (release && !piHost)
       return yield* fail('A release adea CLI needs the pinned pi-host bundle; the pin is empty')
+
+    const bridge = yield* hostNative(() => stageBridge())
+    yield* hostSync(() => mkdirSync(join(lib, 'roam-bridge')))
+    yield* hostSync(() => copyFileSync(bridge, join(lib, 'roam-bridge', 'bridge.mjs')))
 
     const corePin = yield* hostSync(() => readCorePin(shellRoot))
     const coreTargetName = yield* hostSync(() => coreTarget(platform, arch))
