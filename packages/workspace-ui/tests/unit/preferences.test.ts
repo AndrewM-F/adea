@@ -96,6 +96,13 @@ describe('workspace preferences boundary', () => {
     ).toBeUndefined()
   })
 
+  test('Pi Roam is off until it is turned on, and an unknown value stays off', () => {
+    expect(normalizeWorkspacePreferences({}).roamRuntime).toBeUndefined()
+    expect(normalizeWorkspacePreferences({ roamRuntime: 'true' }).roamRuntime).toBeUndefined()
+    expect(normalizeWorkspacePreferences({ roamRuntime: true }).roamRuntime).toBe(true)
+    expect(normalizeWorkspacePreferences({ roamRuntime: false }).roamRuntime).toBe(false)
+  })
+
   test('the execution mode keeps a known mode and drops anything else (adea#325)', () => {
     expect(normalizeWorkspacePreferences({ executionMode: 'worktree' }).executionMode).toBe(
       'worktree'

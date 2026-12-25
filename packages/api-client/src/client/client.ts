@@ -37,6 +37,7 @@ import type {
   ApiModelConnectionResponse,
 } from '../model-connections.js'
 
+import type { RoamConnection, RoamOps } from '@adea-ai/types/roam'
 import type {
   AgentSummary,
   ArtifactSummary,
@@ -62,6 +63,7 @@ import {
   type ApiRuntimeNodeConnectionsResponse,
   type ApiRuntimeNodesResponse,
 } from '../runtime-connections'
+import { createRoamConnection } from '../roam'
 import { createBusyBackoff, waitUnlessAborted } from './busy-backoff'
 import { ApiClientError, MachineNotConnectedError, groupGrantRejections } from './errors'
 import type {
@@ -251,6 +253,8 @@ const legacyArchiveUnavailable = () =>
 const invalidLegacyArchiveRequest = () =>
   localAgentResponse({ handled: true, status: 400, body: { code: 'invalid_request' } })
 
+const ROAM_OFF = { error: { code: 'off' } }
+
 export class AgentHqApiClient {
   /** Optional hosted Sim configuration. This uses the same identity as workspace REST calls. */
   simConfiguration(
@@ -287,6 +291,7 @@ export class AgentHqApiClient {
   private readonly getDesktopSession?: () => ApiDesktopSessionCredential | undefined
   private readonly getTemporaryCredential?: () => string | undefined
   private readonly localAgents = new Map<string, LocalAgentPort>()
+  private readonly roamConnections = new Map<string, RoamConnection<RoamOps>>()
   private signedInExternalAgents: SignedInExternalAgentPort | undefined
   /** The server answered `relay/machines` as a route it does not have; see `readRelayMachines`. */
   private relayMachinesUnsupported = false
@@ -708,6 +713,27 @@ export class AgentHqApiClient {
   /** The port to a workspace's own machine, for the drivers that live beside the routes. */
   localAgentPort(workspaceId: string): LocalAgentPort | undefined {
     return this.localAgents.get(workspaceId)
+  }
+
+  /** One workspace's Roam on this machine. Its calls and watches are answered here or not at all:
+   * nothing of them is ever sent to Adea. The code is `off` while no machine serves the workspace. */
+  roam(workspaceId: string): RoamConnection<RoamOps> {
+    const held = this.roamConnections.get(workspaceId)
+    if (held) return held
+    const connection = createRoamConnection(async (kind, body) => {
+      const port = this.localAgentPort(workspaceId)
+      if (!port) return ROAM_OFF
+      const answer = await port.request({
+        method: 'POST',
+        path: `/v1/workspaces/${encodeURIComponent(workspaceId)}/roam/${kind}`,
+        body,
+      })
+      // An answer from the port served before must not count for the workspace's new route.
+      if (this.localAgentPort(workspaceId) !== port) throw new Error('local_agent_changed')
+      return answer.handled ? answer.body : ROAM_OFF
+    })
+    this.roamConnections.set(workspaceId, connection)
+    return connection
   }
 
   /** @public Discover the opt-in Roam sessions on the registered local workspace port only. */

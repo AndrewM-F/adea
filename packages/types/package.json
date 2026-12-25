@@ -6,6 +6,11 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./roam": {
+      "types": "./dist/roam/index.d.ts",
+      "development": "./src/roam/index.ts",
+      "import": "./dist/roam/index.js"
+    },
     "./pi-device-relay": {
       "types": "./dist/pi-device-relay.d.ts",
       "development": "./src/pi-device-relay.ts",

@@ -24,6 +24,7 @@ import {
   roamPilotUnavailable,
   type createBoundRoamPilotPort,
 } from './roam-pilot'
+import { createRoamRoutes } from './roam-routes'
 import { createHash } from 'node:crypto'
 
 import type { ActivityEvent, ActivityKind } from '@adea-ai/dev-view/chat/notifications'
@@ -200,6 +201,8 @@ export type LocalAgentOptions = Readonly<{
   legacyArchive?: ReturnType<typeof createLegacyArchiveReader>
   /** Explicit local read-only trial; absent during normal desktop startup. */
   roamPilot?: ReturnType<typeof createBoundRoamPilotPort>
+  /** This machine's Roam. Left out, every Roam request is answered as off. */
+  roam?: Pick<ReturnType<typeof createRoamRoutes>, 'handle'>
   authorizeMessaging?: (workspaceId: string) => boolean
   messagingSecrets?: Parameters<typeof createMessagingConnector>[0]['secrets']
   fetchImpl?: typeof fetch
@@ -474,6 +477,8 @@ const memoryTextOf = (value: unknown) => {
   const text = typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : ''
   return text && text.length <= AGENT_MEMORY_TEXT_MAX && !text.includes('\0') ? text : undefined
 }
+
+const roamOff = createRoamRoutes({ session: () => undefined })
 
 export function createLocalAgent(options: LocalAgentOptions) {
   const { store } = options
@@ -2497,6 +2502,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     // Reject normalized or encoded aliases of the reserved source routes too.
     if (head === 'legacy-archive') return legacyArchiveUnavailable()
     if (head === 'roam-pilot') return roamPilotUnavailable()
+    if (head === 'roam')
+      return (options.roam ?? roamOff).handle(workspaceId, segments.slice(1), method, body)
 
     try {
       // Provider keys: the machine's owner manages the keys of the machine's own host, so this
