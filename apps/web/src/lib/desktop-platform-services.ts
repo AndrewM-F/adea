@@ -8,6 +8,7 @@ import type {
   CapabilitySnapshot,
   CompletionSoundService,
   CustomCompletionSoundChoice,
+  DeviceSyncKind,
   DeviceSyncService,
   DeviceSyncStatus,
   LoginItemService,
@@ -141,19 +142,11 @@ export const desktopCompletionSoundService: CompletionSoundService = Object.free
   chooseCustom: () => invoke<CustomCompletionSoundChoice>('completion_sound_choose'),
 })
 
-/**
- * Settings › Device sync over the shell's `device_sync_*` commands. The shell
- * holds the folder: the renderer asks it to pick, show or sync the folder and
- * never sends a path.
- */
+/** Settings › Cloud sync over the shell's `device_sync_*` commands. */
 export const desktopDeviceSyncService: DeviceSyncService = Object.freeze({
   status: () => invoke<DeviceSyncStatus>('device_sync_status'),
-  setEnabled: (enabled: boolean) =>
-    invoke<DeviceSyncStatus>('device_sync_set_enabled', { enabled }),
-  chooseFolder: () => invoke<DeviceSyncStatus>('device_sync_choose_folder'),
-  revealFolder: async () => {
-    await invoke('device_sync_reveal')
-  },
+  setKind: (kind: DeviceSyncKind, enabled: boolean) =>
+    invoke<DeviceSyncStatus>('device_sync_set_kind', { kind, enabled }),
   syncNow: () => invoke<DeviceSyncStatus>('device_sync_now'),
   synced: Object.freeze({
     refresh: () =>

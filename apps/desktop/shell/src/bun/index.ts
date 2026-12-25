@@ -1396,7 +1396,7 @@ setInterval(() => {
     // Presentation never affects the shell.
   }
 }, 60_000).unref?.()
-// Settings › Device sync: the persisted choice (off by default) that the Pi device manager reads
+// Settings › Cloud sync: the persisted switches (off by default) that the Pi device manager reads
 // on every reconcile; `piDevice` is declared below and only reached once a command or reconcile
 // runs.
 const deviceSyncSettings = createDeviceSyncSettings({
@@ -1404,7 +1404,6 @@ const deviceSyncSettings = createDeviceSyncSettings({
   running: () => piDevice?.deviceSync(),
   signedIn: () => loadDesktopSession() !== null,
   reconcile: () => piDevice?.reconcile() ?? Promise.resolve('disabled' as const),
-  pickFolder,
 })
 // The opt-in Cortana App Library add-on (cortana-add-on/host.ts). Nothing runs unless the owner
 // installed and activated it; an add-on left active resumes here, supervised as an optional
@@ -2711,7 +2710,7 @@ function createLegacyPiDevice() {
     relayAttended: () => desktopWindowFocused,
     // This window asked to be approved: rounds keep the active pace until it is.
     relayEager: () => selfRelaySessions.waiting(),
-    // The encrypted synced folder, while the person has it on in Settings › Device sync.
+    // Encrypted cloud sync: what the person turned on in Settings › Sync, if anything.
     deviceSync: () => deviceSyncSettings.target(),
     // Its harness sessions (Claude Code, Codex) join the synced session history too.
     harnessSessions: () => host?.harness,

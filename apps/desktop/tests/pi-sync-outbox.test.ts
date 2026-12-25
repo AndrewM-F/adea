@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -11,8 +11,8 @@ import {
 import { newSyncItemId } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import { createPiSyncEngine } from '../shell/src/pi-device/sync/engine'
-import { SYNC_FOLDER_MARK } from '../shell/src/pi-device/sync/folder'
 import { openPiSyncOutbox, piSyncOutboxPath } from '../shell/src/pi-device/sync/outbox'
+import { createPiSyncPublisher } from '../shell/src/pi-device/sync/publish'
 import {
   syncWorld,
   workspaceId,
@@ -21,21 +21,23 @@ import {
 async function desktops() {
   const w = await syncWorld()
   const directory = mkdtempSync(join(tmpdir(), 'pi-sync-outbox-'))
-  /** A desktop as the app runs it: its folder, state file and SQLite queue; `restart` reopens all. */
+  /** A desktop as the app runs it: its artifacts folder, state files and SQLite queue; `restart` reopens all. */
   const desktop = (name: string, key: RelaySigningKeyPair) => {
-    const root = join(directory, name, 'Synced')
+    const root = join(directory, name, 'Artifacts')
     const dataDir = join(directory, name, 'data')
     const logs: string[] = []
     const start = () => {
       const outbox = openPiSyncOutbox(piSyncOutboxPath(dataDir, workspaceId))
       const engine = createPiSyncEngine({
-        root,
         statePath: join(dataDir, 'state.json'),
-        keyId: key.keyId,
         now: w.now,
-        watch: false,
-        reconcile: false,
         log: (code) => logs.push(code),
+        publisher: createPiSyncPublisher({
+          statePath: join(dataDir, 'published.json'),
+          artifactsRoot: root,
+          now: w.now,
+          log: (code) => logs.push(code),
+        }),
         client: () => w.client(key, outbox),
       })
       return { engine, outbox }
@@ -57,11 +59,6 @@ async function desktops() {
         mkdirSync(join(root, path, '..'), { recursive: true })
         writeFileSync(join(root, path), text)
       },
-      list: () =>
-        readdirSync(root)
-          .filter((entry) => entry !== SYNC_FOLDER_MARK)
-          .toSorted(),
-      read: (path: string) => readFileSync(join(root, path), 'utf8'),
     }
   }
   return {
@@ -75,7 +72,7 @@ const puts = (log: readonly { objectIds: string[] }[]) =>
   log.filter((entry) => entry.objectIds.length > 0).length
 
 describe('desktop sync queue', () => {
-  test('a new file whose append answer was lost lands once after a restart, with no conflict copy', async () => {
+  test('a new file whose append answer was lost lands once after a restart', async () => {
     const { w, primary, laptop } = await desktops()
     laptop.write('report-canary-5d0b.txt', 'quarterly-canary-5d0b')
     // The answer is lost, and the round's own retry finds the network gone too.
@@ -87,11 +84,8 @@ describe('desktop sync queue', () => {
     laptop.restart()
     expect(await laptop.sync()).toEqual({ status: 'synced' })
     expect(puts(w.server.log)).toBe(1)
-    expect(laptop.list()).toEqual(['report-canary-5d0b.txt'])
 
     expect(await primary.sync()).toEqual({ status: 'synced' })
-    expect(primary.list()).toEqual(['report-canary-5d0b.txt'])
-    expect(primary.read('report-canary-5d0b.txt')).toBe('quarterly-canary-5d0b')
     // A later round on either side writes nothing more.
     await laptop.sync()
     await primary.sync()
@@ -99,7 +93,7 @@ describe('desktop sync queue', () => {
   })
 
   test('a damaged queue is kept beside a new one, and its unsent file still goes out', async () => {
-    const { w, primary, laptop } = await desktops()
+    const { w, laptop } = await desktops()
     laptop.write('a.txt', 'a')
     w.server.fault({ action: 'commits', mode: 'drop' })
     w.server.fault({ action: 'commits', mode: 'drop' })
@@ -108,27 +102,7 @@ describe('desktop sync queue', () => {
     laptop.restart(() => writeFileSync(path, 'not a database, but long enough to be read as one'))
     expect(await laptop.sync()).toEqual({ status: 'synced' })
     expect(puts(w.server.log)).toBe(1)
-    await primary.sync()
-    expect(primary.read('a.txt')).toBe('a')
     expect(readdirSync(join(path, '..')).some((name) => name.includes('.corrupt-'))).toBe(true)
-  })
-
-  test('an edit whose answer was lost does not become two concurrent versions', async () => {
-    const { w, primary, laptop } = await desktops()
-    laptop.write('plan.md', 'v1')
-    await laptop.sync()
-    await primary.sync()
-    laptop.write('plan.md', 'v2 from the laptop')
-    // The answer is lost, and the round's own retry finds the network gone too.
-    w.server.fault({ action: 'append', mode: 'lose' })
-    w.server.fault({ action: 'append', mode: 'drop' })
-    expect((await laptop.sync()).status).toBe('failed')
-    laptop.restart()
-    await laptop.sync()
-    await primary.sync()
-    expect(primary.list()).toEqual(['plan.md'])
-    expect(primary.read('plan.md')).toBe('v2 from the laptop')
-    expect(laptop.list()).toEqual(['plan.md'])
   })
 
   test('offline, a round stops at the queue and writes nothing on top of it', async () => {
@@ -299,12 +273,8 @@ describe('desktop sync queue', () => {
     await w.approve(fresh)
     w.hold(fresh, [w.ck2])
     const engine = createPiSyncEngine({
-      root: join(directory, 'Synced'),
       statePath: join(directory, 'state.json'),
-      keyId: fresh.keyId,
       now: w.now,
-      watch: false,
-      reconcile: false,
       client: () => w.client(fresh, outbox),
     })
     try {

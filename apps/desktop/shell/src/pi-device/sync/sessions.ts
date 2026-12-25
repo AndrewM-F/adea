@@ -1,7 +1,7 @@
 // This machine's Pi host sessions, read for the sync log's `sessions` namespace through the host's
 // own loopback read API (`pi-durable.lead.sessions` and `.session-events`), the same reads Dev uses
 // to show a Pi session. The host is asked with a short-lived `execution:read` assertion signed by
-// this machine's local key, for the one workspace the synced folder serves.
+// this machine's local key, for the one workspace being synced.
 import {
   createPiHostLeadRead,
   PI_HOST_EVENTS_PAGE_MAX,
@@ -41,7 +41,7 @@ const SESSIONS_PAGES_MAX = 100
 
 export function piHostSyncSessions(
   input: Readonly<{
-    /** The Control Plane workspace the synced folder serves. */
+    /** The Control Plane workspace being synced. */
     controlPlaneWorkspaceId: string
     host: () => PiDeviceLocalHost | undefined
     fetchImpl?: typeof fetch

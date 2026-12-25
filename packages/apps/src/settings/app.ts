@@ -160,7 +160,7 @@ export const settingsApp = defineApp({
       label: 'Sync',
       group: 'Data & access',
       icon: RefreshCw,
-      description: 'Reach your files from any machine, even when this one is off.',
+      description: 'Reach your chats and files from your other machines.',
     }),
     shellPage({
       id: 'archived-sessions',

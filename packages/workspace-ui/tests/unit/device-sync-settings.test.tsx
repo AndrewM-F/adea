@@ -1,9 +1,8 @@
-// Settings › Device sync, driven through a fake shell service the way a person uses it: each
-// state the sync engine reports reads as its badge and note, the switch asks the shell to turn
-// sync on or off, the folder buttons reach the shell, and the web app (no service) shows only a
-// read-only note. The DOM is registered before the components load because Solid's browser build
-// decides what it is when it is imported.
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
+// Settings › Sync › Cloud sync, driven through a fake shell service the way a person uses it: each
+// state the sync engine reports reads as its badge and note, a switch asks before it turns anything
+// on, and the web app (no service) shows only a read-only note. The DOM is registered before the
+// components load because Solid's browser build decides what it is when it is imported.
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import { createBrowserSettingsProvider, PreferenceSaveOutcomeUnknown } from '../../src/preferences'
@@ -27,14 +26,9 @@ const { DeviceSyncSettings, formatSyncBytes, lastSyncedPhrase } =
   await import('../../src/device-sync-settings')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
 
-const { setShortcutPlatform } = await import('@adea-ai/dev-view/shortcuts')
-
 const disposers: Array<() => void> = []
 
-beforeEach(() => setShortcutPlatform('mac'))
-
 afterEach(() => {
-  setShortcutPlatform(undefined)
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
   clearRecordedToasts()
@@ -51,12 +45,11 @@ const waitFor = (check: () => boolean, what: string) => until(check, what, 5_000
 const GB = 1_000_000_000
 
 const base: DeviceSyncStatus = {
+  kinds: { chats: true, agents: false, artifacts: false },
   enabled: true,
-  folder: '~/Adea/Synced',
   state: 'synced',
   lastSyncedAt: new Date(Date.now() - 2 * 60_000).toISOString(),
-  conflicts: 0,
-  usage: { usedBytes: 2.4 * GB, quotaBytes: 10 * GB },
+  usage: { usedBytes: 0.4 * GB, quotaBytes: 1 * GB },
 }
 
 function fakeService(initial: Partial<DeviceSyncStatus> = {}) {
@@ -67,18 +60,12 @@ function fakeService(initial: Partial<DeviceSyncStatus> = {}) {
       calls.push('status')
       return current
     },
-    async setEnabled(enabled) {
-      calls.push(`setEnabled:${enabled}`)
-      current = { ...current, enabled, state: enabled ? 'starting' : 'off' }
+    async setKind(kind, on) {
+      calls.push(`setKind:${kind}:${on}`)
+      const kinds = { ...current.kinds, [kind]: on }
+      const enabled = Object.values(kinds).includes(true)
+      current = { ...current, kinds, enabled, state: enabled ? 'starting' : 'off' }
       return current
-    },
-    async chooseFolder() {
-      calls.push('chooseFolder')
-      current = { ...current, folder: '~/Documents/Shared' }
-      return current
-    },
-    async revealFolder() {
-      calls.push('revealFolder')
     },
     async syncNow() {
       calls.push('syncNow')
@@ -99,8 +86,11 @@ function mount(element: () => ReturnType<typeof DeviceSyncSettings>) {
 const text = (container: HTMLElement) => container.textContent ?? ''
 const badge = (container: HTMLElement) =>
   container.querySelector('[data-slot="device-sync-badge"]')?.textContent
-const syncSwitch = (container: HTMLElement) =>
-  container.querySelector<HTMLInputElement>('input[aria-label="Sync this computer"]')
+const syncSwitch = (container: HTMLElement, name: string) =>
+  container.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)
+/** The question, which the page's body holds. */
+const question = () => document.querySelector<HTMLElement>('[role="alertdialog"]')
+const OFF = { chats: false, agents: false, artifacts: false }
 const soundSwitch = (container: HTMLElement) =>
   container.querySelector<HTMLInputElement>('input[aria-label="Play a sound"]')
 const approvalSwitch = (container: HTMLElement) =>
@@ -133,30 +123,80 @@ const panel =
   )
 
 describe('device sync settings', () => {
-  test('an up-to-date device shows its folder, last sync, storage and the privacy note', async () => {
+  test('an up-to-date device shows what is on, its last sync and its storage', async () => {
     const { service } = fakeService()
     const container = mount(() => <DeviceSyncSettings service={service} />)
     await waitFor(() => badge(container) === 'Up to date', 'the up-to-date badge')
-    expect(syncSwitch(container)?.checked).toBe(true)
-    expect(text(container)).toContain('~/Adea/Synced')
+    expect(syncSwitch(container, 'Octy chats')?.checked).toBe(true)
+    expect(syncSwitch(container, 'Coding agents')?.checked).toBe(false)
+    expect(syncSwitch(container, 'Artifacts')?.checked).toBe(false)
     expect(text(container)).toContain('Last synced 2 minutes ago.')
-    expect(text(container)).toContain('2.4 GB of 10 GB used')
-    // The retention note sits behind a help icon rather than in the page text.
+    expect(text(container)).toContain('400 MB of 1 GB used')
+    // The notes sit behind help icons rather than in the page text.
+    expect(container.querySelector('[aria-label="About Cloud sync"]')).not.toBeNull()
     expect(container.querySelector('[aria-label="About Storage"]')).not.toBeNull()
-    expect(text(container)).toContain("End-to-end encrypted. ADEA can't read it.")
-    expect(button(container, 'Change…')).toBeDefined()
-    expect(button(container, 'Show in Finder')).toBeDefined()
-    // One switch turns on all three kinds (pi-device/sync/index.ts), so each reads as on.
-    for (const kind of ['Files in the synced folder', 'Session history', 'Artifacts']) {
-      const toggle = container.querySelector<HTMLInputElement>(`input[aria-label="${kind}"]`)
-      expect(toggle?.checked).toBe(true)
-      expect(toggle?.disabled).toBe(true)
-    }
-    expect(text(container)).not.toContain('Coming soon')
-    // The artifacts folder is not the synced folder, so the row names it.
     expect(text(container)).toContain('~/Adea/Artifacts')
     // Plain copy only.
     expect(text(container)).not.toMatch(/\bCK\b|DEK|ciphertext|keyring/i)
+  })
+
+  test('with everything off there is no status and no storage', async () => {
+    const { service } = fakeService({ kinds: OFF, enabled: false, state: 'off', usage: undefined })
+    const container = mount(() => <DeviceSyncSettings service={service} />)
+    await waitFor(() => syncSwitch(container, 'Octy chats') !== null, 'the switches')
+    expect(badge(container)).toBeUndefined()
+    expect(text(container)).not.toContain('Storage')
+    expect(recordedTitles()).toEqual([])
+  })
+
+  test.each([
+    ['Octy chats', 'chats', 'your Octy chats'],
+    ['Coding agents', 'agents', "your coding agents' sessions"],
+    ['Artifacts', 'artifacts', 'every file in ~/Adea/Artifacts'],
+  ] as const)(
+    'turning %s on first says what leaves this computer',
+    async (label, kind, subject) => {
+      const { service, calls } = fakeService({
+        kinds: OFF,
+        enabled: false,
+        state: 'off',
+        usage: undefined,
+      })
+      const container = mount(() => <DeviceSyncSettings service={service} />)
+      await waitFor(() => syncSwitch(container, label) !== null, 'the switch')
+      syncSwitch(container, label)!.click()
+      await waitFor(() => question() !== null, 'the question')
+      const asked = question()!.textContent!.replace(/\s+/g, ' ')
+      expect(asked).toContain(`An encrypted copy of ${subject} will be stored on ADEA's servers`)
+      expect(asked).toContain('ADEA can see its size, when it changed and which device sent it.')
+      expect(asked).toContain('If you lose every approved device and your recovery code')
+      // Nothing is on before the answer, and Cancel leaves it off.
+      expect(calls).not.toContain(`setKind:${kind}:true`)
+      button(question()!, 'Cancel')!.click()
+      await waitFor(() => question() === null, 'the question gone')
+      expect(syncSwitch(container, label)?.checked).toBe(false)
+      expect(calls.some((call) => call.startsWith('setKind'))).toBe(false)
+
+      syncSwitch(container, label)!.click()
+      await waitFor(() => question() !== null, 'the question again')
+      button(question()!, 'Turn on')!.click()
+      await waitFor(() => badge(container) === 'Syncing', 'the syncing badge')
+      expect(calls).toContain(`setKind:${kind}:true`)
+      expect(syncSwitch(container, label)?.checked).toBe(true)
+    }
+  )
+
+  test('turning a kind off asks nothing and says the copy stays', async () => {
+    const { service, calls } = fakeService()
+    const container = mount(() => <DeviceSyncSettings service={service} />)
+    await waitFor(() => syncSwitch(container, 'Octy chats')?.checked === true, 'chats on')
+    syncSwitch(container, 'Octy chats')!.click()
+    await waitFor(() => badge(container) === undefined, 'the status gone')
+    expect(calls).toContain('setKind:chats:false')
+    expect(question()).toBeNull()
+    expect(recordedTitles()).toEqual([
+      'Turned off. What was already synced stays encrypted on ADEA’s servers.',
+    ])
   })
 
   test.each([
@@ -169,18 +209,16 @@ describe('device sync settings', () => {
     ],
     [
       'synced',
-      { refused: 1, conflicts: 2 },
+      { refused: 1 },
       'Not all synced',
       'Some changes could not sync to your other machines.',
     ],
-    ['synced', { conflicts: 2 }, '2 conflicts', 'Both copies kept (“conflict”)'],
     [
       'storage_full',
-      { usage: { usedBytes: 10 * GB, quotaBytes: 10 * GB } },
-      '10 GB of 10 GB',
-      'Storage full. Changes stay local until space frees up.',
+      { usage: { usedBytes: 1 * GB, quotaBytes: 1 * GB } },
+      '1 GB of 1 GB',
+      'Storage full. New items stay on this computer until space frees up.',
     ],
-    ['folder_missing', {}, 'Paused', "The synced folder isn't there. Connect its drive"],
     ['offline', {}, 'Offline', "Offline. Changes sync when you're back."],
     ['unavailable', {}, 'Not running', 'Sign in to start syncing.'],
     ['failed', {}, 'Not synced', 'Sync hit a problem. It retries on its own.'],
@@ -220,49 +258,24 @@ describe('device sync settings', () => {
     expect(button(container, 'Sign in')).toBeUndefined()
   })
 
-  test('Storage shows no empty section while there is no usage to show', async () => {
-    const { service } = fakeService({ enabled: false, state: 'off', usage: undefined })
-    const container = mount(() => <DeviceSyncSettings service={service} />)
-    await waitFor(() => badge(container) === 'Off', 'the off badge')
-    expect(text(container)).not.toContain('Storage')
-  })
-
-  test('the switch asks the shell to turn sync off and on', async () => {
-    const { service, calls } = fakeService()
-    const container = mount(() => <DeviceSyncSettings service={service} />)
-    await waitFor(() => syncSwitch(container)?.checked === true, 'sync on')
-    syncSwitch(container)!.click()
-    await waitFor(() => badge(container) === 'Off', 'the off badge')
-    expect(calls).toContain('setEnabled:false')
-    expect(syncSwitch(container)?.checked).toBe(false)
-    syncSwitch(container)!.click()
-    await waitFor(() => badge(container) === 'Syncing', 'the syncing badge')
-    expect(calls).toContain('setEnabled:true')
-  })
-
-  test('the folder buttons and Try again reach the shell', async () => {
+  test('Try again reaches the shell', async () => {
     const { service, calls } = fakeService({ state: 'offline' })
     const container = mount(() => <DeviceSyncSettings service={service} />)
     await waitFor(() => badge(container) === 'Offline', 'the offline badge')
     button(container, 'Try again')!.click()
     await waitFor(() => badge(container) === 'Up to date', 'the synced badge')
-    button(container, 'Change…')!.click()
-    await waitFor(() => text(container).includes('~/Documents/Shared'), 'the new folder')
-    button(container, 'Show in Finder')!.click()
-    await waitFor(() => calls.includes('revealFolder'), 'the reveal')
     expect(calls).toContain('syncNow')
-    expect(calls).toContain('chooseFolder')
   })
 
   test('a failed toggle says so and keeps the shown state', async () => {
     const { service } = fakeService()
     const failing: DeviceSyncService = {
       ...service,
-      setEnabled: () => Promise.reject(new Error('device_sync_unavailable')),
+      setKind: () => Promise.reject(new Error('device_sync_unavailable')),
     }
     const container = mount(() => <DeviceSyncSettings service={failing} />)
     await waitFor(() => badge(container) === 'Up to date', 'the up-to-date badge')
-    syncSwitch(container)!.click()
+    syncSwitch(container, 'Octy chats')!.click()
     await waitFor(
       () =>
         recordedToasts.some(
@@ -277,13 +290,13 @@ describe('device sync settings', () => {
     const { service } = fakeService()
     const container = mount(() => (
       <DeviceSyncSettings
-        service={{ ...service, setEnabled: () => Promise.reject(new Error('disk full')) }}
+        service={{ ...service, setKind: () => Promise.reject(new Error('disk full')) }}
       />
     ))
-    await waitFor(() => syncSwitch(container)?.checked === true, 'sync on')
-    syncSwitch(container)!.click()
+    await waitFor(() => syncSwitch(container, 'Octy chats')?.checked === true, 'sync on')
+    syncSwitch(container, 'Octy chats')!.click()
     await waitFor(() => recordedToasts.length > 0, 'the error toast')
-    expect(syncSwitch(container)?.checked).toBe(true)
+    expect(syncSwitch(container, 'Octy chats')?.checked).toBe(true)
   })
 
   test('a status read that started before a change never puts the old state back', async () => {
@@ -307,49 +320,39 @@ describe('device sync settings', () => {
     }
     await waitFor(() => reads.length === 1, 'the first read')
     reads[0]!(base)
-    await waitFor(() => syncSwitch(container)?.checked === true, 'sync on')
+    await waitFor(() => syncSwitch(container, 'Octy chats')?.checked === true, 'sync on')
     await promisesSettled()
     for (const poll of polls) poll()
     expect(reads).toHaveLength(2)
     // The storage reading makes this one slow; the person turns sync off meanwhile.
-    syncSwitch(container)!.click()
-    await waitFor(() => badge(container) === 'Off', 'the off badge')
+    syncSwitch(container, 'Octy chats')!.click()
+    await waitFor(() => badge(container) === undefined, 'the status gone')
     reads[1]!(base)
     await promisesSettled()
-    expect(badge(container)).toBe('Off')
-    expect(syncSwitch(container)?.checked).toBe(false)
+    expect(badge(container)).toBeUndefined()
+    expect(syncSwitch(container, 'Octy chats')?.checked).toBe(false)
   })
 
   test('a change that failed after it was saved shows what is true now', async () => {
-    const { service } = fakeService({ enabled: false, state: 'off' })
+    const { service } = fakeService({ kinds: OFF, enabled: false, state: 'off' })
     const container = mount(() => (
       <DeviceSyncSettings
         service={{
           ...service,
-          setEnabled: async (enabled) => {
-            await service.setEnabled(enabled)
+          setKind: async (kind, enabled) => {
+            await service.setKind(kind, enabled)
             throw new Error('reconcile failed')
           },
         }}
       />
     ))
-    await waitFor(() => badge(container) === 'Off', 'the off badge')
-    syncSwitch(container)!.click()
+    await waitFor(() => syncSwitch(container, 'Octy chats') !== null, 'the switch')
+    syncSwitch(container, 'Octy chats')!.click()
+    await waitFor(() => question() !== null, 'the question')
+    button(question()!, 'Turn on')!.click()
     await waitFor(() => recordedToasts.length > 0, 'the error toast')
     await waitFor(() => badge(container) === 'Syncing', 'the saved state')
-    expect(syncSwitch(container)?.checked).toBe(true)
-  })
-
-  test.each([
-    ['mac', 'Show in Finder'],
-    ['windows', 'Show in Explorer'],
-    ['linux', 'Open in file manager'],
-  ] as const)('on %s the folder button reads %s', async (platform, label) => {
-    setShortcutPlatform(platform)
-    const { service } = fakeService()
-    const container = mount(() => <DeviceSyncSettings service={service} />)
-    await waitFor(() => badge(container) === 'Up to date', 'the panel')
-    expect(button(container, label)).toBeDefined()
+    expect(syncSwitch(container, 'Octy chats')?.checked).toBe(true)
   })
 
   test('on the web it shows a read-only note and no controls', () => {

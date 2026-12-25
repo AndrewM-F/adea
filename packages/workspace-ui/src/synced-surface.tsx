@@ -48,7 +48,7 @@ import { keyedRows } from './keyed-rows'
 import { settingsSectionHash } from './settings-section'
 import { SyncedUnavailableError } from './synced-bridge'
 import {
-  SYNCED_TABS,
+  shownSyncedTabs,
   syncedAuthorLabel,
   syncedAuthorLabeler,
   syncedDeviceRows,
@@ -73,7 +73,7 @@ import { WorkspaceEmpty } from './workspace-states'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
 /** How often an open Synced section reads the log again. */
-export const SYNCED_REFRESH_MS = 30_000
+export const SYNCED_REFRESH_MS = 60_000
 
 /** How often the header re-checks how old the list is, so "Out of date" appears on its own. */
 const STALE_TICK_MS = 15_000
@@ -490,7 +490,7 @@ function openSyncSettings(): void {
 
 export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
   const [load, setLoad] = createSignal<Load>({ state: 'loading' })
-  const [tab, setTab] = createSignal<SyncedKind>('files')
+  const [picked, setPicked] = createSignal<SyncedKind>()
   const [selectedId, setSelectedId] = createSignal<string>()
   const [refreshing, setRefreshing] = createSignal(false)
   const [online, setOnline] = createSignal(isOnline())
@@ -617,6 +617,9 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     const current = snapshot()
     return syncedItemsByKind(current ?? { items: [] })
   })
+  const tabs = createMemo(() => shownSyncedTabs(groupedItems().files.length))
+  // The picked tab, or the first one while nothing is picked or the picked one is gone.
+  const tab = () => (tabs().find(({ kind }) => kind === picked()) ?? tabs()[0]!).kind
   const selected = createMemo(() => snapshot()?.items.find(({ id }) => id === selectedId()))
   const notice = createMemo(() => {
     const current = snapshot()
@@ -753,12 +756,12 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                   <Tabs
                     value={tab()}
                     onChange={(value) => {
-                      setTab(value as SyncedKind)
+                      setPicked(value as SyncedKind)
                       setSelectedId(undefined)
                     }}
                   >
                     <TabsList aria-label="Synced items" class="max-w-full flex-wrap">
-                      <For each={SYNCED_TABS}>
+                      <For each={tabs()}>
                         {(entry) => (
                           <TabsTrigger value={entry.kind}>
                             {entry.label}
@@ -771,7 +774,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                         )}
                       </For>
                     </TabsList>
-                    <For each={SYNCED_TABS}>
+                    <For each={tabs()}>
                       {(entry) => (
                         <TabsContent value={entry.kind}>
                           {(() => {

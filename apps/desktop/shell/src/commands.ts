@@ -308,16 +308,14 @@ function memoryCommand<T>(run: () => T): T {
 
 const DEVICE_SYNC_COMMANDS = [
   'device_sync_status',
-  'device_sync_set_enabled',
-  'device_sync_choose_folder',
-  'device_sync_reveal',
+  'device_sync_set_kind',
   'device_sync_now',
   'device_sync_synced_refresh',
   'device_sync_synced_open',
   'device_sync_synced_download',
 ] as const
 
-/** The Device sync commands: the injected ones, or refusals where this shell has none. */
+/** The cloud sync commands: the injected ones, or refusals where this shell has none. */
 function deviceSyncHandlers(
   injected: Readonly<Record<string, (args?: Record<string, unknown>) => unknown>> | undefined
 ): Record<string, (args?: Record<string, unknown>) => unknown> {

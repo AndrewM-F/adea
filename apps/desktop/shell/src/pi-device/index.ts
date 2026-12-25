@@ -123,7 +123,7 @@ import { pinRelayPrimary, PiDeviceRelayPinStoreError } from './relay-pin'
 import type { startPiDeviceSync } from './sync'
 import type { RoamHistoryAccess } from './roam-history'
 import type { HarnessSessionAccess } from './sync/harness-sessions'
-import type { PiDeviceSyncHandle } from './sync/surface'
+import { samePiSyncKinds, type PiDeviceSyncHandle, type PiSyncKinds } from './sync/surface'
 import {
   createPiHostWorkspaceFoldersKeeper,
   piHostWorkspaceFoldersPath,
@@ -403,12 +403,12 @@ export function createPiDeviceManager(
     /** This app's own window is waiting to be approved: approval rounds run at the active pace. */
     relayEager?: () => boolean
     /**
-     * The encrypted synced folder (adea-ai/adea#1866); off unless a folder is named. A function is
-     * read on every reconcile, so turning sync on or off, or moving the folder, takes effect on the
+     * Encrypted cloud sync (adea-ai/adea#1866): what the person turned on, and off without it. A
+     * function is read on every reconcile, so turning a part of sync on or off takes effect on the
      * next reconcile without restarting the host or the relay.
      */
-    deviceSync?: Readonly<{ root: string }> | (() => Readonly<{ root: string }> | undefined)
-    /** The Dev runtime's harness sessions, which the synced folder adds to session history. */
+    deviceSync?: PiSyncKinds | (() => PiSyncKinds | undefined)
+    /** The Dev runtime's harness sessions, which sync adds to session history when turned on. */
     harnessSessions?: () => HarnessSessionAccess | undefined
     /** This machine's Pi Roam chats, once Roam was set up; they join the history the same way. */
     roamHistory?: () => RoamHistoryAccess | undefined
@@ -477,8 +477,8 @@ export function createPiDeviceManager(
   signingPublicKey(): string | undefined
   /** The loopback port this machine's Pi host runs on, or will start on. */
   hostPort(): number
-  /** The synced folder running with the relay, with the folder it syncs. */
-  deviceSync(): Readonly<{ root: string; handle: PiDeviceSyncHandle }> | undefined
+  /** Cloud sync running with the relay, with what it sends. */
+  deviceSync(): Readonly<{ kinds: PiSyncKinds; handle: PiDeviceSyncHandle }> | undefined
   /** The active hosted workspace’s unconfirmed device enrollment request. */
   pendingEnrollment(workspaceId: string): PiDevicePendingEnrollment | undefined
   /**
@@ -574,8 +574,8 @@ export function createPiDeviceManager(
         local: PiDeviceLocalHost
         host: PiHostHandle
         state: PiHostState
-        /** Absent for a device-local host, which has no relay and so no synced folder. */
-        keyringInput: Omit<Parameters<typeof startPiDeviceSync>[0], 'dataDir' | 'root'> | undefined
+        /** Absent for a device-local host, which has no relay and so no sync. */
+        keyringInput: Omit<Parameters<typeof startPiDeviceSync>[0], 'dataDir' | 'kinds'> | undefined
         /**
          * The session the relay, keyring and sync rounds present (keyringInput.session, shared by
          * every copy of it). A refresh rotates its credential in place: the scope is the session,
@@ -587,7 +587,7 @@ export function createPiDeviceManager(
         retryEnrollment?: () => Promise<boolean>
         /** Reads the keyring again now, ending a pending enrollment once it lists this machine. */
         checkEnrollment?: () => Promise<boolean>
-        sync: { root: string; handle: PiDeviceSyncHandle } | undefined
+        sync: { kinds: PiSyncKinds; handle: PiDeviceSyncHandle } | undefined
         stop(): Promise<boolean>
       }
     | undefined
@@ -1372,14 +1372,14 @@ export function createPiDeviceManager(
         return shutdown
       },
     }
-    // The synced folder follows the relay: same session, workspace and keys, stopped with it.
+    // Sync follows the relay: same session, workspace and keys, stopped with it.
     reconcileSync(running)
     return hostStatus(running)
   }
 
   /**
    * Serves this machine's own Pi host on its device-local pairing: no account, no pairing call, no
-   * relay, no keyring and no synced folder. A hosted pairing replaces it when one succeeds.
+   * relay, no keyring and no sync. A hosted pairing replaces it when one succeeds.
    */
   async function startDeviceLocal(
     target: ReturnType<typeof readTarget>,
@@ -1470,19 +1470,19 @@ export function createPiDeviceManager(
     return hostStatus(running)
   }
 
-  /** Starts, stops or moves the synced folder to match the configured one. */
+  /** Starts or stops sync, or starts it again with other parts, to match the person's choice. */
   function reconcileSync(entry: NonNullable<typeof running>) {
     if (!entry.keyringInput) return
-    const target = syncTarget()
-    if (entry.sync && entry.sync.root === target?.root) return
+    const kinds = syncTarget()
+    if (entry.sync && kinds && samePiSyncKinds(entry.sync.kinds, kinds)) return
     entry.sync?.handle.stop()
-    entry.sync = target
+    entry.sync = kinds
       ? {
-          root: target.root,
+          kinds,
           handle: startSync({
             ...entry.keyringInput,
             dataDir: options.dataDir,
-            root: target.root,
+            kinds,
             // The host's sessions join the log as session history; read on loopback each round.
             piHost: () => (running === entry ? entry.local : undefined),
             enrollment: () => (running === entry ? entry.pendingEnrollment?.() : undefined),
@@ -1616,6 +1616,7 @@ export function createPiDeviceManager(
     },
     wakeRelayApprovals() {
       wakeApprovals?.()
+      running?.sync?.handle.wake?.()
     },
     stop() {
       managerStopped = true
@@ -1631,8 +1632,7 @@ export function createPiDeviceManager(
   }
 }
 
-/** Loads the sync engine only when a synced folder is configured, so a machine without one never
- *  loads it. */
+/** Loads the sync engine only once sync is on, so a machine without it never loads it. */
 const loadPiDeviceSync: typeof startPiDeviceSync = (input) => {
   let handle: PiDeviceSyncHandle | undefined
   let stopped = false
@@ -1646,10 +1646,11 @@ const loadPiDeviceSync: typeof startPiDeviceSync = (input) => {
       stopped = true
       handle?.stop()
     },
-    status: () => handle?.status?.() ?? { state: stopped ? 'stopped' : 'starting', conflicts: 0 },
+    status: () => handle?.status?.() ?? { state: stopped ? 'stopped' : 'starting' },
+    wake: () => handle?.wake?.(),
+    synced: () => handle?.synced?.(),
     usage: async () => handle?.usage?.(),
-    syncNow: async () =>
-      (await handle?.syncNow?.()) ?? { state: stopped ? 'stopped' : 'starting', conflicts: 0 },
+    syncNow: async () => (await handle?.syncNow?.()) ?? { state: stopped ? 'stopped' : 'starting' },
   }
 }
 

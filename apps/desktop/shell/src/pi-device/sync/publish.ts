@@ -12,14 +12,13 @@
 // changed bytes are a new artifact, and removing a file here removes nothing anywhere else.
 //
 // Everything is sealed by the sync client before it leaves the machine (a fresh data key per
-// object, sealed under the workspace content key inside a signed log entry), exactly as the
-// synced folder's files are. Adea and the Control Plane see opaque ids and padded sizes only; a
+// object, sealed under the workspace content key inside a signed log entry). Adea and the Control Plane see opaque ids and padded sizes only; a
 // session id, a title, a path or a byte of an event never reaches them or a log line.
 //
 // A write is recorded as pending, with the item id it will use, before it is sent. Once an entry
 // for that item comes back in a pull the write is done; a pending write whose entry never came
 // back is sent again under the same item id, so a crash never leaves two copies of one segment.
-import { mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { extname, join } from 'node:path'
 
@@ -214,12 +213,18 @@ export type PiSyncPublisherOptions = Readonly<{
 
 export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
   const now = options.now ?? (() => new Date())
-  const log = options.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
+  const sink = options.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
+  // The codes also reach the round that called, whose status names a full quota.
+  let round: ((code: string) => void) | undefined
+  const log = (code: string) => {
+    sink(code)
+    round?.(code)
+  }
   let state: PiSyncPublishState | undefined
   // The text last handed to the writer, so a save that changes nothing writes nothing.
   let savedText: string | undefined
   const load = () => (state ??= readState(options.statePath))
-  // Owner-only, through a temporary file, fsync and rename, like the folder's own state, but off
+  // Owner-only, through a temporary file, fsync and rename, like the log cursor, and off
   // the main thread: the state holds every artifact and session this machine ever sent, and a round
   // that sends 64 of them saved it twice each.
   const writer = createPiSyncStateWriter(options.statePath)
@@ -506,18 +511,53 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
     return sent
   }
 
+  const sources: readonly PiSyncSessionSource[] = options.sessions
+    ? Array.isArray(options.sessions)
+      ? options.sessions
+      : [options.sessions as PiSyncSessionSource]
+    : []
+
+  /** Whether a source has a segment to send. */
+  async function sessionsDue(source: PiSyncSessionSource): Promise<boolean> {
+    const current = load()
+    for (const session of await source.sessions()) {
+      const record = current.sessions[session.key] ?? { through: 0, parts: 0 }
+      if (record.closed) continue
+      if (record.pending) return true
+      const { segments } = await sessionSegments(source, session, record, 1)
+      if (segments.some((segment) => segment.events.length > 0)) return true
+    }
+    return false
+  }
+
+  /** Whether the artifacts folder holds a file that was not sent as it is now. */
+  async function artifactsDue(root: string): Promise<boolean> {
+    if (!existsSync(root)) return false
+    const current = load()
+    for (const file of (await scanFolder(root)).values()) {
+      if (file.size > MAX_SYNC_OBJECT_BYTES) continue
+      const known = current.files[file.path]
+      if (known?.metadata !== file.metadata || !current.artifacts[known.sha256]?.done) return true
+    }
+    return false
+  }
+
   return {
     observe,
+    /**
+     * Whether `publish` would send something. Reads this machine only, so the engine can look often
+     * and ask the server only when there is a reason to.
+     */
+    async due(): Promise<boolean> {
+      for (const source of sources) if (await sessionsDue(source).catch(() => false)) return true
+      return options.artifactsRoot ? artifactsDue(options.artifactsRoot).catch(() => false) : false
+    },
     /** Sends closed session segments and new artifacts; true when anything was sent. */
-    async publish(sync: PiSyncPublishClient): Promise<boolean> {
+    async publish(sync: PiSyncPublishClient, onCode?: (code: string) => void): Promise<boolean> {
+      round = onCode
       load()
       const budget = { left: PI_SYNC_PUBLISH_BATCH }
       let sent = false
-      const sources = options.sessions
-        ? Array.isArray(options.sessions)
-          ? options.sessions
-          : [options.sessions as PiSyncSessionSource]
-        : []
       for (const source of sources) sent = (await publishSessions(sync, source, budget)) || sent
       if (options.artifactsRoot) {
         try {

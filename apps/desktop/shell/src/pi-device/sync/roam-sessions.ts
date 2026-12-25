@@ -10,7 +10,7 @@ const PREFIX = 'roam:'
 
 export function roamSyncSessions(
   input: Readonly<{
-    /** The Adea workspace the synced folder serves. */
+    /** The Adea workspace being synced. */
     workspaceId: string
     roam: () => RoamHistoryAccess | undefined
   }>

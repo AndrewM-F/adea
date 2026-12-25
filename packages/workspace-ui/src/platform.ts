@@ -745,8 +745,8 @@ export type WorkspacePlatformServices = Readonly<{
   /** Desktop-only native folder picker: one absolute path, null when cancelled, throws when it cannot open. */
   pickFolder?: () => Promise<string | null>
   /**
-   * Desktop-only encrypted sync of this device's synced folder; omitted on the
-   * web, which has no local folder and shows a note instead.
+   * Desktop-only encrypted cloud sync of this device's chats and artifacts; omitted on the
+   * web, which sends nothing and shows a note instead.
    */
   deviceSync?: DeviceSyncService
   /** Local-only read-only inventory diagnostics; omitted when no desktop source exists. */
@@ -818,19 +818,20 @@ export type DeviceSyncState =
   | 'waiting_for_key'
   | 'waiting_for_approval'
   | 'storage_full'
-  | 'folder_missing'
   | 'offline'
   | 'failed'
 
+/** What a person can turn on for cloud sync, each on its own. */
+export type DeviceSyncKind = 'chats' | 'agents' | 'artifacts'
+
 export type DeviceSyncStatus = Readonly<{
+  /** What is turned on; everything is off until the person turns it on. */
+  kinds: Readonly<Record<DeviceSyncKind, boolean>>
+  /** Whether anything is. */
   enabled: boolean
-  /** The synced folder for display, with the home folder shortened to `~`. */
-  folder: string
   state: DeviceSyncState
   /** ISO time of the last round that finished in step with the other devices. */
   lastSyncedAt?: string
-  /** Files kept beside each other because two devices changed them at once. */
-  conflicts: number
   /** Changes Adea refused for good, so the other devices never get them. */
   refused?: number
   /** While `waiting_for_approval`: the fingerprint to match on the primary device. */
@@ -839,17 +840,10 @@ export type DeviceSyncStatus = Readonly<{
   usage?: Readonly<{ usedBytes: number; quotaBytes: number }>
 }>
 
-/**
- * The desktop shell's sync controls. The shell owns the folder path: the
- * renderer only asks it to pick, show or sync the folder, never names one.
- */
+/** The desktop shell's cloud sync controls. */
 export type DeviceSyncService = Readonly<{
   status(): Promise<DeviceSyncStatus>
-  setEnabled(enabled: boolean): Promise<DeviceSyncStatus>
-  /** Opens the native folder picker; resolves the status after the pick (unchanged on cancel). */
-  chooseFolder?(): Promise<DeviceSyncStatus>
-  /** Shows the synced folder in Finder (or the system file manager). */
-  revealFolder?(): Promise<void>
+  setKind(kind: DeviceSyncKind, enabled: boolean): Promise<DeviceSyncStatus>
   /** Runs a sync round now. */
   syncNow?(): Promise<DeviceSyncStatus>
   /**

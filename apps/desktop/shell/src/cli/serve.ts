@@ -26,6 +26,7 @@ import type { VaultKeyStore } from '../dev-runtime/vault'
 import type { DirectListenScope } from '../pi-device/direct-listener'
 import { createPiDeviceManager, PI_HOST_DEFAULT_PORT, type PiDeviceStatus } from '../pi-device'
 import type { PiHostBundle } from '../pi-device/host'
+import type { PiSyncKinds } from '../pi-device/sync/surface'
 import {
   answerRelaySessionApprovals,
   revokeRelaySessionKey,
@@ -51,7 +52,6 @@ import {
   saveCliSession,
 } from './sign-in'
 import {
-  cliSyncFolderConflict,
   isServeStopRequested,
   readCliConfig,
   type CliConfig,
@@ -444,8 +444,8 @@ export function startServe(options: ServeOptions): ServeHandle {
     displayName,
     // A headless machine is a VPS to the decision layer, whatever its operating system.
     machine: 'vps',
-    // Read on each reconcile, so `adea sync use` or `adea sync off` takes effect without a restart.
-    deviceSync: () => cliDeviceSync(options.dataDir, readChoices()),
+    // Read on each reconcile, so `adea sync on` or `adea sync off` takes effect without a restart.
+    deviceSync: () => cliDeviceSync(readChoices()),
     now,
     platform: `${process.platform}-${process.arch}`,
     softwareVersion: options.softwareVersion,
@@ -757,21 +757,13 @@ export function serveStatusLine(
   }
 }
 
-/**
- * The synced folder `adea sync use` chose for this machine, or none. It is checked again here, on
- * each read: a link created or changed after `adea sync use` could have made the folder an alias
- * of the data directory (or of /), and such a folder is not synced.
- */
-export function cliDeviceSync(
-  dataDir: string,
-  config: CliConfig = readCliConfig(dataDir)
-): Readonly<{ root: string }> | undefined {
-  const root = config.syncFolder
-  if (root === undefined) return undefined
-  try {
-    if (cliSyncFolderConflict(root, dataDir) !== undefined) return undefined
-  } catch {
-    return undefined
+/** What `adea sync on` turned on for this machine, or none. */
+export function cliDeviceSync(config: CliConfig): PiSyncKinds | undefined {
+  const on = config.sync
+  if (!on?.length) return undefined
+  return {
+    chats: on.includes('chats'),
+    agents: false,
+    artifacts: on.includes('artifacts'),
   }
-  return { root }
 }

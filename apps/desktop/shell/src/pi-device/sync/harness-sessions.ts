@@ -35,7 +35,7 @@ const label = (text: string) =>
 
 export function harnessSyncSessions(
   input: Readonly<{
-    /** The Adea workspace the synced folder serves. */
+    /** The Adea workspace being synced. */
     workspaceId: string
     /** The Dev runtime's harness registration, while one is composed. */
     harness: () => HarnessSessionAccess | undefined

@@ -60,6 +60,22 @@ index) stay through a sign-out for the same account and are deleted when another
 An uploaded Home background belongs to the account that added it: it stays on the device, through a
 sign-out too, and is deleted when another account signs in.
 
+## Cloud sync
+
+Off by default. Settings › Sync has a switch each for Octy chats, coding agents and artifacts, and
+nothing is copied until you turn one on and confirm. An encrypted copy is then stored on Adea's
+servers, so your other devices can open it.
+
+- **Who can open the copy.** Only the devices approved in the workspace. Adea cannot. If you lose every
+  approved device and the recovery code, nobody can.
+- **What Adea can see of it.** How large it is, when it changed and which device sent it. Names, paths
+  and content are encrypted.
+- **How often the app asks.** When there is something new to send, when you come back to the app, and
+  otherwise every 1 to 15 minutes while a switch is on.
+- **Turning it off.** Nothing more is sent. What was already sent stays, encrypted, and your files are
+  not touched.
+- **Limit.** 1 GB per workspace. When it is full, new items stay on your device.
+
 ## At startup
 
 Requests wait for the feature that needs them or for an explicit opt-in:

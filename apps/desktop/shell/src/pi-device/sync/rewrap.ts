@@ -4,9 +4,9 @@
 // older versions leave the window the relay keeps for each device. A `rewrap` entry is an ordinary
 // signed append; the object is never uploaded again.
 //
-// The view it works from is kept beside the folder state (components/pi-sync/<ws>.heads.json):
+// The view it works from is kept beside the sync state (components/pi-sync/<ws>.heads.json):
 // per item its namespace and the heads that no later entry replaces, with each put's object and
-// sealed data key. It holds no path and no content. It follows the folder engine's pulls while
+// sealed data key. It holds no path and no content. It follows the engine's pulls while
 // they are contiguous with it, and reads the log itself only to catch up (its first run included).
 import { join } from 'node:path'
 
@@ -107,7 +107,7 @@ export function createPiSyncRewrapper(
 ) {
   const log = options.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
   let view: HeadsView | undefined
-  // The furthest log seq the folder engine has read, so the view only reads the log when behind.
+  // The furthest log seq the engine has read, so the view only reads the log when behind.
   let seen: number | undefined
   const current = () => (view ??= readLogView(options.statePath, isWhole, emptyView, log))
   // The view holds every live item in the log, a few MB for 10,000 items, and was written whole
@@ -164,7 +164,7 @@ export function createPiSyncRewrapper(
 
   return {
     /**
-     * Entries the folder engine pulled after `from`; kept when they continue the view. A pull that
+     * Entries the engine pulled after `from`; kept when they continue the view. A pull that
      * adopted a checkpoint resets the view to its heads at `base.throughSeq`, then folds the tail.
      */
     observe(entries: readonly OpenedSyncEntry[], from: number, to: number, base?: DeviceSyncBase) {

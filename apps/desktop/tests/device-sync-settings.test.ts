@@ -1,36 +1,31 @@
-// Settings › Device sync, shell side (adea-ai/adea#1867): the choice is off by default and
-// persisted; turning it on or off and picking a folder reconcile the Pi device manager; status
-// reads the running engine's state, conflict count and storage (cached); the renderer never names
-// a path. Runs without the sync engine, which only loads once a folder is configured.
+// Settings › Cloud sync, shell side (adea-ai/adea#1867): every switch is off by default and
+// persisted; a switch reconciles the Pi device manager; status reads the running engine's state and
+// storage (cached). Runs without the sync engine, which only loads once something is on.
 import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, parse } from 'node:path'
+import { join } from 'node:path'
 
 import { whileUnreadable } from './fs-faults'
 import { createCommandSurface } from '../shell/src/commands'
-import {
-  createDeviceSyncSettings,
-  displaySyncFolder,
-  readDeviceSyncSetting,
-  revealFolderInFileManager,
-} from '../shell/src/device-sync-settings'
-import type { PiDeviceSyncHandle, PiSyncStatus } from '../shell/src/pi-device/sync/surface'
+import { createDeviceSyncSettings, readDeviceSyncKinds } from '../shell/src/device-sync-settings'
+import type {
+  PiDeviceSyncHandle,
+  PiSyncKinds,
+  PiSyncStatus,
+} from '../shell/src/pi-device/sync/surface'
 
-const HOME = '/Users/me'
-// The shell creates the folder before revealing it, so the harness home must be writable.
-const HOME_DIR = mkdtempSync(join(tmpdir(), 'adea-device-sync-home-'))
+const OFF: PiSyncKinds = { chats: false, agents: false, artifacts: false }
+const set = (kind: string, enabled: unknown) => ({ kind, enabled })
 
 function harness(overrides: Partial<Parameters<typeof createDeviceSyncSettings>[0]> = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), 'adea-device-sync-'))
   const calls: string[] = []
-  let engine: PiSyncStatus = { state: 'synced', conflicts: 0, lastSyncedAt: '2026-10-31T12:00:00Z' }
-  let usageReads = 0
+  const engine: PiSyncStatus = { state: 'synced', lastSyncedAt: '2026-10-31T12:00:00Z' }
   let clock = 0
-  let running: Readonly<{ root: string; handle: PiDeviceSyncHandle }> | undefined
+  let running: Readonly<{ handle: PiDeviceSyncHandle }> | undefined
   const settings = createDeviceSyncSettings({
     stateDir,
-    home: HOME_DIR,
     now: () => clock,
     // The manager: a reconcile starts or stops the engine to match the saved choice.
     reconcile: async () => {
@@ -38,12 +33,10 @@ function harness(overrides: Partial<Parameters<typeof createDeviceSyncSettings>[
       const target = settings.target()
       running = target
         ? {
-            root: target.root,
             handle: {
               stop: () => calls.push('stop'),
               status: () => engine,
               usage: async () => {
-                usageReads += 1
                 return { usedBytes: 2_400_000_000, quotaBytes: 10_000_000_000 }
               },
               syncNow: async () => {
@@ -55,13 +48,6 @@ function harness(overrides: Partial<Parameters<typeof createDeviceSyncSettings>[
         : undefined
     },
     running: () => running,
-    pickFolder: async (request) => {
-      calls.push(`pick:${request.startingFolder}`)
-      return [`${HOME_DIR}/Documents/Shared`]
-    },
-    reveal: async (path) => {
-      calls.push(`reveal:${path}`)
-    },
     ...overrides,
   })
   const invoke = createCommandSurface(join(stateDir, 'data'), { deviceSync: settings })
@@ -70,10 +56,6 @@ function harness(overrides: Partial<Parameters<typeof createDeviceSyncSettings>[
     settings,
     invoke,
     calls,
-    setEngine: (next: PiSyncStatus) => {
-      engine = next
-    },
-    usageReads: () => usageReads,
     advance: (ms: number) => {
       clock += ms
     },
@@ -81,17 +63,37 @@ function harness(overrides: Partial<Parameters<typeof createDeviceSyncSettings>[
   }
 }
 
-describe('device sync settings in the shell', () => {
-  test('is off by default with the default folder, and starts nothing', async () => {
+describe('cloud sync settings in the shell', () => {
+  test('everything is off by default, and nothing starts', async () => {
     const h = harness()
     try {
-      expect(readDeviceSyncSetting(h.stateDir)).toEqual({ enabled: false })
+      expect(readDeviceSyncKinds(h.stateDir)).toEqual(OFF)
       expect(h.settings.target()).toBeUndefined()
       expect(await h.invoke('device_sync_status')).toEqual({
         ok: true,
-        value: { enabled: false, folder: '~/Adea/Synced', state: 'off', conflicts: 0 },
+        value: { kinds: OFF, enabled: false, state: 'off' },
       })
       expect(h.calls).toEqual([])
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  test('sync turned on in an earlier version is off until it is turned on again', async () => {
+    const h = harness()
+    try {
+      const path = join(h.stateDir, 'device-sync.json')
+      writeFileSync(path, JSON.stringify({ enabled: true, root: '/Users/me/Shared' }))
+      expect(h.settings.target()).toBeUndefined()
+      expect(await h.invoke('device_sync_status')).toMatchObject({ value: { state: 'off' } })
+      await h.invoke('device_sync_set_kind', set('chats', true))
+      expect(h.settings.target()).toEqual({ ...OFF, chats: true })
+      // The earlier version, opened here again, does not go on sending the folder.
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+        enabled: false,
+        root: '/Users/me/Shared',
+        kinds: { ...OFF, chats: true },
+      })
     } finally {
       h.cleanup()
     }
@@ -101,16 +103,16 @@ describe('device sync settings in the shell', () => {
     const h = harness()
     try {
       const path = join(h.stateDir, 'device-sync.json')
-      const chosen = JSON.stringify({ enabled: true, root: '/Users/me/Shared' })
+      const chosen = JSON.stringify({ kinds: { artifacts: true } })
       writeFileSync(path, chosen)
       expect(
-        await whileUnreadable(path, () => h.invoke('device_sync_set_enabled', { enabled: true }))
+        await whileUnreadable(path, () => h.invoke('device_sync_set_kind', set('chats', true)))
       ).toMatchObject({ ok: false })
       expect(readFileSync(path, 'utf8')).toBe(chosen)
-      expect(readDeviceSyncSetting(h.stateDir)).toEqual({ enabled: true, root: '/Users/me/Shared' })
+      expect(readDeviceSyncKinds(h.stateDir)).toEqual({ ...OFF, artifacts: true })
 
       writeFileSync(path, chosen.slice(0, -4))
-      expect(await h.invoke('device_sync_set_enabled', { enabled: false })).toMatchObject({
+      expect(await h.invoke('device_sync_set_kind', set('chats', false))).toMatchObject({
         ok: true,
       })
       const aside = readdirSync(h.stateDir).find((name) => name.includes('.corrupt-'))
@@ -124,55 +126,74 @@ describe('device sync settings in the shell', () => {
     const h = harness()
     try {
       const path = join(h.stateDir, 'device-sync.json')
-      writeFileSync(path, JSON.stringify({ enabled: false, later: ['x'] }))
-      await h.invoke('device_sync_set_enabled', { enabled: true })
-      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ enabled: true, later: ['x'] })
+      writeFileSync(path, JSON.stringify({ later: ['x'] }))
+      await h.invoke('device_sync_set_kind', set('agents', true))
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+        enabled: false,
+        kinds: { ...OFF, agents: true },
+        later: ['x'],
+      })
     } finally {
       h.cleanup()
     }
   })
 
-  test('turning sync on persists, reconciles and reports the engine with storage', async () => {
+  test('each switch is its own; the first starts sync and the last stops it', async () => {
     const h = harness()
     try {
-      const on = await h.invoke('device_sync_set_enabled', { enabled: true })
+      const on = await h.invoke('device_sync_set_kind', set('chats', true))
       expect(on).toEqual({
         ok: true,
         value: {
+          kinds: { ...OFF, chats: true },
           enabled: true,
-          folder: '~/Adea/Synced',
           state: 'synced',
-          conflicts: 0,
           lastSyncedAt: '2026-10-31T12:00:00Z',
           usage: { usedBytes: 2_400_000_000, quotaBytes: 10_000_000_000 },
         },
       })
       expect(h.calls).toEqual(['reconcile'])
-      expect(JSON.parse(readFileSync(join(h.stateDir, 'device-sync.json'), 'utf8'))).toEqual({
-        enabled: true,
-      })
-      expect(h.settings.target()).toEqual({ root: `${HOME_DIR}/Adea/Synced` })
+      await h.invoke('device_sync_set_kind', set('artifacts', true))
+      expect(h.settings.target()).toEqual({ chats: true, agents: false, artifacts: true })
+      await h.invoke('device_sync_set_kind', set('chats', false))
+      expect(h.settings.target()).toEqual({ ...OFF, artifacts: true })
+      expect(await h.invoke('device_sync_now')).toMatchObject({ ok: true })
+      expect(h.calls.at(-1)).toBe('syncNow')
 
-      // Storage is a network call: re-read at most once a minute.
-      h.setEngine({ state: 'synced', conflicts: 2 })
-      expect(await h.invoke('device_sync_status')).toMatchObject({
-        value: { state: 'synced', conflicts: 2 },
-      })
-      expect(h.usageReads()).toBe(1)
+      const off = await h.invoke('device_sync_set_kind', set('artifacts', false))
+      expect(off).toEqual({ ok: true, value: { kinds: OFF, enabled: false, state: 'off' } })
+      expect(h.settings.target()).toBeUndefined()
+      for (const bad of [set('chats', 'yes'), set('files', true), {}, undefined])
+        expect(await h.invoke('device_sync_set_kind', bad as never)).toEqual({
+          ok: false,
+          error: 'invalid device sync setting',
+        })
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  test('storage is a network call: read again at most once a minute', async () => {
+    const h = harness({
+      reconcile: async () => undefined,
+      running: () => ({ handle }),
+    })
+    let reads = 0
+    const handle: PiDeviceSyncHandle = {
+      stop: () => undefined,
+      status: () => ({ state: 'synced' }),
+      usage: async () => {
+        reads += 1
+        return { usedBytes: 1, quotaBytes: 2 }
+      },
+    }
+    try {
+      await h.invoke('device_sync_set_kind', set('chats', true))
+      await h.invoke('device_sync_status')
+      expect(reads).toBe(1)
       h.advance(61_000)
       await h.invoke('device_sync_status')
-      expect(h.usageReads()).toBe(2)
-
-      const off = await h.invoke('device_sync_set_enabled', { enabled: false })
-      expect(off).toEqual({
-        ok: true,
-        value: { enabled: false, folder: '~/Adea/Synced', state: 'off', conflicts: 0 },
-      })
-      expect(h.settings.target()).toBeUndefined()
-      expect(await h.invoke('device_sync_set_enabled', { enabled: 'yes' })).toEqual({
-        ok: false,
-        error: 'invalid device sync setting',
-      })
+      expect(reads).toBe(2)
     } finally {
       h.cleanup()
     }
@@ -181,7 +202,7 @@ describe('device sync settings in the shell', () => {
   test('on but not running (signed out, no workspace here) reads as unavailable', async () => {
     const h = harness({ reconcile: async () => undefined })
     try {
-      expect(await h.invoke('device_sync_set_enabled', { enabled: true })).toMatchObject({
+      expect(await h.invoke('device_sync_set_kind', set('chats', true))).toMatchObject({
         value: { enabled: true, state: 'unavailable' },
       })
     } finally {
@@ -189,95 +210,18 @@ describe('device sync settings in the shell', () => {
     }
   })
 
-  test('the shell picks, keeps and reveals the folder; the renderer never names one', async () => {
-    const h = harness()
-    try {
-      await h.invoke('device_sync_set_enabled', { enabled: true })
-      const picked = await h.invoke('device_sync_choose_folder', {
-        root: '/etc',
-      })
-      expect(picked).toMatchObject({ ok: true, value: { folder: '~/Documents/Shared' } })
-      expect(h.calls).toEqual(['reconcile', `pick:${HOME_DIR}/Adea/Synced`, 'reconcile'])
-      expect(h.settings.target()).toEqual({ root: `${HOME_DIR}/Documents/Shared` })
-      expect(await h.invoke('device_sync_reveal', { path: '/etc' })).toEqual({
-        ok: true,
-        value: null,
-      })
-      expect(h.calls.at(-1)).toBe(`reveal:${HOME_DIR}/Documents/Shared`)
-      expect(await h.invoke('device_sync_now')).toMatchObject({ ok: true })
-      expect(h.calls.at(-1)).toBe('syncNow')
-    } finally {
-      h.cleanup()
-    }
-  })
-
-  test('the folder it already syncs, chosen again, is filled again if it is missing', async () => {
-    let again = 0
-    const root = `${HOME_DIR}/Adea/Synced`
-    const h = harness({
-      pickFolder: async () => [root],
-      running: () => ({
-        root,
-        handle: {
-          stop: () => undefined,
-          status: () => ({ state: 'folder_missing', conflicts: 0 }),
-          chooseAgain: () => void (again += 1),
-        },
-      }),
-    })
-    try {
-      await h.invoke('device_sync_set_enabled', { enabled: true })
-      expect(await h.invoke('device_sync_choose_folder')).toMatchObject({
-        ok: true,
-        value: { state: 'folder_missing' },
-      })
-      expect(again).toBe(1)
-    } finally {
-      h.cleanup()
-    }
-  })
-
-  test('a cancelled pick changes nothing', async () => {
-    const h = harness({ pickFolder: async () => [] })
-    try {
-      expect(await h.invoke('device_sync_choose_folder')).toMatchObject({
-        ok: true,
-        value: { folder: '~/Adea/Synced' },
-      })
-      expect(h.calls).toEqual([])
-    } finally {
-      h.cleanup()
-    }
-  })
-
-  test('the home folder, a folder above it and the folder ADEA keeps its state in are refused', async () => {
-    const data = mkdtempSync(join(tmpdir(), 'adea-device-sync-data-'))
-    const stateDir = join(data, 'desktop-state')
-    try {
-      for (const picked of [HOME_DIR, dirname(HOME_DIR), parse(HOME_DIR).root, data, stateDir]) {
-        const h = harness({ stateDir, pickFolder: async () => [picked] })
-        try {
-          expect(await h.invoke('device_sync_choose_folder')).toEqual({
-            ok: false,
-            error: 'device_sync_folder_refused',
-          })
-          // The folder it had stays, and nothing starts over.
-          expect(readDeviceSyncSetting(stateDir)).toEqual({ enabled: false })
-          expect(h.calls).toEqual([])
-        } finally {
-          h.cleanup()
-        }
-      }
-    } finally {
-      rmSync(data, { force: true, recursive: true })
-    }
-  })
-
-  test('a malformed saved file reads as off; a relative folder is ignored', () => {
+  test('a malformed saved file reads as off', () => {
     const dir = mkdtempSync(join(tmpdir(), 'adea-device-sync-'))
     try {
-      writeFileSync(join(dir, 'device-sync.json'), '{"enabled":"true","root":"relative/path"}')
-      expect(readDeviceSyncSetting(dir)).toEqual({ enabled: false })
+      for (const bad of [
+        '{"kinds":{"chats":"true"}}',
+        '{"kinds":["chats"]}',
+        '{"kinds":7}',
+        '[]',
+      ]) {
+        writeFileSync(join(dir, 'device-sync.json'), bad)
+        expect(readDeviceSyncKinds(dir)).toEqual(OFF)
+      }
     } finally {
       rmSync(dir, { force: true, recursive: true })
     }
@@ -318,7 +262,6 @@ describe('device sync settings in the shell', () => {
     const h = harness({
       reconcile: async () => undefined,
       running: () => ({
-        root: `${HOME_DIR}/Adea/Synced`,
         handle: { stop: () => undefined, synced: () => library as never },
       }),
     })
@@ -332,7 +275,7 @@ describe('device sync settings in the shell', () => {
         ok: false,
         error: 'device_sync_off',
       })
-      await h.invoke('device_sync_set_enabled', { enabled: true })
+      await h.invoke('device_sync_set_kind', set('chats', true))
       expect(await h.invoke('device_sync_synced_refresh')).toEqual({
         ok: true,
         value: { available: true, snapshot },
@@ -364,7 +307,7 @@ describe('device sync settings in the shell', () => {
   test('a machine whose sync engine has not started yet says so', async () => {
     const h = harness({ reconcile: async () => undefined, running: () => undefined })
     try {
-      await h.invoke('device_sync_set_enabled', { enabled: true })
+      await h.invoke('device_sync_set_kind', set('chats', true))
       expect(await h.invoke('device_sync_synced_refresh')).toEqual({
         ok: true,
         value: { available: false, reason: 'starting' },
@@ -378,35 +321,6 @@ describe('device sync settings in the shell', () => {
     }
   })
 
-  test('opens the folder with the opener of each platform, and only a real failure is one', async () => {
-    const opened: Array<{ command: string[]; env: Record<string, string | undefined> }> = []
-    const reveal = (platform: NodeJS.Platform, exited: Promise<number>) =>
-      revealFolderInFileManager('/data/My Files', {
-        platform,
-        env: { PATH: '/usr/bin', DISPLAY: ':0', SECRET: 'x' },
-        waitMs: 1,
-        spawn: (command, env) => {
-          opened.push({ command, env })
-          return { exited }
-        },
-      })
-    // The file manager needs the display of the session it opens in.
-    await reveal('linux', Promise.resolve(0))
-    expect(opened.at(-1)).toMatchObject({
-      command: ['xdg-open', '/data/My Files'],
-      env: { DISPLAY: ':0' },
-    })
-    // Some desktops run the file manager as xdg-open itself, for as long as its window is open.
-    await reveal('linux', new Promise(() => undefined))
-    // Explorer exits with 1 after opening the folder.
-    await reveal('win32', Promise.resolve(1))
-    expect(opened.at(-1)?.command).toEqual(['explorer', '/data/My Files'])
-    await reveal('darwin', Promise.resolve(0))
-    expect(opened.at(-1)?.command).toEqual(['open', '/data/My Files'])
-    expect(opened.at(-1)?.env).not.toHaveProperty('SECRET')
-    await expect(reveal('linux', Promise.resolve(3))).rejects.toThrow('device_sync_reveal_failed')
-  })
-
   test('a signed-out machine says to sign in: its sync engine cannot start', async () => {
     let signedIn = false
     const h = harness({
@@ -415,7 +329,7 @@ describe('device sync settings in the shell', () => {
       signedIn: () => signedIn,
     })
     try {
-      await h.invoke('device_sync_set_enabled', { enabled: true })
+      await h.invoke('device_sync_set_kind', set('chats', true))
       expect(await h.invoke('device_sync_synced_refresh')).toEqual({
         ok: true,
         value: { available: false, reason: 'signed_out' },
@@ -430,22 +344,13 @@ describe('device sync settings in the shell', () => {
     }
   })
 
-  test('shows folders under home with ~', () => {
-    expect(displaySyncFolder('/Users/me/Adea/Synced', HOME)).toBe('~/Adea/Synced')
-    expect(displaySyncFolder('/Users/me', HOME)).toBe('~')
-    expect(displaySyncFolder('/Volumes/Data/Sync', HOME)).toBe('/Volumes/Data/Sync')
-    expect(displaySyncFolder('/Users/meg/Sync', HOME)).toBe('/Users/meg/Sync')
-  })
-
   test('a shell without device sync refuses every device_sync command', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-device-sync-'))
     try {
       const bare = createCommandSurface(dataDir)
       for (const command of [
         'device_sync_status',
-        'device_sync_set_enabled',
-        'device_sync_choose_folder',
-        'device_sync_reveal',
+        'device_sync_set_kind',
         'device_sync_now',
         'device_sync_synced_refresh',
         'device_sync_synced_open',

@@ -1,12 +1,10 @@
 // Log compaction on the desktop (sync-compaction design 2.6, 2.7 and 3.5): the coordinating manager writes
 // checkpoints behind a flag and the rollout gate; a device whose cursor was pruned past adopts the
-// latest one, rebasing its folder (an unchanged item the snapshot no longer holds is removed, a
-// changed one is kept and sent again), its library and its rewrap view; every device acknowledges
-// how far it read only once that is saved; and a server from before compaction (404) leaves the
-// round synced, the acknowledgement a quiet no-op and the writer off.
-import { describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import * as fsp from 'node:fs/promises'
+// latest one, with its library and its rewrap view; every device acknowledges how far it read only
+// once that is saved; and a server from before compaction (404) leaves the round synced, the
+// acknowledgement a quiet no-op and the writer off.
+import { describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -37,6 +35,7 @@ import {
 } from '../shell/src/pi-device/sync/checkpoint'
 import { createPiSyncEngine } from '../shell/src/pi-device/sync/engine'
 import { createPiSyncLibrarySource } from '../shell/src/pi-device/sync/library-state'
+import { createPiSyncPublisher } from '../shell/src/pi-device/sync/publish'
 import { createPiSyncRewrapper } from '../shell/src/pi-device/sync/rewrap'
 import { readPiSyncState } from '../shell/src/pi-device/sync/state'
 import {
@@ -108,7 +107,7 @@ async function world(
     })
   const device = (name: 'a' | 'b') => {
     const key = keys[name]
-    const root = join(directory, name, 'Synced')
+    const root = join(directory, name, 'Artifacts')
     const statePath = join(directory, name, 'state.json')
     const viewPath = piSyncCheckpointViewPath(join(directory, name), workspaceId)
     const logs: string[] = []
@@ -136,12 +135,15 @@ async function world(
           })
         : undefined
     const engine = createPiSyncEngine({
-      root,
       statePath,
-      keyId: key.keyId,
       now,
-      watch: false,
       log: (code) => logs.push(code),
+      publisher: createPiSyncPublisher({
+        statePath: join(directory, name, 'published.json'),
+        artifactsRoot: root,
+        now,
+        log: (code) => logs.push(code),
+      }),
       client: (hlc) => (round = client(key, hlc)),
       ...(rewrapper ? { rewrapper } : {}),
       ...(checkpointer
@@ -158,7 +160,6 @@ async function world(
     const file = (path: string) => join(root, ...path.split('/'))
     return {
       key,
-      root,
       statePath,
       viewPath,
       logs,
@@ -168,9 +169,6 @@ async function world(
         mkdirSync(join(file(path), '..'), { recursive: true })
         writeFileSync(file(path), text)
       },
-      remove: (path: string) => rmSync(file(path)),
-      read: (path: string) => readFileSync(file(path), 'utf8'),
-      exists: (path: string) => existsSync(file(path)),
       view: () => JSON.parse(readFileSync(viewPath, 'utf8')),
     }
   }
@@ -334,11 +332,10 @@ describe('the coordinating manager checkpoint writer', () => {
     w.a.write('a.txt', 'one')
     expect((await w.a.sync()).status).toBe('synced')
     expect((await w.b.sync()).status).toBe('synced')
-    expect(w.b.read('a.txt')).toBe('one')
     expect(w.a.logs).toContain('SYNC_CHECKPOINT_UNAVAILABLE')
     expect(w.server.checkpoints).toEqual([])
     expect(w.server.acks).toEqual([])
-    // Only the folder's own entry is in the log: no checkpoint was appended.
+    // Only the artifact's own entry is in the log: no checkpoint was appended.
     expect(w.server.log).toHaveLength(1)
     // Backed off: the next rounds neither read checkpoints nor fail.
     const asked = checkpointActions(w).length
@@ -425,16 +422,16 @@ describe('adopting a checkpoint on the desktop', () => {
     const w = await world()
     w.a.write('keep.txt', 'kept')
     w.a.write('gone.txt', 'gone')
-    w.a.write('edited.txt', 'base')
     expect((await w.a.sync()).status).toBe('synced')
     expect((await w.b.sync()).status).toBe('synced')
-    expect(w.b.read('gone.txt')).toBe('gone')
-    // A deletes two items; B, offline, edits one of them.
-    w.a.remove('gone.txt')
-    w.a.remove('edited.txt')
+    // One item is deleted for good.
+    const remover = w.client(w.keys.a, undefined, true)
+    const gone = (await remover.pull(0)).entries.find(
+      (entry) => entry.kind === 'put' && entry.path === 'gone.txt'
+    )!
+    await remover.deleteItem('artifacts', gone.itemId, { parents: [gone.entryId] })
     expect((await w.a.sync()).status).toBe('synced')
-    w.b.write('edited.txt', 'edited on b')
-    // Long after, past the tombstone window, a new checkpoint no longer holds the deletes.
+    // Long after, past the tombstone window, a new checkpoint no longer holds the delete.
     w.clock.ms += PI_SYNC_TOMBSTONE_MS + DAY_MS
     w.a.write('new.txt', 'new')
     expect((await w.a.sync()).status).toBe('synced')
@@ -444,91 +441,14 @@ describe('adopting a checkpoint on the desktop', () => {
     return { w, latest }
   }
 
-  test('rebases the folder: unchanged items removed, a changed one kept and sent again', async () => {
+  test('a round goes on from the snapshot, and sends nothing again', async () => {
     const { w, latest } = await compacted()
+    const entries = w.server.log.length
     expect((await w.b.sync()).status).toBe('synced')
     expect(w.b.logs).toContain('SYNC_LOG_COMPACTED_ADOPTED')
-    expect(w.b.read('keep.txt')).toBe('kept')
-    expect(w.b.read('new.txt')).toBe('new')
-    expect(w.b.exists('gone.txt')).toBe(false)
-    expect(w.b.read('edited.txt')).toBe('edited on b')
-    const state = readPiSyncState(w.b.statePath)
-    expect(state.cursor).toBeGreaterThanOrEqual(latest.throughSeq)
-    // The edit went out as a new version, and the primary has it.
-    expect((await w.a.sync()).status).toBe('synced')
-    expect(w.a.read('edited.txt')).toBe('edited on b')
+    expect(readPiSyncState(w.b.statePath).cursor).toBeGreaterThanOrEqual(latest.throughSeq)
+    expect(w.server.log).toHaveLength(entries)
     expectCodesOnly(w.b.logs)
-  })
-
-  test('resumes a checkpoint deletion saved before a crash', async () => {
-    const { w, latest } = await compacted()
-    const state = readPiSyncState(w.b.statePath)
-    const item = Object.values(state.items).find((candidate) => candidate.path === 'gone.txt')!
-    item.heads = []
-    Object.assign(item, { pendingCheckpointDelete: true })
-    state.cursor = latest.throughSeq
-    writeFileSync(w.b.statePath, JSON.stringify(state))
-    const restarted = createPiSyncEngine({
-      root: w.b.root,
-      statePath: w.b.statePath,
-      keyId: w.b.key.keyId,
-      now: () => new Date((w.clock.ms += 1000)),
-      watch: false,
-      client: (hlc) => w.client(w.b.key, hlc),
-    })
-    expect((await restarted.syncOnce()).status).toBe('synced')
-    expect(w.b.exists('gone.txt')).toBe(false)
-    expect(
-      Object.values(readPiSyncState(w.b.statePath).items).find(
-        (candidate) => candidate.itemId === item.itemId
-      )?.path
-    ).toBeUndefined()
-  })
-
-  test('keeps a local edit made before recovering a pending checkpoint deletion', async () => {
-    const { w, latest } = await compacted()
-    const state = readPiSyncState(w.b.statePath)
-    const item = Object.values(state.items).find((candidate) => candidate.path === 'gone.txt')!
-    item.heads = []
-    Object.assign(item, { pendingCheckpointDelete: true })
-    state.cursor = latest.throughSeq
-    writeFileSync(w.b.statePath, JSON.stringify(state))
-    w.b.write('gone.txt', 'edited after the checkpoint')
-    const restarted = createPiSyncEngine({
-      root: w.b.root,
-      statePath: w.b.statePath,
-      keyId: w.b.key.keyId,
-      now: () => new Date((w.clock.ms += 1000)),
-      watch: false,
-      client: (hlc) => w.client(w.b.key, hlc),
-    })
-    expect((await restarted.syncOnce()).status).toBe('synced')
-    expect(w.b.read('gone.txt')).toBe('edited after the checkpoint')
-    expect((await w.a.sync()).status).toBe('synced')
-    expect(w.a.read('gone.txt')).toBe('edited after the checkpoint')
-  })
-
-  test('keeps an edit made after checkpoint state is saved but before removal', async () => {
-    const { w } = await compacted()
-    const realRename = fsp.rename
-    let edited = false
-    const rename = spyOn(fsp, 'rename').mockImplementation((async (from, to) => {
-      await realRename(from, to)
-      if (to !== w.b.statePath || edited) return
-      const state = readPiSyncState(w.b.statePath)
-      if (!Object.values(state.items).some((item) => item.pendingCheckpointDelete)) return
-      edited = true
-      w.b.write('gone.txt', 'edited while checkpoint was saved')
-    }) as typeof fsp.rename)
-    try {
-      expect((await w.b.sync()).status).toBe('synced')
-      expect(edited).toBe(true)
-      expect(w.b.read('gone.txt')).toBe('edited while checkpoint was saved')
-      expect((await w.a.sync()).status).toBe('synced')
-      expect(w.a.read('gone.txt')).toBe('edited while checkpoint was saved')
-    } finally {
-      rename.mockRestore()
-    }
   })
 
   test('acknowledges only what is saved, after the save', async () => {

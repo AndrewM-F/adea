@@ -9,10 +9,10 @@
 // checkpoints (at or beyond the configured first compatible release). A Control Plane without
 // the checkpoint routes (from before CP !84) answers the first read as unavailable and the writer backs off.
 //
-// The view it writes from is kept beside the folder state (components/pi-sync/<ws>.checkpoint.json,
+// The view it writes from is kept beside the sync state (components/pi-sync/<ws>.checkpoint.json,
 // owner-only): per item the opened entries that still fold, each with the log seq it was read at,
 // the cursor they reach, and the checkpoint in flight. It holds paths and sealed data keys, never
-// a key or a byte of content, like the folder state. Every step is idempotent: a crash before the
+// a key or a byte of content, like the sync state. Every step is idempotent: a crash before the
 // pending record is saved leaves only unreferenced objects (the Control Plane's sweep frees them),
 // and a crash after it resumes at the append or the registration.
 import { join } from 'node:path'
@@ -182,7 +182,7 @@ export function createPiSyncCheckpointer(
   const log = options.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
   const writer = createPiSyncStateWriter(options.statePath)
   let view: View | undefined
-  // The furthest seq the folder engine read, so the view reads the log itself only when behind.
+  // The furthest seq the engine read, so the view reads the log itself only when behind.
   let seen = 0
   let waiting = false
   let dirty = false
@@ -395,7 +395,7 @@ export function createPiSyncCheckpointer(
   }
 
   return {
-    /** What the folder engine pulled after `from`; kept when it continues the view. */
+    /** What the engine pulled after `from`; kept when it continues the view. */
     observe(pulled: PulledLog, from: number) {
       if (!options.enabled()) return
       take(current(), pulled, from)

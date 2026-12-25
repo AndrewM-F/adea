@@ -225,7 +225,6 @@ export const CHILD_PROCESS_EXEMPT: Readonly<Record<string, string>> = {
   'apps/desktop/shell/src/dev-runtime/terminal/launch-credential.ts': 'mkfifo',
   'apps/desktop/shell/src/dev-runtime/vault.ts': 'security',
   'apps/desktop/shell/src/dev-runtime/worktrees/git-run.ts': 'git',
-  'apps/desktop/shell/src/device-sync-settings.ts': 'opens a folder with the OS opener',
   'apps/desktop/shell/src/folder-picker.ts': 'osascript, zenity, kdialog or python3 GTK choosers',
   'apps/desktop/shell/src/gitbutler/host.ts': 'open -a GitButler, when the person clicks Open',
   'apps/desktop/shell/src/herdr-core/askpass.ts': 'the ssh askpass helper',

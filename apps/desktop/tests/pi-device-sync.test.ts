@@ -1,10 +1,8 @@
-// The desktop synced folder (adea-ai/adea#1866), with its session history and artifacts: two devices sharing one in-memory sync route
-// and object store converge on adds, edits and deletes, keep concurrent edits as conflict copies,
-// refuse remote paths that would leave the folder, wait for a content key they lack, release
-// history after 30 days, and never hand the server a name, a path or a byte of content.
-import { describe, expect, mock, test } from 'bun:test'
+// The desktop's cloud sync (adea-ai/adea#1866), its session history and artifacts: devices sharing one
+// in-memory sync route and object store send what is new, wait for a content key they lack, ask the
+// server less often while nothing changes, and never hand it a name, a path or a byte of content.
+import { describe, expect, spyOn, test } from 'bun:test'
 import {
-  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -13,8 +11,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  renameSync,
-  utimesSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -36,9 +33,9 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import {
   DeviceSyncError,
+  MAX_SYNC_OBJECT_BYTES,
   newSyncItemId,
   SYNC_REQUEST_HEADER,
-  SyncEntrySchema,
   verifySyncRequest,
   type SyncHlc,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
@@ -52,15 +49,8 @@ import {
   piSyncWrapsPath,
   syncContentKeys,
 } from '../shell/src/pi-device/sync/content-keys'
-import { codeOf, createPiSyncEngine, PI_SYNC_HISTORY_MS } from '../shell/src/pi-device/sync/engine'
-import {
-  conflictPath,
-  PiSyncPathError,
-  resolveInRoot,
-  syncPathSegments,
-} from '../shell/src/pi-device/sync/paths'
-import { SYNC_FOLDER_MARK } from '../shell/src/pi-device/sync/folder'
-import { readPiSyncState, writePiSyncState } from '../shell/src/pi-device/sync/state'
+import { codeOf, createPiSyncEngine } from '../shell/src/pi-device/sync/engine'
+import { readPiSyncState } from '../shell/src/pi-device/sync/state'
 import {
   createPiSyncPublisher,
   type PiSyncSessionSource,
@@ -74,7 +64,6 @@ import type { HarnessRun, RuntimeEvent } from '../../../packages/types/src/dev-r
 const ADEA_WORKSPACE = '6f1c2a3e-1b2c-4d5e-8f90-0a1b2c3d4e5f'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
 const route = `/api/v1/workspaces/${ADEA_WORKSPACE}/sync/`
-const DAY_MS = 24 * 60 * 60_000
 
 const json = (body: unknown, status = 200) => Response.json(body, { status })
 
@@ -211,16 +200,6 @@ function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
   return { fetch: fetch as typeof globalThis.fetch, objects, log, released, requests }
 }
 
-/** Runs `then` after the server took each `action` and before its answer arrives. */
-function during(server: { fetch: typeof fetch }, action: string, then: () => void) {
-  const served = server.fetch
-  server.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const answer = await served(input, init)
-    if (new URL(String(input), 'https://octy.ink').pathname.endsWith(`/${action}`)) then()
-    return answer
-  }) as typeof fetch
-}
-
 async function world(
   extra: Partial<Record<'a' | 'b', Partial<Parameters<typeof createPiSyncEngine>[0]>>> = {}
 ) {
@@ -270,21 +249,25 @@ async function world(
     })
   const device = (name: 'a' | 'b') => {
     const key = keys[name]
-    const root = join(directory, name, 'Synced')
+    const root = join(directory, name, 'Artifacts')
     const statePath = join(directory, name, 'state.json')
     const logs: string[] = []
     const held = { keys: [ck1] as readonly ContentKey[] }
-    const engine = createPiSyncEngine({
-      root,
-      statePath,
-      keyId: key.keyId,
+    mkdirSync(join(directory, name))
+    const publisher = createPiSyncPublisher({
+      statePath: join(directory, name, 'published.json'),
+      artifactsRoot: root,
       now,
-      watch: false,
       log: (code) => logs.push(code),
+    })
+    const engine = createPiSyncEngine({
+      statePath,
+      now,
+      log: (code) => logs.push(code),
+      publisher,
       client: (hlc) => client(key, () => held.keys, hlc),
       ...extra[name],
     })
-    const file = (path: string) => join(root, ...path.split('/'))
     return {
       key,
       root,
@@ -292,27 +275,12 @@ async function world(
       logs,
       held,
       engine,
+      publisher,
       sync: () => engine.syncOnce(),
+      /** Puts a file in this device's artifacts folder. */
       write(path: string, text: string) {
-        mkdirSync(join(file(path), '..'), { recursive: true })
-        writeFileSync(file(path), text)
-      },
-      read: (path: string) => readFileSync(file(path), 'utf8'),
-      exists: (path: string) => existsSync(file(path)),
-      file,
-      /** Every file in the folder, temporary ones included. */
-      list(): string[] {
-        const out: string[] = []
-        const walk = (at: string, prefix: string) => {
-          for (const item of readdirSync(at, { withFileTypes: true })) {
-            if (item.name === SYNC_FOLDER_MARK) continue
-            const path = prefix ? `${prefix}/${item.name}` : item.name
-            if (item.isDirectory()) walk(join(at, item.name), path)
-            else out.push(path)
-          }
-        }
-        if (existsSync(root)) walk(root, '')
-        return out.toSorted()
+        mkdirSync(dirname(join(root, path)), { recursive: true })
+        writeFileSync(join(root, path), text)
       },
     }
   }
@@ -334,201 +302,220 @@ async function world(
   }
 }
 
-describe('desktop synced folder', () => {
-  test('two devices converge on adds, edits and deletes, with mtimes and no temporary files', async () => {
+/** An engine over a log that never moves, on a clock the test turns, with its timer kept short. */
+function idleEngine(options: Partial<Parameters<typeof createPiSyncEngine>[0]> = {}) {
+  const directory = mkdtempSync(join(tmpdir(), 'pi-sync-idle-'))
+  const clock = { ms: Date.parse('2026-10-31T00:00:00.000Z') }
+  const pulls: number[] = []
+  const head = { seq: 0 }
+  const engine = createPiSyncEngine({
+    statePath: join(directory, 'state.json'),
+    now: () => new Date(clock.ms),
+    log: () => undefined,
+    client: () =>
+      ({
+        clock: () => undefined,
+        pull: async () => {
+          pulls.push(clock.ms)
+          return { entries: [], rejected: [], cursor: head.seq, waitingForKey: false }
+        },
+      }) as never,
+    ...options,
+  })
+  return { engine, clock, pulls, head, directory }
+}
+
+describe('desktop cloud sync', () => {
+  test('what a device sends another reads, and nothing is written to its folders', async () => {
     const w = await world()
-    w.a.write('notes.md', 'hello from A')
-    w.a.write('docs/plan.txt', 'plan v1')
-    w.a.write('.DS_Store', 'finder noise')
-    w.a.write('draft.tmp', 'half written')
+    w.a.write('notes.md', 'from A')
     expect(await w.a.sync()).toEqual({ status: 'synced' })
     expect(await w.b.sync()).toEqual({ status: 'synced' })
-    expect(w.b.list()).toEqual(['docs/plan.txt', 'notes.md'])
-    expect(w.b.read('notes.md')).toBe('hello from A')
-    expect(w.b.read('docs/plan.txt')).toBe('plan v1')
-    expect(Math.floor(lstatSync(w.b.file('notes.md')).mtimeMs)).toBe(
-      Math.floor(lstatSync(w.a.file('notes.md')).mtimeMs)
-    )
-
-    w.b.write('notes.md', 'hello, edited on device B')
-    await w.b.sync()
-    await w.a.sync()
-    expect(w.a.read('notes.md')).toBe('hello, edited on device B')
-
-    rmSync(w.a.file('docs/plan.txt'))
-    await w.a.sync()
-    await w.b.sync()
-    expect(w.b.exists('docs/plan.txt')).toBe(false)
-    expect(w.a.list()).toEqual(['.DS_Store', 'draft.tmp', 'notes.md'])
-    expect(w.b.list()).toEqual(['notes.md'])
-
-    // Nothing changed, so another round writes nothing.
-    const entries = w.server.log.length
-    await w.a.sync()
-    await w.b.sync()
-    expect(w.server.log.length).toBe(entries)
-    const state = readPiSyncState(w.b.statePath)
-    expect(state.cursor).toBe(entries)
-    // The clock is persisted with the cursor, at or past the newest write B saw.
-    expect(state.hlc?.wallMs).toBeGreaterThan(0)
-    expect(w.a.logs).toEqual([])
-    expect(w.b.logs).toEqual([])
-  })
-
-  test('a concurrent edit keeps the winner at the path and the other version as a conflict copy', async () => {
-    const w = await world()
-    w.a.write('x.txt', 'base')
-    await w.a.sync()
-    await w.b.sync()
-    w.a.write('x.txt', 'edit by A')
-    w.b.write('x.txt', 'edit by B, a little longer')
-    await w.a.sync()
-    // B saw A's edit first, so its own is later and wins; A's version is kept beside it.
-    await w.b.sync()
-    const copy = conflictPath('x.txt', w.a.key.keyId)
-    expect(copy).toBe(`x (conflict ${w.a.key.keyId.slice(4, 12)}).txt`)
-    expect(w.b.read('x.txt')).toBe('edit by B, a little longer')
-    expect(w.b.read(copy)).toBe('edit by A')
-
-    // A wrote the losing version: it makes the copy an item of its own and merges the heads.
-    await w.a.sync()
-    await w.b.sync()
-    for (const device of [w.a, w.b]) {
-      expect(device.list()).toEqual([copy, 'x.txt'])
-      expect(device.read('x.txt')).toBe('edit by B, a little longer')
-      expect(device.read(copy)).toBe('edit by A')
-      const items = Object.values(readPiSyncState(device.statePath).items)
-      expect(items.map((item) => item.path).toSorted()).toEqual([copy, 'x.txt'])
-      expect(items.every((item) => item.heads.length === 1 && !item.copies)).toBe(true)
-    }
-    const entries = w.server.log.length
-    await w.a.sync()
-    await w.b.sync()
-    expect(w.server.log.length).toBe(entries)
-  })
-
-  test('a file changed again while its last write is on its way never comes back beside itself', async () => {
-    const w = await world()
-    w.a.write('edited.txt', 'one')
-    w.a.write('deleted.txt', 'one')
-    await w.a.sync()
-    await w.b.sync()
-    w.a.write('edited.txt', 'two')
-    w.a.write('deleted.txt', 'two')
-    let landed = 0
-    during(w.server, 'append', () => {
-      // Both second versions landed; the person goes on before the round reads them back.
-      if ((landed += 1) !== 2) return
-      w.a.write('edited.txt', 'three')
-      rmSync(w.a.file('deleted.txt'))
-    })
-    for (const device of [w.a, w.b, w.a, w.b]) await device.sync()
-    for (const device of [w.a, w.b]) {
-      expect(device.list()).toEqual(['edited.txt'])
-      expect(device.read('edited.txt')).toBe('three')
-    }
-  })
-
-  test('a file changed or deleted while its new version downloads is not overwritten', async () => {
-    const w = await world()
-    w.a.write('edited.txt', 'one')
-    w.a.write('gone.txt', 'one')
-    await w.a.sync()
-    await w.b.sync()
-    w.a.write('edited.txt', 'from A')
-    rmSync(w.a.file('gone.txt'))
-    await w.a.sync()
-    let edited = false
-    during(w.server, 'downloads', () => {
-      if (edited) return
-      edited = true
-      // The round already looked at both files and found them unchanged.
-      w.b.write('edited.txt', 'from B, typed meanwhile')
-      w.b.write('gone.txt', 'still wanted on B')
-    })
-    for (const device of [w.b, w.a, w.b, w.a]) await device.sync()
-    for (const device of [w.a, w.b]) {
-      const texts = device.list().map((path) => device.read(path))
-      expect(texts.toSorted()).toEqual(['from A', 'from B, typed meanwhile', 'still wanted on B'])
-    }
-  })
-
-  test('a change made while a newer version could not be downloaded keeps that version too', async () => {
-    const w = await world()
-    w.a.write('note.txt', 'one')
-    await w.a.sync()
-    await w.b.sync()
-    w.a.write('note.txt', 'from A')
-    await w.a.sync()
-    const served = w.server.fetch
-    w.server.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
-      String(input).endsWith('/downloads') ? json({}, 503) : served(input, init)) as typeof fetch
-    // The entry arrives, its bytes do not: B's folder still holds the first version.
-    await w.b.sync()
-    expect(w.b.read('note.txt')).toBe('one')
-    w.b.write('note.txt', 'from B')
-    await w.b.sync()
-    w.server.fetch = served
-    for (const device of [w.b, w.a, w.b, w.a]) await device.sync()
-    for (const device of [w.a, w.b]) {
-      const texts = device.list().map((path) => device.read(path))
-      expect(texts.toSorted()).toEqual(['from A', 'from B'])
-    }
-  })
-
-  test('an edit whose answer was lost does not let the next edit replace a version never seen', async () => {
-    const w = await world()
-    w.a.write('note.txt', 'one')
-    await w.a.sync()
-    await w.b.sync()
-    w.a.write('note.txt', 'from A')
-    await w.a.sync()
-    w.b.write('note.txt', 'from B')
-    let lost = false
-    during(w.server, 'append', () => {
-      if (lost) return
-      lost = true
-      throw new TypeError('network connection lost')
-    })
-    await w.b.sync()
-    // B's write landed all the same. This round finds it, and A's version is not in B's folder yet.
-    await w.b.sync()
-    w.b.write('note.txt', 'from B again')
-    for (const device of [w.b, w.a, w.b, w.a]) await device.sync()
-    for (const device of [w.a, w.b]) {
-      const texts = device.list().map((path) => device.read(path))
-      expect(texts.toSorted()).toEqual(['from A', 'from B again'])
-    }
-  })
-
-  test('status reports the last round, when it ended, and the conflict copies kept', async () => {
-    const w = await world()
-    expect(w.b.engine.status()).toEqual({ state: 'starting', conflicts: 0 })
-    w.a.write('x.txt', 'base')
-    await w.a.sync()
-    await w.b.sync()
-    expect(w.b.engine.status()).toMatchObject({ state: 'synced', conflicts: 0 })
+    const library = createSyncedLibrary(w.rawB())
+    const [item] = (await library.refresh()).items
+    expect(item).toMatchObject({ kind: 'artifacts', name: 'notes.md' })
+    expect(await library.open(item!)).toMatchObject({ kind: 'text', text: 'from A' })
+    expect(readdirSync(w.b.root)).toEqual([])
+    expect(w.b.engine.status()).toMatchObject({ state: 'synced' })
     expect(Date.parse(w.b.engine.status().lastSyncedAt ?? '')).toBeGreaterThan(0)
-    w.a.write('x.txt', 'edit by A')
-    w.b.write('x.txt', 'edit by B, a little longer')
-    await w.a.sync()
-    await w.b.sync()
-    expect(w.b.engine.status()).toMatchObject({ state: 'synced', conflicts: 1 })
     w.a.engine.stop()
     expect(w.a.engine.status().state).toBe('stopped')
+  })
+
+  test('waits at an entry under a content key it lacks, sends nothing meanwhile, then resumes', async () => {
+    const w = await world()
+    w.a.held.keys = [w.ck2, w.ck1]
+    w.a.write('new.md', 'under the new key')
+    await w.a.sync()
+    w.b.write('b.md', 'from B')
+    expect(await w.b.sync()).toEqual({ status: 'waiting_for_key' })
+    expect(w.server.log).toHaveLength(1)
+    expect(readPiSyncState(w.b.statePath).cursor).toBe(0)
+    w.b.held.keys = [w.ck2, w.ck1]
+    expect(await w.b.sync()).toEqual({ status: 'synced' })
+    expect(w.server.log).toHaveLength(2)
+    expect(readPiSyncState(w.b.statePath).cursor).toBe(2)
+  })
+
+  test("the synced folder's state keeps its place in the log, and the folder is left alone", async () => {
+    const w = await world()
+    w.a.write('one.md', '1')
+    await w.a.sync()
+    // What an earlier version kept: the cursor, the clock and every file of the folder.
+    const folder = join(w.directory, 'b', 'Synced')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'mine.txt'), 'mine')
+    writeFileSync(
+      w.b.statePath,
+      JSON.stringify({
+        version: 1,
+        cursor: 1,
+        hlc: { wallMs: w.clock.ms, counter: 3 },
+        items: { sit_old: { path: 'mine.txt', heads: [] } },
+        superseded: [{ objectId: 'sob_old' }],
+      })
+    )
+    expect(await w.b.sync()).toEqual({ status: 'synced' })
+    expect(w.server.log).toHaveLength(1)
+    expect(readdirSync(folder)).toEqual(['mine.txt'])
+    expect(readFileSync(join(folder, 'mine.txt'), 'utf8')).toBe('mine')
+    // An earlier version still opens what is written now.
+    expect(JSON.parse(readFileSync(w.b.statePath, 'utf8'))).toMatchObject({
+      version: 1,
+      cursor: 1,
+      items: {},
+      superseded: [],
+    })
+  })
+
+  test('while nothing changes Adea is asked less and less often, down to every 15 minutes', async () => {
+    const w = idleEngine({ intervalMs: 60_000 })
+    const ticks: (() => void)[] = []
+    const timer = spyOn(globalThis, 'setInterval').mockImplementation(((run: () => void) => {
+      ticks.push(run)
+      return Number.MAX_SAFE_INTEGER as never
+    }) as never)
+    try {
+      w.engine.start()
+    } finally {
+      timer.mockRestore()
+    }
+    /** One minute after another, as the engine's own timer runs. */
+    const minutes = async (count: number) => {
+      const before = w.pulls.length
+      for (let at = 0; at < count; at += 1) {
+        w.clock.ms += 60_000
+        for (const tick of ticks) tick()
+        do await Bun.sleep(0)
+        while (w.engine.status().state === 'syncing')
+      }
+      return w.pulls.length - before
+    }
+    try {
+      await until(() => w.engine.status().state === 'synced', 'the first round')
+      expect(w.pulls).toHaveLength(1)
+      // Then after 2, 4, 8 and 15 minutes.
+      expect(await minutes(29)).toBe(4)
+      // Eight idle hours: four pulls an hour, not sixty.
+      expect(await minutes(8 * 60)).toBe(32)
+      // Back at the app, it asks at once and is quick again for a while.
+      w.clock.ms += 60_000
+      w.engine.wake()
+      await Bun.sleep(1)
+      expect(await minutes(6)).toBe(2)
+      // Another machine sent something: the next pulls come a minute apart while it goes on.
+      w.head.seq = 5
+      await minutes(15)
+      w.head.seq = 6
+      expect(await minutes(15)).toBeGreaterThan(1)
+    } finally {
+      w.engine.stop()
+      rmSync(w.directory, { force: true, recursive: true })
+    }
+  })
+
+  test('something new here is sent within a minute, however long the wait had grown', async () => {
+    let due = false
+    let published = 0
+    const w = idleEngine({
+      intervalMs: 20,
+      publisher: {
+        observe: async () => undefined,
+        due: async () => due,
+        publish: async () => {
+          if (!due) return false
+          due = false
+          published += 1
+          return true
+        },
+      },
+    })
+    try {
+      w.engine.start()
+      await until(() => w.pulls.length === 1, 'the first round')
+      // The clock stands still, so no wait ever ends.
+      await quietPeriod(80)
+      expect(w.pulls).toHaveLength(1)
+      due = true
+      await until(() => published === 1, 'the send')
+    } finally {
+      w.engine.stop()
+      rmSync(w.directory, { force: true, recursive: true })
+    }
+  })
+
+  test('an item that keeps failing is not a reason to ask Adea every minute', async () => {
+    let tries = 0
+    const w = idleEngine({
+      intervalMs: 10,
+      publisher: {
+        observe: async () => undefined,
+        due: async () => true,
+        publish: async () => {
+          tries += 1
+          return false
+        },
+      },
+    })
+    try {
+      w.engine.start()
+      await until(() => tries === 2, 'the try for what is due')
+      await quietPeriod(100)
+      expect(tries).toBe(2)
+    } finally {
+      w.engine.stop()
+      rmSync(w.directory, { force: true, recursive: true })
+    }
+  })
+
+  test('the look for something to send reads this machine only', async () => {
+    const w = await world()
+    expect(await w.a.publisher.due()).toBe(false)
+    w.a.write('one.md', '1')
+    expect(await w.a.publisher.due()).toBe(true)
+    expect(w.server.requests).toHaveLength(0)
+    await w.a.sync()
+    expect(await w.a.publisher.due()).toBe(false)
+    w.a.write('one.md', 'changed')
+    expect(await w.a.publisher.due()).toBe(true)
+    // Too large to ever be sent: never a reason to ask Adea.
+    await w.a.sync()
+    w.a.write('large.bin', '')
+    truncateSync(join(w.a.root, 'large.bin'), MAX_SYNC_OBJECT_BYTES + 1)
+    expect(await w.a.publisher.due()).toBe(false)
   })
 
   test('status tells offline and a full quota apart from other failures, and reads usage', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'pi-sync-status-'))
     let made = 0
-    const engine = (client: Record<string, unknown>) => {
+    const engine = (
+      client: Record<string, unknown>,
+      options: Partial<Parameters<typeof createPiSyncEngine>[0]> = {}
+    ) => {
       made += 1
-      const root = join(directory, `root-${made}`)
-      const instance = createPiSyncEngine({
-        root,
+      return createPiSyncEngine({
         statePath: join(directory, `state-${made}.json`),
-        keyId: 'key_status',
-        watch: false,
+        ...options,
         log: () => undefined,
         client: () =>
           ({
@@ -537,37 +524,46 @@ describe('desktop synced folder', () => {
             putObject: async () => {
               throw new DeviceSyncRequestError('SYNC_QUOTA_EXCEEDED', 413)
             },
-            deleteItem: async () => ({ entryId: 'unused' }),
             getObject: async () => new Uint8Array(),
             release: async () => undefined,
             usage: async () => ({ usedBytes: 10, quotaBytes: 10 }),
             ...client,
           }) as never,
       })
-      return { instance, root }
     }
     try {
       const offline = engine({
         pull: async () => {
           throw new TypeError('fetch failed')
         },
-      }).instance
+      })
       expect(await offline.syncOnce()).toEqual({ status: 'failed', code: 'SYNC_OFFLINE' })
       expect(offline.status().state).toBe('offline')
 
       // A put refused for quota is logged per file; the round still reads as storage full.
-      const full = engine({})
-      mkdirSync(full.root, { recursive: true })
-      writeFileSync(join(full.root, 'big.txt'), 'too much')
-      await full.instance.syncOnce()
-      expect(full.instance.status().state).toBe('storage_full')
-      expect(await full.instance.usage()).toEqual({ usedBytes: 10, quotaBytes: 10 })
+      const artifactsRoot = join(directory, 'Artifacts')
+      mkdirSync(artifactsRoot, { recursive: true })
+      writeFileSync(join(artifactsRoot, 'big.txt'), 'too much')
+      const logs: string[] = []
+      const full = engine(
+        {},
+        {
+          publisher: createPiSyncPublisher({
+            statePath: join(directory, 'published.json'),
+            artifactsRoot,
+            log: (code) => logs.push(code),
+          }),
+        }
+      )
+      await full.syncOnce()
+      expect(full.status().state).toBe('storage_full')
+      expect(await full.usage()).toEqual({ usedBytes: 10, quotaBytes: 10 })
 
       const broken = engine({
         pull: async () => {
           throw new DeviceSyncRequestError('SYNC_UNAVAILABLE', 503)
         },
-      }).instance
+      })
       await broken.syncOnce()
       expect(broken.status().state).toBe('failed')
     } finally {
@@ -586,10 +582,7 @@ describe('desktop synced folder', () => {
     }
     const logs: string[] = []
     const engine = createPiSyncEngine({
-      root: join(directory, 'root'),
       statePath: join(directory, 'state.json'),
-      keyId: 'key_new_machine',
-      watch: false,
       now: () => new Date(clock.ms),
       log: (code) => logs.push(code),
       requestApproval: async () => {
@@ -604,7 +597,6 @@ describe('desktop synced folder', () => {
             return { entries: [], rejected: [], cursor: 0, waitingForKey: false }
           },
           putObject: async () => ({ entryId: 'unused' }),
-          deleteItem: async () => ({ entryId: 'unused' }),
           getObject: async () => new Uint8Array(),
           release: async () => undefined,
         }) as never,
@@ -616,7 +608,6 @@ describe('desktop synced folder', () => {
       })
       expect(engine.status()).toEqual({
         state: 'waiting_for_approval',
-        conflicts: 0,
         approval: { fingerprint: 'ab12-cd34', expiresAt: '2026-10-31T00:10:00.000Z' },
       })
       // A pending request is not asked again until it expires.
@@ -644,674 +635,36 @@ describe('desktop synced folder', () => {
     }
   })
 
-  test('refuses remote paths that leave the folder, pass through a link, or name a drive', async () => {
-    for (const path of [
-      '../escape.txt',
-      'a/../../escape.txt',
-      '/etc/passwd',
-      'C:/Windows/evil.txt',
-      'a\\..\\evil.txt',
-      'a//b',
-      './a',
-      'a/.DS_Store',
-      '',
-    ])
-      expect(syncPathSegments(path)).toBeUndefined()
-    expect(syncPathSegments('docs/a b/c.txt')).toEqual(['docs', 'a b', 'c.txt'])
-
-    const w = await world()
-    const outside = join(w.directory, 'outside')
-    mkdirSync(outside)
-    writeFileSync(join(outside, 'secret.txt'), 'not for syncing')
-    mkdirSync(w.b.root, { recursive: true })
-    symlinkSync(outside, w.b.file('link'))
-    expect(() => resolveInRoot(w.b.root, 'link/evil.txt')).toThrow(PiSyncPathError)
-
-    // A real folder on A named like B's link, and a drive-lettered path only a raw client writes.
-    w.a.write('link/evil.txt', 'through the link')
-    await w.a.sync()
-    await w.rawA().putObject('files', newSyncItemId(), new Uint8Array([1]), {
-      path: 'C:/evil.txt',
-    })
-    await w.b.sync()
-    expect(readdirSync(outside)).toEqual(['secret.txt'])
-    expect(w.b.exists('C:')).toBe(false)
-    expect(w.b.logs).toContain('SYNC_PATH_LINK')
-    expect(w.b.logs).toContain('SYNC_PATH_INVALID')
-    // B's link is never followed outward either: nothing behind it reached A.
-    await w.a.sync()
-    expect(w.a.list()).toEqual(['link/evil.txt'])
-  })
-
-  test('waits at an entry under a content key it lacks, writes nothing meanwhile, then resumes', async () => {
-    const w = await world()
-    w.a.write('one.txt', 'under ck 1')
-    await w.a.sync()
-    w.a.held.keys = [w.ck2, w.ck1]
-    w.a.write('two.txt', 'under ck 2')
-    await w.a.sync()
-    expect(w.server.log.map((entry) => entry.ckv)).toEqual([1, 2])
-
-    w.b.write('local.txt', 'made on B')
-    expect(await w.b.sync()).toEqual({ status: 'waiting_for_key' })
-    expect(w.b.read('one.txt')).toBe('under ck 1')
-    expect(w.b.exists('two.txt')).toBe(false)
-    expect(w.b.logs).toEqual(['SYNC_WAITING_FOR_KEY'])
-    expect(w.server.log.every((entry) => entry.authorKeyId === w.a.key.keyId)).toBe(true)
-    expect(readPiSyncState(w.b.statePath).cursor).toBe(1)
-
-    w.b.held.keys = [w.ck2, w.ck1]
-    expect(await w.b.sync()).toEqual({ status: 'synced' })
-    expect(w.b.read('two.txt')).toBe('under ck 2')
-    await w.a.sync()
-    expect(w.a.read('local.txt')).toBe('made on B')
-  })
-
-  test('releases a replaced version once it has been history for 30 days', async () => {
-    const w = await world()
-    w.a.write('r.txt', 'version 1')
-    await w.a.sync()
-    w.a.write('r.txt', 'version two, longer')
-    await w.a.sync()
-    const [first, second] = w.server.log.map((entry) => entry.objectIds[0])
-    expect(w.server.released).toEqual([])
-
-    w.clock.ms += PI_SYNC_HISTORY_MS - DAY_MS
-    await w.a.sync()
-    expect(w.server.released).toEqual([])
-    w.clock.ms += 2 * DAY_MS
-    await w.a.sync()
-    expect(w.server.released).toEqual([first!])
-    expect(w.server.released).not.toContain(second)
-    expect(readPiSyncState(w.a.statePath).superseded).toEqual([])
-  })
-
-  test('a catch-up pull keeps one history record per object and its original timestamp', async () => {
-    const w = await world()
-    w.a.write('r.txt', 'version 1')
-    await w.a.sync()
-    w.a.write('r.txt', 'version two, longer')
-    await w.a.sync()
-    w.a.write('r.txt', 'version three, longer again')
-    await w.a.sync()
-    const [first, second] = w.server.log.map((entry) => entry.objectIds[0]!)
-    const at = w.now().toISOString()
-    writePiSyncState(w.b.statePath, {
-      version: 1,
-      cursor: 0,
-      items: {},
-      superseded: [{ objectId: first!, at }],
-    })
-
-    expect(await w.b.sync()).toEqual({ status: 'synced' })
-    expect(w.b.read('r.txt')).toBe('version three, longer again')
-    const history = readPiSyncState(w.b.statePath).superseded
-    expect(history.map((entry) => entry.objectId)).toEqual([first!, second!])
-    expect(history[0]!.at).toBe(at)
-  })
-
-  test('shared object history is recorded once across items and later pulls', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'pi-sync-history-'))
-    const statePath = join(directory, 'state.json')
-    let pulls = 0
-    let time = Date.parse('2026-10-31T00:10:00.000Z')
-    const keyId = `dpk_${'a'.repeat(32)}`
-    const objectId = `sob_${'b'.repeat(32)}`
-    const entriesFor = (number: number) => {
-      const itemId = `sit_${number.toString(16).padStart(32, '0')}`
-      const putId = `sen_${(number * 2).toString(16).padStart(32, '0')}`
-      const common = {
-        entryVersion: 1,
-        namespace: 'files',
-        itemId,
-        hlc: { wallMs: time, counter: 0, node: keyId },
-      }
-      return [
-        {
-          ...common,
-          kind: 'put',
-          entryId: putId,
-          objectId,
-          path: `${itemId}.txt`,
-          parents: [],
-          dataKey: { ckv: 1, nonce: 'A'.repeat(16), ciphertext: 'A' },
-          plaintextSha256: `sha256:${'c'.repeat(64)}`,
-          size: 1,
-        },
-        {
-          ...common,
-          kind: 'delete',
-          entryId: `sen_${(number * 2 + 1).toString(16).padStart(32, '0')}`,
-          parents: [putId],
-        },
-      ].map((entry) => ({ ...SyncEntrySchema.parse(entry), authorKeyId: keyId }))
-    }
-    const client = {
-      clock: () => undefined,
-      pull: async () => {
-        pulls += 1
-        return {
-          entries: pulls === 1 ? [...entriesFor(1), ...entriesFor(2)] : entriesFor(3),
-          rejected: [],
-          cursor: pulls === 1 ? 4 : 6,
-          waitingForKey: true,
-        }
-      },
-    } as unknown as ReturnType<Parameters<typeof createPiSyncEngine>[0]['client']>
-    const engine = createPiSyncEngine({
-      root: join(directory, 'folder'),
-      statePath,
-      keyId,
-      client: () => client,
-      now: () => new Date(time),
-      watch: false,
-      reconcile: false,
-      log: () => undefined,
-    })
-    try {
-      expect(await engine.syncOnce()).toEqual({ status: 'waiting_for_key' })
-      expect(readPiSyncState(statePath).superseded).toEqual([
-        { objectId, at: new Date(time).toISOString() },
-      ])
-      time += 60_000
-      expect(await engine.syncOnce()).toEqual({ status: 'waiting_for_key' })
-      expect(readPiSyncState(statePath).superseded).toEqual([
-        { objectId, at: new Date(time - 60_000).toISOString() },
-      ])
-    } finally {
-      engine.stop()
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
-
-  test('start syncs at once and again soon after the folder changes; stop ends both', async () => {
-    const w = await world()
-    const engine = createPiSyncEngine({
-      root: w.a.root,
-      statePath: join(w.directory, 'watched.json'),
-      // Keep this gate native-only; reconciliation has its own acceptance below.
-      reconcile: false,
-      keyId: w.a.key.keyId,
-      client: () => w.rawA(),
-      intervalMs: 60_000,
-      debounceMs: 20,
-      log: () => undefined,
-    })
-    try {
-      engine.start()
-      await until(() => existsSync(join(w.directory, 'watched.json')), 'the first state write')
-      w.a.write('watched.txt', 'seen by the watcher')
-      await until(() => w.server.log.length === 1, 'the watched write to sync')
-      expect(w.server.log).toHaveLength(1)
-      engine.stop()
-      expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
-    } finally {
-      engine.stop()
-    }
-  })
-
-  test('an unavailable folder fails the round without publishing false deletions', async () => {
-    const w = await world()
-    w.a.write('retained.txt', 'must remain recoverable')
-    await w.a.sync()
-    rmSync(w.a.root, { recursive: true })
-    expect((await w.a.sync()).status).toBe('failed')
-    expect(w.server.log).toHaveLength(1)
-    await w.b.sync()
-    expect(w.b.read('retained.txt')).toBe('must remain recoverable')
-    w.a.write('retained.txt', 'readable again')
-    expect((await w.a.sync()).status).toBe('synced')
-    await w.b.sync()
-    expect(w.b.read('retained.txt')).toBe('readable again')
-  })
-
-  test('another synced folder is filled from the log and deletes nothing on the other machines', async () => {
-    const w = await world()
-    w.a.write('notes.md', 'kept everywhere')
-    w.a.write('docs/plan.txt', 'plan v1')
-    await w.a.sync()
-    await w.b.sync()
-    w.a.engine.stop()
-    const root = join(w.directory, 'a', 'Elsewhere')
-    mkdirSync(root, { recursive: true })
-    // One file was already copied there by hand.
-    writeFileSync(join(root, 'notes.md'), 'kept everywhere')
-    const moved = createPiSyncEngine({
-      root,
-      statePath: w.a.statePath,
-      keyId: w.a.key.keyId,
-      now: w.now,
-      watch: false,
-      log: () => undefined,
-      client: () => w.rawA(),
-    })
-    expect((await moved.syncOnce()).status).toBe('synced')
-    expect(readFileSync(join(root, 'docs/plan.txt'), 'utf8')).toBe('plan v1')
-    expect(readdirSync(root).toSorted()).toEqual([SYNC_FOLDER_MARK, 'docs', 'notes.md'])
-    expect(w.server.log).toHaveLength(2)
-    await w.b.sync()
-    expect(w.b.list()).toEqual(['docs/plan.txt', 'notes.md'])
-    // The folder left behind keeps its files, and the new one syncs as usual from here.
-    expect(w.a.list()).toEqual(['docs/plan.txt', 'notes.md'])
-    rmSync(join(root, 'notes.md'))
-    await moved.syncOnce()
-    await w.b.sync()
-    expect(w.b.list()).toEqual(['docs/plan.txt'])
-  })
-
-  test('a synced folder gone while Adea was closed comes back instead of being deleted everywhere', async () => {
-    const w = await world()
-    w.a.write('retained.txt', 'must remain')
-    await w.a.sync()
-    await w.b.sync()
-    w.a.engine.stop()
-    rmSync(w.a.root, { recursive: true })
-    const reopened = createPiSyncEngine({
-      root: w.a.root,
-      statePath: w.a.statePath,
-      keyId: w.a.key.keyId,
-      now: w.now,
-      watch: false,
-      log: () => undefined,
-      client: () => w.rawA(),
-    })
-    expect((await reopened.syncOnce()).status).toBe('synced')
-    expect(w.a.read('retained.txt')).toBe('must remain')
-    await w.b.sync()
-    expect(w.b.read('retained.txt')).toBe('must remain')
-  })
-
-  test('turning sync off in the middle of a round sends nothing more', async () => {
+  test('turning sync off in the middle of a round starts no other step, and on again it goes on', async () => {
     let release = () => {}
     const held = new Promise<void>((resolve) => (release = resolve))
-    let puts = 0
     const w = await world()
+    w.a.write('one.md', '1')
+    const real = w.rawA()
+    let pulls = 0
     const engine = createPiSyncEngine({
-      root: w.a.root,
       statePath: w.a.statePath,
-      keyId: w.a.key.keyId,
       now: w.now,
-      watch: false,
       log: () => undefined,
-      client: () => {
-        const real = w.rawA()
-        return {
-          ...real,
-          putObject: async (...args: Parameters<typeof real.putObject>) => {
-            puts += 1
-            if (puts === 1) await held
-            return real.putObject(...args)
-          },
-        }
-      },
+      publisher: w.a.publisher,
+      client: () => ({
+        ...real,
+        pull: async (...args: Parameters<typeof real.pull>) => {
+          pulls += 1
+          await held
+          return real.pull(...args)
+        },
+      }),
     })
-    for (const name of ['1.txt', '2.txt', '3.txt']) w.a.write(name, name)
     const round = engine.syncOnce()
-    await until(() => puts === 1, 'the first upload')
+    await until(() => pulls === 1, 'the pull')
     engine.stop()
-    // On again before that upload answered: each file is still one item, sent once.
-    const again = createPiSyncEngine({
-      root: w.a.root,
-      statePath: w.a.statePath,
-      keyId: w.a.key.keyId,
-      now: w.now,
-      watch: false,
-      log: () => undefined,
-      client: () => w.rawA(),
-    })
-    const next = again.syncOnce()
+    // On again before that pull answered: the new engine waits for it, then sends once.
+    const next = w.a.sync()
     release()
-    await round
-    expect(puts).toBe(1)
-    await next
-    await w.b.sync()
-    expect(w.b.list()).toEqual(['1.txt', '2.txt', '3.txt'])
-    expect(w.server.log).toHaveLength(3)
-  })
-
-  test('a nested directory read failure preserves remote versions and recovers without false deletes', async () => {
-    if (process.env.ADEA_SYNC_NESTED_READ_FAILURE !== '1') {
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          'test',
-          import.meta.path,
-          '--test-name-pattern',
-          'a nested directory read failure preserves remote versions and recovers without false deletes$',
-        ],
-        {
-          env: { ...process.env, ADEA_SYNC_NESTED_READ_FAILURE: '1' },
-          stdout: 'pipe',
-          stderr: 'pipe',
-        }
-      )
-      const timer = setTimeout(() => child.kill('SIGKILL'), 3_000)
-      try {
-        const [exit, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-        ])
-        expect({ exit, stdout, stderr }).toMatchObject({ exit: 0 })
-        expect(stderr).toContain('1 pass')
-      } finally {
-        clearTimeout(timer)
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-        await child.exited
-      }
-      return
-    }
-    // A child-process-only filesystem fault: no global mock leaks to other tests.
-    const filesystem = await import('node:fs')
-    const promises = await import('node:fs/promises')
-    const readDirectory = promises.readdir
-    const w = await world()
-    w.a.write('root.txt', 'root before')
-    w.a.write('nested/keep.txt', 'nested before')
-    await w.a.sync()
-    const previous = readPiSyncState(w.a.statePath)
-    w.a.write('root.txt', 'root after')
-    w.a.write('nested/keep.txt', 'nested after')
-    const refusedDirectory = filesystem.realpathSync(join(w.a.root, 'nested'))
-    let refuse = true
-    // The folder scan lists directories asynchronously.
-    mock.module('node:fs/promises', () => ({
-      ...promises,
-      readdir: (...args: Parameters<typeof readDirectory>) => {
-        if (refuse && String(args[0]) === refusedDirectory)
-          return Promise.reject(Object.assign(new Error('private path'), { code: 'EACCES' }))
-        return readDirectory(...args)
-      },
-    }))
-    try {
-      expect((await w.a.sync()).status).toBe('failed')
-      expect(w.server.log).toHaveLength(2)
-      expect(readPiSyncState(w.a.statePath).items).toEqual(previous.items)
-      refuse = false
-      expect((await w.a.sync()).status).toBe('synced')
-      await w.b.sync()
-      expect(w.b.read('root.txt')).toBe('root after')
-      expect(w.b.read('nested/keep.txt')).toBe('nested after')
-      expect(w.server.log).toHaveLength(4)
-      expect(w.a.logs.join(' ')).not.toContain('private path')
-    } finally {
-      refuse = false
-    }
-  })
-
-  test('legacy sync state verifies metadata once without creating a duplicate remote version', async () => {
-    const w = await world()
-    w.a.write('legacy.txt', 'unchanged')
-    await w.a.sync()
-    const legacy = readPiSyncState(w.a.statePath)
-    for (const item of Object.values(legacy.items)) delete item.metadata
-    writePiSyncState(w.a.statePath, legacy)
-    const restarted = createPiSyncEngine({
-      root: w.a.root,
-      statePath: w.a.statePath,
-      keyId: w.a.key.keyId,
-      client: () => w.rawA(),
-      watch: false,
-      log: () => undefined,
-    })
-    expect(await restarted.syncOnce()).toEqual({ status: 'synced' })
+    expect(await round).toEqual({ status: 'stopped' })
+    expect(await next).toEqual({ status: 'synced' })
     expect(w.server.log).toHaveLength(1)
-    expect(
-      Object.values(readPiSyncState(w.a.statePath).items).every(
-        (item) => typeof item.metadata === 'string'
-      )
-    ).toBe(true)
-    restarted.stop()
-  })
-
-  test('same-size atomic replacements with preserved mtime still sync new content', async () => {
-    const w = await world()
-    w.a.write('replace.txt', 'old')
-    utimesSync(w.a.file('replace.txt'), new Date(1_700_000_000_000), new Date(1_700_000_000_000))
-    await w.a.sync()
-    const old = lstatSync(w.a.file('replace.txt'))
-    w.a.write('replacement.tmp', 'new')
-    utimesSync(w.a.file('replacement.tmp'), old.atime, old.mtime)
-    renameSync(w.a.file('replacement.tmp'), w.a.file('replace.txt'))
-    await w.a.sync()
-    await w.b.sync()
-    expect(w.b.read('replace.txt')).toBe('new')
-    expect(w.server.log).toHaveLength(2)
-  })
-
-  test('native watching remains usable when reconciler initialization fails', async () => {
-    if (process.env.ADEA_SYNC_RECONCILE_INIT_FAILURE !== '1') {
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          'test',
-          import.meta.path,
-          '--test-name-pattern',
-          'native watching remains usable when reconciler initialization fails$',
-        ],
-        {
-          env: { ...process.env, ADEA_SYNC_RECONCILE_INIT_FAILURE: '1' },
-          stdout: 'pipe',
-          stderr: 'pipe',
-        }
-      )
-      const timer = setTimeout(() => child.kill('SIGKILL'), 6_000)
-      try {
-        const [exit, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-        ])
-        expect({ exit, stdout, stderr }).toMatchObject({ exit: 0 })
-        expect(stderr).toContain('1 pass')
-      } finally {
-        clearTimeout(timer)
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-        await child.exited
-      }
-      return
-    }
-    const filesystem = await import('node:fs')
-    const readStat = filesystem.lstatSync
-    const w = await world()
-    mkdirSync(w.a.root, { recursive: true })
-    const root = filesystem.realpathSync(w.a.root)
-    let failInitialization = true
-    let nativeEvent!: (event: string, name: string) => void
-    mock.module('node:fs', () => ({
-      ...filesystem,
-      watch: (_root: string, _options: unknown, listener: typeof nativeEvent) => {
-        nativeEvent = listener
-        return { on: () => undefined, close: () => undefined }
-      },
-      lstatSync: (...args: Parameters<typeof readStat>) => {
-        if (failInitialization && String(args[0]) === root) {
-          failInitialization = false
-          throw new Error('transient initialization failure')
-        }
-        return readStat(...args)
-      },
-    }))
-    const logs: string[] = []
-    const engine = createPiSyncEngine({
-      root: w.a.root,
-      statePath: join(w.directory, 'init-failed.json'),
-      keyId: w.a.key.keyId,
-      client: () => w.rawA(),
-      intervalMs: 60_000,
-      debounceMs: 20,
-      log: (code) => logs.push(code),
-    })
-    try {
-      engine.start()
-      await until(() => engine.status().state === 'synced', 'the first sync')
-      expect(logs).toContain('SYNC_RECONCILE_UNAVAILABLE')
-      w.a.write('native.txt', 'still observed')
-      nativeEvent('rename', 'native.txt')
-      await until(() => w.server.log.length === 1, 'the native event to sync')
-    } finally {
-      engine.stop()
-    }
-  }, 8_000)
-
-  test('a delayed duplicate native callback makes no cloud request after reconciliation', async () => {
-    if (process.env.ADEA_SYNC_LATE_NATIVE_EVENT !== '1') {
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          'test',
-          import.meta.path,
-          '--test-name-pattern',
-          'a delayed duplicate native callback makes no cloud request after reconciliation$',
-        ],
-        {
-          env: { ...process.env, ADEA_SYNC_LATE_NATIVE_EVENT: '1' },
-          stdout: 'pipe',
-          stderr: 'pipe',
-        }
-      )
-      // The child is a whole `bun test` process; on a saturated CI runner it took over 8s to start (Nov 13).
-      const timer = setTimeout(() => child.kill('SIGKILL'), 60_000)
-      try {
-        const [exit, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-        ])
-        expect({ exit, stdout, stderr }).toMatchObject({ exit: 0 })
-        expect(stderr).toContain('1 pass')
-      } finally {
-        clearTimeout(timer)
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-        await child.exited
-      }
-      return
-    }
-    const filesystem = await import('node:fs')
-    let nativeEvent!: (event: string, name: string) => void
-    mock.module('node:fs', () => ({
-      ...filesystem,
-      watch: (_root: string, _options: unknown, listener: typeof nativeEvent) => {
-        nativeEvent = listener
-        return { on: () => undefined, close: () => undefined }
-      },
-    }))
-    const w = await world()
-    const engine = createPiSyncEngine({
-      root: w.a.root,
-      statePath: join(w.directory, 'delayed.json'),
-      keyId: w.a.key.keyId,
-      client: () => w.rawA(),
-      intervalMs: 60_000,
-      debounceMs: 20,
-      reconcileIntervalMs: 100,
-      log: () => undefined,
-    })
-    try {
-      engine.start()
-      await until(() => engine.status().state === 'synced', 'the first sync', 15_000)
-      w.a.write('late.txt', 'already reconciled')
-      await until(
-        () => w.server.log.length === 1 && engine.status().state === 'synced',
-        'the reconciled write to sync',
-        15_000
-      )
-      await quietPeriod(300)
-      const requests = w.server.requests.length
-      // Deliver the real callback seam late, after metadata already caused the sync.
-      nativeEvent('change', 'late.txt')
-      await quietPeriod(100)
-      expect(w.server.requests).toHaveLength(requests)
-      await quietPeriod(250)
-      expect(w.server.requests).toHaveLength(requests)
-      // A hint for a genuinely new write still converges within the unchanged deadline.
-      w.a.write('new.txt', 'not yet reconciled')
-      nativeEvent('rename', 'new.txt')
-      await until(
-        () => w.server.log.length === 2 && engine.status().state === 'synced',
-        'the new write to sync',
-        15_000
-      )
-      engine.stop()
-      const stoppedRequests = w.server.requests.length
-      nativeEvent('change', 'new.txt')
-      await quietPeriod(100)
-      expect(w.server.requests).toHaveLength(stoppedRequests)
-    } finally {
-      engine.stop()
-    }
-  }, 90_000)
-
-  for (const nativeWatch of [false, true])
-    test(`local reconciliation syncs before the remote pull interval (native watch: ${nativeWatch})`, async () => {
-      const w = await world()
-      const engine = createPiSyncEngine({
-        root: w.a.root,
-        statePath: join(w.directory, 'reconciled.json'),
-        keyId: w.a.key.keyId,
-        client: () => w.rawA(),
-        intervalMs: 60_000,
-        debounceMs: 20,
-        reconcileIntervalMs: 100,
-        watch: nativeWatch,
-        log: () => undefined,
-      })
-      try {
-        engine.start()
-        await until(() => engine.status().state === 'synced', 'the first sync')
-        w.a.write('nested/reconciled.txt', 'native watcher never reports this')
-        await until(() => w.server.log.length === 1, 'the reconciled write to sync')
-        await until(() => engine.status().state === 'synced', 'the round to settle')
-        // Let the observer incorporate the write already handled by an in-flight round.
-        await quietPeriod(300)
-        const requests = w.server.requests.length
-        await quietPeriod(300)
-        expect(w.server.requests).toHaveLength(requests)
-        engine.stop()
-        w.a.write('after-stop.txt', 'must remain local')
-        await quietPeriod(300)
-        expect(w.server.log).toHaveLength(1)
-        expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
-      } finally {
-        engine.stop()
-      }
-    }, 10_000)
-
-  test('periodic fallback syncs real changes when native watching is disabled', async () => {
-    const w = await world()
-    const statePath = join(w.directory, 'polling.json')
-    const intervalMs = 100
-    const engine = createPiSyncEngine({
-      root: w.a.root,
-      statePath,
-      keyId: w.a.key.keyId,
-      client: () => w.rawA(),
-      intervalMs,
-      watch: false,
-      log: () => undefined,
-    })
-    try {
-      engine.start()
-      // State is saved before the initial round scans files; wait for full completion.
-      await until(
-        () => existsSync(statePath) && engine.status().state === 'synced',
-        'the first round to finish'
-      )
-      expect(w.server.log).toHaveLength(0)
-      w.a.write('polled.txt', 'seen by the periodic fallback')
-      await until(() => w.server.log.length === 1, 'the polled write to sync')
-      // Stop cancels future scheduling, not a round already writing its state.
-      // Capture and drain that round before asserting that later changes stay local.
-      const draining = engine.syncOnce()
-      engine.stop()
-      await draining
-      expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
-      w.a.write('after-stop.txt', 'must not sync')
-      await quietPeriod(intervalMs * 3)
-      expect(w.server.log).toHaveLength(1)
-    } finally {
-      engine.stop()
-    }
   })
 
   test('no plaintext name, path or content reaches the server or a log line', async () => {
@@ -1319,12 +672,9 @@ describe('desktop synced folder', () => {
     w.a.write('canary-dir-7c21/canary-name-7c21.txt', 'canary-body-7c21')
     await w.a.sync()
     await w.b.sync()
-    w.b.write('canary-dir-7c21/canary-name-7c21.txt', 'canary-body-7c21 edited')
-    w.a.write('canary-dir-7c21/canary-name-7c21.txt', 'canary-body-7c21 also edited')
-    await w.b.sync()
+    w.a.write('canary-dir-7c21/canary-name-7c21.txt', 'canary-body-7c21 edited')
     await w.a.sync()
-    await w.b.sync()
-    expect(w.b.read('canary-dir-7c21/canary-name-7c21.txt')).toContain('canary-body-7c21')
+    expect(w.server.log).toHaveLength(2)
 
     const seen = [
       JSON.stringify(w.server.log),
@@ -1629,7 +979,6 @@ describe('desktop session history and artifacts', () => {
     )
     host.session.state = 'completed'
     artifact('Release plan.md', '# Release plan\nsecret-artifact-13\n')
-    w.a.write('notes.md', 'folder file')
     expect(await w.a.sync()).toEqual({ status: 'synced' })
     expect(logs).toEqual([])
     w.a.engine.stop()
@@ -1640,7 +989,6 @@ describe('desktop session history and artifacts', () => {
     expect(kinds(snapshot).toSorted()).toEqual(
       [
         'artifacts:Release plan.md',
-        'files:notes.md',
         `sessions:Octy lead ${day} ${new Date(t0).toISOString().slice(11, 16).replace(':', '')}Z a1a1a1/part 001.json`,
       ].toSorted()
     )
@@ -1823,13 +1171,13 @@ describe('desktop session history and artifacts', () => {
     expect(tried[0]).toBe(tried[1])
   })
 
-  test('a stopped Pi host sends no history, says so with a code, and the folder still syncs', async () => {
-    const { w, host, logs } = await setup()
+  test('a stopped Pi host sends no history, says so with a code, and artifacts still sync', async () => {
+    const { w, host, artifact, logs } = await setup()
     host.available = false
-    w.a.write('notes.md', 'still syncing')
+    artifact('notes.md', 'still syncing')
     expect(await w.a.sync()).toEqual({ status: 'synced' })
     expect(logs).toEqual(['SYNC_SESSIONS_UNAVAILABLE'])
-    expect(kinds(await createSyncedLibrary(w.rawB()).refresh())).toEqual(['files:notes.md'])
+    expect(kinds(await createSyncedLibrary(w.rawB()).refresh())).toEqual(['artifacts:notes.md'])
   })
 
   test('harness sessions join the history: per generation, redacted, only this workspace', async () => {
@@ -2032,14 +1380,10 @@ describe('primary rewrap on a content key rotation', () => {
       entries.find((entry) => entry.kind === 'put' && entry.path === 'two.txt')!.entryId
     )
     expect(await w.b.sync()).toEqual({ status: 'waiting_for_key' })
-    expect(w.b.exists('two.txt')).toBe(false)
 
-    // Once B holds ck 2 its folder follows, and its heads carry the rewrapped data keys.
+    // Once B holds ck 2 it follows.
     w.b.held.keys = [w.ck2, w.ck1]
     expect(await w.b.sync()).toEqual({ status: 'synced' })
-    expect(w.b.read('two.txt')).toBe('canary-rewrap-two')
-    for (const item of Object.values(readPiSyncState(w.b.statePath).items))
-      for (const head of item.heads) if (head.kind === 'put') expect(head.dataKey.ckv).toBe(2)
 
     // Nothing is rewrapped twice, and the primary's view keeps no path or content.
     await w.a.sync()

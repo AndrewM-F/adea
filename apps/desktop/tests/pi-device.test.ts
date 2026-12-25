@@ -3,6 +3,7 @@
 // Adea's lead calls to the loopback Pi host.
 import { PI_DEVICE_RELAY_HANDOVER_HEADER } from '../../../packages/types/src/pi-device-relay'
 import { hostContentKeyWrapsPath } from '../shell/src/pi-device/host-content-keys'
+import type { PiSyncKinds } from '../shell/src/pi-device/sync/surface'
 import type { OctySpendCapUsd } from '../../../packages/types/src/octy-spend-cap'
 import { piSyncWrapsPath } from '../shell/src/pi-device/sync/content-keys'
 import { describe, expect, test } from 'bun:test'
@@ -88,6 +89,11 @@ const NODE_REF = 'rnr_01JABCDEF0123456789ABCDEFH'
 const KEY_ID = '6f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a'
 const ISSUER = `https://runtime-nodes.adea.invalid/${NODE_REF}`
 const seed = Buffer.alloc(32, 7)
+const CHATS_ONLY: PiSyncKinds = { chats: true, agents: false, artifacts: false }
+const onKinds = (kinds: PiSyncKinds) =>
+  Object.entries(kinds)
+    .flatMap(([kind, on]) => (on ? [kind] : []))
+    .join('+')
 const identity = derivePiDeviceIdentity(seed)
 const publicKey = createPublicKey(identity.signingKey)
 
@@ -1396,7 +1402,7 @@ describe('Pi device manager', () => {
         },
         sync: (input) => {
           syncInputs.push(input)
-          started.push(`sync:${input.root}:${input.dataDir === directory}`)
+          started.push(`sync:${onKinds(input.kinds)}:${input.dataDir === directory}`)
           return {
             stop: () => {
               stopped.push('sync')
@@ -1526,7 +1532,7 @@ describe('Pi device manager', () => {
         store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
         return store
       })(),
-      deviceSync: { root: '/sync' },
+      deviceSync: CHATS_ONLY,
     })
     expect(await instance.reconcile()).toBe('running')
     expect(syncInputs).toHaveLength(1)
@@ -1594,7 +1600,7 @@ describe('Pi device manager', () => {
     const hostDrain = new Promise<boolean>((resolve) => (finishHostStop = resolve))
     const { instance, stopped } = manager(
       {
-        deviceSync: { root: '/test/synced-folder' },
+        deviceSync: CHATS_ONLY,
         credentialStore: (() => {
           const store = createInMemoryVaultKeyStore()
           store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
@@ -2257,29 +2263,29 @@ describe('Pi device manager', () => {
     }
   })
 
-  test('starts the synced folder with the relay only when one is configured, and stops it first', async () => {
+  test('starts sync with the relay only when something is turned on, and stops it first', async () => {
     const store = createInMemoryVaultKeyStore()
     store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
     const { instance, state, started, stopped } = manager({
       credentialStore: store,
-      deviceSync: { root: '/Users/me/Adea/Synced' },
+      deviceSync: CHATS_ONLY,
     })
     expect(await instance.reconcile()).toBe('running')
     expect(started).toEqual([
       'host:true',
       'relay:http://127.0.0.1:3210',
       'keyring:true',
-      'sync:/Users/me/Adea/Synced:true',
+      'sync:chats:true',
     ])
     state.session = undefined
     expect(await instance.reconcile()).toBe('running')
     expect(stopped).toEqual(['sync', 'relay', 'host'])
   })
 
-  test('a sync setting read on each reconcile starts, moves and stops sync without the host', async () => {
+  test('a sync setting read on each reconcile starts, changes and stops sync without the host', async () => {
     const store = createInMemoryVaultKeyStore()
     store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
-    let target: { root: string } | undefined
+    let target: PiSyncKinds | undefined
     const { instance, started, stopped } = manager({
       credentialStore: store,
       deviceSync: () => target,
@@ -2287,16 +2293,17 @@ describe('Pi device manager', () => {
     expect(await instance.reconcile()).toBe('running')
     expect(started).toEqual(['host:true', 'relay:http://127.0.0.1:3210', 'keyring:true'])
     expect(instance.deviceSync()).toBeUndefined()
-    target = { root: '/Users/me/Adea/Synced' }
+    target = CHATS_ONLY
     await instance.reconcile()
-    expect(started.slice(3)).toEqual(['sync:/Users/me/Adea/Synced:true'])
-    expect(instance.deviceSync()?.root).toBe('/Users/me/Adea/Synced')
-    // The same folder keeps the running engine.
+    expect(started.slice(3)).toEqual(['sync:chats:true'])
+    expect(instance.deviceSync()?.kinds).toEqual(CHATS_ONLY)
+    // The same choice keeps the running engine.
+    target = { ...CHATS_ONLY }
     await instance.reconcile()
     expect(started).toHaveLength(4)
-    target = { root: '/Users/me/Shared' }
+    target = { ...CHATS_ONLY, artifacts: true }
     await instance.reconcile()
-    expect(started.slice(4)).toEqual(['sync:/Users/me/Shared:true'])
+    expect(started.slice(4)).toEqual(['sync:chats+artifacts:true'])
     expect(stopped).toEqual(['sync'])
     target = undefined
     await instance.reconcile()

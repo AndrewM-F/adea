@@ -3,7 +3,7 @@
 // It runs this machine's durable Pi agent without a desktop session, using the desktop app's own
 // pi-device, vault and auth code, and pairs the machine with the person's Adea account. Web and
 // mobile drive it through the end-to-end encrypted relay; nothing here listens beyond loopback.
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 
@@ -19,6 +19,7 @@ import {
 import type { CloudWorkspaceEntry } from '../dev-runtime/channel/identity'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import type { CliSecretStoreKind } from './secret-store'
+import type { CliSyncKind } from './state'
 import type { ServeHandle, startServe } from './serve'
 import type { ServiceRunner } from './service'
 import type { CliUpdateRun } from './update'
@@ -68,15 +69,19 @@ Usage:
   adea pair [--view]          show a one-time code another machine's ADEA pairs with
                               (--view: that machine only reads history here)
                               (needs adea serve --listen running)
-  adea status [--json]        show sign-in, workspace, synced folder and serve state
+  adea status [--json]        show sign-in, workspace, cloud sync and serve state
   adea run "<prompt>" [--model msel_<id>:<revision>]
                               check: run one turn on this machine's Pi agent and print the
                               reply. Sealed under the workspace content key when this Pi agent
                               opens it; otherwise a local check sealed with this machine's own
                               key. The turn is not recorded in the workspace
-  adea sync use <dir>         keep <dir> in encrypted sync with the workspace's other machines
-  adea sync off               stop syncing (the folder and its files stay)
-  adea sync                   show the synced folder
+  adea sync on <chats|artifacts>... [--yes]
+                              store an encrypted copy of these on ADEA's servers, for the
+                              workspace's other machines; says what that means, and does
+                              it with --yes
+  adea sync off [<chats|artifacts>...]
+                              stop sending these, or everything (what was sent stays)
+  adea sync                   show what is synced
   adea sessions               list sessions waiting for approval, and those approved
   adea sessions approve <code> | deny <code>
   adea sessions revoke <code> take back an approved session or machine at once
@@ -154,7 +159,7 @@ const COMMAND_SHAPES: Readonly<
   login: { flags: ['begin', 'finish'], words: 0 },
   logout: { words: 0 },
   workspace: { words: 2 },
-  sync: { words: 2 },
+  sync: { flags: ['yes'], words: 3 },
   serve: { flags: ['port', 'name', 'listen', 'advertise', 'dev-runtime'], words: 0 },
   pair: { flags: ['view'], words: 0 },
   status: { flags: ['json'], words: 0 },
@@ -201,6 +206,18 @@ export function parseArguments(argv: readonly string[]): Parsed {
     else positionals.push(argument)
   }
   return { positionals, flags }
+}
+
+const SYNC_NOTHING = 'nothing (adea sync on <chats|artifacts>...)'
+
+/** What turning sync on means, said before anything is sent; the desktop app asks the same. */
+function syncNotice(kinds: readonly CliSyncKind[]): string {
+  const copyOf = { chats: 'your Octy chats', artifacts: 'every file in ~/Adea/Artifacts' }
+  return [
+    `An encrypted copy of ${kinds.map((kind) => copyOf[kind]).join(' and ')} will be stored on ADEA's servers, so your other devices can open it.`,
+    "ADEA can't open the copy. Only devices approved in this workspace can. ADEA can see its size, when it changed and which device sent it.",
+    'If you lose every approved device and your recovery code, nobody can open it.',
+  ].join('\n')
 }
 
 class UsageError extends Error {}
@@ -502,53 +519,40 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return 0
       }
       case 'sync': {
-        const [action, folder] = rest
+        const [action, ...named] = rest
         const current = readCliConfig(dataDir)
+        const on = current.sync ?? []
         if (action === undefined) {
-          io.out(current.syncFolder ?? 'none (adea sync use <dir>)')
+          io.out(on.length > 0 ? on.join(', ') : SYNC_NOTHING)
           return 0
         }
+        const { CLI_SYNC_KINDS } = await import('./state')
+        const kinds = CLI_SYNC_KINDS.filter((kind) => named.includes(kind))
+        if (
+          (action !== 'on' && action !== 'off') ||
+          named.some((name) => !CLI_SYNC_KINDS.some((kind) => kind === name)) ||
+          (action === 'on' && kinds.length === 0)
+        )
+          throw new UsageError('adea sync on <chats|artifacts>... | off [<kind>...]')
+        const { sync: _replaced, ...kept } = current
+        const save = (next: readonly (typeof CLI_SYNC_KINDS)[number][]) =>
+          writeCliConfig(dataDir, { ...kept, ...(next.length > 0 ? { sync: next } : {}) })
         if (action === 'off') {
-          const { syncFolder: _dropped, ...kept } = current
-          writeCliConfig(dataDir, kept)
-          io.out('This machine no longer syncs a folder. Its files stay where they are.')
+          const left = kinds.length > 0 ? on.filter((kind) => !kinds.includes(kind)) : []
+          save(left)
+          io.out(
+            `This machine now syncs ${left.length > 0 ? left.join(', ') : 'nothing'}. What it already sent stays, encrypted, on ADEA's servers. Files on this machine are not touched.`
+          )
           return 0
         }
-        if (action !== 'use' || !folder) throw new UsageError('adea sync use <dir>|off')
-        const { cliSyncFolderConflict, isCliSyncFolder } = await import('./state')
-        const root = resolvePath(folder)
-        if (!isCliSyncFolder(root)) throw new UsageError('adea sync use needs a folder, not /')
-        // The data directory holds keys and sessions; syncing it, or a folder inside it, would
-        // upload them (sealed, but still off this machine). Links count: the sync engine follows
-        // them, so a link to the data directory (or to /) is the data directory.
-        let conflict: ReturnType<typeof cliSyncFolderConflict>
-        try {
-          conflict = cliSyncFolderConflict(root, dataDir)
-        } catch {
-          io.err(`${root} cannot be resolved (is it a broken link?)`)
+        if (!flags.has('yes')) {
+          io.out(syncNotice(kinds))
+          io.out(`To turn it on: adea sync on ${kinds.join(' ')} --yes`)
           return 1
         }
-        if (conflict === 'root') throw new UsageError('adea sync use needs a folder, not /')
-        if (conflict === 'data_dir') {
-          io.err('the synced folder cannot hold, or sit inside, the adea data directory')
-          return 1
-        }
-        if (existsSync(root)) {
-          if (!statSync(root).isDirectory()) {
-            io.err(`${root} is not a folder`)
-            return 1
-          }
-        } else {
-          mkdirSync(root, { recursive: true, mode: 0o700 })
-          // The owner-only folder a new synced folder is on POSIX, on Windows too.
-          if (process.platform === 'win32') {
-            const { windowsOwnerAcl } = await import('../windows-owner-acl')
-            windowsOwnerAcl().restrict(root, 'directory')
-          }
-        }
-        writeCliConfig(dataDir, { ...current, syncFolder: root })
+        save(CLI_SYNC_KINDS.filter((kind) => on.includes(kind) || kinds.includes(kind)))
         io.out(
-          `This machine will keep ${root} in encrypted sync. A running adea serve picks it up on its next check.`
+          `This machine will sync ${(readCliConfig(dataDir).sync ?? []).join(', ')}. A running adea serve picks it up on its next check.`
         )
         return 0
       }
@@ -657,7 +661,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
               secretStore: storeKind,
               signedIn,
               workspaceId: current.workspaceId ?? null,
-              syncFolder: current.syncFolder ?? null,
+              sync: current.sync ?? [],
               serve: serving,
               ...(running && serve.devRuntime ? { devRuntime: serve.devRuntime } : {}),
               ...(running && serve.roam ? { roam: serve.roam } : {}),
@@ -672,7 +676,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         io.out(`secret store:    ${storeKind}`)
         io.out(`signed in:       ${signedIn}`)
         io.out(`workspace:       ${current.workspaceId ?? 'none (adea workspace use <id>)'}`)
-        io.out(`synced folder:   ${current.syncFolder ?? 'none (adea sync use <dir>)'}`)
+        io.out(`cloud sync:      ${current.sync?.join(', ') ?? SYNC_NOTHING}`)
         io.out(`serve:           ${serving}`)
         if (running && serve.devRuntime) io.out(`dev runtime:     ${serve.devRuntime}`)
         if (running && serve.roam) io.out(`pi roam:         ${serve.roam}`)

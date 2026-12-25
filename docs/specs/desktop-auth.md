@@ -214,7 +214,7 @@ scan also cannot stop an older build opening the store immediately after the res
 concurrent legacy-start race remains unresolved and blocks treating this startup path as complete.
 An occupied preferred port still uses the existing free-loopback-port fallback.
 
-An orderly scope change or shell quit stops the relay and synced folder immediately, then asks the
+An orderly scope change or shell quit stops the relay and cloud sync immediately, then asks the
 owned host to exit and waits up to ten seconds for confirmation. If exit is unconfirmed, including
 after a signal error or timeout, the host stays recorded as holding the store; a replacement waits
 until a later retry confirms it has exited. On shell signals, the process waits up to twelve seconds
@@ -251,7 +251,7 @@ The machine's durable Pi agent follows the same rule. With no signed-in session,
 workspace or no network, the shell starts the pinned Pi host on a device-local pairing
 (`pi-device/local-pairing.ts`): a workspace, runtime node and primary device derived from the
 device seed, so they are stable across restarts, with no pairing call, no hosted relay, no keyring
-and no synced folder. Signing in and pairing successfully replaces it with the hosted pairing and
+and no cloud sync. Signing in and pairing successfully replaces it with the hosted pairing and
 adds the relay; a refused, revoked or unreachable pairing, or a relay primary key that changed,
 leaves the device-local host running, and the hosted pairing is tried again on its own (after
 15 seconds, doubling up to 10 minutes) until it succeeds, the session or workspace changes, or

@@ -1,27 +1,40 @@
-// Settings › Device sync (adea-ai/adea#1867). On the desktop app it shows and
-// controls this device's encrypted synced folder through the shell's
-// `deviceSync` service; on the web, which has no local folder, it says where
-// sync runs. The copy stays plain: no key, cipher or keyring vocabulary.
+// Settings › Sync, the Cloud sync part (adea-ai/adea#1867). On the desktop app it shows and controls
+// what this device sends, through the shell's `deviceSync` service; on the web, which sends nothing,
+// it says where sync runs. The copy stays plain: no key, cipher or keyring vocabulary.
+//
+// Turning a kind on sends an encrypted copy of it to ADEA's servers, so it always asks first and
+// says so in those words.
 import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyInfo } from '@adea-ai/app-ui/lib/notify'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@adea-ai/ui/components/ui/alert-dialog'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { Text } from '@adea-ai/ui/components/ui/typography'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { Folder, LockKeyhole } from '@lucide/solid'
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
-import { shortcutPlatform } from '@adea-ai/dev-view/shortcuts'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 
 import { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
-import type { DeviceSyncService, DeviceSyncStatus, WorkspacePlatformServices } from './platform'
+import type {
+  DeviceSyncKind,
+  DeviceSyncService,
+  DeviceSyncStatus,
+  WorkspacePlatformServices,
+} from './platform'
 import { createStandingToast, type StandingToast } from './standing-toast'
 
 export { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
@@ -31,7 +44,7 @@ const DEVICE_SYNC_REFRESH_MS = 10_000
 
 type BadgeVariant = 'success' | 'warning' | 'destructive' | 'info' | 'secondary'
 
-/** The badge beside the switch: one word or two for where sync stands. */
+/** The badge on the status row: one word or two for where sync stands. */
 function deviceSyncBadge(
   status: DeviceSyncStatus
 ): Readonly<{ label: string; variant: BadgeVariant; busy?: boolean }> {
@@ -54,57 +67,43 @@ function deviceSyncBadge(
           : 'Storage full',
         variant: 'destructive',
       }
-    case 'folder_missing':
-      return { label: 'Paused', variant: 'warning' }
     case 'offline':
       return { label: 'Offline', variant: 'secondary' }
     case 'failed':
       return { label: 'Not synced', variant: 'destructive' }
     case 'synced':
-      if (status.refused) return { label: 'Not all synced', variant: 'warning' }
-      return status.conflicts > 0
-        ? {
-            label: status.conflicts === 1 ? '1 conflict' : `${status.conflicts} conflicts`,
-            variant: 'warning',
-          }
+      return status.refused
+        ? { label: 'Not all synced', variant: 'warning' }
         : { label: 'Up to date', variant: 'success' }
   }
 }
 
-/** What a syncing device sends (pi-device/sync/index.ts). One switch turns on all three. */
-const syncKinds = [
+/** What a person can turn on, each on its own; `copyOf` names it in the question that comes first. */
+const syncKinds: ReadonlyArray<
+  Readonly<{ kind: DeviceSyncKind; label: string; description: string; copyOf: string }>
+> = [
   {
-    label: 'Files in the synced folder',
-    description: 'On whenever this computer syncs.',
+    kind: 'chats',
+    label: 'Octy chats',
+    description: "This workspace's chats with Octy on this computer.",
+    copyOf: 'your Octy chats',
   },
   {
-    label: 'Session history',
-    description: "This workspace's conversations with Octy and your other agents on this computer.",
+    kind: 'agents',
+    label: 'Coding agents',
+    description: "This workspace's sessions with Claude Code, Codex and others on this computer.",
+    copyOf: "your coding agents' sessions",
   },
   {
+    kind: 'artifacts',
     label: 'Artifacts',
     description: 'Every file in ~/Adea/Artifacts.',
+    copyOf: 'every file in ~/Adea/Artifacts',
   },
-] as const
+]
 
-const privacyNote = "End-to-end encrypted. ADEA can't read it."
+const storageNote = "Turned-on items are stored encrypted on ADEA's servers. Off by default."
 
-function PrivacyNote() {
-  return (
-    <p class="flex items-center gap-2 px-5 text-sm text-muted-foreground">
-      <LockKeyhole class="size-4 shrink-0" aria-hidden="true" />
-      {privacyNote}
-    </p>
-  )
-}
-
-/** The folder button, as Dev's own folder menus name the system's file manager. */
-const revealLabels = {
-  mac: 'Show in Finder',
-  windows: 'Show in Explorer',
-  linux: 'Open in file manager',
-}
-const revealLabel = () => revealLabels[shortcutPlatform()]
 /** Sync needs an account: signed out, the panel offers the sign-in it waits for. */
 type DeviceSyncAccount = Pick<
   NonNullable<WorkspacePlatformServices['account']>,
@@ -122,11 +121,11 @@ export function DeviceSyncSettings(props: {
       when={props.service}
       fallback={
         <div class="flex flex-col gap-4" data-slot="device-sync-web">
-          <SettingsSection title="Sync">
-            <SettingsRow label="Sync this computer" help="Turn on Sync in ADEA Desktop.">
+          <SettingsSection title="Cloud sync" help={storageNote}>
+            <SettingsRow label="Sync a computer" help="Turn on Cloud sync in ADEA Desktop.">
               <span class="text-sm text-muted-foreground">Runs in ADEA Desktop</span>
             </SettingsRow>
-            <SettingsRow label="Privacy" help={privacyNote}>
+            <SettingsRow label="Privacy" help="ADEA can't open the copy it stores.">
               <span class="text-sm text-muted-foreground">Encrypted on your machines</span>
             </SettingsRow>
           </SettingsSection>
@@ -149,6 +148,8 @@ function DeviceSyncControls(props: {
   const [actionError, setActionError] = createSignal<string | null>(null)
   createNoticeToast(actionError, { key: 'device-sync-action-error' })
   const [now, setNow] = createSignal(Date.now())
+  // The kind whose question is open; the switch stays off until it is answered.
+  const [asking, setAsking] = createSignal<(typeof syncKinds)[number] | undefined>()
   let disposed = false
   // Moves on when a change starts and ends: a status read from before then is out of date.
   let changes = 0
@@ -197,19 +198,16 @@ function DeviceSyncControls(props: {
     }
   }
 
-  const setEnabled = (enabled: boolean) =>
-    act(
-      () => props.service.setEnabled(enabled),
-      enabled ? "Couldn't turn on sync. Try again." : "Couldn't turn off sync. Try again."
-    )
-  const reveal = () => act(() => props.service.revealFolder?.(), "Couldn't open the synced folder.")
+  const turnOn = (kind: DeviceSyncKind) =>
+    act(() => props.service.setKind(kind, true), "Couldn't turn on sync. Try again.")
+  const turnOff = (kind: DeviceSyncKind) =>
+    act(async () => {
+      const next = await props.service.setKind(kind, false)
+      notifyInfo('Turned off. What was already synced stays encrypted on ADEA’s servers.')
+      return next
+    }, "Couldn't turn off sync. Try again.")
   const retry = () => act(() => props.service.syncNow?.(), "Couldn't sync right now.")
 
-  const revealButton = (): JSX.Element => (
-    <Button type="button" variant="outline" size="xs" disabled={busy()} onClick={reveal}>
-      {revealLabel()}
-    </Button>
-  )
   const retryButton = (): JSX.Element => (
     <Button type="button" variant="outline" size="xs" disabled={busy()} onClick={retry}>
       Try again
@@ -230,13 +228,11 @@ function DeviceSyncControls(props: {
   const needsSignIn = (current: DeviceSyncStatus) =>
     current.state === 'unavailable' && props.account?.authenticated === false
   // The one state that needs the person's attention is a toast for as long as it lasts, so the
-  // sections keep their place. Its buttons are shortcuts: the folder button sits on its row,
-  // Try again and Sign in on the switch's row.
+  // sections keep their place. Its buttons are shortcuts: both sit on the status row too.
   createStandingToast(() => {
     const current = status()
     return current?.enabled
       ? deviceSyncStateToast(current, {
-          ...(props.service.revealFolder ? { revealAction: revealButton } : {}),
           ...(props.service.syncNow ? { retryAction: retryButton } : {}),
           ...(needsSignIn(current) ? { signInAction: () => signInButton('xs') } : {}),
           signedIn: props.account?.authenticated === true,
@@ -259,93 +255,51 @@ function DeviceSyncControls(props: {
     >
       {(current) => {
         const badge = () => deviceSyncBadge(current())
-        const on = () => current().enabled
         return (
           <div class="flex flex-col gap-4" data-slot="device-sync" data-state={current().state}>
-            <SettingsSection title="Sync">
-              <SettingsRow
-                label="Sync this computer"
-                help="Encrypted before it leaves. Only your machines can read it."
-              >
-                <div class="flex items-center gap-2">
-                  <Badge variant={badge().variant} data-slot="device-sync-badge">
-                    <Show when={badge().busy}>
-                      <Spinner size="inline" label={false} />
-                    </Show>
-                    {badge().label}
-                  </Badge>
-                  <Show when={props.service.syncNow && retryable(current())}>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy()}
-                      onClick={() => void retry()}
-                    >
-                      Try again
-                    </Button>
-                  </Show>
-                  <Show when={needsSignIn(current())}>{signInButton('sm')}</Show>
-                  <Switch
-                    checked={on()}
-                    disabled={busy()}
-                    onChange={(checked: boolean) => void setEnabled(checked)}
-                    aria-label="Sync this computer"
-                    children={false}
-                  />
-                </div>
-              </SettingsRow>
-              <SettingsRow
-                label="Synced folder"
-                help="Anything you put here appears on your other devices."
-                description={on() ? lastSyncedPhrase(current().lastSyncedAt, now()) : undefined}
-              >
-                <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  <span class="flex min-w-0 items-center gap-1.5" data-slot="device-sync-folder">
-                    <Folder class="size-4 shrink-0 text-primary" aria-hidden="true" />
-                    <span class="min-w-0 truncate">
-                      <Text variant="code">{current().folder}</Text>
-                    </span>
-                  </span>
-                  <Show when={props.service.chooseFolder}>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy()}
-                      aria-label="Change synced folder"
-                      onClick={() =>
-                        void act(
-                          () => props.service.chooseFolder?.(),
-                          "Couldn't use that folder. Pick another one."
-                        )
-                      }
-                    >
-                      Change…
-                    </Button>
-                  </Show>
-                  <Show when={props.service.revealFolder}>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy()}
-                      onClick={() => void reveal()}
-                    >
-                      {revealLabel()}
-                    </Button>
-                  </Show>
-                </div>
-              </SettingsRow>
-            </SettingsSection>
-            <SettingsSection title="What syncs" help="Each kind is encrypted the same way.">
+            <SettingsSection title="Cloud sync" help={storageNote}>
               <For each={syncKinds}>
-                {(kind) => (
-                  <SettingsRow label={kind.label} description={kind.description}>
-                    <Switch checked={on()} disabled aria-label={kind.label} children={false} />
+                {(entry) => (
+                  <SettingsRow label={entry.label} description={entry.description}>
+                    <Switch
+                      checked={current().kinds[entry.kind]}
+                      disabled={busy()}
+                      onChange={(checked: boolean) =>
+                        checked ? setAsking(entry) : void turnOff(entry.kind)
+                      }
+                      aria-label={entry.label}
+                      children={false}
+                    />
                   </SettingsRow>
                 )}
               </For>
+              <Show when={current().enabled}>
+                <SettingsRow
+                  label="Status"
+                  description={lastSyncedPhrase(current().lastSyncedAt, now()) || undefined}
+                >
+                  <div class="flex items-center gap-2">
+                    <Badge variant={badge().variant} data-slot="device-sync-badge">
+                      <Show when={badge().busy}>
+                        <Spinner size="inline" label={false} />
+                      </Show>
+                      {badge().label}
+                    </Badge>
+                    <Show when={props.service.syncNow && retryable(current())}>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy()}
+                        onClick={() => void retry()}
+                      >
+                        Try again
+                      </Button>
+                    </Show>
+                    <Show when={needsSignIn(current())}>{signInButton('sm')}</Show>
+                  </div>
+                </SettingsRow>
+              </Show>
             </SettingsSection>
             {/* Until the device knows its usage there is no row, and the section drew an empty box. */}
             <Show when={current().usage}>
@@ -367,7 +321,15 @@ function DeviceSyncControls(props: {
                 </SettingsSection>
               )}
             </Show>
-            <PrivacyNote />
+            <TurnOnDialog
+              copyOf={asking()?.copyOf}
+              onCancel={() => setAsking(undefined)}
+              onConfirm={() => {
+                const entry = asking()
+                setAsking(undefined)
+                if (entry) void turnOn(entry.kind)
+              }}
+            />
           </div>
         )
       }}
@@ -375,10 +337,57 @@ function DeviceSyncControls(props: {
   )
 }
 
+/** What leaves this computer, who can open it, and what can be lost: asked before anything is sent. */
+function TurnOnDialog(props: {
+  /** What would be copied; the dialog is open while it is set. */
+  copyOf: string | undefined
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  return (
+    <AlertDialog
+      open={props.copyOf !== undefined}
+      onOpenChange={(open: boolean) => !open && props.onCancel()}
+    >
+      <Show when={props.copyOf}>
+        {(copyOf) => (
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Turn on cloud sync?</AlertDialogTitle>
+              <AlertDialogDescription as="div">
+                <div class="flex flex-col gap-3">
+                  <p>
+                    An encrypted copy of {copyOf()} will be stored on ADEA's servers, so your other
+                    devices can open it.
+                  </p>
+                  <p>
+                    ADEA can't open the copy. Only devices approved in this workspace can. ADEA can
+                    see its size, when it changed and which device sent it.
+                  </p>
+                  <p>
+                    If you lose every approved device and your recovery code, nobody can open it.
+                  </p>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel as={Button} type="button" variant="outline">
+                Cancel
+              </AlertDialogCancel>
+              <Button type="button" onClick={() => props.onConfirm()}>
+                Turn on
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        )}
+      </Show>
+    </AlertDialog>
+  )
+}
+
 /** A device whose sync is stopped by the network or a problem, which Try again can restart. */
 const retryable = (current: DeviceSyncStatus) =>
-  current.enabled &&
-  (current.state === 'offline' || current.state === 'failed' || current.state === 'folder_missing')
+  current.enabled && (current.state === 'offline' || current.state === 'failed')
 
 const withAction = (toast: StandingToast, action: (() => JSX.Element) | undefined) =>
   action ? { ...toast, action } : toast
@@ -387,7 +396,6 @@ const withAction = (toast: StandingToast, action: (() => JSX.Element) | undefine
 function deviceSyncStateToast(
   status: DeviceSyncStatus,
   actions: Readonly<{
-    revealAction?: () => JSX.Element
     retryAction?: () => JSX.Element
     signInAction?: () => JSX.Element
     signedIn: boolean
@@ -410,39 +418,14 @@ function deviceSyncStateToast(
         title: `Approve this computer on another of your machines to start syncing. Open ADEA there and check that the request shows ${status.approval?.fingerprint ?? ''}.`,
       }
     case 'synced':
-      if (status.refused)
-        return withAction(
-          {
-            tone: 'warning',
-            title: 'Some changes could not sync to your other machines.',
-          },
-          actions.revealAction
-        )
-      return status.conflicts > 0
-        ? withAction(
-            {
-              tone: 'info',
-              title:
-                status.conflicts === 1
-                  ? 'Edited on two devices. Both copies kept (“conflict”).'
-                  : 'Some files were edited on two devices. Both copies kept (“conflict”).',
-            },
-            actions.revealAction
-          )
+      return status.refused
+        ? { tone: 'warning', title: 'Some changes could not sync to your other machines.' }
         : undefined
     case 'storage_full':
-      return withAction(
-        { tone: 'error', title: 'Storage full. Changes stay local until space frees up.' },
-        actions.revealAction
-      )
-    case 'folder_missing':
-      return withAction(
-        {
-          tone: 'warning',
-          title: "The synced folder isn't there. Connect its drive, or choose the folder again.",
-        },
-        actions.retryAction
-      )
+      return {
+        tone: 'error',
+        title: 'Storage full. New items stay on this computer until space frees up.',
+      }
     case 'offline':
       return withAction(
         { tone: 'info', title: "Offline. Changes sync when you're back." },
