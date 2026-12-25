@@ -137,14 +137,18 @@ describe('the personal workspace of the signed-in account', () => {
 
   test('is told apart from a shared one, and lost at sign-out', async () => {
     const { identity, select, state } = signedIn()
-    expect(identity.personalWorkspace()).toBe(false)
+    const kinds = () => [identity.personalWorkspace(), identity.sharedWorkspace()]
+    expect(kinds()).toEqual([false, false])
     await select(WORKSPACE_A)
-    expect(identity.personalWorkspace()).toBe(true)
+    expect(kinds()).toEqual([true, false])
     await select(WORKSPACE_B)
-    expect(identity.personalWorkspace()).toBe(false)
+    expect(kinds()).toEqual([false, true])
+    state.session = null
+    expect(kinds()).toEqual([false, false])
+    state.session = SESSION
     await select(WORKSPACE_A)
     state.session = null
-    expect(identity.personalWorkspace()).toBe(false)
+    expect(kinds()).toEqual([false, false])
   })
 
   test('is kept while the saved sign-in cannot be read, as during its renewal', async () => {
@@ -164,6 +168,8 @@ describe('the personal workspace of the signed-in account', () => {
     expect(identity.personalWorkspace()).toBe(true)
     state.at += IDENTITY_LIMITS.membershipCacheTtlMs + 1
     expect(identity.personalWorkspace()).toBe(false)
+    // Not one that somebody else may pay for either.
+    expect(identity.sharedWorkspace()).toBe(false)
   })
 
   const HOUR = 60 * 60_000

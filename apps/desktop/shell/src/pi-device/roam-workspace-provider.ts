@@ -3,7 +3,7 @@
 // Roam starts requests by itself (subagents, retries, a resend after a crash), so nothing here is
 // the spending limit. This file only gives Roam an address and a short-lived ticket.
 //
-// Nothing calls it yet. The owner of the Roam launch turns it on once an endpoint is deployed.
+// roam-workspace-launch.ts uses it, behind the `roamTurns` setting.
 import { rmSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 
@@ -81,8 +81,6 @@ function providerEntry(provider: RoamWorkspaceProvider, platform: NodeJS.Platfor
 /**
  * Roam's `models.json` with the workspace provider set, or taken out for `undefined`. Everything
  * else in the file is kept. A file that cannot be read as plain JSON is left for the person to fix.
- *
- * @public For the owner of the Roam launch.
  */
 export function withRoamWorkspaceProvider(
   current: string | undefined,
@@ -126,7 +124,24 @@ export function roamWorkspaceDevicePolicy(
   }
 }
 
-export type RoamWorkspaceTicket = Readonly<{ ticket: string; expiresAt: string }>
+export type RoamWorkspaceTicket = Readonly<{
+  ticket: string
+  expiresAt: string
+  /** Ends this ticket at the server, before it runs out. */
+  end?: () => Promise<void>
+}>
+
+/** A clear no, unlike a server that could not be reached: asking again now can't help. */
+export class RoamWorkspaceRefused extends Error {
+  constructor() {
+    super('ROAM_WORKSPACE_REFUSED')
+  }
+}
+
+/** Never fails: a ticket that can't be ended runs out by itself. */
+const end = async (ticket: RoamWorkspaceTicket) => {
+  await ticket.end?.().catch(() => undefined)
+}
 
 const TICKET = /^[\x21-\x7e]{1,4096}$/
 const RETRY_MS = 15_000
@@ -134,21 +149,25 @@ const MINIMUM_REFRESH_MS = 1_000
 
 /**
  * Keeps the ticket file current: a new ticket at half of each lifetime, and no file once stopped or
- * once the current ticket has run out. `issue` asks Control Plane as the signed-in person.
- *
- * @public For the owner of the Roam launch.
+ * once the current ticket has run out. `issue` asks Control Plane as the signed-in person. Stopping
+ * also ends every ticket that was given out and is still valid; one that can't be ended runs out.
  */
 export function createRoamWorkspaceTicket(
   options: Readonly<{
     path: string
     issue: () => Promise<RoamWorkspaceTicket>
+    /** `issue` threw `RoamWorkspaceRefused`. No other try is scheduled. */
+    refused?: () => void
     now?: () => number
   }>
-): Readonly<{ refresh: () => Promise<boolean>; stop: () => void }> {
+): Readonly<{ refresh: () => Promise<boolean>; stop: () => Promise<void> }> {
   const now = options.now ?? Date.now
   let timer: ReturnType<typeof setTimeout> | undefined
   let expiresAt = 0
   let generation = 0
+  // Roam may have read an earlier ticket just before it was renewed, so that one is kept until it
+  // has run out or this stops.
+  let held: { until: number; end: () => Promise<void> }[] = []
 
   const remove = () => rmSync(options.path, { force: true })
   const schedule = (delayMs: number) => {
@@ -164,13 +183,22 @@ export function createRoamWorkspaceTicket(
       const until = Date.parse(next.expiresAt)
       if (!TICKET.test(next.ticket) || !(until > now())) throw new Error('ticket')
       // Stopped, or a newer refresh began, while Control Plane was answering.
-      if (mine !== generation) return false
+      if (mine !== generation) {
+        await end(next)
+        return false
+      }
+      held = held.filter(({ until: at }) => at > now())
+      held.push({ until, end: () => end(next) })
       writeFileDurably(options.path, next.ticket, { mode: 0o600 })
       expiresAt = until
       schedule((until - now()) / 2)
       return true
-    } catch {
+    } catch (error) {
       if (mine !== generation) return false
+      if (error instanceof RoamWorkspaceRefused && options.refused) {
+        options.refused()
+        return false
+      }
       const usable = expiresAt > now()
       if (!usable) remove()
       schedule(usable ? Math.min(RETRY_MS, expiresAt - now()) : RETRY_MS)
@@ -179,11 +207,14 @@ export function createRoamWorkspaceTicket(
   }
   return {
     refresh,
-    stop() {
+    async stop() {
       generation += 1
       expiresAt = 0
       clearTimeout(timer)
       remove()
+      const ending = held.filter(({ until }) => until > now())
+      held = []
+      await Promise.all(ending.map((ticket) => ticket.end()))
     },
   }
 }

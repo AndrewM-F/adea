@@ -16,6 +16,8 @@ import { buildComponentEnv } from '../supervision/process-adapter'
 import { createRoamBridgeProcess } from './roam-bridge-process'
 import type { LocalRoamHostBinding } from './roam-identity-binding'
 import { roamReleaseCommand, type StagedRoamRelease } from './roam-release'
+import { createPaidChat } from './roam-paid-chat'
+import type { RoamWorkspaceLaunch } from './roam-workspace-launch'
 import type { RoamHostAction, RoamHostStatus } from '../../../../../packages/types/src/roam/host'
 
 type SelectedHost = Readonly<{
@@ -51,6 +53,11 @@ type Options = Readonly<{
    * one is paid for or governed by somebody else. */
   scope: () => Scope | undefined
   capUsd: (workspaceId: string) => number
+  /** Workspaces that pay for their own chats. Left out, none do. One of the person's own is never
+   * paid for this way, whatever this says. */
+  paid?:
+    | Pick<RoamWorkspaceLaunch, 'sync' | 'scope' | 'provide' | 'openChat' | 'bindChat'>
+    | undefined
   /** Asks again for the right to run here when it lapses within this time, or already has. */
   renew?: (withinMs: number) => Promise<void>
   /** How often it is renewed while Roam is turned on. */
@@ -95,6 +102,8 @@ type KeptTerminal = Readonly<{ kept: string; exitCode: number | null }>
 
 type Run = {
   readonly scope: Scope
+  /** The workspace pays, through its endpoint. It never changes while this runs. */
+  readonly paid: boolean
   readonly key: string
   readonly life: AbortController
   bridge: ReturnType<typeof createRoamBridgeProcess> | undefined
@@ -244,6 +253,9 @@ export function createRoamOwner(options: Options) {
     const host = options.host(release)
     if (!host) throw new RoamFailure('unsupported')
     current.host = host
+    // An entry that a crash left behind. A paid one is set once Roam has started: a first start
+    // takes only an empty folder.
+    if (!current.paid) provide(undefined)
     current.halt = async () => {
       const { exitCode } = await captureOutput(
         [...command, 'stop', '--wait', '10', '--dir', instance],
@@ -266,6 +278,7 @@ export function createRoamOwner(options: Options) {
           generation: bound.generation,
           value: await signIn(command, bound.port),
         }
+      if (current.paid) provide(scope)
       const { value } = credential
       capUsd = options.capUsd(workspaceId)
       return {
@@ -276,7 +289,7 @@ export function createRoamOwner(options: Options) {
           port: bound.port,
           credential: value,
           nativeWorkspaceId,
-          authority: 'own_account' as const,
+          authority: current.paid ? ('workspace_endpoint' as const) : ('own_account' as const),
           spend: {
             capUsd,
             file: join(privateFolder(dataDir, 'roam-spend'), `${nameOf(workspaceId)}.json`),
@@ -287,7 +300,7 @@ export function createRoamOwner(options: Options) {
           // here counts what it spends, so the first bridge stops it.
           ...(current.answered ? { takeOver: true as const } : {}),
         },
-        current: () => !life.signal.aborted && scopeKey(bound.scope) === current.key,
+        current: () => !life.signal.aborted && scopeKey(bound.scope) === scopeKey(scope),
       }
     }
     const onClosed = (reason: string) => {
@@ -391,6 +404,13 @@ export function createRoamOwner(options: Options) {
     const quiet = (await ending.bridge?.close()) ?? true
     const stopped = !ending.host || (await ending.host.stop()) || (await ending.halt?.()) === true
     ending.host?.dispose()
+    if (ending.paid) {
+      try {
+        provide(undefined)
+      } catch {
+        // Unreadable by now. The entry is of no use without a ticket, and the next start says so.
+      }
+    }
     return stopped && (quiet || !answered)
   }
 
@@ -442,7 +462,13 @@ export function createRoamOwner(options: Options) {
     else set('failed', 'stop_unconfirmed')
   }
 
-  const served = () => (!closed && options.wanted() ? options.scope() : undefined)
+  const active = () => !closed && options.wanted()
+  const own = () => (active() ? options.scope() : undefined)
+  const served = () => own() ?? (active() ? options.paid?.scope() : undefined)
+  const keyNow = () => {
+    const scope = served()
+    return scope && `${own() ? 'own' : 'paid'}\n${scopeKey(scope)}`
+  }
 
   let renewing: ReturnType<typeof setInterval> | undefined
   const quitting = new AbortController()
@@ -465,10 +491,17 @@ export function createRoamOwner(options: Options) {
     } else if (!renewing) {
       renewing = setInterval(async () => {
         await renew(Number.POSITIVE_INFINITY)
-        const scope = served()
-        if ((scope && scopeKey(scope)) !== run?.key) void apply()
+        if (keyNow() !== run?.key) void apply()
       }, options.renewMs ?? RENEW_MS)
       renewing.unref?.()
+    }
+  }
+
+  function provide(scope: Scope | undefined): void {
+    try {
+      options.paid?.provide(instance, scope)
+    } catch {
+      throw new RoamFailure('models_unreadable')
     }
   }
 
@@ -477,7 +510,7 @@ export function createRoamOwner(options: Options) {
     // The right may only have lapsed: nothing is ended before that was asked.
     if (!served() && !closed && options.wanted()) await renew(0)
     const scope = served()
-    const key = scope && scopeKey(scope)
+    const key = keyNow()
     if (run && (run.key !== key || state === 'failed')) {
       const ending = run
       run = undefined
@@ -487,6 +520,7 @@ export function createRoamOwner(options: Options) {
     const next: Run = {
       scope: { ...scope },
       key,
+      paid: own() === undefined,
       life: new AbortController(),
       bridge: undefined,
       host: undefined,
@@ -508,8 +542,18 @@ export function createRoamOwner(options: Options) {
 
   /** Makes what runs match what the person chose and the workspace they are in. */
   function apply(): Promise<void> {
+    // What no longer pays loses its ticket at once, before Roam has stopped.
+    const paid = options.paid?.sync(active() && !options.scope())
     serving = served()?.workspaceId
     work = work.then(follow, follow)
+    if (paid)
+      work = work
+        .then(() => paid)
+        .then(() => {
+          serving = served()?.workspaceId
+          return keyNow() === run?.key ? undefined : follow()
+        })
+        .catch(() => {})
     return work
   }
 
@@ -521,13 +565,15 @@ export function createRoamOwner(options: Options) {
     // The right to run here can lapse with no event: a sign-out, or an account that was not
     // checked for too long. Then nobody gets in, and what runs is ended.
     const scope = served()
-    if (scope?.workspaceId !== workspaceId || (current && scopeKey(scope) !== current.key)) {
+    if (scope?.workspaceId !== workspaceId || (current && keyNow() !== current.key)) {
       void apply()
       return undefined
     }
     const open = () => (current && current === run && current.ready ? current.bridge : undefined)
+    const call: RoamSession['call'] = async (op, input, signal) =>
+      open()?.call(op, input, signal) ?? notReady
     return {
-      call: async (op, input, signal) => open()?.call(op, input, signal) ?? notReady,
+      call: current?.paid && options.paid ? createPaidChat(options.paid, call) : call,
       watch: (op, input, handlers) => {
         const bridge = open()
         if (bridge) return bridge.watch(op, input, handlers)

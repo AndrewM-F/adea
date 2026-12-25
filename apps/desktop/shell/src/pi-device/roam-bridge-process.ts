@@ -27,7 +27,7 @@ type RoamBridgeTarget = Readonly<{
     credential: string
     nativeWorkspaceId: string
     /** Who pays for runs, from the desktop's own state. Left out, no run can be started. */
-    authority?: 'own_account'
+    authority?: 'own_account' | 'workspace_endpoint'
     /** The person's soft limit, and the file that keeps the count. */
     spend?: Readonly<{ capUsd: number; file: string }>
     /** What the release's Node runs to stop this Roam, once the bridge has stopped every run. */
