@@ -5,6 +5,7 @@ import {
 } from '@adea-ai/workspace-ui/account-storage'
 
 import { DOCUMENTS_CACHE } from '../../service-worker/shell'
+import { usesLessData } from '../data-use'
 import { forgetPushDevice } from '../push/client'
 import { remoteUserId } from '../remote-client'
 import { nativeShell } from '../native/shell'
@@ -136,11 +137,10 @@ export async function startServiceWorker(): Promise<ServiceWorkerRegistration | 
 
 /**
  * Lets the worker keep the files this page loaded before it was in charge, and this app's main
- * pages, so they open without a network after one visit.
+ * pages, so they open without a network after one visit. Not where the person asked for less data.
  */
 export async function keepPagesForOffline(preload: () => Promise<unknown>): Promise<void> {
-  const connection = (navigator as { connection?: { saveData?: boolean } }).connection
-  if (!('serviceWorker' in navigator) || connection?.saveData) return
+  if (!('serviceWorker' in navigator) || usesLessData()) return
   await navigator.serviceWorker.ready
   const loaded = performance
     .getEntriesByType('resource')

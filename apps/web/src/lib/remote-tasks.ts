@@ -6,6 +6,7 @@ import { taskReopenTarget } from '@adea-ai/workspace-ui/task-reopen'
 import { readTaskSignals, type SettledTaskSignals } from '@adea-ai/workspace-ui/task-signals'
 import { createSignal, onSettled } from 'solid-js'
 
+import { refreshGap } from './data-use'
 import { remoteClient } from './remote-client'
 import { refreshWhileVisible } from './remote-dev-watch'
 import { RemoteSignedOutError } from './remote-machines'
@@ -209,7 +210,7 @@ function createRemoteTasksStore(read: () => Promise<RemoteTasks>) {
   const watch = () => {
     if (users++ === 0) {
       void refresh()
-      const poll = visibleInterval(() => void refresh(), POLL_MS)
+      const poll = visibleInterval(() => void refresh(), refreshGap(POLL_MS))
       const online = () => void refresh()
       window.addEventListener('online', online)
       stop = () => {

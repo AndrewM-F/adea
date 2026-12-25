@@ -4,6 +4,7 @@
 import { createEffect, createSignal, onSettled } from 'solid-js'
 
 import { createAsyncResource, type AsyncResource } from '@adea-ai/state/async-resource'
+import { refreshGap } from './data-use'
 import { onReconnect } from './offline/refetch'
 import { loadRemoteDev } from './remote-dev'
 import { remoteDevAlerts, type RemoteDevTarget } from './remote-dev-link'
@@ -24,13 +25,16 @@ export function refreshWhileVisible(refetch: () => void, busy: () => boolean, ev
   pollWhileVisible(refetch, busy, everyMs)
 }
 
-/** Reads `refetch` on a timer while the page is visible, and once when it comes back. */
+/**
+ * Reads `refetch` on a timer while the page is visible, and once when it comes back. Lists wait
+ * longer where the person asked Octy to use less data.
+ */
 export function pollWhileVisible(refetch: () => void, busy: () => boolean, everyMs: number) {
   const read = () => {
     if (document.visibilityState === 'visible' && !busy()) refetch()
   }
   onSettled(() => {
-    const timer = setInterval(read, everyMs)
+    const timer = setInterval(read, refreshGap(everyMs))
     document.addEventListener('visibilitychange', read)
     return () => {
       clearInterval(timer)

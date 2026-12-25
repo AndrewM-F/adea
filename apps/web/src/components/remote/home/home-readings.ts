@@ -5,6 +5,7 @@ import {
   type AsyncResource,
   type AsyncResourceActions,
 } from '@adea-ai/state/async-resource'
+import { refreshGap } from '../../../lib/data-use'
 import { offlineStatus } from '../../../lib/offline/status'
 import { loadRemoteApprovals } from '../../../lib/remote-approvals'
 import { loadRemoteAgents } from '../../../lib/remote-chat'
@@ -118,7 +119,7 @@ export function createHomeReadings() {
     const clock = setInterval(() => {
       if (document.visibilityState !== 'visible') return
       setNow(Date.now())
-      if (Date.now() - last >= REFRESH_MS) again()
+      if (Date.now() - last >= refreshGap(REFRESH_MS)) again()
     }, 15_000)
     const events = new AbortController()
     const returned = () => {
