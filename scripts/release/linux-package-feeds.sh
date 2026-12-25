@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Builds, signs and publishes Adea's APT and DNF repositories for the current Stable release
+# Builds, signs and publishes Adea's APT, DNF and pacman repositories for the current Stable release
 # (adea#291). It runs in a Fedora container (the linux-package-feeds job), which has rpmbuild,
-# createrepo_c and dpkg-deb in one place.
+# createrepo_c, dpkg-deb, makepkg and repo-add in one place.
 #
 #   linux-package-feeds.sh <new-output-dir> [--feed <https base or local directory>] [--tag <tag>]
 #
 # The release's exact .deb and portable archive come from the feed and must match its release.json.
 # The .deb goes into the APT repository unchanged. The RPM repackages the portable archive from the
-# spec the shared planner renders; rpmbuild gets neither the signing key nor a feed credential.
-# A version's RPM is published once: a rerun reuses the published file after checking its signature,
-# because rpmbuild output is not byte-stable.
+# spec the shared planner renders, and the Arch package does the same from the PKGBUILD publish-arch
+# renders after checking the release's signed descriptor. Neither build gets the signing key or a feed
+# credential. A version's RPM and Arch package are published once: a rerun reuses the published file
+# after checking its signature, because their builds are not byte-stable.
 #
 # Each repository uploads only when its channel is `live` in channel-rollout.json,
 # ADEA_CHANNELS_PUBLISH=1 and the feed credentials are set. A staged channel is still built, signed
@@ -51,16 +52,17 @@ if [ -z "${ADEA_PACKAGING_GPG_KEY_B64:-}" ]; then
   say 'skipped: ADEA_PACKAGING_GPG_KEY_B64 is not set'
   exit 0
 fi
-# Both repositories are signed with one packaging key, pinned in the rollout policy.
-read -r apt_state rpm_state fingerprint < <(bun -e '
+# Every repository is signed with one packaging key, pinned in the rollout policy.
+read -r apt_state rpm_state pacman_state fingerprint < <(bun -e '
   const { channels } = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
-  const [apt, rpm] = ["apt", "rpm"].map((id) => channels.find((row) => row.id === id))
-  if (!/^[A-F0-9]{40}$/.test(apt.keyFingerprint ?? "") || apt.keyFingerprint !== rpm.keyFingerprint)
-    throw new Error("apt and rpm must pin the same packaging key fingerprint")
-  console.log(apt.state, rpm.state, apt.keyFingerprint)' "$rollout") ||
+  const rows = ["apt", "rpm", "pacman"].map((id) => channels.find((row) => row.id === id))
+  const pin = rows[0].keyFingerprint ?? ""
+  if (!/^[A-F0-9]{40}$/.test(pin) || rows.some((row) => row.keyFingerprint !== pin))
+    throw new Error("apt, rpm and pacman must pin the same packaging key fingerprint")
+  console.log(...rows.map((row) => row.state), pin)' "$rollout") ||
   { say 'refusing: the rollout policy does not pin the packaging key'; exit 1; }
 
-for tool in bun curl gpg dpkg-deb rpmbuild rpmsign rpmkeys createrepo_c; do
+for tool in bun curl gpg dpkg-deb rpmbuild rpmsign rpmkeys createrepo_c makepkg fakeroot repo-add setpriv; do
   command -v "$tool" >/dev/null || { say "refusing: $tool is not installed"; exit 1; }
 done
 
@@ -74,10 +76,11 @@ primary=$(printf '%s' "$ADEA_PACKAGING_GPG_KEY_B64" | base64 -d |
 mkdir "$out"
 # GnuPG's agent socket needs a short path.
 work=$(mktemp -d /tmp/adea-feeds.XXXXXX)
+arch_build=$(mktemp -d /tmp/adea-arch.XXXXXX)
 export GNUPGHOME="$work/gnupg"
 cleanup() {
   gpgconf --kill all >/dev/null 2>&1 || true
-  rm -rf -- "$work"
+  rm -rf -- "$work" "$arch_build"
 }
 trap cleanup EXIT
 
@@ -92,6 +95,7 @@ fetch() { # <key> <file>; exit 44 when the feed has no such file
   case "$status" in 200) ;; 404) return 44 ;; *) say "feed $1: HTTP $status" >&2; return 1 ;; esac
 }
 
+requested=$tag
 if [ -z "$tag" ]; then
   found=0
   fetch channels/stable.json "$work/stable.json" || found=$?
@@ -130,7 +134,7 @@ for name in CLOUDFLARE_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
   [ -n "${!name:-}" ] || credentials=
 done
 publishes() { [ "$1" = live ] && [ "${ADEA_CHANNELS_PUBLISH:-}" = 1 ]; }
-if publishes "$apt_state" || publishes "$rpm_state"; then
+if publishes "$apt_state" || publishes "$rpm_state" || publishes "$pacman_state"; then
   [ -n "$credentials" ] && command -v aws >/dev/null ||
     { say 'refusing: a live feed needs the aws CLI and the feed credentials'; exit 1; }
 fi
@@ -149,6 +153,24 @@ bun "$cli" package-channels "$work/policy.json" "$work/release.json" "$work/plan
   { say "refusing: the repositories were not planned: $(cat "$work/plan.log")"; exit 1; }
 grep -qxF "baseurl=https://adea.dev/releases/rpm/adea/stable/\$basearch/" "$work/plan/rpm/adea.repo" ||
   { say 'refusing: adea.repo does not point at the published repository'; exit 1; }
+
+# Arch: the framework renders the PKGBUILD only for the current release of archPackage's channel, whose
+# signed descriptor binds the archive. A tag named by hand is checked on the channel it was cut for.
+arch_prefix=arch/adea/x86_64
+arch_repo="$out/$arch_prefix"
+arch_package="adea-bin-$version-1-x86_64.pkg.tar.zst"
+mkdir -p "$arch_repo" "$work/arch"
+bun -e '
+  const fs = require("node:fs"), [config, release, output, requested] = process.argv.slice(1)
+  const read = (path) => JSON.parse(fs.readFileSync(path, "utf8")), policy = read(config)
+  if (requested) policy.archPackage.channel = read(release).channel ?? "daily"
+  fs.writeFileSync(output, JSON.stringify(policy))' \
+  "$root/apps/desktop/release-config.json" "$work/published.json" "$work/release-config.json" "$requested"
+bun "$cli" publish-arch "$work/release-config.json" "$tag" --dry-run --print "$work/arch" > "$work/arch.log"
+[ -f "$work/arch/PKGBUILD" ] && [ -f "$work/arch/install.sh" ] ||
+  { say "refusing: the Arch package was not rendered: $(head -c 400 "$work/arch.log")"; exit 1; }
+grep -qxF "Server = https://adea.dev/releases/arch/adea/\$arch" "$work/arch/pacman.conf" ||
+  { say 'refusing: pacman.conf does not point at the published repository'; exit 1; }
 
 # Build before the private key is on disk, with an empty environment.
 reused=
@@ -170,6 +192,59 @@ if [ -z "$reused" ]; then
   mv -- "$work/rpm/RPMS/x86_64/$rpm_name" "$rpm_repo/"
   rm -rf -- "$work/rpm"
 fi
+
+# Arch: the same, from the rendered PKGBUILD.
+arch_reused= arch_signed=
+if publishes "$pacman_state"; then
+  existing=$(feed_object_head "$arch_prefix/$arch_package")
+  if [ -n "$existing" ]; then
+    feed_s3 get-object --key "$arch_prefix/$arch_package" "$arch_repo/$arch_package" >/dev/null
+    arch_reused=1
+    say "reusing the published $arch_package"
+    # An interrupted run may have stored the package without its signature.
+    existing=$(feed_object_head "$arch_prefix/$arch_package.sig")
+    if [ -n "$existing" ]; then
+      feed_s3 get-object --key "$arch_prefix/$arch_package.sig" "$arch_repo/$arch_package.sig" >/dev/null
+      arch_signed=1
+    fi
+  fi
+fi
+if [ -z "$arch_reused" ]; then
+  say "building $arch_package"
+  cp -- "$work/arch/PKGBUILD" "$work/sources/$archive" "$arch_build/"
+  # Arch's own packaging options; Fedora's defaults differ.
+  cat > "$arch_build/makepkg.conf" <<'CONF'
+source /etc/makepkg.conf
+CARCH=x86_64
+CHOST=x86_64-pc-linux-gnu
+OPTIONS=(strip docs !libtool !staticlibs emptydirs zipman purge !debug !lto !autodeps)
+COMPRESSZST=(zstd -c -T0 -19 -)
+PKGEXT=.pkg.tar.zst
+CONF
+  # makepkg refuses to run as root, so the CI container builds as an account that owns nothing else.
+  as_builder=()
+  if [ "$(id -u)" = 0 ]; then
+    chown -R 65534:65534 "$arch_build"
+    as_builder=(setpriv --reuid=65534 --regid=65534 --clear-groups)
+  fi
+  (cd "$arch_build" && "${as_builder[@]}" env -i PATH="$PATH" HOME="$arch_build" LANG=C.UTF-8 \
+    PACKAGER='Adea <release at adea dot dev>' makepkg --config "$arch_build/makepkg.conf" --nodeps --noconfirm) \
+    > "$out/makepkg.log" 2>&1 || { tail -30 "$out/makepkg.log"; say 'refusing: makepkg failed'; exit 1; }
+  [ -f "$arch_build/$arch_package" ] && [ ! -L "$arch_build/$arch_package" ] ||
+    { say "refusing: makepkg did not write $arch_package"; exit 1; }
+  install -m 0644 -- "$arch_build/$arch_package" "$arch_repo/$arch_package"
+  rm -rf -- "$arch_build"
+fi
+# repo-add reads the package, so the index is built before the private key is on disk too.
+(cd "$arch_repo" && LC_ALL=C.UTF-8 repo-add --quiet adea.db.tar.gz "$arch_package" >/dev/null)
+arch_listed=$(tar -xzOf "$arch_repo/adea.db.tar.gz" "adea-bin-$version-1/desc")
+grep -qxF "$(sha256 "$arch_repo/$arch_package")" <<<"$arch_listed" ||
+  { say "refusing: the pacman index does not list $arch_package"; exit 1; }
+# The feed has no symlinks: store the indexes under the names pacman asks for.
+for index in db files; do
+  rm -f -- "$arch_repo/adea.$index"
+  cp -- "$arch_repo/adea.$index.tar.gz" "$arch_repo/adea.$index"
+done
 
 mkdir -m 700 "$GNUPGHOME"
 printf '%s' "$ADEA_PACKAGING_GPG_KEY_B64" | base64 -d | gpg --batch --quiet --import
@@ -213,13 +288,28 @@ cp -- "$work/plan/apt/adea-desktop.sources" "$out/apt/adea/"
 gpg --batch --export "$fingerprint" > "$out/apt/adea/adea.gpg"
 say "staged the APT repository for $tag"
 
+# pacman: a detached signature for the package and for each index.
+[ -n "$arch_signed" ] ||
+  gpg --batch --local-user "$fingerprint" --output "$arch_repo/$arch_package.sig" --detach-sign "$arch_repo/$arch_package"
+for index in adea.db adea.files; do
+  gpg --batch --local-user "$fingerprint" --output "$arch_repo/$index.sig" --detach-sign "$arch_repo/$index"
+  cp -- "$arch_repo/$index.sig" "$arch_repo/$index.tar.gz.sig"
+done
+for name in "$arch_package" adea.db adea.db.tar.gz adea.files adea.files.tar.gz; do
+  signed_by_pin "$arch_repo/$name.sig" "$arch_repo/$name" ||
+    { say "refusing: $name is not signed by the pinned key"; exit 1; }
+done
+cp -- "$work/arch/install.sh" "$work/arch/pacman.conf" "$arch_repo/"
+cp -- "$work/key.asc" "$arch_repo/adea.gpg"
+say "staged the pacman repository for $tag"
+
 # Packages and content-addressed files first, then what names them, the signed index last.
-plan_uploads() { # <apt|rpm>
+plan_uploads() { # <apt|rpm|arch>
   bun -e '
     const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto")
     const [out, id] = process.argv.slice(1)
-    const immutable = (key) => /\/by-hash\/|\.deb$|\.rpm$|\/repodata\/[0-9a-f]{64}-[^/]+$/.test(key)
-    const last = ["Release", "Release.gpg", "InRelease", "repomd.xml.asc", "repomd.xml"]
+    const immutable = (key) => /\/by-hash\/|\.deb$|\.rpm$|\.pkg\.tar\.zst(?:\.sig)?$|\/repodata\/[0-9a-f]{64}-[^/]+$/.test(key)
+    const last = ["Release", "Release.gpg", "InRelease", "repomd.xml.asc", "repomd.xml", "adea.db.sig", "adea.db"]
     const rank = (key) => (immutable(key) ? 0 : 1 + last.indexOf(path.basename(key)) + 1)
     const keys = fs.readdirSync(path.join(out, id), { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
@@ -236,7 +326,7 @@ plan_uploads() { # <apt|rpm>
     })
     fs.writeFileSync(path.join(out, "upload-plan.json"), JSON.stringify({ objects }, null, 2) + "\n")' "$out" "$1"
 }
-publish() { # <apt|rpm> <state>
+publish() { # <apt|rpm|arch> <state>
   plan_uploads "$1"
   if publishes "$2"; then
     upload content
@@ -248,3 +338,4 @@ publish() { # <apt|rpm> <state>
 }
 publish apt "$apt_state"
 publish rpm "$rpm_state"
+publish arch "$pacman_state"

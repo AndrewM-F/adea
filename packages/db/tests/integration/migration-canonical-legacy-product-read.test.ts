@@ -196,6 +196,21 @@ async function removeGroupAddressRequests(db: AgentHqDatabase): Promise<void> {
   await db.execute(sql`drop table app.group_address_requests`)
 }
 
+// A post skips a lead's jobs among the conversation's reviewed tasks by a column 0091 adds, and leaves
+// external agents out of its addressed turns by the table 0089 adds. Both stay empty here.
+async function installTaskAndExternalAgentReads(db: AgentHqDatabase): Promise<void> {
+  const [bindings] = readFileSync(`${DRIZZLE_DIR}/0089_external_agent_bindings.sql`, 'utf8').split(
+    '--> statement-breakpoint'
+  )
+  await db.execute(sql.raw(bindings!))
+  await db.execute(sql`alter table app.tasks add column lead_delegation_id text`)
+}
+
+async function removeTaskAndExternalAgentReads(db: AgentHqDatabase): Promise<void> {
+  await db.execute(sql`drop table app.external_agent_bindings`)
+  await db.execute(sql`alter table app.tasks drop column lead_delegation_id`)
+}
+
 // The product reads select the sealed message body 0068 adds and the body status 0070 adds, so the
 // same holds for their columns. 0070 also moves child status lines out of lead_child_publications,
 // which holds no rows here, so only its column and constraint statements run.
@@ -456,6 +471,7 @@ describe.skipIf(!provisioned)(
       await installAddressedTurnGrantBinding(upgrade.migration.db)
       await installGroupAddressRequests(upgrade.migration.db)
       await installSealedMessageBody(upgrade.migration.db)
+      await installTaskAndExternalAgentReads(upgrade.migration.db)
       // Clean members write into the active group before the quarantine, as the legacy product allowed.
       for (const [sender, text] of [
         [seed.owner, 'legacy hello'],
@@ -632,6 +648,7 @@ describe.skipIf(!provisioned)(
         await installAddressedTurnGrantBinding(fixture.migration.db)
         await installGroupAddressRequests(fixture.migration.db)
         await installSealedMessageBody(fixture.migration.db)
+        await installTaskAndExternalAgentReads(fixture.migration.db)
         const group = await buildFreshGroup(fixture)
         const { channelId, workspaceId, owner, member } = group
         const db = fixture.runtime.db
@@ -672,6 +689,7 @@ describe.skipIf(!provisioned)(
         await removeAddressedTurnGrantBinding(fixture.migration.db)
         await removeGroupAddressRequests(fixture.migration.db)
         await removeSealedMessageBody(fixture.migration.db)
+        await removeTaskAndExternalAgentReads(fixture.migration.db)
         await migrateResealingLegacyBodies(fixture.migration.db)
         const withdrawals = await rowsOf(
           db,

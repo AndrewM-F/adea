@@ -79,7 +79,7 @@
     "icon": "Resources/app/client/icon.svg",
     "licenseSource": "https://gitlab.com/adea-ai/ade/adea/-/raw/{tag}/LICENSE",
     "links": [],
-    "channel": "daily",
+    "channel": "stable",
     "repository": {
       "name": "adea",
       "base": "https://adea.dev/releases/arch/adea/",

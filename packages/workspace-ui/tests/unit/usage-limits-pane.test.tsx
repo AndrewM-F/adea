@@ -410,3 +410,156 @@ test('other machines list their own accounts; one verified account on two shows 
     'On Old laptopUpdate Adea there to see its usage limits',
   ])
 })
+
+test('a model family at its limit does not say the whole account is limited', async () => {
+  const { usageLimitDetail, usageLimitReached } = await import('../../src/usage-limits-pane')
+  const now = Date.parse('2026-12-15T12:00:00Z')
+  const opus = {
+    id: 'week-opus',
+    label: 'Opus week',
+    usedPercent: 100,
+    resetsAt: '2026-12-18T09:00:00Z',
+    modelFamily: 'opus',
+  }
+  const session = { id: '5h', label: '5-hour', usedPercent: 40, resetsAt: '2026-12-15T14:00:00Z' }
+  const row = account({ state: 'ok', connected: true, windows: [session, opus] })
+  expect(usageLimitReached(row, now)).toBeUndefined()
+  expect(usageLimitSummary(row, undefined, now)).toBe('Opus week 0% left · 5-hour 60% left')
+  expect(usageLimitDetail(row, now)).toStartWith('Opus week resets ')
+  // With the session used up too, the account is limited until the session resets, not Opus's week.
+  const both = account({ ...row, windows: [{ ...session, usedPercent: 100 }, opus] })
+  expect(usageLimitReached(both, now)).toEqual({ until: '2026-12-15T14:00:00Z' })
+})
+
+test('turning a row off keeps keyboard focus on its switch', async () => {
+  let accounts: readonly Account[] = [
+    account({ state: 'ok', connected: true, needsConsent: false }),
+    account({
+      provider: 'codex',
+      label: 'ChatGPT',
+      state: 'ok',
+      connected: true,
+      needsConsent: false,
+    }),
+  ]
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(
+    () => (
+      <UsageLimitsPane
+        service={{
+          read: async () => accounts,
+          connect: async (provider, connected) => {
+            // The host answers with every row read afresh.
+            accounts = accounts.map((entry) =>
+              entry.provider === provider ? { ...entry, connected } : { ...entry }
+            )
+            return accounts
+          },
+        }}
+      />
+    ),
+    container
+  )
+  await settle()
+  const toggle = container.querySelector<HTMLInputElement>('[aria-label="Show ChatGPT on Home"]')!
+  toggle.focus()
+  toggle.click()
+  await settle()
+  expect(accounts[1]!.connected).toBe(false)
+  expect(toggle.isConnected).toBe(true)
+  expect(document.activeElement).toBe(toggle)
+  expect(toggle.checked).toBe(false)
+})
+
+test('a reset a week or more away is named by its date, a nearer one by its weekday', async () => {
+  const { usageLimitDetail } = await import('../../src/usage-limits-pane')
+  const now = Date.parse('2026-12-01T12:00:00Z')
+  const row = (resetsAt: string) =>
+    usageLimitDetail(
+      account({
+        state: 'ok',
+        windows: [{ id: 'month', label: 'Month', usedPercent: 5, resetsAt }],
+      }),
+      now
+    )
+  expect(row('2026-12-25T12:00:00Z')).toContain('25')
+  expect(row('2026-12-25T12:00:00Z')).not.toContain('Fri')
+  expect(row('2026-12-04T12:00:00Z')).toContain('Fri')
+})
+
+test('a balance says how old it is, as windows do', async () => {
+  const { usageLimitDetail } = await import('../../src/usage-limits-pane')
+  const now = Date.parse('2026-12-15T12:00:00Z')
+  const deepseek = account({
+    provider: 'deepseek',
+    label: 'DeepSeek',
+    state: 'error',
+    stale: true,
+    message: "Couldn't reach the provider",
+    basis: 'provider',
+    fetchedAt: '2026-12-12T12:00:00Z',
+    balance: { remaining: 4, currency: 'USD' },
+  })
+  expect(usageLimitDetail(deepseek, now)).toBe('Read 3 days ago · Reported by DeepSeek')
+  // Nothing read: no age for nothing.
+  expect(
+    usageLimitDetail({ ...deepseek, balance: undefined, stale: undefined }, now)
+  ).toBeUndefined()
+})
+
+const row = (usedPercent: number) =>
+  account({
+    state: 'ok',
+    connected: true,
+    needsConsent: false,
+    windows: [{ id: 'week', label: 'Week', usedPercent }],
+  })
+
+test('opening the pane replaces an old cached reading once the new one arrives', async () => {
+  const refreshed = Promise.withResolvers<readonly Account[]>()
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(
+    () => (
+      <UsageLimitsPane
+        service={{
+          // As the host does: a due reading is answered from the cache unless a refresh waits for it.
+          read: (options) => (options?.refresh ? refreshed.promise : Promise.resolve([row(90)])),
+          connect: async () => [{ ...row(0), connected: false, state: 'off' }],
+        }}
+      />
+    ),
+    container
+  )
+  await settle()
+  expect(container.textContent).toContain('Week 10% left')
+  refreshed.resolve([row(20)])
+  await settle()
+  expect(container.textContent).toContain('Week 80% left')
+})
+
+test('a late refresh never undoes a change made meanwhile', async () => {
+  const refreshed = Promise.withResolvers<readonly Account[]>()
+  const on = account({ state: 'ok', connected: true, needsConsent: false })
+  const container = document.createElement('div')
+  document.body.append(container)
+  dispose = render(
+    () => (
+      <UsageLimitsPane
+        service={{
+          read: (options) => (options?.refresh ? refreshed.promise : Promise.resolve([on])),
+          connect: async () => [{ ...on, connected: false, state: 'off' }],
+        }}
+      />
+    ),
+    container
+  )
+  await settle()
+  const toggle = container.querySelector<HTMLInputElement>('[aria-label="Show Claude on Home"]')!
+  toggle.click()
+  await settle()
+  refreshed.resolve([on])
+  await settle()
+  expect(toggle.checked).toBe(false)
+})

@@ -41,10 +41,15 @@ export class ReadSnapshotIsolationError extends Error {
  * read inside it stays true until it ends.
  */
 const snapshotTransactions = new WeakSet<object>()
+/** The read-only ones, which `inReadSnapshot` opened itself: no write of their own can change a row. */
+const readOnlySnapshots = new WeakSet<object>()
 
-/** Whether `database` is a transaction whose reads all see one snapshot. */
+/**
+ * Whether `database` is a transaction in which a row read once stays as read. A caller's own
+ * transaction is not one: it may write, and it sees its own writes (a grant it has just revoked).
+ */
 export function isReadSnapshot(database: object): boolean {
-  return snapshotTransactions.has(database)
+  return readOnlySnapshots.has(database)
 }
 
 export function inReadSnapshot<T>(
@@ -55,6 +60,7 @@ export function inReadSnapshot<T>(
   return database.transaction(
     async (transaction) => {
       snapshotTransactions.add(transaction)
+      readOnlySnapshots.add(transaction)
       // JIT stays off for these short OLTP reads through the runtime role's own setting
       // (`alter role ... set jit = off`, applied on production and in infra/postgres/init), not a
       // statement per read: a 1,500-channel read-state aggregate once spent 110-125 ms compiling a

@@ -103,7 +103,8 @@ function leadingTightest(windows: readonly UsageLimitWindow[]): UsageLimitWindow
 
 /**
  * A window the provider reports as used up, still before its reset: the account is limited until
- * the last such reset (adea#403). Without a reset it is limited for an unknown time.
+ * the last such reset (adea#403). Without a reset it is limited for an unknown time. A window that
+ * meters one model family alone (Claude's Opus week) stops that family, not the account.
  */
 export function usageLimitReached(
   account: UsageLimitAccount,
@@ -111,7 +112,10 @@ export function usageLimitReached(
 ): Readonly<{ until?: string }> | undefined {
   if (account.state !== 'ok' && !account.stale) return undefined
   const spent = account.windows.filter(
-    (window) => window.usedPercent >= 100 && (!window.resetsAt || Date.parse(window.resetsAt) > now)
+    (window) =>
+      window.usedPercent >= 100 &&
+      window.modelFamily === undefined &&
+      (!window.resetsAt || Date.parse(window.resetsAt) > now)
   )
   if (spent.length === 0) return undefined
   if (spent.some((window) => !window.resetsAt)) return {}
@@ -122,8 +126,15 @@ export function usageLimitReached(
   return until ? { until } : {}
 }
 
-const resetTime = (at: string) =>
-  new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+/** When a window resets: its weekday and time, or its date once that weekday could mean another. */
+const resetTime = (at: string, now: number) =>
+  new Date(at).toLocaleString(undefined, {
+    ...(Date.parse(at) - now < 6 * 86_400_000
+      ? { weekday: 'short' }
+      : { month: 'short', day: 'numeric' }),
+    hour: 'numeric',
+    minute: '2-digit',
+  })
 
 /** The row's one line: plan and windows when read, else why not. */
 export function usageLimitSummary(
@@ -190,16 +201,16 @@ export function usageLimitDetail(account: UsageLimitAccount, now = Date.now()): 
     account.profileId && account.identity === 'unverified' ? 'Account not verified' : undefined
   // The same verified account on the person's other machines, counted here once (adea#403).
   const alsoOn = account.alsoOn?.length ? `Also on ${account.alsoOn.join(', ')}` : undefined
-  if (account.windows.length === 0)
+  if (account.windows.length === 0 && account.balance === undefined)
     return [unverified, alsoOn].filter(Boolean).join(' · ') || undefined
   const tightest = tightestUsageWindow(account.windows)
   const reached = usageLimitReached(account, now)
   const resets = reached
     ? reached.until
-      ? `Limited until ${resetTime(reached.until)}`
+      ? `Limited until ${resetTime(reached.until, now)}`
       : 'Limited, no reset time reported'
     : tightest?.resetsAt && Date.parse(tightest.resetsAt) > now
-      ? `${tightest.label} resets ${resetTime(tightest.resetsAt)}`
+      ? `${tightest.label} resets ${resetTime(tightest.resetsAt, now)}`
       : undefined
   const source =
     account.basis === 'session_log'
@@ -344,10 +355,20 @@ export function UsageLimitsPane(props: {
   // cannot be read is listed as such; the whole list failing leaves this machine's rows alone.
   const [machines, setMachines] = createSignal<readonly MachineUsage[]>([])
 
+  /** Changes made here so far: a refresh that began before one never replaces its answer. */
+  let changes = 0
   onSettled(() => {
     void props.service
       .read()
-      .then(setAccounts)
+      .then((rows) => {
+        setAccounts(rows)
+        // Rows due for a read answer from their last one; the refresh waits for the new figures.
+        const before = changes
+        void props.service
+          .read({ refresh: true })
+          .then((fresh) => changes === before && setAccounts(fresh))
+          .catch(() => undefined)
+      })
       .catch(() => setLoadFailed(true))
     void props.service
       .machines?.()
@@ -362,6 +383,7 @@ export function UsageLimitsPane(props: {
   const renew = async (account: UsageLimitAccount) => {
     const run = props.service.renew
     if (!run || renewing()) return
+    changes += 1
     setRenewing(account.provider)
     setError(undefined)
     try {
@@ -379,6 +401,7 @@ export function UsageLimitsPane(props: {
     pasted?: string | null,
     profileId?: string
   ) => {
+    changes += 1
     setBusy(profileId ? `${provider}:${profileId}` : provider)
     setError(undefined)
     try {
@@ -416,17 +439,18 @@ export function UsageLimitsPane(props: {
           </Show>
         }
       >
-        <For each={view().accounts}>
+        {/* Keyed: every answer lists fresh rows, and a switch keeps its focus through one. */}
+        <For each={view().accounts} keyed={rowKey}>
           {(account) => (
             <>
               <div
                 data-slot="usage-limit-row"
-                data-provider={account.provider}
-                data-profile-id={account.profileId}
+                data-provider={account().provider}
+                data-profile-id={account().profileId}
                 class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4"
               >
                 <UsageRowSummary
-                  account={account}
+                  account={account()}
                   {...(props.connectedElsewhere
                     ? { connectedElsewhere: props.connectedElsewhere }
                     : {})}
@@ -435,25 +459,25 @@ export function UsageLimitsPane(props: {
                   <Show
                     when={
                       props.service.renew &&
-                      !account.profileId &&
-                      !connectedOnly(account, props.connectedElsewhere) &&
-                      account.renew
+                      !account().profileId &&
+                      !connectedOnly(account(), props.connectedElsewhere) &&
+                      account().renew
                     }
                   >
                     {(kind) => (
                       <Button
                         size="sm"
                         variant="outline"
-                        data-usage-renew={account.provider}
+                        data-usage-renew={account().provider}
                         disabled={renewing() !== undefined}
                         title={
                           kind() === 'renew'
-                            ? `${account.label} renews its sign-in by itself`
-                            : `Opens the ${account.label} sign-in in your browser`
+                            ? `${account().label} renews its sign-in by itself`
+                            : `Opens the ${account().label} sign-in in your browser`
                         }
-                        onClick={() => void renew(account)}
+                        onClick={() => void renew(account())}
                       >
-                        <Show when={renewing() === account.provider}>
+                        <Show when={renewing() === account().provider}>
                           <Spinner size="inline" label={false} />
                         </Show>
                         {kind() === 'renew' ? 'Renew sign-in' : 'Sign in'}
@@ -462,11 +486,11 @@ export function UsageLimitsPane(props: {
                   </Show>
                   <Show
                     when={
-                      account.acceptsKey &&
-                      (!account.detected ||
-                        account.hasKey ||
-                        account.state === 'expired' ||
-                        account.state === 'error')
+                      account().acceptsKey &&
+                      (!account().detected ||
+                        account().hasKey ||
+                        account().state === 'expired' ||
+                        account().state === 'error')
                     }
                   >
                     <Button
@@ -474,37 +498,37 @@ export function UsageLimitsPane(props: {
                       variant="outline"
                       onClick={() => {
                         setKey('')
-                        setKeyFor(keyFor() === account.provider ? undefined : account.provider)
+                        setKeyFor(keyFor() === account().provider ? undefined : account().provider)
                       }}
                     >
-                      {account.hasKey ? 'Change key' : 'Add key'}
+                      {account().hasKey ? 'Change key' : 'Add key'}
                     </Button>
                   </Show>
                   <Show
-                    when={account.detected}
+                    when={account().detected}
                     fallback={
                       <Show
-                        when={connectedOnly(account, props.connectedElsewhere)}
+                        when={connectedOnly(account(), props.connectedElsewhere)}
                         fallback={
-                          <Show when={!account.acceptsKey && !account.renew}>
+                          <Show when={!account().acceptsKey && !account().renew}>
                             <span class="text-sm text-muted-foreground">Not signed in</span>
                           </Show>
                         }
                       >
-                        <Badge variant="success" data-usage-connected={account.provider}>
+                        <Badge variant="success" data-usage-connected={account().provider}>
                           Connected
                         </Badge>
                       </Show>
                     }
                   >
                     <Show
-                      when={!account.needsConsent || account.connected}
+                      when={!account().needsConsent || account().connected}
                       fallback={
                         <Button
                           size="sm"
-                          disabled={busy() === rowKey(account)}
+                          disabled={busy() === rowKey(account())}
                           onClick={() =>
-                            void change(account.provider, true, undefined, account.profileId)
+                            void change(account().provider, true, undefined, account().profileId)
                           }
                         >
                           Connect
@@ -512,24 +536,24 @@ export function UsageLimitsPane(props: {
                       }
                     >
                       <Switch
-                        aria-label={`Show ${account.label}${account.profileLabel ? ` (${account.profileLabel})` : ''} on Home`}
-                        checked={account.connected}
-                        disabled={busy() === rowKey(account)}
+                        aria-label={`Show ${account().label}${account().profileLabel ? ` (${account().profileLabel})` : ''} on Home`}
+                        checked={account().connected}
+                        disabled={busy() === rowKey(account())}
                         onChange={(checked: boolean) =>
-                          void change(account.provider, checked, undefined, account.profileId)
+                          void change(account().provider, checked, undefined, account().profileId)
                         }
                       />
                     </Show>
                   </Show>
                 </div>
               </div>
-              <Show when={keyFor() === account.provider}>
+              <Show when={keyFor() === account().provider}>
                 <form
-                  aria-label={`${account.label} key`}
+                  aria-label={`${account().label} key`}
                   autocomplete="off"
                   onSubmit={(event) => {
                     event.preventDefault()
-                    void change(account.provider, true, key()).then((done) => {
+                    void change(account().provider, true, key()).then((done) => {
                       if (done) {
                         setKey('')
                         setKeyFor(undefined)
@@ -537,28 +561,34 @@ export function UsageLimitsPane(props: {
                     })
                   }}
                 >
-                  <SettingsRow orientation="vertical" label={KEY_LABELS[account.provider] ?? 'Key'}>
+                  <SettingsRow
+                    orientation="vertical"
+                    label={KEY_LABELS[account().provider] ?? 'Key'}
+                  >
                     <div class="flex flex-wrap items-center gap-2">
                       <Input
                         ref={focusWithAttentionOnMount}
                         class="min-w-48 flex-1"
                         type="password"
-                        aria-label={KEY_LABELS[account.provider] ?? 'Key'}
+                        aria-label={KEY_LABELS[account().provider] ?? 'Key'}
                         autocomplete="new-password"
                         spellcheck={false}
                         maxlength={8192}
                         value={key()}
                         onInput={(event) => setKey(event.currentTarget.value)}
                       />
-                      <Button type="submit" disabled={!key().trim() || busy() === account.provider}>
+                      <Button
+                        type="submit"
+                        disabled={!key().trim() || busy() === account().provider}
+                      >
                         Save
                       </Button>
-                      <Show when={account.hasKey}>
+                      <Show when={account().hasKey}>
                         <Button
                           type="button"
                           variant="ghost"
                           onClick={() =>
-                            void change(account.provider, account.connected, null).then(
+                            void change(account().provider, account().connected, null).then(
                               (done) => done && setKeyFor(undefined)
                             )
                           }

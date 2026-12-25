@@ -9,6 +9,7 @@ const { useWidgetFrame } = await import('@adea-ai/app-sdk/shell')
 const { Inbox } = await import('@lucide/solid')
 const { globalWorkspaceRailSlots } = await import('../../src/global-workspace-rail')
 await import('../fixtures/built-in-apps')
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { HOME_SETTINGS_STORAGE_KEY, defaultHomeSettings } = await import('../../src/home-settings')
 type HomeSettingsV1 = import('../../src/home-settings').HomeSettingsV1
 
@@ -280,6 +281,148 @@ test('an uploaded image is a card in the image row, and Upload replaces it', asy
   button('Your image')!.click()
   await settle()
   expect(latest.background).toBe('upload')
+})
+
+test('with the upload gone no scene reads as picked, and each can be', async () => {
+  const { HomeCustomizeSheet } = await import('../../src/home-customize')
+  let latest: HomeSettingsV1 = { ...sceneSettings, background: 'upload' }
+  dispose = render(
+    () => (
+      <HomeCustomizeSheet
+        open
+        onOpenChange={() => {}}
+        settings={latest}
+        widgets={[]}
+        theme="dark"
+        onChange={(next) => (latest = next)}
+        hasUpload={false}
+        onUploaded={() => {}}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  button('Rainy studio')!.click()
+  await settle()
+  expect(latest.background).toBe('catalog')
+})
+
+/** An IndexedDB request that succeeds on the next turn. */
+const request = (result: unknown) => {
+  const target = Object.assign(new EventTarget(), { result })
+  setTimeout(() => target.dispatchEvent(new Event('success')))
+  return target
+}
+
+const transaction = () => {
+  const tx = Object.assign(new EventTarget(), {
+    objectStore: () => ({ get: () => request(new Blob(['picture'])) }),
+  })
+  setTimeout(() => tx.dispatchEvent(new Event('complete')), 5)
+  return tx
+}
+
+const columns = () => document.querySelector('[data-home-page]')!.getAttribute('data-home-columns')
+
+test('Home keeps the layout of its upload while the upload is read', async () => {
+  window.happyDOM?.setViewport?.({ width: 1440, height: 900 })
+  const own = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
+  const opening = Object.assign(new EventTarget(), { error: new Error('gone') })
+  Object.defineProperty(globalThis, 'indexedDB', {
+    value: { open: () => opening },
+    configurable: true,
+  })
+  localStorage.setItem(
+    HOME_SETTINGS_STORAGE_KEY,
+    JSON.stringify({ ...sceneSettings, background: 'upload' })
+  )
+  try {
+    dispose = render(() => <HomeView widgets={[]} />, document.body)
+    await settle()
+    expect(columns()).toBe('2')
+    expect(document.querySelector('[data-home-ground]')).toBeNull()
+    // An upload that turns out to be gone leaves the plain color, in three columns.
+    opening.dispatchEvent(new Event('error'))
+    await settle()
+    expect(columns()).toBe('3')
+  } finally {
+    if (own) Object.defineProperty(globalThis, 'indexedDB', own)
+    else Reflect.deleteProperty(globalThis, 'indexedDB')
+  }
+})
+
+test('an upload that cannot be removed says so and stays', async () => {
+  const { HomeCustomizeSheet } = await import('../../src/home-customize')
+  const own = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
+  Object.defineProperty(globalThis, 'indexedDB', {
+    value: {
+      open: () => {
+        throw new Error('blocked')
+      },
+    },
+    configurable: true,
+  })
+  const settings: HomeSettingsV1 = { ...sceneSettings, background: 'upload' }
+  let changed = 0
+  clearRecordedToasts()
+  try {
+    dispose = render(
+      () => (
+        <HomeCustomizeSheet
+          open
+          onOpenChange={() => {}}
+          settings={settings}
+          widgets={[]}
+          theme="dark"
+          onChange={() => (changed += 1)}
+          hasUpload
+          uploadUrl="blob:home-upload"
+          onUploaded={() => {}}
+        />
+      ),
+      document.body
+    )
+    await settle()
+    button('Remove')!.click()
+    await settle()
+    expect(recordedTitles()).toEqual(['Couldn’t remove your image. Try again.'])
+    expect(changed).toBe(0)
+  } finally {
+    if (own) Object.defineProperty(globalThis, 'indexedDB', own)
+    else Reflect.deleteProperty(globalThis, 'indexedDB')
+  }
+})
+
+test('leaving Home before its upload is read keeps no copy of it in memory', async () => {
+  const own = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
+  const { createObjectURL, revokeObjectURL } = URL
+  const live = new Set<string>()
+  Object.defineProperty(globalThis, 'indexedDB', {
+    value: { open: () => request({ transaction, close() {} }) },
+    configurable: true,
+  })
+  URL.createObjectURL = () => {
+    const url = `blob:home-${live.size}`
+    live.add(url)
+    return url
+  }
+  URL.revokeObjectURL = (url) => void live.delete(url)
+  try {
+    dispose = render(() => <HomeView widgets={[]} />, document.body)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(live.size).toBe(1)
+    dispose()
+    expect(live.size).toBe(0)
+    dispose = render(() => <HomeView widgets={[]} />, document.body)
+    await Promise.resolve()
+    dispose()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(live.size).toBe(0)
+  } finally {
+    Object.assign(URL, { createObjectURL, revokeObjectURL })
+    if (own) Object.defineProperty(globalThis, 'indexedDB', own)
+    else Reflect.deleteProperty(globalThis, 'indexedDB')
+  }
 })
 
 test('Customize offers the light scenes in light theme and keeps the dark pick', async () => {

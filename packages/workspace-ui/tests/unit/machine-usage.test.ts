@@ -217,3 +217,43 @@ test('the same account on two other machines is listed once, under the first', (
   expect(view.machines[1]?.accounts).toEqual([])
   expect(view.machines[1]?.merged).toBe(1)
 })
+
+test('an offline machine’s window that has reset since shows unused, with no reset time', async () => {
+  let clock = T0
+  let state: UsagePeer['state'] = 'reachable'
+  const read = createMachineUsageReader({
+    now: () => clock,
+    list: async () => [peer('studio', { state })],
+    ask: async () =>
+      answer([
+        remote({
+          windows: [
+            {
+              id: '5h',
+              label: '5-hour',
+              usedPercent: 100,
+              resetsAt: new Date(T0 + 3_600_000).toISOString(),
+            },
+            {
+              id: 'week',
+              label: 'Week',
+              usedPercent: 30,
+              resetsAt: new Date(T0 + 86_400_000).toISOString(),
+            },
+          ],
+        }),
+      ]),
+  })
+  await read()
+  state = 'unreachable'
+  clock += 2 * 3_600_000
+  expect((await read())[0]!.accounts[0]!.windows).toEqual([
+    { id: '5h', label: '5-hour', usedPercent: 0 },
+    {
+      id: 'week',
+      label: 'Week',
+      usedPercent: 30,
+      resetsAt: new Date(T0 + 86_400_000).toISOString(),
+    },
+  ])
+})

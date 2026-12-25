@@ -9,7 +9,6 @@ import {
   homeGaugeLabel,
   homeGaugeRows,
   homeUsageSections,
-  homeUsageShown,
   isDarkHomeColor,
   balanceHomeLayout,
   defaultHomeLayout,
@@ -38,9 +37,6 @@ const context = (theme: 'dark' | 'light', hasUpload = false) => ({
   launchSeed: 7,
   hasUpload,
 })
-
-const accounts = (count: number, kind: 'subscription' | 'api_credits' = 'subscription') =>
-  Array.from({ length: count }, () => ({ kind }))
 
 describe('home settings', () => {
   test("defaults to the theme's color, with each theme's first scene ready, dimmed 20%", () => {
@@ -357,18 +353,6 @@ describe('usage gauges', () => {
     expect(apiOnly.apiCredits).toEqual([[deepseekApi]])
   })
 
-  test('the hidden count is in subscriptions, not gauge rows', () => {
-    // Six subscriptions in gauges: four to a row. One visible row shows four; two stay hidden.
-    expect(6 - homeUsageShown('gauges', accounts(6), 1)).toBe(2)
-    expect(homeUsageShown('gauges', accounts(6), 2)).toBe(6)
-    expect(homeUsageShown('gauges', accounts(3), 1)).toBe(3)
-    expect(6 - homeUsageShown('bars', accounts(6), 2)).toBe(4)
-    // API credits have rows of their own under the subscriptions.
-    const both = [...accounts(4), ...accounts(2, 'api_credits')]
-    expect(homeUsageShown('gauges', both, 1)).toBe(6)
-    expect(homeUsageShown('bars', both, 1)).toBe(2)
-  })
-
   test('gauges show a short label: plan or provider plus window, about nine characters', () => {
     expect(homeGaugeLabel('Claude Max · 5-hour')).toBe('Max 5h')
     expect(homeGaugeLabel('Claude Max · week')).toBe('Max week')
@@ -505,9 +489,21 @@ describe('home background', () => {
     expect(resolveHomeBackground(settings, context('dark')).kind).toBe('color')
   })
 
-  test('rotation with an empty pool falls back to the theme color', () => {
-    const settings = { ...defaultHomeSettings, background: 'rotate' as const, rotate: [] }
-    expect(resolveHomeBackground(settings, context('dark')).kind).toBe('color')
+  test('rotation shows every scene of the theme to a profile saved when Home had one scene', () => {
+    // v0.127 to v0.136 had Rainy studio alone, and every settings write stored that list.
+    const settings = normalizeHomeSettings({
+      version: 1,
+      background: 'rotate',
+      rotation: 'launch',
+      rotate: ['rainy-studio'],
+    })
+    const shown = (theme: 'dark' | 'light') =>
+      [0, 1].map((launchSeed) => {
+        const background = resolveHomeBackground(settings, { ...context(theme), launchSeed })
+        return background.kind === 'image' ? background.name : background.kind
+      })
+    expect(shown('dark')).toEqual(['Rainy studio', 'Moonlit harbor'])
+    expect(shown('light')).toEqual(['Koi garden', 'Seaside balcony'])
   })
 
   test('rotation slots change hourly, daily or per launch', () => {

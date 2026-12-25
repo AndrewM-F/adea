@@ -229,7 +229,7 @@ function resetText(at: string | undefined, now: number): string | undefined {
   const ms = Date.parse(at) - now
   if (!Number.isFinite(ms)) return undefined
   if (ms <= 0) return 'resets now'
-  const minutes = Math.round(ms / 60_000)
+  const minutes = Math.max(1, Math.round(ms / 60_000))
   if (minutes < 60) return `resets in ${minutes} min`
   const hours = Math.floor(minutes / 60)
   if (hours < 48) return `resets in ${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
