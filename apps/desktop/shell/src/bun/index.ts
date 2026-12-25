@@ -945,6 +945,10 @@ const coreHost = clientOnly
   : createAppCoreHost({
       entryDir: import.meta.dir,
       env: process.env,
+      // The developer app is built again at each start, over the folder it runs from.
+      ...(process.platform === 'win32' && isDeveloperApp() && !isReleaseDesktopBuild(CLIENT_ROOT)
+        ? { copyRoot: join(DATA_DIR, 'herdr-core') }
+        : {}),
     })
 coreHost?.onState((state) => {
   if (state.status === 'unavailable')

@@ -4,8 +4,18 @@
 // binary is trusted only when its digest equals the one recorded when it was
 // staged from the pinned, checksum-verified release archive.
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
 
 import { machoCodeDigest } from '../../../scripts/macho-code-digest.ts'
 import { CoreError } from './connection'
@@ -108,6 +118,62 @@ export function verifyStagedCore(
       )
   }
   return binary
+}
+
+/**
+ * Removes the copies another build ran. Windows refuses to rename a folder that holds a running
+ * program, so the copy of a Core that still has terminals stays whole.
+ */
+function removeOtherCopies(root: string, name: string): void {
+  for (const other of readdirSync(root)) {
+    if (other === name) continue
+    const retired = other.startsWith('retired-') ? other : `retired-${other}`
+    try {
+      if (retired !== other) renameSync(join(root, other), join(root, retired))
+      rmSync(join(root, retired), { recursive: true, force: true })
+    } catch {}
+  }
+}
+
+/**
+ * The same Core in a folder of its own below `root`. Windows can't replace the file of a running
+ * program, and Core outlives the app: from the developer app's build folder it would stop the next
+ * build (adea#521). The copy is used only when its record is the staged one and its digests agree.
+ */
+export function coreCopy(
+  binary: string,
+  root: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const staged = dirname(binary)
+  const record = readFileSync(join(staged, 'herdr-core.json'), 'utf8')
+  const name = createHash('sha256').update(record).digest('hex').slice(0, 16)
+  const directory = join(root, name)
+  const intact = () => {
+    try {
+      const copy = verifyStagedCore(directory, platform)
+      return copy && readFileSync(join(directory, 'herdr-core.json'), 'utf8') === record
+        ? copy
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const known = intact()
+  if (known) return known
+  mkdirSync(root, { recursive: true })
+  removeOtherCopies(root, name)
+  const made = mkdtempSync(join(root, 'retired-'))
+  try {
+    cpSync(staged, made, { recursive: true })
+    rmSync(directory, { recursive: true, force: true })
+    renameSync(made, directory)
+  } finally {
+    rmSync(made, { recursive: true, force: true })
+  }
+  const copy = intact()
+  if (copy) return copy
+  throw new CoreError('incompatible', 'the copy of Herdr Core does not match the staged one')
 }
 
 export function resolveCoreBinary(entryDir: string, bundledDir?: string): string {

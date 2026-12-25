@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { stagedCompanionDigests } from '../../../scripts/herdr-core.ts'
 import { macho } from '../../../tests/fixtures/macho'
 import { machoCodeDigest } from '../../../scripts/macho-code-digest.ts'
-import { PINNED_CORE_VERSION, verifyStagedCore } from './binary'
+import { coreCopy, PINNED_CORE_VERSION, verifyStagedCore } from './binary'
 import { CoreError } from './connection'
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -168,5 +168,38 @@ describe('verifyStagedCore', () => {
     )
     writeFileSync(join(directory, 'herdr-core'), macho({ signature: Buffer.alloc(900, 3) }))
     expect(refusal(() => verifyStagedCore(directory, 'darwin')).message).toContain('staged digest')
+  })
+})
+
+function copyRoot() {
+  const path = mkdtempSync(join(tmpdir(), 'adea-core-copy-'))
+  roots.push(path)
+  return path
+}
+
+describe('coreCopy (adea#521)', () => {
+  test('runs the whole stage from outside the build folder, copied once', () => {
+    const { directory, name } = stage('win32')
+    const copies = copyRoot()
+    const copy = coreCopy(join(directory, name), copies, 'win32')
+    expect(copy.startsWith(copies)).toBe(true)
+    const made = statSync(copy).ino
+    // The build folder is replaced while the copy runs.
+    rmSync(directory, { recursive: true })
+    expect(verifyStagedCore(dirname(copy), 'win32')).toBe(copy)
+    const again = stage('win32')
+    expect(coreCopy(join(again.directory, name), copies, 'win32')).toBe(copy)
+    expect(statSync(copy).ino).toBe(made)
+  })
+
+  test('replaces a damaged copy and removes the one of another build', () => {
+    const { directory, name } = stage('win32')
+    const copies = copyRoot()
+    const copy = coreCopy(join(directory, name), copies, 'win32')
+    writeFileSync(copy, 'swapped')
+    mkdirSync(join(copies, 'older'))
+    expect(coreCopy(join(directory, name), copies, 'win32')).toBe(copy)
+    expect(fs.readFileSync(copy, 'utf8')).toBe('core')
+    expect(fs.readdirSync(copies)).toHaveLength(1)
   })
 })

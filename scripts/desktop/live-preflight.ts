@@ -162,7 +162,7 @@ export function parseProcessTable(text: string): ProcessRow[] {
   return rows
 }
 
-const DURABLE_HERDR_PROCESS = /\bherdr-core(?:\.exe)?\s+(?:serve|hold)(?:\s|$)/
+const DURABLE_HERDR_PROCESS = /\bherdr-core(?:\.exe)?"?\s+(?:serve|hold)(?:\s|$)/
 
 /**
  * Herdr Core's daemon (`serve`) and PTY holder (`hold`) intentionally outlive the desktop shell

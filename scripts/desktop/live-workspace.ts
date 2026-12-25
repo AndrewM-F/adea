@@ -1,12 +1,15 @@
 // The developer app's live runner lifecycle: the workspace follower, process-group drains and shell
 // restarts. The group drain's signals and waits run on Effect here, in the host tooling; the
 // desktop file (apps/desktop/scripts/live-workspace.ts) re-exports these names unchanged.
+import { readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { Effect } from 'effect'
 import {
   HostOperationFailure,
   hostNative,
   hostSync,
   runHostEffect,
+  runHostSync,
 } from '../tooling/host-effect.ts'
 
 const noop = (): void => {}
@@ -225,4 +228,118 @@ export async function restartLiveShell(
   } finally {
     setRestarting(false)
   }
+}
+
+/** What a file's content was last known by; undefined for a folder or a file that is gone. */
+function sourceState(path: string): string | undefined {
+  const stat = statSync(path, { throwIfNoEntry: false })
+  return stat?.isFile() ? `${stat.mtimeMs}:${stat.size}` : undefined
+}
+
+/**
+ * Tells an edit from a watch event without one: Windows also reports a file that was only read
+ * (its access time changed), and each build reads them all. `root` is the watched folder.
+ */
+export function createSourceChanges(root: string): (file: string) => boolean {
+  const known = new Map<string, string | undefined>()
+  for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }))
+    known.set(file, runHostSync(hostSync(() => sourceState(join(root, file)))))
+  return (file) => {
+    const state = runHostSync(hostSync(() => sourceState(join(root, file))))
+    if (known.get(file) === state) return false
+    known.set(file, state)
+    return true
+  }
+}
+
+/** One Windows process: when it started (Unix milliseconds) tells its children from a reused id's. */
+export type WindowsProcess = { pid: number; ppid: number; startedAt: number; command: string }
+
+const WINDOWS_PROCESSES = [
+  '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+  'Get-CimInstance Win32_Process | Where-Object CreationDate | ForEach-Object {' +
+    ' "$($_.ProcessId) $($_.ParentProcessId)' +
+    ' $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()) $($_.CommandLine)" }',
+].join('; ')
+
+/** Every process of this Windows computer; throws when it cannot be read. */
+export function windowsProcesses(run: LiveRun, cwd: string): WindowsProcess[] {
+  const args = ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROCESSES]
+  const result = run('powershell.exe', args, cwd)
+  if (result.status !== 0) throw new Error('The running processes could not be read')
+  return result.output.split(/\r?\n/).flatMap((line) => {
+    const row = /^(\d+) (\d+) (\d+) (.*)$/.exec(line)
+    return row
+      ? [{ pid: Number(row[1]), ppid: Number(row[2]), startedAt: Number(row[3]), command: row[4]! }]
+      : []
+  })
+}
+
+export type EndProcessTreesOptions = {
+  processes: () => readonly WindowsProcess[]
+  /** A process that stays, with all it started. */
+  keep: (command: string) => boolean
+  kill?: (pid: number) => unknown
+  rounds?: number
+}
+
+/** A child as the runner started it: its id, and the time just before it started. */
+export type StartedProcess = { pid: number; startedAt: number }
+
+/** How long after its spawn began a process can show as started. */
+const SPAWN_MS = 10_000
+
+/**
+ * Ends the given processes and everything they started, also when one has already ended itself.
+ * Windows has no process groups to signal, and ending a parent there leaves its children running.
+ */
+export function endProcessTrees(
+  roots: readonly StartedProcess[],
+  {
+    processes,
+    keep,
+    kill = (pid) => process.kill(pid, 'SIGKILL'),
+    rounds = 4,
+  }: EndProcessTreesOptions
+): void {
+  if (roots.length === 0) return
+  /** Each member's start: a process that has its id but another start is not that one. */
+  const members = new Map<number, number>()
+  const isRoot = (row: WindowsProcess) =>
+    roots.some(
+      ({ pid, startedAt }) =>
+        row.pid === pid && row.startedAt >= startedAt && row.startedAt <= startedAt + SPAWN_MS
+    )
+  const isChild = (row: WindowsProcess, rows: readonly WindowsProcess[]) => {
+    const parent = members.get(row.ppid) ?? roots.find((root) => root.pid === row.ppid)?.startedAt
+    if (parent === undefined || row.startedAt < parent) return false
+    // The parent may have ended and its id be another program's, with children of its own.
+    const holder = rows.find((entry) => entry.pid === row.ppid)
+    return (
+      !holder || members.get(holder.pid) === holder.startedAt || row.startedAt < holder.startedAt
+    )
+  }
+  const running = () => {
+    const all = processes()
+    const rows = all.filter((row) => !keep(row.command))
+    for (let size = -1; size !== members.size;) {
+      size = members.size
+      for (const row of rows)
+        if (!members.has(row.pid) && (isRoot(row) || isChild(row, all)))
+          members.set(row.pid, row.startedAt)
+    }
+    return rows.filter((row) => members.get(row.pid) === row.startedAt)
+  }
+  for (let round = 0; round < rounds; round += 1) {
+    const left = running()
+    if (left.length === 0) return
+    for (const { pid } of left) {
+      try {
+        kill(pid)
+      } catch {
+        // It ended meanwhile, or the next round finds it again.
+      }
+    }
+  }
+  if (running().length > 0) throw new Error('The child processes did not end')
 }
