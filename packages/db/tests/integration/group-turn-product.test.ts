@@ -1591,7 +1591,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
     }
   )
 
-  T('a withdrawn turn keeps its state and its late answer stays out of the group', async () => {
+  T('a cancelled turn keeps its state and its late answer stays out of the group', async () => {
     const f = await fixture()
     const answers = () =>
       connection.db
@@ -1602,16 +1602,37 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
         )
     const { turn } = await address(f, f.lead.id)
     const publish = await complete(f, turn.leadTurnIntentId!)
-    await supersedeAddressedTurns(connection.db, f.workspace.id, f.channelId, f.owner)
-    // Nothing more comes of a turn the group was told is withdrawn, however often it is retried.
+    await cancelGroupTurn(connection.db, f.workspace.id, f.channelId, f.owner, turn.id)
+    // Nothing more comes of a turn the group was told is cancelled, however often it is retried.
     await expect(publish()).rejects.toThrow('PUBLICATION_WITHHELD')
     await expect(publish()).rejects.toThrow('PUBLICATION_WITHHELD')
     const [row] = await connection.db
       .select()
       .from(schema.addressedAgentTurns)
       .where(eq(schema.addressedAgentTurns.id, turn.id))
-    expect(row).toMatchObject({ responseMessageId: null, state: 'superseded' })
+    expect(row).toMatchObject({ responseMessageId: null, state: 'cancelled' })
     expect(await answers()).toHaveLength(0)
+  })
+
+  T('an answer finished before a newer message is still posted, once, as a reply', async () => {
+    const f = await fixture()
+    const { turn } = await address(f, f.lead.id)
+    const publish = await complete(f, turn.leadTurnIntentId!)
+    await supersedeAddressedTurns(connection.db, f.workspace.id, f.channelId, f.owner)
+    const messageId = await publish()
+    expect(await publish()).toBe(messageId)
+    const [row] = await connection.db
+      .select()
+      .from(schema.addressedAgentTurns)
+      .where(eq(schema.addressedAgentTurns.id, turn.id))
+    expect(row).toMatchObject({ responseMessageId: messageId, state: 'responded' })
+    const posted = await connection.db
+      .select({ replyTo: schema.messages.replyToMessageId })
+      .from(schema.messages)
+      .where(
+        and(eq(schema.messages.channelId, f.channelId), eq(schema.messages.senderKind, 'agent'))
+      )
+    expect(posted).toEqual([{ replyTo: turn.triggerMessageId }])
   })
 
   T('an answer is posted while another request for the same message is still live', async () => {

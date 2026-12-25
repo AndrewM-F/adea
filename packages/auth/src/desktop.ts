@@ -352,11 +352,14 @@ export function createDesktopHttpSessionBroker({
   cloudOrigin,
   fetch = globalThis.fetch,
   exchangeTimeoutMs = 30_000,
+  retryKey,
 }: {
   cloudOrigin: string
   fetch?: typeof globalThis.fetch
   /** How long finishing a sign-in waits for Adea before it counts as unreachable. */
   exchangeTimeoutMs?: number
+  /** This device's secret for refreshing `session`, so a lost answer can be asked for again. */
+  retryKey?: (session: DesktopSession) => string | undefined
 }): DesktopSessionBroker {
   const origin = assertCloudOrigin(cloudOrigin)
 
@@ -375,7 +378,7 @@ export function createDesktopHttpSessionBroker({
 
   // A session request fails for good only on a 401 that names a refusal. Any other answer (a
   // gateway's page, a 403 or 404 from a proxy, a body that is not a session) leaves it unchecked.
-  async function authenticatedRequest(path: string, session: DesktopSession) {
+  async function authenticatedRequest(path: string, session: DesktopSession, key?: string) {
     const response = await fetch(new URL(path, origin), {
       cache: 'no-store',
       credentials: 'omit',
@@ -383,6 +386,7 @@ export function createDesktopHttpSessionBroker({
       headers: {
         authorization: `Desktop ${session.credential}`,
         'x-adea-desktop-session': session.sessionId,
+        ...(key ? { [DESKTOP_REFRESH_RETRY_HEADER]: key } : {}),
       },
       method: 'POST',
     })
@@ -422,7 +426,11 @@ export function createDesktopHttpSessionBroker({
       await authenticatedRequest('/api/auth/desktop/logout', session)
     },
     async refresh(session) {
-      const refreshed = await authenticatedRequest('/api/auth/desktop/refresh', session)
+      const refreshed = await authenticatedRequest(
+        '/api/auth/desktop/refresh',
+        session,
+        retryKey?.(session)
+      )
       if (!refreshed) throw new DesktopSessionUnavailableError(204)
       return refreshed
     },

@@ -32,7 +32,7 @@ export const keyringNoticeCopy: Readonly<Record<DevKeyringProblem, KeyringNotice
   },
 }
 
-type LocalDataProblem = 'corrupt_state' | 'unsupported_version'
+type LocalDataProblem = 'corrupt_state' | 'disk_full' | 'unsupported_version'
 
 export const localDataNoticeCopy: Readonly<
   Record<LocalDataProblem, Readonly<{ title: string; description: string }>>
@@ -41,6 +41,10 @@ export const localDataNoticeCopy: Readonly<
     title: 'ADEA could not read its Dev view data.',
     description:
       'A file is damaged, or your disk is full. Nothing was deleted. Free some space or restore ADEA’s data folder from a backup, then restart ADEA.',
+  },
+  disk_full: {
+    title: 'Your disk is full.',
+    description: 'Free some space. The Dev view then starts by itself. Nothing was deleted.',
   },
   unsupported_version: {
     title: 'Your Dev view data is from a newer ADEA.',
@@ -60,8 +64,8 @@ export function KeyringNotice(props: {
     (problem) => {
       if (!problem) return dismissNotice(KEYRING_NOTICE_KEY)
       const data =
-        problem === 'corrupt_state' || problem === 'unsupported_version'
-          ? localDataNoticeCopy[problem]
+        problem in localDataNoticeCopy
+          ? localDataNoticeCopy[problem as LocalDataProblem]
           : undefined
       const keyring = data ? undefined : keyringNoticeCopy[problem as DevKeyringProblem]
       notifyError(data?.title ?? keyringNoticeTitle, {

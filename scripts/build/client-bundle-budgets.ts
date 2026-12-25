@@ -1316,7 +1316,9 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // @adea-ai/ui 0.183.8 (keyboard, focus, names and contrast to WCAG 2.1 AA): its shared controls
   // ride startup. Measured in CI: total 10,016,918 / 3,460,026 / 903; startup 1,441,113 / 524,510;
   // App Library 17,720 / 6,461; Dev shell 543,091 / 201,767. The caps that grow leave under 0.5%.
-  total: { rawBytes: 10_040_000, gzipBytes: 3_468_000, fileCount: 905 },
+  // The kept create keys, its own small chunk: total 10,019,614 / 3,461,464 / 906. Only the file
+  // count grows.
+  total: { rawBytes: 10_040_000, gzipBytes: 3_468_000, fileCount: 910 },
   startup: { rawBytes: 1_446_000, gzipBytes: 526_500 },
   views: {
     // Octy says why a turn failed and prepares a late start again (Pi host 10.27.1): Virtual loads

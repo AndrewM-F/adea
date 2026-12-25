@@ -52,6 +52,7 @@ import { EXTERNAL_PROVIDER_LABELS, EXTERNAL_PROVIDERS } from './external-agent-l
 import { keyedRows } from './keyed-rows'
 import { profilePhotoFromFile } from './local-profile'
 import { agentSetupBlocked, useModelSetup } from './model-setup'
+import { createOnce } from './kept-request-keys'
 import { createClientRequestId } from './request-id'
 import { WorkspaceEmpty } from './workspace-states'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -578,7 +579,6 @@ export function AgentRoster(props: Props) {
   // dialog was closed, or another one opened: it then changes neither what is open nor its error.
   let customizeOpening = 0
   let createOpening = 0
-  let pendingCreate: Readonly<{ details: string; key: string }> | undefined
   const closeCustomize = () => {
     customizeOpening++
     setEditingAgent(null)
@@ -737,11 +737,9 @@ export function AgentRoster(props: Props) {
           const opening = createOpening
           setError(null)
           try {
-            const details = JSON.stringify(input)
-            if (pendingCreate?.details !== details)
-              pendingCreate = { details, key: createClientRequestId() }
-            await props.onCreate({ ...input, idempotencyKey: pendingCreate.key })
-            if (pendingCreate?.details === details) pendingCreate = undefined
+            await createOnce('agent', [props.models?.workspaceId, input], (idempotencyKey) =>
+              props.onCreate({ ...input, idempotencyKey })
+            )
             if (opening === createOpening) closeCreate()
           } catch (cause) {
             if (opening === createOpening) setError(agentProfileActionNotice(cause))

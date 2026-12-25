@@ -1180,6 +1180,37 @@ describe('adea serve', () => {
     ).rejects.toMatchObject({ name: 'CliSessionNotSavedError', session: refreshed })
   })
 
+  test('a refresh whose answer was lost is asked for again with the same machine key', async () => {
+    const refreshed = {
+      credential: 'r'.repeat(43),
+      sessionId: SESSION.sessionId,
+      expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    }
+    const store = createInMemoryVaultKeyStore()
+    saveCliSession(store, SESSION)
+    const keys: (string | null)[] = []
+    const handle = startServe({
+      dataDir: scratch(),
+      cloudOrigin: 'https://adea.example',
+      store,
+      bundle: undefined,
+      softwareVersion: CLI_VERSION,
+      log: () => {},
+      refreshRetryMs: [1, 1],
+      fetchImpl: (async (_input: string | URL | Request, init?: RequestInit) => {
+        keys.push(new Headers(init?.headers).get('x-adea-refresh-retry-key'))
+        if (keys.length < 3) throw new TypeError('the connection dropped')
+        return Response.json(refreshed)
+      }) as unknown as typeof fetch,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    await handle.stop()
+    expect(keys).toHaveLength(3)
+    expect(keys[0]).toBeTruthy()
+    expect(new Set(keys).size).toBe(1)
+    expect(liveCliSession(store)).toEqual(refreshed)
+  })
+
   test('a failing secret store is logged and retried, and never ends serve', async () => {
     const store = createInMemoryVaultKeyStore()
     store.get = () => {

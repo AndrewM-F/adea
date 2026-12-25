@@ -45,13 +45,15 @@ between its ciphertext and index writes. A delete removes the ciphertext first; 
 drops the record of one that stopped there. Temporary files a killed save left are removed at a start once an
 hour old, and by a workspace data cleanup at once. A malformed `index.json` is logged by
 name and moved aside as `index.json.corrupt-<time>` instead of being silently
-treated as empty and then overwritten. The records still whole in the kept copy are used
+treated as empty and then overwritten. The records still whole in it, and those in
+`index-copy.json` (the same records, written after every change of the index), are used
 again when their ciphertext is there. A sealed file does not name its workspace, so one
-whose record is lost stays on disk and is shown to no workspace. An `index.json` that cannot be read refuses
+whose record is lost from both stays on disk and is shown to no workspace. An `index.json` that cannot be read refuses
 every operation, so no write replaces the records it holds. Create refuses an existing
 content ID rather than replacing it; an existing orphaned ciphertext file also
 blocks creation. A create whose index write fails removes its own ciphertext, so
-it can be retried. Search returns at most the caller's `limit` (100 when absent or
+it can be retried. An update has both its files on the disk before either takes its place, so one
+that finds no room keeps the old text and the old revision. Search returns at most the caller's `limit` (100 when absent or
 larger) and stops decrypting once that many results match. If scope selection is
 unavailable, those operations fail closed. Record creation currently leaves
 `digestSha256` empty, and `local_content_health` returns a constant successful

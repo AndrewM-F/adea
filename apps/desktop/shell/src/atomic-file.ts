@@ -49,14 +49,27 @@ export function writeFileAtomicSync(
   content: string | Uint8Array,
   mode = 0o600
 ): void {
+  prepareFileAtomicSync(path, content, mode).replace()
+}
+
+/**
+ * The first half of `writeFileAtomicSync`: `content` is on the disk under a temporary name, so
+ * `replace` needs no more room. One of `replace` and `discard` must be called.
+ */
+export function prepareFileAtomicSync(path: string, content: string | Uint8Array, mode = 0o600) {
   const temporary = writeTemporary(path, content, mode)
-  try {
-    renameSync(temporary, path)
-  } catch (error) {
-    removeQuietly(temporary)
-    throw error
+  return {
+    replace() {
+      try {
+        renameSync(temporary, path)
+      } catch (error) {
+        removeQuietly(temporary)
+        throw error
+      }
+      fsyncDirectory(dirname(path))
+    },
+    discard: () => removeQuietly(temporary),
   }
-  fsyncDirectory(dirname(path))
 }
 
 /**

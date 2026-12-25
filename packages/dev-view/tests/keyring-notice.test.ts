@@ -21,5 +21,7 @@ test('each way the keyring can be unusable names what is missing and how to fix 
 test('data the runtime cannot read says it was kept and what to do', () => {
   expect(localDataNoticeCopy.corrupt_state.description).toMatch(/Nothing was deleted/)
   expect(localDataNoticeCopy.corrupt_state.description).toMatch(/restart ADEA\.$/)
+  // ADEA starts the Dev view itself once there is room: nothing to restart.
+  expect(localDataNoticeCopy.disk_full.description).toMatch(/starts by itself/)
   expect(localDataNoticeCopy.unsupported_version.description).toMatch(/Update ADEA/)
 })

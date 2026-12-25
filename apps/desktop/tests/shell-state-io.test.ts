@@ -136,6 +136,38 @@ test('local content is not dropped while its index cannot be read, and a failed 
   expect(await read(second)).toMatchObject({ value: { plaintext: 'note b' } })
 })
 
+test('an update that finds no room keeps the old text under the old revision', async () => {
+  const root = scratch()
+  const invoke = createCommandSurface(root, { authorizedWorkspaceId: () => 'workspace-a' })
+  const input = { contentId: 'a'.repeat(32), workspaceId: 'workspace-a' }
+  const update = () =>
+    invoke('local_content_update', { input: { ...input, expectedRevision: 1, plaintext: 'new' } })
+  await invoke('local_content_create', { input: { ...input, plaintext: 'old' } })
+  // Whichever of its writes the disk refuses.
+  const write = fs.writeSync
+  for (const refused of [1, 2]) {
+    let writes = 0
+    const full = spyOn(fs, 'writeSync').mockImplementation(((...args: unknown[]) => {
+      writes += 1
+      if (writes >= refused) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
+      return Reflect.apply(write, fs, args)
+    }) as typeof fs.writeSync)
+    try {
+      expect(await update()).toMatchObject({ ok: false })
+    } finally {
+      full.mockRestore()
+    }
+    expect(await invoke('local_content_read', { input })).toMatchObject({
+      value: { contentRef: { revision: 1 }, plaintext: 'old' },
+    })
+  }
+  expect(readdirSync(join(root, 'local-content')).some((name) => name.includes('tmp'))).toBe(false)
+  expect(await update()).toMatchObject({ ok: true, value: { revision: 2 } })
+  expect(await invoke('local_content_read', { input })).toMatchObject({
+    value: { contentRef: { revision: 2 }, plaintext: 'new' },
+  })
+})
+
 test('a start removes only old temporary files of its own saves', () => {
   const root = scratch()
   const uuid = '0f8b7a52-1111-4222-8333-444455556666'

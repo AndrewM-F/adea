@@ -497,7 +497,11 @@ export function GroupAddressingController(props: {
   // A turn this person withdrew still runs on the machine until it is told to stop. A group kept on
   // this computer stops it as part of the cancel.
   const stopWithdrawn = createWithdrawnTurnStopper({
-    stop: (intentId) => props.client.cancelLeadTurn(props.workspaceId, intentId),
+    stop: async (intentId) =>
+      (await props.client.cancelLeadTurn(props.workspaceId, intentId)).leadTurn,
+    read: async (intentId) =>
+      (await props.client.getLeadTurnStatus(props.workspaceId, intentId)).leadTurn,
+    answered: () => void turnsQuery.refetch(),
   })
   createEffect(
     () => ({

@@ -4370,6 +4370,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               when={(() => {
                 const state = runtimeState()
                 if (state.status !== 'unavailable') return undefined
+                if (state.waitingForDisk) return 'disk_full' as const
                 if (state.reason === 'corrupt_state' || state.reason === 'unsupported_version')
                   return state.reason
                 return state.keyringProblem

@@ -80,7 +80,8 @@ export function addressedTurnRefetchInterval(
 const STATE_RANK: Readonly<Record<ApiAddressedTurnState, number>> = {
   claimed: 0,
   dispatching: 1,
-  // Terminal states never move again, so they outrank every live state.
+  // Terminal states outrank every live state. One still moves: a superseded turn whose run had
+  // finished is answered after all (`advanceAddressedTurn`).
   responded: 2,
   superseded: 2,
   cancelled: 2,
@@ -96,7 +97,8 @@ const STATE_RANK: Readonly<Record<ApiAddressedTurnState, number>> = {
 export function advanceAddressedTurn(held: ApiAddressedTurn, incoming: ApiAddressedTurn) {
   const rank = STATE_RANK[incoming.state] - STATE_RANK[held.state]
   if (rank !== 0) return rank > 0 ? incoming : held
-  if (incoming.state !== held.state && STATE_RANK[incoming.state] === 2) return held
+  if (incoming.state !== held.state && STATE_RANK[incoming.state] === 2)
+    return held.state === 'superseded' && incoming.state === 'responded' ? incoming : held
   if (incoming.updatedAt > held.updatedAt) return incoming
   if (incoming.updatedAt < held.updatedAt) return held
   // Same state, same instant: prefer the copy that knows more (the answer, the owner's intent).

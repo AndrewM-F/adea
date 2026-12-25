@@ -471,7 +471,11 @@ test('a shell waiting for room on a full disk is asked again until its runtime s
     faultRetryMs: 1,
   })
   await runtime.ready
-  expect(runtime.state()).toEqual({ status: 'unavailable', reason: 'corrupt_state' })
+  expect(runtime.state()).toEqual({
+    status: 'unavailable',
+    reason: 'corrupt_state',
+    waitingForDisk: true,
+  })
   await until(() => runtime.state().status === 'ready')
   await settle(10)
   expect(asked).toBe(3)

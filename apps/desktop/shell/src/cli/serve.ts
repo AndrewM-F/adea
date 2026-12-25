@@ -72,6 +72,11 @@ const SERVE_RECONCILE_MS = 30_000
 const SESSION_REFRESH_MS = 12 * 60 * 60_000
 /** How often serve checks whether the session is due; a restart checks at once. */
 const SESSION_CHECK_MS = 60 * 60_000
+/**
+ * How soon a refresh the cloud did not answer is asked for again. It may have been stored, and only
+ * for five minutes does the cloud answer it again, so the hourly check would come too late.
+ */
+const REFRESH_RETRY_MS = [5_000, 25_000, 90_000] as const
 /** The cloud's desktop session lifetime (packages/auth desktop-server DEFAULT_SESSION_TTL_MS). */
 const SESSION_TTL_MS = 30 * 24 * 60 * 60_000
 
@@ -274,6 +279,7 @@ export type ServeOptions = Readonly<{
   /** Seams for tests: the desktop's own starters are used otherwise. */
   start?: Parameters<typeof createPiDeviceManager>[0]['start']
   now?: () => number
+  refreshRetryMs?: readonly number[]
 }>
 
 export type ServeHandle = Readonly<{
@@ -573,7 +579,7 @@ export function startServe(options: ServeOptions): ServeHandle {
       result = await refreshCliSession({
         cloudOrigin: options.cloudOrigin,
         store: options.store,
-        broker: createCliSessionBroker(options.cloudOrigin, options.fetchImpl),
+        broker: createCliSessionBroker(options.cloudOrigin, options.fetchImpl, options.store),
         ...(unsaved ? { session: unsaved } : {}),
       })
       unsaved = undefined
@@ -605,7 +611,14 @@ export function startServe(options: ServeOptions): ServeHandle {
     const session = currentSession()
     if (!session || Date.parse(session.expiresAt) - now() > SESSION_TTL_MS - SESSION_REFRESH_MS)
       return
-    if ((await refreshSession()) === 'refreshed') await manager.reconcile()
+    let result = await refreshSession()
+    for (const delay of options.refreshRetryMs ?? REFRESH_RETRY_MS) {
+      if (result !== 'offline' || stopping) break
+      await new Promise<void>((resolve) => setTimeout(resolve, delay).unref())
+      if (stopping) return
+      result = await refreshSession()
+    }
+    if (result === 'refreshed') await manager.reconcile()
   }
 
   report('starting')

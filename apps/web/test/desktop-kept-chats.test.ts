@@ -15,6 +15,17 @@ test('a replaced chats file is named in a toast that stays', async () => {
   expect(shown[0]!.description).toContain('/data/conversations.sqlite.corrupt-1')
 })
 
+test('chats brought back from a copy are said, with where the damaged file is', async () => {
+  await showKeptChats(async () => ({
+    kept: '/data/conversations.sqlite.corrupt-1',
+    copyFrom: '2026-12-24T10:00:00.000Z',
+  }))
+  expect(shown).toHaveLength(1)
+  expect(shown[0]).toMatchObject({ persistent: true })
+  expect(shown[0]!.description).toContain('Anything newer is missing')
+  expect(shown[0]!.description).toContain('/data/conversations.sqlite.corrupt-1')
+})
+
 test('nothing is said when no file was replaced or the shell cannot answer', async () => {
   await showKeptChats(async () => null)
   await showKeptChats(() => Promise.reject(new Error('unknown command')))

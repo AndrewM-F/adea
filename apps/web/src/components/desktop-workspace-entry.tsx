@@ -124,7 +124,7 @@ import {
   type DesktopWorkspaceBootstrap,
 } from '../lib/desktop-workspace-session'
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
-import { createRetainedCommands } from '@adea-ai/workspace-ui/retained-command'
+import { createOnce } from '@adea-ai/workspace-ui/kept-request-keys'
 import { signOutAccountStorage } from '@adea-ai/workspace-ui/account-storage'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
 import type { DevSessionChatHost } from './dev-session-chat'
@@ -427,7 +427,6 @@ export function DesktopWorkspaceEntry(props: {
   // `keepLocalOnFailure`: a saved sign-in restored behind the local startup workspace. If the
   // cloud workspace cannot open, the local workspace comes back as it was at startup, never as an
   // offline state the person did not ask for.
-  const retainedCreate = createRetainedCommands(() => crypto.randomUUID())
   // `leaveAccount`: a sign-out. It opens this computer's own Home, not the account's workspace.
   const openWorkspace = async (
     activeSession?: DesktopSession,
@@ -963,7 +962,7 @@ export function DesktopWorkspaceEntry(props: {
             <WorkspaceEmpty
               onCreate={async (name) => {
                 // Trying again after a lost answer keeps the key, so it makes one workspace.
-                await retainedCreate('workspace', name, (idempotencyKey) =>
+                await createOnce('workspace', name, (idempotencyKey) =>
                   client()!.createWorkspace({ idempotencyKey, name })
                 )
                 await openWorkspace(session())

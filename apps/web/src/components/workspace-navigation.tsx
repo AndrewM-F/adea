@@ -50,7 +50,7 @@ import {
   useWorkspaceEventStream,
   WorkspacePrincipalQueryProvider,
 } from '@adea-ai/data/provider'
-import { createRetainedCommands } from '@adea-ai/workspace-ui/retained-command'
+import { createOnce } from '@adea-ai/workspace-ui/kept-request-keys'
 import { useAgentTasksSource } from '@adea-ai/workspace-ui/agent-tasks-source'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { followDeviceTimeZone } from '@adea-ai/state/device-time-zone'
@@ -2135,7 +2135,6 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   onCleanup(() => stopFrameRelease?.())
   const [creatingWorkspace, setCreatingWorkspace] = createSignal(false)
   const createWorkspace = useCreateWorkspaceMutation(props.client)
-  const retainedCreate = createRetainedCommands(() => globalThis.crypto.randomUUID())
   const reorderWorkspaces = useReorderWorkspacesMutation(props.client)
   // Opens the workspace a restore created; retired whenever Settings closes.
   const restoredWorkspaceOpener = createRestoredWorkspaceOpener<WorkspaceSummary>({
@@ -3281,7 +3280,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     const authority = selectionAuthority()
     // A failure may only have lost the answer: trying the same name again keeps
     // its key, so it cannot make the workspace twice.
-    const result = await retainedCreate('workspace', name, (idempotencyKey) =>
+    const result = await createOnce('workspace', name, (idempotencyKey) =>
       createWorkspace.mutateAsync({ idempotencyKey, name, scene: 'home' })
     )
     if (!isCurrentSelectionAuthority(authority)) return
