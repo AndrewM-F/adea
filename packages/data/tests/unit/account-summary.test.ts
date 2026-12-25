@@ -50,6 +50,12 @@ test('a read-state mutation refreshes the account summary', async () => {
 })
 
 test('an untouched page polls the account ten times slower and reads it on the first touch', () => {
+  // A page: without a document (a server) no input is followed.
+  const page = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
+  })
   // Past the first second, in which more input is not counted again (`trackInput`).
   jest.useFakeTimers({ now: Date.now() + 2_000 })
   const refetched: unknown[] = []
@@ -74,5 +80,7 @@ test('an untouched page polls the account ten times slower and reads it on the f
   } finally {
     stop()
     jest.useRealTimers()
+    if (page) Object.defineProperty(globalThis, 'document', page)
+    else Reflect.deleteProperty(globalThis, 'document')
   }
 })
